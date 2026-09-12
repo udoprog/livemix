@@ -1420,6 +1420,9 @@ impl Component for App {
                         format,
                         frames,
                         revision,
+                        started,
+                        name,
+                        folder,
                     }) => {
                         let recording = crate::state::Recording {
                             id: recording_id,
@@ -1430,6 +1433,9 @@ impl Component for App {
                             format,
                             frames,
                             revision,
+                            started,
+                            name,
+                            folder,
                         };
 
                         let mut recordings = self.global.recordings().borrow_mut();

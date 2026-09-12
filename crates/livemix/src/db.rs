@@ -2122,6 +2122,8 @@ pub(crate) fn recording_value(r: &crate::shared::Recording, field: ConfigField) 
         ConfigField::Format => Value::i64(r.format.to_stored()),
         ConfigField::Frames => Value::i64(r.frames as i64),
         ConfigField::Started => Value::i64(r.started as i64),
+        ConfigField::Name => Value::from(r.name.clone()),
+        ConfigField::Folder => Value::from(r.folder.clone()),
         _ => return None,
     })
 }
@@ -2735,6 +2737,8 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 format: api::SampleFormat::default(),
                 frames: 0,
                 started: 0,
+                name: String::new(),
+                folder: String::new(),
             },
         );
     }

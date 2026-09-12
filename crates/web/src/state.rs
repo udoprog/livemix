@@ -587,6 +587,12 @@ pub(crate) struct Recording {
     /// How many times its notes have been edited; see
     /// [`api::RecordingUpdatedEvent::revision`].
     pub(crate) revision: u64,
+    /// When this recording was made, in epoch milliseconds.
+    pub(crate) started: u64,
+    /// A friendly display name. Empty means unset; a reader shows `file`.
+    pub(crate) name: String,
+    /// The library's organizing tag for this recording. Empty means unfiled.
+    pub(crate) folder: String,
 }
 
 impl Snippet {
@@ -5636,6 +5642,103 @@ impl Global {
             .find_map(|t| t.snippets.get(&snippet_id).map(|s| s.recording_id()))?;
 
         self.recordings().borrow().get(&recording_id).cloned()
+    }
+
+    /// Give a recording a friendly display name, independent of its file.
+    /// Empty clears it, falling back to showing the file.
+    pub(crate) fn rename_recording(&self, recording_id: RecordingId, name: String) {
+        let changed = self
+            .recordings()
+            .borrow_mut()
+            .get_mut(&recording_id)
+            .is_some_and(|r| {
+                let changed = r.name != name;
+                r.name = name.clone();
+                changed
+            });
+
+        if !changed {
+            return;
+        }
+
+        self.send(
+            Message::UpdatingLibrary,
+            api::SetRecordingConfigRequest {
+                recording_id,
+                key: api::ConfigField::Name.key(),
+                value: api::Value::from(name),
+            },
+        );
+    }
+
+    /// File a recording under a library folder, or empty to take it out of
+    /// one.
+    pub(crate) fn set_recording_folder(&self, recording_id: RecordingId, folder: String) {
+        let changed = self
+            .recordings()
+            .borrow_mut()
+            .get_mut(&recording_id)
+            .is_some_and(|r| {
+                let changed = r.folder != folder;
+                r.folder = folder.clone();
+                changed
+            });
+
+        if !changed {
+            return;
+        }
+
+        self.send(
+            Message::UpdatingLibrary,
+            api::SetRecordingConfigRequest {
+                recording_id,
+                key: api::ConfigField::Folder.key(),
+                value: api::Value::from(folder),
+            },
+        );
+    }
+
+    /// Ask for every recording the desk holds, whether or not a live take
+    /// still plays it.
+    pub(crate) fn library_recordings(
+        &self,
+        on_recordings: Callback<api::LibraryRecordingsResponse>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::LibraryRecordingsRequest)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result
+                            .and_then(|packet| packet.decode::<api::LibraryRecordingsResponse>())
+                        {
+                            Ok(response) => on_recordings.emit(response),
+                            Err(error) => state
+                                .errors
+                                .emit(Error::new(Message::ReadingLibrary, error)),
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     /// The playhead, and where takes are written.

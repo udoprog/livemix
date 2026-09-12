@@ -5,11 +5,11 @@
 use super::{
     Aim, AttrValue, Callback, Config, ConfigTarget, Confirm, Context, ContextMenu, Controllers,
     DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, InlineToggle, Inspector, Keyboard,
-    KeyboardEvent, Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings, MidiMonitor,
-    Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, RelatedItem, ResizeEdges, Routing,
-    Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId, Settings, StripKey, Surface,
-    SurfaceSettings, Tracks, Window, WindowKind, WindowManager, args, classes, controllers, html,
-    nodes,
+    KeyboardEvent, Library, Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings,
+    MidiMonitor, Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, RelatedItem,
+    ResizeEdges, Routing, Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId, Settings,
+    StripKey, Surface, SurfaceSettings, Tracks, Window, WindowKind, WindowManager, args, classes,
+    controllers, html, nodes,
 };
 
 impl WindowManager {
@@ -262,6 +262,7 @@ impl WindowManager {
             WindowKind::Logs => html! { <Logs /> },
             WindowKind::Keyboard => html! { <Keyboard /> },
             WindowKind::Player => self.player_body(ctx),
+            WindowKind::Library => html! { <Library /> },
             WindowKind::Midi(only) => html! {
                 <MidiMappings {only} tools={self.filter_tools(ctx, kind)} />
             },

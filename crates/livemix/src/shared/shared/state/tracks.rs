@@ -511,6 +511,40 @@ pub struct Recording {
     pub(crate) frames: u64,
     pub(crate) started: u64,
     pub(crate) revision: u64,
+    /// A friendly display name, set from the library. Empty means unset, in
+    /// which case a reader shows `file` instead.
+    pub(crate) name: String,
+    /// The library's organizing tag for this recording. Empty means unfiled.
+    pub(crate) folder: String,
+}
+
+impl Recording {
+    /// Apply one of the library's own configuration values. Everything else a
+    /// recording carries is written by the take that names it, never by a
+    /// client request -- see [`SharedState::name_recording`].
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) -> bool {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return false;
+        };
+
+        match field {
+            ConfigField::Name => match value.as_string() {
+                Some(name) if name != self.name => {
+                    self.name = name;
+                    true
+                }
+                _ => false,
+            },
+            ConfigField::Folder => match value.as_string() {
+                Some(folder) if folder != self.folder => {
+                    self.folder = folder;
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
 }
 
 impl Snippet {
@@ -1256,6 +1290,8 @@ impl<'a> SharedState<'a> {
                 frames: 0,
                 started,
                 revision: 0,
+                name: String::new(),
+                folder: String::new(),
             },
         );
 
@@ -1353,6 +1389,8 @@ impl<'a> SharedState<'a> {
                 frames: imported.frames,
                 started,
                 revision: 0,
+                name: String::new(),
+                folder: String::new(),
             },
         );
 
@@ -3249,6 +3287,66 @@ impl<'a> SharedState<'a> {
     /// Every recording, for a bulk re-sync and for persistence.
     pub(crate) fn recordings(&self) -> &Mutex<HashMap<RecordingId, Recording>> {
         &self.inner.recordings
+    }
+
+    /// Store one of the library's own configuration values for a recording:
+    /// its display name, or the folder it is filed under.
+    pub(crate) fn set_recording_config(
+        &self,
+        recording_id: RecordingId,
+        key: ConfigKey,
+        value: Value,
+    ) {
+        {
+            let mut recordings = self.inner.recordings.lock();
+
+            let Some(recording) = recordings.get_mut(&recording_id) else {
+                return;
+            };
+
+            if !recording.set_config(key, &value) {
+                return;
+            }
+        }
+
+        self.notify(ClientEvent::RecordingUpdated(recording_id));
+    }
+
+    /// Every recording the desk holds, whether or not a live take still plays
+    /// it, each with the takes that do.
+    pub(crate) fn library_recordings(&self) -> Vec<api::LibraryRecording> {
+        let mut uses: HashMap<RecordingId, Vec<api::LibraryUse>> = HashMap::new();
+
+        for track in self.inner.tracks.lock().values() {
+            for snippet in track.snippets.values() {
+                uses.entry(snippet.recording_id())
+                    .or_default()
+                    .push(api::LibraryUse {
+                        track_id: track.id,
+                        snippet_id: snippet.id,
+                    });
+            }
+        }
+
+        self.inner
+            .recordings
+            .lock()
+            .values()
+            .filter(|r| !r.file.is_empty())
+            .map(|r| api::LibraryRecording {
+                recording_id: r.id,
+                file: r.file.clone(),
+                name: r.name.clone(),
+                folder: r.folder.clone(),
+                rate: r.rate,
+                signal: r.signal,
+                channels: r.channels,
+                format: r.format,
+                frames: r.frames,
+                started: r.started,
+                uses: uses.remove(&r.id).unwrap_or_default(),
+            })
+            .collect()
     }
 
     /// The tracks settings, as stored.

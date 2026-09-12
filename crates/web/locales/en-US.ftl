@@ -1368,6 +1368,8 @@ window-routing = Routing
 window-tracks = Tracks
 toolbar-tracks = Show the recording tracks
 toolbar-player = Show the take player, for listening back to one take
+window-library = Library
+toolbar-library = Browse every recording
 tracks-source-none = No tap
 toolbar-clear-solo = Clear solo
 toolbar-clear-solo-hint = Clear all solo selections
@@ -2111,6 +2113,8 @@ err-playing-take = Playing a take
 err-reading-midi = Reading MIDI traffic
 err-revealing-take = Opening a take's folder
 err-rebuilding-peaks = Rebuilding a take's waveform
+err-reading-library = Reading the library
+err-updating-library = Updating the library
 tracks-snap = Snap to grid lines, take edges and the playhead
 tracks-grid = Grid
 tracks-grid-none-hint = Snap to take edges and the playhead only
@@ -2239,6 +2243,17 @@ retired-remove-prompt = Remove `{ $name }` from disk?
 retired-remove-cost = The audio is deleted for good and cannot be brought back.
 retired-remove-all-action = Remove all from disk
 retired-remove-all-prompt = Remove all { $count } set-aside takes from disk?
+
+## Library (library.rs)
+
+library-name = Name
+library-folder = Folder
+library-unfiled = Unfiled
+library-unused = Not used
+library-folder-filter = Folder
+library-all-folders = All folders
+library-empty = No recordings yet.
+library-when-unknown = Unknown
 
 # One mapping's own window: the form the row is too narrow to hold.
 tracks-fade-in = Fade in

@@ -843,6 +843,18 @@ api::define! {
         impl Request for RebuildPeaksRequest;
         type Response<'de> = RebuildPeaksResponse;
     }
+
+    pub type SetRecordingConfig;
+    impl Endpoint for SetRecordingConfig {
+        impl Request for SetRecordingConfigRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type LibraryRecordings;
+    impl Endpoint for LibraryRecordings {
+        impl Request for LibraryRecordingsRequest;
+        type Response<'de> = LibraryRecordingsResponse;
+    }
 }
 
 macro_rules! id {

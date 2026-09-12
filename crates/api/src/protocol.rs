@@ -2437,6 +2437,18 @@ pub struct RecordingUpdatedEvent {
     /// for word the one it already asked and it would never ask again.
     #[musli(default)]
     pub revision: u64,
+    /// When this recording was made, in epoch milliseconds. Already stamped
+    /// into `file`'s own leading timestamp; carried here too so a reader never
+    /// has to parse a filename to say when a recording was made.
+    #[musli(default)]
+    pub started: u64,
+    /// A friendly display name, independent of `file`. Empty means unset, in
+    /// which case a reader shows `file` instead.
+    #[musli(default)]
+    pub name: String,
+    /// The library's organizing tag for this recording. Empty means unfiled.
+    #[musli(default)]
+    pub folder: String,
 }
 
 /// A recording is gone, and so is its file.
@@ -2611,4 +2623,49 @@ pub struct RebuildPeaksRequest {
 #[derive(Debug, Default, Encode, Decode)]
 pub struct RebuildPeaksResponse {
     pub rebuilt: bool,
+}
+
+/// Rename a recording, or move it into a different library folder.
+#[derive(Debug, Encode, Decode)]
+#[musli(global)]
+pub struct SetRecordingConfigRequest {
+    pub recording_id: RecordingId,
+    pub key: ConfigKey,
+    pub value: Value,
+}
+
+/// Ask for every recording the desk holds, whether or not a live take still
+/// plays it.
+#[derive(Debug, Encode, Decode)]
+pub struct LibraryRecordingsRequest;
+
+/// One take that plays a library recording, named for display without a
+/// second round trip: the client already has every track synced, but a
+/// recording's own takes are only ever pushed to it reactively.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct LibraryUse {
+    pub track_id: TrackId,
+    pub snippet_id: SnippetId,
+}
+
+/// One recording, as the library browses it.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub struct LibraryRecording {
+    pub recording_id: RecordingId,
+    pub file: String,
+    pub name: String,
+    pub folder: String,
+    pub rate: u32,
+    pub signal: Signal,
+    pub channels: u8,
+    pub format: SampleFormat,
+    pub frames: u64,
+    pub started: u64,
+    pub uses: Vec<LibraryUse>,
+}
+
+/// Every recording the desk holds.
+#[derive(Debug, Encode, Decode)]
+pub struct LibraryRecordingsResponse {
+    pub recordings: Vec<LibraryRecording>,
 }

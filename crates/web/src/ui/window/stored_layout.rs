@@ -178,6 +178,7 @@ enum StoredWindowKind {
     Controllers,
     Keyboard,
     Player,
+    Library,
 }
 
 /// A routing window's filter, as stored.
@@ -381,6 +382,7 @@ impl StoredWindow {
             WindowKind::Logs => (StoredWindowKind::Logs, None),
             WindowKind::Keyboard => (StoredWindowKind::Keyboard, None),
             WindowKind::Player => (StoredWindowKind::Player, None),
+            WindowKind::Library => (StoredWindowKind::Library, None),
             WindowKind::Midi(only) => (
                 StoredWindowKind::Midi,
                 only.map(|controller| controller.to_string()),
@@ -508,6 +510,7 @@ impl StoredWindow {
             StoredWindowKind::Logs => WindowKind::Logs,
             StoredWindowKind::Keyboard => WindowKind::Keyboard,
             StoredWindowKind::Player => WindowKind::Player,
+            StoredWindowKind::Library => WindowKind::Library,
             StoredWindowKind::Midi => {
                 WindowKind::Midi(self.view.as_deref().and_then(|view| view.parse().ok()))
             }

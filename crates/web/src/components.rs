@@ -125,6 +125,9 @@ pub(crate) use self::keyboard::Keyboard;
 mod clear_solo;
 pub(crate) use self::clear_solo::ClearSolo;
 
+mod library;
+pub(crate) use self::library::Library;
+
 mod seam;
 
 mod rta;

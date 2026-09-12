@@ -1438,6 +1438,9 @@ async fn handler(
             format: r.format,
             frames: r.frames,
             revision: r.revision,
+            started: r.started,
+            name: r.name.clone(),
+            folder: r.folder.clone(),
         })
     }
 
@@ -2698,6 +2701,23 @@ impl ws::Handler for MyHandler {
                 ));
 
                 outgoing.write(api::Empty);
+            }
+            api::Request::SetRecordingConfig => {
+                let Some(request) = incoming.read::<api::SetRecordingConfigRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_recording_config(request.recording_id, request.key, request.value);
+                outgoing.write(api::Empty);
+            }
+            api::Request::LibraryRecordings => {
+                if incoming.read::<api::LibraryRecordingsRequest>().is_none() {
+                    return Ok(());
+                }
+
+                outgoing.write(api::LibraryRecordingsResponse {
+                    recordings: shared.library_recordings(),
+                });
             }
             api::Request::AddGraphLink => {
                 let Some(request) = incoming.read::<api::AddGraphLinkRequest>() else {

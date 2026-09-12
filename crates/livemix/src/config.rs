@@ -973,6 +973,8 @@ pub(crate) struct Recording {
     pub(crate) format: api::SampleFormat,
     pub(crate) frames: u64,
     pub(crate) started: u64,
+    pub(crate) name: String,
+    pub(crate) folder: String,
 }
 
 impl Recording {
@@ -1018,6 +1020,16 @@ impl Recording {
                     self.started = started.max(0) as u64;
                 }
             }
+            ConfigField::Name => {
+                if let Some(name) = value.as_string() {
+                    self.name = name;
+                }
+            }
+            ConfigField::Folder => {
+                if let Some(folder) = value.as_string() {
+                    self.folder = folder;
+                }
+            }
             _ => {}
         }
     }
@@ -1034,6 +1046,8 @@ impl Recording {
             frames: self.frames,
             started: self.started,
             revision: 0,
+            name: self.name.clone(),
+            folder: self.folder.clone(),
         }
     }
 }

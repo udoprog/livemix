@@ -19,7 +19,7 @@ use crate::components::FIRST_VIEW;
 use crate::components::controllers;
 use crate::components::{
     AnalyzerConfig, Ask, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, Feeding,
-    Flow, InlineToggle, Inspector, Keyboard, Logs, MAX_ASKING_PASSES, MeterConfig,
+    Flow, InlineToggle, Inspector, Keyboard, Library, Logs, MAX_ASKING_PASSES, MeterConfig,
     MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings, MixView, MixViewId, Plugins,
     Raw, RelatedItem, Release, Routing, Rta, RtaView, Rules, Section, Select, SessionConfig,
     Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings, SurfaceView, Tracks,
@@ -61,6 +61,7 @@ pub(crate) enum WindowKind {
     Keyboard,
     Session,
     Player,
+    Library,
 }
 
 mod routing;
@@ -410,6 +411,7 @@ impl WindowKind {
             WindowKind::Tracks => (1024.0, 480.0),
             WindowKind::Plugin(..) => (560.0, 608.0),
             WindowKind::Player => (480.0, 480.0),
+            WindowKind::Library => (720.0, 560.0),
         };
 
         WinUi {
@@ -446,6 +448,7 @@ impl WindowKind {
             WindowKind::Logs => AttrValue::Static("logs"),
             WindowKind::Keyboard => AttrValue::Static("keyboard"),
             WindowKind::Player => AttrValue::Static("player"),
+            WindowKind::Library => AttrValue::Static("library"),
             WindowKind::Midi(..) => AttrValue::Static("midi"),
             WindowKind::MidiMapping(id) => AttrValue::from(format!("midi-mapping:{id}")),
             WindowKind::MidiMonitor(..) => AttrValue::Static("midi-monitor"),
@@ -538,6 +541,7 @@ impl WindowKind {
             WindowKind::Logs => "document-text",
             WindowKind::Keyboard => "musical-note",
             WindowKind::Player => "play",
+            WindowKind::Library => "rectangle-stack",
             WindowKind::Midi(..) => "musical-note",
             WindowKind::MidiMapping(_) => "adjustments-horizontal",
             WindowKind::MidiMonitor(..) => "signal",
@@ -571,6 +575,7 @@ impl WindowKind {
             WindowKind::Logs => l10n.text("window-logs"),
             WindowKind::Keyboard => l10n.text("window-keyboard"),
             WindowKind::Player => l10n.text("tracks-take-player"),
+            WindowKind::Library => l10n.text("window-library"),
             WindowKind::Midi(..) => l10n.text("window-midi"),
             WindowKind::MidiMapping(_) => l10n.text("window-midi-mapping"),
             WindowKind::MidiMonitor(..) => l10n.text("window-midi-monitor"),
