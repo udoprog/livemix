@@ -336,6 +336,40 @@ fn take_player_load_errors_and_nonfinite_samples_do_not_reach_the_mix() {
     assert_eq!(render(&mut player.attach(), 48_000), [0.0, 0.0, 0.5, 0.0]);
 }
 
+/// The path a person actually hits: `Player::load`, not `wav::Reader`
+/// directly. A finished take whose declared data size wrapped past 4 GiB (or
+/// was merely patched down, here, to something a test can hold in memory)
+/// must still load its true, full length rather than stopping wherever the
+/// wrapped 32-bit field says it did.
+#[test]
+fn take_player_load_recovers_a_wrapped_declared_size() {
+    let memory = Memory::new();
+    let path = Path::new("/takes/wrapped.wav");
+    let samples: Vec<_> = (0..100).map(|n| n as f32 / 100.0).collect();
+    wav(&memory, path, 1, &samples);
+    let mut bytes = memory.read(path).unwrap();
+    let data_at = bytes.windows(4).position(|w| w == b"data").unwrap();
+    // Patch the data chunk's own declared size down, as a wrapped 32-bit
+    // counter would leave it: far smaller than the bytes actually present,
+    // but still a whole number of frames.
+    bytes[data_at + 4..data_at + 8].copy_from_slice(&8u32.to_le_bytes());
+    memory.write(path, &bytes).unwrap();
+
+    let player = Player::load(&memory, path).unwrap();
+    assert_eq!(
+        player.state(48_000).frames,
+        samples.len() as u64,
+        "wrapped size should not have been trusted"
+    );
+    player.command(Command::Play);
+    let mut playback = player.attach();
+    let mut rendered = Vec::new();
+    while rendered.len() < samples.len() {
+        rendered.extend(render(&mut playback, 48_000));
+    }
+    assert_eq!(rendered[..samples.len()], samples);
+}
+
 #[tokio::test]
 async fn take_player_load_and_control_preserve_bus_identity_and_reject_stale_loads() {
     let config = crate::config::Config::new();
