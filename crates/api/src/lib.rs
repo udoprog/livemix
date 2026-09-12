@@ -727,6 +727,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetSnippetName;
+    impl Endpoint for SetSnippetName {
+        impl Request for SetSnippetNameRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type Undo;
     impl Endpoint for Undo {
         impl Request for UndoRequest;

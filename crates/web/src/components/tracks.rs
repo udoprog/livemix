@@ -12,9 +12,9 @@ use musli_web::web03::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, ConfigTarget, ControlAddress, Grab, GridMenu, Note, NoteKey, PianoRoll, Pitch,
-    QuantizeMenu, Readout, RollBand, Rotary, Swatch, TransportBar, Waveform, block_row, menu_row,
-    quantize_label, timecode,
+    Block, ConfigTarget, ControlAddress, Grab, GridMenu, NameField, Note, NoteKey, PianoRoll,
+    Pitch, QuantizeMenu, Readout, RollBand, Rotary, Swatch, TransportBar, Waveform, block_row,
+    menu_row, quantize_label, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -923,6 +923,7 @@ pub(crate) enum Msg {
     ToggleArm(TrackId),
     ToggleMute(TrackId),
     ToggleTakeMute(SnippetId),
+    RenameTake(SnippetId, String),
     SetGain(TrackId, f32),
     Configure(TrackId),
     AddOn(TrackTarget),
@@ -1509,6 +1510,10 @@ impl Component for Tracks {
 
                 self.global.set_snippet_mute(snippet_id, !muted);
                 true
+            }
+            Msg::RenameTake(snippet_id, name) => {
+                self.global.set_snippet_name(snippet_id, &name);
+                false
             }
             Msg::SetGain(track_id, gain) => {
                 let Some(state) = self.track_state(track_id) else {
@@ -3747,6 +3752,7 @@ mod tests {
             recording: false,
             muted: false,
             parts: vec![api::parts::whole(RecordingId::new(1), 0, len)],
+            name: String::new(),
         };
 
         let a = take(1, 0, 100, 0);

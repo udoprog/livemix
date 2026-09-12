@@ -427,6 +427,9 @@ pub(crate) struct Snippet {
     pub(crate) recording: bool,
     pub(crate) muted: bool,
     pub(crate) parts: Vec<Part>,
+    /// Called something of its own, or empty to fall back to the name of the
+    /// recording it plays.
+    pub(crate) name: String,
 }
 
 impl Snippet {
@@ -3588,6 +3591,20 @@ impl Global {
         self.send(
             Message::UpdatingMix,
             api::SetSnippetMuteRequest { snippet_id, muted },
+        );
+    }
+
+    /// Call a take something, or take the name off again, which falls back to
+    /// naming it after the recording it plays.
+    pub(crate) fn set_snippet_name(&self, snippet_id: SnippetId, name: &str) {
+        let name = name.trim();
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetSnippetNameRequest {
+                snippet_id,
+                name: name.to_owned(),
+            },
         );
     }
 

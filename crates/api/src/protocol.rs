@@ -929,6 +929,14 @@ pub struct SetSnippetMuteRequest {
     pub muted: bool,
 }
 
+/// Call a take something, or take the name off again -- which falls back to
+/// naming it after the recording it plays.
+#[derive(Debug, Encode, Decode)]
+pub struct SetSnippetNameRequest {
+    pub snippet_id: SnippetId,
+    pub name: String,
+}
+
 /// Step back or forward through the history of take edits.
 #[derive(Debug, Encode, Decode)]
 pub struct UndoRequest {
@@ -2393,6 +2401,8 @@ pub struct SnippetUpdatedEvent {
     pub recording: bool,
     pub muted: bool,
     pub parts: Vec<SnippetPart>,
+    #[musli(default)]
+    pub name: String,
 }
 
 /// One stretch of one recording inside a take, as it crosses the wire. See

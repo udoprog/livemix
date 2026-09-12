@@ -559,6 +559,19 @@ impl Tracks {
                             reveal_test="take-reveal"
                         />
                     </menu-identity>
+
+                    <menu-label
+                        data-test="take-name-label"
+                        title={self.l10n.text("tracks-take-name-hint")}
+                    >
+                        {self.l10n.text("tracks-take-name")}
+                    </menu-label>
+                    <NameField
+                        test="take-rename"
+                        name={AttrValue::from(snippet.name.clone())}
+                        placeholder={AttrValue::from(recording.file.clone())}
+                        oncommit={link.callback(move |name: String| Msg::RenameTake(snippet_id, name))}
+                    />
                 }
 
                 if let Some(recording) = recording {

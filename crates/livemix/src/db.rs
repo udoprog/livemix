@@ -2087,6 +2087,7 @@ pub(crate) fn snippet_value(s: &crate::shared::Snippet, field: ConfigField) -> O
         ConfigField::Parts => api::parts::encode(&s.parts)?,
         ConfigField::Ord => Value::i64(i64::from(s.ord)),
         ConfigField::Mute => Value::i64(i64::from(s.muted)),
+        ConfigField::Name => Value::from(s.name.clone()),
         _ => return None,
     })
 }
@@ -2788,6 +2789,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 at: 0,
                 ord: 0,
                 muted: false,
+                name: String::new(),
                 parts: None,
             },
         );

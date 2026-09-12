@@ -393,11 +393,12 @@ impl ConfigField {
 
     /// A take's settings, including its complete versioned parts collection.
     /// Its lane and first recording remain in the identity row.
-    pub const SNIPPET_ROW: [ConfigField; 4] = [
+    pub const SNIPPET_ROW: [ConfigField; 5] = [
         ConfigField::At,
         ConfigField::Parts,
         ConfigField::Ord,
         ConfigField::Mute,
+        ConfigField::Name,
     ];
 
     /// Everything one recording keeps in `recording_config`, which is

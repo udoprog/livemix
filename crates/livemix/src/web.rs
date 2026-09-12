@@ -1464,6 +1464,7 @@ async fn handler(
                     fade_shape: part.fade_shape,
                 })
                 .collect(),
+            name: s.name.clone(),
         })
     }
 
@@ -2826,6 +2827,14 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.set_snippet_mute(request.snippet_id, request.muted);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetSnippetName => {
+                let Some(request) = incoming.read::<api::SetSnippetNameRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_snippet_name(request.snippet_id, &request.name);
                 outgoing.write(api::Empty);
             }
             api::Request::RemoveTrack => {

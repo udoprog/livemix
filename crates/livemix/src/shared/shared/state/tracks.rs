@@ -486,6 +486,13 @@ pub struct Snippet {
     pub(crate) recording: bool,
     pub(crate) muted: bool,
     pub(crate) parts: Vec<Part>,
+    /// Called something of its own, or empty to fall back to the name of the
+    /// recording it plays. Independent of every other take on the same
+    /// recording -- a split take's two halves are separate ids and so keep
+    /// separate names from the moment they part, even though each starts out
+    /// carrying the name the whole take had.
+    #[musli(default)]
+    pub(crate) name: String,
 }
 
 /// One recording: a file on the disk, and what it holds.
@@ -525,6 +532,7 @@ impl Snippet {
             recording,
             muted: false,
             parts: vec![api::parts::whole(recording_id, offset, len)],
+            name: String::new(),
         }
     }
 
@@ -1587,6 +1595,7 @@ impl<'a> SharedState<'a> {
                 recording: false,
                 muted: snippet.muted,
                 parts: snippet.parts.clone(),
+                name: snippet.name.clone(),
             };
 
             tracks.get_mut(&to)?.snippets.insert(copy_id, copy);
@@ -2225,6 +2234,39 @@ impl<'a> SharedState<'a> {
         self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
     }
 
+    /// Call a take something, or take the name off again, which falls back to
+    /// naming it after the recording it plays. Unlike [`Self::set_snippet_mute`]
+    /// this is not a history step: a name is cosmetic, not an arrangement edit,
+    /// so undoing or redoing something else never moves it -- the same as a
+    /// plugin's own name.
+    pub(crate) fn set_snippet_name(&self, snippet_id: SnippetId, name: &str) {
+        let name = name.trim();
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(snippet) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+            else {
+                return;
+            };
+
+            if snippet.name == name {
+                return;
+            }
+
+            snippet.name.clear();
+            snippet.name.push_str(name);
+        }
+
+        self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
     /// **Join two takes into one, crossfading where they overlap.**
     pub(crate) fn join_run(&self, snippets: &[SnippetId], shape: api::FadeShape) {
         let mut ordered = snippets.to_vec();
@@ -2354,6 +2396,7 @@ impl<'a> SharedState<'a> {
             let at = snippet.at;
             let ord = snippet.ord;
             let muted = snippet.muted;
+            let name = snippet.name.clone();
 
             let rest = snippet.parts.split_off(1);
 
@@ -2380,6 +2423,7 @@ impl<'a> SharedState<'a> {
                         recording: false,
                         muted,
                         parts: vec![part],
+                        name: name.clone(),
                     },
                 );
 
@@ -2570,6 +2614,7 @@ impl<'a> SharedState<'a> {
                 recording: false,
                 muted: snippet.muted,
                 parts: snippet.split_parts(head),
+                name: snippet.name.clone(),
             };
 
             track.snippets.insert(tail_id, tail);

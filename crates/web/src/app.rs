@@ -1365,6 +1365,7 @@ impl Component for App {
                         recording,
                         muted,
                         parts,
+                        name,
                     }) => {
                         let mut tracks = self.global.tracks().borrow_mut();
 
@@ -1379,6 +1380,7 @@ impl Component for App {
                             recording,
                             muted,
                             parts,
+                            name,
                         };
 
                         if track.snippets.get(&snippet_id) == Some(&snippet) {

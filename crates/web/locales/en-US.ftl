@@ -1453,6 +1453,8 @@ tracks-take-users-hint = { $count ->
     }
 tracks-take-copy-path = Copy recording path on the server
 tracks-take-reveal = Open the recording's folder on the server
+tracks-take-name = Name
+tracks-take-name-hint = Renaming a take does not rename or move its file.
 tracks-import = Import a WAV at the playhead. Sample rate and format are preserved.
 tracks-import-label = Import
 tracks-settings-open = Open this track's settings

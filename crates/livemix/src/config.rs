@@ -957,6 +957,7 @@ pub(crate) struct Snippet {
     pub(crate) at: u64,
     pub(crate) ord: u32,
     pub(crate) muted: bool,
+    pub(crate) name: String,
     /// None means the collection was missing or rejected; the load drops the take.
     pub(crate) parts: Option<Vec<shared::Part>>,
 }
@@ -1061,6 +1062,11 @@ impl Snippet {
                     self.muted = muted;
                 }
             }
+            ConfigField::Name => {
+                if let Some(name) = value.as_string() {
+                    self.name = name;
+                }
+            }
             _ => {}
         }
     }
@@ -1073,6 +1079,7 @@ impl Snippet {
             muted: self.muted,
             recording: false,
             parts: self.parts.clone().unwrap_or_default(),
+            name: self.name.clone(),
         }
     }
 }
@@ -1217,6 +1224,7 @@ mod tests {
             at: 0,
             ord: 0,
             muted: false,
+            name: String::new(),
             parts: None,
         }
     }
