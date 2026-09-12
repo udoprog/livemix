@@ -1,16 +1,17 @@
 use super::*;
 use crate::mixer::testing::{Rig, Target};
 use crate::storage::Memory;
+use crate::tracks::wav;
 use api::{Kind, TakePlayerCommand as Command};
 
 fn wav(memory: &Memory, path: &Path, channels: u16, samples: &[f32]) {
-    let mut writer = hound::WavWriter::new(
+    let mut writer = wav::Writer::new(
         memory.create(path).unwrap(),
-        hound::WavSpec {
+        wav::WavSpec {
             channels,
             sample_rate: 48_000,
             bits_per_sample: 32,
-            sample_format: hound::SampleFormat::Float,
+            sample_format: wav::SampleFormat::Float,
         },
     )
     .unwrap();

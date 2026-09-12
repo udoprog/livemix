@@ -367,21 +367,67 @@ async fn export_file(driver: &TestDriver, name: &str) -> Result<Vec<u8>> {
     Ok(std::fs::read(path)?)
 }
 
+/// The channels, sample rate and 32-bit float samples a WAV holds -- enough to
+/// check an export, which is always this crate's own 32-bit float output, so
+/// there is no need for a general-purpose reader here. Walks chunks generically
+/// so it does not care whether `fmt ` is the plain 16-byte shape or the
+/// 40-byte `WAVEFORMATEXTENSIBLE` one, or whether a reserved chunk sits ahead
+/// of `data`.
+fn read_wav_f32(bytes: &[u8]) -> Result<(u16, u32, Vec<f32>)> {
+    ensure!(bytes.len() >= 12, "too short to be a WAV");
+    ensure!(
+        matches!(&bytes[0..4], b"RIFF" | b"RF64") && &bytes[8..12] == b"WAVE",
+        "not a WAV"
+    );
+
+    let mut at = 12usize;
+    let mut channels = None;
+    let mut rate = None;
+
+    loop {
+        ensure!(bytes.len() - at >= 8, "WAV ended before its data chunk");
+        let id = &bytes[at..at + 4];
+        let size = u32::from_le_bytes(bytes[at + 4..at + 8].try_into()?) as usize;
+        at += 8;
+
+        if id == b"fmt " {
+            ensure!(bytes.len() - at >= size, "truncated fmt chunk");
+            let fmt = &bytes[at..at + size];
+            let tag = u16::from_le_bytes(fmt[0..2].try_into()?);
+            let sub_tag = if tag == 0xFFFE {
+                u16::from_le_bytes(fmt[24..26].try_into()?)
+            } else {
+                tag
+            };
+            ensure!(sub_tag == 3, "not a 32-bit float WAV: format tag {sub_tag}");
+            channels = Some(u16::from_le_bytes(fmt[2..4].try_into()?));
+            rate = Some(u32::from_le_bytes(fmt[4..8].try_into()?));
+        } else if id == b"data" {
+            let channels = channels.context("WAV data arrived before its fmt chunk")?;
+            let rate = rate.context("WAV data arrived before its fmt chunk")?;
+            let data = &bytes[at..(at + size).min(bytes.len())];
+            let samples = data
+                .chunks_exact(4)
+                .map(|s| f32::from_le_bytes(s.try_into().unwrap()))
+                .collect();
+            return Ok((channels, rate, samples));
+        }
+
+        at += size + (size & 1);
+    }
+}
+
 fn exported_wav(bytes: &[u8], frames: u32) -> Result<()> {
-    let mut wav = hound::WavReader::new(std::io::Cursor::new(bytes))?;
+    let (channels, rate, samples) = read_wav_f32(bytes)?;
     ensure!(
-        wav.spec().channels == 1 && wav.spec().sample_rate == 44_100,
-        "export changed the imported audio format: {:?}",
-        wav.spec()
+        channels == 1 && rate == 44_100,
+        "export changed the imported audio format: {channels} channels at {rate} Hz"
     );
     ensure!(
-        wav.duration() == frames,
+        samples.len() as u32 == frames,
         "export has {} frames, expected {frames}",
-        wav.duration()
+        samples.len()
     );
-    let samples = wav
-        .samples::<f32>()
-        .collect::<std::result::Result<Vec<_>, _>>()?;
     for (n, sample) in samples.into_iter().enumerate() {
         let expected = ((n % 2_000) as i32 * 16 - 16_000) as f32 / 32768.0;
         ensure!(

@@ -56,6 +56,33 @@ async fn prefix(driver: &TestDriver) -> Result<Vec<(u64, f64)>> {
     Ok(prefix)
 }
 
+/// A mono, 16-bit WAV of `frames` frames, one sample at a time from `sample_at`
+/// -- built the same way `Session::wav` builds its own fixtures, since this
+/// test needs a specific transient pattern that helper does not.
+fn wav_i16_mono(rate: u32, frames: u32, sample_at: impl Fn(u32) -> i16) -> Vec<u8> {
+    let bytes = 2 * frames;
+
+    let mut wav = Vec::with_capacity(44 + bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&bytes.to_le_bytes());
+
+    for frame in 0..frames {
+        wav.extend_from_slice(&sample_at(frame).to_le_bytes());
+    }
+
+    wav
+}
+
 pub async fn a_quiet_bucket_append_preserves_the_earlier_transient(
     driver: &mut TestDriver,
     session: &mut Session,
@@ -64,25 +91,13 @@ pub async fn a_quiet_bucket_append_preserves_the_earlier_transient(
     driver.set_local_storage("tracks-view", "75 0").await?;
     one_lane(driver).await?;
     let file = session.write_wav("transient.wav", 48_000, 0)?;
-    let mut wav = hound::WavWriter::create(
-        &file,
-        hound::WavSpec {
-            channels: 1,
-            sample_rate: 48_000,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        },
-    )?;
-    for frame in 0..4097 * 1024 {
-        let sample: i16 = match frame {
-            n if n == 101 * 1024 => 32767,
-            n if n == 101 * 1024 + 1 => -24576,
-            n if n % 2 == 0 => 3277,
-            _ => -3277,
-        };
-        wav.write_sample(sample)?;
-    }
-    wav.finalize()?;
+    let bytes = wav_i16_mono(48_000, 4097 * 1024, |frame| match frame {
+        n if n == 101 * 1024 => 32767,
+        n if n == 101 * 1024 + 1 => -24576,
+        n if n % 2 == 0 => 3277,
+        _ => -3277,
+    });
+    std::fs::write(&file, &bytes)?;
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
     driver

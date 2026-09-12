@@ -36,11 +36,13 @@ use api::RecordingId;
 
 use crate::storage::{Handle, Storage};
 
+use super::wav;
+
 pub(crate) mod incremental;
 
 /// A take being written, and one being read.
-pub(crate) type Writer = hound::WavWriter<BufWriter<Box<dyn Handle>>>;
-pub(crate) type Reader = hound::WavReader<BufReader<Box<dyn Handle>>>;
+pub(crate) type Writer = wav::Writer<BufWriter<Box<dyn Handle>>>;
+pub(crate) type Reader = wav::Reader<BufReader<Box<dyn Handle>>>;
 use musli::{Decode, Encode};
 
 /// How many frames one bucket of the finest level stands for, and how many
@@ -441,25 +443,26 @@ pub(crate) fn peaks_path(directory: &Path, stem: &str) -> PathBuf {
 
 /// The WAV specification livemix writes: 32-bit float, at the graph's own rate.
 #[inline]
-pub(crate) fn spec(rate: u32, channels: u8) -> hound::WavSpec {
-    hound::WavSpec {
+pub(crate) fn spec(rate: u32, channels: u8) -> wav::WavSpec {
+    wav::WavSpec {
         channels: u16::from(channels.max(1)),
         sample_rate: rate,
         bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
+        sample_format: wav::SampleFormat::Float,
     }
 }
 
 /// How many bytes of audio a take's WAV is let hold before it is closed out and
 /// a fresh one started in its place.
 ///
-/// RIFF/WAVE stores the RIFF and data chunk sizes as unsigned 32-bit integers,
-/// so a take whose raw audio passes 4 GiB wraps those fields silently -- hound
-/// does not error, and it does not fall back to a 64-bit-capable container
-/// (RF64/BW64). The margin below the true `u32::MAX` ceiling is generous
-/// headroom for the header itself and for however much a single drain of the
-/// capture ring adds in one pass, so the take that trips this closes with a
-/// valid, fully readable header rather than a wrapped one.
+/// [`wav::Writer`] can describe a take of any size by upgrading to RF64, so
+/// this is no longer needed to avoid a wrapped header -- it now exists to keep
+/// an ordinary take's file small and in the plain-RIFF shape every tool reads,
+/// rather than pushing routine recordings into a format fewer of them do. The
+/// margin below the true `u32::MAX` ceiling is generous headroom for the
+/// header itself and for however much a single drain of the capture ring adds
+/// in one pass, so the take that trips this closes with a valid, fully
+/// readable header rather than one right at the edge.
 const WAV_SAFE_DATA_BYTES: u64 = u32::MAX as u64 - 64 * 1024 * 1024;
 
 /// The most frames of `channels`-wide, 32-bit-float audio one take's WAV is let
@@ -480,7 +483,7 @@ pub(crate) fn create(
         .create(path)
         .with_context(|| anyhow::anyhow!("Creating {}", path.display()))?;
 
-    hound::WavWriter::new(BufWriter::new(file), spec(rate, channels))
+    wav::Writer::new(BufWriter::new(file), spec(rate, channels))
         .with_context(|| anyhow::anyhow!("Opening {} for writing", path.display()))
 }
 
@@ -490,7 +493,7 @@ pub(crate) fn open(storage: &dyn Storage, path: &Path) -> Result<Reader> {
         .open(path)
         .with_context(|| anyhow::anyhow!("Opening {}", path.display()))?;
 
-    hound::WavReader::new(BufReader::new(file))
+    wav::Reader::new(BufReader::new(file))
         .with_context(|| anyhow::anyhow!("Reading the header of {}", path.display()))
 }
 
@@ -504,7 +507,7 @@ pub(crate) fn read_frames(
     let channels = usize::from(reader.spec().channels.max(1));
 
     reader
-        .seek(u32::try_from(offset).unwrap_or(u32::MAX))
+        .seek(offset)
         .with_context(|| anyhow::anyhow!("Seeking to frame {offset}"))?;
 
     let mut read = 0;

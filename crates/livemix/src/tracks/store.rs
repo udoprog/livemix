@@ -1352,7 +1352,7 @@ mod tests {
     use crate::config::Config;
     use crate::shared::Shared;
 
-    use super::super::{Format, Formats, RING_SECONDS, Ring};
+    use super::super::{Format, Formats, RING_SECONDS, Ring, wav};
     use super::{PeakWriter, Store, file};
 
     /// One part to render, with no fades on it: the ordinary take, and the
@@ -2585,8 +2585,8 @@ mod tests {
         let wavs = rig.files_with("wav")?;
         assert_eq!(wavs.len(), 1);
         let bytes = files.storage().read(&wavs[0])?;
-        let mut wav = hound::WavReader::new(std::io::Cursor::new(bytes))?;
-        let samples = wav.samples::<f32>().collect::<Result<Vec<_>, _>>()?;
+        let mut reader = wav::Reader::new(std::io::Cursor::new(bytes))?;
+        let samples = reader.samples::<f32>().collect::<Result<Vec<_>, _>>()?;
         assert_eq!(samples.len(), 2048);
         assert!(samples[..1024].iter().all(|&sample| sample == 0.25));
         assert!(samples[1024..].iter().all(|&sample| sample == 0.5));
@@ -3087,7 +3087,7 @@ mod tests {
         let rendered = super::super::export::render(&rig.shared, both)?
             .expect("a lane holding an audio take renders it");
 
-        let spec = hound::WavReader::new(std::io::Cursor::new(rendered.bytes))?.spec();
+        let spec = wav::Reader::new(std::io::Cursor::new(rendered.bytes))?.spec();
 
         assert_eq!(spec.sample_rate, 48_000);
         assert_eq!(spec.channels, 2);
@@ -3159,7 +3159,7 @@ mod tests {
 
         assert!(rendered[0].name.ends_with(".wav"));
 
-        let mut reader = hound::WavReader::new(std::io::Cursor::new(rendered[0].bytes.clone()))?;
+        let mut reader = wav::Reader::new(std::io::Cursor::new(rendered[0].bytes.clone()))?;
         assert_eq!(reader.spec().sample_rate, 48_000);
         assert_eq!(
             reader.samples::<f32>().collect::<Result<Vec<_>, _>>()?,
@@ -3225,7 +3225,7 @@ mod tests {
             } else {
                 let rendered = take(&rig.shared, snippet)?.expect("audio WAV");
                 assert!(rendered.name.ends_with(".wav"));
-                let mut reader = hound::WavReader::new(std::io::Cursor::new(rendered.bytes))?;
+                let mut reader = wav::Reader::new(std::io::Cursor::new(rendered.bytes))?;
                 assert_eq!(reader.spec().sample_rate, 48_000);
                 assert_eq!(reader.spec().channels, 2);
                 let samples = reader.samples::<f32>().collect::<Result<Vec<_>, _>>()?;

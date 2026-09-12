@@ -286,7 +286,7 @@ mod tests {
     }
 
     /// A header is patched by going back to the start once the take is over,
-    /// which is the one thing `hound` needs a handle to be able to do.
+    /// which is the one thing a WAV writer needs a handle to be able to do.
     #[test]
     fn a_handle_seeks_and_overwrites_in_place() {
         let memory = Memory::new();

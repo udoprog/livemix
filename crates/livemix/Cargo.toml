@@ -43,7 +43,6 @@ tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["fmt"] }
 tokio = { version = "1.45", features = ["full", "net"] }
 axum = { version = "0.8", features = ["json", "ws", "tokio", "http1", "http2"] }
-hound = "3.5.1"
 # `storage` for the waveform sidecar beside each recording: compact and
 # positional, and only this build ever reads one back. The same choice, for the
 # same reason, as the timing history in the cache.

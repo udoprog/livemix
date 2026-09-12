@@ -8,7 +8,7 @@ use api::{SnippetId, TrackId};
 
 use crate::shared::Shared;
 
-use super::file;
+use super::{file, wav};
 
 /// One track, rendered.
 pub(crate) struct Rendered {
@@ -125,7 +125,7 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
     let mut cursor = std::io::Cursor::new(Vec::new());
 
     {
-        let mut writer = hound::WavWriter::new(&mut cursor, file::spec(rate, channels))
+        let mut writer = wav::Writer::new(&mut cursor, file::spec(rate, channels))
             .context("Opening the rendered take")?;
 
         let width = usize::from(channels);
@@ -231,7 +231,7 @@ pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rend
     let mut cursor = std::io::Cursor::new(Vec::new());
 
     {
-        let mut writer = hound::WavWriter::new(&mut cursor, file::spec(rate, channels.max(1)))
+        let mut writer = wav::Writer::new(&mut cursor, file::spec(rate, channels.max(1)))
             .context("Opening the exported take")?;
 
         const BLOCK: u64 = 4096;

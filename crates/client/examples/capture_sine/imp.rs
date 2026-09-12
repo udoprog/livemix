@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fs::File;
-use std::io::BufWriter;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::mem::{self, MaybeUninit};
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -29,6 +29,124 @@ const TONE: f32 = 440.0;
 struct InputBuffer {
     format: object::AudioFormat,
     buf: Vec<f32>,
+}
+
+/// A plain 32-bit-float WAV this debug tool writes its capture to, appending
+/// across ticks rather than rewriting the whole file each time. No RF64: a
+/// capture here is a short test clip, nowhere near WAV's 4 GiB ceiling.
+struct SineWav {
+    file: File,
+    channels: u16,
+    rate: u32,
+    data_bytes: u64,
+}
+
+impl SineWav {
+    const HEADER_LEN: u64 = 44;
+
+    fn create(path: &Path, channels: u16, rate: u32) -> Result<Self> {
+        let mut file = File::create(path)?;
+        Self::write_header(&mut file, channels, rate, 0)?;
+        Ok(Self {
+            file,
+            channels,
+            rate,
+            data_bytes: 0,
+        })
+    }
+
+    /// The file at `path`, positioned to append, if it is a WAV this same
+    /// writer could have produced. `Ok(None)` for anything else -- missing,
+    /// too short, or not the shape this writer understands -- which the
+    /// caller treats as reason to start fresh rather than as an error.
+    fn open(path: &Path) -> Result<Option<Self>> {
+        let mut file = match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+
+        let mut header = [0u8; Self::HEADER_LEN as usize];
+
+        if file.read_exact(&mut header).is_err() {
+            return Ok(None);
+        }
+
+        if &header[0..4] != b"RIFF" || &header[8..12] != b"WAVE" || &header[36..40] != b"data" {
+            return Ok(None);
+        }
+
+        let format_tag = u16::from_le_bytes([header[20], header[21]]);
+        let channels = u16::from_le_bytes([header[22], header[23]]);
+        let rate = u32::from_le_bytes(header[24..28].try_into().unwrap());
+        let bits = u16::from_le_bytes([header[34], header[35]]);
+
+        if format_tag != 3 || bits != 32 {
+            return Ok(None);
+        }
+
+        let data_bytes = u64::from(u32::from_le_bytes(header[40..44].try_into().unwrap()));
+        file.seek(SeekFrom::Start(Self::HEADER_LEN + data_bytes))?;
+
+        Ok(Some(Self {
+            file,
+            channels,
+            rate,
+            data_bytes,
+        }))
+    }
+
+    fn matches(&self, channels: u16, rate: u32) -> bool {
+        self.channels == channels && self.rate == rate
+    }
+
+    fn spec(&self) -> (u16, u32) {
+        (self.channels, self.rate)
+    }
+
+    fn write_sample(&mut self, sample: f32) -> Result<()> {
+        self.file.write_all(&sample.to_le_bytes())?;
+        self.data_bytes += 4;
+        Ok(())
+    }
+
+    /// Samples written so far.
+    fn len(&self) -> u64 {
+        self.data_bytes / 4
+    }
+
+    fn finalize(mut self) -> Result<()> {
+        Self::write_header(&mut self.file, self.channels, self.rate, self.data_bytes)?;
+        self.file.flush()?;
+        Ok(())
+    }
+
+    fn write_header(file: &mut File, channels: u16, rate: u32, data_bytes: u64) -> Result<()> {
+        let block_align = channels * 4;
+        let byte_rate = rate * u32::from(block_align);
+        let riff_size = 36 + data_bytes as u32;
+
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(b"RIFF")?;
+        file.write_all(&riff_size.to_le_bytes())?;
+        file.write_all(b"WAVE")?;
+        file.write_all(b"fmt ")?;
+        file.write_all(&16u32.to_le_bytes())?;
+        file.write_all(&3u16.to_le_bytes())?;
+        file.write_all(&channels.to_le_bytes())?;
+        file.write_all(&rate.to_le_bytes())?;
+        file.write_all(&byte_rate.to_le_bytes())?;
+        file.write_all(&block_align.to_le_bytes())?;
+        file.write_all(&32u16.to_le_bytes())?;
+        file.write_all(b"data")?;
+        file.write_all(&(data_bytes as u32).to_le_bytes())?;
+        file.seek(SeekFrom::End(0))?;
+        Ok(())
+    }
 }
 
 struct ExampleApplication {
@@ -169,32 +287,27 @@ impl ExampleApplication {
                 continue;
             }
 
-            let spec = hound::WavSpec {
-                channels: b.format.channels as u16,
-                sample_rate: b.format.rate,
-                bits_per_sample: 32,
-                sample_format: hound::SampleFormat::Float,
-            };
+            let channels = b.format.channels as u16;
+            let rate = b.format.rate;
 
             if !b.buf.is_empty() {
                 let file = PathBuf::from(format!("capture_{port_id}_{mix_id}.wav"));
 
                 let mut writer = 'writer: {
-                    if !file.is_file() {
-                        break 'writer hound::WavWriter::new(
-                            BufWriter::new(File::create(&file)?),
-                            spec,
-                        )?;
+                    if let Some(existing) = SineWav::open(&file)? {
+                        if existing.matches(channels, rate) {
+                            break 'writer existing;
+                        }
+
+                        tracing::warn!(
+                            ?file,
+                            existing = ?existing.spec(),
+                            wanted = ?(channels, rate),
+                            "File format mismatch, overwriting"
+                        );
                     }
 
-                    let writer = hound::WavWriter::append(&file)?;
-
-                    if writer.spec() == spec {
-                        break 'writer writer;
-                    }
-
-                    tracing::warn!(?file, "File format mismatch, overwriting");
-                    hound::WavWriter::new(BufWriter::new(File::create(&file)?), spec)?
+                    SineWav::create(&file, channels, rate)?
                 };
 
                 let mut samples = 0;

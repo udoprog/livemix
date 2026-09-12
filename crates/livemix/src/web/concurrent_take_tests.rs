@@ -188,11 +188,11 @@ async fn record(mode: Monitor) -> Result<Recorded> {
         u32::from_le_bytes(finalized[4..8].try_into()?) as usize + 8,
         finalized.len()
     );
-    let mut wav = hound::WavReader::open(&path)?;
-    assert_eq!(wav.duration(), frames as u32);
-    assert_eq!(wav.spec().channels, 2);
-    assert_eq!(wav.spec().sample_rate, RATE);
-    let samples: Vec<f32> = wav.samples().collect::<std::result::Result<_, _>>()?;
+    let mut reader = crate::tracks::wav::Reader::open(&path)?;
+    assert_eq!(reader.duration(), frames);
+    assert_eq!(reader.spec().channels, 2);
+    assert_eq!(reader.spec().sample_rate, RATE);
+    let samples: Vec<f32> = reader.samples().collect::<std::result::Result<_, _>>()?;
     let expected: Vec<_> = (0..frames as usize).flat_map(signal).collect();
     assert_eq!(
         samples, expected,

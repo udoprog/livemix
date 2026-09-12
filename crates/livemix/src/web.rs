@@ -3198,6 +3198,7 @@ fn take_directory(
 #[cfg(test)]
 mod tests {
     use super::{Export, take_directory};
+    use crate::tracks::wav;
 
     #[tokio::test]
     async fn take_player_load_uses_the_configured_storage_and_keeps_a_working_player_on_error() {
@@ -3207,15 +3208,15 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
         let state = shared.shared();
         state.set_tracks_directory(std::path::PathBuf::from("/takes"));
-        let mut writer = hound::WavWriter::new(
+        let mut writer = wav::Writer::new(
             memory
                 .create(std::path::Path::new("/takes/one.wav"))
                 .unwrap(),
-            hound::WavSpec {
+            wav::WavSpec {
                 channels: 1,
                 sample_rate: 48_000,
                 bits_per_sample: 32,
-                sample_format: hound::SampleFormat::Float,
+                sample_format: wav::SampleFormat::Float,
             },
         )
         .unwrap();

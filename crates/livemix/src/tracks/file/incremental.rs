@@ -1,12 +1,12 @@
 //! Read a sequentially written take without sharing or changing its writer.
 
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use hound::Sample;
 
 use crate::storage::{Handle, Storage};
+use crate::tracks::wav::{self, Sample};
 
 /// Complete frames copied into the caller's buffer, and whether the final
 /// frame has been consumed. Zero frames without `finished` means poll again.
@@ -17,7 +17,7 @@ pub(crate) struct ReadResult {
 }
 
 struct Header {
-    spec: hound::WavSpec,
+    spec: wav::WavSpec,
     sample_bytes: u16,
     data: u64,
 }
@@ -44,7 +44,7 @@ impl Reader {
     }
 
     /// Available after the first poll that sees a complete header.
-    pub(crate) fn spec(&self) -> Option<hound::WavSpec> {
+    pub(crate) fn spec(&self) -> Option<wav::WavSpec> {
         self.header.as_ref().map(|header| header.spec)
     }
 
@@ -57,9 +57,10 @@ impl Reader {
     /// frames. Bytes still buffered by the writer are not visible yet.
     ///
     /// Pass `recording = false` only after the recorder has finalized and
-    /// published completion, or for an already completed take. Hound patches
-    /// lengths on every flush, not just finalize; neither a valid header nor a
-    /// stalled file distinguishes a paused writer from a finished recording.
+    /// published completion, or for an already completed take. A writer
+    /// patches lengths on every flush, not just finalize; neither a valid
+    /// header nor a stalled file distinguishes a paused writer from a finished
+    /// recording.
     /// Completion latches the final length. File IO belongs on the disk worker,
     /// outside model locks and the processing callback.
     pub(crate) fn read_available(
@@ -88,11 +89,23 @@ impl Reader {
             let mut bytes = [0; 4];
             self.file.read_exact(&mut bytes)?;
             let declared = u32::from_le_bytes(bytes);
-            // A recorder that leaves a placeholder still has a usable prefix.
-            // For finalized WAVs, exclude padding and any following chunks.
+            // A recorder that leaves a placeholder still has a usable prefix,
+            // and an RF64 take's data chunk always carries this placeholder --
+            // its real size lives in `ds64`, further up the file, which is not
+            // worth re-parsing here since the bytes actually present are
+            // exactly as correct for a finished take. Otherwise recover the
+            // same way a whole-file `wav::Reader` does: a declared size
+            // smaller than what is really there, in a whole number of frames,
+            // is what a wrapped 32-bit counter looks like.
             let bytes = match declared {
                 0 | u32::MAX => available_bytes,
-                declared => available_bytes.min(u64::from(declared)),
+                declared => wav::recover_data_len(
+                    &mut *self.file,
+                    u64::from(declared),
+                    header.data,
+                    size,
+                    frame_bytes,
+                )?,
             };
             self.final_frames = Some(bytes / frame_bytes);
         }
@@ -108,13 +121,13 @@ impl Reader {
             let mut input = io::BufReader::new((&mut self.file).take(frames as u64 * frame_bytes));
             for sample in &mut out[..frames * width] {
                 *sample = match header.spec.sample_format {
-                    hound::SampleFormat::Float => f32::read(
+                    wav::SampleFormat::Float => f32::read(
                         &mut input,
                         header.spec.sample_format,
                         header.sample_bytes,
                         header.spec.bits_per_sample,
                     )?,
-                    hound::SampleFormat::Int => {
+                    wav::SampleFormat::Int => {
                         let value = i32::read(
                             &mut input,
                             header.spec.sample_format,
@@ -135,14 +148,23 @@ impl Reader {
 }
 
 /// Locate the data prefix without trusting its mutable size field. Decode only
-/// the immutable format through hound, with a synthetic empty data chunk, so a
+/// the immutable format ourselves, from a chunk that has arrived in full, so a
 /// placeholder or half-written frame count cannot make header decoding fail.
-fn read_header(mut file: &mut dyn Handle, size: u64) -> Result<Option<Header>> {
+/// `RF64` is accepted as well as `RIFF`: its `ds64` chunk is just another
+/// chunk this loop does not recognize and skips, which is fine here since the
+/// only field this reader ever trusts is `data`'s own -- see the placeholder
+/// handling in [`Reader::read_available`].
+fn read_header(file: &mut dyn Handle, size: u64) -> Result<Option<Header>> {
     if size < 12 {
         return Ok(None);
     }
     file.seek(SeekFrom::Start(0))?;
-    hound::read_wave_header(&mut file)?;
+    let mut riff = [0; 12];
+    file.read_exact(&mut riff)?;
+    ensure!(
+        matches!(&riff[0..4], b"RIFF" | b"RF64") && &riff[8..12] == b"WAVE",
+        "Not a WAV: does not start with a RIFF or RF64 WAVE header"
+    );
     let mut at = 12;
     let mut format = None;
     while size.saturating_sub(at) >= 8 {
@@ -169,34 +191,8 @@ fn read_header(mut file: &mut dyn Handle, size: u64) -> Result<Option<Header>> {
             );
             let mut bytes = vec![0; len as usize];
             file.read_exact(&mut bytes)?;
-            let channels = u16::from_le_bytes([bytes[2], bytes[3]]);
-            let align = u16::from_le_bytes([bytes[12], bytes[13]]);
-            ensure!(channels > 0, "Invalid WAV channel count");
-            ensure!(
-                align > 0 && align % channels == 0,
-                "Invalid WAV block alignment"
-            );
-            let mut wav = b"RIFF\0\0\0\0WAVE".to_vec();
-            wav.extend_from_slice(&chunk);
-            wav.extend_from_slice(&bytes);
-            wav.extend_from_slice(b"data\0\0\0\0");
-            let spec = hound::WavReader::new(Cursor::new(wav))?.spec();
-            ensure!(
-                spec.channels > 0 && spec.sample_rate > 0,
-                "Invalid WAV channel count or rate"
-            );
-            let sample_bytes = align / spec.channels;
-            ensure!(
-                matches!(
-                    (spec.sample_format, spec.bits_per_sample, sample_bytes),
-                    (hound::SampleFormat::Float, 32, 4)
-                        | (hound::SampleFormat::Int, 8, 1)
-                        | (hound::SampleFormat::Int, 16, 2)
-                        | (hound::SampleFormat::Int, 24, 3 | 4)
-                        | (hound::SampleFormat::Int, 32, 4)
-                ),
-                "Unsupported WAV sample format"
-            );
+            let (spec, sample_bytes) = wav::parse_fmt_chunk(&bytes)?;
+            ensure!(spec.sample_rate > 0, "Invalid WAV sample rate");
             format = Some((spec, sample_bytes));
         }
         at += len + (len & 1);
@@ -206,18 +202,27 @@ fn read_header(mut file: &mut dyn Handle, size: u64) -> Result<Option<Header>> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
+    use std::io::{Cursor, Write};
 
     use super::*;
     use crate::storage::{Disk, Memory};
 
-    fn empty_wav(spec: hound::WavSpec) -> Vec<u8> {
+    fn empty_wav(spec: wav::WavSpec) -> Vec<u8> {
         let mut bytes = Cursor::new(Vec::new());
-        hound::WavWriter::new(&mut bytes, spec)
+        wav::Writer::new(&mut bytes, spec)
             .unwrap()
             .finalize()
             .unwrap();
         bytes.into_inner()
+    }
+
+    /// Where a chunk with this id starts, for a test that needs to reach into
+    /// a header without hard-coding an offset the writer's own layout owns.
+    fn chunk_at(bytes: &[u8], id: &[u8; 4]) -> usize {
+        bytes
+            .windows(4)
+            .position(|window| window == id)
+            .unwrap_or_else(|| panic!("no {:?} chunk", std::str::from_utf8(id)))
     }
 
     fn poll(reader: &mut Reader, out: &mut [f32], recording: bool, frames: usize, finished: bool) {
@@ -312,15 +317,14 @@ mod tests {
     fn stale_live_lengths_do_not_hide_appended_samples() {
         let storage = Memory::new();
         let path = Path::new("/stale.wav");
-        let mut wav = Cursor::new(Vec::new());
+        let mut cursor = Cursor::new(Vec::new());
         {
-            let mut writer =
-                hound::WavWriter::new(&mut wav, super::super::spec(48_000, 1)).unwrap();
+            let mut writer = wav::Writer::new(&mut cursor, super::super::spec(48_000, 1)).unwrap();
             writer.write_sample(0.25f32).unwrap();
             writer.finalize().unwrap();
         }
         let mut writer = storage.create(path).unwrap();
-        writer.write_all(wav.get_ref()).unwrap();
+        writer.write_all(cursor.get_ref()).unwrap();
         let mut reader = Reader::open(&storage, path).unwrap();
         let mut out = [0.0; 4];
         poll(&mut reader, &mut out, true, 1, false);
@@ -333,16 +337,15 @@ mod tests {
     fn a_finalized_data_length_excludes_following_chunks() {
         let storage = Memory::new();
         let path = Path::new("/final.wav");
-        let mut wav = Cursor::new(Vec::new());
+        let mut cursor = Cursor::new(Vec::new());
         {
-            let mut writer =
-                hound::WavWriter::new(&mut wav, super::super::spec(48_000, 1)).unwrap();
+            let mut writer = wav::Writer::new(&mut cursor, super::super::spec(48_000, 1)).unwrap();
             for sample in [0.25f32, -0.5, 0.75] {
                 writer.write_sample(sample).unwrap();
             }
             writer.finalize().unwrap();
         }
-        let mut bytes = wav.into_inner();
+        let mut bytes = cursor.into_inner();
         bytes.extend_from_slice(b"JUNK\x04\0\0\0abcd");
         storage.write(path, &bytes).unwrap();
         let mut reader = Reader::open(&storage, path).unwrap();
@@ -360,24 +363,24 @@ mod tests {
         for bits in [8, 16, 24, 32] {
             let storage = Memory::new();
             let path = Path::new("/pcm.wav");
-            let spec = hound::WavSpec {
-                sample_format: hound::SampleFormat::Int,
+            let spec = wav::WavSpec {
+                sample_format: wav::SampleFormat::Int,
                 bits_per_sample: bits,
                 ..super::super::spec(48_000, 1)
             };
-            let mut bytes = Cursor::new(Vec::new());
+            let mut cursor = Cursor::new(Vec::new());
             {
-                let mut writer = hound::WavWriter::new(&mut bytes, spec).unwrap();
+                let mut writer = wav::Writer::new(&mut cursor, spec).unwrap();
                 for sample in [-100i32, 0, 100] {
                     writer.write_sample(sample).unwrap();
                 }
                 writer.finalize().unwrap();
             }
-            storage.write(path, bytes.get_ref()).unwrap();
+            storage.write(path, cursor.get_ref()).unwrap();
             let mut reader = Reader::open(&storage, path).unwrap();
             let mut out = [0.0; 4];
             poll(&mut reader, &mut out, false, 3, true);
-            let expected: Vec<_> = hound::WavReader::new(Cursor::new(bytes.into_inner()))
+            let expected: Vec<_> = wav::Reader::new(Cursor::new(cursor.into_inner()))
                 .unwrap()
                 .samples::<i32>()
                 .map(|s| s.unwrap() as f32 / (1u64 << (bits - 1)) as f32)
@@ -428,7 +431,10 @@ mod tests {
         let path = Path::new("/invalid.wav");
         for align in [0u16, 7] {
             let mut header = empty_wav(super::super::spec(48_000, 2));
-            header[32..34].copy_from_slice(&align.to_le_bytes());
+            // block_align sits 12 bytes into fmt's content, right after the
+            // format tag, channel count, sample rate and byte rate.
+            let block_align_at = chunk_at(&header, b"fmt ") + 8 + 12;
+            header[block_align_at..block_align_at + 2].copy_from_slice(&align.to_le_bytes());
             storage.write(path, &header).unwrap();
             let mut reader = Reader::open(&storage, path).unwrap();
             assert!(reader.read_available(&mut [0.0; 2], true).is_err());

@@ -1,11 +1,12 @@
 use super::*;
 use crate::mixer::testing::Rig;
 use crate::storage::{Memory, Storage};
+use crate::tracks::wav;
 
 struct Fixture {
     memory: Arc<Memory>,
     path: PathBuf,
-    writer: hound::WavWriter<Box<dyn crate::storage::Handle>>,
+    writer: wav::Writer<Box<dyn crate::storage::Handle>>,
     player: Arc<Player>,
     active: HashSet<api::RecordingId>,
 }
@@ -14,13 +15,13 @@ impl Fixture {
     fn new() -> Self {
         let memory = Arc::new(Memory::new());
         let path = PathBuf::from("/takes/live.wav");
-        let writer = hound::WavWriter::new(
+        let writer = wav::Writer::new(
             memory.create(&path).unwrap(),
-            hound::WavSpec {
+            wav::WavSpec {
                 channels: 2,
                 sample_rate: 48_000,
                 bits_per_sample: 32,
-                sample_format: hound::SampleFormat::Float,
+                sample_format: wav::SampleFormat::Float,
             },
         )
         .unwrap();
@@ -111,7 +112,7 @@ fn live_take_player_follows_flushes_and_stalls_then_drains_the_final_partial_blo
         (state.position, state.frames, state.playing),
         (23, 23, false)
     );
-    let recorded: Vec<f32> = hound::WavReader::new(f.memory.open(&f.path).unwrap())
+    let recorded: Vec<f32> = wav::Reader::new(f.memory.open(&f.path).unwrap())
         .unwrap()
         .samples()
         .collect::<Result<_, _>>()
@@ -156,7 +157,8 @@ fn live_take_player_waits_for_a_whole_stereo_frame() {
     let mut cursor = f.player.source.open(0);
     f.writer.flush().unwrap();
     // Memory exposes writes immediately; the second channel has not arrived.
-    // Hound refuses a header flush halfway through a stereo frame.
+    // A reader only ever returns whole frames, so one channel of a stereo
+    // frame is not readable yet even though the writer has flushed it.
     f.writer.write_sample(0.25f32).unwrap();
     f.poll();
     let mut out = [0.0; 2];

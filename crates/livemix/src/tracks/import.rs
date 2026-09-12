@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result, bail};
 
-use super::{Files, file, midi};
+use super::{Files, file, midi, wav};
 
 /// What a file turned out to be, once it was read well enough to be sure it is
 /// one.
@@ -54,8 +54,7 @@ fn describe_midi(bytes: &[u8]) -> Result<Imported> {
 
 /// What a WAV header says it holds, or an error saying it is not one.
 fn describe_wav(bytes: &[u8]) -> Result<Imported> {
-    let reader =
-        hound::WavReader::new(std::io::Cursor::new(bytes)).context("Reading the WAV header")?;
+    let reader = wav::Reader::new(std::io::Cursor::new(bytes)).context("Reading the WAV header")?;
 
     let spec = reader.spec();
     let frames = u64::from(reader.duration());
@@ -78,10 +77,10 @@ fn describe_wav(bytes: &[u8]) -> Result<Imported> {
     }
 
     let format = match (spec.sample_format, spec.bits_per_sample) {
-        (hound::SampleFormat::Float, 32) => api::SampleFormat::Float32,
-        (hound::SampleFormat::Int, 16) => api::SampleFormat::Int16,
-        (hound::SampleFormat::Int, 24) => api::SampleFormat::Int24,
-        (hound::SampleFormat::Int, 32) => api::SampleFormat::Int32,
+        (wav::SampleFormat::Float, 32) => api::SampleFormat::Float32,
+        (wav::SampleFormat::Int, 16) => api::SampleFormat::Int16,
+        (wav::SampleFormat::Int, 24) => api::SampleFormat::Int24,
+        (wav::SampleFormat::Int, 32) => api::SampleFormat::Int32,
         (format, bits) => bail!("livemix cannot read {bits}-bit {format:?} samples"),
     };
 
@@ -116,19 +115,21 @@ mod tests {
     use super::{Files, describe, store};
     use crate::storage::Storage;
 
-    /// A WAV of `frames` frames, written the way hound writes one.
-    fn wav(spec: hound::WavSpec, frames: usize) -> Vec<u8> {
+    /// A WAV of `frames` frames.
+    fn wav(spec: super::wav::WavSpec, frames: usize) -> Vec<u8> {
         let mut cursor = std::io::Cursor::new(Vec::new());
 
         {
-            let mut writer = hound::WavWriter::new(&mut cursor, spec).expect("a writer");
+            let mut writer = super::wav::Writer::new(&mut cursor, spec).expect("a writer");
 
             for n in 0..frames * usize::from(spec.channels) {
                 match spec.sample_format {
-                    hound::SampleFormat::Float => {
+                    super::wav::SampleFormat::Float => {
                         writer.write_sample(n as f32 / 1000.0).expect("a sample")
                     }
-                    hound::SampleFormat::Int => writer.write_sample(n as i32).expect("a sample"),
+                    super::wav::SampleFormat::Int => {
+                        writer.write_sample(n as i32).expect("a sample")
+                    }
                 }
             }
 
@@ -144,11 +145,11 @@ mod tests {
     #[test]
     fn a_header_says_what_the_file_holds() {
         let float = wav(
-            hound::WavSpec {
+            super::wav::WavSpec {
                 channels: 2,
                 sample_rate: 48_000,
                 bits_per_sample: 32,
-                sample_format: hound::SampleFormat::Float,
+                sample_format: super::wav::SampleFormat::Float,
             },
             100,
         );
@@ -161,11 +162,11 @@ mod tests {
         assert_eq!(described.frames, 100);
 
         let int = wav(
-            hound::WavSpec {
+            super::wav::WavSpec {
                 channels: 1,
                 sample_rate: 44_100,
                 bits_per_sample: 16,
-                sample_format: hound::SampleFormat::Int,
+                sample_format: super::wav::SampleFormat::Int,
             },
             50,
         );
@@ -192,11 +193,11 @@ mod tests {
         assert!(store(&files, "nope", b"not a wav").is_err());
 
         let eight = wav(
-            hound::WavSpec {
+            super::wav::WavSpec {
                 channels: 1,
                 sample_rate: 44_100,
                 bits_per_sample: 8,
-                sample_format: hound::SampleFormat::Int,
+                sample_format: super::wav::SampleFormat::Int,
             },
             10,
         );

@@ -23,9 +23,10 @@ libspa-sys = { version = "0.10.0", optional = true }
 pipewire-sys = { version = "0.10.0", optional = true }
 bittle = "0.7.0"
 
-# Only `examples/capture_sine` wants these, and it lives here rather than beside
+# Only `examples/capture_sine` wants this, and it lives here rather than beside
 # the mixer because nothing in it is livemix: it is a PipeWire client that
-# records what it is sent, written against this crate and no other.
+# records what it is sent, written against this crate and no other. Its own
+# capture-to-WAV writer is small enough to write by hand rather than pull in a
+# dependency for.
 [dev-dependencies]
-hound = "3.5.1"
 tracing-subscriber = { version = "0.3.19", features = ["fmt"] }
