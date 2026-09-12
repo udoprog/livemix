@@ -1,4 +1,5 @@
 use std::fmt;
+use std::io::Read;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -23,6 +24,7 @@ use tower_http::cors::{AllowMethods, AllowOrigin, CorsLayer};
 use tracing::Instrument;
 
 use crate::shared::{self, ClientEvent};
+use crate::storage::Storage;
 use crate::{Shared, SharedClient, SpectraFrame};
 
 mod moving;
@@ -323,10 +325,12 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
 }
 
 /// Render the single track or take named by `track_id`/`snippet_id` to a
-/// scratch file on real storage, then stream that file back as the response
-/// body -- so its whole audio is never resident in memory at once, on either
-/// side of the render. The caller has already checked that exactly one of the
-/// two is `Some`.
+/// scratch file, then stream that file back as the response body through
+/// [`Storage`] -- the same abstraction the render itself wrote through, never
+/// around it -- so its whole audio is never resident in memory at once, on
+/// either side of the render, and this works the same whether storage is a
+/// real filesystem or, in a test, in memory with no filesystem at all. The
+/// caller has already checked that exactly one of the two is `Some`.
 async fn export_one(
     shared: Shared,
     track_id: Option<api::TrackId>,
@@ -337,21 +341,21 @@ async fn export_one(
     let outcome = blocking::spawn("track-export", move || {
         let state = shared.shared();
         let files = state.track_files();
-        let storage = files.storage();
+        let storage = files.storage.clone();
         let path = files
             .directory()
             .join(crate::tracks::export::temp_export_name());
 
         let rendered = if let Some(track_id) = track_id {
-            crate::tracks::export::render_to_file(&shared, track_id, storage, &path)
+            crate::tracks::export::render_to_file(&shared, track_id, &*storage, &path)
         } else if let Some(snippet_id) = snippet_id {
-            crate::tracks::export::take_to_file(&shared, snippet_id, storage, &path)
+            crate::tracks::export::take_to_file(&shared, snippet_id, &*storage, &path)
         } else {
             return Ok(None);
         };
 
         match rendered {
-            Ok(Some(name)) => Ok(Some((name, path))),
+            Ok(Some(name)) => Ok(Some((name, path, storage))),
             Ok(None) => Ok(None),
             Err(error) => Err(match (track_id, snippet_id) {
                 (Some(track_id), _) => Refused::of(track_id, &error),
@@ -362,8 +366,8 @@ async fn export_one(
     })
     .await;
 
-    let (name, path) = match outcome {
-        Ok(Ok(Some(pair))) => pair,
+    let (name, path, storage) = match outcome {
+        Ok(Ok(Some(triple))) => triple,
         Ok(Ok(None)) => return (StatusCode::NO_CONTENT, "nothing recorded").into_response(),
         Ok(Err(Refused::Told(said))) => return (StatusCode::BAD_REQUEST, said).into_response(),
         Ok(Err(Refused::Hidden)) => {
@@ -375,23 +379,7 @@ async fn export_one(
         }
     };
 
-    let file = match tokio::fs::File::open(&path).await {
-        Ok(file) => file,
-        Err(error) => {
-            tracing::error!(
-                ?path,
-                ?error,
-                "Export failed to reopen its own rendered file"
-            );
-            let _ = std::fs::remove_file(&path);
-            return (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response();
-        }
-    };
-
-    let body = axum::body::Body::from_stream(ExportStream {
-        inner: tokio_util::io::ReaderStream::new(file),
-        path: Some(path),
-    });
+    let body = axum::body::Body::from_stream(export_stream(storage, path));
 
     (
         [
@@ -406,34 +394,64 @@ async fn export_one(
         .into_response()
 }
 
-/// A rendered export's bytes, read off disk a block at a time rather than held
-/// in memory whole, with the scratch file behind it removed once nothing will
-/// read it again -- on an ordinary finish, on a refusal further downstream, or
-/// on the client hanging up mid-download, since all three drop this the same
-/// way.
-struct ExportStream {
-    inner: tokio_util::io::ReaderStream<tokio::fs::File>,
-    path: Option<PathBuf>,
+/// Read a rendered export back a block at a time on a blocking task, through
+/// `storage` rather than any assumption that it is a real filesystem, and hand
+/// the blocks to the async response body over a channel. The scratch file at
+/// `path` is removed, also through `storage`, once nothing will read it again
+/// -- whichever of the three ways that happens: the read finishes, the read
+/// fails, or the client hangs up and drops the receiving end, which the
+/// blocking task discovers the next time it tries to send a block.
+fn export_stream(
+    storage: Arc<dyn Storage>,
+    path: PathBuf,
+) -> impl Stream<Item = std::io::Result<Bytes>> + Send + 'static {
+    let (sender, receiver) = tokio::sync::mpsc::channel::<std::io::Result<Bytes>>(4);
+
+    blocking::spawn("track-export-stream", move || {
+        let outcome = (|| -> std::io::Result<()> {
+            let mut handle = storage.open(&path)?;
+            let mut buf = vec![0u8; 64 * 1024];
+
+            loop {
+                let n = handle.read(&mut buf)?;
+
+                if n == 0 {
+                    return Ok(());
+                }
+
+                if sender
+                    .blocking_send(Ok(Bytes::copy_from_slice(&buf[..n])))
+                    .is_err()
+                {
+                    // The receiving half is gone -- the client hung up, or the
+                    // body was dropped for some other reason. Nobody is left
+                    // to read more.
+                    return Ok(());
+                }
+            }
+        })();
+
+        if let Err(error) = outcome {
+            let _ = sender.blocking_send(Err(error));
+        }
+
+        let _ = storage.remove(&path);
+    });
+
+    ExportStream { receiver }
 }
 
-impl Drop for ExportStream {
-    fn drop(&mut self) {
-        let Some(path) = self.path.take() else {
-            return;
-        };
-
-        blocking::spawn("track-export-cleanup", move || {
-            let _ = std::fs::remove_file(&path);
-        });
-    }
+/// The async half of [`export_stream`]: a channel receiver wearing a `Stream`
+/// impl, since `tokio::sync::mpsc::Receiver` does not implement one itself.
+struct ExportStream {
+    receiver: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>,
 }
 
 impl Stream for ExportStream {
     type Item = std::io::Result<Bytes>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut PollContext<'_>) -> Poll<Option<Self::Item>> {
-        let this = self.get_mut();
-        Pin::new(&mut this.inner).poll_next(cx)
+        self.get_mut().receiver.poll_recv(cx)
     }
 }
 
