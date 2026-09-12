@@ -400,6 +400,39 @@ pub(crate) fn player_target(global: &Global, track: &Track) -> Option<TrackTarge
         .map(|bus| TrackTarget::Bus { id: bus.id })
 }
 
+/// Where a recording's player attaches when it is played straight from the
+/// library rather than from a take: wherever a track still playing it feeds,
+/// the same as Play on that take, else the desk's first bus. A recording no
+/// track uses lands on that bus; `None` only when there is nowhere at all.
+pub(crate) fn recording_player_target(
+    global: &Global,
+    recording_id: RecordingId,
+) -> Option<TrackTarget> {
+    let fed = global
+        .tracks()
+        .borrow()
+        .values()
+        .filter(|track| {
+            track
+                .snippets
+                .values()
+                .any(|snippet| snippet.recording_id() == recording_id)
+        })
+        .filter_map(|track| track.feeds().map(|(target, _)| target))
+        .find(|&target| can_host_player(global, target));
+
+    if fed.is_some() {
+        return fed;
+    }
+
+    global
+        .buses()
+        .borrow()
+        .values()
+        .next()
+        .map(|bus| TrackTarget::Bus { id: bus.id })
+}
+
 /// Whether a channel can host the take player's transient playback. A bus
 /// always can; an output port can too, since it is processed exactly like a
 /// bus -- its own fader, its own chain -- but an input port cannot, since

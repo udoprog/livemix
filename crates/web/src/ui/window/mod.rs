@@ -94,6 +94,7 @@ use geometry::{
 mod layout;
 
 mod player;
+pub(crate) use player::PlayerItem;
 use player::PlayerOpen;
 
 mod player_waveform;
@@ -110,8 +111,8 @@ pub(crate) enum Press {
     ShowSession(SessionId),
     Inspect(Inspecting),
     ShowDevice(Rc<str>),
-    ShowPlayer(SnippetId),
-    AddToPlaylist(SnippetId),
+    ShowPlayer(PlayerItem),
+    AddToPlaylist(PlayerItem),
     Retarget(WindowKind),
 }
 
@@ -131,8 +132,8 @@ pub(crate) struct OpenWindows {
     session: Option<SessionId>,
     inspect: Option<(Inspecting, u64)>,
     device: Option<Rc<str>>,
-    player: Option<(SnippetId, u64)>,
-    playlist_add: Option<(SnippetId, u64)>,
+    player: Option<(PlayerItem, u64)>,
+    playlist_add: Option<(PlayerItem, u64)>,
     retarget: Option<Rc<(WindowKind, WindowKind)>>,
     shown: Option<WindowKind>,
     press: Callback<(WindowKind, Press)>,
@@ -148,8 +149,8 @@ impl OpenWindows {
         session: Option<SessionId>,
         inspect: Option<(Inspecting, u64)>,
         device: Option<Rc<str>>,
-        player: Option<(SnippetId, u64)>,
-        playlist_add: Option<(SnippetId, u64)>,
+        player: Option<(PlayerItem, u64)>,
+        playlist_add: Option<(PlayerItem, u64)>,
         retarget: Option<Rc<(WindowKind, WindowKind)>>,
         shown: Option<WindowKind>,
         press: Callback<(WindowKind, Press)>,
@@ -300,29 +301,44 @@ impl OpenWindows {
     /// chooses.
     #[inline]
     pub(crate) fn play(&self, snippet_id: SnippetId) {
-        self.press
-            .emit((WindowKind::Player, Press::ShowPlayer(snippet_id)));
+        self.press.emit((
+            WindowKind::Player,
+            Press::ShowPlayer(PlayerItem::Take(snippet_id)),
+        ));
+    }
+
+    /// Play one recording straight from the library, opening the player
+    /// window if it is not up. Where it plays into is the player's business,
+    /// the same as for a take.
+    #[inline]
+    pub(crate) fn play_recording(&self, recording_id: api::RecordingId) {
+        self.press.emit((
+            WindowKind::Player,
+            Press::ShowPlayer(PlayerItem::Recording(recording_id)),
+        ));
     }
 
     /// Put one take on the player's playlist and show the player, without
     /// loading anything into it.
     #[inline]
     pub(crate) fn add_to_playlist(&self, snippet_id: SnippetId) {
-        self.press
-            .emit((WindowKind::Player, Press::AddToPlaylist(snippet_id)));
+        self.press.emit((
+            WindowKind::Player,
+            Press::AddToPlaylist(PlayerItem::Take(snippet_id)),
+        ));
     }
 
-    /// The take last asked to be added to the playlist, and which press asked.
+    /// What was last asked to be added to the playlist, and which press asked.
     #[inline]
-    fn playlist_add_of(&self) -> Option<(SnippetId, u64)> {
+    fn playlist_add_of(&self) -> Option<(PlayerItem, u64)> {
         self.playlist_add
     }
 
-    /// The take the player window was last asked to play, and which press
-    /// asked, so the same request is acted on once rather than again on every
-    /// later change to the open windows.
+    /// What the player window was last asked to play, and which press asked,
+    /// so the same request is acted on once rather than again on every later
+    /// change to the open windows.
     #[inline]
-    fn player_of(&self) -> Option<(SnippetId, u64)> {
+    fn player_of(&self) -> Option<(PlayerItem, u64)> {
         self.player
     }
 
@@ -718,9 +734,10 @@ struct WinUi {
     settings_device: Option<Rc<str>>,
     config_target: Option<ConfigTarget>,
     session_target: Option<SessionId>,
-    /// The takes listed in the player's playlist, in the order they were
-    /// added. A take that has since gone keeps its place until it is removed.
-    playlist: Vec<SnippetId>,
+    /// The takes and recordings listed in the player's playlist, in the order
+    /// they were added. One that has since gone keeps its place until it is
+    /// removed.
+    playlist: Vec<PlayerItem>,
     routing_kinds: RoutingKinds,
     routing_open: BTreeSet<Opened>,
     dsp_view: DspView,
@@ -908,9 +925,9 @@ pub(crate) enum Msg {
     PlayerPoll,
     PlayerState(u64, api::TakePlayerResponse),
     PlayerPeaks(u64, Option<PeaksTail>),
-    PlaylistLoad(SnippetId),
+    PlaylistLoad(PlayerItem),
     PlaylistAddLoaded,
-    PlaylistRemove(SnippetId),
+    PlaylistRemove(PlayerItem),
 }
 
 impl From<ws::Error> for Msg {
@@ -2109,22 +2126,22 @@ impl Component for WindowManager {
                     }
                 }
 
-                if let Some((snippet_id, asked)) = self.open_windows.player_of()
+                if let Some((item, asked)) = self.open_windows.player_of()
                     && asked != self.player_asked
                 {
                     self.player_asked = asked;
                     self.find_or_create(WindowKind::Player);
 
-                    if let Some(target) = self.effective_player_target(snippet_id) {
-                        self.open_player(ctx, snippet_id, target);
+                    if let Some(target) = self.effective_player_target(item) {
+                        self.open_player(ctx, item, target);
                     }
                 }
 
-                if let Some((snippet_id, asked)) = self.open_windows.playlist_add_of()
+                if let Some((item, asked)) = self.open_windows.playlist_add_of()
                     && asked != self.playlist_asked
                 {
                     self.playlist_asked = asked;
-                    self.add_to_playlist(snippet_id);
+                    self.add_to_playlist(item);
                 }
 
                 if should_persist {
@@ -2825,17 +2842,17 @@ impl Component for WindowManager {
             Msg::PlayerPoll => self.poll_player(ctx),
             Msg::PlayerState(token, response) => self.apply_player_state(ctx, token, response),
             Msg::PlayerPeaks(token, tail) => self.apply_player_peaks(ctx, token, tail),
-            Msg::PlaylistLoad(snippet_id) => self.load_from_playlist(ctx, snippet_id),
+            Msg::PlaylistLoad(item) => self.load_from_playlist(ctx, item),
             Msg::PlaylistAddLoaded => {
-                let Some(snippet_id) = self.player.as_ref().map(|player| player.snippet_id) else {
+                let Some(item) = self.player.as_ref().map(|player| player.item) else {
                     return false;
                 };
 
-                let changed = self.add_to_playlist(snippet_id);
+                let changed = self.add_to_playlist(item);
                 self.persist_dirty();
                 changed
             }
-            Msg::PlaylistRemove(snippet_id) => self.remove_from_playlist(snippet_id),
+            Msg::PlaylistRemove(item) => self.remove_from_playlist(item),
         }
     }
 
@@ -3150,11 +3167,11 @@ mod tests {
 
     use super::{
         Attack, ConfigTarget, DecodedLayout, DockSide, DspView, FIRST_VIEW, MIN_DOCK_WIDTH, Opened,
-        Release, ResizeEdges, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingKinds,
-        RoutingOrigin, RoutingSignal, RulesFilter, Section, SettingsTab, SurfaceId, WINDOW_VERSION,
-        WinUi, Window, WindowKind, bring_to_front, decode_dock, decode_layout, decode_window,
-        dock_insertion_index, dock_window_at, encode_dock, encode_layout, order_in_stack,
-        resized_dock, resized_stack, sort_for_render, stack_shares,
+        PlayerItem, Release, ResizeEdges, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind,
+        RoutingKinds, RoutingOrigin, RoutingSignal, RulesFilter, Section, SettingsTab, SurfaceId,
+        WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, decode_dock, decode_layout,
+        decode_window, dock_insertion_index, dock_window_at, encode_dock, encode_layout,
+        order_in_stack, resized_dock, resized_stack, sort_for_render, stack_shares,
     };
 
     /// A stored payload, as the column holds it. Written as JSON because that is
@@ -3359,6 +3376,26 @@ mod tests {
     /// Everything a window is aimed at lives on that window's own row and is
     /// written when it is: "there is one of each" is a rule the manager keeps by
     /// looking, not a property of how they are stored.
+    /// A playlist stored before it could hold a recording listed bare take
+    /// ids, and still reads as those takes; a recording is told apart by its
+    /// prefix, never mistaken for a take with the same id.
+    #[test]
+    fn a_stored_playlist_entry_reads_as_a_take_or_a_recording() {
+        let take = SnippetId::new(4);
+        let recording = api::RecordingId::new(4);
+
+        assert_eq!(take.to_string().parse(), Ok(PlayerItem::Take(take)));
+        assert_eq!(
+            PlayerItem::Recording(recording).to_string().parse(),
+            Ok(PlayerItem::Recording(recording))
+        );
+        assert_ne!(
+            PlayerItem::Recording(recording).to_string(),
+            PlayerItem::Take(take).to_string()
+        );
+        assert_eq!("recording:".parse::<PlayerItem>(), Err(()));
+    }
+
     #[test]
     fn a_window_row_keeps_what_it_is_aimed_at() {
         let stored = roundtrip(&Window {
@@ -3367,7 +3404,11 @@ mod tests {
                 settings_tab: SettingsTab::Audio,
                 config_target: Some(ConfigTarget::BusInput(BusId::new(3), PortId::new(9))),
                 session_target: Some(SessionId::new(7)),
-                playlist: vec![SnippetId::new(4), SnippetId::new(2)],
+                playlist: vec![
+                    PlayerItem::Take(SnippetId::new(4)),
+                    PlayerItem::Recording(api::RecordingId::new(5)),
+                    PlayerItem::Take(SnippetId::new(2)),
+                ],
                 dsp_view: DspView {
                     span: 900,
                     end: Some(4_321),
@@ -3388,7 +3429,11 @@ mod tests {
         assert_eq!(stored.ui.session_target, Some(SessionId::new(7)));
         assert_eq!(
             stored.ui.playlist,
-            vec![SnippetId::new(4), SnippetId::new(2)]
+            vec![
+                PlayerItem::Take(SnippetId::new(4)),
+                PlayerItem::Recording(api::RecordingId::new(5)),
+                PlayerItem::Take(SnippetId::new(2)),
+            ]
         );
         assert_eq!(
             stored.ui.dsp_view,

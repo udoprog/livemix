@@ -14,6 +14,11 @@
 //! reached from [`Msg::SetOpenWindows`] rather than from a menu's own click
 //! point.
 
+use std::fmt;
+use std::str::FromStr;
+
+use api::RecordingId;
+
 use super::WindowKind;
 use super::player_waveform::PlayerWaveform;
 use super::{
@@ -22,6 +27,7 @@ use super::{
     timecode,
 };
 use crate::components::{Block, EntityTable, Swatch, block_row, form};
+use crate::state::recording_player_target;
 
 /// How often the open player asks its channel what it is doing.
 const POLL_MS: i32 = 100;
@@ -30,13 +36,48 @@ const POLL_MS: i32 = 100;
 /// timeline it covers, and the press that takes it off the list.
 const PLAYLIST_COLUMNS: &str = "minmax(0, 1fr) auto auto";
 
-/// One take player, open on one take, and the channel its transient player
+/// **What the player plays**: a take laid on a track, or a recording straight
+/// out of the library, which may have no take and no track at all. Either way
+/// what is loaded is one recording's file; a take only adds where it sits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum PlayerItem {
+    Take(SnippetId),
+    Recording(RecordingId),
+}
+
+/// What a stored playlist entry for a recording starts with. A take is stored
+/// as its bare id, as it was before recordings could be listed, and `:` is not
+/// part of an id's alphabet, so the two can never be read as each other.
+const STORED_RECORDING: &str = "recording:";
+
+impl fmt::Display for PlayerItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PlayerItem::Take(snippet_id) => snippet_id.fmt(f),
+            PlayerItem::Recording(recording_id) => write!(f, "{STORED_RECORDING}{recording_id}"),
+        }
+    }
+}
+
+impl FromStr for PlayerItem {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if let Some(id) = s.strip_prefix(STORED_RECORDING) {
+            return id.parse().map(PlayerItem::Recording).map_err(|_| ());
+        }
+
+        s.parse().map(PlayerItem::Take).map_err(|_| ())
+    }
+}
+
+/// One take player, open on one item, and the channel its transient player
 /// was loaded onto. `token` tells a late answer from an old open apart from
 /// the one in front of it, since requests here do not arrive in the order
 /// they were sent.
 #[derive(Debug)]
 pub(super) struct PlayerOpen {
-    pub(super) snippet_id: SnippetId,
+    pub(super) item: PlayerItem,
     target: api::TrackTarget,
     pub(super) token: u64,
     pub(super) state: Option<api::TakePlayerState>,
@@ -51,21 +92,26 @@ impl PlayerOpen {
 }
 
 impl WindowManager {
-    /// Where a take's player actually opens: the channel chosen for it by
-    /// hand earlier this session, if it is still on the desk, else wherever
-    /// the take's own track feeds. A choice that has gone -- its channel
+    /// Where a player actually opens: the channel chosen for it by hand
+    /// earlier this session, if it is still on the desk, else wherever the
+    /// take's own track feeds, or for a recording from the library see
+    /// [`recording_player_target`]. A choice that has gone -- its channel
     /// removed since -- is not cleared, just no longer looked at; there is
     /// nothing to fall further back to but the same derived answer a fresh
     /// player would have used.
-    pub(super) fn effective_player_target(
-        &self,
-        snippet_id: SnippetId,
-    ) -> Option<api::TrackTarget> {
+    pub(super) fn effective_player_target(&self, item: PlayerItem) -> Option<api::TrackTarget> {
         if let Some(target) = self.player_target_choice
             && target_exists(&self.global, target)
         {
             return Some(target);
         }
+
+        let snippet_id = match item {
+            PlayerItem::Take(snippet_id) => snippet_id,
+            PlayerItem::Recording(recording_id) => {
+                return recording_player_target(&self.global, recording_id);
+            }
+        };
 
         let tracks = self.global.tracks();
         let tracks = tracks.borrow();
@@ -96,10 +142,10 @@ impl WindowManager {
             return false;
         }
 
-        let snippet_id = player.snippet_id;
+        let item = player.item;
         let old_target = player.target;
 
-        let Some(path) = self.take_file(snippet_id) else {
+        let Some(path) = self.item_file(item) else {
             return false;
         };
 
@@ -119,7 +165,7 @@ impl WindowManager {
         let token = self.player_token;
 
         self.player = Some(PlayerOpen {
-            snippet_id,
+            item,
             target,
             token,
             state: None,
@@ -172,16 +218,27 @@ impl WindowManager {
         }
     }
 
-    /// The recording file a take plays, as the player's endpoints want it.
-    fn take_file(&self, snippet_id: SnippetId) -> Option<String> {
-        let recording_id = self
-            .global
+    /// The recording an item plays, and whether it is still being recorded.
+    /// A recording from the library is read as finished: only a take knows it
+    /// is being written.
+    pub(super) fn item_recording(&self, item: PlayerItem) -> Option<(RecordingId, bool)> {
+        let snippet_id = match item {
+            PlayerItem::Take(snippet_id) => snippet_id,
+            PlayerItem::Recording(recording_id) => return Some((recording_id, false)),
+        };
+
+        self.global
             .tracks()
             .borrow()
             .values()
             .flat_map(|track| track.snippets.values())
             .find(|snippet| snippet.id == snippet_id)
-            .map(|snippet| snippet.recording_id())?;
+            .map(|snippet| (snippet.recording_id(), snippet.recording))
+    }
+
+    /// The recording file an item plays, as the player's endpoints want it.
+    fn item_file(&self, item: PlayerItem) -> Option<String> {
+        let (recording_id, _) = self.item_recording(item)?;
 
         self.global
             .recordings()
@@ -190,15 +247,16 @@ impl WindowManager {
             .map(|recording| recording.file.clone())
     }
 
-    /// Open a player on one take, loaded onto `target` and set playing.
-    /// Replaces whatever player was already open, on this channel or another.
+    /// Open a player on one take or recording, loaded onto `target` and set
+    /// playing. Replaces whatever player was already open, on this channel or
+    /// another.
     pub(super) fn open_player(
         &mut self,
         ctx: &Context<Self>,
-        snippet_id: SnippetId,
+        item: PlayerItem,
         target: api::TrackTarget,
     ) -> bool {
-        let Some(path) = self.take_file(snippet_id) else {
+        let Some(path) = self.item_file(item) else {
             return false;
         };
 
@@ -208,7 +266,7 @@ impl WindowManager {
         let token = self.player_token;
 
         self.player = Some(PlayerOpen {
-            snippet_id,
+            item,
             target,
             token,
             state: None,
@@ -356,25 +414,29 @@ impl WindowManager {
 
         let link = ctx.link();
 
-        let (track, recording_id) = {
-            let tracks = self.global.tracks();
-            let tracks = tracks.borrow();
+        let track = match player.item {
+            PlayerItem::Take(snippet_id) => {
+                let tracks = self.global.tracks();
+                let tracks = tracks.borrow();
 
-            tracks
-                .values()
-                .find_map(|track| {
-                    let snippet = track.snippets.get(&player.snippet_id)?;
-                    Some((
-                        (track_label(&self.global, track), track.style),
-                        snippet.recording_id(),
-                    ))
+                tracks.values().find_map(|track| {
+                    track.snippets.get(&snippet_id)?;
+                    Some((track_label(&self.global, track), track.style.color))
                 })
-                .unzip()
+            }
+            PlayerItem::Recording(_) => None,
         };
+
+        let recording_id = self.item_recording(player.item).map(|(id, _)| id);
 
         let recordings = self.global.recordings();
         let recordings = recordings.borrow();
         let recording = recording_id.and_then(|id| recordings.get(&id));
+
+        let label = match player.item {
+            PlayerItem::Take(_) => track,
+            PlayerItem::Recording(_) => recording.map(|r| (r.name.clone(), api::Color::EMPTY)),
+        };
 
         let title = recording.map(|r| r.file.clone()).unwrap_or_default();
         let rate_note = recording.map(|r| self.rate_note(r)).unwrap_or_default();
@@ -449,10 +511,10 @@ impl WindowManager {
                 </div>
 
                 <row class="form-wide center gap-sm">
-                    if let Some((name, style)) = track.filter(|(name, _)| !name.is_empty()) {
-                        <span class="player-track">
-                            if style.color != api::Color::EMPTY {
-                                <Swatch color={style.color} label={name.clone()} />
+                    if let Some((name, color)) = label.filter(|(name, _)| !name.is_empty()) {
+                        <span class="player-track" data-test="take-player-name">
+                            if color != api::Color::EMPTY {
+                                <Swatch {color} label={name.clone()} />
                             }
                             {name}
                         </span>
@@ -490,14 +552,12 @@ impl WindowManager {
         }
     }
 
-    /// Put a take on the player's playlist, at its end, unless it is already
-    /// on it. Reports whether the list changed; writing the row is the
-    /// caller's.
-    pub(super) fn add_to_playlist(&mut self, snippet_id: SnippetId) -> bool {
+    /// Put a take or recording on the player's playlist, at its end, unless it
+    /// is already on it. Reports whether the list changed; writing the row is
+    /// the caller's.
+    pub(super) fn add_to_playlist(&mut self, item: PlayerItem) -> bool {
         if self
-            .aim_of(WindowKind::Player, |ui| {
-                Some(ui.playlist.contains(&snippet_id))
-            })
+            .aim_of(WindowKind::Player, |ui| Some(ui.playlist.contains(&item)))
             .unwrap_or(false)
         {
             return false;
@@ -509,12 +569,12 @@ impl WindowManager {
             return false;
         };
 
-        ui.playlist.push(snippet_id);
+        ui.playlist.push(item);
         true
     }
 
-    /// Take a take off the player's playlist, and write the row.
-    pub(super) fn remove_from_playlist(&mut self, snippet_id: SnippetId) -> bool {
+    /// Take an entry off the player's playlist, and write the row.
+    pub(super) fn remove_from_playlist(&mut self, item: PlayerItem) -> bool {
         let Some(id) = self.find(WindowKind::Player) else {
             return false;
         };
@@ -522,14 +582,14 @@ impl WindowManager {
         let listed = self
             .windows
             .get(&id)
-            .is_some_and(|window| window.ui.playlist.contains(&snippet_id));
+            .is_some_and(|window| window.ui.playlist.contains(&item));
 
         if !listed {
             return false;
         }
 
         if let Some(ui) = self.ui_mut(id) {
-            ui.playlist.retain(|listed| *listed != snippet_id);
+            ui.playlist.retain(|listed| *listed != item);
         }
 
         self.persist_dirty();
@@ -539,140 +599,33 @@ impl WindowManager {
     /// Load one row of the playlist into the player, the same way Play on
     /// the take's own menu does: onto the channel the player would choose,
     /// playing as soon as it is loaded.
-    pub(super) fn load_from_playlist(
-        &mut self,
-        ctx: &Context<Self>,
-        snippet_id: SnippetId,
-    ) -> bool {
-        let Some(target) = self.effective_player_target(snippet_id) else {
+    pub(super) fn load_from_playlist(&mut self, ctx: &Context<Self>, item: PlayerItem) -> bool {
+        let Some(target) = self.effective_player_target(item) else {
             return false;
         };
 
-        self.open_player(ctx, snippet_id, target)
+        self.open_player(ctx, item, target)
     }
 
-    /// The playlist: one row per take, the loaded one marked, a row whose
-    /// take has gone kept but no longer loadable, and the ghost at its foot
-    /// adding whatever is loaded now when that is not listed yet.
+    /// The playlist: one row per take or recording, the loaded one marked, a
+    /// row whose take or recording has gone kept but no longer loadable, and
+    /// the ghost at its foot adding whatever is loaded now when that is not
+    /// listed yet.
     fn playlist_view(&self, ctx: &Context<Self>) -> Html {
-        let link = ctx.link();
-
         let playlist = self
             .aim_of(WindowKind::Player, |ui| Some(ui.playlist.clone()))
             .unwrap_or_default();
 
-        let loaded = self.player.as_ref().map(|player| player.snippet_id);
+        let loaded = self.player.as_ref().map(|player| player.item);
 
-        let rate = match self.samples.samples().borrow().sample_rate() {
-            0 => 48_000.0,
-            rate => f64::from(rate),
-        };
-
-        let rows = {
-            let tracks = self.global.tracks();
-            let tracks = tracks.borrow();
-            let recordings = self.global.recordings();
-            let recordings = recordings.borrow();
-
-            playlist
-                .iter()
-                .map(|&snippet_id| {
-                    let found = tracks.values().find_map(|track| {
-                        Some((track, track.snippets.get(&snippet_id)?))
-                    });
-
-                    let onremove = link.callback(move |e: MouseEvent| {
-                        e.stop_propagation();
-                        Msg::PlaylistRemove(snippet_id)
-                    });
-
-                    let remove = html! {
-                        <span class="actions entity-actions">
-                            <button
-                                type="button"
-                                class="entity-action"
-                                data-test="take-playlist-remove"
-                                title={self.l10n.text("take-playlist-remove")}
-                                onclick={onremove}
-                            >
-                                <icon name="x-mark" />
-                            </button>
-                        </span>
-                    };
-
-                    let Some((track, snippet)) = found else {
-                        return html! {
-                            <div
-                                class="entity-row take-playlist-row gone"
-                                data-test="take-playlist-row"
-                                key={snippet_id.to_string()}
-                            >
-                                <span class="entity-name take-playlist-gone">
-                                    {self.l10n.text("take-playlist-gone")}
-                                </span>
-                                <span class="entity-cell" />
-                                {remove}
-                            </div>
-                        };
-                    };
-
-                    let file = recordings
-                        .get(&snippet.recording_id())
-                        .map(|recording| recording.file.clone());
-
-                    let current = loaded == Some(snippet_id);
-                    let label = track_label(&self.global, track);
-
-                    html! {
-                        <div
-                            class={classes!(
-                                "entity-row",
-                                "take-playlist-row",
-                                current.then_some("active"),
-                            )}
-                            data-test="take-playlist-row"
-                            data-file={file.clone()}
-                            aria-current={current.then_some("true")}
-                            key={snippet_id.to_string()}
-                            role="button"
-                            tabindex="0"
-                            title={file}
-                            onclick={link.callback(move |_: MouseEvent| Msg::PlaylistLoad(snippet_id))}
-                            onkeydown={crate::ui::press()}
-                        >
-                            <span class="entity-name take-playlist-name">
-                                if current {
-                                    <icon name="play" class="take-playlist-glyph" />
-                                }
-                                {track_swatch(track)}
-                                <span class="take-playlist-track">{label}</span>
-                            </span>
-                            <span
-                                class="entity-cell take-playlist-span"
-                                data-test="take-playlist-span"
-                                title={self.l10n.msg(
-                                    "take-playlist-length",
-                                    &args([("length", timecode(snippet.len() as f64 / rate))]),
-                                )}
-                            >
-                                {self.l10n.msg(
-                                    "take-playlist-span",
-                                    &args([
-                                        ("from", timecode(snippet.at as f64 / rate)),
-                                        ("to", timecode(snippet.end() as f64 / rate)),
-                                    ]),
-                                )}
-                            </span>
-                            {remove}
-                        </div>
-                    }
-                })
-                .collect::<Vec<_>>()
-        };
+        let rows = playlist
+            .iter()
+            .map(|&item| self.playlist_row(ctx, item, loaded == Some(item)))
+            .collect::<Vec<_>>();
 
         let onadd = loaded
-            .filter(|snippet_id| !playlist.contains(snippet_id))
-            .map(|_| link.callback(|_: MouseEvent| Msg::PlaylistAddLoaded));
+            .filter(|item| !playlist.contains(item))
+            .map(|_| ctx.link().callback(|_: MouseEvent| Msg::PlaylistAddLoaded));
 
         html! {
             <>
@@ -690,6 +643,156 @@ impl WindowManager {
                     {for rows}
                 </EntityTable>
             </>
+        }
+    }
+
+    /// One row of the playlist. A take reads as its track and the stretch of
+    /// the timeline it covers; a recording from the library reads as its
+    /// library name, or its file when it has none, and how long it is.
+    fn playlist_row(&self, ctx: &Context<Self>, item: PlayerItem, current: bool) -> Html {
+        let link = ctx.link();
+
+        let rate = match self.samples.samples().borrow().sample_rate() {
+            0 => 48_000.0,
+            rate => f64::from(rate),
+        };
+
+        let onremove = link.callback(move |e: MouseEvent| {
+            e.stop_propagation();
+            Msg::PlaylistRemove(item)
+        });
+
+        let remove = html! {
+            <span class="actions entity-actions">
+                <button
+                    type="button"
+                    class="entity-action"
+                    data-test="take-playlist-remove"
+                    title={self.l10n.text("take-playlist-remove")}
+                    onclick={onremove}
+                >
+                    <icon name="x-mark" />
+                </button>
+            </span>
+        };
+
+        let tracks = self.global.tracks();
+        let tracks = tracks.borrow();
+        let recordings = self.global.recordings();
+        let recordings = recordings.borrow();
+
+        let found = match item {
+            PlayerItem::Take(snippet_id) => tracks
+                .values()
+                .find_map(|track| Some((track, track.snippets.get(&snippet_id)?)))
+                .map(|(track, snippet)| {
+                    let file = recordings
+                        .get(&snippet.recording_id())
+                        .map(|recording| recording.file.clone());
+
+                    let name = html! {
+                        <>
+                            {track_swatch(track)}
+                            <span class="take-playlist-track">{track_label(&self.global, track)}</span>
+                        </>
+                    };
+
+                    let span = html! {
+                        <span
+                            class="entity-cell take-playlist-span"
+                            data-test="take-playlist-span"
+                            title={self.l10n.msg(
+                                "take-playlist-length",
+                                &args([("length", timecode(snippet.len() as f64 / rate))]),
+                            )}
+                        >
+                            {self.l10n.msg(
+                                "take-playlist-span",
+                                &args([
+                                    ("from", timecode(snippet.at as f64 / rate)),
+                                    ("to", timecode(snippet.end() as f64 / rate)),
+                                ]),
+                            )}
+                        </span>
+                    };
+
+                    (file, name, span)
+                }),
+            PlayerItem::Recording(recording_id) => {
+                recordings.get(&recording_id).map(|recording| {
+                    let label = if recording.name.is_empty() {
+                        recording.file.clone()
+                    } else {
+                        recording.name.clone()
+                    };
+
+                    let length = recording.frames as f64 / f64::from(recording.rate.max(1));
+
+                    let name = html! {
+                        <span class="take-playlist-track">{label}</span>
+                    };
+
+                    let span = html! {
+                        <span class="entity-cell take-playlist-span" data-test="take-playlist-span">
+                            {self.l10n.msg(
+                                "take-playlist-length",
+                                &args([("length", timecode(length))]),
+                            )}
+                        </span>
+                    };
+
+                    (Some(recording.file.clone()), name, span)
+                })
+            }
+        };
+
+        let Some((file, name, span)) = found else {
+            let gone = match item {
+                PlayerItem::Take(_) => "take-playlist-gone",
+                PlayerItem::Recording(_) => "take-playlist-recording-gone",
+            };
+
+            return html! {
+                <div
+                    class="entity-row take-playlist-row gone"
+                    data-test="take-playlist-row"
+                    key={item.to_string()}
+                >
+                    <span class="entity-name take-playlist-gone">
+                        {self.l10n.text(gone)}
+                    </span>
+                    <span class="entity-cell" />
+                    {remove}
+                </div>
+            };
+        };
+
+        html! {
+            <div
+                class={classes!(
+                    "entity-row",
+                    "take-playlist-row",
+                    current.then_some("active"),
+                )}
+                data-test="take-playlist-row"
+                data-file={file.clone()}
+                aria-current={current.then_some("true")}
+                key={item.to_string()}
+                role="button"
+                tabindex="0"
+                title={file}
+                onclick={link.callback(move |_: MouseEvent| Msg::PlaylistLoad(item))}
+                onkeydown={crate::ui::press()}
+            >
+                <span class="entity-name take-playlist-name">
+                    if current {
+                        <icon name="play" class="take-playlist-glyph" />
+                    }
+                    {name}
+                </span>
+                {span}
+                {remove}
+            </div>
         }
     }
 }

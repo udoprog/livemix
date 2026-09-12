@@ -17,7 +17,8 @@ use crate::Global;
 use crate::components::{Choice, EntityTable, Select, TextInput};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
-use crate::ui::{SizeWatch, TakeFolder, TakeLocation};
+use crate::state::recording_player_target;
+use crate::ui::{OpenWindows, SizeWatch, TakeFolder, TakeLocation};
 
 /// Below this, the entity table's columns cannot hold what they are asked to
 /// any more, and read a row down instead of across. A docked library is
@@ -32,6 +33,8 @@ pub(crate) enum Msg {
     SetFolder(RecordingId, String),
     SetFilter(String),
     SetWidth(f64),
+    SetOpenWindows(OpenWindows),
+    Play(RecordingId),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -42,6 +45,8 @@ pub(crate) struct Library {
     _global_handle: Option<ContextHandle<Global>>,
     l10n: L10n,
     _l10n_handle: Option<ContextHandle<L10n>>,
+    open_windows: OpenWindows,
+    _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     recordings: Rc<Vec<api::LibraryRecording>>,
     filter: String,
     root: NodeRef,
@@ -210,6 +215,17 @@ impl Library {
                 </span>
 
                 <span class="actions entity-actions">
+                    if recording_player_target(&self.global, id).is_some() {
+                        <button
+                            type="button"
+                            class="entity-action"
+                            data-test="library-play"
+                            title={self.l10n.text("library-play")}
+                            onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}
+                        >
+                            <icon name="play" />
+                        </button>
+                    }
                     <TakeLocation
                         path={self.path(&recording.file)}
                         folder={TakeFolder::Recording(id)}
@@ -230,12 +246,16 @@ impl Component for Library {
     fn create(ctx: &Context<Self>) -> Self {
         let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
+        let (open_windows, _open_windows_handle) =
+            link_ctx(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
         let library = Self {
             global,
             _global_handle,
             l10n,
             _l10n_handle,
+            open_windows,
+            _open_windows_handle,
             recordings: Rc::new(Vec::new()),
             filter: String::new(),
             root: NodeRef::default(),
@@ -280,6 +300,14 @@ impl Component for Library {
 
                 self.narrow = narrow;
                 true
+            }
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
+            }
+            Msg::Play(id) => {
+                self.open_windows.play_recording(id);
+                false
             }
         }
     }

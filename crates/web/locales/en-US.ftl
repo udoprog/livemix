@@ -2185,16 +2185,17 @@ tracks-take-rebuild-refused = Could not rebuild this take's waveform.
 # The small player a take opens: play, pause and restart, independent of the
 # main transport.
 tracks-take-player = Take player
-tracks-take-player-empty = Nothing is loaded. Choose Play on a take to load it here.
+tracks-take-player-empty = Nothing is loaded. Choose Play on a take, or on a recording in the library, to load it here.
 tracks-take-player-stop = Pause this take
 tracks-take-player-restart = Play this take from the start
 tracks-take-player-position = Where playback is in the take
 tracks-take-player-target = Play into
 take-playlist = Playlist
-take-playlist-empty = Nothing on the playlist yet. Add takes from a take's menu.
+take-playlist-empty = Nothing on the playlist yet. Add takes from a take's menu, or play a recording from the library and add it here.
 take-playlist-add = Add the take that is loaded to the playlist
 take-playlist-remove = Take this off the playlist
 take-playlist-gone = This take is gone
+take-playlist-recording-gone = This recording is gone
 take-playlist-span = { $from } to { $to }
 take-playlist-length = { $length } long
 transport-clock-hint = Playhead position. Click to enter a time; right-click for grid settings.
@@ -2256,6 +2257,7 @@ library-folder-filter = Folder
 library-all-folders = All folders
 library-empty = No recordings yet.
 library-when-unknown = Unknown
+library-play = Play this recording in the take player
 
 # One mapping's own window: the form the row is too narrow to hold.
 tracks-fade-in = Fade in

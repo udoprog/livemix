@@ -15,8 +15,8 @@ use std::rc::Rc;
 use web_sys::PointerEvent;
 
 use super::{
-    Ask, Context, Html, MAX_ASKING_PASSES, Msg, NodeRef, Peaks, PeaksTail, SnippetId, Waveform,
-    WindowManager, continuation_from, continues, fraction_of, html, resolved, ws,
+    Ask, Context, Html, MAX_ASKING_PASSES, Msg, NodeRef, Peaks, PeaksTail, PlayerItem, SnippetId,
+    Waveform, WindowManager, continuation_from, continues, fraction_of, html, resolved, ws,
 };
 
 /// How many columns the player's fixed-width waveform is drawn at. Small next
@@ -62,22 +62,13 @@ fn player_bucket(frames: u64) -> u32 {
 }
 
 impl WindowManager {
-    /// The take a player has open, and whether it is still being recorded.
-    fn player_take(&self, snippet_id: SnippetId) -> Option<(api::RecordingId, bool)> {
-        self.global
-            .tracks()
-            .borrow()
-            .values()
-            .flat_map(|track| track.snippets.values())
-            .find(|snippet| snippet.id == snippet_id)
-            .map(|snippet| (snippet.recording_id(), snippet.recording))
-    }
-
     /// Ask for the part of the open player's waveform this copy has not got.
     /// Drives through `Global::snippet_peaks` -- the same request, the same
     /// `continues`/`continuation_from` cadence, and the same
     /// `MAX_ASKING_PASSES` give-up as a lane's own `want_peaks` -- so a lost
     /// response here cannot wedge the player the way it once could a lane.
+    /// A recording from the library asks with no take at all, which the desk
+    /// answers from the recording's own file.
     pub(super) fn want_player_peaks(&mut self, ctx: &Context<Self>) {
         let Some(player) = &self.player else {
             return;
@@ -92,11 +83,16 @@ impl WindowManager {
             return;
         };
 
-        let snippet_id = player.snippet_id;
+        let item = player.item;
         let token = player.token;
 
-        let Some((recording_id, live)) = self.player_take(snippet_id) else {
+        let Some((recording_id, live)) = self.item_recording(item) else {
             return;
+        };
+
+        let snippet_id = match item {
+            PlayerItem::Take(snippet_id) => snippet_id,
+            PlayerItem::Recording(_) => SnippetId::EMPTY,
         };
 
         let bucket = player_bucket(frames);
