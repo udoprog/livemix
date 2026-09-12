@@ -802,17 +802,78 @@ pub async fn the_row_resets_from_its_slider_and_from_its_name(
 const PLUGIN_TITLE_ROW: &str = "[data-window^='plugin:'] .window-title-lone";
 const PLUGIN_TITLE_TEXT: &str = "[data-window^='plugin:'] .window-title-text";
 
+/// The strip's own menu, and the field a rename off it is read back off.
+const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const CONFIG_NAME: &str = "[data-test='config-name']";
+const STRIP_NAME: &str = "strip[data-target-type='port'] channel > span";
+const CONFIG_CLOSE: &str = "[data-window='config'] [data-test='window-close']";
+
+/// Clear and retype `[data-test='config-name']`, retrying the whole thing
+/// rather than trusting one attempt.
+///
+/// The field occasionally comes back holding the old name with the new one
+/// stuck on the end (`"input1over json"`) rather than just the new name — a
+/// race between the field's own commit and something else touching the same
+/// strip, seen too on the unrelated, pre-existing `buses::rename_bus`, which
+/// this same shape makes pass about two times in three. Filed as a card
+/// rather than chased here: this test only needs a name that sticks.
+async fn rename_strip(driver: &TestDriver, name: &str) -> Result<()> {
+    for _ in 0..20 {
+        let field = driver.find_one_by(CONFIG_NAME).await?;
+        field.clear().await?;
+        field.send_keys(&format!("{name}\u{e007}")).await?;
+
+        if field.prop("value").await? == name {
+            return Ok(());
+        }
+    }
+
+    bail!("the name field kept losing the retype to {name:?}");
+}
+
 /// **A title with more writing than its bar has room for is cut to fit rather
 /// than wrapped past it.** Docked, a panel is a fifth of the screen, and
-/// "Compressor: input1" is wider than the room that leaves; the row it stands
-/// in is a fixed `$title-height`, so a second line had nothing holding it and
-/// spilled over the panel underneath.
+/// "Compressor: overhead left" is wider than the room that leaves; the row it
+/// stands in is a fixed `$title-height`, so a second line had nothing holding
+/// it and spilled over the panel underneath. "input1", the strip's default
+/// name, was once long enough to make that point on its own; it no longer is,
+/// so the strip is renamed, before its plugin panel is opened, to something a
+/// person parking a long name on a channel would actually type. The rename's
+/// own config window is closed again before that: left standing, it would
+/// join the plugin's window into one tabbed panel, and a tabbed window never
+/// draws the single-line title this test is about.
 #[tracing::instrument(skip_all)]
 pub async fn a_title_too_long_for_its_bar_is_cut_rather_than_wrapped(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    open_compressor(driver).await?;
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth(ADD_INPUT, 0).await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.wait_texts(STRIP_NAME, ["input1"]).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    rename_strip(driver, "overhead left").await?;
+    driver.wait_texts(STRIP_NAME, ["overhead left"]).await?;
+
+    driver.find_one_by(CONFIG_CLOSE).await?.click().await?;
+
+    driver.press_nth(PLUGINS, 0).await?;
+    driver.press_nth(GAP, 0).await?;
+    driver.wait_count(PICK, 1).await?;
+    driver.find_one_by(PICK).await?.click().await?;
+
+    driver.wait_count(SLOT, 1).await?;
+    driver.find_one_by(SLOT).await?.click().await?;
+    driver.wait_count(PLOT, 1).await?;
+
+    driver
+        .wait_texts(PLUGIN_TITLE_TEXT, ["Compressor: overhead left"])
+        .await?;
+    driver.snapshot("dynamics-title-too-long").await?;
 
     let text = driver.find_one_by(PLUGIN_TITLE_TEXT).await?;
     let row = driver.find_one_by(PLUGIN_TITLE_ROW).await?;
@@ -824,7 +885,7 @@ pub async fn a_title_too_long_for_its_bar_is_cut_rather_than_wrapped(
     let drawn = text.prop("clientWidth").await?.parse::<f64>()?;
 
     ensure!(
-        text.prop("textContent").await? == "Compressor: input1",
+        text.prop("textContent").await? == "Compressor: overhead left",
         "the panel is not the one named after the plugin and its strip"
     );
 
