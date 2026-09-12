@@ -3,8 +3,10 @@
 
 use e2e::prelude::*;
 
+mod live_recording_alignment;
 mod peaks_verification;
 mod take_player;
+pub use live_recording_alignment::a_live_recording_lane_grows_and_stays_aligned_with_its_audio;
 pub use peaks_verification::a_quiet_bucket_append_preserves_the_earlier_transient;
 use take_player::close_player;
 pub use take_player::{
