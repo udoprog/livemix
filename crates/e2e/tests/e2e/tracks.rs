@@ -10,6 +10,7 @@ pub use live_recording_alignment::a_live_recording_lane_grows_and_stays_aligned_
 pub use peaks_verification::a_quiet_bucket_append_preserves_the_earlier_transient;
 use take_player::close_player;
 pub use take_player::{
+    a_library_recording_plays_in_the_take_player,
     a_live_take_player_follows_recording_and_stops_at_its_final_frame,
     a_menu_opened_inside_a_menu_is_closed_with_it, a_take_player_can_play_into_an_output_port,
     a_take_player_feeds_a_bus_without_starting_transport,

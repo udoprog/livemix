@@ -989,3 +989,136 @@ pub async fn the_take_players_playlist_is_added_to_loaded_from_and_removed_from(
 
     Ok(())
 }
+
+/// **A recording in the library plays in the take player even when no track
+/// uses it any more**, landing on a bus of its own accord, naming itself by
+/// its library name, drawing its waveform, and going on the playlist like a
+/// take does -- still there, and still playable, after a reload.
+#[tracing::instrument(skip_all)]
+pub async fn a_library_recording_plays_in_the_take_player(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const LIBRARY_ROW: &str = "[data-test='library-row']";
+    const LIBRARY_NAME: &str = "[data-test='library-name']";
+    const LIBRARY_USES: &str = "[data-test='library-uses']";
+    const LIBRARY_PLAY: &str = "[data-test='library-play']";
+    const PLAYER_NAME: &str = "[data-test='take-player-name']";
+    const RECORDING: &str = "[data-test='take-player-recording']";
+    const ROW: &str = "[data-test='take-playlist-row']";
+    const CURRENT_ROW: &str = "[data-test='take-playlist-row'][aria-current='true']";
+    const ADD_LOADED: &str = "[data-test='take-playlist-add']";
+    const NAME: &str = "Library take";
+
+    const TAKE_RATE: u32 = 48_000;
+    ensure_take_plays(TAKE_RATE)?;
+
+    driver.set_window_size(1600, 900).await?;
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 3).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
+    driver
+        .find_one_by(CONFIG_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(LANE_HEAD, 0).await?;
+    driver.wait_count(TAKE, 0).await?;
+
+    driver.open_window("toolbar-library").await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+
+    let uses = driver.find_one_by(LIBRARY_USES).await?.text().await?;
+    ensure!(
+        uses == "Not used",
+        "the recording still reads as used by a track after its lane went: {uses}"
+    );
+
+    let name = driver.find_one_by(LIBRARY_NAME).await?;
+    let file = name.attr("placeholder").await?;
+    ensure!(!file.is_empty(), "the library row names no file");
+
+    name.send_keys(&format!("{NAME}\u{e007}")).await?;
+    driver
+        .wait_until("the rename to take", async || {
+            Ok(name.value().await? == NAME)
+        })
+        .await?;
+
+    driver.press_nth(LIBRARY_PLAY, 0).await?;
+    driver.wait_count(PLAYER_WINDOW, 1).await?;
+
+    driver
+        .wait_until("the recording to be loaded and playing", async || {
+            let recording = driver.find_one_by(RECORDING).await?.attr("value").await?;
+            let playing = driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?;
+            Ok(recording == file && playing)
+        })
+        .await?;
+
+    driver.wait_count(TAKE_PLAYER_WAVE_DRAWN, 1).await?;
+
+    let shown = driver.find_one_by(PLAYER_NAME).await?.text().await?;
+    ensure!(
+        shown == NAME,
+        "the player names the recording {shown}, not its library name {NAME}"
+    );
+
+    driver.press_nth(ADD_LOADED, 0).await?;
+    driver.wait_count(ROW, 1).await?;
+    driver.wait_count(CURRENT_ROW, 1).await?;
+    driver.wait_count(ADD_LOADED, 0).await?;
+
+    let row = driver.find_one_by(ROW).await?;
+    ensure!(
+        row.attr("data-file").await? == file,
+        "the playlist row does not hold the library recording"
+    );
+    ensure!(
+        row.text().await?.contains(NAME),
+        "the playlist row does not read as the recording's library name"
+    );
+
+    driver.snapshot("library-recording-player").await?;
+
+    close_player(driver).await?;
+    driver.reload().await?;
+    driver.open_window("toolbar-player").await?;
+    driver.wait_count(ROW, 1).await?;
+    driver.wait_count(TAKE_PLAYER_POSITION, 0).await?;
+
+    let row = driver.find_one_by(ROW).await?;
+    ensure!(
+        row.attr("data-file").await? == file,
+        "the playlist did not keep the library recording across a reload"
+    );
+    row.click().await?;
+
+    driver
+        .wait_until(
+            "the playlist row to load and play the recording",
+            async || {
+                let recording = driver.find_one_by(RECORDING).await?.attr("value").await?;
+                let playing = driver
+                    .find_one_by(TAKE_PLAYER_PLAY)
+                    .await?
+                    .pressed()
+                    .await?;
+                Ok(recording == file && playing)
+            },
+        )
+        .await?;
+
+    driver.wait_count(CURRENT_ROW, 1).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    Ok(())
+}
