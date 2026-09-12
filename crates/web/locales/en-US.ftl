@@ -2258,6 +2258,13 @@ library-all-folders = All folders
 library-empty = No recordings yet.
 library-when-unknown = Unknown
 library-play = Play this recording in the take player
+library-import = Import a WAV into the library. It is stored and listed, but placed on no lane.
+library-import-label = Import
+library-importing =
+    { $count ->
+        [one] Importing one file…
+       *[other] Importing { $count } files…
+    }
 
 # One mapping's own window: the form the row is too narrow to hold.
 tracks-fade-in = Fade in

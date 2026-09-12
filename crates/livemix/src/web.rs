@@ -123,7 +123,9 @@ pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
         )
 }
 
-/// What an import was aimed at: a lane, and a place on the timeline.
+/// What an import was aimed at: a lane and a place on the timeline. Neither
+/// is named for an import straight into the library, which brings the file in
+/// as a recording nothing plays yet.
 struct Import {
     track: Option<api::TrackId>,
     at: u64,
@@ -149,7 +151,12 @@ impl Import {
     }
 }
 
-/// Take a WAV, or a MIDI take, into a lane.
+/// Take a WAV, or a MIDI take, either onto a lane as a finished take or
+/// straight into the library. A library-only import (no `track` named) hands
+/// the new recording's id back as the response body, in plain text, so the
+/// caller can file it -- there is no other way for it to learn the id, since
+/// nothing about this request rides the websocket the rest of the library's
+/// edits use.
 async fn import(
     State(state): State<WebState>,
     uri: axum::http::Uri,
@@ -158,10 +165,6 @@ async fn import(
     use axum::http::StatusCode;
 
     let import = Import::parse(uri.query());
-
-    let Some(track_id) = import.track else {
-        return (StatusCode::BAD_REQUEST, "no lane named").into_response();
-    };
 
     let shared = state.shared.clone();
     let files = shared.shared().track_files();
@@ -192,6 +195,11 @@ async fn import(
     };
 
     let state = shared.shared();
+
+    let Some(track_id) = import.track else {
+        state.add_library_recording(recording_id, &imported, started);
+        return (StatusCode::OK, recording_id.to_string()).into_response();
+    };
 
     if state
         .import_recording(recording_id, track_id, import.at, &imported, started)

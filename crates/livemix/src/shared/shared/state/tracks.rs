@@ -1312,6 +1312,41 @@ impl<'a> SharedState<'a> {
         self.place_recording(recording_id, track_id, at, imported, started)
     }
 
+    /// Take a file livemix did not record into the library alone: stored,
+    /// listed, playable, organized -- but laid on no lane.
+    pub(crate) fn add_library_recording(
+        &self,
+        recording_id: RecordingId,
+        imported: &crate::tracks::import::Imported,
+        started: u64,
+    ) {
+        let stem = crate::tracks::file::stem(started, recording_id);
+
+        let file = match imported.signal {
+            api::Signal::Midi => crate::tracks::midi::name(&stem),
+            api::Signal::Audio => crate::tracks::file::wav_name(&stem),
+        };
+
+        self.inner.recordings.lock().insert(
+            recording_id,
+            Recording {
+                id: recording_id,
+                file,
+                rate: imported.rate,
+                signal: imported.signal,
+                channels: imported.channels,
+                format: imported.format,
+                frames: imported.frames,
+                started,
+                revision: 0,
+                name: String::new(),
+                folder: String::new(),
+            },
+        );
+
+        self.notify_created(ClientEvent::RecordingUpdated(recording_id));
+    }
+
     /// **A MIDI take with nothing in it, on a lane**, which is what the paint
     /// tool draws out and the piano roll then fills.
     ///

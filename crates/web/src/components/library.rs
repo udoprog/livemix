@@ -10,12 +10,15 @@
 use std::rc::Rc;
 
 use api::RecordingId;
-use wasm_bindgen::JsValue;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{HtmlInputElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{Choice, EntityTable, Select, TextInput};
 use crate::ctx::link_ctx;
+use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
 use crate::state::recording_player_target;
 use crate::ui::{OpenWindows, SizeWatch, TakeFolder, TakeLocation};
@@ -35,6 +38,10 @@ pub(crate) enum Msg {
     SetWidth(f64),
     SetOpenWindows(OpenWindows),
     Play(RecordingId),
+    Import,
+    Imported,
+    ImportSucceeded(RecordingId, String),
+    ImportFailed,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -47,11 +54,15 @@ pub(crate) struct Library {
     _l10n_handle: Option<ContextHandle<L10n>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
+    errors: ErrorSink,
+    _errors_handle: Option<ContextHandle<ErrorSink>>,
     recordings: Rc<Vec<api::LibraryRecording>>,
     filter: String,
     root: NodeRef,
     size: SizeWatch,
     narrow: bool,
+    import_input: NodeRef,
+    importing: usize,
 }
 
 impl Library {
@@ -240,6 +251,66 @@ impl Library {
             </div>
         }
     }
+
+    /// Send one file to the server to become a recording in the library
+    /// alone -- stored, listed, playable, organized, but placed on no lane.
+    /// The current folder filter, if any, is where it lands.
+    fn import(&self, ctx: &Context<Self>, file: &web_sys::File) {
+        let request = match web_sys::XmlHttpRequest::new() {
+            Ok(request) => request,
+            Err(error) => {
+                self.errors
+                    .emit(Error::new(Message::Importing, format!("{error:?}")));
+                ctx.link().send_message(Msg::ImportFailed);
+                return;
+            }
+        };
+
+        if let Err(error) = request.open_with_async("POST", "/tracks/import", true) {
+            self.errors
+                .emit(Error::new(Message::Importing, format!("{error:?}")));
+            ctx.link().send_message(Msg::ImportFailed);
+            return;
+        }
+
+        let errors = self.errors.clone();
+        let watching = request.clone();
+        let folder = self.filter.clone();
+        let done = ctx
+            .link()
+            .callback(move |id: Option<RecordingId>| match id {
+                Some(id) => Msg::ImportSucceeded(id, folder.clone()),
+                None => Msg::ImportFailed,
+            });
+
+        let onload = Closure::<dyn FnMut()>::new(move || {
+            let status = watching.status().unwrap_or(0);
+
+            if !(200..300).contains(&status) {
+                let detail = watching.response_text().ok().flatten().unwrap_or_default();
+                errors.emit(Error::new(Message::Importing, detail));
+                done.emit(None);
+                return;
+            }
+
+            let id = watching
+                .response_text()
+                .ok()
+                .flatten()
+                .and_then(|text| text.parse::<RecordingId>().ok());
+
+            done.emit(id);
+        });
+
+        request.set_onload(Some(onload.as_ref().unchecked_ref()));
+        onload.forget();
+
+        if let Err(error) = request.send_with_opt_blob(Some(file)) {
+            self.errors
+                .emit(Error::new(Message::Importing, format!("{error:?}")));
+            ctx.link().send_message(Msg::ImportFailed);
+        }
+    }
 }
 
 impl Component for Library {
@@ -251,6 +322,7 @@ impl Component for Library {
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
         let (open_windows, _open_windows_handle) =
             link_ctx(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
+        let (errors, _errors_handle) = link_ctx::<Self, ErrorSink>(ctx.link(), Callback::noop());
 
         let library = Self {
             global,
@@ -259,18 +331,22 @@ impl Component for Library {
             _l10n_handle,
             open_windows,
             _open_windows_handle,
+            errors,
+            _errors_handle,
             recordings: Rc::new(Vec::new()),
             filter: String::new(),
             root: NodeRef::default(),
             size: SizeWatch::new(),
             narrow: false,
+            import_input: NodeRef::default(),
+            importing: 0,
         };
 
         library.ask(ctx);
         library
     }
 
-    fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
@@ -312,6 +388,47 @@ impl Component for Library {
                 self.open_windows.play_recording(id);
                 false
             }
+            Msg::Import => {
+                if let Some(input) = self.import_input.cast::<HtmlInputElement>() {
+                    input.set_value("");
+                    input.click();
+                }
+                false
+            }
+            Msg::Imported => {
+                let Some(input) = self.import_input.cast::<HtmlInputElement>() else {
+                    return false;
+                };
+
+                let Some(files) = input.files() else {
+                    return false;
+                };
+
+                for index in 0..files.length() {
+                    let Some(file) = files.get(index) else {
+                        continue;
+                    };
+
+                    self.importing += 1;
+                    self.import(ctx, &file);
+                }
+
+                true
+            }
+            Msg::ImportSucceeded(id, folder) => {
+                self.importing = self.importing.saturating_sub(1);
+
+                if !folder.is_empty() {
+                    self.global.set_recording_folder(id, folder);
+                }
+
+                self.ask(ctx);
+                true
+            }
+            Msg::ImportFailed => {
+                self.importing = self.importing.saturating_sub(1);
+                true
+            }
         }
     }
 
@@ -351,6 +468,36 @@ impl Component for Library {
                         test="library-filter"
                         onchange={onfilter}
                     />
+
+                    <input
+                        ref={self.import_input.clone()}
+                        type="file"
+                        class="offscreen"
+                        accept="audio/wav,audio/x-wav,.wav"
+                        multiple={true}
+                        data-test="library-import-file"
+                        onchange={link.callback(|_: Event| Msg::Imported)}
+                    />
+
+                    <button
+                        type="button"
+                        class="btn"
+                        data-test="library-import"
+                        title={self.l10n.text("library-import")}
+                        onclick={link.callback(|_: MouseEvent| Msg::Import)}
+                    >
+                        <icon name="arrow-up-tray" />
+                        <span>{self.l10n.text("library-import-label")}</span>
+                    </button>
+
+                    if self.importing > 0 {
+                        <span data-test="library-importing">
+                            {self.l10n.msg(
+                                "library-importing",
+                                &args([("count", self.importing.to_string())]),
+                            )}
+                        </span>
+                    }
                 </row>
 
                 <div class={classes!("library-list", self.narrow.then_some("narrow"))}>
