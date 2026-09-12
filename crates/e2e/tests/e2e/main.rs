@@ -454,6 +454,8 @@ e2e::harness! {
         home_and_end_move_the_playhead_to_the_ends_of_the_tape,
         removing_a_lane_is_asked_about_before_it_happens,
         a_lane_and_a_take_are_silenced_on_their_own,
+        a_takes_waveform_is_rebuilt_from_its_audio_on_demand,
+        a_takes_rebuild_control_is_refused_while_recording(internal_audio),
         a_takes_menu_play_opens_a_player_that_plays_the_take,
         a_takes_menu_offers_no_play_with_no_bus_to_attach_to,
         the_picker_names_the_tool_in_hand,

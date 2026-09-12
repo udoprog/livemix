@@ -1181,6 +1181,88 @@ pub async fn a_lane_and_a_take_are_silenced_on_their_own(
     Ok(())
 }
 
+/// The take menu's own rebuild-waveform control (7fb53bc7). The server side —
+/// refusal while still recording, and that a rebuild actually replaces the
+/// stored summary from the audio — is already unit tested in
+/// `crates/livemix/src/web.rs`; what is untested is the frontend wiring this
+/// exercises: the control reaching the endpoint and the waveform redrawing
+/// once the reply lands.
+const TAKE_REBUILD: &str = "[data-test='take-rebuild-peaks']";
+
+/// **A finished take's waveform is rebuilt on demand, end to end.**
+#[tracing::instrument(skip_all)]
+pub async fn a_takes_waveform_is_rebuilt_from_its_audio_on_demand(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+    fit(driver).await?;
+    waves_drawn(driver, 1, "was brought onto the lane").await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.snapshot("take-menu-rebuild").await?;
+
+    ensure!(
+        driver
+            .find_one_by(TAKE_REBUILD)
+            .await?
+            .attr("aria-disabled")
+            .await?
+            != "true",
+        "the rebuild control is disabled for a take that is not recording"
+    );
+
+    driver.find_one_by(TAKE_REBUILD).await?.click().await?;
+
+    waves_drawn(driver, 1, "was rebuilt").await?;
+    ensure!(
+        driver.error_seen().await?.is_none(),
+        "the rebuild round trip surfaced an error"
+    );
+
+    Ok(())
+}
+
+/// **The same control refuses a take that is still being written**, matching
+/// the mute item's own `.unavailable(snippet.recording)` convention —
+/// `rebuild_peaks` is a finished-file path and a live take already draws its
+/// waveform from the writer.
+#[tracing::instrument(skip_all)]
+pub async fn a_takes_rebuild_control_is_refused_while_recording(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+
+    driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
+    driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.snapshot("take-menu-rebuild-recording").await?;
+
+    ensure!(
+        driver
+            .find_one_by(TAKE_REBUILD)
+            .await?
+            .attr("aria-disabled")
+            .await?
+            == "true",
+        "the rebuild control is not disabled while the take is still recording"
+    );
+    ensure!(
+        driver
+            .find_one_by(TAKE_REBUILD)
+            .await?
+            .attr("title")
+            .await?
+            .contains("recording"),
+        "the rebuild control's title does not explain why it is disabled"
+    );
+
+    Ok(())
+}
+
 /// The take menu's own Play, and the small player it opens.
 const TAKE_PLAY: &str = "[data-test='take-play']";
 const TAKE_PLAYER_PLAY: &str = "[data-test='take-player-play']";
