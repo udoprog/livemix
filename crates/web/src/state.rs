@@ -5180,9 +5180,20 @@ impl Global {
                         match result.and_then(|packet| packet.decode::<api::RebuildPeaksResponse>())
                         {
                             Ok(response) => on_done.emit(response),
-                            Err(error) => state
-                                .errors
-                                .emit(Error::new(Message::RebuildingPeaks, error)),
+                            Err(error) => {
+                                // Still tell the caller, with the same "nothing
+                                // changed" answer a refusal carries. Tracks
+                                // only clears its in-flight guard
+                                // (`rebuilding_peaks`) from that callback, so
+                                // without this a transport-level failure here
+                                // -- not a refusal the server ever answered --
+                                // would leave the take's menu item reading
+                                // "already rebuilding" until the page reloads.
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::RebuildingPeaks, error));
+                                on_done.emit(api::RebuildPeaksResponse::default());
+                            }
                         }
                     },
                 ))
