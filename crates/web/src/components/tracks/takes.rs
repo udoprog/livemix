@@ -415,7 +415,7 @@ impl Tracks {
                         "tracks-take-mute"
                     })
                     .to_string(),
-                self.l10n.text("strip-mute-label").to_string(),
+                self.l10n.text("tracks-take-mute-label").to_string(),
                 icon("speaker-x-mark"),
                 Some(snippet.muted),
                 link.callback(move |_: MouseEvent| Msg::ToggleTakeMute(snippet_id)),

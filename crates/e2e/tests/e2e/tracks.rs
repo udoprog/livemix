@@ -1126,6 +1126,7 @@ pub async fn a_lane_and_a_take_are_silenced_on_their_own(
     driver.wait_count(LANE_MUTED, 0).await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.snapshot("take-menu-mute").await?;
     driver.find_one_by(TAKE_MUTE).await?.click().await?;
 
     driver.wait_count(TAKE_MUTED, 1).await?;

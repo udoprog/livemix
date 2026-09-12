@@ -1401,6 +1401,7 @@ tracks-mute = Silence this track's playback
 tracks-solo = Listen to this track alone, silencing the other tracks
 tracks-take-mute = Mute this take and play any take beneath it
 tracks-take-mute-recording = Stop recording before muting this take.
+tracks-take-mute-label = Mute
 tracks-add = Add a track
 tracks-gain = Playback level
 tracks-gain-label = LVL
