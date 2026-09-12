@@ -674,6 +674,75 @@ pub async fn a_take_players_bus_is_switched_and_remembered_for_the_session(
     Ok(())
 }
 
+/// **The take player's destination is not only buses.** Once an output port
+/// exists on the desk, the same picker the bus test above drives offers it
+/// too -- grouped under "Outputs" ahead of the bus group, the way
+/// `player_choices` builds the list -- and picking it moves the running
+/// player onto the port exactly as picking another bus already does.
+#[tracing::instrument(skip_all)]
+pub async fn a_take_player_can_play_into_an_output_port(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const PLAYER_BUS: &str = "[data-test='take-player-bus']";
+    const ADD_OUTPUT: &str = "[data-test='add-output']";
+    // Scoped under `menu`: `data-test='select-option'` is not unique to a
+    // Select's own rows -- ChoiceBar's always-on-page grid-spacing row reuses
+    // it too, and an unscoped selector picks those up as well.
+    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.active)";
+
+    import_take_of(driver, session, 5 * 44_100).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    // `import_take_of` already brought up one lane, and with it the one
+    // input port that taps -- so this is the desk's second port, not its
+    // first.
+    driver.raise_tab("Mixer").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_OUTPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.raise_tab("Tracks").await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PLAY, 1).await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(PLAYER_BUS, 1).await?;
+
+    let before = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+
+    driver.find_one_by(PLAYER_BUS).await?.click().await?;
+    driver.wait_count(OTHER_OPTION, 1).await?;
+    driver.snapshot("take-player-target-picker").await?;
+    driver.find_one_by(OTHER_OPTION).await?.click().await?;
+
+    driver
+        .wait_until(
+            "the player's reading to move onto the output port",
+            async || Ok(driver.find_one_by(PLAYER_BUS).await?.text().await? != before),
+        )
+        .await?;
+
+    driver
+        .wait_until(
+            "playback to keep running once moved to the output port",
+            async || {
+                Ok(driver
+                    .find_one_by(TAKE_PLAYER_PLAY)
+                    .await?
+                    .pressed()
+                    .await?)
+            },
+        )
+        .await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
 /// **A menu opened inside another comes down with it.** This used to be the
 /// take player's own bus picker: a `Select` renders a modal `ContextMenu` of
 /// its own, and the take player's popover was itself a non-modal `ContextMenu`
