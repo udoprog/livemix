@@ -879,6 +879,61 @@ pub async fn a_take_names_the_file_it_plays_and_who_else_plays_it(
     Ok(())
 }
 
+/// The take's own name, edited in place from its context menu (3f97091a).
+const TAKE_RENAME: &str = "[data-test='take-rename']";
+
+/// **A take is called something of its own, and the name survives a reload.**
+/// Unnamed, it falls back to the file it plays -- the same identity the menu
+/// already showed before this existed -- so every take that has never been
+/// renamed reads exactly as it always has.
+#[tracing::instrument(skip_all)]
+pub async fn a_take_is_renamed_from_its_menu(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_RENAME, 1).await?;
+
+    let file = driver.find_one_by(TAKE_RECORDING).await?.text().await?;
+    let name = driver.find_one_by(TAKE_RENAME).await?;
+
+    ensure!(
+        name.attr("placeholder").await? == file,
+        "an unnamed take does not fall back to the file it plays"
+    );
+    ensure!(
+        name.value().await?.is_empty(),
+        "an unnamed take already carries a name"
+    );
+
+    name.send_keys("Kick take 1\u{e007}").await?;
+
+    driver
+        .wait_until("the rename to reach the desk", async || {
+            Ok(driver.find_one_by(TAKE_RENAME).await?.value().await? == "Kick take 1")
+        })
+        .await?;
+
+    driver.snapshot("take-menu-rename").await?;
+    driver.press_key(Key::Escape).await?;
+
+    driver.reload().await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_RENAME, 1).await?;
+
+    ensure!(
+        driver.find_one_by(TAKE_RENAME).await?.value().await? == "Kick take 1",
+        "the take's name did not survive a reload"
+    );
+
+    Ok(())
+}
+
 /// The playhead's reading, wherever a transport bar is drawn.
 const CLOCK: &str = "[data-test='transport-clock']";
 
