@@ -3058,6 +3058,53 @@ pub async fn a_stack_of_takes_is_joined_into_a_crossfade(
     Ok(())
 }
 
+/// A stacked take covered by one in front of it, before either is joined or
+/// separated -- see `Tracks::shadowed` in
+/// crates/web/src/components/tracks/takes.rs.
+const TAKE_SHADOW: &str = "[data-test='take-shadow']";
+/// The take of a stack that carries no [`TAKE_SHADOW`] of its own: the one in
+/// front, since nothing in the stack outranks it.
+const UNSHADOWED_TAKE: &str = "[data-test='take']:not(:has([data-test='take-shadow']))";
+
+/// **An unjoined overlap covers the take behind it, and muting the one in
+/// front uncovers it.** `play()` in the audio store never mixes two
+/// overlapping takes: whichever sorts later replaces the other outright
+/// wherever their spans cross, and a muted take is not in that sort at all.
+#[tracing::instrument(skip_all)]
+pub async fn a_take_covered_by_the_one_in_front_is_shadowed(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take_of(driver, session, 44_100 * 4).await?;
+    fit(driver).await?;
+
+    take_up(driver, "cut").await?;
+    driver.find_one_by(TAKE).await?.click().await?;
+    driver.wait_count(TAKE, 2).await?;
+    take_up(driver, "hand").await?;
+
+    driver.wait_count(TAKE_SHADOW, 0).await?;
+
+    first_edge(driver, TAKE_END).await?.drag_by(160, 0).await?;
+    driver.drop_held().await?;
+
+    driver.wait_count(TAKE, 2).await?;
+    driver.wait_count(TAKE_SHADOW, 1).await?;
+
+    driver.snapshot("take-shadowed-by-overlap").await?;
+
+    driver
+        .find_one_by(UNSHADOWED_TAKE)
+        .await?
+        .context_click()
+        .await?;
+    driver.find_one_by(TAKE_MUTE).await?.click().await?;
+
+    driver.wait_count(TAKE_SHADOW, 0).await?;
+
+    Ok(())
+}
+
 /// The piano roll: the drawing a MIDI take makes in place of a waveform, one
 /// element per note so that a test can name one and a pointer can aim at one.
 const ROLL: &str = "[data-test='piano-roll']";

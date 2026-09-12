@@ -639,6 +639,7 @@ struct TakeTitle {
     rate: f64,
     name: String,
     mismatch: Option<(usize, usize, String)>,
+    shadowed: bool,
     title: AttrValue,
 }
 

@@ -79,9 +79,9 @@ impl Tracks {
         let onpointerdown = presses.press.clone();
         let oncontextmenu = presses.menu.clone();
 
-        let title = self.take_title(track, snippet, at, fits);
-
         let shadow = self.shadowed(track, snippet);
+
+        let title = self.take_title(track, snippet, at, fits, !shadow.is_empty());
 
         html! {
             <section
@@ -133,6 +133,8 @@ impl Tracks {
                             <span
                                 class="tracks-shadow"
                                 data-test="take-shadow"
+                                data-from={from.to_string()}
+                                data-to={to.to_string()}
                                 key={index}
                                 style={format!("left: {left:.4}%; width: {width:.4}%")}
                             />
@@ -211,7 +213,14 @@ impl Tracks {
     /// A take's tooltip, rebuilt only once something it says has moved. Its
     /// inputs are the lane, the take's place and the graph's rate, none of which
     /// the meter frame touches.
-    fn take_title(&self, track: &Track, snippet: &Snippet, at: u64, fits: bool) -> AttrValue {
+    fn take_title(
+        &self,
+        track: &Track,
+        snippet: &Snippet,
+        at: u64,
+        fits: bool,
+        shadowed: bool,
+    ) -> AttrValue {
         let len = snippet.len();
         let rate = self.rate();
 
@@ -228,6 +237,7 @@ impl Tracks {
             && held.rate == rate
             && held.name == track.name
             && held.mismatch == mismatch
+            && held.shadowed == shadowed
         {
             return held.title.clone();
         }
@@ -246,6 +256,11 @@ impl Tracks {
             built.push_str(&reason);
         }
 
+        if shadowed {
+            built.push_str(". ");
+            built.push_str(&self.l10n.text("tracks-take-shadowed"));
+        }
+
         let title = AttrValue::from(built);
 
         titles.insert(
@@ -256,6 +271,7 @@ impl Tracks {
                 rate,
                 name: track.name.clone(),
                 mismatch,
+                shadowed,
                 title: title.clone(),
             },
         );

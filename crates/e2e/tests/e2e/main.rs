@@ -462,6 +462,7 @@ e2e::harness! {
         the_paint_tool_paints_over_a_take_rather_than_moving_it,
         the_razor_says_where_it_would_cut,
         a_stack_of_takes_is_joined_into_a_crossfade,
+        a_take_covered_by_the_one_in_front_is_shadowed,
         the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut,
         a_midi_take_draws_its_notes,
         a_midi_take_resizes_past_the_notes_it_holds,

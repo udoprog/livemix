@@ -1420,6 +1420,7 @@ tracks-capture-notes-label = MIDI
 
 tracks-source-missing = Channel unavailable
 tracks-take-title = { $track } at { $at }, { $len } long
+tracks-take-shadowed = The dimmed part will not be heard; a take stacked in front of it plays there instead.
 
 
 # The sections of a track's own menu, and of a take's.
