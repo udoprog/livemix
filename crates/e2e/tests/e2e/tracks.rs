@@ -17,6 +17,7 @@ pub use take_player::{
     a_takes_menu_offers_no_play_with_no_bus_to_attach_to,
     a_takes_menu_play_follows_a_take_that_is_still_recording,
     a_takes_menu_player_draws_a_waveform_you_can_scrub,
+    the_take_player_is_moved_resized_and_docked_like_any_window,
 };
 
 mod vertical_view;

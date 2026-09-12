@@ -1367,6 +1367,7 @@ window-rta = RTA
 window-routing = Routing
 window-tracks = Tracks
 toolbar-tracks = Show the recording tracks
+toolbar-player = Show the take player, for listening back to one take
 tracks-source-none = No tap
 toolbar-clear-solo = Clear solo
 toolbar-clear-solo-hint = Clear all solo selections

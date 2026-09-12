@@ -346,6 +346,30 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
         })
     };
 
+    let entry_player = {
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(WindowKind::Player);
+            })
+        };
+
+        let open = windows.showing(WindowKind::Player);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                WindowKind::Player.icon(),
+                "tracks-take-player",
+                "toolbar-player",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
     let entry_routing = {
         let id = WindowKind::Routing(RoutingFilter::default());
 
@@ -1046,6 +1070,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                         {(*entry_run_mixers).clone()}
                         {(*entry_run_surfaces).clone()}
                         {(*entry_tracks).clone()}
+                        {(*entry_player).clone()}
                     </menu-group>
                     <menu-label>{l10n.text("windows-routing")}</menu-label>
                     <menu-group>

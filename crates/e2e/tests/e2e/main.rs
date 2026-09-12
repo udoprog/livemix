@@ -426,6 +426,7 @@ e2e::harness! {
         a_takes_menu_play_follows_a_take_that_is_still_recording(internal_audio),
         a_takes_menu_player_draws_a_waveform_you_can_scrub(internal_audio),
         a_live_recording_lane_grows_and_stays_aligned_with_its_audio(internal_audio),
+        the_take_player_is_moved_resized_and_docked_like_any_window(internal_audio),
         lane_scroll_survives_reload,
         pitch_view_survives_reload,
         restored_tracks_view_keeps_editing_usable,

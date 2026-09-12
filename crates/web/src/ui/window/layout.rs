@@ -257,7 +257,11 @@ impl WindowManager {
     /// which is the one thing a restore has to undo and the only reason to offer
     /// one.
     pub(super) fn misplaced(&self, kind: WindowKind, ui: &WinUi) -> bool {
-        ui.floating || ui.dock != self.dock_for(kind)
+        if ui.floating {
+            return !kind.opens_floating();
+        }
+
+        kind.opens_floating() || ui.dock != self.dock_for(kind)
     }
 
     /// Record that a hand has decided where this window goes, so opening it

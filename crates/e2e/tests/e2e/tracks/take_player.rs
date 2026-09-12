@@ -780,3 +780,111 @@ pub async fn a_menu_opened_inside_a_menu_is_closed_with_it(
 
     Ok(())
 }
+
+/// **The take player is a window of its own: it opens floating rather than as
+/// one more tab of whatever stands in its dock, and it is moved, resized and
+/// docked like any other window.** Importing the take leaves the edit window
+/// open in the right dock, which is exactly where the player used to land as
+/// a second tab. Once it has been put somewhere by hand it comes back there,
+/// and the windows menu opens it on its own with nothing loaded.
+#[tracing::instrument(skip_all)]
+pub async fn the_take_player_is_moved_resized_and_docked_like_any_window(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TITLE: &str = "[data-window='player'] .window-title";
+    const LONE_TITLE: &str = "[data-window='player'] .window-title-lone";
+    const FLOATING: &str = "[data-window='player'].window-floating";
+    const RESIZE: &str = "[data-window='player'] .window-resize-south-east";
+    const EDIT_IN_RIGHT_DOCK: &str = ".window-dock-right [data-window='config']";
+    const LEFT_DROP: &str = ".window-dock-left .window-dock-drop-region";
+    const PLAYER_IN_LEFT_DOCK: &str = ".window-dock-left [data-window='player']";
+    const PLAYER_EMPTY: &str = "[data-window='player'] .config-empty";
+
+    const TAKE_RATE: u32 = 48_000;
+    ensure_take_plays(TAKE_RATE)?;
+
+    driver.set_window_size(1600, 900).await?;
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 5).await?;
+    driver.wait_count(EDIT_IN_RIGHT_DOCK, 1).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+
+    driver.wait_count(FLOATING, 1).await?;
+    driver.wait_count(LONE_TITLE, 1).await?;
+    driver.wait_count(EDIT_IN_RIGHT_DOCK, 1).await?;
+    driver.wait_count(TAKE_PLAYER_WAVE_DRAWN, 1).await?;
+    driver.snapshot("take-player-floating").await?;
+
+    let before = driver.find_one_by(PLAYER_WINDOW).await?.rect().await?;
+
+    let title = driver.find_one_by(TITLE).await?;
+    title.drag_by(-200, -40).await?;
+    driver.move_held(-40, -20).await?;
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the player to move with its titlebar", async || {
+            let now = driver.find_one_by(PLAYER_WINDOW).await?.rect().await?;
+            Ok(now.x < before.x - 100.0 && now.y < before.y - 20.0)
+        })
+        .await?;
+
+    driver.wait_count(FLOATING, 1).await?;
+
+    let moved = driver.find_one_by(PLAYER_WINDOW).await?.rect().await?;
+
+    let handle = driver.find_one_by(RESIZE).await?;
+    handle.drag_by(100, 60).await?;
+    driver.move_held(20, 20).await?;
+    driver.drop_held().await?;
+
+    driver
+        .wait_until("the player to grow from its corner", async || {
+            let now = driver.find_one_by(PLAYER_WINDOW).await?.rect().await?;
+            Ok(now.width > moved.width + 60.0 && now.height > moved.height + 40.0)
+        })
+        .await?;
+
+    driver.snapshot("take-player-resized").await?;
+
+    let row = driver.find_one_by(".workspace-row").await?.rect().await?;
+    let title = driver.find_one_by(TITLE).await?;
+    let from = title.rect().await?.icenter();
+    let middle = (
+        (row.x + row.width / 2.0) as i64,
+        (row.y + row.height / 2.0) as i64,
+    );
+    let edge = ((row.x + 12.0) as i64, middle.1);
+
+    title.drag_by(middle.0 - from.0, middle.1 - from.1).await?;
+    driver
+        .move_held(edge.0 - middle.0, edge.1 - middle.1)
+        .await?;
+    driver.wait_count(LEFT_DROP, 1).await?;
+    driver.drop_held().await?;
+
+    driver.wait_count(PLAYER_IN_LEFT_DOCK, 1).await?;
+    driver.wait_count(FLOATING, 0).await?;
+    driver.wait_count(TAKE_PLAYER_POSITION, 1).await?;
+    driver.snapshot("take-player-docked").await?;
+
+    close_player(driver).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(PLAYER_IN_LEFT_DOCK, 1).await?;
+    driver.wait_count(FLOATING, 0).await?;
+
+    close_player(driver).await?;
+
+    driver.open_window("toolbar-player").await?;
+    driver.wait_count(PLAYER_IN_LEFT_DOCK, 1).await?;
+    driver.wait_count(PLAYER_EMPTY, 1).await?;
+    driver.wait_count(TAKE_PLAYER_POSITION, 0).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    Ok(())
+}

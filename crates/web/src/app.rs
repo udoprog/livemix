@@ -232,7 +232,7 @@ pub(crate) struct App {
     carried: Option<Carried>,
     config_target: Option<ConfigTarget>,
     session_target: Option<SessionId>,
-    player_target: Option<api::SnippetId>,
+    player_target: Option<(api::SnippetId, u64)>,
     inspect: Option<(crate::ui::Inspecting, u64)>,
     settings_device: Option<Rc<str>>,
     retarget: Option<Rc<(WindowKind, WindowKind)>>,
@@ -1659,12 +1659,12 @@ impl Component for App {
                     self.settings_device = Some(device.clone());
                 }
 
-                if let Press::ShowPlayer(snippet_id) = &press {
-                    self.player_target = Some(*snippet_id);
-                }
-
                 self.open_windows = Rc::new(open);
                 self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
+
+                if let Press::ShowPlayer(snippet_id) = &press {
+                    self.player_target = Some((*snippet_id, self.open_windows_revision));
+                }
 
                 if let Press::Inspect(aim) = &press {
                     self.inspect = Some((aim.clone(), self.open_windows_revision));

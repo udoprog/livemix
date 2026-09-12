@@ -573,7 +573,6 @@ impl StoredWindow {
                 toggled: self.toggled.into_iter().map(GlobalId::new).collect(),
                 settings_tab: self.settings_tab,
                 settings_device: None,
-                player_target: None,
                 config_target: self.config_target.and_then(StoredConfigTarget::into_target),
                 session_target: self.session_target.and_then(|id| id.parse().ok()),
                 routing_kinds: self.routing_kinds,

@@ -8,17 +8,18 @@
 //! rather than leaving it standing.
 //!
 //! It is a window from the start rather than a popover that becomes one, so
-//! unlike the popover it replaced there is no anchor point to carry: it opens
-//! wherever [`WindowKind::default_ui`] places every window of its kind, and
-//! [`WindowManager::open_player`] is reached from [`Msg::SetOpenWindows`]
-//! rather than from a menu's own click point.
+//! unlike the popover it replaced there is no anchor point to carry. Until it
+//! has been put somewhere by hand it opens floating on its own (see
+//! [`WindowKind::opens_floating`]), and [`WindowManager::open_player`] is
+//! reached from [`Msg::SetOpenWindows`] rather than from a menu's own click
+//! point.
 
 use super::player_waveform::PlayerWaveform;
 use super::{
-    Callback, Context, Html, MouseEvent, Msg, Recording, RelatedItem, RelatedToolbar, Select,
-    SnippetId, TakeFolder, TakeLocation, Ticker, WindowManager, args, classes, html,
-    player_choices, player_target, timecode,
+    Callback, Context, Html, MouseEvent, Msg, Recording, Select, SnippetId, TakeFolder,
+    TakeLocation, Ticker, WindowManager, args, html, player_choices, player_target, timecode,
 };
+use crate::components::{Block, block_row, form};
 
 /// How often the open player asks its channel what it is doing.
 const POLL_MS: i32 = 100;
@@ -153,7 +154,7 @@ impl WindowManager {
         }
 
         html! {
-            <menu-note data-test="take-rate-mismatch">
+            <span class="form-hint" data-test="take-rate-mismatch">
                 {self.l10n.msg(
                     "tracks-take-rate-mismatch",
                     &args([
@@ -161,7 +162,7 @@ impl WindowManager {
                         ("graph", graph.to_string()),
                     ]),
                 )}
-            </menu-note>
+            </span>
         }
     }
 
@@ -332,10 +333,11 @@ impl WindowManager {
         true
     }
 
-    /// The take player's own window body: identity, a channel picker, the
-    /// waveform, and the transport squares -- or a short note when nothing is
-    /// loaded, which should only be reachable for a moment between the window
-    /// opening and the load it was opened for landing.
+    /// The take player's own window body, laid out the way the other windows
+    /// lay theirs out: the transport and its clock first, the waveform you
+    /// scrub on, which take is loaded and where its file is, and the channel
+    /// it plays into as a labelled row. A short note stands in for all of it
+    /// when nothing is loaded.
     pub(super) fn player_body(&self, ctx: &Context<Self>) -> Html {
         let Some(player) = &self.player else {
             return html! {
@@ -345,14 +347,21 @@ impl WindowManager {
 
         let link = ctx.link();
 
-        let recording_id = self
-            .global
-            .tracks()
-            .borrow()
-            .values()
-            .flat_map(|track| track.snippets.values())
-            .find(|snippet| snippet.id == player.snippet_id)
-            .map(|snippet| snippet.recording_id());
+        let (track, recording_id) = {
+            let tracks = self.global.tracks();
+            let tracks = tracks.borrow();
+
+            tracks
+                .values()
+                .find_map(|track| {
+                    let snippet = track.snippets.get(&player.snippet_id)?;
+                    Some((
+                        (track_label(&self.global, track), track.style),
+                        snippet.recording_id(),
+                    ))
+                })
+                .unzip()
+        };
 
         let recordings = self.global.recordings();
         let recordings = recordings.borrow();
@@ -360,18 +369,6 @@ impl WindowManager {
 
         let title = recording.map(|r| r.file.clone()).unwrap_or_default();
         let rate_note = recording.map(|r| self.rate_note(r)).unwrap_or_default();
-
-        let target = player.target;
-        let target_select = html! {
-            <menu-item class="menu-form">
-                <Select<api::TrackTarget>
-                    current={target}
-                    options={player_choices(&self.global, &self.l10n)}
-                    prompt={self.l10n.text("tracks-take-player-target")}
-                    test="take-player-bus"
-                    onchange={link.callback(Msg::SetPlayerTarget)} />
-            </menu-item>
-        };
 
         let playing = player.state.as_ref().is_some_and(|s| s.playing);
 
@@ -387,41 +384,74 @@ impl WindowManager {
             })
             .unwrap_or((0.0, 0.0));
 
-        let tools = vec![
-            RelatedItem {
-                test: "take-player-play",
-                icon: "play",
-                tooltip: self.l10n.text("tracks-take-play"),
-                onpress: link
-                    .callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Play)),
-                pressed: Some(playing),
-                ..Default::default()
-            },
-            RelatedItem {
-                test: "take-player-stop",
-                icon: "stop",
-                tooltip: self.l10n.text("tracks-take-player-stop"),
-                onpress: link
-                    .callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Stop)),
-                pressed: Some(!playing),
-                ..Default::default()
-            },
-            RelatedItem {
-                test: "take-player-restart",
-                icon: "arrow-uturn-left",
-                tooltip: self.l10n.text("tracks-take-player-restart"),
-                onpress: link
-                    .callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart)),
-                ..Default::default()
-            },
-        ];
+        let restart = Block::new(
+            "rewind",
+            "take-player-restart",
+            self.l10n.text("tracks-take-player-restart"),
+        )
+        .icon("backward")
+        .onclick(
+            link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart)),
+        );
+
+        let play = Block::new(
+            "play",
+            "take-player-play",
+            self.l10n.text("tracks-take-play"),
+        )
+        .icon("play")
+        .pressed(playing)
+        .onclick(link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Play)));
+
+        let stop = Block::new(
+            "stop",
+            "take-player-stop",
+            self.l10n.text("tracks-take-player-stop"),
+        )
+        .icon("pause")
+        .pressed(!playing)
+        .onclick(link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Stop)));
+
+        let target_select = html! {
+            <Select<api::TrackTarget>
+                current={player.target}
+                options={player_choices(&self.global, &self.l10n)}
+                prompt={self.l10n.text("tracks-take-player-target")}
+                test="take-player-bus"
+                onchange={link.callback(Msg::SetPlayerTarget)} />
+        };
 
         html! {
-            <div class="player-page">
-                <RelatedToolbar label={self.l10n.text("window-tools-label")} items={tools} />
+            <div class="form player-page">
+                <row class="form-wide center gap-sm player-transport">
+                    {block_row([restart, play, stop])}
 
-                <menu-identity>
-                    <data class="fill" data-test="take-player-recording" value={title.clone()}>
+                    <readout
+                        class="transport-clock"
+                        data-test="take-player-position"
+                        title={self.l10n.text("tracks-take-player-position")}
+                    >
+                        {format!("{} / {}", timecode(elapsed), timecode(duration))}
+                    </readout>
+                </row>
+
+                <div class="form-wide">
+                    {self.player_waveform_view(ctx)}
+                </div>
+
+                <row class="form-wide center gap-sm">
+                    if let Some((name, style)) = track.filter(|(name, _)| !name.is_empty()) {
+                        <span class="entity-tag player-track" style={style.port_style()}>
+                            {name}
+                        </span>
+                    }
+
+                    <data
+                        class="player-file fill"
+                        data-test="take-player-recording"
+                        value={title.clone()}
+                        title={recording.map(|r| self.take_path(r))}
+                    >
                         {title}
                     </data>
 
@@ -429,32 +459,45 @@ impl WindowManager {
                         <TakeLocation
                             path={self.take_path(recording)}
                             folder={TakeFolder::Recording(recording.id)}
-                            icon_class={classes!("identity-glyph")}
                             copy_test="take-player-copy-path"
                             reveal_test="take-player-reveal"
                         />
                     }
-                </menu-identity>
+                </row>
 
                 {rate_note}
 
-                {target_select}
-
                 if let Some(error) = player.error.clone() {
-                    <menu-note data-test="take-player-error">{error}</menu-note>
+                    <span class="form-hint player-error" data-test="take-player-error">{error}</span>
                 }
 
-                {self.player_waveform_view(ctx)}
-
-                <data
-                    class="fill"
-                    data-test="take-player-position"
-                    title={self.l10n.text("tracks-take-player-position")}
-                >
-                    {format!("{} / {}", timecode(elapsed), timecode(duration))}
-                </data>
+                {form::unmarked(&self.l10n, "tracks-take-player-target", target_select)}
             </div>
         }
+    }
+}
+
+/// What a take's track is called where the player names it: its own name, or
+/// the strip it records from when it has none, the same as its lane says.
+pub(super) fn track_label(global: &super::Global, track: &crate::state::Track) -> String {
+    if !track.name.is_empty() {
+        return track.name.clone();
+    }
+
+    match track.target {
+        Some(api::TrackTarget::Port { id }) => global
+            .ports()
+            .borrow()
+            .get(&id)
+            .map(|port| port.name.clone())
+            .unwrap_or_default(),
+        Some(api::TrackTarget::Bus { id }) => global
+            .buses()
+            .borrow()
+            .get(&id)
+            .map(|bus| bus.name.clone())
+            .unwrap_or_default(),
+        None => String::new(),
     }
 }
 

@@ -21,10 +21,9 @@ use crate::components::{
     AnalyzerConfig, Ask, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, Feeding,
     Flow, InlineToggle, Inspector, Keyboard, Logs, MAX_ASKING_PASSES, MeterConfig,
     MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings, MixView, MixViewId, Plugins,
-    Raw, RelatedItem, RelatedToolbar, Release, Routing, Rta, RtaView, Rules, Section, Select,
-    SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings,
-    SurfaceView, Tracks, Waveform, continuation_from, continues, fraction_of, nodes,
-    player_choices, resolved, timecode,
+    Raw, RelatedItem, Release, Routing, Rta, RtaView, Rules, Section, Select, SessionConfig,
+    Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings, SurfaceView, Tracks,
+    Waveform, continuation_from, continues, fraction_of, nodes, player_choices, resolved, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
@@ -130,7 +129,7 @@ pub(crate) struct OpenWindows {
     session: Option<SessionId>,
     inspect: Option<(Inspecting, u64)>,
     device: Option<Rc<str>>,
-    player: Option<SnippetId>,
+    player: Option<(SnippetId, u64)>,
     retarget: Option<Rc<(WindowKind, WindowKind)>>,
     shown: Option<WindowKind>,
     press: Callback<(WindowKind, Press)>,
@@ -146,7 +145,7 @@ impl OpenWindows {
         session: Option<SessionId>,
         inspect: Option<(Inspecting, u64)>,
         device: Option<Rc<str>>,
-        player: Option<SnippetId>,
+        player: Option<(SnippetId, u64)>,
         retarget: Option<Rc<(WindowKind, WindowKind)>>,
         shown: Option<WindowKind>,
         press: Callback<(WindowKind, Press)>,
@@ -299,9 +298,11 @@ impl OpenWindows {
             .emit((WindowKind::Player, Press::ShowPlayer(snippet_id)));
     }
 
-    /// The take the player window was last asked to play.
+    /// The take the player window was last asked to play, and which press
+    /// asked, so the same request is acted on once rather than again on every
+    /// later change to the open windows.
     #[inline]
-    fn player_of(&self) -> Option<SnippetId> {
+    fn player_of(&self) -> Option<(SnippetId, u64)> {
         self.player
     }
 
@@ -389,7 +390,7 @@ impl WindowKind {
             WindowKind::Rta => (672.0, 608.0),
             WindowKind::Tracks => (1024.0, 480.0),
             WindowKind::Plugin(..) => (560.0, 608.0),
-            WindowKind::Player => (480.0, 480.0),
+            WindowKind::Player => (480.0, 280.0),
         };
 
         WinUi {
@@ -474,6 +475,14 @@ impl WindowKind {
             (WindowKind::Controllers(_), WindowKind::Controllers(_)) => true,
             (a, b) => a == b,
         }
+    }
+
+    /// Whether a window nobody has arranged opens floating on its own instead
+    /// of into its dock. Only the take player does: opened into a dock it
+    /// joins whatever already stands there as one more tab, and a thing you
+    /// listen through and put away again reads as part of that window.
+    fn opens_floating(self) -> bool {
+        matches!(self, WindowKind::Player)
     }
 
     /// The dock a window belongs to when it is docked.
@@ -685,10 +694,6 @@ struct WinUi {
     settings_device: Option<Rc<str>>,
     config_target: Option<ConfigTarget>,
     session_target: Option<SessionId>,
-    /// The take the player is showing. Never persisted -- like
-    /// `settings_device`, a reload starts with the player closed rather than
-    /// resurrecting a window with no loaded audio behind it.
-    player_target: Option<SnippetId>,
     routing_kinds: RoutingKinds,
     routing_open: BTreeSet<Opened>,
     dsp_view: DspView,
@@ -721,7 +726,6 @@ impl Default for WinUi {
             settings_device: None,
             config_target: None,
             session_target: None,
-            player_target: None,
             routing_kinds: RoutingKinds::default(),
             routing_open: BTreeSet::new(),
             dsp_view: DspView::default(),
@@ -966,6 +970,10 @@ pub(crate) struct WindowManager {
     /// Counts every player opened, so a late answer from one that already
     /// closed or was replaced can be told from the one in front of it.
     player_token: u64,
+    /// Which press last asked the player to play a take, so that request is
+    /// acted on once. Starts at whatever was asked before this manager
+    /// existed, so mounting it again does not play that take a second time.
+    player_asked: u64,
     /// **The channel the take player was last pointed at by hand, for the
     /// rest of this session.** Not the track's own config -- a track already
     /// has `playback_insertion` and `feed`, and this is neither: it is a
@@ -1331,13 +1339,6 @@ impl WindowManager {
             }
             WindowKind::Player => {
                 self.close_player();
-
-                if let Some(window) = self.find(id)
-                    && let Some(ui) = self.ui_mut(window)
-                {
-                    ui.player_target = None;
-                }
-
                 self.open_windows.close(id);
             }
             WindowKind::Mix(view) if self.view.feeding(view).is_some() => {
@@ -1596,6 +1597,49 @@ impl WindowManager {
         kind.default_dock()
     }
 
+    /// Put a window where one nobody has arranged arrives: floating on its own
+    /// for a kind that opens that way, into the box filling the workspace if
+    /// one is maximized, and otherwise into its dock.
+    fn place_unarranged(&mut self, id: api::WindowId, kind: WindowKind) {
+        if kind.opens_floating() {
+            self.float_alone(id, kind);
+            return;
+        }
+
+        match self.maximized_group(id) {
+            Some(group) => {
+                let index = self.group_members(group).len();
+                self.join_group(id, group, index);
+            }
+            None => {
+                let side = self.dock_for(kind);
+                self.place_in_dock(id, side);
+            }
+        }
+    }
+
+    /// Float a window on its own in the middle of the workspace, out of any
+    /// box it was part of, at the size its kind asks for unless one was set by
+    /// hand.
+    fn float_alone(&mut self, id: api::WindowId, kind: WindowKind) {
+        let Some(window) = self.windows.get_mut(&id) else {
+            return;
+        };
+
+        let default = kind.default_ui();
+
+        window.ui.region = None;
+        window.ui.share = None;
+        window.ui.maximized = false;
+
+        let ui = window
+            .ui
+            .clone()
+            .centered((default.width, default.height), viewport_size());
+
+        self.set_ui(id, ui);
+    }
+
     /// Put a window into a dock the way one nobody has arranged arrives there.
     fn maximized_group(&self, exclude: api::WindowId) -> Option<Group> {
         self.present_windows()
@@ -1760,6 +1804,8 @@ impl Component for WindowManager {
         let (open_windows, _open_windows_handle) =
             link_ctx::<Self, OpenWindows>(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
+        let player_asked = open_windows.player_of().map_or(0, |(_, asked)| asked);
+
         let (view, _view_handle) =
             link_ctx::<Self, MixView>(ctx.link(), ctx.link().callback(Msg::SetMixView));
 
@@ -1829,6 +1875,7 @@ impl Component for WindowManager {
             player: None,
             player_ticker: None,
             player_token: 0,
+            player_asked,
             player_target_choice: None,
         };
         manager.load_layout();
@@ -2027,17 +2074,14 @@ impl Component for WindowManager {
                     }
                 }
 
-                if let Some(snippet_id) = self.open_windows.player_of() {
-                    let id = self.find_or_create(WindowKind::Player);
+                if let Some((snippet_id, asked)) = self.open_windows.player_of()
+                    && asked != self.player_asked
+                {
+                    self.player_asked = asked;
+                    self.find_or_create(WindowKind::Player);
 
-                    if let Some(ui) = self.ui_mut(id)
-                        && ui.player_target != Some(snippet_id)
-                    {
-                        ui.player_target = Some(snippet_id);
-
-                        if let Some(target) = self.effective_player_target(snippet_id) {
-                            self.open_player(ctx, snippet_id, target);
-                        }
+                    if let Some(target) = self.effective_player_target(snippet_id) {
+                        self.open_player(ctx, snippet_id, target);
                     }
                 }
 
@@ -2052,16 +2096,7 @@ impl Component for WindowManager {
                         self.dirty.borrow_mut().insert(id);
 
                         if !self.ui(id).arranged {
-                            match self.maximized_group(id) {
-                                Some(group) => {
-                                    let index = self.group_members(group).len();
-                                    self.join_group(id, group, index);
-                                }
-                                None => {
-                                    let side = self.dock_for(kind);
-                                    self.place_in_dock(id, side);
-                                }
-                            }
+                            self.place_unarranged(id, kind);
                         }
                     }
 
@@ -2240,8 +2275,13 @@ impl Component for WindowManager {
                     self.dirty.borrow_mut().insert(id);
                 }
 
-                let side = self.dock_for(kind);
-                self.place_in_dock(id, side);
+                if kind.opens_floating() {
+                    self.float_alone(id, kind);
+                } else {
+                    let side = self.dock_for(kind);
+                    self.place_in_dock(id, side);
+                }
+
                 self.mark_arranged(id, false);
                 self.raise(id);
                 self.persist_dirty();
@@ -3619,6 +3659,23 @@ mod tests {
             WindowKind::Tracks,
         ] {
             assert!(!id.default_ui().floating);
+        }
+    }
+
+    /// **The take player is the one window that opens floating on its own**,
+    /// instead of as another tab of whatever already stands in its dock.
+    #[test]
+    fn only_the_take_player_opens_floating() {
+        assert!(WindowKind::Player.opens_floating());
+
+        for id in [
+            WindowKind::Mix(FIRST_VIEW),
+            WindowKind::Config,
+            WindowKind::Settings,
+            WindowKind::Tracks,
+            WindowKind::Logs,
+        ] {
+            assert!(!id.opens_floating(), "{id:?} opens floating");
         }
     }
 

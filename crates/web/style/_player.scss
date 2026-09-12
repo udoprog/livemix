@@ -1,8 +1,37 @@
 @use 'variables' as *;
+@use 'mixins' as *;
 
 .player-page {
-    display: flex;
-    flex-direction: column;
-    gap: $padding-sm;
-    min-height: 0;
+    align-content: start;
+    gap: $padding $padding-lg;
+}
+
+.player-track {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.player-file {
+    min-width: 0;
+    color: $hint-color;
+    font-family: $monospace-font;
+    font-size: $text-sm;
+
+    @include truncate;
+}
+
+.player-error {
+    color: $danger-color;
+}
+
+.player-transport > block-row > block {
+    @include control-min-width;
+}
+
+.player-transport {
+    flex-wrap: wrap;
+
+    > .transport-clock {
+        white-space: nowrap;
+    }
 }
