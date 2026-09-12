@@ -163,6 +163,7 @@ pub(crate) struct OutputPort {
     pub(crate) inserts: Inserts,
     pub(crate) panic: super::notes::Panic,
     pub(crate) retiring: bool,
+    pub(crate) take_player: Option<crate::tracks::player::Playback>,
 }
 
 impl OutputPort {
@@ -189,6 +190,7 @@ impl OutputPort {
         self.inserts.clear();
         self.panic = Default::default();
         self.retiring = false;
+        self.take_player = None;
     }
 }
 

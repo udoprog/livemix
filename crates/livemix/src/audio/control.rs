@@ -62,6 +62,21 @@ impl Reconcile {
                     attach_bus(mixer, &shared, dcas, bus_id, bus);
                 }
             }
+            // Unlike a bus, a port's channel/slot mapping is owned by the
+            // platform backend, which this layer does not have -- so this
+            // only refreshes the take player at whatever slot the port
+            // already holds, rather than running a full attach_port.
+            ClientEvent::PortPlayerChanged(port_id) => {
+                let shared = client.shared();
+                if let Some((slot, Direction::Output)) = strip(port_id) {
+                    let ports = shared.shared_ports();
+                    if let (Some(port), Some(data)) =
+                        (ports.get(port_id), mixer.outputs.get_mut(slot))
+                    {
+                        attach_port_player(data, &port.take_player);
+                    }
+                }
+            }
             ClientEvent::BusUpdated(bus_id) => {
                 let shared = client.shared();
                 let buses = shared.shared_buses();
@@ -280,6 +295,7 @@ pub(crate) fn attach_port(
                 data.carries = p.carries;
             }
             data.monitor = p.monitor;
+            attach_port_player(data, &p.take_player);
             (
                 &mut data.channels,
                 &mut data.dynamics,
@@ -396,6 +412,23 @@ pub(crate) fn attach_bus(
                 .is_some_and(|p| Arc::ptr_eq(&p.player, player)) => {}
         Some(player) => d.take_player = Some(player.attach()),
         None => d.take_player = None,
+    }
+}
+
+/// Sync one output port's transient take player from the shared model, the
+/// same reattach-only-when-changed check [`attach_bus`] runs for a bus's.
+fn attach_port_player(
+    data: &mut crate::mixer::OutputPort,
+    take_player: &Option<Arc<crate::tracks::player::Player>>,
+) {
+    match take_player {
+        Some(player)
+            if data
+                .take_player
+                .as_ref()
+                .is_some_and(|p| Arc::ptr_eq(&p.player, player)) => {}
+        Some(player) => data.take_player = Some(player.attach()),
+        None => data.take_player = None,
     }
 }
 

@@ -259,7 +259,7 @@ impl BusData {
         captures.capture_scratch(track, scratch, duration, Insertion::PreFader);
         playbacks.play_at(track, scratch, Insertion::PreFader);
         if let Some(player) = &mut self.take_player {
-            player.inject(scratch, spectrum.rate, duration);
+            player.inject_scratch(scratch, spectrum.rate, duration);
         }
 
         if inserts.pre.is_active() {

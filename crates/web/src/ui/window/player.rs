@@ -1,11 +1,11 @@
 //! The take player: a small window a take's own menu opens, playing a
-//! finished (or still-recording) take through a bus's transient player.
+//! finished (or still-recording) take through a channel's transient player.
 //!
-//! It is not the transport. It attaches to whatever bus the take's own track
-//! feeds - the same bus a listener already hears that track through - and
-//! answers to nothing else on the desk: opening it does not touch the
-//! transport, and closing it unloads the bus's player rather than leaving it
-//! standing.
+//! It is not the transport. It attaches to whatever bus or output port the
+//! take's own track feeds - the same channel a listener already hears that
+//! track through - and answers to nothing else on the desk: opening it does
+//! not touch the transport, and closing it unloads the channel's player
+//! rather than leaving it standing.
 //!
 //! It is a window from the start rather than a popover that becomes one, so
 //! unlike the popover it replaced there is no anchor point to carry: it opens
@@ -15,22 +15,22 @@
 
 use super::player_waveform::PlayerWaveform;
 use super::{
-    BusId, Callback, Choice, Context, Html, MouseEvent, Msg, Recording, RelatedItem,
-    RelatedToolbar, Select, SnippetId, TakeFolder, TakeLocation, Ticker, WindowManager, args,
-    classes, html, player_bus, strip_swatch, timecode,
+    Callback, Context, Html, MouseEvent, Msg, Recording, RelatedItem, RelatedToolbar, Select,
+    SnippetId, TakeFolder, TakeLocation, Ticker, WindowManager, args, classes, html,
+    player_choices, player_target, timecode,
 };
 
-/// How often the open player asks its bus what it is doing.
+/// How often the open player asks its channel what it is doing.
 const POLL_MS: i32 = 100;
 
-/// One take player, open on one take, and the bus its transient player was
-/// loaded onto. `token` tells a late answer from an old open apart from the
-/// one in front of it, since requests here do not arrive in the order they
-/// were sent.
+/// One take player, open on one take, and the channel its transient player
+/// was loaded onto. `token` tells a late answer from an old open apart from
+/// the one in front of it, since requests here do not arrive in the order
+/// they were sent.
 #[derive(Debug)]
 pub(super) struct PlayerOpen {
     pub(super) snippet_id: SnippetId,
-    bus_id: BusId,
+    target: api::TrackTarget,
     pub(super) token: u64,
     pub(super) state: Option<api::TakePlayerState>,
     error: Option<String>,
@@ -38,23 +38,26 @@ pub(super) struct PlayerOpen {
 }
 
 impl PlayerOpen {
-    pub(super) fn bus_id(&self) -> BusId {
-        self.bus_id
+    pub(super) fn target(&self) -> api::TrackTarget {
+        self.target
     }
 }
 
 impl WindowManager {
-    /// Where a take's player actually opens: the bus chosen for it by hand
-    /// earlier this session, if it is still on the desk, else wherever the
-    /// take's own track feeds. A choice that has gone -- its bus removed
-    /// since -- is not cleared, just no longer looked at; there is nothing to
-    /// fall further back to but the same derived answer a fresh player would
-    /// have used.
-    pub(super) fn effective_player_bus(&self, snippet_id: SnippetId) -> Option<BusId> {
-        if let Some(bus_id) = self.player_bus_choice
-            && self.global.buses().borrow().get(&bus_id).is_some()
+    /// Where a take's player actually opens: the channel chosen for it by
+    /// hand earlier this session, if it is still on the desk, else wherever
+    /// the take's own track feeds. A choice that has gone -- its channel
+    /// removed since -- is not cleared, just no longer looked at; there is
+    /// nothing to fall further back to but the same derived answer a fresh
+    /// player would have used.
+    pub(super) fn effective_player_target(
+        &self,
+        snippet_id: SnippetId,
+    ) -> Option<api::TrackTarget> {
+        if let Some(target) = self.player_target_choice
+            && target_exists(&self.global, target)
         {
-            return Some(bus_id);
+            return Some(target);
         }
 
         let tracks = self.global.tracks();
@@ -63,44 +66,31 @@ impl WindowManager {
             .values()
             .find(|track| track.snippets.values().any(|s| s.id == snippet_id))?;
 
-        player_bus(&self.global, track)
+        player_target(&self.global, track)
     }
 
-    /// Every bus a take could be pointed at, as a flat list -- there is
-    /// exactly one kind of answer here, unlike a feed's tap-or-strip choice,
-    /// so unlike `strip_select`'s own list nothing is grouped.
-    fn bus_choices(&self) -> Vec<Choice<BusId>> {
-        self.global
-            .buses()
-            .borrow()
-            .values()
-            .map(|bus| {
-                let target = api::TrackTarget::Bus { id: bus.id };
-
-                Choice::new(bus.id, bus.name.clone())
-                    .glyph(strip_swatch(&self.global, &self.l10n, Some(target)))
-                    .key(bus.name.clone())
-            })
-            .collect()
-    }
-
-    /// Move the open player onto a different bus, in place: it stays on the
-    /// same take, only what it plays into changes. Remembered for the rest of
-    /// the session, so the next take played opens on this bus rather than
-    /// back on whatever it would have been derived to. The waveform comes
-    /// across with it, since it is the same take's peaks; starting a fresh
-    /// one would blank the bar and ask again for what is already drawn.
-    pub(super) fn set_player_bus(&mut self, ctx: &Context<Self>, bus_id: BusId) -> bool {
+    /// Move the open player onto a different channel, in place: it stays on
+    /// the same take, only what it plays into changes. Remembered for the
+    /// rest of the session, so the next take played opens on this channel
+    /// rather than back on whatever it would have been derived to. The
+    /// waveform comes across with it, since it is the same take's peaks;
+    /// starting a fresh one would blank the bar and ask again for what is
+    /// already drawn.
+    pub(super) fn set_player_target(
+        &mut self,
+        ctx: &Context<Self>,
+        target: api::TrackTarget,
+    ) -> bool {
         let Some(player) = &self.player else {
             return false;
         };
 
-        if player.bus_id == bus_id {
+        if player.target == target {
             return false;
         }
 
         let snippet_id = player.snippet_id;
-        let old_bus = player.bus_id;
+        let old_target = player.target;
 
         let Some(path) = self.take_file(snippet_id) else {
             return false;
@@ -110,17 +100,20 @@ impl WindowManager {
             return false;
         };
 
-        self.global
-            .control_take_player(old_bus, api::TakePlayerCommand::Unload, Callback::noop());
+        self.global.control_take_player(
+            old_target,
+            api::TakePlayerCommand::Unload,
+            Callback::noop(),
+        );
 
-        self.player_bus_choice = Some(bus_id);
+        self.player_target_choice = Some(target);
 
         self.player_token = self.player_token.wrapping_add(1);
         let token = self.player_token;
 
         self.player = Some(PlayerOpen {
             snippet_id,
-            bus_id,
+            target,
             token,
             state: None,
             error: None,
@@ -130,7 +123,7 @@ impl WindowManager {
         self.player_ticker = Some(Ticker::every(ctx, POLL_MS, || Msg::PlayerPoll));
 
         self.global.load_take_player(
-            bus_id,
+            target,
             path,
             ctx.link()
                 .callback(move |response| Msg::PlayerState(token, response)),
@@ -190,13 +183,13 @@ impl WindowManager {
             .map(|recording| recording.file.clone())
     }
 
-    /// Open a player on one take, loaded onto `bus_id` and set playing.
-    /// Replaces whatever player was already open, on this bus or another.
+    /// Open a player on one take, loaded onto `target` and set playing.
+    /// Replaces whatever player was already open, on this channel or another.
     pub(super) fn open_player(
         &mut self,
         ctx: &Context<Self>,
         snippet_id: SnippetId,
-        bus_id: BusId,
+        target: api::TrackTarget,
     ) -> bool {
         let Some(path) = self.take_file(snippet_id) else {
             return false;
@@ -209,7 +202,7 @@ impl WindowManager {
 
         self.player = Some(PlayerOpen {
             snippet_id,
-            bus_id,
+            target,
             token,
             state: None,
             error: None,
@@ -219,7 +212,7 @@ impl WindowManager {
         self.player_ticker = Some(Ticker::every(ctx, POLL_MS, || Msg::PlayerPoll));
 
         self.global.load_take_player(
-            bus_id,
+            target,
             path,
             ctx.link()
                 .callback(move |response| Msg::PlayerState(token, response)),
@@ -228,9 +221,9 @@ impl WindowManager {
         true
     }
 
-    /// Shut the player and unload its bus, so a bus never keeps a stray
-    /// transient player after nobody is watching it. Does not touch the
-    /// window itself -- see [`WindowManager::close_window`] for that.
+    /// Shut the player and unload its channel, so a channel never keeps a
+    /// stray transient player after nobody is watching it. Does not touch
+    /// the window itself -- see [`WindowManager::close_window`] for that.
     pub(super) fn close_player(&mut self) -> bool {
         let Some(player) = self.player.take() else {
             return false;
@@ -239,7 +232,7 @@ impl WindowManager {
         self.player_ticker = None;
 
         self.global.control_take_player(
-            player.bus_id,
+            player.target,
             api::TakePlayerCommand::Unload,
             Callback::noop(),
         );
@@ -247,7 +240,7 @@ impl WindowManager {
         true
     }
 
-    /// Ask the open player's bus what it is doing now.
+    /// Ask the open player's channel what it is doing now.
     pub(super) fn poll_player(&mut self, ctx: &Context<Self>) -> bool {
         let Some(player) = &self.player else {
             return false;
@@ -261,11 +254,11 @@ impl WindowManager {
             return false;
         }
 
-        let bus_id = player.bus_id;
+        let target = player.target;
         let token = player.token;
 
         self.global.take_player(
-            bus_id,
+            target,
             ctx.link()
                 .callback(move |response| Msg::PlayerState(token, response)),
         );
@@ -283,11 +276,11 @@ impl WindowManager {
             return false;
         };
 
-        let bus_id = player.bus_id;
+        let target = player.target;
         let token = player.token;
 
         self.global.control_take_player(
-            bus_id,
+            target,
             command,
             ctx.link()
                 .callback(move |response| Msg::PlayerState(token, response)),
@@ -320,14 +313,14 @@ impl WindowManager {
 
         let starting =
             player.state.is_none() && response.error.is_none() && response.player.is_some();
-        let bus_id = player.bus_id;
+        let target = player.target;
 
         player.state = response.player;
         player.error = response.error;
 
         if starting {
             self.global.control_take_player(
-                bus_id,
+                target,
                 api::TakePlayerCommand::Play,
                 ctx.link()
                     .callback(move |response| Msg::PlayerState(token, response)),
@@ -339,7 +332,7 @@ impl WindowManager {
         true
     }
 
-    /// The take player's own window body: identity, a bus picker, the
+    /// The take player's own window body: identity, a channel picker, the
     /// waveform, and the transport squares -- or a short note when nothing is
     /// loaded, which should only be reachable for a moment between the window
     /// opening and the load it was opened for landing.
@@ -368,15 +361,15 @@ impl WindowManager {
         let title = recording.map(|r| r.file.clone()).unwrap_or_default();
         let rate_note = recording.map(|r| self.rate_note(r)).unwrap_or_default();
 
-        let bus_id = player.bus_id;
-        let bus_select = html! {
+        let target = player.target;
+        let target_select = html! {
             <menu-item class="menu-form">
-                <Select<BusId>
-                    current={bus_id}
-                    options={self.bus_choices()}
-                    prompt={self.l10n.text("tracks-take-player-bus")}
+                <Select<api::TrackTarget>
+                    current={target}
+                    options={player_choices(&self.global, &self.l10n)}
+                    prompt={self.l10n.text("tracks-take-player-target")}
                     test="take-player-bus"
-                    onchange={link.callback(Msg::SetPlayerBus)} />
+                    onchange={link.callback(Msg::SetPlayerTarget)} />
             </menu-item>
         };
 
@@ -445,7 +438,7 @@ impl WindowManager {
 
                 {rate_note}
 
-                {bus_select}
+                {target_select}
 
                 if let Some(error) = player.error.clone() {
                     <menu-note data-test="take-player-error">{error}</menu-note>
@@ -462,5 +455,14 @@ impl WindowManager {
                 </data>
             </div>
         }
+    }
+}
+
+/// Whether `target` still names a live channel -- a bus or an output port
+/// that has not been removed since.
+pub(super) fn target_exists(global: &super::Global, target: api::TrackTarget) -> bool {
+    match target {
+        api::TrackTarget::Bus { id } => global.buses().borrow().get(&id).is_some(),
+        api::TrackTarget::Port { id } => global.ports().borrow().get(&id).is_some(),
     }
 }

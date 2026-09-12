@@ -22,9 +22,10 @@ async fn command(
     bus_id: api::BusId,
     command: api::TakePlayerCommand,
 ) -> Result<api::TakePlayerResponse> {
+    let target = api::TrackTarget::Bus { id: bus_id };
     let packet = handle
         .request()
-        .body(api::ControlTakePlayerRequest { bus_id, command })
+        .body(api::ControlTakePlayerRequest { target, command })
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -34,9 +35,10 @@ async fn command(
 }
 
 async fn player(handle: &ws::Handle, bus_id: api::BusId) -> Result<api::TakePlayerResponse> {
+    let target = api::TrackTarget::Bus { id: bus_id };
     let packet = handle
         .request()
-        .body(api::TakePlayerRequest { bus_id })
+        .body(api::TakePlayerRequest { target })
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -127,7 +129,7 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
         let packet = handle
             .request()
             .body(api::LoadTakePlayerRequest {
-                bus_id,
+                target: api::TrackTarget::Bus { id: bus_id },
                 path: file.clone().context("recorded file")?,
             })
             .send()
@@ -204,7 +206,7 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
             }).await.with_context(|| format!("waiting for a growing WAV and monitor bus: monitor={monitor:?}, recording={observed:?}, track={observed_track:?}, source_carries={source_carries:?}, source_peak={source_peak}"))??;
             let monitor = monitor.context("monitor bus")?;
             let take = take.context("growing take")?;
-            let packet = handle.request().body(api::LoadTakePlayerRequest { bus_id: monitor, path: take.file })
+            let packet = handle.request().body(api::LoadTakePlayerRequest { target: api::TrackTarget::Bus { id: monitor }, path: take.file })
                 .send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
             let loaded = packet.decode_response().map_err(|e| anyhow::anyhow!("{e}"))?;
             ensure!(loaded.error.is_none(), "live load failed: {:?}", loaded.error);

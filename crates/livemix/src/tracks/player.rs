@@ -1,13 +1,15 @@
-//! A bus's independent take player. File loading happens on a blocking worker;
-//! the processing callback reads only prepared frames and atomic controls.
+//! A channel's independent take player -- a bus's or an output port's. File
+//! loading happens on a blocking worker; the processing callback reads only
+//! prepared frames and atomic controls.
 
+use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use anyhow::{Result, ensure};
 
-use crate::mixer::Scratch;
+use crate::mixer::{PortChannel, Scratch};
 use crate::storage::Storage;
 
 pub(crate) use super::file::incremental::ReadResult;
@@ -42,6 +44,13 @@ pub(crate) fn poll(shared: &crate::shared::Shared) {
         .lock()
         .values()
         .filter_map(|bus| bus.take_player.clone())
+        .chain(
+            state
+                .ports()
+                .lock()
+                .values()
+                .filter_map(|port| port.take_player.clone()),
+        )
         .collect();
     if players.is_empty() {
         return;
@@ -118,6 +127,17 @@ pub(crate) struct Player {
     /// a seek changes neither the playing bit nor the restart count.
     seek_target: AtomicU64,
     seek_revision: AtomicU64,
+}
+
+impl fmt::Debug for Player {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Player")
+            .field("path", &self.path)
+            .field("rate", &self.rate)
+            .field("channels", &self.channels)
+            .field("frames", &self.frames)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Player {
@@ -256,7 +276,12 @@ pub(crate) struct Playback {
 }
 
 impl Playback {
-    pub(crate) fn inject(&mut self, out: &mut Scratch, rate: u32, duration: usize) {
+    /// Command and seek bookkeeping, shared by every destination a take can
+    /// play into. Runs whether or not there is anywhere to deliver this
+    /// cycle -- a store not read now would otherwise resurface later as a
+    /// state jump instead of the transition it actually was. Answers whether
+    /// there is audio to read and deliver this cycle.
+    fn advance(&mut self, rate: u32) -> bool {
         let command = self.player.command.load(Ordering::Acquire);
         if command != self.command {
             if command >> 32 != self.command >> 32 || (command & 1 != 0 && self.finished) {
@@ -283,21 +308,19 @@ impl Playback {
             self.player.position.store(self.position, Ordering::Release);
             self.player.finished.store(false, Ordering::Release);
         }
-        if command & 1 == 0 || rate != self.player.rate || out.len == 0 {
-            return;
-        }
+        command & 1 != 0 && rate == self.player.rate
+    }
+
+    /// Read one cycle from the source into `self.block`, advancing position
+    /// and finished state. Only called once [`Playback::advance`] has said
+    /// there is somewhere to deliver to. Returns the channel width read at
+    /// and how many frames of it are valid.
+    fn read(&mut self, duration: usize) -> (usize, usize) {
+        let command = self.command;
         let channels = usize::from(self.player.channels);
         let count = duration.min(crate::MAX_BLOCK_FRAMES) * channels;
         let read = self.source.read(self.position, &mut self.block[..count]);
         let frames = read.frames.min(count / channels);
-        let delivery = api::ChannelMap::AUTO.resolve(channels, out.len);
-        for d in 0..out.len {
-            for s in (0..channels).filter(|&s| delivery.get(s, d)) {
-                for (frame, sample) in out.channels[d].iter_mut().take(frames).enumerate() {
-                    *sample += self.block[frame * channels + s];
-                }
-            }
-        }
         self.position = self.position.saturating_add(frames as u64);
         self.player.position.store(self.position, Ordering::Release);
         self.finished = read.finished;
@@ -309,6 +332,39 @@ impl Playback {
                 Ordering::AcqRel,
                 Ordering::Acquire,
             );
+        }
+        (channels, frames)
+    }
+
+    /// Sum this cycle's audio into a bus's own scratch.
+    pub(crate) fn inject_scratch(&mut self, out: &mut Scratch, rate: u32, duration: usize) {
+        if !self.advance(rate) || out.len == 0 {
+            return;
+        }
+        let (channels, frames) = self.read(duration);
+        let delivery = api::ChannelMap::AUTO.resolve(channels, out.len);
+        for d in 0..out.len {
+            for s in (0..channels).filter(|&s| delivery.get(s, d)) {
+                for (frame, sample) in out.channels[d].iter_mut().take(frames).enumerate() {
+                    *sample += self.block[frame * channels + s];
+                }
+            }
+        }
+    }
+
+    /// Sum this cycle's audio into an output port's own channels.
+    pub(crate) fn inject_channels(&mut self, out: &mut [PortChannel], rate: u32, duration: usize) {
+        if !self.advance(rate) || out.is_empty() {
+            return;
+        }
+        let (channels, frames) = self.read(duration);
+        let delivery = api::ChannelMap::AUTO.resolve(channels, out.len());
+        for (d, dest) in out.iter_mut().enumerate().filter(|(_, c)| c.active) {
+            for s in (0..channels).filter(|&s| delivery.get(s, d)) {
+                for (frame, sample) in dest.buffer.iter_mut().take(frames).enumerate() {
+                    *sample += self.block[frame * channels + s];
+                }
+            }
         }
     }
 }

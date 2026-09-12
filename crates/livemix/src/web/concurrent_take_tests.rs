@@ -105,7 +105,7 @@ async fn record(mode: Monitor) -> Result<Recorded> {
         super::load_take_player(
             &state,
             &api::LoadTakePlayerRequest {
-                bus_id: monitor,
+                target: api::TrackTarget::Bus { id: monitor },
                 path: path.display().to_string(),
             },
         )
@@ -117,7 +117,10 @@ async fn record(mode: Monitor) -> Result<Recorded> {
         assert_eq!(player.state(RATE).position, 0, "hear the entire take");
         rig.mixer.buses[1].take_player = Some(player.attach());
         rig.mixer.refresh_feeds();
-        state.control_take_player(monitor, TakePlayerCommand::Play)?;
+        state.control_take_player(
+            api::TrackTarget::Bus { id: monitor },
+            TakePlayerCommand::Play,
+        )?;
         Some(player)
     };
 
@@ -130,10 +133,16 @@ async fn record(mode: Monitor) -> Result<Recorded> {
         if mode == Monitor::Paused {
             match cycle % BATCH {
                 20 => {
-                    state.control_take_player(monitor, TakePlayerCommand::Stop)?;
+                    state.control_take_player(
+                        api::TrackTarget::Bus { id: monitor },
+                        TakePlayerCommand::Stop,
+                    )?;
                     pauses += 1;
                 }
-                23 => state.control_take_player(monitor, TakePlayerCommand::Play)?,
+                23 => state.control_take_player(
+                    api::TrackTarget::Bus { id: monitor },
+                    TakePlayerCommand::Play,
+                )?,
                 _ => {}
             }
         }

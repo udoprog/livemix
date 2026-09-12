@@ -221,7 +221,14 @@ impl Bus {
 
 impl<'a> SharedState<'a> {
     /// Reserve a load without replacing a working player until file IO succeeds.
-    pub(crate) fn begin_take_player_load(&self, id: BusId) -> Result<u64> {
+    /// A bus or an output port can host one; see the port-side twin in
+    /// `ports.rs` for why a port needs its own `ensure!`s.
+    pub(crate) fn begin_take_player_load(&self, target: TrackTarget) -> Result<u64> {
+        let id = match target {
+            TrackTarget::Port { id } => return self.begin_port_take_player_load(id),
+            TrackTarget::Bus { id } => id,
+        };
+
         let mut buses = self.buses().lock();
         let bus = buses
             .get_mut(&id)
@@ -233,10 +240,17 @@ impl<'a> SharedState<'a> {
 
     pub(crate) fn attach_take_player(
         &self,
-        id: BusId,
+        target: TrackTarget,
         revision: u64,
         player: Arc<crate::tracks::player::Player>,
     ) -> Result<()> {
+        let id = match target {
+            TrackTarget::Port { id } => {
+                return self.attach_port_take_player(id, revision, player);
+            }
+            TrackTarget::Bus { id } => id,
+        };
+
         {
             let mut buses = self.buses().lock();
             let bus = buses
@@ -253,7 +267,12 @@ impl<'a> SharedState<'a> {
         Ok(())
     }
 
-    pub(crate) fn take_player(&self, id: BusId) -> api::TakePlayerResponse {
+    pub(crate) fn take_player(&self, target: TrackTarget) -> api::TakePlayerResponse {
+        let id = match target {
+            TrackTarget::Port { id } => return self.port_take_player(id),
+            TrackTarget::Bus { id } => id,
+        };
+
         let buses = self.buses().lock();
         let Some(bus) = buses.get(&id) else {
             return api::TakePlayerResponse {
@@ -269,9 +288,14 @@ impl<'a> SharedState<'a> {
 
     pub(crate) fn control_take_player(
         &self,
-        id: BusId,
+        target: TrackTarget,
         command: api::TakePlayerCommand,
     ) -> Result<()> {
+        let id = match target {
+            TrackTarget::Port { id } => return self.control_port_take_player(id, command),
+            TrackTarget::Bus { id } => id,
+        };
+
         {
             let mut buses = self.buses().lock();
             let bus = buses

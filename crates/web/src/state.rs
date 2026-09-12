@@ -374,21 +374,45 @@ impl Track {
     }
 }
 
-/// Where a take's player attaches: the bus its track feeds, the same way a
-/// track attaches to one. A track tapped straight to a port has none, so the
-/// first bus on the desk stands in -- any bus can host the transient player,
-/// and this is the one already carrying everything else. `None` only when the
-/// desk carries no bus at all.
+/// Where a take's player attaches: wherever its track feeds, the same way a
+/// track attaches to one -- a bus, or an output port, the same two
+/// [`TrackTarget`] already knows. A feed that can't host one (an input port,
+/// where nothing downstream ever plays audio back out, or no feed at all)
+/// falls back to the desk's first bus -- any bus can host the transient
+/// player, and this is the one already carrying everything else. `None` only
+/// when the desk carries no bus at all.
 ///
 /// Shared between `Tracks` (deciding whether a take's menu offers Play at
-/// all) and the take player window (which bus a freshly opened player
+/// all) and the take player window (which channel a freshly opened player
 /// actually loads onto).
-pub(crate) fn player_bus(global: &Global, track: &Track) -> Option<BusId> {
-    if let Some((TrackTarget::Bus { id }, _)) = track.feeds() {
-        return Some(id);
+pub(crate) fn player_target(global: &Global, track: &Track) -> Option<TrackTarget> {
+    if let Some((target, _)) = track.feeds()
+        && can_host_player(global, target)
+    {
+        return Some(target);
     }
 
-    global.buses().borrow().values().next().map(|bus| bus.id)
+    global
+        .buses()
+        .borrow()
+        .values()
+        .next()
+        .map(|bus| TrackTarget::Bus { id: bus.id })
+}
+
+/// Whether a channel can host the take player's transient playback. A bus
+/// always can; an output port can too, since it is processed exactly like a
+/// bus -- its own fader, its own chain -- but an input port cannot, since
+/// nothing downstream of it plays audio back out.
+fn can_host_player(global: &Global, target: TrackTarget) -> bool {
+    match target {
+        TrackTarget::Bus { .. } => true,
+        TrackTarget::Port { id } => global
+            .ports()
+            .borrow()
+            .get(&id)
+            .is_some_and(|port| port.direction == Direction::Output),
+    }
 }
 
 /// **One stretch of one recording inside a take.**
@@ -5276,10 +5300,10 @@ impl Global {
         );
     }
 
-    /// Load a take's WAV onto a bus's transient player, initially stopped.
+    /// Load a take's WAV onto a channel's transient player, initially stopped.
     pub(crate) fn load_take_player(
         &self,
-        bus_id: BusId,
+        target: TrackTarget,
         path: String,
         on_state: Callback<api::TakePlayerResponse>,
     ) {
@@ -5293,7 +5317,7 @@ impl Global {
                 .channel
                 .borrow()
                 .request()
-                .body(api::LoadTakePlayerRequest { bus_id, path })
+                .body(api::LoadTakePlayerRequest { target, path })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else {
@@ -5318,8 +5342,12 @@ impl Global {
         });
     }
 
-    /// Ask what a bus's transient player is doing now.
-    pub(crate) fn take_player(&self, bus_id: BusId, on_state: Callback<api::TakePlayerResponse>) {
+    /// Ask what a channel's transient player is doing now.
+    pub(crate) fn take_player(
+        &self,
+        target: TrackTarget,
+        on_state: Callback<api::TakePlayerResponse>,
+    ) {
         self.when_open(move |state| {
             let key = state.next_request.get();
             state.next_request.set(key.wrapping_add(1));
@@ -5330,7 +5358,7 @@ impl Global {
                 .channel
                 .borrow()
                 .request()
-                .body(api::TakePlayerRequest { bus_id })
+                .body(api::TakePlayerRequest { target })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else {
@@ -5355,10 +5383,10 @@ impl Global {
         });
     }
 
-    /// Play, pause, restart or unload a bus's transient player.
+    /// Play, pause, restart or unload a channel's transient player.
     pub(crate) fn control_take_player(
         &self,
-        bus_id: BusId,
+        target: TrackTarget,
         command: api::TakePlayerCommand,
         on_state: Callback<api::TakePlayerResponse>,
     ) {
@@ -5372,7 +5400,7 @@ impl Global {
                 .channel
                 .borrow()
                 .request()
-                .body(api::ControlTakePlayerRequest { bus_id, command })
+                .body(api::ControlTakePlayerRequest { target, command })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else {

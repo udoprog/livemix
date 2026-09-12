@@ -2174,7 +2174,7 @@ tracks-take-player-empty = Nothing is loaded. Choose Play on a take to load it h
 tracks-take-player-stop = Pause this take
 tracks-take-player-restart = Play this take from the start
 tracks-take-player-position = Where playback is in the take
-tracks-take-player-bus = Play into
+tracks-take-player-target = Play into
 transport-clock-hint = Playhead position. Click to enter a time; right-click for grid settings.
 # The same position said in bars and beats, beside the clock and only while the
 # grid is musical. Counted from one, because that is how music is counted: the

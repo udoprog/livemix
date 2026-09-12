@@ -31,7 +31,7 @@ fn loaded(samples: &[f32], channels: u16) -> Arc<Player> {
 fn render(playback: &mut Playback, rate: u32) -> Vec<f32> {
     let mut scratch = Scratch::preallocated();
     scratch.begin(1, 4);
-    playback.inject(&mut scratch, rate, 4);
+    playback.inject_scratch(&mut scratch, rate, 4);
     scratch.channels[0].clone()
 }
 
@@ -315,30 +315,31 @@ async fn take_player_load_and_control_preserve_bus_identity_and_reject_stale_loa
     let state = shared.shared();
     state.add_bus(Kind::Stereo, false);
     let id = *state.buses().lock().keys().next().unwrap();
-    let revision = state.begin_take_player_load(id).unwrap();
-    let newer = state.begin_take_player_load(id).unwrap();
+    let target = api::TrackTarget::Bus { id };
+    let revision = state.begin_take_player_load(target).unwrap();
+    let newer = state.begin_take_player_load(target).unwrap();
     assert!(
         state
-            .attach_take_player(id, revision, loaded(&[0.5], 1))
+            .attach_take_player(target, revision, loaded(&[0.5], 1))
             .is_err()
     );
     state
-        .attach_take_player(id, newer, loaded(&[0.5; 8], 1))
+        .attach_take_player(target, newer, loaded(&[0.5; 8], 1))
         .unwrap();
-    state.control_take_player(id, Command::Play).unwrap();
-    assert!(state.take_player(id).player.unwrap().playing);
+    state.control_take_player(target, Command::Play).unwrap();
+    assert!(state.take_player(target).player.unwrap().playing);
     let count = state.buses().lock().len();
-    state.control_take_player(id, Command::Unload).unwrap();
-    assert!(state.take_player(id).player.is_none());
+    state.control_take_player(target, Command::Unload).unwrap();
+    assert!(state.take_player(target).player.is_none());
     assert_eq!(state.buses().lock().len(), count);
     assert!(
         state
-            .attach_take_player(id, newer, loaded(&[0.5], 1))
+            .attach_take_player(target, newer, loaded(&[0.5], 1))
             .is_err()
     );
     state.remove_bus(id);
-    assert!(state.take_player(id).error.is_some());
-    assert!(state.control_take_player(id, Command::Play).is_err());
+    assert!(state.take_player(target).error.is_some());
+    assert!(state.control_take_player(target, Command::Play).is_err());
 }
 
 #[test]

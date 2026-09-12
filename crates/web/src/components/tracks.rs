@@ -20,8 +20,8 @@ use crate::ctx::link_ctx;
 use crate::gain;
 use crate::l10n::{L10n, args};
 use crate::state::{
-    ById, Change, GlobalSamples, Listener, Peaks, PeaksTail, Recording, Snippet, Track, player_bus,
-    reordered,
+    ById, Change, GlobalSamples, Listener, Peaks, PeaksTail, Recording, Snippet, Track,
+    player_target, reordered,
 };
 
 use crate::components::seam::Seamed;

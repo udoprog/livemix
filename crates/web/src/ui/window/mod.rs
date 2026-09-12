@@ -18,19 +18,19 @@ use yew::prelude::*;
 use crate::components::FIRST_VIEW;
 use crate::components::controllers;
 use crate::components::{
-    AnalyzerConfig, Ask, Attack, Choice, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView,
-    Feeding, Flow, InlineToggle, Inspector, Keyboard, Logs, MAX_ASKING_PASSES, MeterConfig,
+    AnalyzerConfig, Ask, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, Feeding,
+    Flow, InlineToggle, Inspector, Keyboard, Logs, MAX_ASKING_PASSES, MeterConfig,
     MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings, MixView, MixViewId, Plugins,
     Raw, RelatedItem, RelatedToolbar, Release, Routing, Rta, RtaView, Rules, Section, Select,
     SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings,
-    SurfaceView, Tracks, Waveform, continuation_from, continues, fraction_of, nodes, resolved,
-    strip_swatch, timecode,
+    SurfaceView, Tracks, Waveform, continuation_from, continues, fraction_of, nodes,
+    player_choices, resolved, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
 use crate::l10n::{L10n, args};
 use crate::state::{
-    Change, Global, GlobalSamples, Listener, Peaks, PeaksTail, Recording, player_bus,
+    Change, Global, GlobalSamples, Listener, Peaks, PeaksTail, Recording, player_target,
 };
 use crate::theme::ThemeConfig;
 use crate::toolbar::ToolbarConfig;
@@ -289,9 +289,9 @@ impl OpenWindows {
         self.session
     }
 
-    /// Play one take, opening the player window if it is not up. Which bus it
-    /// plays into is the player's own business -- see
-    /// [`WindowManager::effective_player_bus`] -- not something a caller
+    /// Play one take, opening the player window if it is not up. Which
+    /// channel it plays into is the player's own business -- see
+    /// [`WindowManager::effective_player_target`] -- not something a caller
     /// chooses.
     #[inline]
     pub(crate) fn play(&self, snippet_id: SnippetId) {
@@ -871,7 +871,7 @@ pub(crate) enum Msg {
     CloseOthers(api::WindowId),
     Close(WindowKind),
     WebSocketError(ws::Error),
-    SetPlayerBus(BusId),
+    SetPlayerTarget(api::TrackTarget),
     PlayerControl(api::TakePlayerCommand),
     PlayerPoll,
     PlayerState(u64, api::TakePlayerResponse),
@@ -966,14 +966,14 @@ pub(crate) struct WindowManager {
     /// Counts every player opened, so a late answer from one that already
     /// closed or was replaced can be told from the one in front of it.
     player_token: u64,
-    /// **The bus the take player was last pointed at by hand, for the rest of
-    /// this session.** Not the track's own config -- a track already has
-    /// `playback_insertion` and `feed`, and this is neither: it is a property
-    /// of the player window itself, for as long as the app stays open. It
-    /// outlives any one player closing, and is left in place (never cleared)
-    /// once its bus is gone -- a lookup against it just falls through to
-    /// whatever the player would have opened on anyway.
-    player_bus_choice: Option<BusId>,
+    /// **The channel the take player was last pointed at by hand, for the
+    /// rest of this session.** Not the track's own config -- a track already
+    /// has `playback_insertion` and `feed`, and this is neither: it is a
+    /// property of the player window itself, for as long as the app stays
+    /// open. It outlives any one player closing, and is left in place (never
+    /// cleared) once its channel is gone -- a lookup against it just falls
+    /// through to whatever the player would have opened on anyway.
+    player_target_choice: Option<api::TrackTarget>,
 }
 
 impl WindowManager {
@@ -1829,7 +1829,7 @@ impl Component for WindowManager {
             player: None,
             player_ticker: None,
             player_token: 0,
-            player_bus_choice: None,
+            player_target_choice: None,
         };
         manager.load_layout();
 
@@ -1924,15 +1924,17 @@ impl Component for WindowManager {
 
                 self.rta_was_active = active;
 
-                // The bus an open player was attached to just went away --
-                // there is nothing left for it to play into, so the window
-                // closes the same way opening it would have simply left Play
-                // off the take's menu had the bus already been gone.
-                let player_bus_gone = self.player.as_ref().is_some_and(|player| {
-                    self.global.buses().borrow().get(&player.bus_id()).is_none()
-                });
+                // The channel an open player was attached to just went away
+                // -- there is nothing left for it to play into, so the
+                // window closes the same way opening it would have simply
+                // left Play off the take's menu had the channel already been
+                // gone.
+                let player_target_gone = self
+                    .player
+                    .as_ref()
+                    .is_some_and(|player| !player::target_exists(&self.global, player.target()));
 
-                if player_bus_gone {
+                if player_target_gone {
                     self.close_window(WindowKind::Player);
                 }
 
@@ -2033,8 +2035,8 @@ impl Component for WindowManager {
                     {
                         ui.player_target = Some(snippet_id);
 
-                        if let Some(bus_id) = self.effective_player_bus(snippet_id) {
-                            self.open_player(ctx, snippet_id, bus_id);
+                        if let Some(target) = self.effective_player_target(snippet_id) {
+                            self.open_player(ctx, snippet_id, target);
                         }
                     }
                 }
@@ -2736,7 +2738,7 @@ impl Component for WindowManager {
                 self.errors.emit(Error::from(error));
                 false
             }
-            Msg::SetPlayerBus(bus_id) => self.set_player_bus(ctx, bus_id),
+            Msg::SetPlayerTarget(target) => self.set_player_target(ctx, target),
             Msg::PlayerControl(command) => self.control_player(ctx, command),
             Msg::PlayerPoll => self.poll_player(ctx),
             Msg::PlayerState(token, response) => self.apply_player_state(ctx, token, response),

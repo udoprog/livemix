@@ -793,18 +793,18 @@ pub struct SetTransportRequest {
     pub command: TransportCommand,
 }
 
-/// Load a WAV into a bus's transient player, initially stopped. An active
+/// Load a WAV into a channel's transient player, initially stopped. An active
 /// recording starts near its published head and follows until finalized.
 /// Relative paths resolve beneath the configured recordings directory.
 #[derive(Debug, Encode, Decode)]
 pub struct LoadTakePlayerRequest {
-    pub bus_id: BusId,
+    pub target: TrackTarget,
     pub path: String,
 }
 
 #[derive(Debug, Encode, Decode)]
 pub struct TakePlayerRequest {
-    pub bus_id: BusId,
+    pub target: TrackTarget,
 }
 
 #[derive(Debug, Clone, Copy, Encode, Decode)]
@@ -823,7 +823,7 @@ pub enum TakePlayerCommand {
 
 #[derive(Debug, Encode, Decode)]
 pub struct ControlTakePlayerRequest {
-    pub bus_id: BusId,
+    pub target: TrackTarget,
     pub command: TakePlayerCommand,
 }
 

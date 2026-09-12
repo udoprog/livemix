@@ -205,14 +205,14 @@ fn live_take_player_starts_near_the_recording_head_and_resumes_a_backend_cursor(
     player.command(api::TakePlayerCommand::Play);
     let mut scratch = crate::mixer::Scratch::preallocated();
     scratch.begin(2, 4);
-    playback.inject(&mut scratch, 48_000, 4);
+    playback.inject_scratch(&mut scratch, 48_000, 4);
     assert_eq!(scratch.channels[0], [0.5; 4]);
     assert_eq!(player.state(48_000).position, 36_004);
     drop(playback);
     let mut playback = player.attach();
     player.source.poll(&f.active);
     scratch.begin(2, 4);
-    playback.inject(&mut scratch, 48_000, 4);
+    playback.inject_scratch(&mut scratch, 48_000, 4);
     assert_eq!(scratch.channels[0], [0.5; 4]);
     assert_eq!(player.state(48_000).position, 36_008);
 }

@@ -89,3 +89,41 @@ pub(crate) fn feed_choices(global: &Global, l10n: &L10n) -> Vec<Choice<Option<Tr
 
     options
 }
+
+/// **Every channel the take player could point at**: outputs, then buses --
+/// grouped the same way [`feed_choices`] groups its own port half. Inputs are
+/// dropped, since nothing plays back through a capture endpoint, and there is
+/// no tap option, since the take player always has a concrete destination
+/// (unlike a feed, which can fall back to the strip it already taps).
+pub(crate) fn player_choices(global: &Global, l10n: &L10n) -> Vec<Choice<TrackTarget>> {
+    let mut options = Vec::new();
+
+    for port in global
+        .ports()
+        .borrow()
+        .values()
+        .filter(|p| p.direction == api::Direction::Output)
+    {
+        let target = TrackTarget::Port { id: port.id };
+
+        options.push(
+            Choice::new(target, port.name.clone())
+                .glyph(strip_swatch(global, l10n, Some(target)))
+                .key(port.name.clone())
+                .group(l10n.text("tracks-source-outputs").to_string()),
+        );
+    }
+
+    for bus in global.buses().borrow().values() {
+        let target = TrackTarget::Bus { id: bus.id };
+
+        options.push(
+            Choice::new(target, bus.name.clone())
+                .glyph(strip_swatch(global, l10n, Some(target)))
+                .key(bus.name.clone())
+                .group(l10n.text("tracks-source-buses").to_string()),
+        );
+    }
+
+    options
+}

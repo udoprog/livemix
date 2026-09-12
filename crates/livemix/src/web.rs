@@ -30,7 +30,7 @@ async fn load_take_player(
     shared: &shared::SharedState<'_>,
     request: &api::LoadTakePlayerRequest,
 ) -> Result<()> {
-    let revision = shared.begin_take_player_load(request.bus_id)?;
+    let revision = shared.begin_take_player_load(request.target)?;
     let files = shared.track_files();
     let path = files.directory.join(&request.path);
     // Capture authoritative writer state before opening the independent reader.
@@ -64,7 +64,7 @@ async fn load_take_player(
         crate::tracks::player::Player::load(files.storage(), &path)
     })
     .await??;
-    shared.attach_take_player(request.bus_id, revision, player)
+    shared.attach_take_player(request.target, revision, player)
 }
 
 /// What a websocket is served from: the mixer's own state, and the things
@@ -763,6 +763,7 @@ async fn handler(
                         orders: ports.values().map(|p| (p.id, p.order)).collect(),
                     }))?;
                 }
+                ClientEvent::PortPlayerChanged(_) => {}
                 ClientEvent::BusesReordered => {
                     let buses = shared.shared_buses();
 
@@ -2798,7 +2799,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
                 let result = load_take_player(&shared, &request).await;
-                let mut response = shared.take_player(request.bus_id);
+                let mut response = shared.take_player(request.target);
                 if let Err(error) = result {
                     response.error = Some(error.to_string());
                 }
@@ -2808,14 +2809,14 @@ impl ws::Handler for MyHandler {
                 let Some(request) = incoming.read::<api::TakePlayerRequest>() else {
                     return Ok(());
                 };
-                outgoing.write(shared.take_player(request.bus_id));
+                outgoing.write(shared.take_player(request.target));
             }
             api::Request::ControlTakePlayer => {
                 let Some(request) = incoming.read::<api::ControlTakePlayerRequest>() else {
                     return Ok(());
                 };
-                let result = shared.control_take_player(request.bus_id, request.command);
-                let mut response = shared.take_player(request.bus_id);
+                let result = shared.control_take_player(request.target, request.command);
+                let mut response = shared.take_player(request.target);
                 if let Err(error) = result {
                     response.error = Some(error.to_string());
                 }
@@ -3225,27 +3226,28 @@ mod tests {
         }
         writer.finalize().unwrap();
         let id = *state.buses().lock().keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id };
         let request = api::LoadTakePlayerRequest {
-            bus_id: id,
+            target,
             path: "one.wav".into(),
         };
         super::load_take_player(&state, &request).await.unwrap();
-        let loaded = state.take_player(id).player.unwrap();
+        let loaded = state.take_player(target).player.unwrap();
         assert_eq!(loaded.path, "/takes/one.wav");
         assert_eq!(loaded.frames, 8);
         assert!(!loaded.playing);
         state
-            .control_take_player(id, api::TakePlayerCommand::Play)
+            .control_take_player(target, api::TakePlayerCommand::Play)
             .unwrap();
         let missing = api::LoadTakePlayerRequest {
-            bus_id: id,
+            target,
             path: "missing.wav".into(),
         };
         assert!(super::load_take_player(&state, &missing).await.is_err());
-        assert!(state.take_player(id).player.unwrap().playing);
+        assert!(state.take_player(target).player.unwrap().playing);
         // The finalized prefix of a recording is not proof that its writer stopped.
         let track = state
-            .add_track(Some(api::TrackTarget::Bus { id }), api::Insertion::PreFader)
+            .add_track(Some(target), api::Insertion::PreFader)
             .unwrap();
         let (recording, _) = state
             .begin_recording(track, 0, 48_000, api::Signal::Audio, 1, 0)
@@ -3265,7 +3267,7 @@ mod tests {
         crate::tracks::player::poll(&shared);
         let mut scratch = crate::mixer::Scratch::preallocated();
         scratch.begin(1, 8);
-        playback.inject(&mut scratch, 48_000, 8);
+        playback.inject_scratch(&mut scratch, 48_000, 8);
         assert_eq!(scratch.channels[0], [0.25; 8]);
         assert!(player.state(48_000).playing, "A flushed header is not EOF");
     }

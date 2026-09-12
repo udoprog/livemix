@@ -255,7 +255,7 @@ mod tap_select;
 pub(crate) use self::tap_select::TapSelect;
 
 mod strip_select;
-pub(crate) use self::strip_select::{feed_choices, strip_swatch};
+pub(crate) use self::strip_select::{feed_choices, player_choices};
 
 mod format;
 pub(crate) use self::format::{Format, MidiFormat, field};

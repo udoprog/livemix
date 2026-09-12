@@ -49,6 +49,8 @@ impl AtomicPolarity {
 
 #[derive(Debug, Clone)]
 pub struct Port {
+    pub(crate) take_player: Option<Arc<crate::tracks::player::Player>>,
+    pub(crate) player_revision: u64,
     pub(crate) direction: Direction,
     pub(crate) id: PortId,
     pub(crate) order: u32,
@@ -148,6 +150,8 @@ impl Port {
         monitor: bool,
     ) -> Self {
         Self {
+            take_player: None,
+            player_revision: 0,
             direction,
             id,
             order,
@@ -292,6 +296,93 @@ impl<'a> SharedState<'a> {
     pub(crate) fn shared_ports(&self) -> SharedPorts<'_> {
         let ports = self.inner.ports.lock();
         SharedPorts { ports }
+    }
+
+    /// The port-side half of [`SharedState::begin_take_player_load`]. Only an
+    /// output port can host one -- an input port receives external signal
+    /// into the desk, so nothing downstream of it would ever play the take
+    /// back out.
+    pub(crate) fn begin_port_take_player_load(&self, id: PortId) -> Result<u64> {
+        let mut ports = self.ports().lock();
+        let port = ports
+            .get_mut(&id)
+            .ok_or_else(|| anyhow::anyhow!("No such port"))?;
+        anyhow::ensure!(
+            port.direction == Direction::Output,
+            "Only an output port can host a take player"
+        );
+        anyhow::ensure!(port.kind.channels() != 0, "Port has no audio channels");
+        port.player_revision = port.player_revision.wrapping_add(1);
+        Ok(port.player_revision)
+    }
+
+    /// The port-side half of [`SharedState::attach_take_player`].
+    pub(crate) fn attach_port_take_player(
+        &self,
+        id: PortId,
+        revision: u64,
+        player: Arc<crate::tracks::player::Player>,
+    ) -> Result<()> {
+        {
+            let mut ports = self.ports().lock();
+            let port = ports
+                .get_mut(&id)
+                .ok_or_else(|| anyhow::anyhow!("Port was removed while loading"))?;
+            anyhow::ensure!(
+                port.player_revision == revision,
+                "Player load was superseded"
+            );
+            anyhow::ensure!(port.kind.channels() != 0, "Port has no audio channels");
+            port.take_player = Some(player);
+        }
+        self.notify(ClientEvent::PortPlayerChanged(id));
+        Ok(())
+    }
+
+    /// The port-side half of [`SharedState::take_player`].
+    pub(crate) fn port_take_player(&self, id: PortId) -> api::TakePlayerResponse {
+        let ports = self.ports().lock();
+        let Some(port) = ports.get(&id) else {
+            return api::TakePlayerResponse {
+                player: None,
+                error: Some("No such port".into()),
+            };
+        };
+        api::TakePlayerResponse {
+            player: port
+                .take_player
+                .as_ref()
+                .map(|p| p.state(self.graph_rate())),
+            error: None,
+        }
+    }
+
+    /// The port-side half of [`SharedState::control_take_player`].
+    pub(crate) fn control_port_take_player(
+        &self,
+        id: PortId,
+        command: api::TakePlayerCommand,
+    ) -> Result<()> {
+        {
+            let mut ports = self.ports().lock();
+            let port = ports
+                .get_mut(&id)
+                .ok_or_else(|| anyhow::anyhow!("No such port"))?;
+            if matches!(command, api::TakePlayerCommand::Unload) {
+                port.player_revision = port.player_revision.wrapping_add(1);
+                if let Some(player) = port.take_player.take() {
+                    player.command(command);
+                }
+            } else {
+                let player = port
+                    .take_player
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("No take is loaded"))?;
+                player.command(command);
+            }
+        }
+        self.notify(ClientEvent::PortPlayerChanged(id));
+        Ok(())
     }
 
     /// Add a port, named after the side it is on.

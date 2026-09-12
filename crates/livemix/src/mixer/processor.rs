@@ -144,6 +144,7 @@ fn finish_output(
         carries: _,
         panic: _,
         retiring: _,
+        take_player,
     } = d;
 
     if !*ready {
@@ -206,6 +207,9 @@ fn finish_output(
     cue(solo, channels, Insertion::PreFader);
     captures.capture_channels(track, channels, duration, Insertion::PreFader);
     playbacks.play_channels(track, channels, Insertion::PreFader, 1.0);
+    if let Some(player) = take_player {
+        player.inject_channels(channels, spectrum.rate, duration);
+    }
 
     if inserts.pre.is_active() {
         let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
@@ -1183,6 +1187,7 @@ impl Processor {
         for (slot, d) in outputs.iter_mut().enumerate() {
             let track = TrackTarget::Port { id: d.id };
             d.fed = playbacks.points_at(track)
+                || d.take_player.is_some()
                 || (d.audio_channels() != 0 && d.inserts.produces_audio(false));
 
             if d.id == ApiPortId::EMPTY {
@@ -1191,7 +1196,9 @@ impl Processor {
 
             let capability = d.capabilities();
             let mut carries = Carries {
-                audio: playbacks.points_audio_at(track) || d.inserts.produces_audio(false),
+                audio: playbacks.points_audio_at(track)
+                    || d.take_player.is_some()
+                    || d.inserts.produces_audio(false),
                 events: playbacks.points_events_at(track),
             };
 
