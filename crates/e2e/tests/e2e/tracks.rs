@@ -3093,6 +3093,23 @@ pub async fn a_take_covered_by_the_one_in_front_is_shadowed(
 
     driver.snapshot("take-shadowed-by-overlap").await?;
 
+    // A docked window is ~320px wide, and that is where a mark this small
+    // would go unnoticed first. Close the config window import_take_of left
+    // open, or it -- not the tracks pane -- is what gets the width.
+    driver
+        .find_one_by("[data-window='config'] [data-test='window-close']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(CONFIG_WINDOW, 0).await?;
+
+    driver.set_window_size(320, 700).await?;
+    driver.wait_count(TAKE, 2).await?;
+    driver.wait_count(TAKE_SHADOW, 1).await?;
+    driver.snapshot("take-shadowed-by-overlap-narrow").await?;
+    driver.set_window_size(1600, 1000).await?;
+    driver.wait_count(TAKE, 2).await?;
+
     driver
         .find_one_by(UNSHADOWED_TAKE)
         .await?
