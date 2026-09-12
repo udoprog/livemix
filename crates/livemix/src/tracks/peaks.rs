@@ -1,6 +1,6 @@
 //! Where a take's waveform comes from, and the only place it is read.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -34,6 +34,9 @@ struct Held {
 pub(crate) struct Cache {
     held: Mutex<Held>,
     capacity: usize,
+    /// Files a forced rebuild is already reading, so a second request for the
+    /// same one answers rather than reading the audio twice at once.
+    rebuilding: Mutex<HashSet<String>>,
 }
 
 impl Default for Cache {
@@ -42,6 +45,7 @@ impl Default for Cache {
         Self {
             held: Mutex::new(Held::default()),
             capacity: CAPACITY,
+            rebuilding: Mutex::new(HashSet::new()),
         }
     }
 }
@@ -133,6 +137,51 @@ impl Cache {
         Some(peaks)
     }
 
+    /// Recompute one recording's summary from its audio, on request, and
+    /// replace whatever the disk and this cache hold for it. Unlike
+    /// [`Self::load`], this always reads the audio, even when a `.peaks` file
+    /// already exists and reads back fine.
+    ///
+    /// `Ok(false)` when a rebuild of this file is already running: the
+    /// caller's request changes nothing rather than reading the audio a
+    /// second time alongside the first.
+    pub(crate) async fn rebuild(
+        &self,
+        storage: Arc<dyn Storage>,
+        directory: PathBuf,
+        file: String,
+        format: api::SampleFormat,
+    ) -> anyhow::Result<bool> {
+        if !self.rebuilding.lock().insert(file.clone()) {
+            return Ok(false);
+        }
+
+        let outcome = {
+            let file = file.clone();
+            let directory = directory.clone();
+
+            blocking::spawn("track-peaks-rebuild", move || {
+                let peaks = file::rebuild_peaks(&*storage, &directory.join(&file), format)?;
+
+                let stem = Path::new(&file)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&file);
+
+                file::store_peaks(&*storage, &directory, stem, &peaks)?;
+
+                anyhow::Ok(peaks)
+            })
+            .await
+        };
+
+        self.rebuilding.lock().remove(&file);
+
+        let peaks = outcome??;
+        self.put(file, Arc::new(peaks));
+        Ok(true)
+    }
+
     /// What is held for `file`, moved to the newest end because it has just been
     /// used. That move is the whole of what makes this least-*recently*-used
     /// rather than least-recently-read.
@@ -171,6 +220,7 @@ impl Cache {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::path::Path;
     use std::sync::Arc;
 
@@ -368,6 +418,7 @@ mod tests {
         Cache {
             held: Mutex::new(Held::default()),
             capacity: bytes,
+            rebuilding: Mutex::new(HashSet::new()),
         }
     }
 

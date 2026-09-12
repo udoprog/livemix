@@ -2680,6 +2680,13 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
+            api::Request::RebuildPeaks => {
+                let Some(request) = incoming.read::<api::RebuildPeaksRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(rebuild_peaks(&shared, &self.peaks, request.recording_id).await);
+            }
             api::Request::RevealRetiredTakes => {
                 if incoming.read::<api::RevealRetiredTakesRequest>().is_none() {
                     return Ok(());
@@ -3351,9 +3358,55 @@ fn take_directory(
     Some(shared.tracks_directory())
 }
 
+/// **Recompute one take's waveform from its audio, on request.**
+///
+/// Refused while any snippet is still writing this recording: `rebuild_peaks`
+/// is a finished-file path, and a take being written already draws its
+/// waveform live from the writer (`SharedState::live_peaks`), so there is
+/// nothing stale to fix and nothing finished yet to read. Every other take is
+/// safe to reread unconditionally -- `wav::Reader` (in place of `hound` since
+/// df2d95ff) recovers a plain-RIFF file's true length itself whenever its
+/// header undercounts, so a rebuild here always sees the whole file rather
+/// than whatever a wrapped 32-bit header claims.
+async fn rebuild_peaks(
+    shared: &shared::SharedState<'_>,
+    cache: &crate::tracks::peaks::Cache,
+    recording_id: api::RecordingId,
+) -> api::RebuildPeaksResponse {
+    let live = shared
+        .tracks()
+        .lock()
+        .values()
+        .flat_map(|track| track.snippets.values())
+        .any(|snippet| snippet.recording && snippet.recording_id() == recording_id);
+
+    if live {
+        return api::RebuildPeaksResponse::default();
+    }
+
+    let Some(recording) = shared.recording(recording_id) else {
+        return api::RebuildPeaksResponse::default();
+    };
+
+    let files = shared.track_files();
+
+    let rebuilt = cache
+        .rebuild(
+            files.storage.clone(),
+            files.directory().to_owned(),
+            recording.file,
+            recording.format,
+        )
+        .await
+        .inspect_err(|error| tracing::warn!(?error, ?recording_id, "Rebuilding a waveform"))
+        .unwrap_or(false);
+
+    api::RebuildPeaksResponse { rebuilt }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Export, take_directory};
+    use super::{Export, rebuild_peaks, take_directory};
     use crate::tracks::wav;
 
     #[tokio::test]
@@ -3453,6 +3506,119 @@ mod tests {
         );
 
         assert_eq!(take_directory(&state, api::RecordingId::random()), None);
+    }
+
+    /// **A rebuild refuses a take that is still being written**, rather than
+    /// reading a file the live writer has not finished with -- `rebuild_peaks`
+    /// is a finished-file path, and a live take's summary already comes from
+    /// the writer instead.
+    #[tokio::test]
+    async fn a_rebuild_refuses_a_take_still_recording() {
+        use crate::tracks::peaks::Cache;
+
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, _snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+
+        let cache = Cache::default();
+        let response = rebuild_peaks(&state, &cache, recording_id).await;
+        assert!(
+            !response.rebuilt,
+            "still recording -- nothing to rebuild yet"
+        );
+    }
+
+    /// **A rebuild names nothing for a recording that names no take.**
+    #[tokio::test]
+    async fn a_rebuild_answers_nothing_for_an_unknown_recording() {
+        use crate::tracks::peaks::Cache;
+
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let state = shared.shared();
+
+        let cache = Cache::default();
+        let response = rebuild_peaks(&state, &cache, api::RecordingId::random()).await;
+        assert!(!response.rebuilt);
+    }
+
+    /// **A rebuild on a finished take reads the audio and replaces whatever
+    /// summary was already stored** -- the whole point of an explicit rebuild
+    /// button is to discard a stale or wrong `.peaks` file, not to trust it.
+    #[tokio::test]
+    async fn a_rebuild_replaces_a_stale_summary_from_the_audio() {
+        use crate::storage::Storage;
+        use crate::tracks::file;
+        use crate::tracks::peaks::Cache;
+
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+        state.finish_recording(recording_id, snippet_id, 4);
+
+        {
+            let mut recordings = state.recordings().lock();
+            let recording = recordings.get_mut(&recording_id).unwrap();
+            recording.file = "take.wav".to_string();
+            recording.format = api::SampleFormat::Float32;
+        }
+
+        let mut writer = wav::Writer::new(
+            memory
+                .create(std::path::Path::new("/takes/take.wav"))
+                .unwrap(),
+            wav::WavSpec {
+                channels: 1,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: wav::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        for n in 0..4 {
+            writer.write_sample(n as f32 / 10.0).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        // A stale summary already sits beside the audio, from before whatever
+        // made the real waveform worth asking to rebuild.
+        let stale = file::PeakWriter::new(1).finish();
+        file::store_peaks(&*memory, std::path::Path::new("/takes"), "take", &stale).unwrap();
+
+        let cache = Cache::default();
+        let response = rebuild_peaks(&state, &cache, recording_id).await;
+        assert!(response.rebuilt);
+
+        let stored = memory
+            .read(std::path::Path::new("/takes/take.peaks"))
+            .unwrap();
+        let rebuilt = file::Peaks::from_storage(&stored).unwrap();
+        assert_ne!(
+            rebuilt.to_storage().unwrap(),
+            stale.to_storage().unwrap(),
+            "the rebuild has to have actually replaced the stale summary"
+        );
     }
 
     /// **A refusal keeps its words and a fault does not.** The downcast has to

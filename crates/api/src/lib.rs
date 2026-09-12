@@ -831,6 +831,12 @@ api::define! {
         impl Request for RevealRetiredTakesRequest;
         type Response<'de> = Empty;
     }
+
+    pub type RebuildPeaks;
+    impl Endpoint for RebuildPeaks {
+        impl Request for RebuildPeaksRequest;
+        type Response<'de> = RebuildPeaksResponse;
+    }
 }
 
 macro_rules! id {

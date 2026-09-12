@@ -2586,3 +2586,19 @@ pub struct RevealTakeRequest {
 /// nothing here needs to name which.
 #[derive(Debug, Encode, Decode)]
 pub struct RevealRetiredTakesRequest;
+
+/// **Recompute one take's waveform from its audio, discarding whatever
+/// summary is already there.** Named by recording rather than by take, since
+/// the file a summary is drawn from belongs to the recording and every take
+/// sharing it draws from the same one.
+#[derive(Debug, Encode, Decode)]
+pub struct RebuildPeaksRequest {
+    pub recording_id: RecordingId,
+}
+
+/// Whether a rebuild ran. `false` names a recording still being written, or
+/// one naming no take -- either way nothing on disk changed.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct RebuildPeaksResponse {
+    pub rebuilt: bool,
+}
