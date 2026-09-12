@@ -294,9 +294,17 @@ impl<W: Write + Seek> Writer<W> {
         })
     }
 
+    /// Never wraps: a byte count this can't hold without overflowing `u64`
+    /// is refused outright, rather than silently written as one that looks
+    /// smaller than it is -- the same bug this module exists to replace,
+    /// carried down to the one arithmetic step big enough to still repeat it.
     pub(crate) fn write_sample<S: Sample>(&mut self, sample: S) -> Result<()> {
+        let grown = self
+            .data_bytes
+            .checked_add(u64::from(self.spec.bytes_per_sample()))
+            .context("A take's audio size overflowed what a WAV file can describe")?;
         sample.write(&mut self.inner, self.spec)?;
-        self.data_bytes += u64::from(self.spec.bytes_per_sample());
+        self.data_bytes = grown;
         Ok(())
     }
 

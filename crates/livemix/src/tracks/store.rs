@@ -414,14 +414,18 @@ fn capture(
 /// runs the two in turn against two takes that share nothing but a lane and a
 /// playhead.
 ///
-/// Also where a take too close to the WAV format's 4 GiB ceiling is closed out
-/// and a fresh one opened in its place -- see [`file::max_take_frames`] --
-/// checked once per call against the take already on the lane, before this
-/// call's own frames are added to it. That is enough for every frame that
-/// reaches a take the ordinary way, one ring-bounded drain at a time, but not
-/// for the unbounded run of silence the backdating below can write in a single
-/// call if a take falls far enough behind the playhead first; closing that gap
-/// too would need the write to roll over mid-call, which nothing here does.
+/// Also where a take too close to what a WAV's byte count can actually
+/// describe is closed out and a fresh one opened in its place -- see
+/// [`file::max_take_frames`] -- checked once per call against the take
+/// already on the lane, before this call's own frames are added to it. Now
+/// that RF64 can describe far more than the old 4 GiB, no ordinary session
+/// reaches it; the check stays as the last-resort guard 47adc740 established,
+/// not a routine occurrence. It is also enough for every frame that reaches a
+/// take the ordinary way, one ring-bounded drain at a time, but not for the
+/// unbounded run of silence the backdating below can write in a single call
+/// if a take
+/// falls far enough behind the playhead first; closing that gap too would
+/// need the write to roll over mid-call, which nothing here does.
 #[allow(clippy::too_many_arguments)]
 fn capture_audio(
     state: &crate::shared::SharedState<'_>,
@@ -448,7 +452,7 @@ fn capture_audio(
         tracing::error!(
             stem = %take.stem,
             frames = take.frames,
-            "A take reached the WAV format's size limit; closing it and \
+            "A take reached a WAV's real size limit; closing it and \
              starting a new one on the same lane rather than let its header \
              wrap and corrupt the audio on read-back"
         );
@@ -2092,18 +2096,22 @@ mod tests {
         Ok(())
     }
 
-    /// **A take closes and a new one opens before the WAV format's 4 GiB
-    /// ceiling wraps its header, instead of silently corrupting on
-    /// read-back.** Reproduces the bug on a fresh, real fixture on disk
-    /// (never the live desk) by driving an actual recording past
-    /// [`file::max_take_frames`] the ordinary way, one ring-bounded drain at
-    /// a time, the same path a multi-hour take on the live desk went through.
+    /// **A take passes the WAV format's old 4 GiB ceiling intact, upgraded to
+    /// RF64, rather than being closed and rolled over.** Before RF64 existed
+    /// this same fixture proved the opposite: a take had to be split before
+    /// reaching 4 GiB, or `hound`'s header would wrap and corrupt the audio
+    /// on read-back (47adc740). Now [`wav::Writer`] can describe a take of
+    /// any size, so [`file::max_take_frames`] sits far above 4 GiB and never
+    /// fires here -- this is the better test the card that raised it asked
+    /// for. Drives an actual recording past 4 GiB the ordinary way, one
+    /// ring-bounded drain at a time, the same path a multi-hour take on the
+    /// live desk goes through.
     ///
-    /// Writes past the WAV format's real limit, so this is slow (tens of
-    /// seconds) and needs a few GiB of scratch disk; run it explicitly.
+    /// Writes past 4 GiB, so this is slow (tens of seconds) and needs a few
+    /// GiB of scratch disk; run it explicitly.
     #[tokio::test]
-    #[ignore = "writes several GiB to confirm the WAV 4 GiB take-size limit; not part of the routine sweep"]
-    async fn a_take_past_the_wav_limit_rolls_to_a_new_file() -> anyhow::Result<()> {
+    #[ignore = "writes several GiB to confirm a take passes 4 GiB intact as RF64; not part of the routine sweep"]
+    async fn a_take_passes_four_gib_intact_as_rf64() -> anyhow::Result<()> {
         // `CARGO_TARGET_TMPDIR` is only set for integration test and bench
         // binaries, not a `--lib` unit test, and on this machine `temp_dir()`
         // (`/tmp`) is a tmpfs -- several GiB there is RAM, not disk. `/var/tmp`
@@ -2114,7 +2122,7 @@ mod tests {
             .or_else(|| Some(std::path::PathBuf::from("/var/tmp")).filter(|p| p.is_dir()))
             .unwrap_or_else(std::env::temp_dir);
         let dir = tempfile::Builder::new()
-            .prefix("livemix-wav-limit-fixture")
+            .prefix("livemix-wav-rf64-fixture")
             .tempdir_in(base)?;
 
         let config = Config::new();
@@ -2144,7 +2152,17 @@ mod tests {
         store.begin().await?;
 
         let channels = 2u8;
-        let limit = file::max_take_frames(channels);
+        let bytes_per_frame = u64::from(channels) * 4;
+
+        // Just past the WAV format's true 4 GiB ceiling -- the point at
+        // which `hound` would have wrapped its header.
+        let target_frames = u64::from(u32::MAX) / bytes_per_frame + 48_000 * 5;
+
+        assert!(
+            target_frames < file::max_take_frames(channels),
+            "the fixture's own target should sit far under the raised cap, \
+             or this test would be proving a split again, not the pass-through"
+        );
 
         // One ring's worth per push -- the size a real capture ring ever
         // drains in one call, at RING_SECONDS.
@@ -2154,9 +2172,7 @@ mod tests {
 
         let mut written = 0u64;
 
-        // Past the limit, and a little further so the new take holds more
-        // than an empty header.
-        while written <= limit + CHUNK as u64 * 4 {
+        while written <= target_frames {
             assert!(producer.write(&[&left, &right], CHUNK), "the ring took it");
             written += CHUNK as u64;
             store.work().await?;
@@ -2173,58 +2189,74 @@ mod tests {
             .into_iter()
             .filter(|p| p.extension().is_some_and(|e| e == "wav"))
             .collect::<Vec<_>>();
-        wavs.sort();
 
         assert_eq!(
             wavs.len(),
-            2,
-            "one take past the limit should become two files, not one \
-             wrapped one: {wavs:?}"
+            1,
+            "a take past the old 4 GiB ceiling should stay one file, not \
+             split: {wavs:?}"
+        );
+        let wav = wavs.pop().expect("the take's file");
+
+        let real_bytes = std::fs::metadata(&wav)?.len();
+        assert!(
+            real_bytes > u64::from(u32::MAX),
+            "{wav:?} is {real_bytes} bytes, expected past the old 4 GiB \
+             ceiling this test exists to cross"
         );
 
-        for wav in &wavs {
-            let real_bytes = std::fs::metadata(&wav)?.len();
+        let mut magic = [0u8; 4];
+        {
+            use std::io::Read;
+            std::fs::File::open(&wav)?.read_exact(&mut magic)?;
+        }
+        assert_eq!(
+            &magic, b"RF64",
+            "{wav:?} is past 4 GiB and should have upgraded to RF64, not \
+             stayed a plain RIFF file"
+        );
 
-            let mut reader = file::open(files.storage(), wav)?;
-            let declared_frames = u64::from(reader.duration());
-            let declared_bytes = declared_frames * u64::from(channels) * 4;
+        let mut reader = file::open(files.storage(), &wav)?;
+        let declared_frames = reader.duration();
+        let declared_bytes = declared_frames * bytes_per_frame;
 
-            assert!(
-                declared_bytes <= real_bytes,
-                "{wav:?} declares {declared_bytes} bytes of audio but only \
-                 has {real_bytes} on disk -- exactly the silent wrap this \
-                 guard exists to prevent"
-            );
+        assert!(
+            declared_frames >= target_frames,
+            "{wav:?} declares {declared_frames} frames, short of the \
+             {target_frames} this take was driven past"
+        );
 
-            assert!(
-                declared_frames <= limit + CHUNK as u64,
-                "{wav:?} holds {declared_frames} frames, past the point it \
-                 should have rolled over"
-            );
+        assert!(
+            real_bytes.abs_diff(declared_bytes) < 4096,
+            "{wav:?} declares {declared_bytes} bytes of audio against \
+             {real_bytes} actually on disk -- exactly the gap a wrapped \
+             header would leave"
+        );
 
-            let mut buf = vec![0.0f32; 4_096 * usize::from(channels)];
-            let mut read_frames = 0u64;
+        let mut buf = vec![0.0f32; 4_096 * usize::from(channels)];
+        let mut read_frames = 0u64;
 
-            loop {
-                let read = file::read_frames(
-                    &mut reader,
-                    read_frames,
-                    api::SampleFormat::Float32,
-                    &mut buf,
-                )?;
+        loop {
+            let read = file::read_frames(
+                &mut reader,
+                read_frames,
+                api::SampleFormat::Float32,
+                &mut buf,
+            )?;
 
-                if read == 0 {
-                    break;
-                }
-
-                read_frames += read as u64;
+            if read == 0 {
+                break;
             }
 
-            assert_eq!(
-                read_frames, declared_frames,
-                "{wav:?} read back short of its own declared length"
-            );
+            read_frames += read as u64;
         }
+
+        assert_eq!(
+            read_frames, declared_frames,
+            "{wav:?} read back short of its own declared length -- a take \
+             this size should stay fully readable, not truncate the way a \
+             wrapped header used to"
+        );
 
         Ok(())
     }

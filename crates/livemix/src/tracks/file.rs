@@ -455,15 +455,19 @@ pub(crate) fn spec(rate: u32, channels: u8) -> wav::WavSpec {
 /// How many bytes of audio a take's WAV is let hold before it is closed out and
 /// a fresh one started in its place.
 ///
-/// [`wav::Writer`] can describe a take of any size by upgrading to RF64, so
-/// this is no longer needed to avoid a wrapped header -- it now exists to keep
-/// an ordinary take's file small and in the plain-RIFF shape every tool reads,
-/// rather than pushing routine recordings into a format fewer of them do. The
-/// margin below the true `u32::MAX` ceiling is generous headroom for the
+/// [`wav::Writer`] can describe a take of any size RF64 allows -- a 64-bit
+/// byte count -- so this is no longer the 4 GiB `hound` left behind, and no
+/// ordinary session gets anywhere near it. It still exists because 47adc740's
+/// lesson outlives the ceiling that prompted it: a writer must never silently
+/// describe a size it cannot hold. This is that guard, carried up to the size
+/// RF64 can actually describe rather than deleted -- the margin below the
+/// true `u64::MAX` ceiling is the same generous headroom as before, for the
 /// header itself and for however much a single drain of the capture ring adds
-/// in one pass, so the take that trips this closes with a valid, fully
-/// readable header rather than one right at the edge.
-const WAV_SAFE_DATA_BYTES: u64 = u32::MAX as u64 - 64 * 1024 * 1024;
+/// in one pass, so the take that (in practice, never) trips this closes with
+/// a valid, fully readable header rather than one right at the edge. Should a
+/// caller's bookkeeping somehow disagree with this and ask for more anyway,
+/// [`wav::Writer::write_sample`] refuses outright rather than wrapping.
+const WAV_SAFE_DATA_BYTES: u64 = u64::MAX - 64 * 1024 * 1024;
 
 /// The most frames of `channels`-wide, 32-bit-float audio one take's WAV is let
 /// hold; see [`WAV_SAFE_DATA_BYTES`].
@@ -711,11 +715,11 @@ mod tests {
     }
 
     /// **A take is closed out with enough room to spare that no ordinary
-    /// write can carry it past the WAV format's real 4 GiB ceiling.** The
-    /// margin has to survive both the header bytes hound adds on top of
-    /// declared audio, and a ring's worth of frames arriving after the take
-    /// is already found to be at its limit; a few seconds of stereo audio at
-    /// 48 kHz is nowhere near either.
+    /// write can carry it past what a `u64` byte count -- and so RF64 -- can
+    /// actually describe.** The margin has to survive both the header bytes
+    /// a take's own writer adds on top of declared audio, and a ring's worth
+    /// of frames arriving after the take is already found to be at its
+    /// limit; a few seconds of stereo audio at 48 kHz is nowhere near either.
     #[test]
     fn a_take_is_capped_well_short_of_the_true_wav_ceiling() {
         for channels in [1u8, 2, 8] {
@@ -723,12 +727,12 @@ mod tests {
             let bytes = frames * u64::from(channels) * 4;
 
             assert!(
-                bytes < u64::from(u32::MAX),
+                bytes < u64::MAX,
                 "{channels} channels: {bytes} bytes should stay under the \
-                 true u32 ceiling"
+                 true u64 ceiling"
             );
 
-            let margin = u64::from(u32::MAX) - bytes;
+            let margin = u64::MAX - bytes;
 
             assert!(
                 margin > 48_000 * 10 * u64::from(channels) * 4,
@@ -737,13 +741,15 @@ mod tests {
             );
         }
 
-        // The stereo case the live take that found this bug was: about
-        // three hours at 48 kHz, not the few minutes hound's wrapped header
-        // reported.
-        let hours = max_take_frames(2) as f64 / 48_000.0 / 3600.0;
+        // RF64 removed the 4 GiB ceiling this cap used to sit just under --
+        // the stereo case that found the original bug capped a take at about
+        // three hours. What replaces that number is not an hour count worth
+        // naming, only that it is nowhere a real session goes.
+        let years = max_take_frames(2) as f64 / 48_000.0 / 3600.0 / 24.0 / 365.0;
         assert!(
-            (3.0..3.2).contains(&hours),
-            "stereo at 48 kHz capped at {hours} hours, expected close to 3.1"
+            years > 1_000_000.0,
+            "stereo at 48 kHz capped at {years} years, expected effectively \
+             unreachable"
         );
     }
 
