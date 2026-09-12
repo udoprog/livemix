@@ -1,6 +1,6 @@
 //! Getting takes back out of livemix.
 
-use std::io::{Seek, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -11,10 +11,25 @@ use crate::storage::Storage;
 
 use super::{file, wav};
 
-/// One track, rendered.
+/// One track, rendered whole into memory. Nothing in the running server calls
+/// this anymore -- an HTTP export always renders to a scratch file and
+/// streams the response instead ([`render_to_file`]/[`take_to_file`], 5e7edfd8
+/// and d97bac75) -- but store.rs's tests still render this way directly, to
+/// check what came out without going through storage and a file at all, so
+/// it and [`render`]/[`take`] stay for that.
+#[cfg(test)]
 pub(crate) struct Rendered {
     pub(crate) name: String,
     pub(crate) bytes: Vec<u8>,
+}
+
+/// One item of a multi-item export, rendered to a scratch file on real
+/// storage rather than into memory -- the file-backed twin of [`Rendered`].
+/// [`render_to_file`]/[`take_to_file`] produce these, and [`zip_stream`]
+/// consumes them.
+pub(crate) struct RenderedFile {
+    pub(crate) name: String,
+    pub(crate) path: PathBuf,
 }
 
 /// A take, or a whole lane of them, that holds notes where a WAV needs audio.
@@ -48,6 +63,7 @@ impl std::error::Error for MidiTakeUnsupported {}
 /// Render one track's whole timeline into a WAV, held entirely in memory.
 /// [`render_to_file`] is the same render written straight to real storage
 /// instead, which is what a long export must use -- see the module docs.
+#[cfg(test)]
 pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Rendered>> {
     let mut cursor = std::io::Cursor::new(Vec::new());
 
@@ -239,6 +255,7 @@ fn render_into<S: Write + Seek>(
 /// One take, as the stretch of the recording it plays, held entirely in
 /// memory. [`take_to_file`] is the same render written straight to real
 /// storage instead.
+#[cfg(test)]
 pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rendered>> {
     let mut cursor = std::io::Cursor::new(Vec::new());
 
@@ -350,35 +367,90 @@ fn take_into<S: Write + Seek>(
     Ok(Some(format!("{name}.{}", file::WAV)))
 }
 
-/// Bundle several rendered tracks into a stored zip.
-pub(crate) fn zip(files: Vec<Rendered>) -> Result<Vec<u8>> {
-    let mut out = std::io::Cursor::new(Vec::new());
-    let mut directory = Vec::new();
+/// Stream several already-rendered files into `sink` as one zip archive,
+/// reading each file's bytes back through `storage` a block at a time -- so
+/// at most one block of one file, never a whole file or the whole archive, is
+/// ever resident in memory at once. This is the file-backed twin of a
+/// straightforward in-memory zip writer: a stored (uncompressed) entry's size
+/// and CRC-32 here are only known once its bytes have gone by, so each entry
+/// writes its local header with the sizes and checksum zeroed and a trailing
+/// zip data descriptor instead -- the standard mechanism for exactly that,
+/// and read by any ordinary zip reader.
+pub(crate) fn zip_stream<W: Write>(
+    storage: &dyn Storage,
+    files: &[RenderedFile],
+    sink: W,
+) -> Result<()> {
+    /// Bytes written so far, since `sink` -- an HTTP response body's writing
+    /// end -- cannot itself be asked to seek or report a position.
+    struct Counting<W> {
+        inner: W,
+        at: u32,
+    }
+
+    impl<W: Write> Write for Counting<W> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let n = self.inner.write(buf)?;
+            self.at += n as u32;
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.inner.flush()
+        }
+    }
+
+    let mut out = Counting { inner: sink, at: 0 };
+    let mut directory = Vec::with_capacity(files.len());
+    let mut block = vec![0u8; 64 * 1024];
 
     for file in files {
-        let offset = out.stream_position()? as u32;
-        let crc = crc32(&file.bytes);
-        let size = file.bytes.len() as u32;
+        let offset = out.at;
         let name = file.name.as_bytes();
 
         out.write_all(b"PK\x03\x04")?;
         out.write_all(&20u16.to_le_bytes())?;
+        out.write_all(&0x0008u16.to_le_bytes())?;
         out.write_all(&0u16.to_le_bytes())?;
         out.write_all(&0u16.to_le_bytes())?;
         out.write_all(&0u16.to_le_bytes())?;
-        out.write_all(&0u16.to_le_bytes())?;
-        out.write_all(&crc.to_le_bytes())?;
-        out.write_all(&size.to_le_bytes())?;
-        out.write_all(&size.to_le_bytes())?;
+        out.write_all(&0u32.to_le_bytes())?;
+        out.write_all(&0u32.to_le_bytes())?;
+        out.write_all(&0u32.to_le_bytes())?;
         out.write_all(&(name.len() as u16).to_le_bytes())?;
         out.write_all(&0u16.to_le_bytes())?;
         out.write_all(name)?;
-        out.write_all(&file.bytes)?;
 
-        directory.push((offset, crc, size, file.name));
+        let mut reader = storage
+            .open(&file.path)
+            .with_context(|| format!("Opening {}", file.path.display()))?;
+
+        let mut crc = crc32_init();
+        let mut size = 0u32;
+
+        loop {
+            let n = reader.read(&mut block)?;
+
+            if n == 0 {
+                break;
+            }
+
+            crc = crc32_update(crc, &block[..n]);
+            out.write_all(&block[..n])?;
+            size += n as u32;
+        }
+
+        let crc = crc32_finish(crc);
+
+        out.write_all(b"PK\x07\x08")?;
+        out.write_all(&crc.to_le_bytes())?;
+        out.write_all(&size.to_le_bytes())?;
+        out.write_all(&size.to_le_bytes())?;
+
+        directory.push((offset, crc, size, file.name.clone()));
     }
 
-    let start = out.stream_position()? as u32;
+    let start = out.at;
 
     for (offset, crc, size, name) in &directory {
         let name = name.as_bytes();
@@ -386,7 +458,7 @@ pub(crate) fn zip(files: Vec<Rendered>) -> Result<Vec<u8>> {
         out.write_all(b"PK\x01\x02")?;
         out.write_all(&20u16.to_le_bytes())?;
         out.write_all(&20u16.to_le_bytes())?;
-        out.write_all(&0u16.to_le_bytes())?;
+        out.write_all(&0x0008u16.to_le_bytes())?;
         out.write_all(&0u16.to_le_bytes())?;
         out.write_all(&0u16.to_le_bytes())?;
         out.write_all(&0u16.to_le_bytes())?;
@@ -403,7 +475,7 @@ pub(crate) fn zip(files: Vec<Rendered>) -> Result<Vec<u8>> {
         out.write_all(name)?;
     }
 
-    let end = out.stream_position()? as u32;
+    let end = out.at;
     let count = directory.len() as u16;
 
     out.write_all(b"PK\x05\x06")?;
@@ -415,13 +487,18 @@ pub(crate) fn zip(files: Vec<Rendered>) -> Result<Vec<u8>> {
     out.write_all(&start.to_le_bytes())?;
     out.write_all(&0u16.to_le_bytes())?;
 
-    Ok(out.into_inner())
+    Ok(())
 }
 
-/// The CRC-32 a zip entry carries.
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = !0u32;
+/// The starting state of a CRC-32 accumulation -- [`crc32_update`] folds bytes
+/// into it as they arrive, block by block, and [`crc32_finish`] is what turns
+/// the running state into the checksum a zip entry actually carries.
+fn crc32_init() -> u32 {
+    !0u32
+}
 
+/// Fold `bytes` into a CRC-32 accumulation started by [`crc32_init`].
+fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
     for &byte in bytes {
         crc ^= u32::from(byte);
 
@@ -430,7 +507,18 @@ fn crc32(bytes: &[u8]) -> u32 {
         }
     }
 
+    crc
+}
+
+/// Turn a running CRC-32 accumulation into the checksum a zip entry carries.
+fn crc32_finish(crc: u32) -> u32 {
     !crc
+}
+
+/// The CRC-32 a zip entry carries, all at once.
+#[cfg(test)]
+fn crc32(bytes: &[u8]) -> u32 {
+    crc32_finish(crc32_update(crc32_init(), bytes))
 }
 
 /// A name for one export's scratch file on real storage -- unique enough that
@@ -498,7 +586,7 @@ fn normalize(path: &Path) -> PathBuf {
 mod tests {
     use std::path::Path;
 
-    use super::{Rendered, crc32, sanitize, within, zip};
+    use super::{RenderedFile, crc32, sanitize, within, zip_stream};
 
     /// The standard check value for CRC-32.
     #[test]
@@ -516,29 +604,49 @@ mod tests {
         assert_eq!(sanitize("   "), "track");
     }
 
-    /// Enough of the container to be recognisable: the signature at the front,
-    /// and the end-of-directory record at the back with the right count.
+    /// Enough of the container to be recognisable: the signature at the
+    /// front, a data descriptor per entry (since a streamed entry's size and
+    /// checksum are only known after its bytes have gone by), each entry's
+    /// bytes present verbatim (stored, not compressed), and the
+    /// end-of-directory record at the back with the right count. Reads each
+    /// entry back through [`crate::storage::Memory`], never a filesystem, the
+    /// same as the streaming zip build itself does through whatever `Storage`
+    /// it is handed.
     #[test]
-    fn a_zip_has_its_signatures_and_its_count() {
+    fn a_streamed_zip_has_its_signatures_descriptors_and_bytes() -> anyhow::Result<()> {
+        use crate::storage::{Memory, Storage};
+
+        let memory = Memory::new();
+        let a = std::path::Path::new("/takes/a.wav");
+        let b = std::path::Path::new("/takes/b.wav");
+        memory.write(a, &[1, 2, 3])?;
+        memory.write(b, &[4, 5])?;
+
         let files = vec![
-            Rendered {
+            RenderedFile {
                 name: String::from("a.wav"),
-                bytes: vec![1, 2, 3],
+                path: a.to_owned(),
             },
-            Rendered {
+            RenderedFile {
                 name: String::from("b.wav"),
-                bytes: vec![4, 5],
+                path: b.to_owned(),
             },
         ];
 
-        let out = zip(files).unwrap();
+        let mut out = Vec::new();
+        zip_stream(&memory, &files, &mut out)?;
 
         assert_eq!(&out[..4], b"PK\x03\x04");
         assert!(out.windows(4).any(|w| w == b"PK\x01\x02"));
+        assert_eq!(out.windows(4).filter(|w| *w == b"PK\x07\x08").count(), 2);
+        assert!(out.windows(3).any(|w| w == [1, 2, 3]));
+        assert!(out.windows(2).any(|w| w == [4, 5]));
 
         let end = out.len() - 22;
         assert_eq!(&out[end..end + 4], b"PK\x05\x06");
         assert_eq!(u16::from_le_bytes([out[end + 10], out[end + 11]]), 2);
+
+        Ok(())
     }
 
     #[test]

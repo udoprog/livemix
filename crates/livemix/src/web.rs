@@ -253,9 +253,12 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
     // three-hour stereo take is a single ~4.4 GiB allocation on a machine
     // that is also running a live audio desk (5e7edfd8). Render it straight
     // to a file and stream the response from there instead. A selection of
-    // several still bundles through `gather`/`zip` below, in memory, as
-    // before -- each member of a bundle is one lane or take a person chose
-    // deliberately, not the accidental multi-hour case this guards against.
+    // several used to bundle through `gather`/`zip` in memory the same way;
+    // it now renders every item to its own scratch file too and streams a
+    // hand-built zip back from those, for the same reason (d97bac75) -- each
+    // member of a bundle is one lane or take a person chose deliberately, not
+    // the accidental multi-hour case this guards against, but a bundle can
+    // still be large and nothing here may assume storage is a filesystem.
     if query.tracks.len() + query.snippets.len() == 1 {
         return export_one(
             shared,
@@ -265,12 +268,25 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
         .await;
     }
 
-    let (mut rendered, refused) = match blocking::spawn("track-export", move || {
-        gather(&shared, &query.tracks, &query.snippets)
+    let (mut rendered, refused, storage) = match blocking::spawn("track-export", move || {
+        let state = shared.shared();
+        let files = state.track_files();
+        let storage = files.storage.clone();
+        let directory = files.directory().to_path_buf();
+
+        let (rendered, refused) = gather_to_files(
+            &shared,
+            &*storage,
+            &directory,
+            &query.tracks,
+            &query.snippets,
+        );
+
+        (rendered, refused, storage)
     })
     .await
     {
-        Ok(both) => both,
+        Ok(triple) => triple,
         Err(error) => {
             tracing::error!("Export failed: {error}");
             return (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response();
@@ -288,40 +304,38 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
     }
 
     if rendered.len() == 1 {
-        let Some(first) = rendered.pop() else {
+        let Some(file) = rendered.pop() else {
             return (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response();
         };
+
+        let body = axum::body::Body::from_stream(export_stream(storage, file.path));
 
         return (
             [
                 (header::CONTENT_TYPE, String::from("audio/wav")),
                 (
                     header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"{}\"", first.name),
+                    format!("attachment; filename=\"{}\"", file.name),
                 ),
             ],
-            first.bytes,
+            body,
         )
             .into_response();
     }
 
-    match crate::tracks::export::zip(rendered) {
-        Ok(bytes) => (
-            [
-                (header::CONTENT_TYPE, String::from("application/zip")),
-                (
-                    header::CONTENT_DISPOSITION,
-                    String::from("attachment; filename=\"tracks.zip\""),
-                ),
-            ],
-            bytes,
-        )
-            .into_response(),
-        Err(error) => {
-            tracing::error!("Export failed: {error}");
-            (StatusCode::INTERNAL_SERVER_ERROR, "export failed").into_response()
-        }
-    }
+    let body = axum::body::Body::from_stream(export_zip_stream(storage, rendered));
+
+    (
+        [
+            (header::CONTENT_TYPE, String::from("application/zip")),
+            (
+                header::CONTENT_DISPOSITION,
+                String::from("attachment; filename=\"tracks.zip\""),
+            ),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 /// Render the single track or take named by `track_id`/`snippet_id` to a
@@ -455,32 +469,107 @@ impl Stream for ExportStream {
     }
 }
 
-/// Render every item of a selection, keeping what came out and why the rest
-/// did not.
+/// Stream several rendered files out as one zip archive, the multi-item twin
+/// of [`export_stream`]: each entry is read back through `storage` a block at
+/// a time by [`crate::tracks::export::zip_stream`], so the archive -- like
+/// every entry inside it -- is never resident in memory at once, on either
+/// side. Every scratch file in `files` is removed, also through `storage`,
+/// once nothing will read it again -- the archive finishes, a read or write
+/// fails, or the client hangs up.
+fn export_zip_stream(
+    storage: Arc<dyn Storage>,
+    files: Vec<crate::tracks::export::RenderedFile>,
+) -> impl Stream<Item = std::io::Result<Bytes>> + Send + 'static {
+    let (sender, receiver) = tokio::sync::mpsc::channel::<std::io::Result<Bytes>>(4);
+
+    blocking::spawn("track-export-zip-stream", move || {
+        let outcome = crate::tracks::export::zip_stream(
+            &*storage,
+            &files,
+            ChannelWriter {
+                sender: sender.clone(),
+            },
+        );
+
+        if let Err(error) = outcome {
+            let error = std::io::Error::other(error.to_string());
+            let _ = sender.blocking_send(Err(error));
+        }
+
+        for file in &files {
+            let _ = storage.remove(&file.path);
+        }
+    });
+
+    ExportStream { receiver }
+}
+
+/// A [`std::io::Write`] that hands each write to the async response body over
+/// a channel as it happens -- the write-side counterpart of the blocking read
+/// loop [`export_stream`] already uses, so [`export_zip_stream`]'s archive is
+/// sent as it is built rather than assembled ahead of time.
+struct ChannelWriter {
+    sender: tokio::sync::mpsc::Sender<std::io::Result<Bytes>>,
+}
+
+impl std::io::Write for ChannelWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self
+            .sender
+            .blocking_send(Ok(Bytes::copy_from_slice(buf)))
+            .is_err()
+        {
+            // The receiving half is gone -- the client hung up, or the body
+            // was dropped for some other reason. Stop building the archive;
+            // nobody is left to read the rest of it.
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "the receiver is gone",
+            ));
+        }
+
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Render every item of a selection to its own scratch file on real storage,
+/// keeping what came out and why the rest did not -- the file-backed twin of
+/// what used to render into memory, so a bundle of several items is never
+/// fully resident either (d97bac75).
 ///
 /// **One item failing is not the selection failing.** Rendering used to stop at
 /// the first error and hand back nothing, so one lane of notes among a dozen
 /// takes cost all twelve; what rendered is the person's work and is kept
 /// whatever happened beside it.
-pub(crate) fn gather(
+pub(crate) fn gather_to_files(
     shared: &crate::shared::Shared,
+    storage: &dyn Storage,
+    directory: &std::path::Path,
     tracks: &[api::TrackId],
     snippets: &[api::SnippetId],
-) -> (Vec<crate::tracks::export::Rendered>, Vec<Refused>) {
+) -> (Vec<crate::tracks::export::RenderedFile>, Vec<Refused>) {
     let mut rendered = Vec::new();
     let mut refused = Vec::new();
 
     for &track_id in tracks {
-        match crate::tracks::export::render(shared, track_id) {
-            Ok(Some(file)) => rendered.push(file),
+        let path = directory.join(crate::tracks::export::temp_export_name());
+
+        match crate::tracks::export::render_to_file(shared, track_id, storage, &path) {
+            Ok(Some(name)) => rendered.push(crate::tracks::export::RenderedFile { name, path }),
             Ok(None) => {}
             Err(error) => refused.push(Refused::of(track_id, &error)),
         }
     }
 
     for &snippet_id in snippets {
-        match crate::tracks::export::take(shared, snippet_id) {
-            Ok(Some(file)) => rendered.push(file),
+        let path = directory.join(crate::tracks::export::temp_export_name());
+
+        match crate::tracks::export::take_to_file(shared, snippet_id, storage, &path) {
+            Ok(Some(name)) => rendered.push(crate::tracks::export::RenderedFile { name, path }),
             Ok(None) => {}
             Err(error) => refused.push(Refused::of(snippet_id, &error)),
         }

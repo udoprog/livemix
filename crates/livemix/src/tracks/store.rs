@@ -3181,7 +3181,14 @@ mod tests {
         assert_eq!((notes.len(), audio.len()), (1, 1));
 
         let selection = [notes[0], audio[0]];
-        let (rendered, refused) = crate::web::gather(&rig.shared, &[], &selection);
+        let files = state.track_files();
+        let (rendered, refused) = crate::web::gather_to_files(
+            &rig.shared,
+            files.storage(),
+            files.directory(),
+            &[],
+            &selection,
+        );
 
         assert_eq!(
             rendered.len(),
@@ -3191,7 +3198,8 @@ mod tests {
 
         assert!(rendered[0].name.ends_with(".wav"));
 
-        let mut reader = wav::Reader::new(std::io::Cursor::new(rendered[0].bytes.clone()))?;
+        let bytes = files.storage().read(&rendered[0].path)?;
+        let mut reader = wav::Reader::new(std::io::Cursor::new(bytes))?;
         assert_eq!(reader.spec().sample_rate, 48_000);
         assert_eq!(
             reader.samples::<f32>().collect::<Result<Vec<_>, _>>()?,
