@@ -2251,6 +2251,7 @@ library-folder = Folder
 library-unfiled = Unfiled
 library-unused = Not used
 library-untitled-track = Untitled track
+library-channels-value = { $count } ch
 library-folder-filter = Folder
 library-all-folders = All folders
 library-empty = No recordings yet.

@@ -8795,5 +8795,14 @@ pub async fn the_library_lists_an_imported_recording(
         "the recording's folder did not survive a reload"
     );
 
+    driver.snapshot("library-docked").await?;
+
+    driver
+        .find_one_by("[data-window='library'] [data-test='window-maximize']")
+        .await?
+        .click()
+        .await?;
+    driver.snapshot("library-wide").await?;
+
     Ok(())
 }

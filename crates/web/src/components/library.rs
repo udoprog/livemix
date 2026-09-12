@@ -14,10 +14,16 @@ use wasm_bindgen::JsValue;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Choice, EntityTable, Format, MidiFormat, Select, TextInput};
+use crate::components::{Choice, EntityTable, Select, TextInput};
 use crate::ctx::link_ctx;
-use crate::l10n::L10n;
-use crate::ui::{TakeFolder, TakeLocation};
+use crate::l10n::{L10n, args};
+use crate::ui::{SizeWatch, TakeFolder, TakeLocation};
+
+/// Below this, the entity table's columns cannot hold what they are asked to
+/// any more, and read a row down instead of across. A docked library is
+/// commonly narrower than this: right-docked windows default to a fifth or so
+/// of the workspace.
+const NARROW_BELOW: f64 = 30.0 * 16.0;
 
 pub(crate) enum Msg {
     SetL10n(L10n),
@@ -25,6 +31,7 @@ pub(crate) enum Msg {
     SetName(RecordingId, String),
     SetFolder(RecordingId, String),
     SetFilter(String),
+    SetWidth(f64),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -37,6 +44,9 @@ pub(crate) struct Library {
     _l10n_handle: Option<ContextHandle<L10n>>,
     recordings: Rc<Vec<api::LibraryRecording>>,
     filter: String,
+    root: NodeRef,
+    size: SizeWatch,
+    narrow: bool,
 }
 
 impl Library {
@@ -119,6 +129,35 @@ impl Library {
         names.join(", ")
     }
 
+    /// **What the recording is**, as one short line: the format widget other
+    /// windows use is a row of its own boxes and does not fit a docked
+    /// column a fifth that wide, so this reads the same locale keys into a
+    /// single string instead.
+    fn format_summary(&self, recording: &api::LibraryRecording) -> String {
+        let rate = self.l10n.msg(
+            "format-rate-value",
+            &args([("rate", recording.rate.to_string())]),
+        );
+
+        if recording.signal.is_midi() {
+            return format!("{rate} · {}", self.l10n.text("format-midi-events"));
+        }
+
+        let format = self.l10n.text(match recording.format {
+            api::SampleFormat::Float32 => "format-float32",
+            api::SampleFormat::Int16 => "format-int16",
+            api::SampleFormat::Int24 => "format-int24",
+            api::SampleFormat::Int32 => "format-int32",
+        });
+
+        let channels = self.l10n.msg(
+            "library-channels-value",
+            &args([("count", recording.channels.max(1).to_string())]),
+        );
+
+        format!("{rate} · {channels} · {format}")
+    }
+
     fn row(&self, ctx: &Context<Self>, recording: &api::LibraryRecording) -> Html {
         let link = ctx.link();
         let id = recording.recording_id;
@@ -127,18 +166,8 @@ impl Library {
         let onname = link.callback(move |name| Msg::SetName(id, name));
         let onfolder = link.callback(move |folder| Msg::SetFolder(id, folder));
 
-        let format = if recording.signal.is_midi() {
-            html! { <MidiFormat rate={recording.rate} test="library-format" /> }
-        } else {
-            html! {
-                <Format
-                    rate={recording.rate}
-                    channels={recording.channels}
-                    format={recording.format}
-                    test="library-format"
-                />
-            }
-        };
+        let length =
+            crate::components::timecode(recording.frames as f64 / f64::from(recording.rate.max(1)));
 
         html! {
             <div class="entity-row" data-test="library-row" key={id.to_string()}>
@@ -152,13 +181,11 @@ impl Library {
                     />
                 </span>
 
-                <span class="entity-cell" data-test="library-length">
-                    {crate::components::timecode(
-                        recording.frames as f64 / f64::from(recording.rate.max(1)),
-                    )}
-                </span>
+                <span class="entity-cell" data-test="library-length">{length}</span>
 
-                <span class="entity-cell">{format}</span>
+                <span class="entity-cell" data-test="library-format">
+                    {self.format_summary(recording)}
+                </span>
 
                 <span class="entity-cell" data-test="library-when">
                     {when(recording.started, &self.l10n)}
@@ -211,6 +238,9 @@ impl Component for Library {
             _l10n_handle,
             recordings: Rc::new(Vec::new()),
             filter: String::new(),
+            root: NodeRef::default(),
+            size: SizeWatch::new(),
+            narrow: false,
         };
 
         library.ask(ctx);
@@ -241,7 +271,22 @@ impl Component for Library {
                 self.filter = filter;
                 true
             }
+            Msg::SetWidth(width) => {
+                let narrow = width < NARROW_BELOW;
+
+                if narrow == self.narrow {
+                    return false;
+                }
+
+                self.narrow = narrow;
+                true
+            }
         }
+    }
+
+    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+        self.size
+            .measure(&self.root, ctx.link().callback(Msg::SetWidth));
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
@@ -266,7 +311,7 @@ impl Component for Library {
         );
 
         html! {
-            <column class="library-page">
+            <column class="library-page" ref={self.root.clone()}>
                 <row class="library-filter form-reading-row">
                     <Select<String>
                         current={self.filter.clone()}
@@ -277,7 +322,7 @@ impl Component for Library {
                     />
                 </row>
 
-                <div class="library-list">
+                <div class={classes!("library-list", self.narrow.then_some("narrow"))}>
                     <EntityTable
                         test="library-table"
                         columns="minmax(0, 1fr) auto auto auto minmax(0, 1fr) minmax(0, 1fr) auto"
