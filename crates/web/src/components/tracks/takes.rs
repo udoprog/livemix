@@ -622,29 +622,6 @@ impl Tracks {
                         link.callback(move |_: MouseEvent| Msg::PlayheadTo(end)),
                     ),
                 ])}
-                if self.can_restack(1) || self.can_restack(-1) {
-                    <menu-label>{self.l10n.text("tracks-menu-stack")}</menu-label>
-                    {block_row([
-                        menu_block(
-                            "reorder",
-                            "raise-take",
-                            self.l10n.text("tracks-raise").to_string(),
-                            self.l10n.text("tracks-raise-label").to_string(),
-                            icon("chevron-double-up"),
-                            None,
-                            link.callback(|_: MouseEvent| Msg::Restack(1)),
-                        ),
-                        menu_block(
-                            "reorder",
-                            "lower-take",
-                            self.l10n.text("tracks-lower").to_string(),
-                            self.l10n.text("tracks-lower-label").to_string(),
-                            icon("chevron-double-down"),
-                            None,
-                            link.callback(|_: MouseEvent| Msg::Restack(-1)),
-                        ),
-                    ])}
-                }
             </ContextMenu>
         }
     }

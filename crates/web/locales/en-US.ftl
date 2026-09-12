@@ -1392,10 +1392,6 @@ tracks-remove-takes-cascade = { $count ->
     }
 tracks-export = Export tracks
 tracks-export-takes = Export takes
-tracks-raise = Bring selected takes forward to play above overlapping takes
-tracks-raise-label = Forward
-tracks-lower = Send the selected takes back
-tracks-lower-label = Back
 tracks-arm = Arm this track
 # The lane's own two switches, and deliberately not the channel's: muting a
 # channel takes what is live on it away with the takes, while the desk's solo
@@ -1433,7 +1429,6 @@ tracks-menu-tap = Recording
 tracks-menu-lane = Track
 tracks-menu-heard = Playback
 tracks-menu-playhead = Playhead
-tracks-menu-stack = Stack
 
 # Where a lane is heard, as opposed to where it records from. The two are the
 # same until you say otherwise, which is what this says.

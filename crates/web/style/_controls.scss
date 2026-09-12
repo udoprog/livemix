@@ -93,8 +93,7 @@ block.rewind,
 block.cut,
 block.remove,
 block.remove-snippet,
-block.export,
-block.reorder {
+block.export {
     @include block-plain;
 }
 

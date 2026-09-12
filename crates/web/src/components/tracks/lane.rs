@@ -60,28 +60,6 @@ impl Tracks {
         }
     }
 
-    /// Whether anything selected has somewhere to go in the stack.
-    pub(crate) fn can_restack(&self, delta: i32) -> bool {
-        let tracks = self.global.tracks().borrow();
-
-        tracks.values().any(|track| {
-            let mut order = track.snippets.values().collect::<Vec<_>>();
-            order.sort_by_key(|s| (s.ord, s.at, s.id));
-
-            order.iter().enumerate().any(|(index, snippet)| {
-                if !self.selected.contains(&snippet.id) {
-                    return false;
-                }
-
-                if delta > 0 {
-                    index + 1 < order.len()
-                } else {
-                    index > 0
-                }
-            })
-        })
-    }
-
     /// Every take a sweep covers.
     pub(crate) fn lane_of(&self, snippet_id: SnippetId) -> Option<usize> {
         self.global
