@@ -738,6 +738,10 @@ struct WinUi {
     /// they were added. One that has since gone keeps its place until it is
     /// removed.
     playlist: Vec<PlayerItem>,
+    /// Whether the player goes on to the playlist's next row when what is
+    /// loaded plays to its end, rather than stopping there. Off unless
+    /// somebody switches it on.
+    play_through: bool,
     routing_kinds: RoutingKinds,
     routing_open: BTreeSet<Opened>,
     dsp_view: DspView,
@@ -771,6 +775,7 @@ impl Default for WinUi {
             config_target: None,
             session_target: None,
             playlist: Vec::new(),
+            play_through: false,
             routing_kinds: RoutingKinds::default(),
             routing_open: BTreeSet::new(),
             dsp_view: DspView::default(),
@@ -928,6 +933,7 @@ pub(crate) enum Msg {
     PlaylistLoad(PlayerItem),
     PlaylistAddLoaded,
     PlaylistRemove(PlayerItem),
+    PlaylistPlayThrough(bool),
 }
 
 impl From<ws::Error> for Msg {
@@ -2853,6 +2859,7 @@ impl Component for WindowManager {
                 changed
             }
             Msg::PlaylistRemove(item) => self.remove_from_playlist(item),
+            Msg::PlaylistPlayThrough(on) => self.set_play_through(on),
         }
     }
 
@@ -3409,6 +3416,7 @@ mod tests {
                     PlayerItem::Recording(api::RecordingId::new(5)),
                     PlayerItem::Take(SnippetId::new(2)),
                 ],
+                play_through: true,
                 dsp_view: DspView {
                     span: 900,
                     end: Some(4_321),
@@ -3435,6 +3443,7 @@ mod tests {
                 PlayerItem::Take(SnippetId::new(2)),
             ]
         );
+        assert!(stored.ui.play_through);
         assert_eq!(
             stored.ui.dsp_view,
             DspView {

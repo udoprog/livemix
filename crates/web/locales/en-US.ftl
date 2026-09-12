@@ -2198,6 +2198,8 @@ take-playlist-gone = This take is gone
 take-playlist-recording-gone = This recording is gone
 take-playlist-span = { $from } to { $to }
 take-playlist-length = { $length } long
+take-playlist-play-through = Play through
+take-playlist-play-through-hint = When a take plays to its end, go straight on to the next one on the playlist. Anything that is gone is skipped, and playback stops after the last one. While this is off, the player stops at the end of each take.
 transport-clock-hint = Playhead position. Click to enter a time; right-click for grid settings.
 # The same position said in bars and beats, beside the clock and only while the
 # grid is musical. Counted from one, because that is how music is counted: the

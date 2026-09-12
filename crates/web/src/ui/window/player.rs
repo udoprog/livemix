@@ -26,7 +26,7 @@ use super::{
     TakeLocation, Ticker, WindowManager, args, classes, html, player_choices, player_target,
     timecode,
 };
-use crate::components::{Block, EntityTable, Swatch, block_row, form};
+use crate::components::{Block, EntityTable, Swatch, Toggle, block_row, form};
 use crate::state::recording_player_target;
 
 /// How often the open player asks its channel what it is doing.
@@ -357,7 +357,9 @@ impl WindowManager {
     /// Take one answer about the open player, unless it is a late one from a
     /// player that already closed or was replaced. Playback starts on its
     /// own the moment loading is confirmed, so choosing "Play" on the take's
-    /// menu is not a two-step "load, then play".
+    /// menu is not a two-step "load, then play". With play through on, an
+    /// answer saying the take just played to its end loads the playlist's
+    /// next row, see [`ended`].
     pub(super) fn apply_player_state(
         &mut self,
         ctx: &Context<Self>,
@@ -378,7 +380,9 @@ impl WindowManager {
 
         let starting =
             player.state.is_none() && response.error.is_none() && response.player.is_some();
+        let finished = ended(player.state.as_ref(), response.player.as_ref());
         let target = player.target;
+        let item = player.item;
 
         player.state = response.player;
         player.error = response.error;
@@ -392,9 +396,51 @@ impl WindowManager {
             );
         }
 
+        if finished
+            && self.play_through()
+            && let Some(next) = self.playlist_after(item)
+        {
+            return self.load_from_playlist(ctx, next);
+        }
+
         self.want_player_peaks(ctx);
 
         true
+    }
+
+    /// Whether the player window's play through switch is on.
+    fn play_through(&self) -> bool {
+        self.aim_of(WindowKind::Player, |ui| Some(ui.play_through))
+            .unwrap_or(false)
+    }
+
+    /// Switch play through on or off, and write the row.
+    pub(super) fn set_play_through(&mut self, on: bool) -> bool {
+        let id = self.find_or_create(WindowKind::Player);
+
+        let Some(ui) = self.ui_mut(id) else {
+            return false;
+        };
+
+        if ui.play_through == on {
+            return false;
+        }
+
+        ui.play_through = on;
+        self.persist_dirty();
+        true
+    }
+
+    /// The first row after `item` on the playlist that can still be played:
+    /// its take or recording is still there, and there is a channel to play
+    /// it into. `None` at the last row, and for an item not listed at all.
+    fn playlist_after(&self, item: PlayerItem) -> Option<PlayerItem> {
+        let playlist = self.aim_of(WindowKind::Player, |ui| Some(ui.playlist.clone()))?;
+        let at = playlist.iter().position(|listed| *listed == item)?;
+
+        playlist[at + 1..].iter().copied().find(|&next| {
+            self.item_file(next).is_some() && self.effective_player_target(next).is_some()
+        })
     }
 
     /// The take player's own window body, laid out the way the other windows
@@ -627,9 +673,29 @@ impl WindowManager {
             .filter(|item| !playlist.contains(item))
             .map(|_| ctx.link().callback(|_: MouseEvent| Msg::PlaylistAddLoaded));
 
+        let play_through = self.play_through();
+
+        let toggle = html! {
+            <Toggle
+                class="btn"
+                test="take-playlist-play-through"
+                pressed={play_through}
+                onclick={ctx.link().callback(move |_: MouseEvent| Msg::PlaylistPlayThrough(!play_through))}
+            >
+                {self.l10n.text("take-playlist-play-through")}
+            </Toggle>
+        };
+
         html! {
             <>
                 <h3 class="form-heading">{self.l10n.text("take-playlist")}</h3>
+                {form::setting(
+                    &self.l10n,
+                    "take-playlist-play-through",
+                    "take-playlist-play-through-hint",
+                    toggle,
+                    None,
+                )}
                 <EntityTable
                     class="form-wide"
                     test="take-playlist"
@@ -797,6 +863,24 @@ impl WindowManager {
     }
 }
 
+/// Whether two answers in a row say the take played to its end: the one
+/// before was playing somewhere short of the end, and this one has stopped at
+/// it. Asking the earlier answer to be short of the end keeps a late answer
+/// from before Play on a finished take, which still reads as stopped at the
+/// end, from counting as the take ending again. Pause never counts, since it
+/// stops short of the end.
+fn ended(before: Option<&api::TakePlayerState>, now: Option<&api::TakePlayerState>) -> bool {
+    let (Some(before), Some(now)) = (before, now) else {
+        return false;
+    };
+
+    before.playing
+        && before.position < before.frames
+        && !now.playing
+        && now.frames > 0
+        && now.position >= now.frames
+}
+
 /// The dot in a track's own colour, or nothing for a track with none.
 fn track_swatch(track: &crate::state::Track) -> Html {
     if track.style.color == api::Color::EMPTY {
@@ -836,5 +920,41 @@ pub(super) fn target_exists(global: &super::Global, target: api::TrackTarget) ->
     match target {
         api::TrackTarget::Bus { id } => global.buses().borrow().get(&id).is_some(),
         api::TrackTarget::Port { id } => global.ports().borrow().get(&id).is_some(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ended;
+
+    fn state(position: u64, playing: bool) -> api::TakePlayerState {
+        api::TakePlayerState {
+            path: String::from("take.wav"),
+            rate: 48_000,
+            channels: 2,
+            frames: 1_000,
+            position,
+            playing,
+            rate_mismatch: false,
+        }
+    }
+
+    /// Only playing short of the end and then stopping at it is a take that
+    /// ended: a pause, a late answer from before Play on a finished take, and
+    /// a first answer all are not.
+    #[test]
+    fn a_take_ends_only_when_it_plays_to_its_last_frame() {
+        assert!(ended(Some(&state(900, true)), Some(&state(1_000, false))));
+        assert!(!ended(Some(&state(400, true)), Some(&state(500, false))));
+        assert!(!ended(
+            Some(&state(1_000, true)),
+            Some(&state(1_000, false))
+        ));
+        assert!(!ended(
+            Some(&state(1_000, false)),
+            Some(&state(1_000, false))
+        ));
+        assert!(!ended(None, Some(&state(1_000, false))));
+        assert!(!ended(Some(&state(900, true)), None));
     }
 }
