@@ -2743,11 +2743,8 @@ pub async fn a_long_name_is_fitted_to_the_strip(
     driver.strip_menu(BUS_MENU, 0, "config").await?;
 
     let field = driver.find_one_by(CONFIG_NAME).await?;
-    driver.debug_watch_value(CONFIG_NAME).await?;
     field.clear().await?;
     field.send_keys(&format!("{LONG}\u{e007}")).await?;
-
-    tracing::warn!("VLOG: {}", driver.debug_dump_value_log().await?);
 
     driver.wait_texts(BUS_NAME, [LONG]).await?;
 

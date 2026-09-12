@@ -1596,40 +1596,6 @@ impl TestDriver {
         Ok(())
     }
 
-    /// TEMP DEBUG: log every programmatic .value set on a selector.
-    pub async fn debug_watch_value(&self, selector: &str) -> Result<()> {
-        let script = format!(
-            "const script = document.createElement('script'); \
-             script.textContent = `window.__vlog = []; \
-                 const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value'); \
-                 Object.defineProperty(HTMLInputElement.prototype, 'value', {{ \
-                     get() {{ return desc.get.call(this); }}, \
-                     set(v) {{ \
-                         if (this.matches && this.matches({selector:?})) {{ \
-                             window.__vlog.push('SET:' + JSON.stringify(v)); \
-                         }} \
-                         return desc.set.call(this, v); \
-                     }} \
-                 }}); \
-                 const el = document.querySelector({selector:?}); \
-                 if (el) el.addEventListener('input', () => window.__vlog.push('INPUT:' + JSON.stringify(el.value))); \
-             `; \
-             document.documentElement.appendChild(script); script.remove();",
-            selector = selector,
-        );
-        self.inner.execute(&script, vec![]).await?;
-        Ok(())
-    }
-
-    /// TEMP DEBUG: dump the log collected by [`Self::debug_watch_value`].
-    pub async fn debug_dump_value_log(&self) -> Result<String> {
-        let value = self
-            .inner
-            .execute("return (window.__vlog || []).join(' | ');", vec![])
-            .await?;
-        Ok(value.json().as_str().unwrap_or_default().to_owned())
-    }
-
     /// Reload the page, which is the only way to ask what the *server* holds.
     pub async fn reload(&self) -> Result<()> {
         tracing::trace!("Reloading the page");
