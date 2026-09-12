@@ -8,7 +8,9 @@ mod rotary;
 pub(crate) use self::rotary::{Readout, Rotary};
 
 mod control;
-pub(crate) use self::control::{Control, ControlAddressExt, Widget, channel_name, named};
+pub(crate) use self::control::{
+    Control, ControlAddressExt, Widget, channel_name, channel_short_name, named,
+};
 pub(crate) use api::{ControlAddress, StripControl};
 
 pub(crate) mod midi_mappings;

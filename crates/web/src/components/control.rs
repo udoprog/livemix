@@ -1095,6 +1095,24 @@ pub(crate) fn channel_name(channels: usize, channel: usize, l10n: &L10n) -> Attr
     })
 }
 
+/// The same channel, as short as a switch's own label can hold rather than as
+/// the sentence [`channel_name`] reads at length.
+pub(crate) fn channel_short_name(channels: usize, channel: usize, l10n: &L10n) -> AttrValue {
+    if channels > 2 {
+        return AttrValue::from(l10n.msg(
+            "strip-polarity-channel-n-short",
+            &args([("index", channel + 1)]),
+        ));
+    }
+
+    l10n.text(match (channels, channel) {
+        (1, _) => "strip-polarity-channel-mono-short",
+        (2, 0) => "strip-polarity-channel-left-short",
+        (2, 1) => "strip-polarity-channel-right-short",
+        _ => "strip-polarity-channel-n-short",
+    })
+}
+
 /// How one control is drawn: the class the stylesheet tints from, what the
 /// button is called, and what stands inside it. See [`face`].
 struct Face {

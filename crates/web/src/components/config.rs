@@ -10,11 +10,12 @@ use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
-    Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW, Feeding, Flow,
-    Format, KindSelect, LayoutEditor, MidiFormat, MixView, NameField, Note, Number, NumberField,
-    Point, ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Select, StripKey,
-    StripLayoutConfig, TapSelect, TemplateView, Toggle, Wired, capture_offers, channel_name,
-    controllers, feed_choices, form, nodes, point_has_audio, tap_width,
+    Block, Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW, Feeding,
+    Flow, Format, KindSelect, LayoutEditor, MidiFormat, MixView, NameField, Note, Number,
+    NumberField, Point, ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Select,
+    StripKey, StripLayoutConfig, TapSelect, TemplateView, Toggle, Wired, block_row, capture_offers,
+    channel_name, channel_short_name, controllers, feed_choices, form, nodes, point_has_audio,
+    tap_width,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
@@ -611,6 +612,7 @@ impl Component for Config {
                 .map(|channel| {
                     let inverted = polarity.inverted(channel);
                     let name = channel_name(channels, channel, &self.l10n);
+                    let short = channel_short_name(channels, channel, &self.l10n);
                     let title = self
                         .l10n
                         .msg("control-polarity", &args([("channel", &*name)]));
@@ -630,7 +632,7 @@ impl Component for Config {
                             } else {
                                 "ellipsis-horizontal-circle"
                             }} />
-                            <span>{name}</span>
+                            <span>{short}</span>
                         </Toggle>
                     }
                 })
@@ -646,54 +648,41 @@ impl Component for Config {
             )
         });
 
-        let mute_field = fader.as_ref().map(|(_, fader)| {
-            let mute = fader.mute;
-            let onclick = ctx.link().callback(move |_: MouseEvent| Msg::ToggleMute);
+        // Mute, solo and record are drawn as the strip itself draws them
+        // (strip.rs `switches`/`record`, tracks/lane.rs `track_controls`): a
+        // letter block for mute/solo, an icon block for record, grouped the
+        // same way the strip's own default layout keeps them -- mute and solo
+        // welded into one run, record standing on its own beside it.
+        let switch_blocks = fader.as_ref().map(|(_, fader)| {
+            let mute = Block::new("mute", "config-mute", self.l10n.text("strip-mute"))
+                .body(html! { { self.l10n.text("strip-mute-label") } })
+                .pressed(fader.mute)
+                .onclick(ctx.link().callback(|_: MouseEvent| Msg::ToggleMute));
 
-            self.setting(
-                "config-mute",
-                self.l10n.text("control-mute-hint"),
-                html! {
-                    <Toggle
-                        active={mute}
-                        pressed={mute}
-                        test="config-mute"
-                        title={self.l10n.text("config-mute")}
-                        {onclick}
-                    >
-                        <icon
-                            name={if mute { "speaker-x-mark" } else { "speaker-wave" }}
-                            aria-hidden="true"
-                        />
-                    </Toggle>
-                },
-                ctx.link().callback(|()| Msg::ToggleMute),
-            )
+            let solo = Block::new("solo", "config-solo", self.l10n.text("strip-solo"))
+                .body(html! { { self.l10n.text("strip-solo-label") } })
+                .pressed(fader.solo)
+                .onclick(ctx.link().callback(|_: MouseEvent| Msg::ToggleSolo));
+
+            block_row([mute, solo])
         });
 
-        let solo_field = fader.as_ref().map(|(_, fader)| {
-            let solo = fader.solo;
-            let onclick = ctx.link().callback(move |_: MouseEvent| Msg::ToggleSolo);
+        let record_block = record.map(|record| {
+            let block = Block::new("record", "config-record", self.l10n.text("strip-record"))
+                .icon("record-circle")
+                .pressed(record)
+                .onclick(ctx.link().callback(|_: MouseEvent| Msg::ToggleRecord));
 
-            self.setting(
-                "config-solo",
-                self.l10n.text("control-solo-hint"),
-                html! {
-                    <Toggle
-                        active={solo}
-                        pressed={solo}
-                        test="config-solo"
-                        title={self.l10n.text("config-solo")}
-                        {onclick}
-                    >
-                        <icon
-                            name={if solo { "speaker-wave" } else { "no-symbol" }}
-                            aria-hidden="true"
-                        />
-                    </Toggle>
-                },
-                ctx.link().callback(|()| Msg::ToggleSolo),
-            )
+            block_row([block])
+        });
+
+        let transport_buttons = (switch_blocks.is_some() || record_block.is_some()).then(|| {
+            html! {
+                <row class="wrap gap-sm">
+                    {switch_blocks}
+                    {record_block}
+                </row>
+            }
         });
 
         let analyze_field = analyze.map(|analyze| {
@@ -717,30 +706,6 @@ impl Component for Config {
                     </Toggle>
                 },
                 ctx.link().callback(|()| Msg::ToggleAnalyze),
-            )
-        });
-
-        let record_field = record.map(|record| {
-            let onclick = ctx.link().callback(move |_: MouseEvent| Msg::ToggleRecord);
-
-            self.setting(
-                "config-record",
-                self.l10n.text("control-record-hint"),
-                html! {
-                    <Toggle
-                        active={record}
-                        pressed={record}
-                        test="config-record"
-                        title={self.l10n.text("config-record")}
-                        {onclick}
-                    >
-                        <icon
-                            name={if record { "record-circle" } else { "no-symbol" }}
-                            aria-hidden="true"
-                        />
-                    </Toggle>
-                },
-                ctx.link().callback(|()| Msg::ToggleRecord),
             )
         });
 
@@ -786,6 +751,29 @@ impl Component for Config {
                 ctx.link()
                     .callback(|()| Msg::SetMeter(Insertion::PostFaderEffects)),
             )
+        });
+
+        let signal_fields = (meter_field.is_some()
+            || trim_field.is_some()
+            || balance_field.is_some()
+            || polarity_field.is_some()
+            || analyze_field.is_some()
+            || insertion_field.is_some())
+        .then(|| {
+            html! {
+                <>
+                    <h3 class="form-heading">
+                        {self.l10n.text("config-signal-title")}
+                    </h3>
+
+                    {meter_field}
+                    {trim_field}
+                    {balance_field}
+                    {polarity_field}
+                    {analyze_field}
+                    {insertion_field}
+                </>
+            }
         });
 
         let identity = self.identity(ctx);
@@ -1441,6 +1429,19 @@ impl Component for Config {
             )
         });
 
+        let external_fields = (desktop_field.is_some() || device_field.is_some()).then(|| {
+            html! {
+                <>
+                    <h3 class="form-heading">
+                        {self.l10n.text("config-external-title")}
+                    </h3>
+
+                    {desktop_field}
+                    {device_field}
+                </>
+            }
+        });
+
         let width_field = self.width(ctx).map(|width| {
             self.setting(
                 "config-width",
@@ -1557,6 +1558,7 @@ impl Component for Config {
                 />
                 <RelatedToolbar label={self.l10n.text("config-related-label")} items={related} />
                 {ctx.props().confirm.clone()}
+                {transport_buttons}
                 {identity_fields}
                 {controller_fields}
                 {track_fields}
@@ -1564,17 +1566,8 @@ impl Component for Config {
                 {track_capture_field}
                 {track_format_fields}
                 {track_import_field}
-                {meter_field}
-                {trim_field}
-                {balance_field}
-                {polarity_field}
-                {mute_field}
-                {solo_field}
-                {analyze_field}
-                {record_field}
-                {insertion_field}
-                {desktop_field}
-                {device_field}
+                {signal_fields}
+                {external_fields}
                 {connect_field}
                 {dcas_field}
 

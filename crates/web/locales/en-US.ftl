@@ -630,6 +630,14 @@ strip-polarity-channel-mono = this input
 strip-polarity-channel-left = the left channel
 strip-polarity-channel-right = the right channel
 strip-polarity-channel-n = channel { $index }
+# The same, said as short as a switch's own label can hold rather than as the
+# sentence above reads them. Not "M" for the no-side case: that letter is the
+# mute button's everywhere else in the app (strip-mute-label), and this control
+# stands right beside a mute button in the settings panel.
+strip-polarity-channel-mono-short = MONO
+strip-polarity-channel-left-short = L
+strip-polarity-channel-right-short = R
+strip-polarity-channel-n-short = { $index }
 
 strip-mute = Mute
 strip-mute-label = M
@@ -1201,10 +1209,10 @@ config-related-edit-hint = Open this { $noun }'s own settings
 config-related-mappings-hint = Open the mappings of this controller
 config-name = Name
 config-audio-support = Audio Support
-config-midi-support = Midi Support
-config-layout = Audio support
+config-midi-support = MIDI Support
+config-layout = Channels
 config-layout-hint-port = Audio channels this port presents. None removes its audio endpoints; MIDI support is independent.
-config-midi-enabled = MIDI support
+config-midi-enabled = Enabled
 config-midi-enabled-hint = Add a MIDI endpoint in Routing alongside the audio channels. The strip draws a MIDI meter while this is on.
 config-layout-hint-bus = How wide the mix is. Every route in and out of the bus follows it unless it maps its channels explicitly. None leaves a bus carrying only notes.
 config-channel = Channel
@@ -1228,6 +1236,7 @@ config-controller-control-hint = MIDI input receiving the hardware's knobs, fade
 config-controller-feedback = Feedback to
 config-controller-feedback-hint = MIDI output sending values to the hardware's motors and lights. Requires Feedback.
 config-controller-no-port = None
+config-signal-title = Signal
 config-meter = Meter tap
 config-meter-hint = Where the meter and analyzer read the signal. Before the fader shows input level; after it follows level and mute.
 config-meter-hint-effects = Where the meter and analyzer read the signal. Only processing before the selected tap is included.
@@ -1235,10 +1244,7 @@ config-trim = Input trim
 config-trim-hint = Correction applied at the head of the strip, ahead of the meter, the fader and every route.
 config-balance = Balance
 config-polarity = Polarity
-config-mute = Mute
-config-solo = Solo
 config-analyze = Analyzer
-config-record = Record arm
 config-insertion = Source tap
 config-insertion-hint = Where this route reads the source relative to its fader and effects.
 config-monitor = Monitor
@@ -1253,6 +1259,7 @@ config-width-hint = Strip width in units; the default is two. You can also drag 
 config-layout-source = Layout
 config-layout-source-hint = Use a shared template or this strip's own arrangement. Template edits affect every strip using it; width stays independent.
 config-layout-own = Custom
+config-external-title = External
 config-desktop = Desktop control
 config-desktop-hint = Show volume, mute and solo controls for this strip in the desktop panel.
 config-desktop-on = In the panel
