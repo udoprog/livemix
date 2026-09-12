@@ -69,6 +69,10 @@ directories-next = "2.0.0"
 
 [dev-dependencies]
 divan = "0.1.21"
+# Reading back what `tracks::export::zip_stream` wrote, the same crate
+# `crates/e2e` already reads a downloaded export with -- so a unit test can
+# prove a real zip reader accepts the zip64 records without a browser.
+zip = { version = "8.6.0", default-features = false }
 
 [[bench]]
 name = "cycle"

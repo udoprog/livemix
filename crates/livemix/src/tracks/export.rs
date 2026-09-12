@@ -376,22 +376,40 @@ fn take_into<S: Write + Seek>(
 /// writes its local header with the sizes and checksum zeroed and a trailing
 /// zip data descriptor instead -- the standard mechanism for exactly that,
 /// and read by any ordinary zip reader.
+///
+/// **Every entry carries zip64 fields, unconditionally.** RF64 lifted the
+/// 4 GiB cap on a single take (1457cef8, df2d95ff), so a take -- and an
+/// archive of several -- past 4 GiB is now ordinary, and a plain zip's 32-bit
+/// sizes and offsets wrap silently past that point. Zip64 fixes it: a local
+/// header's and central directory entry's size fields hold the sentinel
+/// `0xFFFF_FFFF` and the real 64-bit value moves into a zip64 extra field
+/// (APPNOTE 4.5.3), the streamed data descriptor's sizes widen from 4 bytes to
+/// 8, and the archive gets a zip64 end-of-central-directory record and
+/// locator alongside the ordinary one. The format only requires any of this
+/// once a value stops fitting in 32 bits, entry by entry -- but tracking that
+/// per entry means a header written before an entry's bytes are known could
+/// need to be rewritten after the fact, which a streamed sink cannot do.
+/// Writing every entry's fields as zip64 from the start avoids that
+/// entirely, at the cost of a few dozen extra bytes per entry, and the
+/// format explicitly allows it. See `zip_stream`'s tests for what an
+/// ordinary zip reader makes of the result.
 pub(crate) fn zip_stream<W: Write>(
     storage: &dyn Storage,
     files: &[RenderedFile],
     sink: W,
 ) -> Result<()> {
     /// Bytes written so far, since `sink` -- an HTTP response body's writing
-    /// end -- cannot itself be asked to seek or report a position.
+    /// end -- cannot itself be asked to seek or report a position. A `u64`:
+    /// the archive itself, not just one entry, can now pass 4 GiB.
     struct Counting<W> {
         inner: W,
-        at: u32,
+        at: u64,
     }
 
     impl<W: Write> Write for Counting<W> {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
             let n = self.inner.write(buf)?;
-            self.at += n as u32;
+            self.at += n as u64;
             Ok(n)
         }
 
@@ -399,6 +417,11 @@ pub(crate) fn zip_stream<W: Write>(
             self.inner.flush()
         }
     }
+
+    /// zip64's marker for "the real 64-bit value is in the extra field
+    /// instead" -- every size and offset this writer emits is one of these,
+    /// per the module docs above.
+    const ZIP64_MARKER: u32 = 0xFFFF_FFFF;
 
     let mut out = Counting { inner: sink, at: 0 };
     let mut directory = Vec::with_capacity(files.len());
@@ -409,24 +432,28 @@ pub(crate) fn zip_stream<W: Write>(
         let name = file.name.as_bytes();
 
         out.write_all(b"PK\x03\x04")?;
-        out.write_all(&20u16.to_le_bytes())?;
-        out.write_all(&0x0008u16.to_le_bytes())?;
-        out.write_all(&0u16.to_le_bytes())?;
-        out.write_all(&0u16.to_le_bytes())?;
-        out.write_all(&0u16.to_le_bytes())?;
-        out.write_all(&0u32.to_le_bytes())?;
-        out.write_all(&0u32.to_le_bytes())?;
-        out.write_all(&0u32.to_le_bytes())?;
+        out.write_all(&45u16.to_le_bytes())?; // version needed: zip64
+        out.write_all(&0x0008u16.to_le_bytes())?; // sizes follow in a data descriptor
+        out.write_all(&0u16.to_le_bytes())?; // stored, not deflated
+        out.write_all(&0u16.to_le_bytes())?; // mod time
+        out.write_all(&0u16.to_le_bytes())?; // mod date
+        out.write_all(&0u32.to_le_bytes())?; // crc-32: in the data descriptor
+        out.write_all(&ZIP64_MARKER.to_le_bytes())?; // compressed size: in the zip64 extra
+        out.write_all(&ZIP64_MARKER.to_le_bytes())?; // uncompressed size: ditto
         out.write_all(&(name.len() as u16).to_le_bytes())?;
-        out.write_all(&0u16.to_le_bytes())?;
+        out.write_all(&20u16.to_le_bytes())?; // extra field length: one zip64 record
         out.write_all(name)?;
+        out.write_all(&0x0001u16.to_le_bytes())?; // zip64 extended information
+        out.write_all(&16u16.to_le_bytes())?; // two 8-byte sizes follow
+        out.write_all(&0u64.to_le_bytes())?; // uncompressed size: not known yet either
+        out.write_all(&0u64.to_le_bytes())?; // compressed size: ditto
 
         let mut reader = storage
             .open(&file.path)
             .with_context(|| format!("Opening {}", file.path.display()))?;
 
         let mut crc = crc32_init();
-        let mut size = 0u32;
+        let mut size = 0u64;
 
         loop {
             let n = reader.read(&mut block)?;
@@ -437,15 +464,15 @@ pub(crate) fn zip_stream<W: Write>(
 
             crc = crc32_update(crc, &block[..n]);
             out.write_all(&block[..n])?;
-            size += n as u32;
+            size += n as u64;
         }
 
         let crc = crc32_finish(crc);
 
         out.write_all(b"PK\x07\x08")?;
         out.write_all(&crc.to_le_bytes())?;
-        out.write_all(&size.to_le_bytes())?;
-        out.write_all(&size.to_le_bytes())?;
+        out.write_all(&size.to_le_bytes())?; // compressed size: 8 bytes, zip64's data descriptor
+        out.write_all(&size.to_le_bytes())?; // uncompressed size: ditto
 
         directory.push((offset, crc, size, file.name.clone()));
     }
@@ -456,36 +483,57 @@ pub(crate) fn zip_stream<W: Write>(
         let name = name.as_bytes();
 
         out.write_all(b"PK\x01\x02")?;
-        out.write_all(&20u16.to_le_bytes())?;
-        out.write_all(&20u16.to_le_bytes())?;
+        out.write_all(&45u16.to_le_bytes())?; // version made by: zip64
+        out.write_all(&45u16.to_le_bytes())?; // version needed: zip64
         out.write_all(&0x0008u16.to_le_bytes())?;
         out.write_all(&0u16.to_le_bytes())?;
         out.write_all(&0u16.to_le_bytes())?;
         out.write_all(&0u16.to_le_bytes())?;
         out.write_all(&crc.to_le_bytes())?;
-        out.write_all(&size.to_le_bytes())?;
-        out.write_all(&size.to_le_bytes())?;
+        out.write_all(&ZIP64_MARKER.to_le_bytes())?; // compressed size: in the zip64 extra
+        out.write_all(&ZIP64_MARKER.to_le_bytes())?; // uncompressed size: ditto
         out.write_all(&(name.len() as u16).to_le_bytes())?;
-        out.write_all(&0u16.to_le_bytes())?;
-        out.write_all(&0u16.to_le_bytes())?;
-        out.write_all(&0u16.to_le_bytes())?;
-        out.write_all(&0u16.to_le_bytes())?;
-        out.write_all(&0u32.to_le_bytes())?;
-        out.write_all(&offset.to_le_bytes())?;
+        out.write_all(&28u16.to_le_bytes())?; // extra field length: two sizes plus the offset
+        out.write_all(&0u16.to_le_bytes())?; // file comment length
+        out.write_all(&0u16.to_le_bytes())?; // disk number start
+        out.write_all(&0u16.to_le_bytes())?; // internal file attributes
+        out.write_all(&0u32.to_le_bytes())?; // external file attributes
+        out.write_all(&ZIP64_MARKER.to_le_bytes())?; // local header offset: in the zip64 extra
         out.write_all(name)?;
+        out.write_all(&0x0001u16.to_le_bytes())?; // zip64 extended information
+        out.write_all(&24u16.to_le_bytes())?; // uncompressed size, compressed size, offset
+        out.write_all(&size.to_le_bytes())?;
+        out.write_all(&size.to_le_bytes())?;
+        out.write_all(&offset.to_le_bytes())?;
     }
 
     let end = out.at;
-    let count = directory.len() as u16;
+    let count = directory.len() as u64;
 
-    out.write_all(b"PK\x05\x06")?;
-    out.write_all(&0u16.to_le_bytes())?;
-    out.write_all(&0u16.to_le_bytes())?;
-    out.write_all(&count.to_le_bytes())?;
-    out.write_all(&count.to_le_bytes())?;
-    out.write_all(&(end - start).to_le_bytes())?;
-    out.write_all(&start.to_le_bytes())?;
-    out.write_all(&0u16.to_le_bytes())?;
+    out.write_all(b"PK\x06\x06")?; // zip64 end of central directory record
+    out.write_all(&44u64.to_le_bytes())?; // size of the fixed fields that follow
+    out.write_all(&45u16.to_le_bytes())?; // version made by
+    out.write_all(&45u16.to_le_bytes())?; // version needed
+    out.write_all(&0u32.to_le_bytes())?; // number of this disk
+    out.write_all(&0u32.to_le_bytes())?; // disk with the central directory's start
+    out.write_all(&count.to_le_bytes())?; // entries on this disk
+    out.write_all(&count.to_le_bytes())?; // entries in total
+    out.write_all(&(end - start).to_le_bytes())?; // size of the central directory
+    out.write_all(&start.to_le_bytes())?; // offset of the central directory's start
+
+    out.write_all(b"PK\x06\x07")?; // zip64 end of central directory locator
+    out.write_all(&0u32.to_le_bytes())?; // disk with the zip64 record's start
+    out.write_all(&end.to_le_bytes())?; // that record's offset
+    out.write_all(&1u32.to_le_bytes())?; // total number of disks
+
+    out.write_all(b"PK\x05\x06")?; // end of central directory record
+    out.write_all(&0u16.to_le_bytes())?; // number of this disk
+    out.write_all(&0u16.to_le_bytes())?; // disk with the central directory's start
+    out.write_all(&0xFFFFu16.to_le_bytes())?; // entries on this disk: see the zip64 record
+    out.write_all(&0xFFFFu16.to_le_bytes())?; // entries in total: ditto
+    out.write_all(&ZIP64_MARKER.to_le_bytes())?; // size of the central directory: ditto
+    out.write_all(&ZIP64_MARKER.to_le_bytes())?; // offset of the central directory: ditto
+    out.write_all(&0u16.to_le_bytes())?; // comment length
 
     Ok(())
 }
@@ -584,6 +632,7 @@ fn normalize(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
     use std::path::Path;
 
     use super::{RenderedFile, crc32, sanitize, within, zip_stream};
@@ -607,11 +656,15 @@ mod tests {
     /// Enough of the container to be recognisable: the signature at the
     /// front, a data descriptor per entry (since a streamed entry's size and
     /// checksum are only known after its bytes have gone by), each entry's
-    /// bytes present verbatim (stored, not compressed), and the
-    /// end-of-directory record at the back with the right count. Reads each
-    /// entry back through [`crate::storage::Memory`], never a filesystem, the
-    /// same as the streaming zip build itself does through whatever `Storage`
-    /// it is handed.
+    /// bytes present verbatim (stored, not compressed), the zip64
+    /// end-of-central-directory record and locator that every entry's
+    /// unconditional zip64 fields require, and the ordinary
+    /// end-of-directory record at the very back -- with the placeholder
+    /// `0xFFFF` count a zip64 archive carries there, the real count having
+    /// moved to the zip64 record. Reads each entry back through
+    /// [`crate::storage::Memory`], never a filesystem, the same as the
+    /// streaming zip build itself does through whatever `Storage` it is
+    /// handed.
     #[test]
     fn a_streamed_zip_has_its_signatures_descriptors_and_bytes() -> anyhow::Result<()> {
         use crate::storage::{Memory, Storage};
@@ -641,10 +694,68 @@ mod tests {
         assert_eq!(out.windows(4).filter(|w| *w == b"PK\x07\x08").count(), 2);
         assert!(out.windows(3).any(|w| w == [1, 2, 3]));
         assert!(out.windows(2).any(|w| w == [4, 5]));
+        assert!(
+            out.windows(4).any(|w| w == b"PK\x06\x06"),
+            "zip64 eocd record"
+        );
+        assert!(
+            out.windows(4).any(|w| w == b"PK\x06\x07"),
+            "zip64 eocd locator"
+        );
 
         let end = out.len() - 22;
         assert_eq!(&out[end..end + 4], b"PK\x05\x06");
-        assert_eq!(u16::from_le_bytes([out[end + 10], out[end + 11]]), 2);
+        assert_eq!(
+            u16::from_le_bytes([out[end + 10], out[end + 11]]),
+            0xFFFF,
+            "the real count is in the zip64 record, not here"
+        );
+
+        Ok(())
+    }
+
+    /// The proof that matters more than picking apart bytes by hand: a real
+    /// zip reader -- the same `zip` crate `crates/e2e` uses to check a
+    /// downloaded export -- opens the archive, sees both entries by name, and
+    /// reads back exactly what went in. Nothing here writes a 4 GiB take to
+    /// force the zip64 path; there is no separate path to force, since every
+    /// entry always carries zip64 fields (see the module docs on
+    /// [`zip_stream`]), so an archive this small already exercises the same
+    /// zip64 records and 8-byte data descriptor a multi-gigabyte take would.
+    #[test]
+    fn a_streamed_zip_reads_back_through_a_real_zip_reader() -> anyhow::Result<()> {
+        use crate::storage::{Memory, Storage};
+
+        let memory = Memory::new();
+        let a = std::path::Path::new("/takes/a.wav");
+        let b = std::path::Path::new("/takes/b.wav");
+        memory.write(a, &[1, 2, 3, 4, 5])?;
+        memory.write(b, &[6, 7])?;
+
+        let files = vec![
+            RenderedFile {
+                name: String::from("a.wav"),
+                path: a.to_owned(),
+            },
+            RenderedFile {
+                name: String::from("b.wav"),
+                path: b.to_owned(),
+            },
+        ];
+
+        let mut out = Vec::new();
+        zip_stream(&memory, &files, &mut out)?;
+
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(out))?;
+        assert_eq!(archive.len(), 2);
+
+        let mut a_read = Vec::new();
+        archive.by_name("a.wav")?.read_to_end(&mut a_read)?;
+        assert_eq!(a_read, [1, 2, 3, 4, 5]);
+
+        let mut b_read = Vec::new();
+        archive.by_name("b.wav")?.read_to_end(&mut b_read)?;
+        assert_eq!(b_read, [6, 7]);
 
         Ok(())
     }
