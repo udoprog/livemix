@@ -565,6 +565,14 @@ $take-band: $padding-lg;
     --velocity-lane: clamp(20px, 30%, 48px);
 }
 
+.tracks-shadow {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: theme.alpha($contrast-color, 40%);
+    pointer-events: none;
+}
+
 .piano-roll {
     position: absolute;
     inset: 0;

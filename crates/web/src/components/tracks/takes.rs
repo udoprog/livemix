@@ -1,6 +1,32 @@
 use super::*;
 
 impl Tracks {
+    /// **The stretches of a take that a take stacked in front of it wins
+    /// outright**, because the audio store never mixes two overlapping takes:
+    /// whichever sorts later by `(ord, at, id)` replaces the other sample for
+    /// sample wherever their spans cross, rather than the two crossfading. A
+    /// returned stretch is not heard at all while the lane plays. Empty for a
+    /// take nothing can win against: one already muted or still recording, and
+    /// any MIDI take, whose notes from every take on the lane sound together
+    /// regardless of stacking order.
+    fn shadowed(&self, track: &Track, snippet: &Snippet) -> Vec<(u64, u64)> {
+        if snippet.muted || snippet.recording || self.is_midi(snippet) {
+            return Vec::new();
+        }
+
+        let key = (snippet.ord, snippet.at, snippet.id);
+
+        let fronts = track.snippets.values().filter(|other| {
+            other.id != snippet.id
+                && (other.ord, other.at, other.id) > key
+                && !other.muted
+                && !other.recording
+                && !self.is_midi(other)
+        });
+
+        shadow_of(snippet.at, snippet.len(), fronts.map(|s| (s.at, s.len())))
+    }
+
     /// One take, drawn where it sits and as wide as it is long.
     pub(crate) fn take(
         &self,
@@ -55,6 +81,8 @@ impl Tracks {
 
         let title = self.take_title(track, snippet, at, fits);
 
+        let shadow = self.shadowed(track, snippet);
+
         html! {
             <section
                 {class}
@@ -92,6 +120,22 @@ impl Tracks {
                                 {self.drawing(ctx, midi, velocity, snippet_id, index, part, pitch,
                                     at.saturating_add(part.start))}
                             </span>
+                        }
+                    })}
+                }
+                if seen {
+                    {for shadow.iter().enumerate().map(|(index, &(from, to))| {
+                        let take = snippet.len().max(1) as f64;
+                        let left = from.saturating_sub(snippet.at) as f64 / take * 100.0;
+                        let width = to.saturating_sub(snippet.at) as f64 / take * 100.0 - left;
+
+                        html! {
+                            <span
+                                class="tracks-shadow"
+                                data-test="take-shadow"
+                                key={index}
+                                style={format!("left: {left:.4}%; width: {width:.4}%")}
+                            />
                         }
                     })}
                 }
@@ -690,5 +734,85 @@ impl Tracks {
         let _ = window
             .location()
             .set_href(&format!("/tracks/export{query}"));
+    }
+}
+
+/// **Where a take of `(at, len)` is covered by any of `fronts`**, each also
+/// given as `(at, len)` and already known to sort ahead of it -- merged into
+/// the fewest stretches that say the same thing. See [`Tracks::shadowed`],
+/// which is the only caller and does the sorting and filtering this leaves
+/// out.
+fn shadow_of(at: u64, len: u64, fronts: impl Iterator<Item = (u64, u64)>) -> Vec<(u64, u64)> {
+    let to = at.saturating_add(len);
+
+    let mut covering: Vec<(u64, u64)> = fronts
+        .filter_map(|(other_at, other_len)| {
+            let start = at.max(other_at);
+            let end = to.min(other_at.saturating_add(other_len));
+            (start < end).then_some((start, end))
+        })
+        .collect();
+
+    covering.sort_unstable();
+
+    let mut merged: Vec<(u64, u64)> = Vec::with_capacity(covering.len());
+
+    for span in covering {
+        match merged.last_mut() {
+            Some(last) if span.0 <= last.1 => last.1 = last.1.max(span.1),
+            _ => merged.push(span),
+        }
+    }
+
+    merged
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shadow_of;
+
+    /// **Nothing in front leaves nothing shadowed.**
+    #[test]
+    fn a_take_nothing_overlaps_is_not_shadowed() {
+        assert_eq!(shadow_of(0, 1_000, std::iter::empty()), []);
+        assert_eq!(shadow_of(0, 1_000, std::iter::once((1_000, 500))), []);
+    }
+
+    /// **A front take that only partly overlaps only shadows that part.**
+    #[test]
+    fn an_overlap_shadows_only_the_shared_stretch() {
+        assert_eq!(
+            shadow_of(0, 1_000, std::iter::once((800, 500))),
+            [(800, 1_000)]
+        );
+    }
+
+    /// **A front take that starts inside and ends beyond shadows to the end.**
+    #[test]
+    fn a_front_take_wholly_inside_shadows_just_that_stretch() {
+        assert_eq!(
+            shadow_of(0, 1_000, std::iter::once((200, 100))),
+            [(200, 300)]
+        );
+    }
+
+    /// **Two front takes that themselves overlap merge into one stretch**,
+    /// because what a listener hears is silence across the whole of it, not
+    /// two takes worth of reason for the same silence.
+    #[test]
+    fn overlapping_fronts_merge_into_one_stretch() {
+        assert_eq!(
+            shadow_of(0, 1_000, [(100, 300), (300, 300)].into_iter()),
+            [(100, 600)]
+        );
+    }
+
+    /// **Two front takes with a gap between them leave that gap audible.**
+    #[test]
+    fn a_gap_between_fronts_is_not_shadowed() {
+        assert_eq!(
+            shadow_of(0, 1_000, [(0, 100), (900, 100)].into_iter()),
+            [(0, 100), (900, 1_000)]
+        );
     }
 }
