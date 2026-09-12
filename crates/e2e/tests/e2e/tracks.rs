@@ -20,6 +20,7 @@ pub use take_player::{
     a_takes_menu_player_draws_a_waveform_you_can_scrub,
     the_take_player_is_moved_resized_and_docked_like_any_window,
     the_take_players_playlist_is_added_to_loaded_from_and_removed_from,
+    the_take_players_playlist_plays_through_only_when_switched_on,
 };
 
 mod vertical_view;

@@ -1122,3 +1122,167 @@ pub async fn a_library_recording_plays_in_the_take_player(
 
     Ok(())
 }
+
+/// The file the take player has loaded, and whether it is playing.
+async fn player_loaded(driver: &TestDriver) -> Result<(String, bool)> {
+    let recording = driver
+        .find_one_by("[data-test='take-player-recording']")
+        .await?
+        .attr("value")
+        .await?;
+    let playing = driver
+        .find_one_by(TAKE_PLAYER_PLAY)
+        .await?
+        .pressed()
+        .await?;
+    Ok((recording, playing))
+}
+
+/// **The playlist plays through only once it is switched to.** Off, which is
+/// how it starts, a take that plays to its end stops there. On, it goes on to
+/// the next row the way pressing that row does, from a take to a library
+/// recording, and stops after the last row rather than going round again. The
+/// switch is still on after a reload.
+#[tracing::instrument(skip_all)]
+pub async fn the_take_players_playlist_plays_through_only_when_switched_on(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TAKE_ADD: &str = "[data-test='take-add-to-playlist']";
+    const ROW: &str = "[data-test='take-playlist-row']";
+    const CURRENT_ROW: &str = "[data-test='take-playlist-row'][aria-current='true']";
+    const ADD_LOADED: &str = "[data-test='take-playlist-add']";
+    const PLAY_THROUGH: &str = "[data-test='take-playlist-play-through']";
+    const LIBRARY_NAME: &str = "[data-test='library-name']";
+    const LIBRARY_PLAY: &str = "[data-test='library-play']";
+
+    const TAKE_RATE: u32 = 48_000;
+    ensure_take_plays(TAKE_RATE)?;
+
+    let length = std::time::Duration::from_secs(2);
+    let ending = length * 3;
+
+    driver.set_window_size(1600, 900).await?;
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 2).await?;
+
+    let second = session.write_wav("second.wav", TAKE_RATE, TAKE_RATE * 2)?;
+    export_import(driver, &second, 2).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.open_window("toolbar-player").await?;
+    driver.wait_count(PLAY_THROUGH, 1).await?;
+    ensure!(
+        !driver.find_one_by(PLAY_THROUGH).await?.pressed().await?,
+        "play through starts switched on"
+    );
+
+    driver.find_first(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_ADD).await?.click().await?;
+    driver.wait_count(ROW, 1).await?;
+
+    let first = driver.find_one_by(ROW).await?.attr("data-file").await?;
+
+    driver.open_window("toolbar-library").await?;
+    driver.wait_count(LIBRARY_NAME, 2).await?;
+
+    let mut library = None;
+
+    for (index, name) in driver
+        .find_all(By::Css(LIBRARY_NAME))
+        .await?
+        .iter()
+        .enumerate()
+    {
+        let file = name.attr("placeholder").await?;
+
+        if file != first {
+            library = Some((index, file));
+        }
+    }
+
+    let (index, recording) = library.context("a library recording besides the first take's")?;
+
+    driver.press_nth(LIBRARY_PLAY, index).await?;
+    driver
+        .wait_until("the library recording to load and play", async || {
+            Ok(player_loaded(driver).await? == (recording.clone(), true))
+        })
+        .await?;
+
+    driver.press_nth(ADD_LOADED, 0).await?;
+    driver.wait_count(ROW, 2).await?;
+
+    driver.press_nth(ROW, 0).await?;
+    driver
+        .wait_until("the first row to load and play", async || {
+            Ok(player_loaded(driver).await? == (first.clone(), true))
+        })
+        .await?;
+
+    driver
+        .wait_until_within(ending, "the first take to stop at its end", async || {
+            Ok(player_loaded(driver).await? == (first.clone(), false))
+        })
+        .await?;
+
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    ensure!(
+        player_loaded(driver).await? == (first.clone(), false),
+        "the playlist went on to the next row with play through off"
+    );
+
+    driver.press_nth(PLAY_THROUGH, 0).await?;
+    driver
+        .wait_until("play through to read as on", async || {
+            driver.find_one_by(PLAY_THROUGH).await?.pressed().await
+        })
+        .await?;
+
+    driver.press_nth(ROW, 0).await?;
+    driver
+        .wait_until("the first row to load and play again", async || {
+            Ok(player_loaded(driver).await? == (first.clone(), true))
+        })
+        .await?;
+
+    driver
+        .wait_until_within(
+            ending,
+            "the library recording to load and play after the first take",
+            async || Ok(player_loaded(driver).await? == (recording.clone(), true)),
+        )
+        .await?;
+
+    let rows = driver.find_all(By::Css(ROW)).await?;
+    let current = rows.get(1).context("a second row")?;
+    ensure!(
+        current.attr("aria-current").await? == "true",
+        "the second row is not marked as the one loaded"
+    );
+    driver.wait_count(CURRENT_ROW, 1).await?;
+    driver.snapshot("take-playlist-play-through").await?;
+
+    driver
+        .wait_until_within(ending, "the last row to stop at its end", async || {
+            Ok(player_loaded(driver).await? == (recording.clone(), false))
+        })
+        .await?;
+
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    ensure!(
+        player_loaded(driver).await? == (recording.clone(), false),
+        "the playlist went round again after its last row"
+    );
+
+    driver.reload().await?;
+    driver.wait_window("player").await?;
+    driver.wait_count(ROW, 2).await?;
+    ensure!(
+        driver.find_one_by(PLAY_THROUGH).await?.pressed().await?,
+        "play through did not stay on across a reload"
+    );
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    Ok(())
+}

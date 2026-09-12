@@ -429,6 +429,7 @@ e2e::harness! {
         the_take_player_is_moved_resized_and_docked_like_any_window(internal_audio),
         the_take_players_playlist_is_added_to_loaded_from_and_removed_from(internal_audio),
         a_library_recording_plays_in_the_take_player(internal_audio),
+        the_take_players_playlist_plays_through_only_when_switched_on(internal_audio),
         lane_scroll_survives_reload,
         pitch_view_survives_reload,
         restored_tracks_view_keeps_editing_usable,
