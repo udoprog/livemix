@@ -493,6 +493,18 @@ impl Tracks {
                 None,
                 link.callback(move |_: MouseEvent| Msg::PlayTake(snippet_id)),
             ));
+
+            heard.push(menu_block(
+                "source",
+                "take-add-to-playlist",
+                self.l10n.text("tracks-take-add-to-playlist").to_string(),
+                self.l10n
+                    .text("tracks-take-add-to-playlist-label")
+                    .to_string(),
+                icon("queue-list"),
+                None,
+                link.callback(move |_: MouseEvent| Msg::AddTakeToPlaylist(snippet_id)),
+            ));
         }
 
         if recording.is_some_and(|r| !r.signal.is_midi()) {

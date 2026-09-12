@@ -18,6 +18,7 @@ pub use take_player::{
     a_takes_menu_play_follows_a_take_that_is_still_recording,
     a_takes_menu_player_draws_a_waveform_you_can_scrub,
     the_take_player_is_moved_resized_and_docked_like_any_window,
+    the_take_players_playlist_is_added_to_loaded_from_and_removed_from,
 };
 
 mod vertical_view;

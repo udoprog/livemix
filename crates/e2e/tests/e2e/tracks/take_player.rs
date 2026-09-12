@@ -888,3 +888,104 @@ pub async fn the_take_player_is_moved_resized_and_docked_like_any_window(
 
     Ok(())
 }
+
+/// **The take player keeps a playlist of takes: added from a take's own menu
+/// or from what is loaded, loaded by pressing its row, taken off one row at a
+/// time, and still there after a reload.** Adding from a menu shows the
+/// player without loading anything, and a take is listed once however often it
+/// is added.
+#[tracing::instrument(skip_all)]
+pub async fn the_take_players_playlist_is_added_to_loaded_from_and_removed_from(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TAKE_ADD: &str = "[data-test='take-add-to-playlist']";
+    const ROW: &str = "[data-test='take-playlist-row']";
+    const CURRENT_ROW: &str = "[data-test='take-playlist-row'][aria-current='true']";
+    const REMOVE: &str = "[data-test='take-playlist-remove']";
+    const EMPTY: &str = "[data-test='take-playlist-empty']";
+    const ADD_LOADED: &str = "[data-test='take-playlist-add']";
+    const RECORDING: &str = "[data-test='take-player-recording']";
+
+    const TAKE_RATE: u32 = 48_000;
+    ensure_take_plays(TAKE_RATE)?;
+
+    driver.set_window_size(1600, 900).await?;
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 3).await?;
+
+    let second = session.write_wav("second.wav", TAKE_RATE, TAKE_RATE * 2)?;
+    export_import(driver, &second, 2).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.open_window("toolbar-player").await?;
+    driver.wait_count(EMPTY, 1).await?;
+    driver.wait_count(ROW, 0).await?;
+    driver.wait_count(ADD_LOADED, 0).await?;
+
+    driver.find_first(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_ADD).await?.click().await?;
+    driver.wait_count(ROW, 1).await?;
+    driver.wait_count(TAKE_PLAYER_POSITION, 0).await?;
+
+    let takes = driver.find_all(By::Css(TAKE)).await?;
+    takes
+        .get(1)
+        .context("a second take")?
+        .context_click()
+        .await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(TAKE_PLAYER_POSITION, 1).await?;
+    driver.wait_count(ROW, 1).await?;
+
+    driver.press_nth(ADD_LOADED, 0).await?;
+    driver.wait_count(ROW, 2).await?;
+    driver.wait_count(ADD_LOADED, 0).await?;
+
+    driver.find_first(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_ADD).await?.click().await?;
+    driver.wait_count(ROW, 2).await?;
+    driver.wait_count(EMPTY, 0).await?;
+
+    close_player(driver).await?;
+    driver.open_window("toolbar-player").await?;
+    driver.wait_count(ROW, 2).await?;
+    driver.wait_count(TAKE_PLAYER_POSITION, 0).await?;
+
+    let rows = driver.find_all(By::Css(ROW)).await?;
+    let first_row = rows.first().context("a first row")?;
+    let file = first_row.attr("data-file").await?;
+    first_row.click().await?;
+
+    driver
+        .wait_until("the pressed row to be loaded and playing", async || {
+            let recording = driver.find_one_by(RECORDING).await?.attr("value").await?;
+            let playing = driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?;
+            Ok(recording == file && playing)
+        })
+        .await?;
+
+    driver.wait_count(CURRENT_ROW, 1).await?;
+    driver.snapshot("take-playlist").await?;
+
+    driver.press_nth(REMOVE, 1).await?;
+    driver.wait_count(ROW, 1).await?;
+    driver.wait_count(CURRENT_ROW, 1).await?;
+
+    driver.reload().await?;
+    driver.wait_window("player").await?;
+    driver.wait_count(ROW, 1).await?;
+
+    let kept = driver.find_one_by(ROW).await?.attr("data-file").await?;
+    ensure!(
+        kept == file,
+        "the playlist came back holding {kept}, not {file}"
+    );
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    Ok(())
+}

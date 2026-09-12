@@ -233,6 +233,7 @@ pub(crate) struct App {
     config_target: Option<ConfigTarget>,
     session_target: Option<SessionId>,
     player_target: Option<(api::SnippetId, u64)>,
+    playlist_add: Option<(api::SnippetId, u64)>,
     inspect: Option<(crate::ui::Inspecting, u64)>,
     settings_device: Option<Rc<str>>,
     retarget: Option<Rc<(WindowKind, WindowKind)>>,
@@ -508,6 +509,7 @@ impl Component for App {
             config_target: None,
             session_target: None,
             player_target: None,
+            playlist_add: None,
             inspect: None,
             settings_device: None,
             retarget: None,
@@ -1625,6 +1627,7 @@ impl Component for App {
                     | Press::ShowSession(_)
                     | Press::ShowDevice(_)
                     | Press::ShowPlayer(_)
+                    | Press::AddToPlaylist(_)
                     | Press::Inspect(_) => {
                         open.insert(id);
                     }
@@ -1666,6 +1669,10 @@ impl Component for App {
 
                 if let Press::ShowPlayer(snippet_id) = &press {
                     self.player_target = Some((*snippet_id, self.open_windows_revision));
+                }
+
+                if let Press::AddToPlaylist(snippet_id) = &press {
+                    self.playlist_add = Some((*snippet_id, self.open_windows_revision));
                 }
 
                 if let Press::Inspect(aim) = &press {
@@ -1848,6 +1855,7 @@ impl Component for App {
             self.inspect.clone(),
             self.settings_device.clone(),
             self.player_target,
+            self.playlist_add,
             self.retarget.clone(),
             self.shown,
             self.onpresswindow.clone(),

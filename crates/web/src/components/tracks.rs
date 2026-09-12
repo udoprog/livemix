@@ -1005,6 +1005,7 @@ pub(crate) enum Msg {
     EditNotes(TrackId),
     EditTakeNotes(SnippetId),
     PlayTake(SnippetId),
+    AddTakeToPlaylist(SnippetId),
     RebuildPeaks(api::RecordingId),
     PeaksRebuilt(api::RecordingId, api::RebuildPeaksResponse),
     EditorSeam(Seamed),
@@ -2448,6 +2449,11 @@ impl Component for Tracks {
                 // standing on top of it would swallow every click into it.
                 self.menu = None;
                 self.open_windows.play(snippet_id);
+                true
+            }
+            Msg::AddTakeToPlaylist(snippet_id) => {
+                self.menu = None;
+                self.open_windows.add_to_playlist(snippet_id);
                 true
             }
             Msg::RebuildPeaks(recording_id) => {

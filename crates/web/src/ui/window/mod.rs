@@ -110,6 +110,7 @@ pub(crate) enum Press {
     Inspect(Inspecting),
     ShowDevice(Rc<str>),
     ShowPlayer(SnippetId),
+    AddToPlaylist(SnippetId),
     Retarget(WindowKind),
 }
 
@@ -130,6 +131,7 @@ pub(crate) struct OpenWindows {
     inspect: Option<(Inspecting, u64)>,
     device: Option<Rc<str>>,
     player: Option<(SnippetId, u64)>,
+    playlist_add: Option<(SnippetId, u64)>,
     retarget: Option<Rc<(WindowKind, WindowKind)>>,
     shown: Option<WindowKind>,
     press: Callback<(WindowKind, Press)>,
@@ -146,6 +148,7 @@ impl OpenWindows {
         inspect: Option<(Inspecting, u64)>,
         device: Option<Rc<str>>,
         player: Option<(SnippetId, u64)>,
+        playlist_add: Option<(SnippetId, u64)>,
         retarget: Option<Rc<(WindowKind, WindowKind)>>,
         shown: Option<WindowKind>,
         press: Callback<(WindowKind, Press)>,
@@ -159,6 +162,7 @@ impl OpenWindows {
             inspect,
             device,
             player,
+            playlist_add,
             retarget,
             shown,
             press,
@@ -172,6 +176,7 @@ impl OpenWindows {
         Self::new(
             Rc::new(BTreeSet::new()),
             0,
+            None,
             None,
             None,
             None,
@@ -298,6 +303,20 @@ impl OpenWindows {
             .emit((WindowKind::Player, Press::ShowPlayer(snippet_id)));
     }
 
+    /// Put one take on the player's playlist and show the player, without
+    /// loading anything into it.
+    #[inline]
+    pub(crate) fn add_to_playlist(&self, snippet_id: SnippetId) {
+        self.press
+            .emit((WindowKind::Player, Press::AddToPlaylist(snippet_id)));
+    }
+
+    /// The take last asked to be added to the playlist, and which press asked.
+    #[inline]
+    fn playlist_add_of(&self) -> Option<(SnippetId, u64)> {
+        self.playlist_add
+    }
+
     /// The take the player window was last asked to play, and which press
     /// asked, so the same request is acted on once rather than again on every
     /// later change to the open windows.
@@ -390,7 +409,7 @@ impl WindowKind {
             WindowKind::Rta => (672.0, 608.0),
             WindowKind::Tracks => (1024.0, 480.0),
             WindowKind::Plugin(..) => (560.0, 608.0),
-            WindowKind::Player => (480.0, 280.0),
+            WindowKind::Player => (480.0, 480.0),
         };
 
         WinUi {
@@ -694,6 +713,9 @@ struct WinUi {
     settings_device: Option<Rc<str>>,
     config_target: Option<ConfigTarget>,
     session_target: Option<SessionId>,
+    /// The takes listed in the player's playlist, in the order they were
+    /// added. A take that has since gone keeps its place until it is removed.
+    playlist: Vec<SnippetId>,
     routing_kinds: RoutingKinds,
     routing_open: BTreeSet<Opened>,
     dsp_view: DspView,
@@ -726,6 +748,7 @@ impl Default for WinUi {
             settings_device: None,
             config_target: None,
             session_target: None,
+            playlist: Vec::new(),
             routing_kinds: RoutingKinds::default(),
             routing_open: BTreeSet::new(),
             dsp_view: DspView::default(),
@@ -880,6 +903,9 @@ pub(crate) enum Msg {
     PlayerPoll,
     PlayerState(u64, api::TakePlayerResponse),
     PlayerPeaks(u64, Option<PeaksTail>),
+    PlaylistLoad(SnippetId),
+    PlaylistAddLoaded,
+    PlaylistRemove(SnippetId),
 }
 
 impl From<ws::Error> for Msg {
@@ -974,6 +1000,8 @@ pub(crate) struct WindowManager {
     /// acted on once. Starts at whatever was asked before this manager
     /// existed, so mounting it again does not play that take a second time.
     player_asked: u64,
+    /// The same for a press adding a take to the playlist.
+    playlist_asked: u64,
     /// **The channel the take player was last pointed at by hand, for the
     /// rest of this session.** Not the track's own config -- a track already
     /// has `playback_insertion` and `feed`, and this is neither: it is a
@@ -1805,6 +1833,7 @@ impl Component for WindowManager {
             link_ctx::<Self, OpenWindows>(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
         let player_asked = open_windows.player_of().map_or(0, |(_, asked)| asked);
+        let playlist_asked = open_windows.playlist_add_of().map_or(0, |(_, asked)| asked);
 
         let (view, _view_handle) =
             link_ctx::<Self, MixView>(ctx.link(), ctx.link().callback(Msg::SetMixView));
@@ -1876,6 +1905,7 @@ impl Component for WindowManager {
             player_ticker: None,
             player_token: 0,
             player_asked,
+            playlist_asked,
             player_target_choice: None,
         };
         manager.load_layout();
@@ -2083,6 +2113,13 @@ impl Component for WindowManager {
                     if let Some(target) = self.effective_player_target(snippet_id) {
                         self.open_player(ctx, snippet_id, target);
                     }
+                }
+
+                if let Some((snippet_id, asked)) = self.open_windows.playlist_add_of()
+                    && asked != self.playlist_asked
+                {
+                    self.playlist_asked = asked;
+                    self.add_to_playlist(snippet_id);
                 }
 
                 if should_persist {
@@ -2783,6 +2820,17 @@ impl Component for WindowManager {
             Msg::PlayerPoll => self.poll_player(ctx),
             Msg::PlayerState(token, response) => self.apply_player_state(ctx, token, response),
             Msg::PlayerPeaks(token, tail) => self.apply_player_peaks(ctx, token, tail),
+            Msg::PlaylistLoad(snippet_id) => self.load_from_playlist(ctx, snippet_id),
+            Msg::PlaylistAddLoaded => {
+                let Some(snippet_id) = self.player.as_ref().map(|player| player.snippet_id) else {
+                    return false;
+                };
+
+                let changed = self.add_to_playlist(snippet_id);
+                self.persist_dirty();
+                changed
+            }
+            Msg::PlaylistRemove(snippet_id) => self.remove_from_playlist(snippet_id),
         }
     }
 
@@ -3091,7 +3139,8 @@ mod tests {
     use std::collections::{BTreeSet, HashMap};
 
     use api::{
-        BusId, ChainHost, Direction, GlobalId, GraphLinkId, PluginId, PortId, SessionId, ValueExt,
+        BusId, ChainHost, Direction, GlobalId, GraphLinkId, PluginId, PortId, SessionId, SnippetId,
+        ValueExt,
     };
 
     use super::{
@@ -3313,6 +3362,7 @@ mod tests {
                 settings_tab: SettingsTab::Audio,
                 config_target: Some(ConfigTarget::BusInput(BusId::new(3), PortId::new(9))),
                 session_target: Some(SessionId::new(7)),
+                playlist: vec![SnippetId::new(4), SnippetId::new(2)],
                 dsp_view: DspView {
                     span: 900,
                     end: Some(4_321),
@@ -3331,6 +3381,10 @@ mod tests {
             Some(ConfigTarget::BusInput(BusId::new(3), PortId::new(9)))
         );
         assert_eq!(stored.ui.session_target, Some(SessionId::new(7)));
+        assert_eq!(
+            stored.ui.playlist,
+            vec![SnippetId::new(4), SnippetId::new(2)]
+        );
         assert_eq!(
             stored.ui.dsp_view,
             DspView {

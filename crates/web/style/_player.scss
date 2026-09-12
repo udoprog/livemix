@@ -7,6 +7,9 @@
 }
 
 .player-track {
+    display: flex;
+    align-items: center;
+    gap: $text-gap-sm;
     flex: 0 1 auto;
     min-width: 0;
 }
@@ -34,4 +37,45 @@
     > .transport-clock {
         white-space: nowrap;
     }
+}
+
+.take-playlist-row {
+    cursor: pointer;
+
+    &.active {
+        background: $hover-color;
+    }
+
+    &.gone {
+        cursor: default;
+    }
+}
+
+.take-playlist-name {
+    display: flex;
+    align-items: center;
+    gap: $text-gap-sm;
+    max-width: 100%;
+}
+
+.take-playlist-glyph {
+    flex: none;
+    height: 1em;
+
+    --icon-color: #{$primary-color};
+}
+
+.take-playlist-track {
+    min-width: 0;
+
+    @include truncate;
+}
+
+.take-playlist-span {
+    color: $hint-color;
+    white-space: nowrap;
+}
+
+.take-playlist-gone {
+    color: $hint-color;
 }

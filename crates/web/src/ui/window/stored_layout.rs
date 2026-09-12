@@ -301,6 +301,8 @@ pub(super) struct StoredWindow {
     #[musli(default, skip_encoding_if = is_default)]
     session_target: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
+    playlist: Vec<String>,
+    #[musli(default, skip_encoding_if = is_default)]
     routing_kinds: RoutingKinds,
     #[musli(default, skip_encoding_if = is_default)]
     routing_open: BTreeSet<Opened>,
@@ -459,6 +461,7 @@ impl StoredWindow {
             settings_tab: ui.settings_tab,
             config_target: ui.config_target.map(StoredConfigTarget::from_target),
             session_target: ui.session_target.map(|id| id.to_string()),
+            playlist: ui.playlist.iter().map(|id| id.to_string()).collect(),
             routing_kinds: ui.routing_kinds,
             routing_open: ui.routing_open,
             dsp_view: ui.dsp_view,
@@ -575,6 +578,11 @@ impl StoredWindow {
                 settings_device: None,
                 config_target: self.config_target.and_then(StoredConfigTarget::into_target),
                 session_target: self.session_target.and_then(|id| id.parse().ok()),
+                playlist: self
+                    .playlist
+                    .iter()
+                    .filter_map(|id| id.parse().ok())
+                    .collect(),
                 routing_kinds: self.routing_kinds,
                 routing_open: self.routing_open,
                 dsp_view: self.dsp_view,

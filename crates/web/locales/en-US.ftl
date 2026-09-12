@@ -2171,6 +2171,8 @@ tracks-playhead-to-end = Put the playhead where this take ends
 tracks-playhead-to-end-label = End
 tracks-take-play = Play this take
 tracks-take-play-label = Play
+tracks-take-add-to-playlist = Add this take to the take player's playlist, without playing it
+tracks-take-add-to-playlist-label = Add to playlist
 tracks-take-rebuild-peaks = Rebuild this take's waveform from its audio. A long take can take a while; the waveform redraws once it is done.
 tracks-take-rebuild-peaks-recording = Stop recording before rebuilding this take's waveform.
 tracks-take-rebuild-peaks-running = Already rebuilding this take's waveform.
@@ -2184,6 +2186,13 @@ tracks-take-player-stop = Pause this take
 tracks-take-player-restart = Play this take from the start
 tracks-take-player-position = Where playback is in the take
 tracks-take-player-target = Play into
+take-playlist = Playlist
+take-playlist-empty = Nothing on the playlist yet. Add takes from a take's menu.
+take-playlist-add = Add the take that is loaded to the playlist
+take-playlist-remove = Take this off the playlist
+take-playlist-gone = This take is gone
+take-playlist-span = { $from } to { $to }
+take-playlist-length = { $length } long
 transport-clock-hint = Playhead position. Click to enter a time; right-click for grid settings.
 # The same position said in bars and beats, beside the clock and only while the
 # grid is musical. Counted from one, because that is how music is counted: the
