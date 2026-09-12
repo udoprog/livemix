@@ -154,7 +154,7 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
         let packet = handle
             .request()
             .body(api::LoadTakePlayerRequest {
-                bus_id,
+                target: api::TrackTarget::Bus { id: bus_id },
                 path: source_file.clone(),
             })
             .send()
@@ -172,7 +172,7 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
         let packet = handle
             .request()
             .body(api::ControlTakePlayerRequest {
-                bus_id,
+                target: api::TrackTarget::Bus { id: bus_id },
                 command: api::TakePlayerCommand::Play,
             })
             .send()
@@ -240,6 +240,15 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
         // unrelated recording on that other lane would also get a file that
         // differs from the source's). The new track's own id, then the
         // snippet and recording it owns, is unambiguous.
+        //
+        // A track tapping a bus post-fader captures both signals it might
+        // carry, so it owns TWO snippets here -- one audio, one MIDI -- each
+        // growing on its own schedule. `SnippetUpdated` alone cannot tell
+        // them apart (it names a snippet and a recording, never a signal), so
+        // a recording is only adopted as the destination once a
+        // `RecordingUpdated` for it is seen reporting `Signal::Audio`; until
+        // then, a snippet naming it is remembered but not trusted, so a MIDI
+        // snippet arriving in between can never bump the real one out.
         let mut checkpoints = Vec::new();
         let mut heard_at = None::<u64>;
         let mut last_frames = 0u64;
@@ -247,6 +256,7 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
         let mut new_track = None::<api::TrackId>;
         let mut destination_recording = None::<api::RecordingId>;
         let mut destination_snippet = None::<api::SnippetId>;
+        let mut snippet_of_recording = std::collections::HashMap::<api::RecordingId, api::SnippetId>::new();
         tokio::time::timeout(std::time::Duration::from_secs(20), async {
             loop {
                 tokio::select! {
@@ -283,9 +293,18 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
                                 if Some(event.track_id) == new_track =>
                             {
                                 if let Some(part) = event.parts.first() {
-                                    destination_snippet = Some(event.snippet_id);
-                                    destination_recording = Some(part.recording_id);
+                                    snippet_of_recording.insert(part.recording_id, event.snippet_id);
                                 }
+                            }
+                            api::StateEvent::RecordingUpdated(event)
+                                if destination_recording.is_none()
+                                    && event.signal == api::Signal::Audio
+                                    && snippet_of_recording.contains_key(&event.recording_id) =>
+                            {
+                                destination_recording = Some(event.recording_id);
+                                destination_snippet = snippet_of_recording.get(&event.recording_id).copied();
+                                last_frames = event.frames;
+                                checkpoints.push(event.frames);
                             }
                             api::StateEvent::RecordingUpdated(event)
                                 if Some(event.recording_id) == destination_recording =>
@@ -373,22 +392,32 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
             )
             .await?;
 
+        // The destination bus is stereo, so its waveform draws one polygon per
+        // channel -- both are read, since which of them carries the mono
+        // source's burst depends on panning this test does not control. Each
+        // channel's own band sits at a different vertical middle (see
+        // `Waveform::view`'s `band`/`middle`), so the neutral y for a given
+        // polygon is computed from its position among the rest rather than
+        // assumed to be the whole view's own midline.
         let destination = driver.find_one_by(&destination_selector).await?;
-        let points = destination
-            .find_one_by(".tracks-wave polygon")
-            .await?
-            .attr("points")
+        let polygons = destination
+            .find_all(By::Css(".tracks-wave polygon"))
             .await?;
+        let channels = polygons.len().max(1) as f64;
         let mut peak_frame = None;
         let mut peak_deviation = 0.0f64;
-        for point in points.split_whitespace() {
-            let (frame, y) = point.split_once(',').context("a waveform vertex")?;
-            let frame: u64 = frame.parse()?;
-            let y: f64 = y.parse()?;
-            let deviation = (y - 50.0).abs();
-            if deviation > peak_deviation {
-                peak_deviation = deviation;
-                peak_frame = Some(frame);
+        for (channel, polygon) in polygons.iter().enumerate() {
+            let middle = 100.0 / channels * (channel as f64 + 0.5);
+            let points = polygon.attr("points").await?;
+            for point in points.split_whitespace() {
+                let (frame, y) = point.split_once(',').context("a waveform vertex")?;
+                let frame: u64 = frame.parse()?;
+                let y: f64 = y.parse()?;
+                let deviation = (y - middle).abs();
+                if deviation > peak_deviation {
+                    peak_deviation = deviation;
+                    peak_frame = Some(frame);
+                }
             }
         }
         let peak_frame = peak_frame.context("no waveform vertices drawn")?;
