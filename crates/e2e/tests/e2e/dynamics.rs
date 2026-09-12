@@ -808,29 +808,6 @@ const CONFIG_NAME: &str = "[data-test='config-name']";
 const STRIP_NAME: &str = "strip[data-target-type='port'] channel > span";
 const CONFIG_CLOSE: &str = "[data-window='config'] [data-test='window-close']";
 
-/// Clear and retype `[data-test='config-name']`, retrying the whole thing
-/// rather than trusting one attempt.
-///
-/// The field occasionally comes back holding the old name with the new one
-/// stuck on the end (`"input1over json"`) rather than just the new name — a
-/// race between the field's own commit and something else touching the same
-/// strip, seen too on the unrelated, pre-existing `buses::rename_bus`, which
-/// this same shape makes pass about two times in three. Filed as a card
-/// rather than chased here: this test only needs a name that sticks.
-async fn rename_strip(driver: &TestDriver, name: &str) -> Result<()> {
-    for _ in 0..20 {
-        let field = driver.find_one_by(CONFIG_NAME).await?;
-        field.clear().await?;
-        field.send_keys(&format!("{name}\u{e007}")).await?;
-
-        if field.prop("value").await? == name {
-            return Ok(());
-        }
-    }
-
-    bail!("the name field kept losing the retype to {name:?}");
-}
-
 /// **A title with more writing than its bar has room for is cut to fit rather
 /// than wrapped past it.** Docked, a panel is a fifth of the screen, and
 /// "Compressor: overhead left" is wider than the room that leaves; the row it
@@ -856,7 +833,9 @@ pub async fn a_title_too_long_for_its_bar_is_cut_rather_than_wrapped(
     driver.find_one_by(EDIT).await?.click().await?;
 
     driver.strip_menu(PORT_MENU, 0, "config").await?;
-    rename_strip(driver, "overhead left").await?;
+    let field = driver.find_one_by(CONFIG_NAME).await?;
+    field.clear().await?;
+    field.send_keys("overhead left\u{e007}").await?;
     driver.wait_texts(STRIP_NAME, ["overhead left"]).await?;
 
     driver.find_one_by(CONFIG_CLOSE).await?.click().await?;
