@@ -2104,8 +2104,14 @@ mod tests {
     #[tokio::test]
     #[ignore = "writes several GiB to confirm the WAV 4 GiB take-size limit; not part of the routine sweep"]
     async fn a_take_past_the_wav_limit_rolls_to_a_new_file() -> anyhow::Result<()> {
+        // `CARGO_TARGET_TMPDIR` is only set for integration test and bench
+        // binaries, not a `--lib` unit test, and on this machine `temp_dir()`
+        // (`/tmp`) is a tmpfs -- several GiB there is RAM, not disk. `/var/tmp`
+        // is real disk wherever it exists; falling further back to
+        // `temp_dir()` only costs RAM instead of failing outright.
         let base = std::env::var_os("CARGO_TARGET_TMPDIR")
             .map(std::path::PathBuf::from)
+            .or_else(|| Some(std::path::PathBuf::from("/var/tmp")).filter(|p| p.is_dir()))
             .unwrap_or_else(std::env::temp_dir);
         let dir = tempfile::Builder::new()
             .prefix("livemix-wav-limit-fixture")
