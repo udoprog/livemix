@@ -33,6 +33,12 @@ time and a repeat usually gets through. Do not raise `RUST_MIN_STACK` in
 response, and do not read one clean cold build as proof that something was
 fixed.
 
+A memtest86+ run on 2026-09-13 found bad memory in this machine, which settles
+the cause. Until the memory is replaced, keep working around it: build again,
+and if the same command crashes twice in a row, build with
+`CARGO_BUILD_JOBS=2`. Fewer jobs use less memory, and on 2026-09-12 that got
+builds through where plain retries had not.
+
 ## Stored configuration
 
 Older stored formats do not need to remain readable. When changing a stored
