@@ -5647,18 +5647,22 @@ impl Global {
     /// Give a recording a friendly display name, independent of its file.
     /// Empty clears it, falling back to showing the file.
     pub(crate) fn rename_recording(&self, recording_id: RecordingId, name: String) {
-        let changed = self
+        // A recording the client has never been pushed one -- an orphan, or
+        // simply one the library found before any snippet named it -- has no
+        // row here to compare against, so absence is never grounds to skip
+        // the request: only an already-matching row is.
+        let unchanged = self
             .recordings()
-            .borrow_mut()
-            .get_mut(&recording_id)
-            .is_some_and(|r| {
-                let changed = r.name != name;
-                r.name = name.clone();
-                changed
-            });
+            .borrow()
+            .get(&recording_id)
+            .is_some_and(|r| r.name == name);
 
-        if !changed {
+        if unchanged {
             return;
+        }
+
+        if let Some(r) = self.recordings().borrow_mut().get_mut(&recording_id) {
+            r.name = name.clone();
         }
 
         self.send(
@@ -5674,18 +5678,20 @@ impl Global {
     /// File a recording under a library folder, or empty to take it out of
     /// one.
     pub(crate) fn set_recording_folder(&self, recording_id: RecordingId, folder: String) {
-        let changed = self
+        // See rename_recording: absence here means the client just never had
+        // this recording pushed to it, not that the request is a no-op.
+        let unchanged = self
             .recordings()
-            .borrow_mut()
-            .get_mut(&recording_id)
-            .is_some_and(|r| {
-                let changed = r.folder != folder;
-                r.folder = folder.clone();
-                changed
-            });
+            .borrow()
+            .get(&recording_id)
+            .is_some_and(|r| r.folder == folder);
 
-        if !changed {
+        if unchanged {
             return;
+        }
+
+        if let Some(r) = self.recordings().borrow_mut().get_mut(&recording_id) {
+            r.folder = folder.clone();
         }
 
         self.send(
