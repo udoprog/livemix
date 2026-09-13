@@ -1127,6 +1127,14 @@ impl Component for Config {
             }
         });
 
+        let track_heading = matches!(ctx.props().target, ConfigTarget::Track(_)).then(|| {
+            html! {
+                <h3 class="form-heading">
+                    {self.l10n.text("config-track-title")}
+                </h3>
+            }
+        });
+
         let track_fields = if let ConfigTarget::Track(track_id) = ctx.props().target {
             let up = ctx
                 .link()
@@ -1565,6 +1573,7 @@ impl Component for Config {
                 {transport_buttons}
                 {identity_fields}
                 {controller_fields}
+                {track_heading}
                 {track_fields}
                 {track_point_fields}
                 {track_capture_field}

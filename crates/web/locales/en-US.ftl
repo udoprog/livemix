@@ -1180,6 +1180,7 @@ config-node-name-hint = Local display name. Leave empty to use the device's publ
 config-noun-track = track
 config-route-name = { $from } to { $to }
 config-empty = Right-click a strip's name and choose Settings.
+config-track-title = Track
 config-track-order = Order
 config-track-move-up = Move this track up
 config-track-move-down = Move this track down
