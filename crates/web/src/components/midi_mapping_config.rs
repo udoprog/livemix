@@ -347,7 +347,7 @@ impl MidiMappingConfig {
                             title={self.l10n.text("control-copy-address")}
                             onclick={link.callback(|_: MouseEvent| Msg::Copy)}
                         >
-                            <icon name="clipboard" />
+                            <icon name="clipboard-document" />
                         </button>
 
                         if window_of(address).is_some() {

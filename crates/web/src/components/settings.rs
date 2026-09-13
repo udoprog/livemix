@@ -1584,7 +1584,7 @@ impl Settings {
                         disabled={key.is_empty()}
                         onclick={link.callback(move |_: MouseEvent| Msg::CopyPeerKey)}
                     >
-                        <icon name="clipboard" aria-hidden="true" />
+                        <icon name="clipboard-document" aria-hidden="true" />
                         <span>{self.l10n.text("peers-copy-key")}</span>
                     </button>
                 </row>

@@ -643,7 +643,7 @@ impl ControlMenu {
                         test="control-copy-address"
                         onclick={link.callback(|_: MouseEvent| Msg::Copy)}
                     >
-                        <icon name="clipboard" class="menu-glyph" aria-hidden="true" />
+                        <icon name="clipboard-document" class="menu-glyph" aria-hidden="true" />
                         <span>{self.l10n.text("control-copy-address")}</span>
                     </MenuItem>
                 </menu-group>
