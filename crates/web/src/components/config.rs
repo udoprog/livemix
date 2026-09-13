@@ -587,23 +587,27 @@ impl Component for Config {
 
         let trim_field = trim.map(|trim| {
             let on_trim = ctx.link().callback(Msg::SetTrim);
+            let mark = html! { <Help text={self.l10n.text("config-trim-hint")} /> };
 
-            self.setting(
+            form::setting_with_mark(
+                &self.l10n,
                 "config-trim",
-                self.l10n.text("config-trim-hint"),
+                Some(mark),
                 trim_control(&self.l10n, trim, on_trim),
-                ctx.link().callback(|()| Msg::SetTrim(0)),
+                None,
             )
         });
 
         let balance_field = balance.map(|balance| {
             let on_balance = ctx.link().callback(Msg::SetBalance);
+            let mark = html! { <Help text={self.l10n.text("strip-balance")} /> };
 
-            self.setting(
+            form::setting_with_mark(
+                &self.l10n,
                 "config-balance",
-                self.l10n.text("strip-balance"),
+                Some(mark),
                 balance_control(&self.l10n, gain::balance_from_value(balance), on_balance),
-                ctx.link().callback(|()| Msg::SetBalance(0)),
+                None,
             )
         });
 

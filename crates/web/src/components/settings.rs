@@ -2561,7 +2561,7 @@ impl Settings {
                             {onchange}
                         />
                     },
-                    Some(link.callback(|()| Msg::SetTracksDirectory(String::new()))),
+                    None,
                 )}
 
                 {self.field("tracks-directory-in-use", "tracks-directory-in-use-hint", html! {
