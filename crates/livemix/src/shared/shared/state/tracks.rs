@@ -1449,6 +1449,30 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::RecordingUpdated(recording_id));
     }
 
+    /// Say a recording's file now holds this many frames -- after a repair
+    /// rewrites its header from the audio really there, since the corrected
+    /// count can differ from whatever was recorded, or imported, before.
+    /// Unlike [`Self::extend_take`] this names no snippet and enters no undo
+    /// step: a repair fixes what the file already was, it does not perform a
+    /// new capture.
+    pub(crate) fn set_recording_frames(&self, recording_id: RecordingId, frames: u64) {
+        let changed = {
+            let mut recordings = self.inner.recordings.lock();
+
+            match recordings.get_mut(&recording_id) {
+                Some(recording) if recording.frames != frames => {
+                    recording.frames = frames;
+                    true
+                }
+                _ => false,
+            }
+        };
+
+        if changed {
+            self.notify(ClientEvent::RecordingUpdated(recording_id));
+        }
+    }
+
     /// Say how much has been written, and whether it is still being written.
     pub(crate) fn extend_take(
         &self,

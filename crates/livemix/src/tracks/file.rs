@@ -741,6 +741,174 @@ pub(crate) fn store_peaks(
     Ok(())
 }
 
+/// **What is wrong with a take's file**, found by [`check`]. Every variant
+/// here is something [`repair`] knows how to fix -- a check that finds
+/// something it cannot describes it in its own way instead (an `Err` from
+/// [`check`] itself, when the file cannot even be opened as a WAV).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum FileIssue {
+    /// The WAV header's own declared length disagrees with the audio really
+    /// in the file, in frames -- a 32-bit RIFF size a take past 4 GiB
+    /// wrapped before RF64 existed (df2d95ff), or one a crash left stale
+    /// before it was ever patched to the real size. Every read of this take
+    /// already looks past this silently (see [`wav::Reader::header_mismatch`]);
+    /// what is wrong is that the file on disk still says otherwise, which is
+    /// what an external tool, or a copy of this file elsewhere, trusts.
+    HeaderLength {
+        declared_frames: u64,
+        actual_frames: u64,
+    },
+    /// The recording's own frame count, tracked apart from the file, disagrees
+    /// with what the file holds.
+    FrameCount {
+        recorded_frames: u64,
+        actual_frames: u64,
+    },
+    /// The `.peaks` summary beside the audio is missing, cannot be read, or
+    /// covers fewer frames than the take really holds.
+    Peaks,
+}
+
+/// What checking a take's file found.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FileCheck {
+    pub(crate) issues: Vec<FileIssue>,
+}
+
+impl FileCheck {
+    /// Nothing wrong was found.
+    #[cfg(test)]
+    pub(crate) fn ok(&self) -> bool {
+        self.issues.is_empty()
+    }
+
+    /// Whether [`repair`] can fix everything [`check`] found. Every issue
+    /// [`FileIssue`] can name is one `repair` fixes -- rewriting the header
+    /// from the real audio corrects [`FileIssue::HeaderLength`] outright,
+    /// leaves the true frame count for the caller to store back (fixing
+    /// [`FileIssue::FrameCount`]), and is always followed by a peaks rebuild
+    /// (fixing [`FileIssue::Peaks`]) -- so this is true exactly when there is
+    /// anything to fix at all.
+    pub(crate) fn repairable(&self) -> bool {
+        !self.issues.is_empty()
+    }
+}
+
+/// Whether a take's summary covers the whole of it, allowing the last bucket
+/// to be partial.
+fn peaks_covers(peaks: &Peaks, frames: u64) -> bool {
+    let bucket = u64::from(peaks.bucket.max(1));
+    let held = peaks.len_at(0) as u64;
+    held >= frames.div_ceil(bucket)
+}
+
+/// **Check a take's file for problems that would shorten its waveform, or
+/// corrupt playback outside livemix.** Reads the header and, when a `.peaks`
+/// summary is there, reads that too -- never the whole of the audio, so this
+/// is cheap enough to run on request. See [`repair`] for fixing what this
+/// finds.
+pub(crate) fn check(
+    storage: &dyn Storage,
+    directory: &Path,
+    file: &str,
+    recorded_frames: u64,
+) -> Result<FileCheck> {
+    let reader = open(storage, &directory.join(file))?;
+    let mut issues = Vec::new();
+
+    if let Some((declared_frames, actual_frames)) = reader.header_mismatch() {
+        issues.push(FileIssue::HeaderLength {
+            declared_frames,
+            actual_frames,
+        });
+    }
+
+    let actual_frames = reader.duration();
+
+    if actual_frames != recorded_frames {
+        issues.push(FileIssue::FrameCount {
+            recorded_frames,
+            actual_frames,
+        });
+    }
+
+    let stem = Path::new(file)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(file);
+
+    let covered = storage
+        .read(&peaks_path(directory, stem))
+        .ok()
+        .and_then(|bytes| Peaks::from_storage(&bytes).ok())
+        .is_some_and(|peaks| peaks_covers(&peaks, actual_frames));
+
+    if !covered {
+        issues.push(FileIssue::Peaks);
+    }
+
+    Ok(FileCheck { issues })
+}
+
+/// **Rewrite a take's WAV from the audio really in it.** Copies the file's
+/// already-encoded audio bytes straight through -- never decodes a single
+/// sample, so nothing about how the audio itself is stored changes, only
+/// what the header says about it -- into a freshly reserved header written
+/// under a temporary name, swapped in for the original once it is complete.
+///
+/// Never patches the original file's header in place: a take written before
+/// RF64 existed (df2d95ff) reserves no room for the `ds64` chunk RF64 needs,
+/// so a header that has to upgrade past RIFF's 4 GiB ceiling has nowhere to
+/// put one without moving the audio that follows it. A fresh file always
+/// reserves that room, the same way every take livemix now writes does (see
+/// [`wav::Writer::new`]), so the rewrite needs no more logic than an ordinary
+/// take already has.
+///
+/// Returns the take's real frame count, for the caller to store back onto
+/// the recording -- fixing [`FileIssue::FrameCount`] is a side effect of
+/// this, not something repaired on the file itself.
+pub(crate) fn repair(storage: &dyn Storage, directory: &Path, file: &str) -> Result<u64> {
+    let path = directory.join(file);
+
+    let mut reader = open(storage, &path)?;
+    let spec = reader.spec();
+    let block_align = reader.block_align().max(1);
+    let data_len = reader.data_len();
+
+    let tmp_name = format!("{file}.repair");
+    let tmp_path = directory.join(&tmp_name);
+
+    {
+        let handle = storage
+            .create(&tmp_path)
+            .with_context(|| anyhow::anyhow!("Creating {}", tmp_path.display()))?;
+        let mut writer = wav::Writer::new(BufWriter::new(handle), spec)
+            .with_context(|| anyhow::anyhow!("Opening {} for writing", tmp_path.display()))?;
+
+        let mut block = [0u8; 1 << 20];
+        let mut remaining = data_len;
+
+        while remaining > 0 {
+            let take = remaining.min(block.len() as u64) as usize;
+            reader
+                .read_raw(&mut block[..take])
+                .context("Reading a take's audio to repair it")?;
+            writer
+                .write_raw(&block[..take])
+                .context("Writing a repaired take")?;
+            remaining -= take as u64;
+        }
+
+        writer.finalize().context("Finishing a repaired take")?;
+    }
+
+    storage
+        .rename(&tmp_path, &path)
+        .with_context(|| anyhow::anyhow!("Replacing {} with its repair", path.display()))?;
+
+    Ok(data_len / block_align)
+}
+
 #[cfg(test)]
 mod tests {
     use api::RecordingId;
@@ -1093,6 +1261,228 @@ mod tests {
                 level_for(api::PEAK_BUCKET, want),
                 api::peak_level(want) as usize
             );
+        }
+    }
+
+    mod check_and_repair {
+        use std::path::Path;
+
+        use crate::storage::{Memory, Storage};
+        use crate::tracks::wav;
+
+        use super::super::{
+            FileIssue, check, open, peaks_path, rebuild_peaks, repair, store_peaks,
+        };
+
+        const DIR: &str = "/takes";
+
+        fn wav_spec() -> wav::WavSpec {
+            wav::WavSpec {
+                channels: 2,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: wav::SampleFormat::Float,
+            }
+        }
+
+        /// Write an ordinary take of `frames` stereo frames straight to
+        /// `storage`, then patch its data chunk's declared size down --
+        /// **a fixture with a wrapped or stale header**, standing in for a
+        /// take past the old 4 GiB ceiling (47adc740) without writing
+        /// gigabytes to build one.
+        fn write_wrapped_fixture(storage: &Memory, name: &str, frames: u32) {
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            {
+                let mut writer = wav::Writer::new(&mut cursor, wav_spec()).unwrap();
+                for n in 0..frames * 2 {
+                    writer.write_sample(n as f32 / 100.0).unwrap();
+                }
+                writer.finalize().unwrap();
+            }
+
+            let mut bytes = cursor.into_inner();
+            let data_at = bytes.windows(4).position(|w| w == b"data").unwrap();
+            bytes[data_at + 4..data_at + 8].copy_from_slice(&8u32.to_le_bytes());
+
+            storage.write(&Path::new(DIR).join(name), &bytes).unwrap();
+        }
+
+        /// Write an ordinary, healthy take of `frames` stereo frames.
+        fn write_healthy_fixture(storage: &Memory, name: &str, frames: u32) {
+            let path = Path::new(DIR).join(name);
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            let mut writer = wav::Writer::new(&mut cursor, wav_spec()).unwrap();
+            for n in 0..frames * 2 {
+                writer.write_sample(n as f32 / 100.0).unwrap();
+            }
+            writer.finalize().unwrap();
+            storage.write(&path, &cursor.into_inner()).unwrap();
+        }
+
+        /// **A healthy take with a matching, complete summary reports
+        /// nothing wrong.**
+        #[test]
+        fn a_healthy_take_reports_no_issues() {
+            let storage = Memory::new();
+            write_healthy_fixture(&storage, "take.wav", 64);
+
+            let peaks = rebuild_peaks(
+                &storage,
+                &Path::new(DIR).join("take.wav"),
+                api::SampleFormat::Float32,
+                |_, _, _, _| {},
+            )
+            .unwrap();
+            store_peaks(&storage, Path::new(DIR), "take", &peaks).unwrap();
+
+            let result = check(&storage, Path::new(DIR), "take.wav", 64).unwrap();
+            assert!(result.ok(), "{:?}", result.issues);
+            assert!(!result.repairable());
+        }
+
+        /// **A wrapped header is found**, against the file's own recovered
+        /// length -- the issue [`super::super::repair`] exists to fix.
+        #[test]
+        fn a_wrapped_header_is_found() {
+            let storage = Memory::new();
+            write_wrapped_fixture(&storage, "wrapped.wav", 50);
+
+            let result = check(&storage, Path::new(DIR), "wrapped.wav", 50).unwrap();
+
+            assert!(
+                result.issues.contains(&FileIssue::HeaderLength {
+                    declared_frames: 1,
+                    actual_frames: 50,
+                }),
+                "{:?}",
+                result.issues
+            );
+            assert!(result.repairable());
+        }
+
+        /// **A recording whose stored frame count disagrees with its file is
+        /// found**, whether or not the header itself is fine.
+        #[test]
+        fn a_frame_count_mismatch_is_found() {
+            let storage = Memory::new();
+            write_healthy_fixture(&storage, "take.wav", 64);
+
+            let result = check(&storage, Path::new(DIR), "take.wav", 10).unwrap();
+
+            assert!(
+                result.issues.contains(&FileIssue::FrameCount {
+                    recorded_frames: 10,
+                    actual_frames: 64,
+                }),
+                "{:?}",
+                result.issues
+            );
+        }
+
+        /// **A missing, or a too-short, `.peaks` summary is found.**
+        #[test]
+        fn a_missing_peaks_summary_is_found() {
+            let storage = Memory::new();
+            write_healthy_fixture(&storage, "take.wav", 640);
+
+            let result = check(&storage, Path::new(DIR), "take.wav", 640).unwrap();
+            assert!(
+                result.issues.contains(&FileIssue::Peaks),
+                "{:?}",
+                result.issues
+            );
+
+            // A summary that covers only part of the take is the same issue.
+            let mut short = rebuild_peaks(
+                &storage,
+                &Path::new(DIR).join("take.wav"),
+                api::SampleFormat::Float32,
+                |_, _, _, _| {},
+            )
+            .unwrap();
+            for level in &mut short.levels {
+                level.min.truncate(4);
+                level.max.truncate(4);
+            }
+            store_peaks(&storage, Path::new(DIR), "take", &short).unwrap();
+
+            let result = check(&storage, Path::new(DIR), "take.wav", 640).unwrap();
+            assert!(
+                result.issues.contains(&FileIssue::Peaks),
+                "{:?}",
+                result.issues
+            );
+        }
+
+        /// **Repairing a wrapped take rewrites its header from the real
+        /// audio, and changes nothing about the samples themselves.**
+        #[test]
+        fn repair_rewrites_a_wrapped_takes_header() {
+            let storage = Memory::new();
+            write_wrapped_fixture(&storage, "wrapped.wav", 50);
+
+            let frames = repair(&storage, Path::new(DIR), "wrapped.wav").unwrap();
+            assert_eq!(frames, 50);
+
+            let mut reader = open(&storage, &Path::new(DIR).join("wrapped.wav")).unwrap();
+            assert_eq!(
+                reader.header_mismatch(),
+                None,
+                "the repair should read clean"
+            );
+            assert_eq!(reader.duration(), 50);
+
+            let expected: Vec<f32> = (0..100).map(|n| n as f32 / 100.0).collect();
+            let read: Vec<f32> = reader.samples::<f32>().collect::<Result<_, _>>().unwrap();
+            assert_eq!(read, expected, "repair must not touch a single sample");
+
+            // The temporary file used to build the repair does not linger.
+            assert!(
+                storage
+                    .open(&Path::new(DIR).join("wrapped.wav.repair"))
+                    .is_err(),
+                "the temporary repair file should have been renamed away"
+            );
+        }
+
+        /// **A repaired take passes its own check afterwards**, once the
+        /// caller stores the corrected frame count back (which `repair`
+        /// itself does not do -- see its own doc comment).
+        #[test]
+        fn a_repaired_take_passes_its_own_check() {
+            let storage = Memory::new();
+            write_wrapped_fixture(&storage, "wrapped.wav", 50);
+
+            let frames = repair(&storage, Path::new(DIR), "wrapped.wav").unwrap();
+
+            let peaks = rebuild_peaks(
+                &storage,
+                &Path::new(DIR).join("wrapped.wav"),
+                api::SampleFormat::Float32,
+                |_, _, _, _| {},
+            )
+            .unwrap();
+            store_peaks(&storage, Path::new(DIR), "wrapped", &peaks).unwrap();
+
+            let result = check(&storage, Path::new(DIR), "wrapped.wav", frames).unwrap();
+            assert!(result.ok(), "{:?}", result.issues);
+        }
+
+        /// Sanity: `peaks_path` and `store_peaks`/`rebuild_peaks` agree on
+        /// where a take's summary lives, which every test above leans on.
+        #[test]
+        fn the_summary_lands_where_check_looks_for_it() {
+            let storage = Memory::new();
+            write_healthy_fixture(&storage, "take.wav", 4);
+            let peaks = rebuild_peaks(
+                &storage,
+                &Path::new(DIR).join("take.wav"),
+                api::SampleFormat::Float32,
+                |_, _, _, _| {},
+            )
+            .unwrap();
+            store_peaks(&storage, Path::new(DIR), "take", &peaks).unwrap();
+            assert!(storage.read(&peaks_path(Path::new(DIR), "take")).is_ok());
         }
     }
 }

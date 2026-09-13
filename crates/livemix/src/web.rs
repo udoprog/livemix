@@ -2796,6 +2796,20 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(rebuild_peaks(&shared, &self.peaks, request.recording_id).await);
             }
+            api::Request::CheckRecording => {
+                let Some(request) = incoming.read::<api::CheckRecordingRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(check_recording(&shared, request.recording_id).await);
+            }
+            api::Request::RepairRecording => {
+                let Some(request) = incoming.read::<api::RepairRecordingRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(repair_recording(&shared, &self.peaks, request.recording_id).await);
+            }
             api::Request::RevealRetiredTakes => {
                 if incoming.read::<api::RevealRetiredTakesRequest>().is_none() {
                     return Ok(());
@@ -3516,29 +3530,34 @@ fn take_directory(
     Some(shared.tracks_directory())
 }
 
+/// Whether any snippet on the desk is still writing `recording_id`. Shared by
+/// every request that only makes sense once a take is finished -- a rebuild,
+/// a check, or a repair all refuse while this is true, since a take being
+/// written already draws its waveform live from the writer
+/// (`SharedState::live_peaks`) and has nothing finished on disk yet to read.
+fn recording_is_live(shared: &shared::SharedState<'_>, recording_id: api::RecordingId) -> bool {
+    shared
+        .tracks()
+        .lock()
+        .values()
+        .flat_map(|track| track.snippets.values())
+        .any(|snippet| snippet.recording && snippet.recording_id() == recording_id)
+}
+
 /// **Recompute one take's waveform from its audio, on request.**
 ///
-/// Refused while any snippet is still writing this recording: `rebuild_peaks`
-/// is a finished-file path, and a take being written already draws its
-/// waveform live from the writer (`SharedState::live_peaks`), so there is
-/// nothing stale to fix and nothing finished yet to read. Every other take is
-/// safe to reread unconditionally -- `wav::Reader` (in place of `hound` since
-/// df2d95ff) recovers a plain-RIFF file's true length itself whenever its
-/// header undercounts, so a rebuild here always sees the whole file rather
-/// than whatever a wrapped 32-bit header claims.
+/// Refused while any snippet is still writing this recording; see
+/// [`recording_is_live`]. Every other take is safe to reread unconditionally
+/// -- `wav::Reader` (in place of `hound` since df2d95ff) recovers a
+/// plain-RIFF file's true length itself whenever its header undercounts, so a
+/// rebuild here always sees the whole file rather than whatever a wrapped
+/// 32-bit header claims.
 async fn rebuild_peaks(
     shared: &shared::SharedState<'_>,
     cache: &crate::tracks::peaks::Cache,
     recording_id: api::RecordingId,
 ) -> api::RebuildPeaksResponse {
-    let live = shared
-        .tracks()
-        .lock()
-        .values()
-        .flat_map(|track| track.snippets.values())
-        .any(|snippet| snippet.recording && snippet.recording_id() == recording_id);
-
-    if live {
+    if recording_is_live(shared, recording_id) {
         return api::RebuildPeaksResponse::default();
     }
 
@@ -3562,9 +3581,175 @@ async fn rebuild_peaks(
     api::RebuildPeaksResponse { rebuilt }
 }
 
+/// The wire's own telling of one [`crate::tracks::file::FileIssue`].
+fn issue_to_api(issue: crate::tracks::file::FileIssue) -> api::FileIssue {
+    use crate::tracks::file::FileIssue as F;
+
+    match issue {
+        F::HeaderLength {
+            declared_frames,
+            actual_frames,
+        } => api::FileIssue::HeaderLength {
+            declared_frames,
+            actual_frames,
+        },
+        F::FrameCount {
+            recorded_frames,
+            actual_frames,
+        } => api::FileIssue::FrameCount {
+            recorded_frames,
+            actual_frames,
+        },
+        F::Peaks => api::FileIssue::Peaks,
+    }
+}
+
+/// **Check one recording's file for problems that would shorten its
+/// waveform, or corrupt playback outside livemix, on request.**
+///
+/// Refused while any snippet is still writing this recording; see
+/// [`recording_is_live`]. A MIDI recording names no WAV to check, so it
+/// answers `checked: true` with nothing wrong and nothing to repair, rather
+/// than trying to open one and failing.
+async fn check_recording(
+    shared: &shared::SharedState<'_>,
+    recording_id: api::RecordingId,
+) -> api::CheckRecordingResponse {
+    if recording_is_live(shared, recording_id) {
+        return api::CheckRecordingResponse::default();
+    }
+
+    let Some(recording) = shared.recording(recording_id) else {
+        return api::CheckRecordingResponse::default();
+    };
+
+    if recording.signal.is_midi() {
+        return api::CheckRecordingResponse {
+            checked: true,
+            issues: Vec::new(),
+            repairable: false,
+        };
+    }
+
+    let files = shared.track_files();
+    let file = recording.file;
+    let frames = recording.frames;
+
+    let checked = blocking::spawn("track-check", move || {
+        crate::tracks::file::check(files.storage(), files.directory(), &file, frames)
+    })
+    .await;
+
+    match checked {
+        Ok(Ok(check)) => api::CheckRecordingResponse {
+            checked: true,
+            repairable: check.repairable(),
+            issues: check.issues.into_iter().map(issue_to_api).collect(),
+        },
+        Ok(Err(error)) => {
+            tracing::warn!(?error, ?recording_id, "Checking a recording's file");
+            api::CheckRecordingResponse::default()
+        }
+        Err(error) => {
+            tracing::warn!(?error, ?recording_id, "Checking a recording's file");
+            api::CheckRecordingResponse::default()
+        }
+    }
+}
+
+/// **Rewrite one recording's file from the audio really in it, and rebuild
+/// its waveform, on request.**
+///
+/// Refused while any snippet is still writing this recording; see
+/// [`recording_is_live`]. Checks again right before rewriting anything, and
+/// refuses once more if that finds nothing left to fix -- another request
+/// may already have repaired this file since the caller's own check. On
+/// success the rebuild goes through [`Cache::rebuild`](crate::tracks::peaks::Cache::rebuild),
+/// the same progressive path an ordinary rebuild does, never around it.
+async fn repair_recording(
+    shared: &shared::SharedState<'_>,
+    cache: &crate::tracks::peaks::Cache,
+    recording_id: api::RecordingId,
+) -> api::RepairRecordingResponse {
+    if recording_is_live(shared, recording_id) {
+        return api::RepairRecordingResponse::default();
+    }
+
+    let Some(recording) = shared.recording(recording_id) else {
+        return api::RepairRecordingResponse::default();
+    };
+
+    if recording.signal.is_midi() {
+        return api::RepairRecordingResponse::default();
+    }
+
+    let files = shared.track_files();
+    let file = recording.file;
+    let frames = recording.frames;
+
+    let repairable = {
+        let files = files.clone();
+        let file = file.clone();
+
+        let checked = blocking::spawn("track-check", move || {
+            crate::tracks::file::check(files.storage(), files.directory(), &file, frames)
+        })
+        .await;
+
+        matches!(checked, Ok(Ok(check)) if check.repairable())
+    };
+
+    if !repairable {
+        return api::RepairRecordingResponse::default();
+    }
+
+    let repaired = {
+        let files = files.clone();
+        let file = file.clone();
+
+        blocking::spawn("track-repair", move || {
+            crate::tracks::file::repair(files.storage(), files.directory(), &file)
+        })
+        .await
+    };
+
+    let real_frames = match repaired {
+        Ok(Ok(frames)) => frames,
+        Ok(Err(error)) => {
+            tracing::warn!(?error, ?recording_id, "Repairing a recording's file");
+            return api::RepairRecordingResponse::default();
+        }
+        Err(error) => {
+            tracing::warn!(?error, ?recording_id, "Repairing a recording's file");
+            return api::RepairRecordingResponse::default();
+        }
+    };
+
+    shared.set_recording_frames(recording_id, real_frames);
+
+    let rebuilt = cache
+        .rebuild(
+            files.storage.clone(),
+            files.directory().to_owned(),
+            file,
+            recording.format,
+        )
+        .await
+        .inspect_err(|error| {
+            tracing::warn!(
+                ?error,
+                ?recording_id,
+                "Rebuilding a waveform after a repair"
+            )
+        })
+        .unwrap_or(false);
+
+    api::RepairRecordingResponse { repaired: rebuilt }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Export, rebuild_peaks, take_directory};
+    use super::{Export, check_recording, rebuild_peaks, repair_recording, take_directory};
     use crate::tracks::wav;
 
     #[tokio::test]
@@ -3841,6 +4026,118 @@ mod tests {
             "a finished rebuild must not leave its progress behind, or the next \
              one could be mistaken for one already running"
         );
+    }
+
+    /// **A check refuses a take that is still being written**, the same as a
+    /// rebuild does.
+    #[tokio::test]
+    async fn a_check_refuses_a_take_still_recording() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, _snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+
+        let response = check_recording(&state, recording_id).await;
+        assert!(!response.checked, "still recording -- nothing to check yet");
+    }
+
+    /// **A check on a take whose header wrapped or went stale finds the
+    /// mismatch, and repair fixes it and updates the recording's own frame
+    /// count** -- the whole path 47adc740's example (a 4.4 GB take whose
+    /// header claimed ~109 MB) would go through, built small enough to run
+    /// as an ordinary test.
+    #[tokio::test]
+    async fn a_check_finds_a_wrapped_header_and_repair_fixes_it() {
+        use crate::storage::Storage;
+        use crate::tracks::file;
+        use crate::tracks::peaks::Cache;
+
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
+        state.finish_recording(recording_id, snippet_id, 50);
+
+        {
+            let mut recordings = state.recordings().lock();
+            let recording = recordings.get_mut(&recording_id).unwrap();
+            recording.file = "wrapped.wav".to_string();
+            recording.format = api::SampleFormat::Float32;
+        }
+
+        let spec = wav::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: wav::SampleFormat::Float,
+        };
+
+        {
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            {
+                let mut writer = wav::Writer::new(&mut cursor, spec).unwrap();
+                for n in 0..100 {
+                    writer.write_sample(n as f32 / 100.0).unwrap();
+                }
+                writer.finalize().unwrap();
+            }
+
+            let mut bytes = cursor.into_inner();
+            let data_at = bytes.windows(4).position(|w| w == b"data").unwrap();
+            bytes[data_at + 4..data_at + 8].copy_from_slice(&8u32.to_le_bytes());
+
+            memory
+                .write(std::path::Path::new("/takes/wrapped.wav"), &bytes)
+                .unwrap();
+        }
+
+        let checked = check_recording(&state, recording_id).await;
+        assert!(checked.checked);
+        assert!(checked.repairable, "{:?}", checked.issues);
+        assert!(
+            checked.issues.contains(&api::FileIssue::HeaderLength {
+                declared_frames: 1,
+                actual_frames: 50,
+            }),
+            "{:?}",
+            checked.issues
+        );
+
+        let cache = Cache::default();
+        let repaired = repair_recording(&state, &cache, recording_id).await;
+        assert!(repaired.repaired);
+
+        assert_eq!(
+            state.recordings().lock().get(&recording_id).unwrap().frames,
+            50,
+            "the recorded frame count should follow the repaired file"
+        );
+
+        let reader = file::open(&*memory, std::path::Path::new("/takes/wrapped.wav")).unwrap();
+        assert_eq!(
+            reader.header_mismatch(),
+            None,
+            "the file itself should read clean now"
+        );
+        assert_eq!(reader.duration(), 50);
+
+        let after = check_recording(&state, recording_id).await;
+        assert!(after.issues.is_empty(), "{:?}", after.issues);
     }
 
     /// **A refusal keeps its words and a fault does not.** The downcast has to

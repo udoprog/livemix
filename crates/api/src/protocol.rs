@@ -2639,6 +2639,64 @@ pub struct RebuildPeaksResponse {
     pub rebuilt: bool,
 }
 
+/// **Check a recording's file for problems that would shorten its waveform,
+/// or corrupt playback outside livemix.** Named by recording rather than by
+/// take, the same as [`RebuildPeaksRequest`].
+#[derive(Debug, Encode, Decode)]
+pub struct CheckRecordingRequest {
+    pub recording_id: RecordingId,
+}
+
+/// One thing wrong with a recording's file, found by checking it.
+#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum FileIssue {
+    /// The WAV header's own declared length disagrees with the audio really
+    /// in the file, in frames -- a 32-bit RIFF size a take past 4 GiB
+    /// wrapped before RF64 existed, or one a crash left stale before it was
+    /// ever patched to the real size.
+    HeaderLength {
+        declared_frames: u64,
+        actual_frames: u64,
+    },
+    /// The recording's own frame count, tracked apart from the file,
+    /// disagrees with what the file holds.
+    FrameCount {
+        recorded_frames: u64,
+        actual_frames: u64,
+    },
+    /// The waveform summary beside the audio is missing, cannot be read, or
+    /// covers fewer frames than the take really holds.
+    Peaks,
+}
+
+/// What checking a recording's file found. `checked` is `false` for a
+/// recording still being written, one naming no take, or a file that could
+/// not even be opened as a WAV -- any of which means `issues` and
+/// `repairable` are not meaningful.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct CheckRecordingResponse {
+    pub checked: bool,
+    pub issues: Vec<FileIssue>,
+    pub repairable: bool,
+}
+
+/// **Rewrite a recording's file from the audio really in it, and rebuild its
+/// waveform.** Destructive: the file is replaced, in place, by a corrected
+/// one. Refused the same way [`RebuildPeaksRequest`] is: a recording still
+/// being written, or one naming no take.
+#[derive(Debug, Encode, Decode)]
+pub struct RepairRecordingRequest {
+    pub recording_id: RecordingId,
+}
+
+/// Whether a repair ran. `false` names a recording still being written, one
+/// naming no take, or one nothing was actually wrong with.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct RepairRecordingResponse {
+    pub repaired: bool,
+}
+
 /// Rename a recording, or move it into a different library folder.
 #[derive(Debug, Encode, Decode)]
 #[musli(global)]

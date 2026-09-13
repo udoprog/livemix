@@ -850,6 +850,18 @@ api::define! {
         type Response<'de> = RebuildPeaksResponse;
     }
 
+    pub type CheckRecording;
+    impl Endpoint for CheckRecording {
+        impl Request for CheckRecordingRequest;
+        type Response<'de> = CheckRecordingResponse;
+    }
+
+    pub type RepairRecording;
+    impl Endpoint for RepairRecording {
+        impl Request for RepairRecordingRequest;
+        type Response<'de> = RepairRecordingResponse;
+    }
+
     pub type SetRecordingConfig;
     impl Endpoint for SetRecordingConfig {
         impl Request for SetRecordingConfigRequest;

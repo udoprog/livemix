@@ -308,6 +308,21 @@ impl<W: Write + Seek> Writer<W> {
         Ok(())
     }
 
+    /// Copy already-encoded audio bytes straight through, bypassing
+    /// per-sample decoding and re-encoding -- for [`super::file::repair`],
+    /// which moves a take's real audio into a freshly reserved header
+    /// without decoding a single sample of it. Never wraps, the same as
+    /// [`Self::write_sample`].
+    pub(crate) fn write_raw(&mut self, bytes: &[u8]) -> Result<()> {
+        let grown = self
+            .data_bytes
+            .checked_add(bytes.len() as u64)
+            .context("A take's audio size overflowed what a WAV file can describe")?;
+        self.inner.write_all(bytes)?;
+        self.data_bytes = grown;
+        Ok(())
+    }
+
     /// Flush the underlying writer and patch the header to describe what has
     /// been written so far, so a writer that is never finalized -- a crash, a
     /// process killed mid-take -- still leaves behind a valid, playable file
@@ -376,6 +391,7 @@ pub(crate) struct Reader<R> {
     sample_bytes: u16,
     data_start: u64,
     data_len: u64,
+    declared_len: u64,
 }
 
 struct Header {
@@ -383,6 +399,10 @@ struct Header {
     sample_bytes: u16,
     data_start: u64,
     data_len: u64,
+    /// What the header itself claimed, before [`recover_data_len`] may have
+    /// looked past it -- kept apart from `data_len` so a caller can tell
+    /// whether that happened at all. See [`Reader::header_mismatch`].
+    declared_len: u64,
 }
 
 /// Whether the bytes from `at` to `end` parse cleanly as zero or more WAV
@@ -546,6 +566,7 @@ fn parse_header<R: Read + Seek>(reader: &mut R) -> Result<Header> {
                 sample_bytes,
                 data_start,
                 data_len,
+                declared_len: declared,
             });
         }
 
@@ -564,6 +585,7 @@ impl<R: Read + Seek> Reader<R> {
             sample_bytes: header.sample_bytes,
             data_start: header.data_start,
             data_len: header.data_len,
+            declared_len: header.declared_len,
         })
     }
 
@@ -571,7 +593,7 @@ impl<R: Read + Seek> Reader<R> {
         self.spec
     }
 
-    fn block_align(&self) -> u64 {
+    pub(crate) fn block_align(&self) -> u64 {
         u64::from(self.sample_bytes) * u64::from(self.spec.channels.max(1))
     }
 
@@ -579,6 +601,37 @@ impl<R: Read + Seek> Reader<R> {
     /// [`parse_header`].
     pub(crate) fn duration(&self) -> u64 {
         self.data_len / self.block_align().max(1)
+    }
+
+    /// How many bytes of audio this take really holds -- recovered, the same
+    /// as [`Self::duration`] but in bytes rather than frames.
+    pub(crate) fn data_len(&self) -> u64 {
+        self.data_len
+    }
+
+    /// **The take's length in two tellings: what its header currently
+    /// claims, and what audio [`parse_header`] found readable** -- `None`
+    /// when they agree, which is the ordinary case. They disagree exactly
+    /// when [`Self::new`] had to recover this file's length itself (a
+    /// wrapped 32-bit RIFF size from before RF64 existed, or one a crash
+    /// left stale before it was ever patched), which every read of this take
+    /// -- playback, a waveform rebuild -- already looks past silently. This
+    /// is for a caller that wants to know the mismatch happened at all, and
+    /// fix the file on disk rather than only work around it in memory.
+    pub(crate) fn header_mismatch(&self) -> Option<(u64, u64)> {
+        if self.declared_len == self.data_len {
+            return None;
+        }
+
+        let block_align = self.block_align().max(1);
+        Some((self.declared_len / block_align, self.data_len / block_align))
+    }
+
+    /// The audio bytes exactly as they sit on disk, with no decoding -- for
+    /// [`super::file::repair`], which moves a take's real audio into a
+    /// freshly headed file without touching a single sample of it.
+    pub(crate) fn read_raw(&mut self, buf: &mut [u8]) -> Result<()> {
+        self.inner.read_exact(buf).context("Reading raw WAV audio")
     }
 
     pub(crate) fn seek(&mut self, frame: u64) -> Result<()> {
@@ -786,5 +839,73 @@ mod tests {
             5,
             "the declared size, not a fractional recovery"
         );
+    }
+
+    /// **A file whose header agrees with its own audio reports no
+    /// mismatch** -- the ordinary case, and what every take this crate itself
+    /// writes should always look like.
+    #[test]
+    fn an_ordinary_file_has_no_header_mismatch() {
+        let spec = spec(1, 32, SampleFormat::Float);
+        let mut cursor = Cursor::new(Vec::new());
+        let mut writer = Writer::new(&mut cursor, spec).unwrap();
+        writer.write_sample(0.5f32).unwrap();
+        writer.finalize().unwrap();
+
+        let reader = Reader::new(Cursor::new(cursor.into_inner())).unwrap();
+        assert_eq!(reader.header_mismatch(), None);
+    }
+
+    /// **A wrapped or stale header reports exactly what it claims against
+    /// what is really there** -- the pair [`super::file::check`] turns into a
+    /// reported issue, and [`super::file::repair`] rewrites from.
+    #[test]
+    fn a_wrapped_header_reports_its_own_mismatch() {
+        let spec = spec(2, 32, SampleFormat::Float);
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = Writer::new(&mut cursor, spec).unwrap();
+            for n in 0..100 {
+                writer.write_sample(n as f32).unwrap();
+            }
+            writer.finalize().unwrap();
+        }
+        let mut bytes = cursor.into_inner();
+        let data_at = bytes.windows(4).position(|w| w == b"data").unwrap();
+        bytes[data_at + 4..data_at + 8].copy_from_slice(&8u32.to_le_bytes());
+
+        let reader = Reader::new(Cursor::new(bytes)).unwrap();
+        assert_eq!(reader.header_mismatch(), Some((1, 50)));
+    }
+
+    /// **Raw bytes copied straight through read back as the samples they
+    /// encode** -- what [`super::file::repair`] relies on to move a take's
+    /// audio without decoding it.
+    #[test]
+    fn raw_bytes_written_through_round_trip_as_samples() {
+        let spec = spec(2, 32, SampleFormat::Float);
+        let mut source = Cursor::new(Vec::new());
+        {
+            let mut writer = Writer::new(&mut source, spec).unwrap();
+            for n in 0..40 {
+                writer.write_sample(n as f32 / 4.0).unwrap();
+            }
+            writer.finalize().unwrap();
+        }
+
+        let mut reader = Reader::new(Cursor::new(source.into_inner())).unwrap();
+        let mut audio = vec![0u8; reader.data_len() as usize];
+        reader.read_raw(&mut audio).unwrap();
+
+        let mut dest = Cursor::new(Vec::new());
+        let mut writer = Writer::new(&mut dest, spec).unwrap();
+        writer.write_raw(&audio).unwrap();
+        writer.finalize().unwrap();
+
+        let mut copy = Reader::new(Cursor::new(dest.into_inner())).unwrap();
+        assert_eq!(copy.header_mismatch(), None);
+        let expected: Vec<f32> = (0..40).map(|n| n as f32 / 4.0).collect();
+        let read: Vec<f32> = copy.samples::<f32>().collect::<Result<_, _>>().unwrap();
+        assert_eq!(read, expected);
     }
 }
