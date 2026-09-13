@@ -293,7 +293,7 @@ impl SessionConfig {
                         <button
                             ref={self.remove_anchor.clone()}
                             type="button"
-                            class={classes!("btn", self.arm_remove.then_some("active"))}
+                            class={classes!("btn", "btn-danger", self.arm_remove.then_some("active"))}
                             onclick={ctx.link().callback(|_: MouseEvent| Msg::ArmRemove(true))}
                             title={self.l10n.text("session-remove-hint")}
                             data-test="session-remove"
