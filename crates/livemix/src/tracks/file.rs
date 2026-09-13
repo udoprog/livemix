@@ -685,45 +685,77 @@ pub(crate) fn rebuild_peaks(
     Ok(peaks.finish())
 }
 
-/// Paths a `load_peaks` call is already warning about and rebuilding, so a
-/// burst of asks racing the same broken summary -- one per visible part of a
-/// take, all landing on the same disk read within the same moment -- warns
-/// once rather than once per asker (70741b5e: a lane sends one
-/// `SnippetPeaks` ask per `(snippet, part)`, and none of them coalesce).
-/// Held only for the span of one `load_peaks` call, not across calls: a
-/// summary that is still broken next time something asks is worth saying
-/// again, since nothing else is telling that story any more by then.
-static WARNING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
-    std::sync::LazyLock::new(Default::default);
+/// The most recent warning [`load_peaks`] logged for a path, so the same
+/// failure on the same file is reported once and not again until something
+/// about it actually changes: a different error, or the file itself changed
+/// underneath it (a `Repair`, or a `Rebuild` that succeeds and stores a fresh
+/// summary). Checking and recording happen under the one lock as a single
+/// step, so this also still coalesces a burst of concurrent asks racing the
+/// same broken summary -- one per visible part of a take, all landing on the
+/// same disk read within the same moment (70741b5e: a lane sends one
+/// `SnippetPeaks` ask per `(snippet, part)`, and none of them coalesce on
+/// their own). Whichever asker's check-and-record runs first is the one that
+/// logs; every other one, however soon after, already finds its own
+/// signature sitting there.
+///
+/// Unlike the concurrent-only guard this replaces, nothing here is released
+/// when a `load_peaks` call ends. A take whose audio cannot be rebuilt never
+/// gets a stored summary, so without this the same broken read would warn
+/// again on every later ask -- a pan, a zoom, the lane's `MAX_EMPTY_RETRIES`
+/// re-asks, a reload (ef1eb8fc).
+static WARNED: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, Signature>>,
+> = std::sync::LazyLock::new(Default::default);
 
-/// Claim `path` for the warning `load_peaks` is about to log, or `None` if a
-/// concurrent call already claimed it and has not finished yet. Releases the
-/// claim on drop.
-struct Claim<'a>(&'a Path);
+/// What made a path's last-logged warning worth logging, so a repeat that
+/// still matches this exactly can be told apart from something actually new.
+#[derive(Clone, PartialEq, Eq)]
+struct Signature {
+    /// Which of `load_peaks`'s two warnings this was -- kept apart so a read
+    /// failure and a store failure for the same path never look like each
+    /// other's repeat.
+    kind: &'static str,
+    error: String,
+    /// A hash of the bytes that were actually read, when there were any --
+    /// `None` for an error that kept the file from being read at all. Two
+    /// failures with identical error text but different bytes underneath (a
+    /// `Repair` or `Rebuild` that changed the file without fixing it) still
+    /// count as different: this is the part of the signature that notices a
+    /// file was touched even when the error it produces reads the same.
+    content: Option<u64>,
+}
 
-impl Drop for Claim<'_> {
-    fn drop(&mut self) {
-        WARNING
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(self.0);
+impl Signature {
+    fn new(kind: &'static str, error: &impl std::fmt::Debug, content: Option<&[u8]>) -> Self {
+        use std::hash::{Hash, Hasher};
+
+        Self {
+            kind,
+            error: format!("{error:?}"),
+            content: content.map(|bytes| {
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                bytes.hash(&mut hasher);
+                hasher.finish()
+            }),
+        }
     }
 }
 
-fn claim_warning(path: &Path) -> Option<Claim<'_>> {
-    let mut claimed = WARNING
+/// Whether `path`'s warning matching `signature` is worth logging -- true the
+/// first time this exact signature is seen for `path`, false for a repeat of
+/// it. Records `signature` either way, so the next call has something to
+/// compare against.
+fn should_warn(path: &Path, signature: Signature) -> bool {
+    let mut warned = WARNED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-    let got = claimed.insert(path.to_path_buf());
-    drop(claimed);
-
-    // `then_some` would build `Claim(path)` unconditionally, even on the
-    // `false` branch -- and immediately drop the one it built there, which
-    // reaches back into `WARNING` for its own `remove` while this call is
-    // still the one holding it. `then`, lazy, never constructs it at all
-    // unless `got` is true.
-    got.then(|| Claim(path))
+    if warned.get(path) == Some(&signature) {
+        false
+    } else {
+        warned.insert(path.to_path_buf(), signature);
+        true
+    }
 }
 
 /// Load a take's summary, rebuilding it from the audio if it is not there or
@@ -741,25 +773,18 @@ pub(crate) fn load_peaks(
 
     let path = peaks_path(directory, stem);
 
-    // Held across the rebuild and store below too, not just the read that
-    // found the summary broken -- that whole span is the race a concurrent
-    // asker can land inside of.
-    let mut claim = None;
-
     match storage.read(&path) {
         Ok(bytes) => match Peaks::from_storage(&bytes) {
             Ok(peaks) => return Ok(peaks),
             Err(error) => {
-                claim = claim_warning(&path);
-                if claim.is_some() {
+                if should_warn(&path, Signature::new("read", &error, Some(&bytes))) {
                     tracing::warn!(?path, ?error, "Rebuilding an unreadable waveform summary");
                 }
             }
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
-            claim = claim_warning(&path);
-            if claim.is_some() {
+            if should_warn(&path, Signature::new("read", &error, None)) {
                 tracing::warn!(?path, ?error, "Rebuilding an unreadable waveform summary");
             }
         }
@@ -769,11 +794,10 @@ pub(crate) fn load_peaks(
 
     if let Ok(bytes) = peaks.to_storage()
         && let Err(error) = storage.write(&path, &bytes)
+        && should_warn(&path, Signature::new("store", &error, None))
     {
         tracing::warn!(?path, ?error, "Could not store the rebuilt summary");
     }
-
-    drop(claim);
 
     Ok(peaks)
 }
@@ -1016,10 +1040,12 @@ pub(crate) fn repair(storage: &dyn Storage, directory: &Path, file: &str) -> Res
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use api::RecordingId;
 
     use super::{
-        LIVE_MAX_BUCKETS, PEAK_LEVELS, PeakWriter, Peaks, civil_from_days, level_for,
+        LIVE_MAX_BUCKETS, PEAK_LEVELS, PeakWriter, Peaks, civil_from_days, level_for, load_peaks,
         max_take_frames, publish_progress, stem,
     };
 
@@ -1367,6 +1393,144 @@ mod tests {
                 api::peak_level(want) as usize
             );
         }
+    }
+
+    /// A `tracing` writer that just remembers everything logged through it,
+    /// as text -- there is no other way from here to tell "warned once" from
+    /// "warned on every ask" apart.
+    #[derive(Clone, Default)]
+    struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl Capture {
+        fn take(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    impl std::io::Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
+        type Writer = Capture;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    /// **A broken summary's warning does not repeat across separate asks,
+    /// only within a burst of concurrent ones.** 70741b5e's guard coalesces a
+    /// burst of concurrent asks racing the same broken summary, but releases
+    /// its claim the moment one `load_peaks` call ends -- so a second,
+    /// *later* call for a file that is still exactly as broken used to warn
+    /// all over again. This is the sequential case that guard never covered;
+    /// see `concurrent_asks_for_a_broken_summary_warn_only_once`
+    /// (`crate::web::tests`) for the concurrent one (ef1eb8fc).
+    #[test]
+    fn a_broken_summarys_warning_does_not_repeat_across_separate_asks() {
+        use crate::storage::{Memory, Storage};
+
+        let storage = Memory::new();
+        let dir = Path::new("/asks");
+
+        // A RIFF/WAVE header that never reaches a `fmt ` or `data` chunk --
+        // genuinely unrebuildable, the same fixture
+        // `a_broken_takes_load_error_reads_the_same_on_every_attempt`
+        // (`crate::web::tests`) uses for a load that fails the same way
+        // every time. The take never gets fixed between asks, so nothing
+        // here should ever tell a later ask apart from an earlier one.
+        storage
+            .write(&dir.join("broken.wav"), b"RIFF\x04\0\0\0WAVE")
+            .unwrap();
+        storage
+            .write(&dir.join("broken.peaks"), b"not a peaks file")
+            .unwrap();
+
+        let capture = Capture::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(capture.clone())
+            .with_ansi(false)
+            .finish();
+
+        tracing::subscriber::with_default(subscriber, || {
+            for attempt in 0..3 {
+                let result = load_peaks(&storage, dir, "broken.wav", api::SampleFormat::Float32);
+                assert!(
+                    result.is_err(),
+                    "attempt {attempt}: the WAV cannot be rebuilt either"
+                );
+            }
+        });
+
+        let log = capture.take();
+        assert_eq!(
+            log.matches("Rebuilding an unreadable waveform summary")
+                .count(),
+            1,
+            "a later ask for the same still-broken file should not warn again: {log}"
+        );
+    }
+
+    /// **A summary that changes underneath it, even into a different kind of
+    /// broken, is worth warning about again** -- the part of
+    /// [`super::Signature`] a repeated error message alone would miss: the
+    /// corrupt bytes here read differently each time, so only the content
+    /// hash, not the (identically-worded) decode error, tells the second
+    /// break from the first (ef1eb8fc).
+    #[test]
+    fn a_changed_summary_warns_again_even_though_the_wav_did_not_change() {
+        use crate::storage::{Memory, Storage};
+
+        let storage = Memory::new();
+        let dir = Path::new("/asks");
+
+        storage
+            .write(&dir.join("changed.wav"), b"RIFF\x04\0\0\0WAVE")
+            .unwrap();
+        storage
+            .write(&dir.join("changed.peaks"), b"not a peaks file")
+            .unwrap();
+
+        let capture = Capture::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(capture.clone())
+            .with_ansi(false)
+            .finish();
+
+        tracing::subscriber::with_default(subscriber, || {
+            for _ in 0..2 {
+                assert!(
+                    load_peaks(&storage, dir, "changed.wav", api::SampleFormat::Float32).is_err()
+                );
+            }
+
+            // Still corrupt, but not the same bytes -- as if a `Repair` or a
+            // `Rebuild` touched the file without actually fixing it.
+            storage
+                .write(
+                    &dir.join("changed.peaks"),
+                    b"still not a peaks file, but different",
+                )
+                .unwrap();
+
+            assert!(load_peaks(&storage, dir, "changed.wav", api::SampleFormat::Float32).is_err());
+        });
+
+        let log = capture.take();
+        assert_eq!(
+            log.matches("Rebuilding an unreadable waveform summary")
+                .count(),
+            2,
+            "the summary changing underneath it should be worth a second warning: {log}"
+        );
     }
 
     mod check_and_repair {
