@@ -202,7 +202,7 @@ impl Player {
         loop {
             let count = read.frames * channels;
             let target = Arc::get_mut(&mut samples)
-                .expect("sole owner while decoding")
+                .context("lost sole ownership of the take while decoding")?
                 .get_mut(at..at + count)
                 .context("completed WAV decoded past its declared length")?;
             for (slot, &sample) in target.iter_mut().zip(&block[..count]) {
