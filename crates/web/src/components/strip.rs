@@ -23,7 +23,7 @@ use crate::l10n::{L10n, args};
 use crate::state::{self, BusInput, Change, Listener};
 use crate::ui::{
     Carry, ContextMenu, Help, MenuItem, OpenWindows, Over, RoutingAxis, RoutingEnd, RoutingFilter,
-    RoutingKind, RoutingSignal, RulesFilter, WindowKind,
+    RoutingKind, RoutingSignal, RulesFilter, WindowKind, press,
 };
 use crate::wheel::Notch;
 
@@ -2377,8 +2377,11 @@ impl Component for Strip {
                             (lifted == Some(id)).then_some("dragging"),
                         )}
                         {title}
+                        role="button"
+                        tabindex="0"
                         draggable="true"
                         onclick={onopen}
+                        onkeydown={press()}
                         {oncontextmenu}
                         ref={anchor}
                         {ondragstart}
@@ -2463,10 +2466,13 @@ impl Component for Strip {
                                 "strip-chain-before-fader"
                             }).as_str()),
                         ])))}
+                        role={adding.then_some("button")}
+                        tabindex={adding.then_some("0")}
                         {ondragover}
                         {ondragleave}
                         {ondrop}
                         onclick={onclick.unwrap_or_default()}
+                        onkeydown={adding.then(press)}
                         data-test="plugin-drop-zone"
                     >
                         if adding {

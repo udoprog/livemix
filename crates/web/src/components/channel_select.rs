@@ -8,6 +8,7 @@ use yew::virtual_dom::VList;
 
 use crate::ctx::use_ctx;
 use crate::l10n::L10n;
+use crate::ui::press;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct ChannelSelectProps {
@@ -123,7 +124,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
         });
 
         html.push(html! {
-            <section {class} {onclick}>{l10n.text("channel-back")}</section>
+            <section {class} role="button" tabindex="0" {onclick} onkeydown={press()}>{l10n.text("channel-back")}</section>
         });
     } else {
         if !current
@@ -159,7 +160,14 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
                 let title = channel.title();
 
                 html.push(html! {
-                    <section class={classes!(class.clone(), (props.value == channel).then_some("active"))} {onclick} {title}>
+                    <section
+                        class={classes!(class.clone(), (props.value == channel).then_some("active"))}
+                        role="button"
+                        tabindex="0"
+                        {onclick}
+                        onkeydown={press()}
+                        {title}
+                    >
                         {channel.as_repr()}
                     </section>
                 });
@@ -223,7 +231,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
                 });
 
                 html.push(html! {
-                    <section {class} {onclick}>{l10n.text(title)}</section>
+                    <section {class} role="button" tabindex="0" {onclick} onkeydown={press()}>{l10n.text(title)}</section>
                 });
             }
         }

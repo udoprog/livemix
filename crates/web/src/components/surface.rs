@@ -14,6 +14,7 @@ use crate::components::{
 };
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
+use crate::ui::press;
 
 /// How far the pointer moves before a press becomes a drag. The same threshold
 /// the window manager uses, so a gesture means the same thing in both places.
@@ -313,8 +314,11 @@ impl Component for Surface {
                             class="surface-remove"
                             data-test="surface-remove"
                             title={self.l10n.text("surface-remove")}
+                            role="button"
+                            tabindex="0"
                             onpointerdown={self.stop.clone()}
                             onclick={onremove}
+                            onkeydown={press()}
                         >
                             <icon name="trash" class="surface-remove-glyph" />
                         </span>

@@ -2,6 +2,7 @@ use yew::prelude::*;
 
 use crate::ctx::use_ctx;
 use crate::l10n::L10n;
+use crate::ui::press;
 
 /// An icon-based connection toggle used in the routing matrix in place of a
 /// native checkbox. A connected cell shows a link glyph in the primary colour;
@@ -44,7 +45,7 @@ pub(crate) fn link_toggle(props: &LinkToggleProps) -> Html {
         .unwrap_or_else(|| AttrValue::from(l10n.text(default_title)));
 
     html! {
-        <div {class} {onclick} {title}>
+        <div {class} role="button" tabindex="0" {onclick} onkeydown={press()} {title}>
             <icon name={icon} />
         </div>
     }

@@ -13,7 +13,7 @@ use crate::components::{
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
-use crate::ui::ContextMenu;
+use crate::ui::{ContextMenu, press};
 use api::Style;
 
 /// What an empty slot at the end of a run of strips adds when pressed.
@@ -1123,8 +1123,11 @@ impl Mix {
                         (self.view.landing() == Some(Landing::Page(group, to))).then_some("target"),
                     )}
                     aria-current={active.then_some("true")}
+                    role="button"
+                    tabindex="0"
                     {title}
                     {onclick}
+                    onkeydown={press()}
                     {ondragover}
                     {ondragleave}
                     {ondrop}
