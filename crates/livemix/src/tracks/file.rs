@@ -586,6 +586,42 @@ fn fold_block(from: &[f32], out: &mut [f32], width: usize, channels: usize) {
     }
 }
 
+/// Report every bucket `peaks` has newly closed since `published`.
+///
+/// **Starts back over from index 0 the moment `peaks`'s finest bucket
+/// changes**, rather than carrying on from the old count. [`PeakWriter`]
+/// decimates once a take crosses `LIVE_MAX_BUCKETS`, halving what it holds at
+/// the finest level and doubling the bucket in place -- every count and every
+/// index already reported named a stretch in the *old*, finer numbering, and
+/// replaying it against buckets now counted the new way lands on the wrong
+/// stretch of the take. What sits at index 0 after a decimation is still the
+/// true start of the take (decimation folds the existing buffer, it does not
+/// replace it with a new one), so re-seeding from there is enough: the caller
+/// on the receiving end resets the same way, on the same signal, and the two
+/// stay in step. See `Cache::extend_progress` and
+/// `progress_reseeds_at_the_start_when_a_take_decimates` below.
+fn publish_progress(
+    peaks: &PeakWriter,
+    published: &mut usize,
+    bucket_seen: &mut u32,
+    progress: &mut impl FnMut(u32, u8, &[f32], &[f32]),
+) {
+    let (bucket, channels) = peaks.shape();
+
+    if bucket != *bucket_seen {
+        *bucket_seen = bucket;
+        *published = 0;
+    }
+
+    let closed = peaks.closed();
+
+    if closed > *published {
+        let (min, max) = peaks.since(*published);
+        progress(bucket, channels, min, max);
+        *published = closed;
+    }
+}
+
 /// Rebuild a take's summary by reading its audio, calling `progress` with
 /// each newly-closed stretch of the finest level as it is read -- the same
 /// shape [`PeakWriter::since`] hands a live take's writer, so a caller that
@@ -603,13 +639,15 @@ pub(crate) fn rebuild_peaks(
     let mut block = [0.0f32; 4096];
     let mut n = 0;
     let mut published = 0usize;
+    let mut bucket_seen = peaks.shape().0;
 
     let scale = format.scale();
 
     let mut fold = |sample: Result<f32>,
                     peaks: &mut PeakWriter,
                     n: &mut usize,
-                    published: &mut usize|
+                    published: &mut usize,
+                    bucket_seen: &mut u32|
      -> Result<()> {
         block[*n] = sample?;
         *n += 1;
@@ -617,14 +655,7 @@ pub(crate) fn rebuild_peaks(
         if *n == block.len() {
             peaks.push(&block);
             *n = 0;
-
-            let closed = peaks.closed();
-            if closed > *published {
-                let (min, max) = peaks.since(*published);
-                let (bucket, channels) = peaks.shape();
-                progress(bucket, channels, min, max);
-                *published = closed;
-            }
+            publish_progress(peaks, published, bucket_seen, &mut progress);
         }
 
         Ok(())
@@ -637,24 +668,19 @@ pub(crate) fn rebuild_peaks(
                 &mut peaks,
                 &mut n,
                 &mut published,
+                &mut bucket_seen,
             )?;
         }
     } else {
         for sample in reader.samples::<i32>() {
             let sample = sample.context("Reading a sample").map(|s| s as f32 / scale);
-            fold(sample, &mut peaks, &mut n, &mut published)?;
+            fold(sample, &mut peaks, &mut n, &mut published, &mut bucket_seen)?;
         }
     }
 
     let whole = n - (n % usize::from(channels.max(1)));
     peaks.push(&block[..whole]);
-
-    let closed = peaks.closed();
-    if closed > published {
-        let (min, max) = peaks.since(published);
-        let (bucket, channels) = peaks.shape();
-        progress(bucket, channels, min, max);
-    }
+    publish_progress(&peaks, &mut published, &mut bucket_seen, &mut progress);
 
     Ok(peaks.finish())
 }
@@ -721,7 +747,7 @@ mod tests {
 
     use super::{
         LIVE_MAX_BUCKETS, PEAK_LEVELS, PeakWriter, Peaks, civil_from_days, level_for,
-        max_take_frames, stem,
+        max_take_frames, publish_progress, stem,
     };
 
     /// **A take that does not fit is folded, not restrided.**
@@ -976,6 +1002,75 @@ mod tests {
         let (min, max) = writer.since(0);
         assert_eq!(max.iter().copied().fold(f32::NEG_INFINITY, f32::max), 1.0);
         assert_eq!(min.iter().copied().fold(f32::INFINITY, f32::min), -1.0);
+    }
+
+    /// **A rebuild's progress survives a decimation instead of describing the
+    /// wrong stretch of the take.** A report taken before the writer
+    /// decimates names bucket indices in the old, finer numbering; replaying
+    /// it once the bucket has doubled, as [`super::Cache::extend_progress`]
+    /// does downstream, has to notice the change and start over from index 0
+    /// rather than carry the old count forward onto buckets that no longer
+    /// mean what they meant. This drives [`publish_progress`] -- what
+    /// `rebuild_peaks` actually calls -- across a real decimation and checks
+    /// the replayed result against the writer's own truth.
+    #[test]
+    fn progress_reseeds_at_the_start_when_a_take_decimates() {
+        let mut writer = PeakWriter::new(1);
+        writer.peaks.bucket = 1;
+
+        let mut block = vec![0.0f32; LIVE_MAX_BUCKETS * 2 + 16];
+
+        for (at, sample) in block.iter_mut().enumerate() {
+            *sample = (at % 7) as f32 - 3.0;
+        }
+
+        let mut published = 0usize;
+        let mut bucket_seen = writer.shape().0;
+        let mut reports: Vec<(u32, u8, Vec<f32>, Vec<f32>)> = Vec::new();
+
+        // A block at a time, the way `rebuild_peaks` itself calls in --
+        // enough passes that more than one report is taken, and that at
+        // least one of them straddles the decimation.
+        for chunk in block.chunks(4_096) {
+            writer.push(chunk);
+
+            publish_progress(
+                &writer,
+                &mut published,
+                &mut bucket_seen,
+                &mut |bucket, channels, min, max| {
+                    reports.push((bucket, channels, min.to_vec(), max.to_vec()));
+                },
+            );
+        }
+
+        assert!(
+            reports.iter().any(|(bucket, ..)| *bucket != reports[0].0),
+            "the take never actually crossed a decimation, so this proves nothing"
+        );
+
+        // Replay the reports the way `Cache::extend_progress` does: reset to
+        // empty the moment the bucket changes, append otherwise.
+        let mut replayed = Peaks::new(reports[0].0, reports[0].1);
+
+        for (bucket, channels, min, max) in &reports {
+            if replayed.bucket != *bucket || replayed.channels != *channels {
+                replayed = Peaks::new(*bucket, *channels);
+            }
+
+            if let Some(level) = replayed.levels.first_mut() {
+                level.min.extend_from_slice(min);
+                level.max.extend_from_slice(max);
+            }
+        }
+
+        let (truth_min, truth_max) = writer.since(0);
+
+        assert_eq!(
+            replayed.levels[0].min, truth_min,
+            "the replayed progress does not match the take's real finest level"
+        );
+        assert_eq!(replayed.levels[0].max, truth_max);
     }
 
     /// The coarsest level that is still at least as fine as asked for.
