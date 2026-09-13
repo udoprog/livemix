@@ -384,8 +384,18 @@ impl WindowManager {
         let target = player.target;
         let item = player.item;
 
+        // A poll answers (None, None) for as long as nothing is attached --
+        // which is also the shape of the answer the moment a load failed and
+        // stayed failed. Only a response actually carrying something, one way
+        // or the other, gets to say what the error is; otherwise the next
+        // poll after a load failure would silently clear it again.
+        let answered = response.player.is_some() || response.error.is_some();
+
         player.state = response.player;
-        player.error = response.error;
+
+        if answered {
+            player.error = response.error;
+        }
 
         if starting {
             self.global.control_take_player(

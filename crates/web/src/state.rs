@@ -5485,6 +5485,15 @@ impl Global {
                         match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
                             Ok(response) => on_state.emit(response),
                             Err(error) => {
+                                // A raw-packet failure never reaches the desk's
+                                // own TakePlayerResponse.error, so the player
+                                // would otherwise spin forever on a load this
+                                // broken -- tell it directly, and still log the
+                                // failure where every other request's does.
+                                on_state.emit(api::TakePlayerResponse {
+                                    player: None,
+                                    error: Some(error.to_string()),
+                                });
                                 state.errors.emit(Error::new(Message::PlayingTake, error))
                             }
                         }
