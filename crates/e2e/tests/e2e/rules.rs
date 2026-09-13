@@ -33,6 +33,12 @@ const RULE_NO_MATCHES: &str = "[data-test='rule-no-matches']";
 /// folded and says so on the press.
 const INSPECTOR_ROW: &str = ".rules-matches [data-test='inspector-open']";
 
+/// The press beside a narrowed row that widens it back to the whole Inspector,
+/// and the window that opens.
+const INSPECTOR_WHOLE: &str = ".rules-matches [data-test='inspector-whole']";
+const INSPECTOR_WINDOW: &str = "[data-window='inspector']";
+const INSPECTOR_REVEALED: &str = "[data-window='inspector'] [data-test='inspector-open'].revealed";
+
 /// The device run on the source axis of the routing matrix, and the row of its
 /// line menu that opens the rules reaching that device.
 const FROM_DEVICE_MENU: &str = "[data-test='routing-line'][data-axis='from'][data-kind='device'] \
@@ -107,6 +113,48 @@ pub async fn a_rule_can_be_asked_for_again(
 
     driver.press_nth(RULE_REMOVE, 0).await?;
     driver.wait_count(RULE_INPUT, 0).await?;
+    Ok(())
+}
+
+/// **The Inspector's "show the whole thing" press is reached by keyboard too.**
+/// Focusing it and pressing Enter opens the full Inspector on that port, the
+/// same window a click on it opens - shown by that port's own row arriving
+/// revealed in it.
+#[tracing::instrument(skip_all)]
+pub async fn pressing_enter_on_inspector_whole_opens_it_same_as_a_click(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_rules(driver).await?;
+
+    driver.wait_count(RULE_ADD, 2).await?;
+    driver.press_nth(RULE_ADD, 0).await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+
+    let input = driver.find_one_by(RULE_INPUT).await?;
+    input.click().await?;
+    input.clear().await?;
+    input.send_keys("true\n").await?;
+
+    driver.wait_count(RULE_NO_MATCHES, 0).await?;
+
+    let whole = driver.find_first(By::Css(INSPECTOR_WHOLE)).await?;
+
+    ensure!(
+        whole.attr("tabindex").await? == "0",
+        "inspector-whole must be focusable"
+    );
+    ensure!(
+        whole.attr("role").await? == "button",
+        "inspector-whole must say what it is"
+    );
+
+    whole.focus().await?;
+    driver.press_key(Key::Enter).await?;
+
+    driver.wait_count(INSPECTOR_WINDOW, 1).await?;
+    driver.wait_count(INSPECTOR_REVEALED, 1).await?;
+
     Ok(())
 }
 
