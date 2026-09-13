@@ -26,7 +26,7 @@ use super::{
     TakeLocation, Ticker, WindowManager, args, classes, html, player_choices, player_target,
     timecode,
 };
-use crate::components::{Block, EntityTable, Swatch, Toggle, block_row, form};
+use crate::components::{Block, EntityTable, Swatch, Switch, block_row, form};
 use crate::state::recording_player_target;
 
 /// How often the open player asks its channel what it is doing.
@@ -676,14 +676,11 @@ impl WindowManager {
         let play_through = self.play_through();
 
         let toggle = html! {
-            <Toggle
-                class="btn"
+            <Switch
+                on={play_through}
+                onchange={ctx.link().callback(Msg::PlaylistPlayThrough)}
                 test="take-playlist-play-through"
-                pressed={play_through}
-                onclick={ctx.link().callback(move |_: MouseEvent| Msg::PlaylistPlayThrough(!play_through))}
-            >
-                {self.l10n.text("take-playlist-play-through")}
-            </Toggle>
+            />
         };
 
         html! {
