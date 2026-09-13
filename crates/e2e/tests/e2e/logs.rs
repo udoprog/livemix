@@ -304,7 +304,7 @@ pub async fn an_editor_error_opens_the_log_at_its_row(
 
     session.start_server().await?;
 
-    wait_for_line(driver, "Updating channel configuration", async || Ok(())).await?;
+    wait_for_line(driver, "WebSocket Error", async || Ok(())).await?;
 
     driver
         .find_one_by(By::XPath(LOGS_CLOSE))
@@ -325,7 +325,7 @@ pub async fn an_editor_error_opens_the_log_at_its_row(
         target
             .prop("textContent")
             .await?
-            .contains("Updating channel configuration"),
+            .contains("WebSocket Error"),
         "the highlighted row is not the error the mark stood for"
     );
 
