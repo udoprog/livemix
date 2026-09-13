@@ -1163,7 +1163,7 @@ impl Plugins {
 
             html! {
                 <button type="button" class="chip chip-dashed" {onclick} title={self.l10n.text("eq-add-band")}>
-                    {"+ Band"}
+                    <icon name="plus" />
                 </button>
             }
         });

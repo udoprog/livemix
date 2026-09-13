@@ -2143,7 +2143,7 @@ impl Component for Strip {
             Block::new("plugins", "plugins", title)
                 .body(html! {
                     <>
-                        <span>{"FX"}</span>
+                        <span>{self.l10n.text("strip-fx-label")}</span>
                         <span class="plugin-count">{count}</span>
                     </>
                 })

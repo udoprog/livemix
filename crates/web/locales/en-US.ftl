@@ -612,6 +612,7 @@ strip-fx = Plugin chain: { $count ->
         [one] { $count } enabled effect
        *[other] { $count } enabled effects
     }. Click to open the editor.
+strip-fx-label = FX
 strip-chain-slot-engaged = { $effect }: { $position }. Click to open its settings, or the power button to bypass it.
 strip-chain-slot-bypassed = { $effect }: { $position }. Click to open its settings, or the power button to engage it.
 strip-chain-before-fader = runs before the fader (red tint)
