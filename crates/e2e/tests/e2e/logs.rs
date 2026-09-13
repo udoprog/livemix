@@ -34,6 +34,10 @@ const LEVEL_COST: &str = "[data-test='logs-level-cost']";
 /// whether anything is remembered.
 const LOGS_CLOSE: &str = "//*[@data-window='logs']//*[@data-test='window-close']";
 
+/// The toolbar's error mark, and the row a jump lands on and highlights.
+const ERROR_MARK: &str = "[data-test='toolbar-error']";
+const TARGET_LINE: &str = "[data-test='logs-target']";
+
 /// Open the window and narrow it to one test's own lines.
 async fn open_logs(driver: &TestDriver, marker: &str) -> Result<()> {
     driver.wait_page("page-mix").await?;
@@ -273,6 +277,59 @@ pub async fn a_long_line_wraps_rather_than_running_off_the_side(
         "the list is {drawn}px wide and holds {whole}px of line, so the long \
          one is running off the side instead of wrapping"
     );
+
+    Ok(())
+}
+
+/// **An editor error appears in the log, and the toolbar mark opens it at that
+/// row.** The refusal itself is the same one `rules::a_rule_can_be_asked_for_
+/// again` raises -- a request the connection drops out from under, which is a
+/// genuine editor error rather than anything written straight into the ring --
+/// but here it is the log entry and the mark's own press that are under test,
+/// not the request that failed.
+#[tracing::instrument(skip_all)]
+pub async fn an_editor_error_opens_the_log_at_its_row(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.open_window(LOGS_ENTRY).await?;
+    driver.wait_count(LOGS_WINDOW, 1).await?;
+
+    session.stop_server().await?;
+    driver.find_one_by(LOGS_FOLDER).await?.click().await?;
+
+    driver.wait_count(ERROR_MARK, 1).await?;
+
+    session.start_server().await?;
+
+    wait_for_line(driver, "Updating channel configuration", async || Ok(())).await?;
+
+    driver
+        .find_one_by(By::XPath(LOGS_CLOSE))
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(LOGS_WINDOW, 0).await?;
+
+    driver.find_one_by(ERROR_MARK).await?.click().await?;
+
+    driver.wait_count(LOGS_WINDOW, 1).await?;
+    driver.wait_count(TARGET_LINE, 1).await?;
+    driver.wait_count(ERROR_MARK, 0).await?;
+
+    let target = driver.find_one_by(TARGET_LINE).await?;
+
+    ensure!(
+        target
+            .prop("textContent")
+            .await?
+            .contains("Updating channel configuration"),
+        "the highlighted row is not the error the mark stood for"
+    );
+
+    driver.snapshot("logs-jump").await?;
 
     Ok(())
 }

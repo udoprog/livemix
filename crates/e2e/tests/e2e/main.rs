@@ -605,6 +605,7 @@ e2e::harness! {
         the_level_reaches_the_server_and_is_remembered,
         a_search_is_taken_back_by_the_button_beside_it,
         a_long_line_wraps_rather_than_running_off_the_side,
+        an_editor_error_opens_the_log_at_its_row,
     },
     meters::{
         fixed_meter_colors_survive_theme_changes,
