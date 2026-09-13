@@ -52,6 +52,7 @@ mod help;
 mod keyboard;
 mod keys;
 mod language;
+mod library;
 mod logs;
 mod matrix;
 mod meters;
@@ -595,6 +596,9 @@ e2e::harness! {
     },
     language::{
         the_language_picker_lists_the_locales_livemix_ships,
+    },
+    library::{
+        the_library_reads_like_its_siblings,
     },
     logs::{
         a_line_logged_while_the_window_is_open_arrives_in_it,
