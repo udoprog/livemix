@@ -686,10 +686,14 @@ impl Plugins {
             }
         };
 
+        let heading = (!matches!(plugin.kind, PluginKind::Eq))
+            .then(|| form::heading(&self.l10n, "fx-parameters", None));
+
         html! {
             <column class="plugin-editor" data-test="plugin-editor">
                 <div class={form::measured()}>
                     {self.name_row(ctx, plugin)}
+                    {heading}
                     {body}
                     {self.routing_panel(ctx, plugin)}
                 </div>

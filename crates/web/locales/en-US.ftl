@@ -1335,6 +1335,7 @@ fx-key-tap = Source tap
 fx-key-tap-hint = Where on the source strip this input reads
 fx-name = Name
 fx-name-hint = Custom label shown on the strip.
+fx-parameters = Parameters
 fx-routing = Routing
 fx-routing-hint = Configure this effect's channels and connections.
 fx-width = Channels
