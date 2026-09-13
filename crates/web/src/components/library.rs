@@ -10,13 +10,13 @@
 use std::rc::Rc;
 
 use api::RecordingId;
+use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{HtmlInputElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Choice, EntityTable, Select, TextInput};
+use crate::components::{Choice, EntityTable, Select, TextInput, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -207,7 +207,7 @@ impl Library {
                 </span>
 
                 <span class="entity-cell" data-test="library-when">
-                    {when(recording.started, &self.l10n)}
+                    {when(recording.started, self.l10n.text("library-when-unknown"))}
                 </span>
 
                 <span class="entity-cell">
@@ -460,7 +460,7 @@ impl Component for Library {
 
         html! {
             <column class="library-page" ref={self.root.clone()}>
-                <row class="library-filter form-reading-row">
+                <row class="library-filter">
                     <Select<String>
                         current={self.filter.clone()}
                         {options}
@@ -491,7 +491,7 @@ impl Component for Library {
                     </button>
 
                     if self.importing > 0 {
-                        <span data-test="library-importing">
+                        <span class="form-hint" data-test="library-importing">
                             {self.l10n.msg(
                                 "library-importing",
                                 &args([("count", self.importing.to_string())]),
@@ -500,11 +500,12 @@ impl Component for Library {
                     }
                 </row>
 
-                <div class={classes!("library-list", self.narrow.then_some("narrow"))}>
+                <div class="library-list">
                     <EntityTable
+                        class={classes!(self.narrow.then_some("narrow"))}
                         test="library-table"
                         columns="minmax(0, 1fr) auto auto auto minmax(0, 1fr) minmax(0, 1fr) auto"
-                        empty={shown.is_empty().then(|| self.l10n.text("library-empty"))}
+                        empty={shown.is_empty().then(|| self.l10n.text("library-none"))}
                         empty_test="library-none"
                     >
                         {for shown.iter().map(|recording| self.row(ctx, recording))}
@@ -513,25 +514,4 @@ impl Component for Library {
             </column>
         }
     }
-}
-
-/// **When a recording was made, in the reader's own zone**, as a date and a
-/// time. `started` arrives in epoch milliseconds; a recording with none set --
-/// only ever an import that predates this field -- reads as unknown rather
-/// than as the epoch.
-fn when(started: u64, l10n: &L10n) -> String {
-    if started == 0 {
-        return l10n.text("library-when-unknown").to_string();
-    }
-
-    let date = js_sys::Date::new(&JsValue::from_f64(started as f64));
-
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}",
-        date.get_full_year(),
-        date.get_month() + 1,
-        date.get_date(),
-        date.get_hours(),
-        date.get_minutes(),
-    )
 }

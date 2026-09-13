@@ -26,9 +26,8 @@ use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, Choice,
     Confirm, EntityTable, Face, LayoutEditor, Note, Number, PageMenu, RelatedItem, RelatedToolbar,
     Select, Shortcuts, StripLayout, StripTemplate, Switch, TapSelect, TemplateView, TextInput,
-    Toggle, form, include_current,
+    Toggle, form, include_current, when,
 };
-use wasm_bindgen::JsValue;
 
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
@@ -2417,7 +2416,7 @@ impl Settings {
                     </span>
 
                     <span class="entity-cell" data-test="retired-when">
-                        {when(take.at, &self.l10n)}
+                        {when(take.at * 1000, self.l10n.text("retired-when-unknown"))}
                     </span>
 
                     <span class="entity-cell" data-test="retired-size">{size(take.bytes)}</span>
@@ -3965,26 +3964,6 @@ fn peer_state_key(state: api::PeerState) -> &'static str {
         api::PeerState::Down => "peer-down",
         api::PeerState::Refused => "peer-refused",
     }
-}
-
-/// **When a take was set aside, in the reader's own zone**, as a date and a
-/// time: what is being worked out here is which run of livemix took it, and a
-/// clock with no day on it cannot answer that.
-fn when(at: u64, l10n: &L10n) -> String {
-    if at == 0 {
-        return l10n.text("retired-when-unknown").to_string();
-    }
-
-    let date = js_sys::Date::new(&JsValue::from_f64(at as f64 * 1000.0));
-
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}",
-        date.get_full_year(),
-        date.get_month() + 1,
-        date.get_date(),
-        date.get_hours(),
-        date.get_minutes(),
-    )
 }
 
 /// How much disk a set-aside take is holding, which is what somebody deciding

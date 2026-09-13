@@ -34,7 +34,8 @@
     overflow-wrap: anywhere;
 }
 
-.form.narrow .entity-table {
+.form.narrow .entity-table,
+.entity-table.narrow {
     grid-template-columns: minmax(0, 1fr);
 }
 

@@ -128,6 +128,9 @@ pub(crate) use self::clear_solo::ClearSolo;
 mod library;
 pub(crate) use self::library::Library;
 
+mod moment;
+pub(crate) use self::moment::when;
+
 mod seam;
 
 mod rta;

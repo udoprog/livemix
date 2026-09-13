@@ -1,3 +1,4 @@
+@use 'mixins' as *;
 @use 'variables' as *;
 
 .library-page {
@@ -7,15 +8,11 @@
 }
 
 .library-filter {
-    flex: 0 0 auto;
+    @include toolbar;
 }
 
 .library-list {
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
-
-    &.narrow .entity-table {
-        grid-template-columns: minmax(0, 1fr);
-    }
 }
