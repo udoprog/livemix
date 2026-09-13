@@ -3304,6 +3304,30 @@ async fn draw_take(
     api::DrawTakeResponse { taken }
 }
 
+/// One take's waveform window, preferring whatever a rebuild in progress has
+/// recomputed so far and falling back to the stored summary for the rest of
+/// it -- see [`crate::tracks::peaks::Cache::rebuilding_window`].
+async fn take_window(
+    cache: &crate::tracks::peaks::Cache,
+    storage: Arc<dyn Storage>,
+    directory: &std::path::Path,
+    placement: &crate::shared::Placement,
+    want: u32,
+    from: usize,
+    to: usize,
+) -> Option<crate::tracks::peaks::Window> {
+    if let Some(window) = cache
+        .rebuilding_window(storage.clone(), directory, placement, want, from, to)
+        .await
+    {
+        return Some(window);
+    }
+
+    cache
+        .window(storage, directory, placement, want, from, to)
+        .await
+}
+
 /// **One take's waveform, over the stretch the lane asked about.**
 async fn snippet_peaks(
     shared: &crate::shared::SharedState<'_>,
@@ -3337,8 +3361,34 @@ async fn snippet_peaks(
                 ..placement
             };
 
-            cache
-                .window(
+            take_window(
+                cache,
+                files.storage.clone(),
+                files.directory(),
+                &placement,
+                want,
+                from,
+                to,
+            )
+            .await
+            .map(|window| {
+                (
+                    window.bucket,
+                    window.channels,
+                    window.origin,
+                    window.min,
+                    window.max,
+                )
+            })
+        }
+        None => match shared.recording_placement(request.recording_id, request.offset, request.len)
+        {
+            None => None,
+            Some(placement) => {
+                let files = shared.track_files();
+
+                take_window(
+                    cache,
                     files.storage.clone(),
                     files.directory(),
                     &placement,
@@ -3356,32 +3406,6 @@ async fn snippet_peaks(
                         window.max,
                     )
                 })
-        }
-        None => match shared.recording_placement(request.recording_id, request.offset, request.len)
-        {
-            None => None,
-            Some(placement) => {
-                let files = shared.track_files();
-
-                cache
-                    .window(
-                        files.storage.clone(),
-                        files.directory(),
-                        &placement,
-                        want,
-                        from,
-                        to,
-                    )
-                    .await
-                    .map(|window| {
-                        (
-                            window.bucket,
-                            window.channels,
-                            window.origin,
-                            window.min,
-                            window.max,
-                        )
-                    })
             }
         },
     };
@@ -3752,6 +3776,28 @@ mod tests {
             rebuilt.to_storage().unwrap(),
             stale.to_storage().unwrap(),
             "the rebuild has to have actually replaced the stale summary"
+        );
+
+        assert!(
+            cache
+                .rebuilding_window(
+                    memory.clone(),
+                    std::path::Path::new("/takes"),
+                    &crate::shared::Placement {
+                        file: "take.wav".to_string(),
+                        format: api::SampleFormat::Float32,
+                        offset: 0,
+                        len: 4,
+                        recording: false,
+                    },
+                    64,
+                    0,
+                    1,
+                )
+                .await
+                .is_none(),
+            "a finished rebuild must not leave its progress behind, or the next \
+             one could be mistaken for one already running"
         );
     }
 

@@ -28,8 +28,8 @@ use crate::components::seam::Seamed;
 use crate::components::{Confirm, Format, MidiFormat};
 use crate::error::{Error, ErrorSink, Message};
 use crate::ui::{
-    ContextMenu, MenuItem, MenuRow, OpenWindows, SizeWatch, TakeFolder, TakeLocation, is_typing,
-    press,
+    ContextMenu, MenuItem, MenuRow, OpenWindows, SizeWatch, TakeFolder, TakeLocation, Ticker,
+    is_typing, press,
 };
 
 mod editor;
@@ -665,6 +665,10 @@ pub(crate) fn continues(was: &Ask, ask: &Ask) -> bool {
 /// anyway, so that a take nothing can ever be read for stops being asked about.
 const MAX_EMPTY_RETRIES: u32 = 5;
 
+/// How often a take being rebuilt is asked about again, so its lane keeps
+/// drawing over the old waveform as the rebuild reaches further into it.
+const REBUILD_POLL_MS: i32 = 150;
+
 /// **Whether an answer settles the ask it is for**, so it is safe to stop
 /// asking rather than a reason to ask again.
 ///
@@ -1016,6 +1020,7 @@ pub(crate) enum Msg {
     AddTakeToPlaylist(SnippetId),
     RebuildPeaks(api::RecordingId),
     PeaksRebuilt(api::RecordingId, api::RebuildPeaksResponse),
+    RebuildTick,
     EditorSeam(Seamed),
     Quantize,
     QuantizeWhat(bool),
@@ -1072,6 +1077,11 @@ pub(crate) struct Tracks {
     /// take's own menu can say so if it is reopened before the (possibly
     /// hours-long) reply arrives.
     rebuilding_peaks: HashSet<api::RecordingId>,
+    /// Polls `want_peaks` while [`Self::rebuilding_peaks`] holds anything, so
+    /// a take being rebuilt keeps drawing over its old waveform as the rebuild
+    /// reaches further into it, rather than sitting still until the one reply
+    /// that ends the rebuild. Absent otherwise -- nothing to poll for.
+    rebuild_ticker: Option<Ticker>,
     drag: Option<Drag>,
     clipboard: Vec<(SnippetId, u64, usize)>,
     track: Option<TrackId>,
@@ -1209,6 +1219,7 @@ impl Component for Tracks {
             key_note: None,
             selected: HashSet::new(),
             rebuilding_peaks: HashSet::new(),
+            rebuild_ticker: None,
             drag: None,
             picking: None,
             menu_lane: None,
@@ -2471,6 +2482,11 @@ impl Component for Tracks {
                     return false;
                 }
 
+                if self.rebuild_ticker.is_none() {
+                    self.rebuild_ticker =
+                        Some(Ticker::every(ctx, REBUILD_POLL_MS, || Msg::RebuildTick));
+                }
+
                 let link = ctx.link().clone();
                 self.global.rebuild_peaks(
                     recording_id,
@@ -2479,8 +2495,20 @@ impl Component for Tracks {
 
                 true
             }
+            Msg::RebuildTick => {
+                if self.rebuilding_peaks.is_empty() {
+                    return false;
+                }
+
+                self.want_peaks(ctx);
+                false
+            }
             Msg::PeaksRebuilt(recording_id, response) => {
                 self.rebuilding_peaks.remove(&recording_id);
+
+                if self.rebuilding_peaks.is_empty() {
+                    self.rebuild_ticker = None;
+                }
 
                 if !response.rebuilt {
                     self.errors.emit(Error::new(
@@ -2701,7 +2729,26 @@ impl Component for Tracks {
                     &tail.max,
                 );
 
-                self.want_peaks(ctx);
+                // A rebuilding take's own ask never changes, so chaining
+                // straight into another `want_peaks` pass here would ask
+                // again the instant this reply lands -- as fast as the round
+                // trip allows, rather than at `RebuildTick`'s pace. Leave it
+                // to the next tick; every other key still gets its usual
+                // immediate follow-up.
+                let rebuilding = !self.rebuilding_peaks.is_empty()
+                    && self
+                        .global
+                        .tracks()
+                        .borrow()
+                        .values()
+                        .find_map(|t| t.snippets.get(&key.0))
+                        .is_some_and(|snippet| {
+                            self.rebuilding_peaks.contains(&snippet.recording_id())
+                        });
+
+                if !rebuilding {
+                    self.want_peaks(ctx);
+                }
 
                 true
             }

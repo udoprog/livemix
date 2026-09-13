@@ -586,11 +586,15 @@ fn fold_block(from: &[f32], out: &mut [f32], width: usize, channels: usize) {
     }
 }
 
-/// Rebuild a take's summary by reading its audio.
+/// Rebuild a take's summary by reading its audio, calling `progress` with
+/// each newly-closed stretch of the finest level as it is read -- the same
+/// shape [`PeakWriter::since`] hands a live take's writer, so a caller that
+/// wants to draw this rebuild progressively can feed it the same way.
 pub(crate) fn rebuild_peaks(
     storage: &dyn Storage,
     path: &Path,
     format: api::SampleFormat,
+    mut progress: impl FnMut(u32, u8, &[f32], &[f32]),
 ) -> Result<Peaks> {
     let mut reader = open(storage, path)?;
 
@@ -598,16 +602,29 @@ pub(crate) fn rebuild_peaks(
     let mut peaks = PeakWriter::new(channels);
     let mut block = [0.0f32; 4096];
     let mut n = 0;
+    let mut published = 0usize;
 
     let scale = format.scale();
 
-    let mut fold = |sample: Result<f32>, peaks: &mut PeakWriter, n: &mut usize| -> Result<()> {
+    let mut fold = |sample: Result<f32>,
+                    peaks: &mut PeakWriter,
+                    n: &mut usize,
+                    published: &mut usize|
+     -> Result<()> {
         block[*n] = sample?;
         *n += 1;
 
         if *n == block.len() {
             peaks.push(&block);
             *n = 0;
+
+            let closed = peaks.closed();
+            if closed > *published {
+                let (min, max) = peaks.since(*published);
+                let (bucket, channels) = peaks.shape();
+                progress(bucket, channels, min, max);
+                *published = closed;
+            }
         }
 
         Ok(())
@@ -615,17 +632,29 @@ pub(crate) fn rebuild_peaks(
 
     if format.is_float() {
         for sample in reader.samples::<f32>() {
-            fold(sample.context("Reading a sample"), &mut peaks, &mut n)?;
+            fold(
+                sample.context("Reading a sample"),
+                &mut peaks,
+                &mut n,
+                &mut published,
+            )?;
         }
     } else {
         for sample in reader.samples::<i32>() {
             let sample = sample.context("Reading a sample").map(|s| s as f32 / scale);
-            fold(sample, &mut peaks, &mut n)?;
+            fold(sample, &mut peaks, &mut n, &mut published)?;
         }
     }
 
     let whole = n - (n % usize::from(channels.max(1)));
     peaks.push(&block[..whole]);
+
+    let closed = peaks.closed();
+    if closed > published {
+        let (min, max) = peaks.since(published);
+        let (bucket, channels) = peaks.shape();
+        progress(bucket, channels, min, max);
+    }
 
     Ok(peaks.finish())
 }
@@ -658,7 +687,7 @@ pub(crate) fn load_peaks(
         }
     }
 
-    let peaks = rebuild_peaks(storage, &directory.join(file), format)?;
+    let peaks = rebuild_peaks(storage, &directory.join(file), format, |_, _, _, _| {})?;
 
     if let Ok(bytes) = peaks.to_storage()
         && let Err(error) = storage.write(&path, &bytes)

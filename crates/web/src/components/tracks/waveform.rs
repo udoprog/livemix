@@ -1034,7 +1034,17 @@ impl Tracks {
 
                         let ask = self.ask_for(snippet, part, bucket);
 
-                        if self.drawn.get(&key) == Some(&ask) {
+                        // A finished take's own ask never changes just
+                        // because its summary is being rebuilt, so the drawn
+                        // check below would otherwise skip it for good the
+                        // moment it is first drawn. Asking again anyway is
+                        // what lets each pass pick up more of what the
+                        // rebuild has reached; `RebuildTick` is what drives a
+                        // pass to happen at all while nothing else about the
+                        // take is changing.
+                        let rebuilding = self.rebuilding_peaks.contains(&snippet.recording_id());
+
+                        if !rebuilding && self.drawn.get(&key) == Some(&ask) {
                             continue;
                         }
 

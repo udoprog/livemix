@@ -1,6 +1,6 @@
 //! Where a take's waveform comes from, and the only place it is read.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -37,6 +37,10 @@ pub(crate) struct Cache {
     /// Files a forced rebuild is already reading, so a second request for the
     /// same one answers rather than reading the audio twice at once.
     rebuilding: Mutex<HashSet<String>>,
+    /// How far a running rebuild has gotten, for whichever files are being
+    /// rebuilt -- the finest level only, grown as [`file::rebuild_peaks`]
+    /// reads through the audio. See [`Self::rebuilding_window`].
+    progress: Mutex<HashMap<String, Peaks>>,
 }
 
 impl Default for Cache {
@@ -46,6 +50,7 @@ impl Default for Cache {
             held: Mutex::new(Held::default()),
             capacity: CAPACITY,
             rebuilding: Mutex::new(HashSet::new()),
+            progress: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -108,6 +113,110 @@ impl Cache {
         })
     }
 
+    /// The stretch of a take's waveform a lane asked for, while a rebuild of
+    /// it is still running: whatever the rebuild has recomputed so far,
+    /// backed by the stored summary for the rest of the window -- so a
+    /// rebuild that fails partway never draws a gap where fresh data was
+    /// going to be, only the picture that was already there.
+    ///
+    /// `None` when `placement.file` has no rebuild running right now, or when
+    /// the rebuild in progress and the stored summary disagree about their
+    /// finest bucket or channel count -- a take long enough to have decimated
+    /// once already, caught mid a second rebuild that has not decimated yet
+    /// in turn. Either way the caller falls back to [`Self::window`], which
+    /// reads only the stored summary.
+    pub(crate) async fn rebuilding_window(
+        &self,
+        storage: Arc<dyn Storage>,
+        directory: &Path,
+        placement: &Placement,
+        want: u32,
+        from: usize,
+        to: usize,
+    ) -> Option<Window> {
+        let progress = self.progress.lock().get(&placement.file).cloned()?;
+
+        let level = file::level_for(progress.bucket, want);
+        let bucket = progress.bucket_at(level);
+        let stride = u64::from(bucket.max(1));
+
+        let want = u64::from(want.max(1));
+
+        let from_frames = placement
+            .offset
+            .saturating_add((from as u64).saturating_mul(want));
+
+        let to_frames = placement
+            .offset
+            .saturating_add((to as u64).saturating_mul(want))
+            .min(placement.offset.saturating_add(placement.len));
+
+        let start = (from_frames / stride) as usize;
+        let end = to_frames.div_ceil(stride) as usize;
+
+        let (mut min, mut max) = progress.fold_from(level, start, end);
+
+        let channels = usize::from(progress.channels.max(1));
+        let covered = min.len() / channels;
+        let boundary = start + covered;
+
+        if boundary < end {
+            let old = self
+                .load(
+                    storage,
+                    directory.to_owned(),
+                    placement.file.clone(),
+                    placement.format,
+                )
+                .await?;
+
+            if old.bucket != progress.bucket || old.channels != progress.channels {
+                return None;
+            }
+
+            let (old_min, old_max) = old.slice(level, boundary, end);
+            min.extend_from_slice(old_min);
+            max.extend_from_slice(old_max);
+        }
+
+        Some(Window {
+            bucket,
+            channels: progress.channels,
+            origin: start as u64 * stride,
+            min,
+            max,
+        })
+    }
+
+    /// Fold a rebuild's newly-closed buckets into whatever it has recomputed
+    /// so far for `file`.
+    fn extend_progress(&self, file: &str, bucket: u32, channels: u8, min: &[f32], max: &[f32]) {
+        if min.is_empty() {
+            return;
+        }
+
+        let mut progress = self.progress.lock();
+
+        let peaks = progress
+            .entry(file.to_owned())
+            .or_insert_with(|| Peaks::new(bucket, channels));
+
+        if peaks.bucket != bucket || peaks.channels != channels {
+            *peaks = Peaks::new(bucket, channels);
+        }
+
+        if let Some(level) = peaks.levels.first_mut() {
+            level.min.extend_from_slice(min);
+            level.max.extend_from_slice(max);
+        }
+    }
+
+    /// Forget a rebuild's progress, either because it is done or because
+    /// nothing is running for `file` and there is nothing to reset.
+    fn forget_progress(&self, file: &str) {
+        self.progress.lock().remove(file);
+    }
+
     /// One recording's summary, from memory if it is there and from the disk if
     /// it is not.
     async fn load(
@@ -156,12 +265,24 @@ impl Cache {
             return Ok(false);
         }
 
-        let outcome = {
+        // A retry after a failed attempt could still be sitting here.
+        self.forget_progress(&file);
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(u32, u8, Vec<f32>, Vec<f32>)>();
+
+        let read = {
             let file = file.clone();
             let directory = directory.clone();
 
             blocking::spawn("track-peaks-rebuild", move || {
-                let peaks = file::rebuild_peaks(&*storage, &directory.join(&file), format)?;
+                let peaks = file::rebuild_peaks(
+                    &*storage,
+                    &directory.join(&file),
+                    format,
+                    move |bucket, channels, min, max| {
+                        let _ = tx.send((bucket, channels, min.to_vec(), max.to_vec()));
+                    },
+                )?;
 
                 let stem = Path::new(&file)
                     .file_stem()
@@ -172,10 +293,22 @@ impl Cache {
 
                 anyhow::Ok(peaks)
             })
-            .await
         };
 
+        // Draining `rx` alongside the blocking read is what actually
+        // publishes progress as it happens rather than all at once at the
+        // end -- `tx` is dropped, and this loop ends with it, the moment
+        // `rebuild_peaks` returns inside the task above, win or lose.
+        let drain = async {
+            while let Some((bucket, channels, min, max)) = rx.recv().await {
+                self.extend_progress(&file, bucket, channels, &min, &max);
+            }
+        };
+
+        let (outcome, ()) = tokio::join!(read, drain);
+
         self.rebuilding.lock().remove(&file);
+        self.forget_progress(&file);
 
         let peaks = outcome??;
         self.put(file, Arc::new(peaks));
@@ -220,7 +353,7 @@ impl Cache {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     use std::path::Path;
     use std::sync::Arc;
 
@@ -412,6 +545,101 @@ mod tests {
         );
     }
 
+    /// **A rebuild in progress answers with its own data for the stretch it
+    /// has reached, and the stored summary for the rest of it** -- the lane
+    /// draws over itself progressively as the boundary moves, rather than
+    /// sitting on the old picture until the rebuild's one reply swaps the
+    /// whole thing at once.
+    #[tokio::test]
+    async fn a_rebuild_in_progress_splices_fresh_data_over_the_old() {
+        use crate::storage::{Memory, Storage};
+        use crate::tracks::file::{self, PeakWriter};
+
+        const DIRECTORY: &str = "/takes";
+        const STEM: &str = "20260902T090000-4f";
+        const BUCKETS: usize = 256;
+        const REBUILT: usize = 64;
+
+        let mut writer = PeakWriter::new(1);
+
+        for _ in 0..BUCKETS {
+            writer.push(&[-1.0; api::PEAK_BUCKET as usize]);
+        }
+
+        let old = writer.finish();
+
+        let memory = Memory::new();
+        let directory = Path::new(DIRECTORY);
+
+        file::store_peaks(&memory, directory, STEM, &old).expect("a summary");
+
+        let storage: Arc<dyn Storage> = Arc::new(memory);
+        let cache = Cache::default();
+        let file = file::wav_name(STEM);
+
+        // What a rebuild reading the same take would have reported so far --
+        // a different value, so the splice is easy to tell apart.
+        cache.extend_progress(
+            &file,
+            old.bucket,
+            old.channels,
+            &vec![1.0; REBUILT],
+            &vec![1.0; REBUILT],
+        );
+
+        let placement = crate::shared::Placement {
+            file: file.clone(),
+            format: api::SampleFormat::Float32,
+            offset: 0,
+            len: (BUCKETS * api::PEAK_BUCKET as usize) as u64,
+            recording: false,
+        };
+
+        let window = cache
+            .rebuilding_window(storage, directory, &placement, api::PEAK_BUCKET, 0, BUCKETS)
+            .await
+            .expect("a spliced window");
+
+        assert_eq!(window.min.len(), BUCKETS);
+        assert!(
+            window.min[..REBUILT].iter().all(|&v| v == 1.0),
+            "the rebuilt prefix should be the fresh data: {:?}",
+            &window.min[..REBUILT]
+        );
+        assert!(
+            window.min[REBUILT..].iter().all(|&v| v == -1.0),
+            "the rest should still be the stored summary: {:?}",
+            &window.min[REBUILT..]
+        );
+    }
+
+    /// **A rebuild that has not been asked about yet answers with nothing but
+    /// the stored summary** -- [`Cache::rebuilding_window`] itself returns
+    /// `None` for a file nothing is rebuilding, so the caller falls back to
+    /// [`Cache::window`] unchanged.
+    #[tokio::test]
+    async fn nothing_rebuilding_answers_nothing_from_rebuilding_window() {
+        use crate::storage::{Memory, Storage};
+
+        let memory = Memory::new();
+        let storage: Arc<dyn Storage> = Arc::new(memory);
+        let cache = Cache::default();
+
+        let placement = crate::shared::Placement {
+            file: "20260903T090000-5f.wav".to_owned(),
+            format: api::SampleFormat::Float32,
+            offset: 0,
+            len: 6_400,
+            recording: false,
+        };
+
+        let window = cache
+            .rebuilding_window(storage, Path::new("/takes"), &placement, 64, 0, 100)
+            .await;
+
+        assert!(window.is_none());
+    }
+
     /// A cache holding `bytes` of summary. Small, so the tests are about the
     /// rule rather than about allocating tens of megabytes to watch it work.
     fn cache(bytes: usize) -> Cache {
@@ -419,6 +647,7 @@ mod tests {
             held: Mutex::new(Held::default()),
             capacity: bytes,
             rebuilding: Mutex::new(HashSet::new()),
+            progress: Mutex::new(HashMap::new()),
         }
     }
 
