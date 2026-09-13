@@ -14,7 +14,7 @@ use crate::components::{Note, Swatch, Switch, channel_side, col, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
-use crate::ui::{ContextMenu, Inspecting, MenuItem, OpenWindows, WindowKind};
+use crate::ui::{ContextMenu, Inspecting, MenuItem, OpenWindows, WindowKind, press};
 
 pub(crate) enum Msg {
     SetL10n(L10n),
@@ -746,7 +746,10 @@ impl Inspector {
                     class="data-elsewhere"
                     title={self.l10n.text("inspector-whole-hint")}
                     data-test="inspector-whole"
+                    role="button"
+                    tabindex="0"
                     {onclick}
+                    onkeydown={press()}
                 >
                     <icon name={WindowKind::Inspector.icon()} />
                 </span>
