@@ -40,6 +40,7 @@ contradicts itself.
 9. [Standing choices: the answers on the page](#9-standing-choices-the-answers-on-the-page)
 10. [Grips: dividers that are dragged](#10-grips-dividers-that-are-dragged)
 11. [Measurements the Rust knows and the stylesheet needs](#11-measurements-the-rust-knows-and-the-stylesheet-needs)
+12. [Presses grouped in a context menu](#12-presses-grouped-in-a-context-menu)
 
 ---
 
@@ -803,3 +804,39 @@ where `api::STRIP_UNITS` is `2`. Nothing checks that the pairs agree. Neither
 is generated today, which is the honest state of it: if a third pair appears,
 generate them the way `_icons_generated.scss` is generated rather than adding
 another.
+
+---
+
+## 12. Presses grouped in a context menu
+
+**A run of presses in a context menu is a glyph bar**, drawn the way the head
+of a strip's menu is: `glyph_bar` in `components/strip.rs`. That is a
+`<menu-group class="segmented">` of `MenuItem`s, each an `<icon>` alone with
+its hint as the `title`, and no word beside it. `menu-group.segmented` in
+`_context_menu.scss` shares the width out between them and centres each glyph.
+
+- **No label text.** The glyph says what the press is; the hint says it in
+  words on hover and to a screen reader. Every hint stays, including one that
+  changes with state ("still recording", "already running").
+- **State is lit, not worded.** A press that stands for a state in force (mute,
+  shown) is `active`; a press that cannot be undone is `danger`, said in the
+  glyph's colour.
+- **Unavailable is dimmed, not left out**, so the bar keeps its shape from one
+  thing to the next.
+
+`MenuRow::glyph` builds one such press. A row further down the menu that needs
+its word (`MenuRow::new`, a `MenuItem` with a label) is a list entry, not part
+of a bar.
+
+**Not this:** a `block_row` of labelled `Block`s inside a menu, or a
+`menu-group.segmented` of `btn` buttons with words. `Block` is the strip's
+own face on the desk, where a row of them stands in for hardware. In a menu,
+it reads as a second button style. What did not follow this when it was
+written down: the take menu (card 36b94fe0) and the mixer's add-signal menu in
+`components/mix.rs`.
+
+**Open, not decided:** the strip menu's own record and polarity runs
+(`menu_row_middle`) and the lane menu's mute/solo/arm (`menu_row` in
+`components/tracks/lane.rs`) are `Block`s bound to control addresses, the
+desk's controls repeated in a menu. Whether those become glyph bars too has not
+been asked.
