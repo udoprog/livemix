@@ -7,6 +7,7 @@
 //! plain request keeps this window out of the reactive event path every other
 //! one of them rides.
 
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::RecordingId;
@@ -16,7 +17,7 @@ use web_sys::{HtmlInputElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Choice, EntityTable, Select, TextInput, track_name, when};
+use crate::components::{Choice, Confirm, EntityTable, Select, TextInput, track_name, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -42,6 +43,13 @@ pub(crate) enum Msg {
     Imported,
     ImportSucceeded(RecordingId, String),
     ImportFailed,
+    RebuildPeaks(RecordingId),
+    PeaksRebuilt(RecordingId, api::RebuildPeaksResponse),
+    Check(RecordingId),
+    Checked(RecordingId, api::CheckRecordingResponse),
+    ArmRepair(Option<RecordingId>),
+    Repair(RecordingId),
+    Repaired(RecordingId, api::RepairRecordingResponse),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -63,6 +71,12 @@ pub(crate) struct Library {
     narrow: bool,
     import_input: NodeRef,
     importing: usize,
+    rebuilding_peaks: HashSet<RecordingId>,
+    checking: HashSet<RecordingId>,
+    checks: HashMap<RecordingId, api::CheckRecordingResponse>,
+    repairing: HashSet<RecordingId>,
+    confirm_repair: Option<RecordingId>,
+    repair_anchor: NodeRef,
 }
 
 impl Library {
@@ -180,6 +194,58 @@ impl Library {
         format!("{length} · {format} · {when}")
     }
 
+    /// **What a check found, in one line** -- read from the Check button's
+    /// own tooltip, since a docked library has no room to spare for a report
+    /// of its own.
+    fn check_summary(
+        &self,
+        recording: &api::LibraryRecording,
+        check: &api::CheckRecordingResponse,
+    ) -> String {
+        if check.issues.is_empty() {
+            return self.l10n.text("library-check-ok").to_string();
+        }
+
+        let rate = recording.rate.max(1);
+        let time = |frames: u64| crate::components::timecode(frames as f64 / f64::from(rate));
+
+        let mut summary = check
+            .issues
+            .iter()
+            .map(|issue| match issue {
+                api::FileIssue::HeaderLength {
+                    declared_frames,
+                    actual_frames,
+                } => self.l10n.msg(
+                    "library-check-issue-header-length",
+                    &args([
+                        ("declared", time(*declared_frames)),
+                        ("actual", time(*actual_frames)),
+                    ]),
+                ),
+                api::FileIssue::FrameCount {
+                    recorded_frames,
+                    actual_frames,
+                } => self.l10n.msg(
+                    "library-check-issue-frame-count",
+                    &args([
+                        ("recorded", time(*recorded_frames)),
+                        ("actual", time(*actual_frames)),
+                    ]),
+                ),
+                api::FileIssue::Peaks => self.l10n.text("library-check-issue-peaks").to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        if check.repairable {
+            summary.push(' ');
+            summary.push_str(&self.l10n.text("library-check-repairable"));
+        }
+
+        summary
+    }
+
     fn row(&self, ctx: &Context<Self>, recording: &api::LibraryRecording) -> Html {
         let link = ctx.link();
         let id = recording.recording_id;
@@ -187,9 +253,51 @@ impl Library {
 
         let playable =
             !recording.signal.is_midi() && recording_player_target(&self.global, id).is_some();
+        let checkable = !recording.signal.is_midi();
 
         let onname = link.callback(move |name| Msg::SetName(id, name));
         let onfolder = link.callback(move |folder| Msg::SetFolder(id, folder));
+
+        let rebuilding = self.rebuilding_peaks.contains(&id);
+        let checking = self.checking.contains(&id);
+        let repairing = self.repairing.contains(&id);
+        let check = self.checks.get(&id);
+        let has_issues = check.is_some_and(|check| !check.issues.is_empty());
+        let repairable = check.is_some_and(|check| check.repairable) && !repairing;
+
+        let check_title = if checking {
+            self.l10n.text("library-check-running")
+        } else if let Some(check) = check {
+            AttrValue::from(self.check_summary(recording, check))
+        } else {
+            self.l10n.text("library-check")
+        };
+
+        let armed = self.confirm_repair == Some(id);
+
+        let confirm = armed.then(|| {
+            html! {
+                <Confirm
+                    prompt={self.l10n.msg(
+                        "library-repair-prompt",
+                        &args([(
+                            "name",
+                            if recording.name.is_empty() {
+                                recording.file.clone()
+                            } else {
+                                recording.name.clone()
+                            },
+                        )]),
+                    )}
+                    cost={self.l10n.text("library-repair-cost")}
+                    action={self.l10n.text("library-repair")}
+                    anchor={self.repair_anchor.clone()}
+                    onconfirm={link.callback(move |()| Msg::Repair(id))}
+                    oncancel={link.callback(|()| Msg::ArmRepair(None))}
+                    test="library-repair-confirm"
+                />
+            }
+        });
 
         html! {
             <div class="entity-row" data-test="library-row" key={id.to_string()}>
@@ -236,6 +344,32 @@ impl Library {
                                 <icon name="play" />
                             </button>
                         }
+                        if checkable {
+                            <button
+                                type="button"
+                                class="btn"
+                                data-test="library-rebuild"
+                                title={self.l10n.text(if rebuilding {
+                                    "library-rebuild-running"
+                                } else {
+                                    "library-rebuild"
+                                })}
+                                disabled={rebuilding}
+                                onclick={link.callback(move |_: MouseEvent| Msg::RebuildPeaks(id))}
+                            >
+                                <icon name="arrow-path" />
+                            </button>
+                            <button
+                                type="button"
+                                class="btn"
+                                data-test="library-check"
+                                title={check_title}
+                                disabled={checking}
+                                onclick={link.callback(move |_: MouseEvent| Msg::Check(id))}
+                            >
+                                <icon name="check" />
+                            </button>
+                        }
                         <TakeLocation
                             path={self.path(&recording.file)}
                             folder={TakeFolder::Recording(id)}
@@ -243,7 +377,21 @@ impl Library {
                             reveal_test="library-reveal"
                         />
                     </div>
+                    if has_issues && repairable {
+                        <button
+                            ref={self.repair_anchor.clone()}
+                            type="button"
+                            class="btn btn-danger"
+                            data-test="library-repair"
+                            title={self.l10n.text("library-repair-hint")}
+                            onclick={link.callback(move |_: MouseEvent| Msg::ArmRepair(Some(id)))}
+                        >
+                            <icon name="exclamation-triangle" />
+                        </button>
+                    }
                 </span>
+
+                {confirm}
             </div>
         }
     }
@@ -336,6 +484,12 @@ impl Component for Library {
             narrow: false,
             import_input: NodeRef::default(),
             importing: 0,
+            rebuilding_peaks: HashSet::new(),
+            checking: HashSet::new(),
+            checks: HashMap::new(),
+            repairing: HashSet::new(),
+            confirm_repair: None,
+            repair_anchor: NodeRef::default(),
         };
 
         library.ask(ctx);
@@ -423,6 +577,92 @@ impl Component for Library {
             }
             Msg::ImportFailed => {
                 self.importing = self.importing.saturating_sub(1);
+                true
+            }
+            Msg::RebuildPeaks(id) => {
+                if !self.rebuilding_peaks.insert(id) {
+                    return false;
+                }
+
+                let link = ctx.link().clone();
+                self.global.rebuild_peaks(
+                    id,
+                    link.callback(move |response| Msg::PeaksRebuilt(id, response)),
+                );
+
+                true
+            }
+            Msg::PeaksRebuilt(id, response) => {
+                self.rebuilding_peaks.remove(&id);
+
+                if !response.rebuilt {
+                    self.errors.emit(Error::new(
+                        Message::RebuildingPeaks,
+                        self.l10n.text("library-rebuild-refused"),
+                    ));
+                }
+
+                true
+            }
+            Msg::Check(id) => {
+                if !self.checking.insert(id) {
+                    return false;
+                }
+
+                let link = ctx.link().clone();
+                self.global.check_recording(
+                    id,
+                    link.callback(move |response| Msg::Checked(id, response)),
+                );
+
+                true
+            }
+            Msg::Checked(id, response) => {
+                self.checking.remove(&id);
+
+                if !response.checked {
+                    self.errors.emit(Error::new(
+                        Message::CheckingRecording,
+                        self.l10n.text("library-check-refused"),
+                    ));
+                    return true;
+                }
+
+                self.checks.insert(id, response);
+                true
+            }
+            Msg::ArmRepair(id) => {
+                self.confirm_repair = id;
+                true
+            }
+            Msg::Repair(id) => {
+                self.confirm_repair = None;
+
+                if !self.repairing.insert(id) {
+                    return false;
+                }
+
+                let link = ctx.link().clone();
+                self.global.repair_recording(
+                    id,
+                    link.callback(move |response| Msg::Repaired(id, response)),
+                );
+
+                true
+            }
+            Msg::Repaired(id, response) => {
+                self.repairing.remove(&id);
+                self.checks.remove(&id);
+
+                if !response.repaired {
+                    self.errors.emit(Error::new(
+                        Message::RepairingRecording,
+                        self.l10n.text("library-repair-refused"),
+                    ));
+                    return true;
+                }
+
+                self.ask(ctx);
                 true
             }
         }

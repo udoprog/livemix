@@ -2115,6 +2115,8 @@ err-playing-take = Playing a take
 err-reading-midi = Reading MIDI traffic
 err-revealing-take = Opening a take's folder
 err-rebuilding-peaks = Rebuilding a take's waveform
+err-checking-recording = Checking a recording's file
+err-repairing-recording = Repairing a recording's file
 err-reading-library = Reading the library
 err-updating-library = Updating the library
 tracks-snap = Snap to grid lines, take edges and the playhead
@@ -2268,6 +2270,22 @@ library-importing =
         [one] Importing one file…
        *[other] Importing { $count } files…
     }
+library-rebuild = Rebuild this recording's waveform from its audio. A long recording can take a while; the waveform redraws once it is done.
+library-rebuild-running = Already rebuilding this recording's waveform.
+library-rebuild-refused = Could not rebuild this recording's waveform.
+library-repair-refused = Could not repair this recording's audio file.
+library-check = Check this recording's audio file for problems, such as a saved length that does not match what is really there.
+library-check-running = Checking this recording's audio file...
+library-check-refused = Could not check this recording's audio file.
+library-check-ok = No problems found in this recording's audio file.
+library-check-issue-header-length = The audio file says it holds { $declared }, but it really holds { $actual }.
+library-check-issue-frame-count = The recording says it holds { $recorded }, but its audio file holds { $actual }.
+library-check-issue-peaks = The waveform preview for this recording is missing or incomplete.
+library-check-repairable = Repair can fix this.
+library-repair-hint = Repair this recording's audio file.
+library-repair = Repair
+library-repair-prompt = Repair { $name }'s audio file?
+library-repair-cost = This rewrites the audio file and rebuilds its waveform. It cannot be undone.
 
 # One mapping's own window: the form the row is too narrow to hold.
 tracks-fade-in = Fade in

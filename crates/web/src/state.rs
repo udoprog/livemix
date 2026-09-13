@@ -5261,6 +5261,102 @@ impl Global {
         });
     }
 
+    /// Ask the server to check one recording's file for problems that would
+    /// shorten its waveform, or corrupt playback outside livemix.
+    pub(crate) fn check_recording(
+        &self,
+        recording_id: api::RecordingId,
+        on_done: Callback<api::CheckRecordingResponse>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::CheckRecordingRequest { recording_id })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result
+                            .and_then(|packet| packet.decode::<api::CheckRecordingResponse>())
+                        {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::CheckingRecording, error));
+                                on_done.emit(api::CheckRecordingResponse::default());
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// Ask the server to rewrite one recording's file from the audio really
+    /// in it, and rebuild its waveform. Destructive on the server's side: the
+    /// caller is the one that has to have asked for that knowingly, this is
+    /// only the request/reply.
+    pub(crate) fn repair_recording(
+        &self,
+        recording_id: api::RecordingId,
+        on_done: Callback<api::RepairRecordingResponse>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RepairRecordingRequest { recording_id })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result
+                            .and_then(|packet| packet.decode::<api::RepairRecordingResponse>())
+                        {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::RepairingRecording, error));
+                                on_done.emit(api::RepairRecordingResponse::default());
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Ask for whatever the server has logged since `after`.
     pub(crate) fn logs(&self, after: u64, on_logs: Callback<api::LogsResponse>) {
         self.when_open(move |state| {

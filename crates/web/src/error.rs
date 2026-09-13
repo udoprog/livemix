@@ -132,6 +132,10 @@ pub(crate) enum Message {
     RevealingTake,
     #[display("Rebuilding a take's waveform")]
     RebuildingPeaks,
+    #[display("Checking a recording's file")]
+    CheckingRecording,
+    #[display("Repairing a recording's file")]
+    RepairingRecording,
     #[display("Reading the library")]
     ReadingLibrary,
     #[display("Updating the library")]
@@ -169,6 +173,8 @@ impl Message {
             Message::PlayingTake => "err-playing-take",
             Message::RevealingTake => "err-revealing-take",
             Message::RebuildingPeaks => "err-rebuilding-peaks",
+            Message::CheckingRecording => "err-checking-recording",
+            Message::RepairingRecording => "err-repairing-recording",
             Message::ReadingLibrary => "err-reading-library",
             Message::UpdatingLibrary => "err-updating-library",
         }
