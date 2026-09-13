@@ -621,11 +621,7 @@ impl Tracks {
 
     /// What a lane is called: its own name, or the strip it taps.
     pub(crate) fn lane_name(&self, track: &Track) -> String {
-        if !track.name.is_empty() {
-            return track.name.clone();
-        }
-
-        self.source_name(track)
+        track_name(&self.global, &self.l10n, track)
     }
 
     /// How far one lane is from another down the column, as a delta

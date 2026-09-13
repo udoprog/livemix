@@ -15,7 +15,7 @@ use crate::components::{
     NumberField, Point, ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Select,
     StripKey, StripLayoutConfig, TapSelect, TemplateView, Toggle, Wired, block_row, capture_offers,
     channel_name, channel_short_name, controllers, feed_choices, form, nodes, point_has_audio,
-    tap_width,
+    strip_source_name, tap_width,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
@@ -785,12 +785,22 @@ impl Component for Config {
 
             let published = match ctx.props().target {
                 ConfigTarget::Node(id) => nodes::held(&self.global, id).map(|held| held.node),
+                ConfigTarget::Track(id) => self
+                    .global
+                    .tracks()
+                    .borrow()
+                    .get(&id)
+                    .map(|track| strip_source_name(&self.global, &self.l10n, track.target)),
                 _ => None,
             };
 
-            let name_hint = published
-                .is_some()
-                .then(|| html! { <Help text={self.l10n.text("config-node-name-hint")} /> });
+            let name_hint = match ctx.props().target {
+                ConfigTarget::Node(..) => Some("config-node-name-hint"),
+                ConfigTarget::Track(..) => Some("config-track-name-hint"),
+                _ => None,
+            }
+            .filter(|_| published.is_some())
+            .map(|key| html! { <Help text={self.l10n.text(key)} /> });
 
             let oncommit = ctx.link().callback(Msg::CommitName);
 

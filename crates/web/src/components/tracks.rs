@@ -3187,11 +3187,7 @@ impl Tracks {
 
     /// The strip a track taps, named.
     fn source_name(&self, track: &Track) -> String {
-        let Some(target) = track.target else {
-            return self.l10n.text("tracks-source-none").to_string();
-        };
-
-        self.strip_name(target)
+        strip_source_name(&self.global, &self.l10n, track.target)
     }
 
     /// What colour a strip is drawn in, wherever a lane names it.
@@ -3230,23 +3226,45 @@ impl Tracks {
     }
 
     fn strip_name(&self, target: TrackTarget) -> String {
-        match target {
-            TrackTarget::Port { id } => self
-                .global
-                .ports()
-                .borrow()
-                .get(&id)
-                .map(|p| p.name.clone())
-                .unwrap_or_else(|| self.l10n.text("tracks-source-missing").to_string()),
-            TrackTarget::Bus { id } => self
-                .global
-                .buses()
-                .borrow()
-                .get(&id)
-                .map(|b| b.name.clone())
-                .unwrap_or_else(|| self.l10n.text("tracks-source-missing").to_string()),
-        }
+        strip_source_name(&self.global, &self.l10n, Some(target))
     }
+}
+
+/// The strip a track taps, named -- or what to call a track that taps
+/// nothing. Shared by the lane view, the library's used-by column and the
+/// track's own name field, so none of them can drift from the others.
+pub(crate) fn strip_source_name(
+    global: &Global,
+    l10n: &L10n,
+    target: Option<TrackTarget>,
+) -> String {
+    let Some(target) = target else {
+        return l10n.text("tracks-source-none").to_string();
+    };
+
+    match target {
+        TrackTarget::Port { id } => global
+            .ports()
+            .borrow()
+            .get(&id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| l10n.text("tracks-source-missing").to_string()),
+        TrackTarget::Bus { id } => global
+            .buses()
+            .borrow()
+            .get(&id)
+            .map(|b| b.name.clone())
+            .unwrap_or_else(|| l10n.text("tracks-source-missing").to_string()),
+    }
+}
+
+/// What a track is called: its own name, or the strip it taps.
+pub(crate) fn track_name(global: &Global, l10n: &L10n, track: &Track) -> String {
+    if !track.name.is_empty() {
+        return track.name.clone();
+    }
+
+    strip_source_name(global, l10n, track.target)
 }
 
 /// How much of the timeline is on screen, said in whichever unit reads.

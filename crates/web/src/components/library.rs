@@ -16,7 +16,7 @@ use web_sys::{HtmlInputElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Choice, EntityTable, Select, TextInput, when};
+use crate::components::{Choice, EntityTable, Select, TextInput, track_name, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -126,18 +126,11 @@ impl Library {
     /// naming it is a separate decision from whether it plays this recording.
     fn uses(&self, uses: &[api::LibraryUse]) -> String {
         let tracks = self.global.tracks().borrow();
-        let untitled = self.l10n.text("library-untitled-track");
 
         let mut names = uses
             .iter()
             .filter_map(|u| tracks.get(&u.track_id))
-            .map(|t| {
-                if t.name.is_empty() {
-                    untitled.to_string()
-                } else {
-                    t.name.clone()
-                }
-            })
+            .map(|t| track_name(&self.global, &self.l10n, t))
             .collect::<Vec<_>>();
 
         names.sort_unstable();
