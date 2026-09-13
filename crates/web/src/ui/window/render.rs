@@ -382,27 +382,27 @@ impl WindowManager {
 
         let close = kind.closable().then(|| {
             html! {
-                <span
+                <InlineToggle
                     class="window-btn"
                     title={self.l10n.text("window-close")}
-                    data-test="window-close"
+                    test="window-close"
                     onclick={on_close}
                 >
                     <icon name="x-mark" />
-                </span>
+                </InlineToggle>
             }
         });
 
         let restore = self.misplaced(kind, &ui).then(|| {
             html! {
-                <span
+                <InlineToggle
                     class="window-btn"
                     title={self.l10n.text("window-restore-layout")}
-                    data-test="restore-layout"
+                    test="restore-layout"
                     onclick={on_restore}
                 >
                     <icon name="arrow-uturn-left" />
-                </span>
+                </InlineToggle>
             }
         });
 

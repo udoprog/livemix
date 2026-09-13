@@ -1982,6 +1982,35 @@ pub async fn a_closed_window_leaves_no_callback_behind(
     Ok(())
 }
 
+/// **A window with no tab strip has only its titlebar to close it from.**
+#[tracing::instrument(skip_all)]
+pub async fn the_titlebars_close_can_be_reached_by_keyboard(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const TRACKS: &str = "[data-window='tracks']";
+    const CLOSE: &str = "[data-window='tracks'] [data-test='window-close']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(TRACKS, 1).await?;
+
+    let close = driver.find_one_by(CLOSE).await?;
+
+    ensure!(
+        close.attr("tabindex").await? == "0",
+        "the titlebar's close press cannot be reached by keyboard"
+    );
+
+    close.focus().await?;
+    driver.press_key(Key::Return).await?;
+
+    driver.wait_count(TRACKS, 0).await?;
+
+    Ok(())
+}
+
 /// The tool picker, which is every tool standing on the row with the one in
 /// hand lit, and the lit one on its own. A tool wears a glyph and says its name
 /// in its title rather than beside it, so which one is lit is read by its key.
