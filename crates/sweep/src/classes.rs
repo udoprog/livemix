@@ -42,10 +42,6 @@ const ALLOWED: &[(&str, &str)] = &[
          menu",
     ),
     (
-        "error-box",
-        "a test hook: D8's dismissal step reads `.error-box .btn`",
-    ),
-    (
         "form-actions",
         "the only class on its element (`settings.rs`), so the name is the \
          element's identity rather than a spare word",
