@@ -2183,6 +2183,8 @@ tracks-take-rebuild-peaks = Rebuild this take's waveform from its audio. A long 
 tracks-take-rebuild-peaks-recording = Stop recording before rebuilding this take's waveform.
 tracks-take-rebuild-peaks-running = Already rebuilding this take's waveform.
 tracks-take-rebuild-refused = Could not rebuild this take's waveform.
+tracks-take-problem-log = See the full error for this take in the log
+tracks-take-problem-log-label = Open the log
 # The small player a take opens: play, pause and restart, independent of the
 # main transport.
 tracks-take-player = Take player

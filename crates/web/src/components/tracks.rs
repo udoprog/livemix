@@ -29,7 +29,7 @@ use crate::components::{Confirm, Format, MidiFormat};
 use crate::error::{Error, ErrorSink, Message};
 use crate::ui::{
     ContextMenu, MenuItem, MenuRow, OpenWindows, SizeWatch, TakeFolder, TakeLocation, Ticker,
-    is_typing, press,
+    WindowKind, is_typing, press,
 };
 
 mod editor;
@@ -1021,6 +1021,7 @@ pub(crate) enum Msg {
     RebuildPeaks(api::RecordingId),
     PeaksRebuilt(api::RecordingId, api::RebuildPeaksResponse),
     RebuildTick,
+    ViewTakeProblem,
     EditorSeam(Seamed),
     Quantize,
     QuantizeWhat(bool),
@@ -2511,12 +2512,30 @@ impl Component for Tracks {
                 }
 
                 if !response.rebuilt {
-                    self.errors.emit(Error::new(
-                        Message::RebuildingPeaks,
-                        self.l10n.text("tracks-take-rebuild-refused"),
-                    ));
+                    let message = self.l10n.text("tracks-take-rebuild-refused").to_string();
+                    // The same take reports the same refusal once, not on
+                    // every retry: `Global::take_problems` is also what marks
+                    // the take (here and in the take player) and answers the
+                    // menu's "why", so a retry that hits the identical
+                    // refusal only refreshes that mark rather than writing a
+                    // second, indistinguishable row to the log.
+                    let mut problems = self.global.take_problems().borrow_mut();
+                    let repeat = problems.get(&recording_id) == Some(&message);
+                    problems.insert(recording_id, message.clone());
+                    drop(problems);
+
+                    if !repeat {
+                        self.errors
+                            .emit(Error::new(Message::RebuildingPeaks, message));
+                    }
+
                     return true;
                 }
+
+                self.global
+                    .take_problems()
+                    .borrow_mut()
+                    .remove(&recording_id);
 
                 // Nothing about the snippet or its ask changed -- only what
                 // the file holds under it -- so `want_peaks` would otherwise
@@ -2544,6 +2563,11 @@ impl Component for Tracks {
 
                 self.want_peaks(ctx);
 
+                true
+            }
+            Msg::ViewTakeProblem => {
+                self.menu = None;
+                self.open_windows.show(WindowKind::Logs);
                 true
             }
             Msg::EditorSeam(seamed) => self.editor_seam(seamed),

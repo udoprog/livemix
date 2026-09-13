@@ -59,6 +59,11 @@ impl Tracks {
             .is_some_and(|r| graph != 0 && r.rate != 0 && r.rate != graph);
 
         let fits = self.fits(track, snippet);
+        let problem = self
+            .global
+            .take_problems()
+            .borrow()
+            .contains_key(&snippet.recording_id());
 
         let class = classes!(
             "tracks-take",
@@ -66,6 +71,7 @@ impl Tracks {
             snippet.recording.then_some("recording"),
             stale.then_some("stale"),
             (!fits).then_some("mismatched"),
+            problem.then_some("no-audio"),
             snippet.muted.then_some("muted"),
         );
 
@@ -429,6 +435,12 @@ impl Tracks {
         let fold = track.fold;
         let widths = self.widths(track, snippet);
         let mismatch = widths.and_then(|_| self.mismatch(track, snippet));
+        let problem = self
+            .global
+            .take_problems()
+            .borrow()
+            .get(&snippet.recording_id())
+            .cloned();
 
         let joinable = self.selected.len() > 1 && self.selected.contains(&snippet_id);
         let faded = snippet.is_faded();
@@ -590,6 +602,21 @@ impl Tracks {
                             test="take-format"
                         />
                     }
+                }
+
+                if let Some(problem) = problem {
+                    <menu-note data-test="take-problem">{problem}</menu-note>
+                    <menu-group>
+                        {menu_item(
+                            "source",
+                            "take-problem-log",
+                            self.l10n.text("tracks-take-problem-log").to_string(),
+                            self.l10n.text("tracks-take-problem-log-label").to_string(),
+                            icon("document-text"),
+                            None,
+                            link.callback(|_: MouseEvent| Msg::ViewTakeProblem),
+                        )}
+                    </menu-group>
                 }
 
                 if let Some(mismatch) = mismatch {

@@ -3925,6 +3925,46 @@ mod tests {
         assert!(!loaded.playing);
     }
 
+    /// **A take whose file is genuinely unreadable fails the same way every
+    /// time it is tried, word for word** -- unlike the empty-but-valid case
+    /// above, this is a real load error (70741b5e). That stability is what a
+    /// client-side "report it once" can key on: comparing this message
+    /// against the last one it saw for the recording is enough to tell a
+    /// repeat of the same failure from a new, different one.
+    #[tokio::test]
+    async fn a_broken_takes_load_error_reads_the_same_on_every_attempt() {
+        use crate::storage::Storage;
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+        // A RIFF/WAVE header that never reaches a `fmt ` or `data` chunk --
+        // what a recording left with nothing more than its container tag
+        // written, e.g. from a crash before the writer got any further.
+        memory
+            .write(
+                std::path::Path::new("/takes/broken.wav"),
+                b"RIFF\x04\0\0\0WAVE",
+            )
+            .unwrap();
+        let id = *state.buses().lock().keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id };
+        let request = api::LoadTakePlayerRequest {
+            target,
+            path: "broken.wav".into(),
+        };
+        let first = super::load_take_player(&state, &request)
+            .await
+            .unwrap_err()
+            .to_string();
+        let second = super::load_take_player(&state, &request)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert_eq!(first, second);
+    }
+
     /// **A reveal request names a take, never a path, and the server is the
     /// only one that turns one into the other.** A recording that exists
     /// resolves to the one directory every live take's file already sits in;

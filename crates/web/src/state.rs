@@ -1671,6 +1671,11 @@ struct GlobalState {
     dcas: RefCell<ById<DcaId, Dca>>,
     tracks: RefCell<ById<TrackId, Track>>,
     recordings: RefCell<HashMap<RecordingId, Recording>>,
+    /// The last known reason a recording's take could not be played or its
+    /// waveform rebuilt, kept so the take player and the tracks lane agree on
+    /// which takes have a problem and neither logs the same failure twice --
+    /// see `Global::take_problems`.
+    take_problems: RefCell<HashMap<RecordingId, String>>,
     transport: RefCell<GlobalTransport>,
     timings: RefCell<GlobalTimings>,
     device_health: RefCell<Vec<api::DeviceHealth>>,
@@ -1806,6 +1811,7 @@ impl GlobalState {
             dcas: RefCell::new(ById::new()),
             tracks: RefCell::new(ById::new()),
             recordings: RefCell::new(HashMap::new()),
+            take_problems: RefCell::new(HashMap::new()),
             transport: RefCell::new(GlobalTransport::default()),
             timings: RefCell::new(GlobalTimings::default()),
             device_health: RefCell::new(Vec::new()),
@@ -5812,6 +5818,17 @@ impl Global {
     #[inline]
     pub(crate) fn recordings(&self) -> &RefCell<HashMap<RecordingId, Recording>> {
         &self.state.recordings
+    }
+
+    /// The last known reason each recording's take could not be played or
+    /// rebuilt. Shared between the take player and the tracks lane, both of
+    /// which write here on a failure and clear their entry on the next
+    /// success, so a take marks itself broken in only one place and a retry
+    /// that hits the identical failure is a fact this map already holds
+    /// rather than a fresh row for the log.
+    #[inline]
+    pub(crate) fn take_problems(&self) -> &RefCell<HashMap<RecordingId, String>> {
+        &self.state.take_problems
     }
 
     /// What one take plays: its recording, and the stretch of it.

@@ -27,6 +27,7 @@ use super::{
     timecode,
 };
 use crate::components::{Block, EntityTable, Swatch, Switch, block_row, form};
+use crate::error::{Error, Message};
 use crate::state::recording_player_target;
 
 /// How often the open player asks its channel what it is doing.
@@ -397,6 +398,8 @@ impl WindowManager {
             player.error = response.error;
         }
 
+        let problem = answered.then(|| player.error.clone()).flatten();
+
         if starting {
             self.global.control_take_player(
                 target,
@@ -413,9 +416,40 @@ impl WindowManager {
             return self.load_from_playlist(ctx, next);
         }
 
+        if answered {
+            self.mark_take_problem(item, problem);
+        }
+
         self.want_player_peaks(ctx);
 
         true
+    }
+
+    /// Keep the take's shared problem mark in step with what the player just
+    /// learned about it. This writes the same map a rebuild refusal does
+    /// (`Global::take_problems`, from `Msg::PeaksRebuilt` in
+    /// `components::tracks`), so the tracks lane's mark and this player's own
+    /// error box agree on which takes are broken, and a retry that hits the
+    /// identical failure logs it once rather than again.
+    fn mark_take_problem(&self, item: PlayerItem, error: Option<String>) {
+        let Some((recording_id, _)) = self.item_recording(item) else {
+            return;
+        };
+
+        let mut problems = self.global.take_problems().borrow_mut();
+
+        let Some(message) = error else {
+            problems.remove(&recording_id);
+            return;
+        };
+
+        let repeat = problems.get(&recording_id) == Some(&message);
+        problems.insert(recording_id, message.clone());
+        drop(problems);
+
+        if !repeat {
+            self.errors.emit(Error::new(Message::PlayingTake, message));
+        }
     }
 
     /// Whether the player window's play through switch is on.
