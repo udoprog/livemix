@@ -443,6 +443,7 @@ e2e::harness! {
         most_of_the_lane_menu_moved_to_its_settings_page,
         a_track_is_renamed_and_reordered_from_its_settings,
         a_lane_is_dragged_into_place_by_its_head(desk),
+        a_lane_head_is_aimed_by_enter_the_way_a_click_aims_it(desk),
         the_head_grip_resizes_where_the_head_itself_reorders(desk),
         a_cancelled_head_resize_leaves_the_column_where_it_was(desk),
         a_cancelled_lane_resize_leaves_the_lane_where_it_was(desk),

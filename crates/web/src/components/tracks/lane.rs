@@ -370,6 +370,8 @@ impl Tracks {
                     ref={head_anchor}
                     class={head_class}
                     data-test="lane-head"
+                    role="button"
+                    tabindex="0"
                     draggable="true"
                     ondragstart={presses.carry_start.clone()}
                     ondragend={presses.carry_end.clone()}
@@ -380,6 +382,7 @@ impl Tracks {
                     ondblclick={presses.edit.clone()}
                     oncontextmenu={presses.menu.clone()}
                     onpointerdown={presses.swallow.clone()}
+                    onkeydown={press()}
                 >
                     <column class="tracks-title">
                         <span class="tracks-name" data-test="lane-name">

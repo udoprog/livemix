@@ -1725,6 +1725,60 @@ pub async fn a_lane_is_dragged_into_place_by_its_head(
     Ok(())
 }
 
+/// **A lane head is reached by keyboard, not only by a click.** Focusing it
+/// and pressing Enter aims the lane exactly as a click on it would; editing
+/// stays behind a double-click or the lane's own menu.
+#[tracing::instrument(skip_all)]
+pub async fn a_lane_head_is_aimed_by_enter_the_way_a_click_aims_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const AIMED_LANE: &str = "[data-test='lane']";
+
+    async fn aimed_index(driver: &TestDriver) -> Result<Option<usize>> {
+        let classes = driver.find_all_attrs(AIMED_LANE, "class").await?;
+
+        Ok(classes
+            .iter()
+            .position(|class| class.split_whitespace().any(|word| word == "aimed")))
+    }
+
+    driver.wait_page("page-mix").await?;
+
+    arm(driver, 0).await?;
+    arm(driver, 1).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+
+    let heads = driver.find_all(By::Css(LANE_HEAD)).await?;
+
+    ensure!(
+        heads[0].attr("tabindex").await? == "0",
+        "the lane head must be focusable"
+    );
+
+    heads[0].click().await?;
+    driver
+        .wait_until("the first lane to become aimed by a click", async || {
+            Ok(aimed_index(driver).await? == Some(0))
+        })
+        .await?;
+
+    let heads = driver.find_all(By::Css(LANE_HEAD)).await?;
+    heads[1].focus().await?;
+    driver.press_key(Key::Enter).await?;
+
+    driver
+        .wait_until(
+            "the second lane to become aimed by Enter, the way a click aims it",
+            async || Ok(aimed_index(driver).await? == Some(1)),
+        )
+        .await?;
+
+    Ok(())
+}
+
 /// **The grip at the head's right edge resizes the column of heads, and the
 /// head itself carries the lane into place.** Both gestures begin with a press
 /// inside the same head, so a grip press that lets the browser start the head's
