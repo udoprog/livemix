@@ -374,15 +374,15 @@ impl Logs {
         };
 
         html! {
-            <Toggle
-                class="toggle-bar"
-                test="logs-folder"
+            <button
+                type="button"
+                class="btn"
+                data-test="logs-folder"
                 title={format!("{}\n{path}", self.l10n.text("logs-folder-hint"))}
                 onclick={ctx.link().callback(|_: MouseEvent| Msg::OpenFolder)}
             >
-                <icon name="folder-open" class="toggle-glyph" aria-hidden="true" />
-                <span>{self.l10n.text("logs-folder")}</span>
-            </Toggle>
+                <icon name="folder-open" />
+            </button>
         }
     }
 

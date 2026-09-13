@@ -19,6 +19,7 @@ const LOGS_SEARCH: &str = "[data-test='logs-search']";
 const LOGS_SEARCH_RESET: &str = "[data-test='logs-search-reset']";
 const LOGS_LEVEL: &str = "[data-test='logs-level']";
 const LOGS_EMPTY: &str = "[data-test='logs-empty']";
+const LOGS_FOLDER: &str = "[data-test='logs-folder']";
 
 /// The list itself, for weighing what it can show against what it is holding.
 const LOGS_LIST: &str = "[data-test='logs-list']";
@@ -86,6 +87,13 @@ pub async fn a_line_logged_while_the_window_is_open_arrives_in_it(
 
     driver.wait_count(INFO_LINE, 1).await?;
     driver.wait_count(WARN_LINE, 0).await?;
+
+    let folder = driver.find_one_by(LOGS_FOLDER).await?;
+
+    ensure!(
+        folder.prop("textContent").await?.trim().is_empty(),
+        "the folder press still carries a visible label, not just its icon"
+    );
 
     driver.snapshot("logs-window").await?;
 

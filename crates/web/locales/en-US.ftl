@@ -1989,7 +1989,6 @@ logs-search = Search
 logs-search-hint = Filter by message or component name
 logs-follow = Follow
 logs-follow-hint = Scroll with new entries. Scrolling up pauses; returning to the bottom resumes.
-logs-folder = Open folder
 logs-folder-hint = Show the log files in a file browser, on the machine the server is running on
 
 ## The Traffic window (midi_monitor.rs)
