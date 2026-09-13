@@ -229,24 +229,25 @@ impl Library {
                 </span>
 
                 <span class="actions entity-actions">
-                    if playable {
-                        <button
-                            type="button"
-                            class="entity-action"
-                            data-test="library-play"
-                            title={self.l10n.text("library-play")}
-                            onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}
-                        >
-                            <icon name="play" />
-                        </button>
-                    }
-                    <TakeLocation
-                        path={self.path(&recording.file)}
-                        folder={TakeFolder::Recording(id)}
-                        button_class={classes!("entity-action")}
-                        copy_test="library-copy-path"
-                        reveal_test="library-reveal"
-                    />
+                    <div class="segmented">
+                        if playable {
+                            <button
+                                type="button"
+                                class="btn"
+                                data-test="library-play"
+                                title={self.l10n.text("library-play")}
+                                onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}
+                            >
+                                <icon name="play" />
+                            </button>
+                        }
+                        <TakeLocation
+                            path={self.path(&recording.file)}
+                            folder={TakeFolder::Recording(id)}
+                            copy_test="library-copy-path"
+                            reveal_test="library-reveal"
+                        />
+                    </div>
                 </span>
             </div>
         }
