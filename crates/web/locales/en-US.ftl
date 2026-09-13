@@ -2273,7 +2273,6 @@ library-importing =
 library-rebuild = Rebuild this recording's waveform from its audio. A long recording can take a while; the waveform redraws once it is done.
 library-rebuild-running = Already rebuilding this recording's waveform.
 library-rebuild-refused = Could not rebuild this recording's waveform.
-library-repair-refused = Could not repair this recording's audio file.
 library-check = Check this recording's audio file for problems, such as a saved length that does not match what is really there.
 library-check-running = Checking this recording's audio file...
 library-check-refused = Could not check this recording's audio file.
@@ -2281,11 +2280,18 @@ library-check-ok = No problems found in this recording's audio file.
 library-check-issue-header-length = The audio file says it holds { $declared }, but it really holds { $actual }.
 library-check-issue-frame-count = The recording says it holds { $recorded }, but its audio file holds { $actual }.
 library-check-issue-peaks = The waveform preview for this recording is missing or incomplete.
+library-check-issue-unsupported = This file also carries extra data an automatic fix would lose, so its length cannot be fixed here.
 library-check-repairable = Repair can fix this.
+library-check-fixable = Fix can correct this without touching the audio file.
 library-repair-hint = Repair this recording's audio file.
 library-repair = Repair
 library-repair-prompt = Repair { $name }'s audio file?
 library-repair-cost = This rewrites the audio file and rebuilds its waveform. It cannot be undone.
+library-fix-hint = Correct this recording's saved length or waveform preview, without changing its audio file.
+library-repair-refused-recording = Stop recording before fixing this recording's audio file.
+library-repair-refused-unreadable = Could not read this recording's audio file.
+library-repair-refused-busy = Already fixing this recording's audio file.
+library-repair-refused-failed = Could not fix this recording's audio file.
 
 # One mapping's own window: the form the row is too narrow to hold.
 tracks-fade-in = Fade in

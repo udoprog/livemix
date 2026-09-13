@@ -392,6 +392,7 @@ pub(crate) struct Reader<R> {
     data_start: u64,
     data_len: u64,
     declared_len: u64,
+    unsupported_layout: bool,
 }
 
 struct Header {
@@ -403,6 +404,10 @@ struct Header {
     /// looked past it -- kept apart from `data_len` so a caller can tell
     /// whether that happened at all. See [`Reader::header_mismatch`].
     declared_len: u64,
+    /// Whether this file carries something a header rewrite (see
+    /// [`super::file::repair`]) would silently drop -- see
+    /// [`Reader::unsupported_layout`].
+    unsupported_layout: bool,
 }
 
 /// Whether the bytes from `at` to `end` parse cleanly as zero or more WAV
@@ -500,6 +505,13 @@ fn parse_header<R: Read + Seek>(reader: &mut R) -> Result<Header> {
     let mut spec = None;
     let mut sample_bytes = 0u16;
     let mut ds64_data_len = None;
+    // Whether a rewrite of this file (see `super::file::repair`) would drop
+    // something: any chunk besides the ones this crate's own writer places
+    // (`fmt `, `data`, and its `JUNK`/`ds64` reservation), or a
+    // WAVEFORMATEXTENSIBLE channel mask -- `write_fmt_chunk` always writes a
+    // mask of zero, since `WavSpec` has nowhere to carry the real one
+    // through.
+    let mut unsupported_layout = false;
 
     loop {
         ensure!(
@@ -530,6 +542,15 @@ fn parse_header<R: Read + Seek>(reader: &mut R) -> Result<Header> {
             continue;
         }
 
+        // `JUNK` is padding by definition -- ordinary to skip, and exactly
+        // what every take this crate's own `Writer` writes reserves ahead of
+        // `fmt ` whether or not it ever becomes a real `ds64` (see
+        // `Writer::new`). Never counts as an unsupported layout.
+        if &id == b"JUNK" {
+            at += u64::from(declared) + (declared & 1) as u64;
+            continue;
+        }
+
         if &id == b"fmt " {
             ensure!(
                 (16..=4096).contains(&declared),
@@ -538,6 +559,13 @@ fn parse_header<R: Read + Seek>(reader: &mut R) -> Result<Header> {
             let mut content = vec![0u8; declared as usize];
             reader.read_exact(&mut content)?;
             let (parsed, bytes) = parse_fmt_chunk(&content)?;
+
+            if content.len() >= 24 {
+                let tag = u16::from_le_bytes(content[0..2].try_into().unwrap());
+                let mask = u32::from_le_bytes(content[20..24].try_into().unwrap());
+                unsupported_layout |= tag == 0xFFFE && mask != 0;
+            }
+
             spec = Some(parsed);
             sample_bytes = bytes;
             at += u64::from(declared) + (declared & 1) as u64;
@@ -561,15 +589,22 @@ fn parse_header<R: Read + Seek>(reader: &mut R) -> Result<Header> {
                 recover_data_len(reader, declared, data_start, file_len, block_align)?
             };
 
+            let tail_start = data_start + data_len;
+
+            unsupported_layout |= file_len > tail_start
+                && trailing_forms_valid_chunks(reader, tail_start, file_len).unwrap_or(false);
+
             return Ok(Header {
                 spec,
                 sample_bytes,
                 data_start,
                 data_len,
                 declared_len: declared,
+                unsupported_layout,
             });
         }
 
+        unsupported_layout = true;
         at += u64::from(declared) + (declared & 1) as u64;
     }
 }
@@ -586,6 +621,7 @@ impl<R: Read + Seek> Reader<R> {
             data_start: header.data_start,
             data_len: header.data_len,
             declared_len: header.declared_len,
+            unsupported_layout: header.unsupported_layout,
         })
     }
 
@@ -632,6 +668,17 @@ impl<R: Read + Seek> Reader<R> {
     /// freshly headed file without touching a single sample of it.
     pub(crate) fn read_raw(&mut self, buf: &mut [u8]) -> Result<()> {
         self.inner.read_exact(buf).context("Reading raw WAV audio")
+    }
+
+    /// **Whether a header rewrite (see [`super::file::repair`]) would
+    /// silently drop something this file carries** -- an extra chunk this
+    /// crate's own writer never places (a `LIST`, `bext`, or `cue` from an
+    /// imported file), or a genuine `WAVEFORMATEXTENSIBLE` channel mask,
+    /// which `write_fmt_chunk` has nowhere to carry through (it always
+    /// writes a mask of zero). `repair` refuses to rewrite a file this is
+    /// true for.
+    pub(crate) fn unsupported_layout(&self) -> bool {
+        self.unsupported_layout
     }
 
     pub(crate) fn seek(&mut self, frame: u64) -> Result<()> {
@@ -907,5 +954,92 @@ mod tests {
         let expected: Vec<f32> = (0..40).map(|n| n as f32 / 4.0).collect();
         let read: Vec<f32> = copy.samples::<f32>().collect::<Result<_, _>>().unwrap();
         assert_eq!(read, expected);
+    }
+
+    /// **An ordinary file this crate wrote itself is always safe to
+    /// rewrite** -- both the plain-RIFF shape and the extensible one (past
+    /// two channels), whose channel mask this writer always sets to zero.
+    #[test]
+    fn an_ordinary_written_file_has_a_supported_layout() {
+        let mono = spec(1, 32, SampleFormat::Float);
+        let mut cursor = Cursor::new(Vec::new());
+        let mut writer = Writer::new(&mut cursor, mono).unwrap();
+        writer.write_sample(0.5f32).unwrap();
+        writer.finalize().unwrap();
+        let reader = Reader::new(Cursor::new(cursor.into_inner())).unwrap();
+        assert!(!reader.unsupported_layout());
+
+        let extensible = spec(8, 32, SampleFormat::Float);
+        let mut cursor = Cursor::new(Vec::new());
+        let mut writer = Writer::new(&mut cursor, extensible).unwrap();
+        for n in 0..8 {
+            writer.write_sample(n as f32).unwrap();
+        }
+        writer.finalize().unwrap();
+        let reader = Reader::new(Cursor::new(cursor.into_inner())).unwrap();
+        assert!(!reader.unsupported_layout());
+    }
+
+    /// **A chunk this writer never places, ahead of the audio, marks the
+    /// layout unsupported** -- an imported file's `LIST` or `bext` chunk, for
+    /// instance, which a rewrite would silently drop.
+    #[test]
+    fn an_extra_chunk_before_the_audio_is_unsupported() {
+        let spec = spec(1, 32, SampleFormat::Float);
+        let mut cursor = Cursor::new(Vec::new());
+        let mut writer = Writer::new(&mut cursor, spec).unwrap();
+        writer.write_sample(0.5f32).unwrap();
+        writer.finalize().unwrap();
+        let mut bytes = cursor.into_inner();
+
+        let fmt_at = bytes.windows(4).position(|w| w == b"fmt ").unwrap();
+        let mut extra = b"LIST".to_vec();
+        extra.extend_from_slice(&4u32.to_le_bytes());
+        extra.extend_from_slice(b"INFO");
+        bytes.splice(fmt_at..fmt_at, extra);
+
+        let reader = Reader::new(Cursor::new(bytes)).unwrap();
+        assert!(reader.unsupported_layout());
+    }
+
+    /// **A well-formed trailing chunk after the audio marks the layout
+    /// unsupported too** -- the same loss, just on the other side of `data`.
+    #[test]
+    fn a_trailing_chunk_after_the_audio_is_unsupported() {
+        let spec = spec(1, 32, SampleFormat::Float);
+        let mut cursor = Cursor::new(Vec::new());
+        let mut writer = Writer::new(&mut cursor, spec).unwrap();
+        writer.write_sample(0.5f32).unwrap();
+        writer.finalize().unwrap();
+        let mut bytes = cursor.into_inner();
+
+        bytes.extend_from_slice(b"LIST");
+        bytes.extend_from_slice(&4u32.to_le_bytes());
+        bytes.extend_from_slice(b"INFO");
+
+        let reader = Reader::new(Cursor::new(bytes)).unwrap();
+        assert!(reader.unsupported_layout());
+    }
+
+    /// **A genuine, non-zero channel mask marks the layout unsupported** --
+    /// this writer only ever produces a zeroed one, so a real mask can only
+    /// have come from elsewhere, and a rewrite has nowhere to put it back.
+    #[test]
+    fn a_real_channel_mask_is_unsupported() {
+        let spec = spec(8, 32, SampleFormat::Float);
+        let mut cursor = Cursor::new(Vec::new());
+        let mut writer = Writer::new(&mut cursor, spec).unwrap();
+        for n in 0..8 {
+            writer.write_sample(n as f32).unwrap();
+        }
+        writer.finalize().unwrap();
+        let mut bytes = cursor.into_inner();
+
+        let fmt_at = bytes.windows(4).position(|w| w == b"fmt ").unwrap();
+        let mask_at = fmt_at + 8 + 20;
+        bytes[mask_at..mask_at + 4].copy_from_slice(&0x3u32.to_le_bytes());
+
+        let reader = Reader::new(Cursor::new(bytes)).unwrap();
+        assert!(reader.unsupported_layout());
     }
 }

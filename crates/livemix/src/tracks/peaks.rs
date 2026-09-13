@@ -41,6 +41,12 @@ pub(crate) struct Cache {
     /// rebuilt -- the finest level only, grown as [`file::rebuild_peaks`]
     /// reads through the audio. See [`Self::rebuilding_window`].
     progress: Mutex<HashMap<String, Peaks>>,
+    /// Files a repair is already rewriting, so a second request for the same
+    /// one answers rather than racing it -- two repairs of one file would
+    /// both create the same `<file>.repair` temporary, each truncating the
+    /// other's write, and both rename it over the original. See
+    /// [`Self::repair`].
+    repairing: Mutex<HashSet<String>>,
 }
 
 impl Default for Cache {
@@ -51,6 +57,7 @@ impl Default for Cache {
             capacity: CAPACITY,
             rebuilding: Mutex::new(HashSet::new()),
             progress: Mutex::new(HashMap::new()),
+            repairing: Mutex::new(HashSet::new()),
         }
     }
 }
@@ -313,6 +320,37 @@ impl Cache {
         let peaks = outcome??;
         self.put(file, Arc::new(peaks));
         Ok(true)
+    }
+
+    /// Rewrite one take's WAV from the audio really in it, guarded against a
+    /// second repair of the same file racing this one: both would otherwise
+    /// build the same `<file>.repair` temporary and rename it over the
+    /// original, and a truncated race between the two can destroy the take.
+    ///
+    /// `Ok(None)` when a repair of this file is already running -- the
+    /// caller's request changes nothing, the same shape [`Self::rebuild`]
+    /// answers a second concurrent rebuild with.
+    pub(crate) async fn repair(
+        &self,
+        storage: Arc<dyn Storage>,
+        directory: PathBuf,
+        file: String,
+    ) -> anyhow::Result<Option<u64>> {
+        if !self.repairing.lock().insert(file.clone()) {
+            return Ok(None);
+        }
+
+        let outcome = {
+            let file = file.clone();
+            blocking::spawn("track-repair", move || {
+                file::repair(&*storage, &directory, &file)
+            })
+            .await
+        };
+
+        self.repairing.lock().remove(&file);
+
+        Ok(Some(outcome??))
     }
 
     /// What is held for `file`, moved to the newest end because it has just been
@@ -648,6 +686,7 @@ mod tests {
             capacity: bytes,
             rebuilding: Mutex::new(HashSet::new()),
             progress: Mutex::new(HashMap::new()),
+            repairing: Mutex::new(HashSet::new()),
         }
     }
 
@@ -710,5 +749,64 @@ mod tests {
         cache.put("huge.wav".to_string(), peaks(1_000));
 
         assert!(cache.take("huge.wav").is_some());
+    }
+
+    /// **Two repairs of the same file never both run.** `tokio::join!` polls
+    /// both futures' synchronous prefix -- the guard's own `insert` -- before
+    /// either reaches its first real `.await`, so the second is guaranteed to
+    /// see the first already holding the file rather than racing it. Two
+    /// repairs racing would both build the same `<file>.repair` temporary,
+    /// each truncating the other's write, and both rename it over the
+    /// original -- exactly what this guard exists to rule out.
+    #[tokio::test]
+    async fn a_second_repair_of_the_same_file_answers_nothing() {
+        use crate::storage::{Memory, Storage};
+        use crate::tracks::wav;
+
+        let spec = wav::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: wav::SampleFormat::Float,
+        };
+
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = wav::Writer::new(&mut cursor, spec).unwrap();
+            for n in 0..40 {
+                writer.write_sample(n as f32).unwrap();
+            }
+            writer.finalize().unwrap();
+        }
+        let mut bytes = cursor.into_inner();
+        // A wrapped header, the same fixture shape `file::repair`'s own tests
+        // use -- what actually gives this repair work to do.
+        let data_at = bytes.windows(4).position(|w| w == b"data").unwrap();
+        bytes[data_at + 4..data_at + 8].copy_from_slice(&4u32.to_le_bytes());
+
+        let memory = Memory::new();
+        let directory = Path::new("/takes").to_path_buf();
+        memory.write(&directory.join("take.wav"), &bytes).unwrap();
+
+        let storage: Arc<dyn Storage> = Arc::new(memory);
+        let cache = Cache::default();
+
+        let a = cache.repair(storage.clone(), directory.clone(), "take.wav".to_string());
+        let b = cache.repair(storage.clone(), directory.clone(), "take.wav".to_string());
+
+        let (a, b) = tokio::join!(a, b);
+        let a = a.unwrap();
+        let b = b.unwrap();
+
+        assert!(
+            a.is_some() != b.is_some(),
+            "exactly one of the two concurrent repairs should have run: {a:?} {b:?}"
+        );
+
+        assert_eq!(
+            a.or(b),
+            Some(40),
+            "the one that ran should have fixed the take"
+        );
     }
 }

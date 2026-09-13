@@ -31,7 +31,7 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use api::RecordingId;
 
 use crate::storage::{Handle, Storage};
@@ -742,9 +742,9 @@ pub(crate) fn store_peaks(
 }
 
 /// **What is wrong with a take's file**, found by [`check`]. Every variant
-/// here is something [`repair`] knows how to fix -- a check that finds
-/// something it cannot describes it in its own way instead (an `Err` from
-/// [`check`] itself, when the file cannot even be opened as a WAV).
+/// here is something fixable -- a check that finds something it cannot
+/// describes it in its own way instead (an `Err` from [`check`] itself, when
+/// the file cannot even be opened as a WAV).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum FileIssue {
     /// The WAV header's own declared length disagrees with the audio really
@@ -754,19 +754,34 @@ pub(crate) enum FileIssue {
     /// already looks past this silently (see [`wav::Reader::header_mismatch`]);
     /// what is wrong is that the file on disk still says otherwise, which is
     /// what an external tool, or a copy of this file elsewhere, trusts.
+    /// [`repair`] fixes this alone -- the destructive half of a repair,
+    /// since it rewrites the audio file itself.
     HeaderLength {
         declared_frames: u64,
         actual_frames: u64,
     },
     /// The recording's own frame count, tracked apart from the file, disagrees
-    /// with what the file holds.
+    /// with what the file holds. Fixed by storing the file's own count back,
+    /// never by touching the file.
     FrameCount {
         recorded_frames: u64,
         actual_frames: u64,
     },
     /// The `.peaks` summary beside the audio is missing, cannot be read, or
-    /// covers fewer frames than the take really holds.
+    /// covers fewer frames than the take really holds. Fixed by an ordinary
+    /// rebuild, never by touching the file.
     Peaks,
+    /// **The file carries something a header rewrite would silently drop**:
+    /// an extra chunk this crate's own writer never places (a `LIST`,
+    /// `bext`, or `cue` from an imported file), or a genuine
+    /// `WAVEFORMATEXTENSIBLE` channel mask, which [`wav::WavSpec`] has
+    /// nowhere to carry through a rewrite (see
+    /// [`wav::Reader::unsupported_layout`]). Only ever reported alongside
+    /// [`Self::HeaderLength`] -- it says why that specific issue cannot be
+    /// fixed, not a problem of its own. [`repair`] refuses a `HeaderLength`
+    /// issue while this is also present, rather than lose what it cannot
+    /// carry through.
+    UnsupportedForRewrite,
 }
 
 /// What checking a take's file found.
@@ -782,15 +797,32 @@ impl FileCheck {
         self.issues.is_empty()
     }
 
-    /// Whether [`repair`] can fix everything [`check`] found. Every issue
-    /// [`FileIssue`] can name is one `repair` fixes -- rewriting the header
-    /// from the real audio corrects [`FileIssue::HeaderLength`] outright,
-    /// leaves the true frame count for the caller to store back (fixing
-    /// [`FileIssue::FrameCount`]), and is always followed by a peaks rebuild
-    /// (fixing [`FileIssue::Peaks`]) -- so this is true exactly when there is
-    /// anything to fix at all.
+    /// **Whether fixing what [`check`] found means rewriting the audio file
+    /// itself** -- true only for a [`FileIssue::HeaderLength`] that is not
+    /// also marked [`FileIssue::UnsupportedForRewrite`]. This is the
+    /// destructive half of a repair, and the only half that needs its own
+    /// confirmation: [`FileIssue::FrameCount`] alone is a stored number,
+    /// [`FileIssue::Peaks`] alone is an ordinary rebuild, and neither touches
+    /// the file.
+    pub(crate) fn needs_rewrite(&self) -> bool {
+        self.issues
+            .iter()
+            .any(|issue| matches!(issue, FileIssue::HeaderLength { .. }))
+            && !self
+                .issues
+                .iter()
+                .any(|issue| matches!(issue, FileIssue::UnsupportedForRewrite))
+    }
+
+    /// Whether there is anything at all to fix -- a rewrite, or a safe fix
+    /// that never touches the file ([`FileIssue::FrameCount`],
+    /// [`FileIssue::Peaks`]).
     pub(crate) fn repairable(&self) -> bool {
-        !self.issues.is_empty()
+        self.needs_rewrite()
+            || self
+                .issues
+                .iter()
+                .any(|issue| matches!(issue, FileIssue::FrameCount { .. } | FileIssue::Peaks))
     }
 }
 
@@ -821,6 +853,10 @@ pub(crate) fn check(
             declared_frames,
             actual_frames,
         });
+
+        if reader.unsupported_layout() {
+            issues.push(FileIssue::UnsupportedForRewrite);
+        }
     }
 
     let actual_frames = reader.duration();
@@ -867,10 +903,25 @@ pub(crate) fn check(
 /// Returns the take's real frame count, for the caller to store back onto
 /// the recording -- fixing [`FileIssue::FrameCount`] is a side effect of
 /// this, not something repaired on the file itself.
+///
+/// Refuses outright when [`wav::Reader::unsupported_layout`] is true: the
+/// caller (`check`'s own [`FileCheck::needs_rewrite`]) is expected to have
+/// already ruled this out, but this is the one place a mistaken caller could
+/// otherwise lose an imported file's extra chunks or a real channel mask for
+/// good, so it is enforced here too rather than trusted to be checked
+/// upstream.
 pub(crate) fn repair(storage: &dyn Storage, directory: &Path, file: &str) -> Result<u64> {
     let path = directory.join(file);
 
     let mut reader = open(storage, &path)?;
+
+    ensure!(
+        !reader.unsupported_layout(),
+        "Refusing to rewrite {}: it carries something a rewrite would drop \
+         (an extra chunk, or a real channel mask)",
+        path.display()
+    );
+
     let spec = reader.spec();
     let block_align = reader.block_align().max(1);
     let data_len = reader.data_len();
@@ -1307,6 +1358,33 @@ mod tests {
             storage.write(&Path::new(DIR).join(name), &bytes).unwrap();
         }
 
+        /// The same wrapped fixture as [`write_wrapped_fixture`], with an
+        /// extra `LIST` chunk spliced in ahead of `fmt ` -- standing in for
+        /// an imported file's own metadata, which a header rewrite would
+        /// silently drop.
+        fn write_wrapped_fixture_with_extra_chunk(storage: &Memory, name: &str, frames: u32) {
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            {
+                let mut writer = wav::Writer::new(&mut cursor, wav_spec()).unwrap();
+                for n in 0..frames * 2 {
+                    writer.write_sample(n as f32 / 100.0).unwrap();
+                }
+                writer.finalize().unwrap();
+            }
+
+            let mut bytes = cursor.into_inner();
+            let data_at = bytes.windows(4).position(|w| w == b"data").unwrap();
+            bytes[data_at + 4..data_at + 8].copy_from_slice(&8u32.to_le_bytes());
+
+            let fmt_at = bytes.windows(4).position(|w| w == b"fmt ").unwrap();
+            let mut extra = b"LIST".to_vec();
+            extra.extend_from_slice(&4u32.to_le_bytes());
+            extra.extend_from_slice(b"INFO");
+            bytes.splice(fmt_at..fmt_at, extra);
+
+            storage.write(&Path::new(DIR).join(name), &bytes).unwrap();
+        }
+
         /// Write an ordinary, healthy take of `frames` stereo frames.
         fn write_healthy_fixture(storage: &Memory, name: &str, frames: u32) {
             let path = Path::new(DIR).join(name);
@@ -1358,10 +1436,61 @@ mod tests {
                 result.issues
             );
             assert!(result.repairable());
+            assert!(result.needs_rewrite());
+        }
+
+        /// **A header mismatch on a file that also carries something a
+        /// rewrite cannot preserve offers no rewrite, and nothing else to
+        /// fix in its place.** `check` says why
+        /// ([`FileIssue::UnsupportedForRewrite`]), and `repair` itself
+        /// refuses outright as a second line of defense.
+        #[test]
+        fn an_unsupported_layout_blocks_the_rewrite() {
+            let storage = Memory::new();
+            write_wrapped_fixture_with_extra_chunk(&storage, "extra.wav", 50);
+
+            // A summary that already covers the take, so `Peaks` cannot also
+            // be a reason something here reads as fixable.
+            let peaks = rebuild_peaks(
+                &storage,
+                &Path::new(DIR).join("extra.wav"),
+                api::SampleFormat::Float32,
+                |_, _, _, _| {},
+            )
+            .unwrap();
+            store_peaks(&storage, Path::new(DIR), "extra", &peaks).unwrap();
+
+            let result = check(&storage, Path::new(DIR), "extra.wav", 50).unwrap();
+
+            assert!(
+                result.issues.contains(&FileIssue::HeaderLength {
+                    declared_frames: 1,
+                    actual_frames: 50,
+                }),
+                "{:?}",
+                result.issues
+            );
+            assert!(
+                result.issues.contains(&FileIssue::UnsupportedForRewrite),
+                "{:?}",
+                result.issues
+            );
+            assert!(!result.needs_rewrite());
+            assert!(
+                !result.repairable(),
+                "nothing here should read as fixable: {:?}",
+                result.issues
+            );
+
+            assert!(
+                repair(&storage, Path::new(DIR), "extra.wav").is_err(),
+                "repair itself must refuse this file even if a caller ignores the check"
+            );
         }
 
         /// **A recording whose stored frame count disagrees with its file is
-        /// found**, whether or not the header itself is fine.
+        /// found**, whether or not the header itself is fine. On its own,
+        /// this needs no rewrite.
         #[test]
         fn a_frame_count_mismatch_is_found() {
             let storage = Memory::new();
@@ -1369,6 +1498,7 @@ mod tests {
 
             let result = check(&storage, Path::new(DIR), "take.wav", 10).unwrap();
 
+            assert!(!result.needs_rewrite());
             assert!(
                 result.issues.contains(&FileIssue::FrameCount {
                     recorded_frames: 10,

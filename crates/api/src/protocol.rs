@@ -2654,47 +2654,117 @@ pub enum FileIssue {
     /// The WAV header's own declared length disagrees with the audio really
     /// in the file, in frames -- a 32-bit RIFF size a take past 4 GiB
     /// wrapped before RF64 existed, or one a crash left stale before it was
-    /// ever patched to the real size.
+    /// ever patched to the real size. Fixed only by rewriting the audio file
+    /// itself -- the destructive half of a repair -- unless
+    /// [`FileIssue::UnsupportedForRewrite`] is also present, in which case
+    /// nothing can fix it without losing something else.
     HeaderLength {
         declared_frames: u64,
         actual_frames: u64,
     },
     /// The recording's own frame count, tracked apart from the file,
-    /// disagrees with what the file holds.
+    /// disagrees with what the file holds. Fixed by storing the file's own
+    /// count back, never by touching the file.
     FrameCount {
         recorded_frames: u64,
         actual_frames: u64,
     },
     /// The waveform summary beside the audio is missing, cannot be read, or
-    /// covers fewer frames than the take really holds.
+    /// covers fewer frames than the take really holds. Fixed by an ordinary
+    /// rebuild, never by touching the file.
     Peaks,
+    /// The file carries something a header rewrite would silently drop -- an
+    /// extra chunk (`LIST`, `bext`, `cue`, ...) from an imported file, or a
+    /// real `WAVEFORMATEXTENSIBLE` channel mask. Only ever reported alongside
+    /// [`FileIssue::HeaderLength`]: it says why that issue cannot be fixed,
+    /// not a problem of its own.
+    UnsupportedForRewrite,
 }
 
 /// What checking a recording's file found. `checked` is `false` for a
 /// recording still being written, one naming no take, or a file that could
-/// not even be opened as a WAV -- any of which means `issues` and
-/// `repairable` are not meaningful.
+/// not even be opened as a WAV -- any of which means the rest of this is not
+/// meaningful.
 #[derive(Debug, Default, Encode, Decode)]
 pub struct CheckRecordingResponse {
     pub checked: bool,
     pub issues: Vec<FileIssue>,
+    /// Whether fixing what was found means rewriting the audio file itself
+    /// -- the destructive half of a repair, which the interface has to warn
+    /// about before it runs.
+    pub needs_rewrite: bool,
+    /// Whether there is anything at all to fix, rewrite or not.
     pub repairable: bool,
 }
 
-/// **Rewrite a recording's file from the audio really in it, and rebuild its
-/// waveform.** Destructive: the file is replaced, in place, by a corrected
-/// one. Refused the same way [`RebuildPeaksRequest`] is: a recording still
-/// being written, or one naming no take.
+/// **Fix whatever a check finds wrong with a recording's file.** Named by
+/// recording rather than by take, the same as [`RebuildPeaksRequest`].
+/// Destructive only when the file's header itself needs rewriting (see
+/// [`CheckRecordingResponse::needs_rewrite`]) -- fixing a stored frame count
+/// or rebuilding the waveform summary alone never touches the file, and the
+/// interface should not ask for the same confirmation it does before a
+/// rewrite. Refused the same way [`RebuildPeaksRequest`] is: a recording
+/// still being written, or one naming no take.
 #[derive(Debug, Encode, Decode)]
 pub struct RepairRecordingRequest {
     pub recording_id: RecordingId,
 }
 
-/// Whether a repair ran. `false` names a recording still being written, one
-/// naming no take, or one nothing was actually wrong with.
-#[derive(Debug, Default, Encode, Decode)]
+/// Why part of a repair did not happen.
+#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum RepairRefusal {
+    /// The recording is still being written.
+    Recording,
+    /// The recording names no take, or its file could not be read.
+    Unreadable,
+    /// A repair of this file is already running -- started by this same
+    /// request racing another, or a second one arriving while this one was
+    /// still in flight.
+    Busy,
+    /// The rewrite, or the rebuild, itself failed.
+    Failed,
+}
+
+/// What happened to a recording's audio file.
+#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum FileOutcome {
+    /// Nothing about the file needed to change.
+    Unchanged,
+    /// The file's header was rewritten from its real audio -- the
+    /// destructive half of a repair.
+    Rewritten,
+    Refused(RepairRefusal),
+}
+
+/// What happened to a recording's waveform summary.
+#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum WaveformOutcome {
+    /// Nothing needed rebuilding.
+    Unchanged,
+    Rebuilt,
+    Refused(RepairRefusal),
+}
+
+/// **The file outcome and the waveform outcome, reported separately** -- a
+/// rewrite can succeed while the rebuild that follows it is refused (another
+/// one already running, say), and the row needs to say which half actually
+/// happened rather than a single `false` covering both.
+#[derive(Debug, Encode, Decode)]
 pub struct RepairRecordingResponse {
-    pub repaired: bool,
+    pub file: FileOutcome,
+    pub waveform: WaveformOutcome,
+}
+
+impl Default for RepairRecordingResponse {
+    fn default() -> Self {
+        Self {
+            file: FileOutcome::Refused(RepairRefusal::Unreadable),
+            waveform: WaveformOutcome::Refused(RepairRefusal::Unreadable),
+        }
+    }
 }
 
 /// Rename a recording, or move it into a different library folder.

@@ -3601,6 +3601,7 @@ fn issue_to_api(issue: crate::tracks::file::FileIssue) -> api::FileIssue {
             actual_frames,
         },
         F::Peaks => api::FileIssue::Peaks,
+        F::UnsupportedForRewrite => api::FileIssue::UnsupportedForRewrite,
     }
 }
 
@@ -3627,6 +3628,7 @@ async fn check_recording(
         return api::CheckRecordingResponse {
             checked: true,
             issues: Vec::new(),
+            needs_rewrite: false,
             repairable: false,
         };
     }
@@ -3643,6 +3645,7 @@ async fn check_recording(
     match checked {
         Ok(Ok(check)) => api::CheckRecordingResponse {
             checked: true,
+            needs_rewrite: check.needs_rewrite(),
             repairable: check.repairable(),
             issues: check.issues.into_iter().map(issue_to_api).collect(),
         },
@@ -3657,94 +3660,151 @@ async fn check_recording(
     }
 }
 
-/// **Rewrite one recording's file from the audio really in it, and rebuild
-/// its waveform, on request.**
+/// **Fix whatever a check finds wrong with one recording's file, on
+/// request.**
 ///
 /// Refused while any snippet is still writing this recording; see
-/// [`recording_is_live`]. Checks again right before rewriting anything, and
-/// refuses once more if that finds nothing left to fix -- another request
-/// may already have repaired this file since the caller's own check. On
-/// success the rebuild goes through [`Cache::rebuild`](crate::tracks::peaks::Cache::rebuild),
-/// the same progressive path an ordinary rebuild does, never around it.
+/// [`recording_is_live`]. Checks again right before doing anything -- another
+/// request may already have fixed this file since the caller's own check --
+/// and then does at most two things, reported separately: rewrites the audio
+/// file itself only for a [`api::FileIssue::HeaderLength`] that is not also
+/// marked [`api::FileIssue::UnsupportedForRewrite`] (the destructive half,
+/// guarded against a second repair of the same file by
+/// [`Cache::repair`](crate::tracks::peaks::Cache::repair)), and rebuilds the
+/// waveform -- through [`Cache::rebuild`](crate::tracks::peaks::Cache::rebuild),
+/// the same progressive path an ordinary rebuild does -- whenever the file
+/// was just rewritten or [`api::FileIssue::Peaks`] was found on its own. A
+/// [`api::FileIssue::FrameCount`] found on its own is fixed by storing the
+/// file's own count back, never by touching the file or rebuilding anything.
 async fn repair_recording(
     shared: &shared::SharedState<'_>,
     cache: &crate::tracks::peaks::Cache,
     recording_id: api::RecordingId,
 ) -> api::RepairRecordingResponse {
+    fn refused(reason: api::RepairRefusal) -> api::RepairRecordingResponse {
+        api::RepairRecordingResponse {
+            file: api::FileOutcome::Refused(reason),
+            waveform: api::WaveformOutcome::Refused(reason),
+        }
+    }
+
     if recording_is_live(shared, recording_id) {
-        return api::RepairRecordingResponse::default();
+        return refused(api::RepairRefusal::Recording);
     }
 
     let Some(recording) = shared.recording(recording_id) else {
-        return api::RepairRecordingResponse::default();
+        return refused(api::RepairRefusal::Unreadable);
     };
 
     if recording.signal.is_midi() {
-        return api::RepairRecordingResponse::default();
+        return api::RepairRecordingResponse {
+            file: api::FileOutcome::Unchanged,
+            waveform: api::WaveformOutcome::Unchanged,
+        };
     }
 
     let files = shared.track_files();
     let file = recording.file;
     let frames = recording.frames;
 
-    let repairable = {
+    let checked = {
         let files = files.clone();
         let file = file.clone();
 
-        let checked = blocking::spawn("track-check", move || {
+        blocking::spawn("track-check", move || {
             crate::tracks::file::check(files.storage(), files.directory(), &file, frames)
         })
-        .await;
-
-        matches!(checked, Ok(Ok(check)) if check.repairable())
-    };
-
-    if !repairable {
-        return api::RepairRecordingResponse::default();
-    }
-
-    let repaired = {
-        let files = files.clone();
-        let file = file.clone();
-
-        blocking::spawn("track-repair", move || {
-            crate::tracks::file::repair(files.storage(), files.directory(), &file)
-        })
         .await
     };
 
-    let real_frames = match repaired {
-        Ok(Ok(frames)) => frames,
+    let check = match checked {
+        Ok(Ok(check)) => check,
         Ok(Err(error)) => {
-            tracing::warn!(?error, ?recording_id, "Repairing a recording's file");
-            return api::RepairRecordingResponse::default();
-        }
-        Err(error) => {
-            tracing::warn!(?error, ?recording_id, "Repairing a recording's file");
-            return api::RepairRecordingResponse::default();
-        }
-    };
-
-    shared.set_recording_frames(recording_id, real_frames);
-
-    let rebuilt = cache
-        .rebuild(
-            files.storage.clone(),
-            files.directory().to_owned(),
-            file,
-            recording.format,
-        )
-        .await
-        .inspect_err(|error| {
             tracing::warn!(
                 ?error,
                 ?recording_id,
-                "Rebuilding a waveform after a repair"
-            )
-        })
-        .unwrap_or(false);
+                "Checking a recording's file before repairing it"
+            );
+            return refused(api::RepairRefusal::Unreadable);
+        }
+        Err(error) => {
+            tracing::warn!(
+                ?error,
+                ?recording_id,
+                "Checking a recording's file before repairing it"
+            );
+            return refused(api::RepairRefusal::Unreadable);
+        }
+    };
 
-    api::RepairRecordingResponse { repaired: rebuilt }
+    let mut file_outcome = api::FileOutcome::Unchanged;
+    let rebuild_needed;
+
+    if check.needs_rewrite() {
+        match cache
+            .repair(
+                files.storage.clone(),
+                files.directory().to_owned(),
+                file.clone(),
+            )
+            .await
+        {
+            Ok(Some(real_frames)) => {
+                shared.set_recording_frames(recording_id, real_frames);
+                file_outcome = api::FileOutcome::Rewritten;
+                rebuild_needed = true;
+            }
+            Ok(None) => return refused(api::RepairRefusal::Busy),
+            Err(error) => {
+                tracing::warn!(?error, ?recording_id, "Repairing a recording's file");
+                return refused(api::RepairRefusal::Failed);
+            }
+        }
+    } else {
+        use crate::tracks::file::FileIssue;
+
+        if let Some(actual_frames) = check.issues.iter().find_map(|issue| match issue {
+            FileIssue::FrameCount { actual_frames, .. } => Some(*actual_frames),
+            _ => None,
+        }) {
+            shared.set_recording_frames(recording_id, actual_frames);
+        }
+
+        rebuild_needed = check
+            .issues
+            .iter()
+            .any(|issue| matches!(issue, FileIssue::Peaks));
+    }
+
+    let waveform_outcome = if rebuild_needed {
+        match cache
+            .rebuild(
+                files.storage.clone(),
+                files.directory().to_owned(),
+                file,
+                recording.format,
+            )
+            .await
+        {
+            Ok(true) => api::WaveformOutcome::Rebuilt,
+            Ok(false) => api::WaveformOutcome::Refused(api::RepairRefusal::Busy),
+            Err(error) => {
+                tracing::warn!(
+                    ?error,
+                    ?recording_id,
+                    "Rebuilding a waveform after a repair"
+                );
+                api::WaveformOutcome::Refused(api::RepairRefusal::Failed)
+            }
+        }
+    } else {
+        api::WaveformOutcome::Unchanged
+    };
+
+    api::RepairRecordingResponse {
+        file: file_outcome,
+        waveform: waveform_outcome,
+    }
 }
 
 #[cfg(test)]
@@ -4109,6 +4169,7 @@ mod tests {
         let checked = check_recording(&state, recording_id).await;
         assert!(checked.checked);
         assert!(checked.repairable, "{:?}", checked.issues);
+        assert!(checked.needs_rewrite, "{:?}", checked.issues);
         assert!(
             checked.issues.contains(&api::FileIssue::HeaderLength {
                 declared_frames: 1,
@@ -4120,7 +4181,8 @@ mod tests {
 
         let cache = Cache::default();
         let repaired = repair_recording(&state, &cache, recording_id).await;
-        assert!(repaired.repaired);
+        assert_eq!(repaired.file, api::FileOutcome::Rewritten);
+        assert_eq!(repaired.waveform, api::WaveformOutcome::Rebuilt);
 
         assert_eq!(
             state.recordings().lock().get(&recording_id).unwrap().frames,
@@ -4138,6 +4200,193 @@ mod tests {
 
         let after = check_recording(&state, recording_id).await;
         assert!(after.issues.is_empty(), "{:?}", after.issues);
+    }
+
+    /// **A `FrameCount` or `Peaks` issue on its own is fixed without
+    /// rewriting the file** -- neither is a reason to touch a multi-GB take
+    /// in place, or to ask for the destructive confirmation a header rewrite
+    /// needs.
+    #[tokio::test]
+    async fn a_frame_count_and_peaks_issue_are_fixed_without_a_rewrite() {
+        use crate::storage::Storage;
+        use crate::tracks::peaks::Cache;
+
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+        // A frame count that will disagree with the file once it exists.
+        state.finish_recording(recording_id, snippet_id, 999);
+
+        {
+            let mut recordings = state.recordings().lock();
+            let recording = recordings.get_mut(&recording_id).unwrap();
+            recording.file = "plain.wav".to_string();
+            recording.format = api::SampleFormat::Float32;
+        }
+
+        let spec = wav::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: wav::SampleFormat::Float,
+        };
+
+        {
+            let handle = memory
+                .create(std::path::Path::new("/takes/plain.wav"))
+                .unwrap();
+            let mut writer = wav::Writer::new(handle, spec).unwrap();
+            for n in 0..40 {
+                writer.write_sample(n as f32 / 10.0).unwrap();
+            }
+            writer.finalize().unwrap();
+        }
+
+        let checked = check_recording(&state, recording_id).await;
+        assert!(checked.checked);
+        assert!(!checked.needs_rewrite, "{:?}", checked.issues);
+        assert!(checked.repairable, "{:?}", checked.issues);
+        assert!(
+            checked.issues.contains(&api::FileIssue::FrameCount {
+                recorded_frames: 999,
+                actual_frames: 40,
+            }),
+            "{:?}",
+            checked.issues
+        );
+        assert!(
+            checked.issues.contains(&api::FileIssue::Peaks),
+            "{:?}",
+            checked.issues
+        );
+
+        let cache = Cache::default();
+        let repaired = repair_recording(&state, &cache, recording_id).await;
+        assert_eq!(
+            repaired.file,
+            api::FileOutcome::Unchanged,
+            "neither issue should have touched the file"
+        );
+        assert_eq!(repaired.waveform, api::WaveformOutcome::Rebuilt);
+
+        assert_eq!(
+            state.recordings().lock().get(&recording_id).unwrap().frames,
+            40,
+            "the stored frame count should now follow the file"
+        );
+
+        assert!(
+            memory
+                .read(std::path::Path::new("/takes/plain.peaks"))
+                .is_ok(),
+            "the waveform summary should have been built"
+        );
+
+        let after = check_recording(&state, recording_id).await;
+        assert!(after.issues.is_empty(), "{:?}", after.issues);
+    }
+
+    /// **A header mismatch on a file that also carries something a rewrite
+    /// would drop offers no rewrite** -- an extra chunk here stands in for an
+    /// imported file's `LIST`/`bext`/`cue`, which this crate's own writer has
+    /// nowhere to put back.
+    #[tokio::test]
+    async fn a_header_mismatch_with_an_unsupported_layout_offers_no_rewrite() {
+        use crate::storage::Storage;
+        use crate::tracks::file;
+
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+        state.finish_recording(recording_id, snippet_id, 50);
+
+        {
+            let mut recordings = state.recordings().lock();
+            let recording = recordings.get_mut(&recording_id).unwrap();
+            recording.file = "extra.wav".to_string();
+            recording.format = api::SampleFormat::Float32;
+        }
+
+        let spec = wav::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: wav::SampleFormat::Float,
+        };
+
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = wav::Writer::new(&mut cursor, spec).unwrap();
+            for n in 0..50 {
+                writer.write_sample(n as f32 / 50.0).unwrap();
+            }
+            writer.finalize().unwrap();
+        }
+        let mut bytes = cursor.into_inner();
+
+        // Wrap the header, the same as the other fixture.
+        let data_at = bytes.windows(4).position(|w| w == b"data").unwrap();
+        bytes[data_at + 4..data_at + 8].copy_from_slice(&8u32.to_le_bytes());
+
+        // And splice in an extra chunk a rewrite could not carry through.
+        let fmt_at = bytes.windows(4).position(|w| w == b"fmt ").unwrap();
+        let mut extra = b"LIST".to_vec();
+        extra.extend_from_slice(&4u32.to_le_bytes());
+        extra.extend_from_slice(b"INFO");
+        bytes.splice(fmt_at..fmt_at, extra);
+
+        memory
+            .write(std::path::Path::new("/takes/extra.wav"), &bytes)
+            .unwrap();
+
+        // A summary that already covers the take, so `Peaks` cannot also be
+        // the reason nothing is offered.
+        let peaks = file::rebuild_peaks(
+            &*memory,
+            std::path::Path::new("/takes/extra.wav"),
+            api::SampleFormat::Float32,
+            |_, _, _, _| {},
+        )
+        .unwrap();
+        file::store_peaks(&*memory, std::path::Path::new("/takes"), "extra", &peaks).unwrap();
+
+        let checked = check_recording(&state, recording_id).await;
+        assert!(checked.checked);
+        assert!(!checked.needs_rewrite, "{:?}", checked.issues);
+        assert!(
+            !checked.repairable,
+            "nothing here should be offered as fixable: {:?}",
+            checked.issues
+        );
+        assert!(
+            checked.issues.contains(&api::FileIssue::HeaderLength {
+                declared_frames: 2,
+                actual_frames: 50,
+            }),
+            "{:?}",
+            checked.issues
+        );
+        assert!(
+            checked
+                .issues
+                .contains(&api::FileIssue::UnsupportedForRewrite),
+            "{:?}",
+            checked.issues
+        );
     }
 
     /// **A refusal keeps its words and a fault does not.** The downcast has to

@@ -234,16 +234,35 @@ impl Library {
                     ]),
                 ),
                 api::FileIssue::Peaks => self.l10n.text("library-check-issue-peaks").to_string(),
+                api::FileIssue::UnsupportedForRewrite => self
+                    .l10n
+                    .text("library-check-issue-unsupported")
+                    .to_string(),
             })
             .collect::<Vec<_>>()
             .join(" ");
 
         if check.repairable {
             summary.push(' ');
-            summary.push_str(&self.l10n.text("library-check-repairable"));
+            summary.push_str(&self.l10n.text(if check.needs_rewrite {
+                "library-check-repairable"
+            } else {
+                "library-check-fixable"
+            }));
         }
 
         summary
+    }
+
+    /// Why a repair did not do part of its job, in plain words -- read from
+    /// the toast a failed repair leaves.
+    fn repair_refusal_text(&self, reason: api::RepairRefusal) -> AttrValue {
+        self.l10n.text(match reason {
+            api::RepairRefusal::Recording => "library-repair-refused-recording",
+            api::RepairRefusal::Unreadable => "library-repair-refused-unreadable",
+            api::RepairRefusal::Busy => "library-repair-refused-busy",
+            api::RepairRefusal::Failed => "library-repair-refused-failed",
+        })
     }
 
     fn row(&self, ctx: &Context<Self>, recording: &api::LibraryRecording) -> Html {
@@ -262,8 +281,14 @@ impl Library {
         let checking = self.checking.contains(&id);
         let repairing = self.repairing.contains(&id);
         let check = self.checks.get(&id);
-        let has_issues = check.is_some_and(|check| !check.issues.is_empty());
-        let repairable = check.is_some_and(|check| check.repairable) && !repairing;
+
+        // A rewrite is the destructive half of a repair and the only half
+        // that needs its own confirmation; a `FrameCount` or `Peaks` issue
+        // alone is fixed the moment it is pressed, the same as any other
+        // editor action.
+        let needs_rewrite = check.is_some_and(|check| check.needs_rewrite) && !repairing;
+        let needs_fix =
+            check.is_some_and(|check| check.repairable && !check.needs_rewrite) && !repairing;
 
         let check_title = if checking {
             self.l10n.text("library-check-running")
@@ -377,7 +402,7 @@ impl Library {
                             reveal_test="library-reveal"
                         />
                     </div>
-                    if has_issues && repairable {
+                    if needs_rewrite {
                         <button
                             ref={self.repair_anchor.clone()}
                             type="button"
@@ -387,6 +412,16 @@ impl Library {
                             onclick={link.callback(move |_: MouseEvent| Msg::ArmRepair(Some(id)))}
                         >
                             <icon name="exclamation-triangle" />
+                        </button>
+                    } else if needs_fix {
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="library-fix"
+                            title={self.l10n.text("library-fix-hint")}
+                            onclick={link.callback(move |_: MouseEvent| Msg::Repair(id))}
+                        >
+                            <icon name="check" />
                         </button>
                     }
                 </span>
@@ -654,12 +689,17 @@ impl Component for Library {
                 self.repairing.remove(&id);
                 self.checks.remove(&id);
 
-                if !response.repaired {
+                let refusal = match (response.file, response.waveform) {
+                    (api::FileOutcome::Refused(reason), _) => Some(reason),
+                    (_, api::WaveformOutcome::Refused(reason)) => Some(reason),
+                    _ => None,
+                };
+
+                if let Some(reason) = refusal {
                     self.errors.emit(Error::new(
                         Message::RepairingRecording,
-                        self.l10n.text("library-repair-refused"),
+                        self.repair_refusal_text(reason),
                     ));
-                    return true;
                 }
 
                 self.ask(ctx);
