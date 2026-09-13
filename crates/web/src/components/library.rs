@@ -167,6 +167,19 @@ impl Library {
         format!("{rate} · {channels} · {format}")
     }
 
+    /// **What the recording is, how long, and when it was made**, as one
+    /// short line for the same reason `format_summary` reads as one: a
+    /// docked column a fifth of the workspace wide has no room for three of
+    /// its own.
+    fn detail(&self, recording: &api::LibraryRecording) -> String {
+        let length =
+            crate::components::timecode(recording.frames as f64 / f64::from(recording.rate.max(1)));
+        let format = self.format_summary(recording);
+        let when = when(recording.started, self.l10n.text("library-when-unknown"));
+
+        format!("{length} · {format} · {when}")
+    }
+
     fn row(&self, ctx: &Context<Self>, recording: &api::LibraryRecording) -> Html {
         let link = ctx.link();
         let id = recording.recording_id;
@@ -177,9 +190,6 @@ impl Library {
 
         let onname = link.callback(move |name| Msg::SetName(id, name));
         let onfolder = link.callback(move |folder| Msg::SetFolder(id, folder));
-
-        let length =
-            crate::components::timecode(recording.frames as f64 / f64::from(recording.rate.max(1)));
 
         html! {
             <div class="entity-row" data-test="library-row" key={id.to_string()}>
@@ -193,15 +203,7 @@ impl Library {
                     />
                 </span>
 
-                <span class="entity-cell" data-test="library-length">{length}</span>
-
-                <span class="entity-cell" data-test="library-format">
-                    {self.format_summary(recording)}
-                </span>
-
-                <span class="entity-cell" data-test="library-when">
-                    {when(recording.started, self.l10n.text("library-when-unknown"))}
-                </span>
+                <span class="entity-cell" data-test="library-detail">{self.detail(recording)}</span>
 
                 <span class="entity-cell">
                     <TextInput
@@ -496,9 +498,17 @@ impl Component for Library {
 
                 <div class="library-list">
                     <EntityTable
-                        class={classes!(self.narrow.then_some("narrow"))}
+                        class={classes!("library-table", self.narrow.then_some("narrow"))}
                         test="library-table"
-                        columns="minmax(0, 1fr) auto auto auto minmax(0, 1fr) minmax(0, 1fr) auto"
+                        columns="minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1fr) auto"
+                        headings={html! {
+                            <>
+                                <span class="entity-head">{self.l10n.text("library-name")}</span>
+                                <span class="entity-head">{self.l10n.text("library-recording")}</span>
+                                <span class="entity-head">{self.l10n.text("library-folder")}</span>
+                                <span class="entity-head">{self.l10n.text("library-used-by")}</span>
+                            </>
+                        }}
                         empty={shown.is_empty().then(|| self.l10n.text("library-none"))}
                         empty_test="library-none"
                     >

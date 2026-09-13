@@ -8,6 +8,12 @@ pub(crate) struct Props {
     pub(crate) class: Classes,
     /// What e2e reads the whole table under.
     pub(crate) test: AttrValue,
+    /// One label per column, in `columns`' own order, laid over the table's
+    /// grid the same way a row is so each lands above its own column. Absent
+    /// where a table is short enough, or plain enough, that a reader does not
+    /// need telling what a column holds.
+    #[prop_or_default]
+    pub(crate) headings: Option<Html>,
     /// The track list the rows are laid on, where the three the stylesheet
     /// falls back to are not the shape of them.
     #[prop_or_default]
@@ -54,6 +60,10 @@ pub(crate) fn EntityTable(props: &Props) -> Html {
 
     html! {
         <div class={classes!("entity-table", "form-wide", props.class.clone())} data-test={props.test.clone()} {style}>
+            if let Some(headings) = &props.headings {
+                <div class="entity-heads">{headings.clone()}</div>
+            }
+
             if let Some(empty) = &props.empty {
                 <span class="entity-empty" data-test={props.empty_test.clone()}>
                     {empty.clone()}

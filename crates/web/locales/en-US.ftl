@@ -2249,7 +2249,9 @@ retired-remove-all-prompt = Remove all { $count } set-aside takes from disk?
 ## Library (library.rs)
 
 library-name = Name
+library-recording = Recording
 library-folder = Folder
+library-used-by = Used by
 library-unfiled = Unfiled
 library-unused = Not used
 library-channels-value = { $count } ch
