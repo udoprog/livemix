@@ -434,3 +434,109 @@ fn take_player_sums_with_lane_playback_without_seeking_it() {
     rig.cycle().unwrap();
     assert_eq!(rig.published(0, 0), [0.75; 4]);
 }
+
+/// Card 37cad26f: measure where `Player::load` spends its time on a take long
+/// enough to matter, against a short one, to tell a fixed per-open cost from
+/// one that grows with the take. Writes a real WAV to disk -- decode speed
+/// on an in-memory `Cursor` does not reflect a real read -- so needs real
+/// scratch disk and is slow; run it explicitly.
+///
+/// `/tmp` is a tmpfs here, so several GiB there is RAM, not disk; `/var/tmp`
+/// is real disk wherever it exists, the same fallback `store.rs`'s own
+/// past-4-GiB fixture uses.
+#[test]
+#[ignore = "writes several GiB to measure take-player load time; not part of the routine sweep"]
+fn measuring_take_player_load_time_on_a_long_take() -> Result<()> {
+    use std::time::Instant;
+
+    use crate::storage::Disk;
+    use crate::tracks::file::incremental;
+
+    let base = std::env::var_os("CARGO_TARGET_TMPDIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| Some(std::path::PathBuf::from("/var/tmp")).filter(|p| p.is_dir()))
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = tempfile::Builder::new()
+        .prefix("livemix-player-load-fixture")
+        .tempdir_in(base)?;
+
+    let rate = 48_000u32;
+    let channels = 2u16;
+
+    fn build(path: &Path, rate: u32, channels: u16, frames: u64) -> Result<()> {
+        let mut writer = wav::Writer::new(
+            std::io::BufWriter::new(std::fs::File::create(path)?),
+            wav::WavSpec {
+                channels,
+                sample_rate: rate,
+                bits_per_sample: 32,
+                sample_format: wav::SampleFormat::Float,
+            },
+        )?;
+        for frame in 0..frames {
+            for channel in 0..u64::from(channels) {
+                writer.write_sample(((frame + channel) % 1000) as f32 * 0.001)?;
+            }
+        }
+        writer.finalize()
+    }
+
+    // A short take (5s) for the fixed cost, and one sized to the 4.4 GB take
+    // named on the card -- at 48kHz stereo float32, ~191 minutes of it.
+    let short_path = dir.path().join("short.wav");
+    let short_frames = u64::from(rate) * 5;
+    build(&short_path, rate, channels, short_frames)?;
+
+    let long_path = dir.path().join("long.wav");
+    let long_frames = 550_000_000u64;
+    let write_start = Instant::now();
+    build(&long_path, rate, channels, long_frames)?;
+    eprintln!(
+        "fixture: wrote {} frames ({} bytes) in {:?}",
+        long_frames,
+        long_frames * u64::from(channels) * 4,
+        write_start.elapsed(),
+    );
+
+    // A raw sequential read, to separate disk IO from the decode loop above it.
+    let raw_start = Instant::now();
+    let raw_bytes = std::io::copy(&mut std::fs::File::open(&long_path)?, &mut std::io::sink())?;
+    eprintln!(
+        "raw sequential read: {} bytes in {:?}",
+        raw_bytes,
+        raw_start.elapsed(),
+    );
+
+    for (label, path) in [("short", &short_path), ("long", &long_path)] {
+        // The same loop `Player::load` runs, staged: the header plus its
+        // first block, against the rest of the drain.
+        let total_start = Instant::now();
+        let mut reader = incremental::Reader::open(&Disk, path)?;
+        let mut block = vec![0.0; crate::MAX_BLOCK_FRAMES * api::MAX_CHANNELS];
+        let mut header_and_first_block = None;
+        let mut frames_read = 0u64;
+        loop {
+            let step = Instant::now();
+            let read = reader.read_available(&mut block, false)?;
+            if header_and_first_block.is_none() {
+                header_and_first_block = Some(step.elapsed());
+            }
+            frames_read += read.frames as u64;
+            if read.finished {
+                break;
+            }
+        }
+        eprintln!(
+            "{label}: header + first block {:?}, full decode loop {:?} ({frames_read} frames)",
+            header_and_first_block.unwrap(),
+            total_start.elapsed(),
+        );
+
+        // The actual call `load_take_player` awaits, end to end.
+        let load_start = Instant::now();
+        Player::load(&Disk, path)?;
+        eprintln!("{label}: Player::load wall time {:?}", load_start.elapsed());
+    }
+
+    Ok(())
+}
