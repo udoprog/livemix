@@ -556,6 +556,26 @@ $take-band: $padding-lg;
     pointer-events: none;
 }
 
+.tracks-take-player-status {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: $text-gap-sm;
+    height: 100%;
+    padding: 0 $padding;
+    color: $hint-color;
+    text-align: center;
+
+    icon {
+        height: 1.2em;
+        animation: workspace-spin 1.2s linear infinite;
+    }
+
+    &.error {
+        color: $danger-color;
+    }
+}
+
 .tracks-part {
     position: absolute;
     top: 0;

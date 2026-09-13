@@ -23,10 +23,6 @@
     @include truncate;
 }
 
-.player-error {
-    color: $danger-color;
-}
-
 .player-transport > block-row > block {
     @include control-min-width;
 }

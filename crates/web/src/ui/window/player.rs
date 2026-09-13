@@ -81,7 +81,7 @@ pub(super) struct PlayerOpen {
     target: api::TrackTarget,
     pub(super) token: u64,
     pub(super) state: Option<api::TakePlayerState>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     pub(super) waveform: PlayerWaveform,
 }
 
@@ -488,6 +488,7 @@ impl WindowManager {
         let rate_note = recording.map(|r| self.rate_note(r)).unwrap_or_default();
 
         let playing = player.state.as_ref().is_some_and(|s| s.playing);
+        let not_ready = player.state.is_none();
 
         let (elapsed, duration) = player
             .state
@@ -507,6 +508,7 @@ impl WindowManager {
             self.l10n.text("tracks-take-player-restart"),
         )
         .icon("backward")
+        .unavailable(not_ready)
         .onclick(
             link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart)),
         );
@@ -518,6 +520,7 @@ impl WindowManager {
         )
         .icon("play")
         .pressed(playing)
+        .unavailable(not_ready)
         .onclick(link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Play)));
 
         let stop = Block::new(
@@ -527,6 +530,7 @@ impl WindowManager {
         )
         .icon("pause")
         .pressed(!playing)
+        .unavailable(not_ready)
         .onclick(link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Stop)));
 
         let target_select = html! {
@@ -586,10 +590,6 @@ impl WindowManager {
                 </row>
 
                 {rate_note}
-
-                if let Some(error) = player.error.clone() {
-                    <span class="form-hint player-error" data-test="take-player-error">{error}</span>
-                }
 
                 {form::unmarked(&self.l10n, "tracks-take-player-target", target_select)}
 

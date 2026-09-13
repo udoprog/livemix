@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use web_sys::PointerEvent;
 
+use super::player::PlayerOpen;
 use super::{
     Ask, Context, Html, MAX_ASKING_PASSES, Msg, NodeRef, Peaks, PeaksTail, PlayerItem, SnippetId,
     Waveform, WindowManager, continuation_from, continues, fraction_of, html, resolved, ws,
@@ -225,14 +226,18 @@ impl WindowManager {
         true
     }
 
-    /// The waveform an open take player draws, and the bar you scrub it on.
+    /// The waveform an open take player draws, and the bar you scrub it on --
+    /// or, before `state` has ever arrived, the same box standing in as a
+    /// loading indicator, or as the error if loading failed. Either way the
+    /// box is never blank while a player is open, since blank is what "idle"
+    /// looks like.
     pub(super) fn player_waveform_view(&self, ctx: &Context<Self>) -> Html {
         let Some(player) = &self.player else {
             return Html::default();
         };
 
         let Some(state) = &player.state else {
-            return Html::default();
+            return self.player_status_view(player);
         };
 
         let frames = state.frames;
@@ -294,6 +299,35 @@ impl WindowManager {
                     data-test="take-player-head"
                     style={format!("left: {played:.4}%")}
                 />
+            </span>
+        }
+    }
+
+    /// The waveform box before there is anything to draw in it: spinning
+    /// while the load is still out, or carrying the reason it failed once an
+    /// answer says so. `player.token` already keeps a stale answer from
+    /// reaching `state` or `error` at all, so there is nothing left here to
+    /// tell apart.
+    fn player_status_view(&self, player: &PlayerOpen) -> Html {
+        let Some(error) = &player.error else {
+            return html! {
+                <span class="tracks-take-player-waveform" data-test="take-player-waveform">
+                    <span class="tracks-take-player-status" data-test="take-player-loading">
+                        <icon name="arrow-path" aria-hidden="true" />
+                        {self.l10n.text("loading")}
+                    </span>
+                </span>
+            };
+        };
+
+        html! {
+            <span class="tracks-take-player-waveform" data-test="take-player-waveform">
+                <span
+                    class="tracks-take-player-status error"
+                    data-test="take-player-error"
+                >
+                    {error.clone()}
+                </span>
             </span>
         }
     }
