@@ -488,28 +488,26 @@ impl Component for MidiMappings {
                     </div>
 
                     <div class="actions entity-actions">
-                        <div class="segmented">
-                            <button
-                                type="button"
-                                class="btn"
-                                title={self.l10n.text("midi-configure-hint")}
-                                data-test="midi-configure"
-                                onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
-                            >
-                                <icon name="cog-6-tooth" />
-                            </button>
+                        <button
+                            type="button"
+                            class="entity-action entity-action-primary"
+                            title={self.l10n.text("midi-configure-hint")}
+                            data-test="midi-configure"
+                            onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
+                        >
+                            <icon name="cog-6-tooth" />
+                        </button>
 
-                            <button
-                                ref={armed.then(|| self.clear_anchor.clone()).unwrap_or_default()}
-                                type="button"
-                                class="btn btn-danger"
-                                title={self.l10n.text("midi-clear-hint")}
-                                data-test="midi-clear"
-                                onclick={link.callback(move |_: MouseEvent| Msg::ArmClear(Some(id)))}
-                            >
-                                <icon name="trash" />
-                            </button>
-                        </div>
+                        <button
+                            ref={armed.then(|| self.clear_anchor.clone()).unwrap_or_default()}
+                            type="button"
+                            class="entity-action"
+                            title={self.l10n.text("midi-clear-hint")}
+                            data-test="midi-clear"
+                            onclick={link.callback(move |_: MouseEvent| Msg::ArmClear(Some(id)))}
+                        >
+                            <icon name="trash" />
+                        </button>
                     </div>
 
                     <span class="midi-hit" data-test="midi-hit">
