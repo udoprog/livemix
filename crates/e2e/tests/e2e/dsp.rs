@@ -35,10 +35,9 @@ const CYCLES_TOGGLE: &str = "[data-test='dsp-section-cycles-toggle']";
 /// What a section says while it is shut.
 const SUMMARY: &str = ".expander-summary";
 
-/// The two glyphs a section is opened and closed by. Not chevrons: see
-/// `components::Expander`.
-const OPENS: &str = "[data-test='dsp-section-health-toggle'] icon[name='ellipsis-horizontal']";
-const CLOSES: &str = "[data-test='dsp-section-health-toggle'] icon[name='x-mark']";
+/// The two glyphs a section is opened and closed by: see `components::Expander`.
+const OPENS: &str = "[data-test='dsp-section-health-toggle'] icon[name='chevron-right']";
+const CLOSES: &str = "[data-test='dsp-section-health-toggle'] icon[name='chevron-down']";
 
 /// The two devices the fixture opens, and the press beside one of them.
 const PLAYBACK_SECTION: &str = "[data-test='dsp-section-device-e2e-playback']";
