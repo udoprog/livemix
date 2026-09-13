@@ -1049,6 +1049,7 @@ pub(crate) struct Tracks {
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _tracks: Listener<Change<TrackId>>,
     _transport: Listener<()>,
+    _take_problems: Listener<()>,
     _ports: Listener<Change<api::PortId>>,
     _buses: Listener<Change<api::BusId>>,
     _connection: Listener<()>,
@@ -1171,6 +1172,7 @@ impl Component for Tracks {
 
         let _tracks = global.on_tracks(ctx.link().callback(|_| Msg::Changed));
         let _transport = global.on_transport(ctx.link().callback(|()| Msg::Changed));
+        let _take_problems = global.on_take_problems(ctx.link().callback(|()| Msg::Changed));
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
 
@@ -1204,6 +1206,7 @@ impl Component for Tracks {
             _open_windows_handle,
             _tracks,
             _transport,
+            _take_problems,
             _ports,
             _buses,
             _connection,
@@ -2523,6 +2526,7 @@ impl Component for Tracks {
                     let repeat = problems.get(&recording_id) == Some(&message);
                     problems.insert(recording_id, message.clone());
                     drop(problems);
+                    self.global.take_problems_changed();
 
                     if !repeat {
                         self.errors
@@ -2536,6 +2540,7 @@ impl Component for Tracks {
                     .take_problems()
                     .borrow_mut()
                     .remove(&recording_id);
+                self.global.take_problems_changed();
 
                 // Nothing about the snippet or its ask changed -- only what
                 // the file holds under it -- so `want_peaks` would otherwise

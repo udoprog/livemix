@@ -430,7 +430,9 @@ impl WindowManager {
     /// (`Global::take_problems`, from `Msg::PeaksRebuilt` in
     /// `components::tracks`), so the tracks lane's mark and this player's own
     /// error box agree on which takes are broken, and a retry that hits the
-    /// identical failure logs it once rather than again.
+    /// identical failure logs it once rather than again. Notifies only when
+    /// the map actually changes -- a poll answering (None, None) every 100ms
+    /// while nothing is wrong must not fire a redraw every cycle.
     fn mark_take_problem(&self, item: PlayerItem, error: Option<String>) {
         let Some((recording_id, _)) = self.item_recording(item) else {
             return;
@@ -439,7 +441,13 @@ impl WindowManager {
         let mut problems = self.global.take_problems().borrow_mut();
 
         let Some(message) = error else {
-            problems.remove(&recording_id);
+            let cleared = problems.remove(&recording_id).is_some();
+            drop(problems);
+
+            if cleared {
+                self.global.take_problems_changed();
+            }
+
             return;
         };
 
@@ -448,6 +456,7 @@ impl WindowManager {
         drop(problems);
 
         if !repeat {
+            self.global.take_problems_changed();
             self.errors.emit(Error::new(Message::PlayingTake, message));
         }
     }

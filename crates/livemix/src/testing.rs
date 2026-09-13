@@ -1,5 +1,7 @@
 //! **The one way a test starts a livemix.**
 
+use std::sync::Arc;
+
 use tokio::net::TcpListener;
 
 use crate::storage::Memory;
@@ -7,26 +9,32 @@ use crate::{Application, Db};
 
 /// Where a test's takes are named: a name that means nothing to a filesystem,
 /// so that a stray write to disk fails rather than lands somewhere real.
-const TRACKS: &str = "/livemix-takes";
+pub const TRACKS: &str = "/livemix-takes";
 
 /// **Start a livemix for a test**, keeping its takes in memory rather than on
 /// the machine running the suite.
 pub fn application(listener: TcpListener, db: Db) -> Application {
-    seeded(listener, db, |_| {})
+    seeded(listener, db, |_| {}).0
 }
 
-/// The same, with the take storage written to before the desk reads it. A test
-/// on the default fixture that needs a set-aside take seeds it here: retiring
-/// is a consequence of recording, and that fixture does not record.
+/// The same, with the take storage written to before the desk reads it, and
+/// handed back so a caller can go on writing to it (or corrupting a take
+/// already on disk) after the desk has started -- see
+/// `e2e::Session::storage`. A test on the default fixture that needs a
+/// set-aside take seeds it here: retiring is a consequence of recording, and
+/// that fixture does not record.
 pub fn seeded(
     listener: TcpListener,
     db: Db,
     write: impl FnOnce(&dyn crate::Storage),
-) -> Application {
-    let storage = Memory::new();
-    write(&storage);
+) -> (Application, Arc<Memory>) {
+    let storage = Arc::new(Memory::new());
+    write(&*storage);
 
-    Application::new(listener, db, storage).with_tracks_dir(TRACKS)
+    (
+        Application::new(listener, db, storage.clone()).with_tracks_dir(TRACKS),
+        storage,
+    )
 }
 
 /// Where a retired take would sit, for a test that seeds one.

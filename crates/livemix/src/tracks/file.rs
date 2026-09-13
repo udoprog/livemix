@@ -685,6 +685,47 @@ pub(crate) fn rebuild_peaks(
     Ok(peaks.finish())
 }
 
+/// Paths a `load_peaks` call is already warning about and rebuilding, so a
+/// burst of asks racing the same broken summary -- one per visible part of a
+/// take, all landing on the same disk read within the same moment -- warns
+/// once rather than once per asker (70741b5e: a lane sends one
+/// `SnippetPeaks` ask per `(snippet, part)`, and none of them coalesce).
+/// Held only for the span of one `load_peaks` call, not across calls: a
+/// summary that is still broken next time something asks is worth saying
+/// again, since nothing else is telling that story any more by then.
+static WARNING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Claim `path` for the warning `load_peaks` is about to log, or `None` if a
+/// concurrent call already claimed it and has not finished yet. Releases the
+/// claim on drop.
+struct Claim<'a>(&'a Path);
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        WARNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(self.0);
+    }
+}
+
+fn claim_warning(path: &Path) -> Option<Claim<'_>> {
+    let mut claimed = WARNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    let got = claimed.insert(path.to_path_buf());
+    drop(claimed);
+
+    // `then_some` would build `Claim(path)` unconditionally, even on the
+    // `false` branch -- and immediately drop the one it built there, which
+    // reaches back into `WARNING` for its own `remove` while this call is
+    // still the one holding it. `then`, lazy, never constructs it at all
+    // unless `got` is true.
+    got.then(|| Claim(path))
+}
+
 /// Load a take's summary, rebuilding it from the audio if it is not there or
 /// cannot be read.
 pub(crate) fn load_peaks(
@@ -700,16 +741,27 @@ pub(crate) fn load_peaks(
 
     let path = peaks_path(directory, stem);
 
+    // Held across the rebuild and store below too, not just the read that
+    // found the summary broken -- that whole span is the race a concurrent
+    // asker can land inside of.
+    let mut claim = None;
+
     match storage.read(&path) {
         Ok(bytes) => match Peaks::from_storage(&bytes) {
             Ok(peaks) => return Ok(peaks),
             Err(error) => {
-                tracing::warn!(?path, ?error, "Rebuilding an unreadable waveform summary");
+                claim = claim_warning(&path);
+                if claim.is_some() {
+                    tracing::warn!(?path, ?error, "Rebuilding an unreadable waveform summary");
+                }
             }
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
-            tracing::warn!(?path, ?error, "Rebuilding an unreadable waveform summary");
+            claim = claim_warning(&path);
+            if claim.is_some() {
+                tracing::warn!(?path, ?error, "Rebuilding an unreadable waveform summary");
+            }
         }
     }
 
@@ -720,6 +772,8 @@ pub(crate) fn load_peaks(
     {
         tracing::warn!(?path, ?error, "Could not store the rebuilt summary");
     }
+
+    drop(claim);
 
     Ok(peaks)
 }

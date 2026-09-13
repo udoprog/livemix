@@ -469,6 +469,7 @@ e2e::harness! {
         a_lane_and_a_take_are_silenced_on_their_own,
         a_takes_waveform_is_rebuilt_from_its_audio_on_demand,
         a_takes_rebuild_control_is_refused_while_recording(internal_audio),
+        a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why,
         a_takes_menu_play_opens_a_player_that_plays_the_take,
         a_takes_menu_offers_no_play_with_no_bus_to_attach_to,
         the_picker_names_the_tool_in_hand,

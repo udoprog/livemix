@@ -1324,6 +1324,101 @@ pub async fn a_takes_rebuild_control_is_refused_while_recording(
     Ok(())
 }
 
+/// **A take whose file genuinely fails to read -- not merely empty, which
+/// 93dd7ee4 covers in the player -- gets a lasting mark in the lane, and
+/// retrying its rebuild does not add a second line to the log for the same
+/// failure** (70741b5e).
+///
+/// The import picker refuses a file this broken before it ever becomes a
+/// take (`tracks::import::describe_wav` bails on an unreadable header), so
+/// this is the only way to reach the state: import a take that reads fine,
+/// then corrupt its file where it already sits in the desk's own storage --
+/// something no user action does, but a crash mid-write or a moved-out-from-
+/// under-it file could.
+const TAKE_PROBLEM: &str = "[data-test='take-problem']";
+const TAKE_PROBLEM_LOG: &str = "[data-test='take-problem-log']";
+
+#[tracing::instrument(skip_all)]
+pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+
+    import_take(driver, session).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    let file = driver
+        .find_one_by(TAKE_RECORDING)
+        .await?
+        .attr("value")
+        .await?;
+    driver.close_menu().await?;
+
+    // A RIFF/WAVE header that never reaches a `fmt ` or `data` chunk -- the
+    // same shape `crates/livemix/src/web.rs`'s own
+    // `a_broken_takes_load_error_reads_the_same_on_every_attempt` uses, and
+    // the one place this state is provably reachable: through the storage
+    // the desk already has the take open against, not through anything a
+    // browser action could do to a take already on a lane.
+    let path = std::path::Path::new(livemix::testing::TRACKS).join(&file);
+    session
+        .storage()
+        .write(&path, b"RIFF\x04\0\0\0WAVE")
+        .context("corrupting the take's file")?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_REBUILD).await?.click().await?;
+
+    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PROBLEM, 1).await?;
+    driver.snapshot("take-broken-marked").await?;
+
+    let first = driver.find_one_by(TAKE_PROBLEM).await?.text().await?;
+    ensure!(!first.is_empty(), "the take's menu names no reason");
+    driver.close_menu().await?;
+
+    // Retrying the identical failure must not add a second line to the log
+    // this checks for below.
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_REBUILD).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PROBLEM, 1).await?;
+    let second = driver.find_one_by(TAKE_PROBLEM).await?.text().await?;
+    ensure!(
+        second == first,
+        "the same failure read differently on a retry: {first:?} then {second:?}"
+    );
+
+    driver.find_one_by(TAKE_PROBLEM_LOG).await?.click().await?;
+    driver.wait_count("[data-window='logs']", 1).await?;
+
+    // The backend's own line names the file and, being a fresh read each
+    // time, legitimately repeats once per deliberate click -- two clicks are
+    // two real attempts, not a race. What must not repeat is the *client's*
+    // one reported row for the refusal, which names no file; search on its
+    // own wording instead.
+    driver
+        .find_one_by("[data-test='logs-search']")
+        .await?
+        .send_keys("Could not rebuild this take's waveform")
+        .await?;
+
+    driver
+        .wait_until(
+            "the log to hold exactly one client-reported line about this \
+             take's rebuild, not one per attempt",
+            async || Ok(driver.find_all(By::Css(".log-line")).await?.len() == 1),
+        )
+        .await?;
+
+    Ok(())
+}
+
 /// The take menu's own Play, and the small player it opens.
 const TAKE_PLAY: &str = "[data-test='take-play']";
 const TAKE_PLAYER_PLAY: &str = "[data-test='take-player-play']";

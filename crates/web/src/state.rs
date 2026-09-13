@@ -1702,6 +1702,10 @@ struct GlobalState {
     dcas_changed: Rc<Topic<Change<DcaId>>>,
     tracks_changed: Rc<Topic<Change<TrackId>>>,
     transport_changed: Rc<Topic<()>>,
+    /// Fires whenever `take_problems` changes, so a take's mark and its
+    /// player's own box redraw on their own rather than waiting for whatever
+    /// next redraws them for an unrelated reason.
+    take_problems_changed: Rc<Topic<()>>,
     plugins_changed: Rc<Topic<Change<ChainHost>>>,
     graph_changed: Rc<Topic<()>>,
     sessions_changed: Rc<Topic<()>>,
@@ -1784,6 +1788,7 @@ impl GlobalState {
             dcas_changed: Topic::new(),
             tracks_changed: Topic::new(),
             transport_changed: Topic::new(),
+            take_problems_changed: Topic::new(),
             plugins_changed: Topic::new(),
             graph_changed: Topic::new(),
             sessions_changed: Topic::new(),
@@ -1939,6 +1944,13 @@ impl Global {
     #[inline]
     pub(crate) fn on_transport(&self, callback: Callback<()>) -> Listener<()> {
         self.state.transport_changed.listen(callback)
+    }
+
+    /// Watch `take_problems` change: a take's play or rebuild failed, was
+    /// tried again, or was fixed.
+    #[inline]
+    pub(crate) fn on_take_problems(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.take_problems_changed.listen(callback)
     }
 
     /// Watch one host's plugin chain changing.
@@ -2139,6 +2151,14 @@ impl Global {
     #[inline]
     pub(crate) fn transport_changed(&self) {
         self.state.transport_changed.emit(());
+    }
+
+    /// Report that `take_problems` changed -- call after writing to
+    /// [`Self::take_problems`], so whoever draws a take's mark or the take
+    /// player's own box redraws.
+    #[inline]
+    pub(crate) fn take_problems_changed(&self) {
+        self.state.take_problems_changed.emit(());
     }
 
     /// Report that one host's chain moved.
@@ -5590,13 +5610,17 @@ impl Global {
                                 // A raw-packet failure never reaches the desk's
                                 // own TakePlayerResponse.error, so the player
                                 // would otherwise spin forever on a load this
-                                // broken -- tell it directly, and still log the
-                                // failure where every other request's does.
+                                // broken -- tell it directly, as a synthesized
+                                // answer, rather than logging here too:
+                                // `apply_player_state` is the one place a take
+                                // player error is reported, and reports the
+                                // same failure once rather than on every
+                                // retry -- a second, unconditional log here
+                                // would defeat that.
                                 on_state.emit(api::TakePlayerResponse {
                                     player: None,
                                     error: Some(error.to_string()),
                                 });
-                                state.errors.emit(Error::new(Message::PlayingTake, error))
                             }
                         }
                     },
@@ -5637,7 +5661,15 @@ impl Global {
                         match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
                             Ok(response) => on_state.emit(response),
                             Err(error) => {
-                                state.errors.emit(Error::new(Message::PlayingTake, error))
+                                // Answered the same way `load_take_player`'s
+                                // own raw-packet failure is: a synthesized
+                                // response, so `apply_player_state` is the one
+                                // place this is reported, and reports the
+                                // same failure once rather than on every poll.
+                                on_state.emit(api::TakePlayerResponse {
+                                    player: None,
+                                    error: Some(error.to_string()),
+                                });
                             }
                         }
                     },
@@ -5679,7 +5711,15 @@ impl Global {
                         match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
                             Ok(response) => on_state.emit(response),
                             Err(error) => {
-                                state.errors.emit(Error::new(Message::PlayingTake, error))
+                                // Same reasoning as `load_take_player` and
+                                // `take_player` above: a synthesized answer,
+                                // not a log entry of its own, so a retry that
+                                // keeps hitting this is not a fresh row every
+                                // time.
+                                on_state.emit(api::TakePlayerResponse {
+                                    player: None,
+                                    error: Some(error.to_string()),
+                                });
                             }
                         }
                     },

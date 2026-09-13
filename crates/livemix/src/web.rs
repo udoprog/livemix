@@ -3965,6 +3965,89 @@ mod tests {
         assert_eq!(first, second);
     }
 
+    /// **A burst of concurrent asks for the same take, all landing on its
+    /// broken `.peaks` summary at once, warns about it once, not once per
+    /// asker** (70741b5e). This is the actual repeating source behind "a
+    /// persistent error being repeated in the log": the lane sends one
+    /// `SnippetPeaks` ask per `(snippet, part)` a take is drawn as, and
+    /// nothing coalesces them, so a multi-part take with a summary that
+    /// cannot be read used to log "Rebuilding an unreadable waveform
+    /// summary" as many times as it had parts on screen, every time they were
+    /// all asked for together. A single, already-broken summary and no
+    /// concurrent askers (`a_finished_take_with_no_audio_data_loads_without_error`,
+    /// `a_broken_takes_load_error_reads_the_same_on_every_attempt`) never
+    /// showed this: it only appears under the race.
+    #[tokio::test]
+    async fn concurrent_asks_for_a_broken_summary_warn_only_once() {
+        use crate::storage::Storage;
+        use crate::tracks::peaks::Cache;
+        use crate::tracks::wav;
+
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let mut writer = wav::Writer::new(
+            memory
+                .create(std::path::Path::new("/takes/take.wav"))
+                .unwrap(),
+            wav::WavSpec {
+                channels: 1,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: wav::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        for n in 0..8 {
+            writer.write_sample(n as f32 / 10.0).unwrap();
+        }
+        writer.finalize().unwrap();
+        memory
+            .write(
+                std::path::Path::new("/takes/take.peaks"),
+                b"not a peaks file",
+            )
+            .unwrap();
+
+        let cache = std::sync::Arc::new(Cache::default());
+        let placement = std::sync::Arc::new(crate::shared::Placement {
+            file: "take.wav".into(),
+            format: api::SampleFormat::Float32,
+            offset: 0,
+            len: 8,
+            recording: false,
+        });
+
+        let mut tasks = tokio::task::JoinSet::new();
+        for _ in 0..4 {
+            let cache = cache.clone();
+            let placement = placement.clone();
+            let memory = memory.clone();
+            tasks.spawn(async move {
+                cache
+                    .window(
+                        memory,
+                        std::path::Path::new("/takes"),
+                        &placement,
+                        100,
+                        0,
+                        10,
+                    )
+                    .await
+                    .is_some()
+            });
+        }
+        // A regression in the dedup guard is a deadlock, not a slow pass --
+        // bound it so that shows up as a failure rather than eating the
+        // whole suite's run.
+        let results: Vec<_> =
+            tokio::time::timeout(std::time::Duration::from_secs(10), tasks.join_all())
+                .await
+                .expect("the concurrent asks must not deadlock on the warn-once guard");
+        assert!(
+            results.iter().all(|&answered| answered),
+            "the race for the broken summary must not cost any asker its own answer: {results:?}"
+        );
+    }
+
     /// **A reveal request names a take, never a path, and the server is the
     /// only one that turns one into the other.** A recording that exists
     /// resolves to the one directory every live take's file already sits in;

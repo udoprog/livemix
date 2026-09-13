@@ -2067,6 +2067,13 @@ pub struct Session {
     app: JoinHandle<Result<livemix::Exit>>,
     port: u16,
     db: livemix::Db,
+    /// The desk's own take storage, kept in memory -- the same handle
+    /// `Application` was built on, not a copy. A test can write to it before
+    /// the session starts (through `seeded`'s callback) or reach in and write
+    /// or overwrite a take's bytes after the desk is already running, e.g. to
+    /// corrupt a take that was imported cleanly and prove what plays or
+    /// rebuilds against a file that fails to read.
+    storage: std::sync::Arc<livemix::storage::Memory>,
     internal_audio: bool,
     fixtures: std::sync::OnceLock<tempfile::TempDir>,
     peer: Option<Box<Session>>,
@@ -2104,7 +2111,7 @@ impl Session {
                 .context("seeding a timing history")?;
         }
 
-        let (tx, app, midi) = Self::spawn(listener, db.clone(), setup);
+        let (tx, app, midi, storage) = Self::spawn(listener, db.clone(), setup);
 
         Ok(Self {
             tx,
@@ -2112,6 +2119,7 @@ impl Session {
             app,
             port,
             db,
+            storage,
             internal_audio: setup.internal_audio,
             fixtures: std::sync::OnceLock::new(),
             peer: peer.map(Box::new),
@@ -2129,6 +2137,7 @@ impl Session {
         oneshot::Sender<()>,
         JoinHandle<Result<livemix::Exit>>,
         tokio::sync::mpsc::Sender<(api::PortId, Vec<u8>)>,
+        std::sync::Arc<livemix::storage::Memory>,
     ) {
         let (tx, rx) = oneshot::channel::<()>();
 
@@ -2139,7 +2148,7 @@ impl Session {
 
         let (midi_tx, midi_rx) = tokio::sync::mpsc::channel(16);
 
-        let app = livemix::testing::seeded(listener, db, |storage| {
+        let (app, storage) = livemix::testing::seeded(listener, db, |storage| {
             if setup.retired {
                 let _ = storage.write(
                     &livemix::testing::retired_path(Self::RETIRED),
@@ -2189,7 +2198,12 @@ impl Session {
                 livemix::Exit::Quit
             });
 
-        (tx, tokio::spawn(async move { app.run().await }), midi_tx)
+        (
+            tx,
+            tokio::spawn(async move { app.run().await }),
+            midi_tx,
+            storage,
+        )
     }
 
     /// A run of DSP windows with something in it worth charting.
@@ -2549,7 +2563,7 @@ impl Session {
 
         // Only the runtime mode survives; one-shot graph/device fixtures must
         // not be replayed over the state this session has since changed.
-        let (tx, app, midi) = Self::spawn(
+        let (tx, app, midi, storage) = Self::spawn(
             listener,
             self.db.clone(),
             crate::harness::Setup {
@@ -2561,6 +2575,7 @@ impl Session {
         self.tx = tx;
         self.app = app;
         self.midi = midi;
+        self.storage = storage;
 
         Ok(())
     }
@@ -2576,7 +2591,7 @@ impl Session {
             .await
             .context("binding the peer's own address again")?;
 
-        let (tx, app, midi) = Self::spawn(
+        let (tx, app, midi, storage) = Self::spawn(
             listener,
             db.clone(),
             crate::harness::Setup {
@@ -2591,6 +2606,7 @@ impl Session {
             app,
             port,
             db,
+            storage,
             internal_audio,
             fixtures: std::sync::OnceLock::new(),
             peer: None,
@@ -2603,6 +2619,16 @@ impl Session {
     /// This session's configuration database.
     pub fn db(&self) -> &livemix::Db {
         &self.db
+    }
+
+    /// The desk's own take storage. Write to it before the session starts
+    /// (through the setup used to build it) or reach in and write or
+    /// overwrite a take's bytes once the desk is already running -- e.g. to
+    /// corrupt a take that imported cleanly and prove what plays or rebuilds
+    /// against a file that fails to read, something the import picker itself
+    /// refuses to let onto a lane in the first place.
+    pub fn storage(&self) -> &livemix::storage::Memory {
+        &self.storage
     }
 
     /// Write a 16-bit mono WAV of `frames` frames somewhere the *browser* can

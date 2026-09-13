@@ -45,6 +45,40 @@ pub trait Storage: Send + Sync + 'static {
     }
 }
 
+/// An `Arc` over any storage reads through to what it wraps, so a caller that
+/// kept its own handle to a test's `Memory` can go on writing through it after
+/// handing an owned clone to whatever else needs one -- see
+/// `crate::testing::seeded`.
+impl<T> Storage for Arc<T>
+where
+    T: Storage + ?Sized,
+{
+    #[inline]
+    fn open(&self, path: &Path) -> io::Result<Box<dyn Handle>> {
+        (**self).open(path)
+    }
+
+    #[inline]
+    fn create(&self, path: &Path) -> io::Result<Box<dyn Handle>> {
+        (**self).create(path)
+    }
+
+    #[inline]
+    fn list(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+        (**self).list(directory)
+    }
+
+    #[inline]
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        (**self).remove(path)
+    }
+
+    #[inline]
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        (**self).rename(from, to)
+    }
+}
+
 /// The filesystem, which is what a mixer somebody is actually using has.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Disk;
