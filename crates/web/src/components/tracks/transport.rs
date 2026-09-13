@@ -161,6 +161,7 @@ impl Tracks {
             )
             .icon("trash")
             .active(self.removing_takes)
+            .danger(true)
             .anchor(self.remove_takes_anchor.clone())
             .onclick(link.callback(|_: MouseEvent| Msg::ArmRemoveTakes(true)));
 

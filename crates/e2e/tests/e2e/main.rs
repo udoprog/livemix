@@ -449,6 +449,7 @@ e2e::harness! {
         the_zoom_reading_offers_the_usual_spans,
         a_closed_window_leaves_no_callback_behind,
         the_titlebars_close_can_be_reached_by_keyboard,
+        the_remove_take_press_carries_the_danger_class,
         a_wav_can_be_brought_onto_a_lane,
         a_midi_take_names_its_recorded_format_not_its_lanes_audio,
         a_take_names_the_file_it_plays_and_who_else_plays_it,

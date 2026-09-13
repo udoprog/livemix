@@ -18,6 +18,7 @@ pub(crate) struct Block {
     active: bool,
     toggle: bool,
     unavailable: bool,
+    danger: bool,
     onclick: Option<Callback<MouseEvent>>,
     anchor: Option<NodeRef>,
     extra: Option<&'static str>,
@@ -42,6 +43,7 @@ impl Block {
             active: false,
             toggle: false,
             unavailable: false,
+            danger: false,
             onclick: None,
             anchor: None,
             extra: None,
@@ -76,6 +78,13 @@ impl Block {
 
     pub(crate) fn unavailable(mut self, unavailable: bool) -> Self {
         self.unavailable = unavailable;
+        self
+    }
+
+    /// Wears the app's one danger tone, for a press that arms a destructive
+    /// removal.
+    pub(crate) fn danger(mut self, danger: bool) -> Self {
+        self.danger = danger;
         self
     }
 
@@ -118,6 +127,7 @@ impl Block {
             active,
             toggle,
             unavailable,
+            danger,
             onclick,
             anchor,
             extra,
@@ -145,6 +155,7 @@ impl Block {
                     active.then_some("active"),
                     unavailable.then_some("unavailable"),
                     learning.then_some("learning"),
+                    danger.then_some("danger"),
                 )}
                 data-test={test}
                 data-control={address.map(|a| a.to_string())}
@@ -158,7 +169,10 @@ impl Block {
                 {onkeydown}
             >
                 if let Some(icon) = icon {
-                    <icon name={icon} class="block-glyph" />
+                    <icon
+                        name={icon}
+                        class={classes!("block-glyph", danger.then_some("danger"))}
+                    />
                 }
                 {body}
             </block>

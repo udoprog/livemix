@@ -2335,6 +2335,23 @@ pub async fn the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut(
     Ok(())
 }
 
+/// **The toolbar's one destructive press carries the app's danger cue.**
+#[tracing::instrument(skip_all)]
+pub async fn the_remove_take_press_carries_the_danger_class(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const REMOVE: &str = "[data-test='remove-snippet']";
+
+    import_take(driver, session).await?;
+
+    driver.find_one_by(TAKE).await?.click().await?;
+
+    driver.wait_count(&format!("{REMOVE}.danger"), 1).await?;
+
+    Ok(())
+}
+
 /// **A take's waveform, and the bar drawn in its place while there is none.**
 const WAVE_DRAWN: &str = "[data-test='take'] svg.tracks-wave polygon";
 const WAVE_WAITING: &str = "[data-test='take'] svg.tracks-wave rect";
