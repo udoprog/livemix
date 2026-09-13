@@ -46,11 +46,8 @@
 .plugin-remove {
     icon {
         height: 50%;
+        --icon-color: #{$danger-color};
     }
-}
-
-.plugin-remove:hover icon {
-    --icon-color: #{$danger-color};
 }
 
 .plugin-picker {
