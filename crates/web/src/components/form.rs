@@ -85,11 +85,28 @@ pub(crate) fn heading(l10n: &L10n, key: &str, help: Option<Html>) -> Html {
     named_heading(l10n.text(key), help)
 }
 
+/// [`heading`] for a caller that also needs a fixed selector to hook a test
+/// to, such as `routing_panel`'s `data-test="plugin-routing"` - the one
+/// selector every other heading has no use for.
+pub(crate) fn heading_with_test(l10n: &L10n, key: &str, test: &str, help: Option<Html>) -> Html {
+    named_heading_with_test(l10n.text(key), test, help)
+}
+
 /// [`heading`] for a label that is not one fixed key - a name read from data
 /// rather than resolved from it.
 pub(crate) fn named_heading(label: AttrValue, help: Option<Html>) -> Html {
     html! {
         <h3 class="form-heading">
+            {label}
+            {help}
+        </h3>
+    }
+}
+
+/// [`named_heading`] with a fixed selector to hook a test to.
+pub(crate) fn named_heading_with_test(label: AttrValue, test: &str, help: Option<Html>) -> Html {
+    html! {
+        <h3 class="form-heading" data-test={test.to_string()}>
             {label}
             {help}
         </h3>

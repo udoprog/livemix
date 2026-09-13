@@ -22,7 +22,7 @@ use crate::l10n::{L10n, args};
 use crate::param::{STEPS, format_value, from_slider, label_of, parse_setting, to_slider};
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
-use crate::ui::{OpenWindows, RoutingFilter, WindowKind};
+use crate::ui::{Help, OpenWindows, RoutingFilter, WindowKind};
 use crate::wheel::Notch;
 use crate::{Global, GlobalSamples};
 
@@ -733,15 +733,16 @@ impl Plugins {
             .into_iter()
             .map(|side| self.side_panel(ctx, plugin, side));
 
+        let heading = form::heading_with_test(
+            &self.l10n,
+            "fx-routing",
+            "plugin-routing",
+            Some(html! { <Help text={self.l10n.text("fx-routing-hint")} /> }),
+        );
+
         html! {
             <>
-                <h3
-                    class="form-heading"
-                    data-test="plugin-routing"
-                    title={self.l10n.text("fx-routing-hint")}
-                >
-                    {self.l10n.text("fx-routing")}
-                </h3>
+                {heading}
                 {self.width_row(ctx, plugin)}
                 { for sides }
                 <PluginOutsWatch host={ctx.props().host} plugin={plugin.id} />
@@ -841,11 +842,15 @@ impl Plugins {
 
         let rows = (0..count).map(|index| self.port_row(ctx, plugin, side, index));
 
+        let heading = form::heading(
+            &self.l10n,
+            name,
+            Some(html! { <Help text={self.l10n.text(hint)} /> }),
+        );
+
         html! {
             <>
-                <h3 class="form-heading" title={self.l10n.text(hint)}>
-                    {self.l10n.text(name)}
-                </h3>
+                {heading}
                 { for rows }
             </>
         }
