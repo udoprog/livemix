@@ -69,7 +69,7 @@ pub(crate) fn Expander(props: &Props) -> Html {
                     {onclick}
                 >
                     <icon
-                        name={if props.open { "x-mark" } else { "ellipsis-horizontal" }}
+                        name={if props.open { "chevron-down" } else { "chevron-right" }}
                         class="expander-toggle-icon"
                     />
                 </button>
