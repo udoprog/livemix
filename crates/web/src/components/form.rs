@@ -74,6 +74,28 @@ pub(crate) fn unmarked(l10n: &L10n, label: &str, control: Html) -> Html {
     setting_with_mark(l10n, label, None, control, None)
 }
 
+/// A form section's heading: the start of a run of related fields, named once.
+/// Always an `<h3>` - the semantically correct element for "a section starts
+/// here," and the one every caller should reach for instead of hand-writing a
+/// `<span>` or a `<div>` that only `.form-heading`'s styling makes look the
+/// same. Never preceded by a rule of its own: `.form-heading` already draws
+/// one along its own bottom edge, so a caller after a section break needs
+/// nothing before this, and gets nothing doubled if it forgets that.
+pub(crate) fn heading(l10n: &L10n, key: &str, help: Option<Html>) -> Html {
+    named_heading(l10n.text(key), help)
+}
+
+/// [`heading`] for a label that is not one fixed key - a name read from data
+/// rather than resolved from it.
+pub(crate) fn named_heading(label: AttrValue, help: Option<Html>) -> Html {
+    html! {
+        <h3 class="form-heading">
+            {label}
+            {help}
+        </h3>
+    }
+}
+
 /// A read-only row: a label and the value beside it. No mark, no reset -
 /// there is nothing here to explain or put back.
 pub(crate) fn reading(l10n: &L10n, label: &str, value: Html) -> Html {

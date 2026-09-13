@@ -766,9 +766,7 @@ impl Component for Config {
         .then(|| {
             html! {
                 <>
-                    <h3 class="form-heading">
-                        {self.l10n.text("config-signal-title")}
-                    </h3>
+                    {form::heading(&self.l10n, "config-signal-title", None)}
 
                     {meter_field}
                     {trim_field}
@@ -890,9 +888,7 @@ impl Component for Config {
             .then(|| {
                 html! {
                     <>
-                        <h3 class="form-heading">
-                            {self.l10n.text("config-audio-support")}
-                        </h3>
+                        {form::heading(&self.l10n, "config-audio-support", None)}
 
                         {layout_field}
                         {channel_field}
@@ -904,9 +900,7 @@ impl Component for Config {
             let midi_fields = midi_enabled.map(|midi_enabled| {
                 html! {
                     <>
-                        <h3 class="form-heading">
-                            {self.l10n.text("config-midi-support")}
-                        </h3>
+                        {form::heading(&self.l10n, "config-midi-support", None)}
 
                         {midi_enabled}
                     </>
@@ -1094,9 +1088,7 @@ impl Component for Config {
 
             let ports_field = html! {
                 <>
-                    <h3 class="form-heading">
-                        {self.l10n.text("config-controller-connections")}
-                    </h3>
+                    {form::heading(&self.l10n, "config-controller-connections", None)}
 
                     {port_row(
                         "config-controller-control",
@@ -1127,13 +1119,8 @@ impl Component for Config {
             }
         });
 
-        let track_heading = matches!(ctx.props().target, ConfigTarget::Track(_)).then(|| {
-            html! {
-                <h3 class="form-heading">
-                    {self.l10n.text("config-track-title")}
-                </h3>
-            }
-        });
+        let track_heading = matches!(ctx.props().target, ConfigTarget::Track(_))
+            .then(|| form::heading(&self.l10n, "config-track-title", None));
 
         let track_fields = if let ConfigTarget::Track(track_id) = ctx.props().target {
             let up = ctx
@@ -1444,9 +1431,7 @@ impl Component for Config {
         let external_fields = (desktop_field.is_some() || device_field.is_some()).then(|| {
             html! {
                 <>
-                    <h3 class="form-heading">
-                        {self.l10n.text("config-external-title")}
-                    </h3>
+                    {form::heading(&self.l10n, "config-external-title", None)}
 
                     {desktop_field}
                     {device_field}
@@ -1531,10 +1516,9 @@ impl Component for Config {
         let dcas_field = ctx.props().target.dca_target().map(|target| {
             html! {
                 <>
-                    <h3 class="form-heading">
-                        {self.l10n.text("config-dcas")}
+                    {form::heading(&self.l10n, "config-dcas", Some(html! {
                         <Help text={self.l10n.text("config-dcas-hint")} />
-                    </h3>
+                    }))}
 
                     <Dcas {target} />
                 </>
@@ -1585,7 +1569,7 @@ impl Component for Config {
                 {dcas_field}
 
                 if width_field.is_some() {
-                    <div class="form-heading">{self.l10n.text("config-strip-title")}</div>
+                    {form::heading(&self.l10n, "config-strip-title", None)}
                     <Note
                         text={self.l10n.text("config-strip-hint")}
                         detail={self.l10n.text("config-strip-hint-detail")}

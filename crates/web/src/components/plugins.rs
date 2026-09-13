@@ -731,13 +731,13 @@ impl Plugins {
 
         html! {
             <>
-                <span
+                <h3
                     class="form-heading"
                     data-test="plugin-routing"
                     title={self.l10n.text("fx-routing-hint")}
                 >
                     {self.l10n.text("fx-routing")}
-                </span>
+                </h3>
                 {self.width_row(ctx, plugin)}
                 { for sides }
                 <PluginOutsWatch host={ctx.props().host} plugin={plugin.id} />
@@ -839,9 +839,9 @@ impl Plugins {
 
         html! {
             <>
-                <span class="form-heading" title={self.l10n.text(hint)}>
+                <h3 class="form-heading" title={self.l10n.text(hint)}>
                     {self.l10n.text(name)}
-                </span>
+                </h3>
                 { for rows }
             </>
         }

@@ -1254,10 +1254,7 @@ impl Settings {
 
         html! {
             <>
-                <div class="form-rule" />
-                <span class="form-heading">
-                    {self.l10n.text("virtual-instrument")}
-                </span>
+                {form::heading(&self.l10n, "virtual-instrument", None)}
 
                 <Note
                     text={self.l10n.text("virtual-instrument-hint")}
@@ -1287,14 +1284,7 @@ impl Settings {
         let control = Self::quantum_control(clock);
         let shared_graph = control.is_shared();
 
-        let heading = html! {
-            <>
-                <div class="form-rule" />
-                <span class="form-heading">
-                    {self.l10n.text(Self::section_title(control))}
-                </span>
-            </>
-        };
+        let heading = form::heading(&self.l10n, Self::section_title(control), None);
 
         if !control.is_settable() {
             return html! {
@@ -1958,7 +1948,7 @@ impl Settings {
 
                 {jitter}
 
-                <div class="form-heading">{self.l10n.text("peers-joined")}</div>
+                {form::heading(&self.l10n, "peers-joined", None)}
 
                 <EntityTable
                     test="peers-table"
@@ -2297,7 +2287,7 @@ impl Settings {
                     detail={self.l10n.text("solo-hint-detail")}
                 />
 
-                <h3 class="form-heading">{self.l10n.text("solo-selection")}</h3>
+                {form::heading(&self.l10n, "solo-selection", None)}
 
                 {self.setting("solo-tap", "solo-tap-hint", html! {
                     <TapSelect
@@ -2318,7 +2308,7 @@ impl Settings {
                     Some(link.callback(move |()| Msg::SetSoloExclusive(fresh.exclusive))),
                 )}
 
-                <h3 class="form-heading">{self.l10n.text("solo-delivery")}</h3>
+                {form::heading(&self.l10n, "solo-delivery", None)}
 
                 {self.setting(
                     "solo-sum",
@@ -2634,7 +2624,7 @@ impl Settings {
                     </button>
                 })}
 
-                <div class="form-heading">{self.l10n.text("toolbar-title")}</div>
+                {form::heading(&self.l10n, "toolbar-title", None)}
 
                 <Note
                     text={self.l10n.text("toolbar-hint")}
@@ -2725,9 +2715,7 @@ impl Settings {
 
             Some(html! {
                 <>
-                    <div class="form-heading">
-                        {self.templates.name_of(id, &self.l10n)}
-                    </div>
+                    {form::named_heading(self.templates.name_of(id, &self.l10n), None)}
 
                     <LayoutEditor
                         test="strip-template-layout"
@@ -3186,15 +3174,13 @@ impl Settings {
         let link = ctx.link();
         let devices = self.devices(clock.backend);
 
-        let heading = html! {
-            <>
-                <div class="form-rule" />
-                <span class="form-heading">
-                    {self.l10n.text("clock-devices")}
-                    <Help text={self.l10n.text("clock-devices-hint")} />
-                </span>
-            </>
-        };
+        let heading = form::heading(
+            &self.l10n,
+            "clock-devices",
+            Some(html! {
+                <Help text={self.l10n.text("clock-devices-hint")} />
+            }),
+        );
 
         if devices.is_empty() {
             return html! {

@@ -450,7 +450,7 @@ impl MidiMappingConfig {
 
         html! {
             <>
-            <span class="form-heading">{self.l10n.text("midi-config-listens")}</span>
+            {form::heading(&self.l10n, "midi-config-listens", None)}
 
             {learn_field}
 
@@ -744,7 +744,7 @@ impl MidiMappingConfig {
 
         html! {
             <>
-            <span class="form-heading">{self.l10n.text("midi-config-reading")}</span>
+            {form::heading(&self.l10n, "midi-config-reading", None)}
 
             {form::unmarked(
                 &self.l10n,

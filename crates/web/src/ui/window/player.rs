@@ -688,7 +688,7 @@ impl WindowManager {
 
         html! {
             <>
-                <h3 class="form-heading">{self.l10n.text("take-playlist")}</h3>
+                {form::heading(&self.l10n, "take-playlist", None)}
                 {form::setting(
                     &self.l10n,
                     "take-playlist-play-through",

@@ -1188,12 +1188,9 @@ impl Dsp {
 
         html! {
             <>
-                <div class="form-rule" />
-
-                <span class="form-heading">
-                    {l10n.text("dsp-devices")}
+                {form::heading(l10n, "dsp-devices", Some(html! {
                     <Help text={l10n.text("dsp-devices-hint")} />
-                </span>
+                }))}
 
                 {for rows}
             </>

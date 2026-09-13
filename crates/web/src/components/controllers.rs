@@ -9,7 +9,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     ColorSelect, ConfigTarget, Confirm, ControllerMenu, EntityTable, FilterBar, LineMeter, Meter,
-    ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Toggle,
+    ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Toggle, form,
 };
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
@@ -580,10 +580,9 @@ impl Component for Controllers {
                     </FilterBar>
                 }
 
-                <h3 class="form-heading">
-                    {self.l10n.text("controllers-local")}
+                {form::heading(&self.l10n, "controllers-local", Some(html! {
                     <Help text={self.l10n.text("controllers-local-hint")} />
-                </h3>
+                }))}
                 <EntityTable
                     test="controllers-table"
                     columns="auto auto minmax(6em, 1fr) auto auto"
@@ -595,10 +594,9 @@ impl Component for Controllers {
                 >
                     {for rows}
                 </EntityTable>
-                <h3 class="form-heading">
-                    {self.l10n.text("controllers-remote")}
+                {form::heading(&self.l10n, "controllers-remote", Some(html! {
                     <Help text={self.l10n.text("controllers-remote-hint")} />
-                </h3>
+                }))}
                 <EntityTable
                     test="controllers-remote-table"
                     columns="auto minmax(6em, 1fr) auto auto"

@@ -84,7 +84,7 @@ pub(crate) fn MidiRangeField(props: &Props) -> Html {
 
     html! {
         <>
-        <span class="form-heading">{l10n.text("midi-config-range")}</span>
+        {form::heading(&l10n, "midi-config-range", None)}
 
         <div
             class="form-wide range-field"
