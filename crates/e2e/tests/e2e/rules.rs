@@ -54,7 +54,6 @@ const RULES_SHOWING_CLEAR: &str = "[data-test='rules-showing-clear']";
 /// warning beside the connection reading. Nothing else on the page says a press
 /// went nowhere, which is exactly what makes it worth asserting on.
 const ERRORS: &str = "toolbar icon[name='exclamation-triangle'].danger";
-const ERROR_DISMISS: &str = ".error-box .btn";
 
 /// Open the rules of the one input port on the desk, having made it.
 async fn open_rules(driver: &TestDriver) -> Result<()> {
@@ -104,7 +103,6 @@ pub async fn a_rule_can_be_asked_for_again(
     session.start_server().await?;
 
     driver.press_nth(ERRORS, 0).await?;
-    driver.press_nth(ERROR_DISMISS, 0).await?;
     driver.wait_count(ERRORS, 0).await?;
 
     driver.reload().await?;

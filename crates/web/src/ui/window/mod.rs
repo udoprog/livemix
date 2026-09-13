@@ -113,6 +113,7 @@ pub(crate) enum Press {
     ShowDevice(Rc<str>),
     ShowPlayer(PlayerItem),
     AddToPlaylist(PlayerItem),
+    ShowLog(u64),
     Retarget(WindowKind),
 }
 
@@ -134,6 +135,7 @@ pub(crate) struct OpenWindows {
     device: Option<Rc<str>>,
     player: Option<(PlayerItem, u64)>,
     playlist_add: Option<(PlayerItem, u64)>,
+    log_jump: Option<(u64, u64)>,
     retarget: Option<Rc<(WindowKind, WindowKind)>>,
     shown: Option<WindowKind>,
     press: Callback<(WindowKind, Press)>,
@@ -151,6 +153,7 @@ impl OpenWindows {
         device: Option<Rc<str>>,
         player: Option<(PlayerItem, u64)>,
         playlist_add: Option<(PlayerItem, u64)>,
+        log_jump: Option<(u64, u64)>,
         retarget: Option<Rc<(WindowKind, WindowKind)>>,
         shown: Option<WindowKind>,
         press: Callback<(WindowKind, Press)>,
@@ -165,6 +168,7 @@ impl OpenWindows {
             device,
             player,
             playlist_add,
+            log_jump,
             retarget,
             shown,
             press,
@@ -178,6 +182,7 @@ impl OpenWindows {
         Self::new(
             Rc::new(BTreeSet::new()),
             0,
+            None,
             None,
             None,
             None,
@@ -365,6 +370,21 @@ impl OpenWindows {
     #[inline]
     fn inspecting(&self) -> Option<(Inspecting, u64)> {
         self.inspect.clone()
+    }
+
+    /// Open the Logs window scrolled to one row, the way the toolbar's error
+    /// mark reaches the line it stands for.
+    #[inline]
+    pub(crate) fn jump_to_log(&self, seq: u64) {
+        self.press.emit((WindowKind::Logs, Press::ShowLog(seq)));
+    }
+
+    /// The row the Logs window was last asked to jump to, and which press
+    /// asked, so the same jump is acted on once rather than again on every
+    /// later change to the open windows.
+    #[inline]
+    fn log_jump_of(&self) -> Option<(u64, u64)> {
+        self.log_jump
     }
 
     /// Show one device's settings, opening the window if it is not up.

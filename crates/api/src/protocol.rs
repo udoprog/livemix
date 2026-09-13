@@ -1727,6 +1727,20 @@ pub struct LogsResponse {
     pub next: u64,
 }
 
+/// An error the editor could not handle itself, reported so it becomes part
+/// of the server's own log rather than a mechanism of its own.
+#[derive(Debug, Encode, Decode)]
+pub struct ClientErrorRequest {
+    pub message: String,
+}
+
+/// Where [`ClientErrorRequest`] landed, so the browser that sent it can point
+/// back at the row.
+#[derive(Debug, Encode, Decode)]
+pub struct ClientErrorResponse {
+    pub seq: u64,
+}
+
 /// How many bytes of one message are kept.
 pub const MIDI_EVENT_BYTES: usize = 16;
 

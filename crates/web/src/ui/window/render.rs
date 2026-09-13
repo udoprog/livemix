@@ -259,7 +259,7 @@ impl WindowManager {
             WindowKind::Dsp => html! {
                 <Dsp view={ui.dsp_view} onview={self.on_dsp_view.clone()} />
             },
-            WindowKind::Logs => html! { <Logs /> },
+            WindowKind::Logs => html! { <Logs jump={self.open_windows.log_jump_of()} /> },
             WindowKind::Keyboard => html! { <Keyboard /> },
             WindowKind::Player => self.player_body(ctx),
             WindowKind::Library => html! { <Library /> },

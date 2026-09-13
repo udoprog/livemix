@@ -784,6 +784,12 @@ api::define! {
         type Response<'de> = LogsResponse;
     }
 
+    pub type ClientError;
+    impl Endpoint for ClientError {
+        impl Request for ClientErrorRequest;
+        type Response<'de> = ClientErrorResponse;
+    }
+
     pub type MidiMonitor;
     impl Endpoint for MidiMonitor {
         impl Request for MidiMonitorRequest;

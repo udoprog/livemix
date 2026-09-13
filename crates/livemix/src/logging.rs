@@ -1,5 +1,6 @@
 //! Where livemix's log goes, and how to find it afterwards.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::env;
 use std::fmt::{self, Write};
@@ -135,6 +136,26 @@ pub fn since(after: u64) -> api::LogsResponse {
     RECENT.since(after)
 }
 
+thread_local! {
+    /// The sequence [`Collector::on_event`] last assigned, on this thread. Read
+    /// immediately after firing the event that put it there -- see
+    /// [`client_error`].
+    static LAST_SEQ: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Put one error the browser could not handle itself in the same ring and
+/// file the server's own lines go through, and say which row it landed on.
+///
+/// Goes by way of `tracing::error!` rather than [`Recent::push`] directly, so
+/// this is one log with one ordering rather than a second path into the ring:
+/// the assigned sequence is recovered from [`LAST_SEQ`], which
+/// [`Collector::on_event`] sets on the same thread just before this call
+/// returns.
+pub fn client_error(message: &str) -> u64 {
+    tracing::error!(target: "web", "{message}");
+    LAST_SEQ.with(Cell::get)
+}
+
 /// See [`RECENT`]. A ring of the last [`KEEP_LINES`] lines, and the count that
 /// numbers them.
 struct Recent {
@@ -156,7 +177,7 @@ impl Recent {
         }
     }
 
-    fn push(&self, at: u64, level: api::LogLevel, target: &str, message: String) {
+    fn push(&self, at: u64, level: api::LogLevel, target: &str, message: String) -> u64 {
         let mut ring = self.inner.lock();
 
         let seq = ring.next;
@@ -173,6 +194,8 @@ impl Recent {
             target: target.to_owned(),
             message,
         });
+
+        seq
     }
 
     fn since(&self, after: u64) -> api::LogsResponse {
@@ -207,12 +230,14 @@ where
         let mut line = Line::default();
         event.record(&mut line);
 
-        RECENT.push(
+        let seq = RECENT.push(
             now_ms(),
             level_of(*metadata.level()),
             metadata.target(),
             line.finish(),
         );
+
+        LAST_SEQ.with(|cell| cell.set(seq));
     }
 }
 

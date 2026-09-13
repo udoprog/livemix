@@ -40,7 +40,12 @@ pub(crate) enum Msg {
 }
 
 #[derive(Properties, Clone, PartialEq)]
-pub(crate) struct Props {}
+pub(crate) struct Props {
+    /// A row the toolbar's error mark asked to be taken to, and which press
+    /// asked -- see [`crate::ui::WindowKind::Logs`].
+    #[prop_or_default]
+    pub(crate) jump: Option<(u64, u64)>,
+}
 
 pub(crate) struct Logs {
     global: Global,
@@ -57,6 +62,11 @@ pub(crate) struct Logs {
     follow: bool,
     list: NodeRef,
     scroll: bool,
+    target: NodeRef,
+    jump_scroll: bool,
+    jump_to_top: bool,
+    jump_pending: bool,
+    jump_missing: bool,
     ticker: Ticker,
 }
 
@@ -87,7 +97,9 @@ impl Component for Logs {
 
         ctx.link().send_message(Msg::Poll);
 
-        Self {
+        let jumping = ctx.props().jump.is_some();
+
+        let mut this = Self {
             global,
             _global_handle,
             l10n,
@@ -99,11 +111,30 @@ impl Component for Logs {
             after: 0,
             missed: 0,
             search: String::new(),
-            follow: true,
+            follow: !jumping,
             list: NodeRef::default(),
             scroll: false,
+            target: NodeRef::default(),
+            jump_scroll: false,
+            jump_to_top: false,
+            jump_pending: jumping,
+            jump_missing: false,
             ticker,
+        };
+
+        this.resolve_jump(ctx);
+        this
+    }
+
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        if ctx.props().jump != old.jump {
+            self.follow = false;
+            self.jump_pending = true;
+            self.jump_missing = false;
+            self.resolve_jump(ctx);
         }
+
+        true
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
@@ -127,7 +158,14 @@ impl Component for Logs {
             }
             Msg::Arrived(response) => {
                 self.ticker.release();
-                self.take(response)
+                let moved = self.take(response);
+                let jumping = self.jump_pending;
+
+                if jumping {
+                    self.resolve_jump(ctx);
+                }
+
+                moved || jumping
             }
             Msg::Reconnected => {
                 self.ticker.release();
@@ -195,6 +233,26 @@ impl Component for Logs {
     }
 
     fn rendered(&mut self, _: &Context<Self>, _: bool) {
+        if self.jump_scroll {
+            self.jump_scroll = false;
+
+            if let Some(element) = self.target.cast::<Element>() {
+                element.scroll_into_view();
+            }
+
+            return;
+        }
+
+        if self.jump_to_top {
+            self.jump_to_top = false;
+
+            if let Some(list) = self.list.cast::<Element>() {
+                list.set_scroll_top(0);
+            }
+
+            return;
+        }
+
         if !self.scroll {
             return;
         }
@@ -213,10 +271,12 @@ impl Component for Logs {
 
         let needle = self.search.to_lowercase();
 
+        let target = ctx.props().jump.map(|(seq, _)| seq);
+
         let shown = self
             .lines
             .iter()
-            .filter(|line| shows(line, level, &needle))
+            .filter(|line| shows(line, level, &needle, target))
             .collect::<Vec<_>>();
 
         let count = self.l10n.msg(
@@ -235,6 +295,14 @@ impl Component for Logs {
             }
         });
 
+        let jump_missing = self.jump_missing.then(|| {
+            html! {
+                <span class="form-hint" data-test="logs-jump-missing">
+                    {self.l10n.text("logs-jump-missing")}
+                </span>
+            }
+        });
+
         let body = if shown.is_empty() {
             html! {
                 <p class="config-empty" data-test="logs-empty">
@@ -242,7 +310,10 @@ impl Component for Logs {
                 </p>
             }
         } else {
-            shown.into_iter().map(|line| self.line(line)).collect()
+            shown
+                .into_iter()
+                .map(|line| self.line(line, target))
+                .collect()
         };
 
         let levels = api::LogLevel::ALL
@@ -304,6 +375,7 @@ impl Component for Logs {
 
                 {cost}
                 {missed}
+                {jump_missing}
                 <span class="form-hint" data-test="logs-count">{count}</span>
 
                 <div
@@ -355,15 +427,54 @@ impl Logs {
         moved
     }
 
-    /// One line.
-    fn line(&self, line: &api::LogEntry) -> Html {
+    /// One line. `target` is the row a jump asked to be taken to, if there is
+    /// one still pending -- see [`Self::resolve_jump`].
+    fn line(&self, line: &api::LogEntry, target: Option<u64>) -> Html {
+        let targeted = target == Some(line.seq);
+
+        let node = if targeted {
+            self.target.clone()
+        } else {
+            NodeRef::default()
+        };
+
         html! {
-            <div class="log-line" data-level={line.level.key()} key={line.seq.to_string()}>
+            <div
+                ref={node}
+                class={classes!("log-line", targeted.then_some("log-line-target"))}
+                data-level={line.level.key()}
+                data-test={targeted.then_some("logs-target")}
+                key={line.seq.to_string()}
+            >
                 <span class="log-at">{clock(line.at)}</span>
                 <span class="log-level">{self.l10n.text(level_key(line.level))}</span>
                 <span class="log-target">{line.target.clone()}</span>
                 <span class="log-message">{line.message.clone()}</span>
             </div>
+        }
+    }
+
+    /// Do what a press elsewhere asked: reveal the row it named, or -- once it
+    /// is clear the row has already rolled out of what this window keeps --
+    /// open at the oldest one still here and say so. Left pending, for a row
+    /// this has not polled as far as yet, until the next answer settles it
+    /// either way.
+    fn resolve_jump(&mut self, ctx: &Context<Self>) {
+        let Some((seq, _)) = ctx.props().jump else {
+            return;
+        };
+
+        if self.lines.iter().any(|line| line.seq == seq) {
+            self.jump_pending = false;
+            self.jump_missing = false;
+            self.jump_scroll = true;
+            return;
+        }
+
+        if seq <= self.after {
+            self.jump_pending = false;
+            self.jump_missing = true;
+            self.jump_to_top = true;
         }
     }
 
@@ -397,9 +508,10 @@ impl Logs {
     }
 }
 
-/// Whether one line is one of the ones on show.
-fn shows(line: &api::LogEntry, level: api::LogLevel, needle: &str) -> bool {
-    if line.level > level {
+/// Whether one line is one of the ones on show. `target` is a row a jump asked
+/// for, which the level filter never hides -- see [`Logs::resolve_jump`].
+fn shows(line: &api::LogEntry, level: api::LogLevel, needle: &str, target: Option<u64>) -> bool {
+    if line.level > level && Some(line.seq) != target {
         return false;
     }
 

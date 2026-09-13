@@ -235,6 +235,7 @@ pub(crate) struct App {
     player_target: Option<(crate::ui::PlayerItem, u64)>,
     playlist_add: Option<(crate::ui::PlayerItem, u64)>,
     inspect: Option<(crate::ui::Inspecting, u64)>,
+    log_jump: Option<(u64, u64)>,
     settings_device: Option<Rc<str>>,
     retarget: Option<Rc<(WindowKind, WindowKind)>>,
     shown: Option<WindowKind>,
@@ -269,6 +270,16 @@ impl App {
     /// Ask to look through a session.
     fn join(&mut self, session_id: SessionId) {
         self.global.join_session(session_id);
+    }
+
+    /// Put an error up as the toolbar's mark, and tell the server so it
+    /// becomes a row in the log the mark points back to. Every editor error
+    /// reaches the log this way, whichever `Msg` noticed it.
+    fn raise_error(&mut self, error: Error) -> bool {
+        let error = RcError::from(error);
+        self.global.report_error(error.clone());
+        self.error = Some(error);
+        true
     }
 
     /// Re-read the application settings this component keeps decoded, reporting
@@ -511,6 +522,7 @@ impl Component for App {
             player_target: None,
             playlist_add: None,
             inspect: None,
+            log_jump: None,
             settings_device: None,
             retarget: None,
             shown: None,
@@ -536,10 +548,7 @@ impl Component for App {
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::WebSocketError(error) => {
-                self.error = Some(RcError::from(Error::from(error)));
-                true
-            }
+            Msg::WebSocketError(error) => self.raise_error(Error::from(error)),
             Msg::ConnectionUpdate(state) => {
                 self.open = matches!(state, ws::State::Open);
 
@@ -561,18 +570,12 @@ impl Component for App {
 
                 true
             }
-            Msg::ChannelOpen(Err(error)) => {
-                self.error = Some(RcError::from(Error::from(error)));
-                true
-            }
+            Msg::ChannelOpen(Err(error)) => self.raise_error(Error::from(error)),
             Msg::ChannelOpen(Ok(channel)) => {
                 self.global.set_channel(channel);
                 true
             }
-            Msg::StateUpdate(Err(error)) => {
-                self.error = Some(RcError::from(Error::from(error)));
-                true
-            }
+            Msg::StateUpdate(Err(error)) => self.raise_error(Error::from(error)),
             Msg::StateUpdate(Ok(packet)) => {
                 let channel = self.global.channel();
 
@@ -583,8 +586,7 @@ impl Component for App {
                 let event = match packet.decode_event() {
                     Ok(event) => event,
                     Err(error) => {
-                        self.error = Some(RcError::from(Error::new(Message::DecodingState, error)));
-                        return true;
+                        return self.raise_error(Error::new(Message::DecodingState, error));
                     }
                 };
 
@@ -1521,10 +1523,7 @@ impl Component for App {
 
                 redraw
             }
-            Msg::OutputSamples(Err(error)) => {
-                self.error = Some(RcError::from(Error::from(error)));
-                true
-            }
+            Msg::OutputSamples(Err(error)) => self.raise_error(Error::from(error)),
             Msg::OutputSamples(Ok(packet)) => {
                 let api::SamplesBody {
                     samples,
@@ -1533,9 +1532,7 @@ impl Component for App {
                 } = match packet.decode_event() {
                     Ok(body) => body,
                     Err(error) => {
-                        self.error =
-                            Some(RcError::from(Error::new(Message::DecodingSamples, error)));
-                        return true;
+                        return self.raise_error(Error::new(Message::DecodingSamples, error));
                     }
                 };
 
@@ -1555,10 +1552,7 @@ impl Component for App {
                     false
                 }
             }
-            Msg::Spectra(Err(error)) => {
-                self.error = Some(RcError::from(Error::from(error)));
-                true
-            }
+            Msg::Spectra(Err(error)) => self.raise_error(Error::from(error)),
             Msg::Spectra(Ok(packet)) => {
                 let api::SpectraBody {
                     sample_rate,
@@ -1567,9 +1561,7 @@ impl Component for App {
                 } = match packet.decode_event() {
                     Ok(body) => body,
                     Err(error) => {
-                        self.error =
-                            Some(RcError::from(Error::new(Message::DecodingSamples, error)));
-                        return true;
+                        return self.raise_error(Error::new(Message::DecodingSamples, error));
                     }
                 };
 
@@ -1586,10 +1578,7 @@ impl Component for App {
                     false
                 }
             }
-            Msg::Error(error) => {
-                self.error = Some(RcError::from(error));
-                true
-            }
+            Msg::Error(error) => self.raise_error(error),
             Msg::ClearError => {
                 self.error = None;
                 true
@@ -1634,7 +1623,8 @@ impl Component for App {
                     | Press::ShowDevice(_)
                     | Press::ShowPlayer(_)
                     | Press::AddToPlaylist(_)
-                    | Press::Inspect(_) => {
+                    | Press::Inspect(_)
+                    | Press::ShowLog(_) => {
                         open.insert(id);
                     }
                     Press::Close => {
@@ -1683,6 +1673,10 @@ impl Component for App {
 
                 if let Press::Inspect(aim) = &press {
                     self.inspect = Some((aim.clone(), self.open_windows_revision));
+                }
+
+                if let Press::ShowLog(seq) = &press {
+                    self.log_jump = Some((*seq, self.open_windows_revision));
                 }
 
                 true
@@ -1862,6 +1856,7 @@ impl Component for App {
             self.settings_device.clone(),
             self.player_target,
             self.playlist_add,
+            self.log_jump,
             self.retarget.clone(),
             self.shown,
             self.onpresswindow.clone(),

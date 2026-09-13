@@ -1979,6 +1979,7 @@ expander-close = Hide details
 logs-empty = No log entries match the level and search.
 logs-count = Showing { $shown } of { $kept } lines
 logs-missed = { $missed } earlier lines are no longer kept here. They are in the files.
+logs-jump-missing = That entry is no longer kept here. It is in the files.
 logs-level = Level
 logs-level-hint = Minimum log severity. Applies immediately to the server and all connected browsers.
 logs-level-cost = Debug and Trace logging can cause audio dropouts.
@@ -2062,7 +2063,6 @@ toggle-disconnected = Not connected: click to connect
 
 ## Toolbar / shared
 
-toolbar-error = Error
 dismiss = Dismiss
 confirm-hint = Click outside to cancel.
 settings-reset-hint = Double-click to restore the default

@@ -1,3 +1,4 @@
+use core::cell::Cell;
 use core::fmt;
 use core::iter;
 use core::ops::Deref;
@@ -71,6 +72,10 @@ impl Deref for RcError {
 pub(crate) struct Error {
     pub(crate) message: Message,
     source: Option<Box<Source>>,
+    /// The row this landed on once the server has logged it. `None` until
+    /// that answer comes back, which for one raised while disconnected is not
+    /// until the connection is remade -- see [`crate::state::Global`].
+    seq: Cell<Option<u64>>,
 }
 
 /// One variant per distinct operation, so a failure points at exactly what was
@@ -185,6 +190,7 @@ where
             Err(e) => Err(Error {
                 message,
                 source: Some(Box::new(Source::from(e))),
+                seq: Cell::new(None),
             }),
         }
     }
@@ -198,6 +204,7 @@ impl<T> CustomContext<T> for Option<T> {
             None => Err(Error {
                 message,
                 source: None,
+                seq: Cell::new(None),
             }),
         }
     }
@@ -210,11 +217,37 @@ impl Error {
         Error {
             message,
             source: Some(Box::new(Source::Detail(Detail(detail.to_string())))),
+            seq: Cell::new(None),
         }
     }
 
     pub(crate) fn sources(&self) -> impl Iterator<Item = &dyn core::error::Error> {
         iter::successors(Some(self as &dyn core::error::Error), |e| e.source())
+    }
+
+    /// The row this error was written to has come back from the server. Set
+    /// once, when that answer arrives.
+    pub(crate) fn set_seq(&self, seq: u64) {
+        self.seq.set(Some(seq));
+    }
+
+    /// The row to jump the Logs window to, once the server has answered.
+    pub(crate) fn seq(&self) -> Option<u64> {
+        self.seq.get()
+    }
+
+    /// This error and every cause behind it, on one line, the way the log
+    /// reads causes for anything else it reports.
+    pub(crate) fn log_line(&self) -> String {
+        let mut sources = self.sources().map(|e| e.to_string());
+        let mut line = sources.next().unwrap_or_default();
+
+        for source in sources {
+            line.push_str(": ");
+            line.push_str(&source);
+        }
+
+        line
     }
 }
 
@@ -242,6 +275,7 @@ impl fmt::Debug for Error {
         f.debug_struct("Error")
             .field("message", &self.message.to_string())
             .field("source", &self.source)
+            .field("seq", &self.seq.get())
             .finish()
     }
 }
@@ -251,6 +285,7 @@ impl From<ws::Error> for Error {
         Error {
             message: Message::WebSocketError,
             source: Some(Box::new(Source::Web(e))),
+            seq: Cell::new(None),
         }
     }
 }

@@ -2649,6 +2649,14 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(crate::logging::since(request.after));
             }
+            api::Request::ClientError => {
+                let Some(request) = incoming.read::<api::ClientErrorRequest>() else {
+                    return Ok(());
+                };
+
+                let seq = crate::logging::client_error(&request.message);
+                outgoing.write(api::ClientErrorResponse { seq });
+            }
             api::Request::MidiMonitor => {
                 let Some(request) = incoming.read::<api::MidiMonitorRequest>() else {
                     return Ok(());

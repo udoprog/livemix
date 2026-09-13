@@ -74,6 +74,10 @@
     color: $danger-color;
 }
 
+.log-line-target {
+    @include ring($primary-color);
+}
+
 .log-line[data-level='warn'] > .log-level {
     color: $warning-color;
 }

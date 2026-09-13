@@ -6,7 +6,7 @@ use std::rc::{Rc, Weak};
 use yew::prelude::*;
 
 use crate::components::{Stretch, StripLayoutConfig};
-use crate::error::{Error, ErrorSink, Message};
+use crate::error::{Error, ErrorSink, Message, RcError};
 
 use api::{
     BusId, Carries, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey,
@@ -5287,6 +5287,49 @@ impl Global {
                             Err(error) => {
                                 state.errors.emit(Error::new(Message::ReadingLogs, error))
                             }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// Tell the server about one error the editor could not handle, so it
+    /// becomes a row in the same log the Logs window reads rather than a
+    /// mechanism of its own. Queued like any other request while the
+    /// connection is down and sent once it is back -- see [`Self::when_open`]
+    /// -- so an error about the connection itself is not lost for having
+    /// happened at the worst time to report it.
+    pub(crate) fn report_error(&self, error: RcError) {
+        let message = error.log_line();
+
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::ClientErrorRequest { message })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        if let Ok(response) =
+                            result.and_then(|packet| packet.decode::<api::ClientErrorResponse>())
+                        {
+                            error.set_seq(response.seq);
                         }
                     },
                 ))

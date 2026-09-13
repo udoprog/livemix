@@ -10,7 +10,7 @@ use crate::error::RcError;
 use crate::l10n::{L10n, Locale, args};
 use crate::state::use_changes;
 use crate::ui::{
-    ContextMenu, ErrorBox, LanguageSelector, MenuItem, OpenWindows, RoutingFilter, RulesFilter,
+    ContextMenu, LanguageSelector, MenuItem, OpenWindows, RoutingFilter, RulesFilter,
     SessionSelector, WindowKind,
 };
 
@@ -148,29 +148,28 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
     use_changes(|on| global.on_timings(on));
     use_changes(|on| global.on_clock(on));
 
-    let open = use_state(|| false);
-    let anchor = use_node_ref();
-
-    let on_open = {
-        let open = open.clone();
-        use_callback((), move |_, ()| open.set(true))
-    };
-
-    let on_close = {
-        let open = open.clone();
-        use_callback((), move |(), ()| open.set(false))
-    };
-
-    let on_clear = {
-        let open = open.clone();
-
-        use_callback(props.onclearerror.clone(), move |(), onclearerror| {
-            open.set(false);
-            onclearerror.emit(());
-        })
-    };
-
     let windows = use_ctx::<OpenWindows>();
+
+    // Visiting the row is what clears the mark: there is no dismiss of its
+    // own now that pressing it always takes you to the log rather than
+    // printing the error beside it.
+    let on_error_click = {
+        let windows = windows.clone();
+        let onclearerror = props.onclearerror.clone();
+        let seq = props.error.as_ref().and_then(|error| error.seq());
+
+        use_callback(
+            (windows, onclearerror, seq),
+            |_: MouseEvent, (windows, onclearerror, seq)| {
+                match seq {
+                    Some(seq) => windows.jump_to_log(*seq),
+                    None => windows.show(WindowKind::Logs),
+                }
+
+                onclearerror.emit(());
+            },
+        )
+    };
 
     let windows_open = use_state(|| false);
     let windows_anchor = use_node_ref();
@@ -1208,24 +1207,13 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     <span class="text">{"/"}</span>
                 }
                 <InlineToggle
-                    node_ref={anchor.clone()}
                     class="toolbar-glyph"
                     title={l10n.text(error.message.key())}
-                    expanded={*open}
-                    onclick={on_open}
+                    test="toolbar-error"
+                    onclick={on_error_click}
                 >
                     <icon name="exclamation-triangle" class="danger" />
                 </InlineToggle>
-                if *open {
-                    <ContextMenu
-                        icon="exclamation-triangle"
-                        prompt={l10n.text("toolbar-error")}
-                        anchor={anchor.clone()}
-                        {on_close}
-                    >
-                        <ErrorBox error={error.clone()} onclearerror={on_clear} />
-                    </ContextMenu>
-                }
             }
 
             if showing.shows(ToolbarItem::Clock) {
