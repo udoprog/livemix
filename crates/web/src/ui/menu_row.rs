@@ -1,0 +1,121 @@
+//! One press in a menu, drawn as a glyph alone or as a glyph with its word.
+
+use yew::prelude::*;
+
+use crate::ui::MenuItem;
+
+/// **One row of a menu.** A run of these with no label is the glyph bar over a
+/// menu - see `components/strip.rs`'s `glyph_bar` and `UI_COMPONENTS.md` §12 -
+/// a row that keeps its word (`label`) is a list entry further down instead.
+pub(crate) struct MenuRow {
+    test: &'static str,
+    icon: &'static str,
+    title: AttrValue,
+    label: Option<AttrValue>,
+    onclick: Callback<MouseEvent>,
+    disabled: bool,
+    active: bool,
+    danger: bool,
+    anchor: Option<NodeRef>,
+}
+
+impl MenuRow {
+    pub(crate) fn new(
+        test: &'static str,
+        icon: &'static str,
+        title: impl Into<AttrValue>,
+        label: impl Into<AttrValue>,
+        onclick: Callback<MouseEvent>,
+    ) -> Self {
+        Self::glyph(test, icon, title, onclick).label(label)
+    }
+
+    /// **A row that is its glyph and its hint alone.** The presses that stand
+    /// together as a bar over a menu, where a word beside each would be one
+    /// label per already-familiar glyph.
+    pub(crate) fn glyph(
+        test: &'static str,
+        icon: &'static str,
+        title: impl Into<AttrValue>,
+        onclick: Callback<MouseEvent>,
+    ) -> Self {
+        Self {
+            test,
+            icon,
+            title: title.into(),
+            label: None,
+            onclick,
+            disabled: false,
+            active: false,
+            danger: false,
+            anchor: None,
+        }
+    }
+
+    /// The word beside the glyph, for a row that is not in the bar.
+    pub(crate) fn label(mut self, label: impl Into<AttrValue>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// A side with no answer is drawn and dimmed rather than left out, so the
+    /// menu is the same shape from one strip to the next.
+    pub(crate) fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Lit: the state this row stands for is the one in force.
+    pub(crate) fn active(mut self, active: bool) -> Self {
+        self.active = active;
+        self
+    }
+
+    /// The one press in a menu that cannot be pressed again to undo it. It is
+    /// said in the colour rather than as a fill, this still being a row of a
+    /// list; see `menu-item.danger`.
+    pub(crate) fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    /// Where a prompt opened by this row stands.
+    pub(crate) fn anchor(mut self, anchor: NodeRef) -> Self {
+        self.anchor = Some(anchor);
+        self
+    }
+
+    pub(crate) fn render(self) -> Html {
+        let Self {
+            test,
+            icon,
+            title,
+            label,
+            onclick,
+            disabled,
+            active,
+            danger,
+            anchor,
+        } = self;
+
+        html! {
+            <MenuItem
+                node_ref={anchor.unwrap_or_default()}
+                {active}
+                {danger}
+                {disabled}
+                {test}
+                {title}
+                {onclick}
+            >
+                <icon
+                    name={icon} class={classes!("menu-glyph", danger.then_some("danger"))}
+                    aria-hidden="true"
+                />
+                if let Some(label) = label {
+                    <span>{label}</span>
+                }
+            </MenuItem>
+        }
+    }
+}

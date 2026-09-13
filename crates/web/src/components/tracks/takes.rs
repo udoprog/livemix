@@ -465,46 +465,41 @@ impl Tracks {
             .count();
 
         let mut heard = vec![
-            menu_block(
-                "mute",
+            MenuRow::glyph(
                 "take-mute",
-                self.l10n
-                    .text(if snippet.recording {
-                        "tracks-take-mute-recording"
-                    } else {
-                        "tracks-take-mute"
-                    })
-                    .to_string(),
-                self.l10n.text("tracks-take-mute-label").to_string(),
-                icon("speaker-x-mark"),
-                Some(snippet.muted),
+                "speaker-x-mark",
+                self.l10n.text(if snippet.recording {
+                    "tracks-take-mute-recording"
+                } else {
+                    "tracks-take-mute"
+                }),
                 link.callback(move |_: MouseEvent| Msg::ToggleTakeMute(snippet_id)),
             )
-            .unavailable(snippet.recording),
+            .active(snippet.muted)
+            .disabled(snippet.recording)
+            .render(),
         ];
 
         if can_play {
-            heard.push(menu_block(
-                "play",
-                "take-play",
-                self.l10n.text("tracks-take-play").to_string(),
-                self.l10n.text("tracks-take-play-label").to_string(),
-                icon("play"),
-                None,
-                link.callback(move |_: MouseEvent| Msg::PlayTake(snippet_id)),
-            ));
+            heard.push(
+                MenuRow::glyph(
+                    "take-play",
+                    "play",
+                    self.l10n.text("tracks-take-play"),
+                    link.callback(move |_: MouseEvent| Msg::PlayTake(snippet_id)),
+                )
+                .render(),
+            );
 
-            heard.push(menu_block(
-                "source",
-                "take-add-to-playlist",
-                self.l10n.text("tracks-take-add-to-playlist").to_string(),
-                self.l10n
-                    .text("tracks-take-add-to-playlist-label")
-                    .to_string(),
-                icon("queue-list"),
-                None,
-                link.callback(move |_: MouseEvent| Msg::AddTakeToPlaylist(snippet_id)),
-            ));
+            heard.push(
+                MenuRow::glyph(
+                    "take-add-to-playlist",
+                    "queue-list",
+                    self.l10n.text("tracks-take-add-to-playlist"),
+                    link.callback(move |_: MouseEvent| Msg::AddTakeToPlaylist(snippet_id)),
+                )
+                .render(),
+            );
         }
 
         if recording.is_some_and(|r| !r.signal.is_midi()) {
@@ -512,26 +507,20 @@ impl Tracks {
             let rebuilding = self.rebuilding_peaks.contains(&recording_id);
 
             heard.push(
-                menu_block(
-                    "source",
+                MenuRow::glyph(
                     "take-rebuild-peaks",
-                    self.l10n
-                        .text(if snippet.recording {
-                            "tracks-take-rebuild-peaks-recording"
-                        } else if rebuilding {
-                            "tracks-take-rebuild-peaks-running"
-                        } else {
-                            "tracks-take-rebuild-peaks"
-                        })
-                        .to_string(),
-                    self.l10n
-                        .text("tracks-take-rebuild-peaks-label")
-                        .to_string(),
-                    icon("arrow-path"),
-                    None,
+                    "arrow-path",
+                    self.l10n.text(if snippet.recording {
+                        "tracks-take-rebuild-peaks-recording"
+                    } else if rebuilding {
+                        "tracks-take-rebuild-peaks-running"
+                    } else {
+                        "tracks-take-rebuild-peaks"
+                    }),
                     link.callback(move |_: MouseEvent| Msg::RebuildPeaks(recording_id)),
                 )
-                .unavailable(snippet.recording || rebuilding),
+                .disabled(snippet.recording || rebuilding)
+                .render(),
             );
         }
 
@@ -712,7 +701,7 @@ impl Tracks {
                 }
 
                 <menu-label>{self.l10n.text("tracks-menu-heard")}</menu-label>
-                {block_row(heard)}
+                <menu-group class="segmented">{for heard}</menu-group>
 
                 <menu-label>{self.l10n.text("tracks-menu-playhead")}</menu-label>
                 {block_row([

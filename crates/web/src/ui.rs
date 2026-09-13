@@ -24,6 +24,9 @@ pub(crate) use self::pressable::{press, said};
 mod menu_item;
 pub(crate) use self::menu_item::MenuItem;
 
+mod menu_row;
+pub(crate) use self::menu_row::MenuRow;
+
 mod error_box;
 pub(crate) use self::error_box::ErrorBox;
 

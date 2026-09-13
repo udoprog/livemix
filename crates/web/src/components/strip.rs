@@ -22,8 +22,8 @@ use crate::knob::Knob;
 use crate::l10n::{L10n, args};
 use crate::state::{self, BusInput, Change, Listener};
 use crate::ui::{
-    Carry, ContextMenu, Help, MenuItem, OpenWindows, Over, RoutingAxis, RoutingEnd, RoutingFilter,
-    RoutingKind, RoutingSignal, RulesFilter, WindowKind, press,
+    Carry, ContextMenu, Help, MenuItem, MenuRow, OpenWindows, Over, RoutingAxis, RoutingEnd,
+    RoutingFilter, RoutingKind, RoutingSignal, RulesFilter, WindowKind, press,
 };
 use crate::wheel::Notch;
 
@@ -3099,121 +3099,5 @@ impl StripPress {
             .icon(self.icon)
             .active(self.active)
             .onclick(self.onclick.clone())
-    }
-}
-
-/// **One row of a strip's menu.**
-struct MenuRow {
-    test: &'static str,
-    icon: &'static str,
-    title: AttrValue,
-    label: Option<AttrValue>,
-    onclick: Callback<MouseEvent>,
-    disabled: bool,
-    active: bool,
-    danger: bool,
-    anchor: Option<NodeRef>,
-}
-
-impl MenuRow {
-    fn new(
-        test: &'static str,
-        icon: &'static str,
-        title: impl Into<AttrValue>,
-        label: impl Into<AttrValue>,
-        onclick: Callback<MouseEvent>,
-    ) -> Self {
-        Self::glyph(test, icon, title, onclick).label(label)
-    }
-
-    /// **A row that is its glyph and its hint alone.** The presses a hand
-    /// reaches for most - settings, the stored payload, whether the strip is
-    /// shown, and taking it off the desk - stand together as a bar over the
-    /// menu, where a word beside each would be four labels saying what four
-    /// familiar glyphs already say.
-    fn glyph(
-        test: &'static str,
-        icon: &'static str,
-        title: impl Into<AttrValue>,
-        onclick: Callback<MouseEvent>,
-    ) -> Self {
-        Self {
-            test,
-            icon,
-            title: title.into(),
-            label: None,
-            onclick,
-            disabled: false,
-            active: false,
-            danger: false,
-            anchor: None,
-        }
-    }
-
-    /// The word beside the glyph, for a row that is not in the bar.
-    fn label(mut self, label: impl Into<AttrValue>) -> Self {
-        self.label = Some(label.into());
-        self
-    }
-
-    /// A side with no answer is drawn and dimmed rather than left out, so the
-    /// menu is the same shape on a strip that has one; see [`Look::receives`].
-    fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    /// Lit: the state this row stands for is the one in force.
-    fn active(mut self, active: bool) -> Self {
-        self.active = active;
-        self
-    }
-
-    /// The one press in a menu that cannot be pressed again to undo it. It is
-    /// said in the colour rather than as a fill, this still being a row of a
-    /// list; see `menu-item.danger`.
-    fn danger(mut self) -> Self {
-        self.danger = true;
-        self
-    }
-
-    /// Where a prompt opened by this row stands.
-    fn anchor(mut self, anchor: NodeRef) -> Self {
-        self.anchor = Some(anchor);
-        self
-    }
-
-    fn render(self) -> Html {
-        let Self {
-            test,
-            icon,
-            title,
-            label,
-            onclick,
-            disabled,
-            active,
-            danger,
-            anchor,
-        } = self;
-
-        html! {
-            <MenuItem
-                node_ref={anchor.unwrap_or_default()}
-                {active}
-                {danger}
-                {disabled}
-                {test}
-                {title}
-                {onclick}
-            >
-                <icon
-                    name={icon} class={classes!("menu-glyph", danger.then_some("danger"))}
-                    aria-hidden="true"
-                />
-                if let Some(label) = label {
-                    <span>{label}</span>
-                }
-            </MenuItem>
-        }
     }
 }

@@ -1414,7 +1414,6 @@ tracks-mute = Silence this track's playback
 tracks-solo = Listen to this track alone, silencing the other tracks
 tracks-take-mute = Mute this take and play any take beneath it
 tracks-take-mute-recording = Stop recording before muting this take.
-tracks-take-mute-label = Mute
 tracks-add = Add a track
 tracks-gain = Playback level
 tracks-gain-label = LVL
@@ -2176,13 +2175,10 @@ tracks-playhead-to-start-label = Start
 tracks-playhead-to-end = Put the playhead where this take ends
 tracks-playhead-to-end-label = End
 tracks-take-play = Play this take
-tracks-take-play-label = Play
 tracks-take-add-to-playlist = Add this take to the take player's playlist, without playing it
-tracks-take-add-to-playlist-label = Add to playlist
 tracks-take-rebuild-peaks = Rebuild this take's waveform from its audio. A long take can take a while; the waveform redraws once it is done.
 tracks-take-rebuild-peaks-recording = Stop recording before rebuilding this take's waveform.
 tracks-take-rebuild-peaks-running = Already rebuilding this take's waveform.
-tracks-take-rebuild-peaks-label = Rebuild
 tracks-take-rebuild-refused = Could not rebuild this take's waveform.
 # The small player a take opens: play, pause and restart, independent of the
 # main transport.
