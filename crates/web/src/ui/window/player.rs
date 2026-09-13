@@ -483,7 +483,10 @@ impl WindowManager {
             PlayerItem::Recording(_) => None,
         };
 
-        let recording_id = self.item_recording(player.item).map(|(id, _)| id);
+        let (recording_id, live) = match self.item_recording(player.item) {
+            Some((id, live)) => (Some(id), live),
+            None => (None, false),
+        };
 
         let recordings = self.global.recordings();
         let recordings = recordings.borrow();
@@ -498,7 +501,11 @@ impl WindowManager {
         let rate_note = recording.map(|r| self.rate_note(r)).unwrap_or_default();
 
         let playing = player.state.as_ref().is_some_and(|s| s.playing);
-        let not_ready = player.state.is_none();
+        // A take that loaded but turned out to hold no audio (see
+        // `player_waveform_view`) offers nothing to transport across, so the
+        // controls stay unavailable right alongside its persistent notice.
+        let no_audio = player.state.as_ref().is_some_and(|s| s.frames == 0) && !live;
+        let not_ready = player.state.is_none() || no_audio;
 
         let (elapsed, duration) = player
             .state

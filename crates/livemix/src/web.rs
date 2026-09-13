@@ -3638,6 +3638,48 @@ mod tests {
         assert!(player.state(48_000).playing, "A flushed header is not EOF");
     }
 
+    /// **A finished take whose file has no audio data loads like any other
+    /// finished take -- it is not an error, just nothing to play.** The take
+    /// player (93dd7ee4) tells this state apart from a load failure by
+    /// `TakePlayerState::frames` being zero on an answer that carries no
+    /// error at all, so the load itself has to stay clean for a file this
+    /// empty, not fail the way an unreadable one does.
+    #[tokio::test]
+    async fn a_finished_take_with_no_audio_data_loads_without_error() {
+        use crate::storage::Storage;
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+        wav::Writer::new(
+            memory
+                .create(std::path::Path::new("/takes/empty.wav"))
+                .unwrap(),
+            wav::WavSpec {
+                channels: 1,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: wav::SampleFormat::Float,
+            },
+        )
+        .unwrap()
+        .finalize()
+        .unwrap();
+        let id = *state.buses().lock().keys().next().unwrap();
+        let target = api::TrackTarget::Bus { id };
+        let request = api::LoadTakePlayerRequest {
+            target,
+            path: "empty.wav".into(),
+        };
+        super::load_take_player(&state, &request)
+            .await
+            .expect("an empty but well-formed WAV is not a load failure");
+        let loaded = state.take_player(target).player.unwrap();
+        assert_eq!(loaded.frames, 0);
+        assert!(!loaded.playing);
+    }
+
     /// **A reveal request names a take, never a path, and the server is the
     /// only one that turns one into the other.** A recording that exists
     /// resolves to the one directory every live take's file already sits in;

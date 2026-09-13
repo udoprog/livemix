@@ -2189,6 +2189,7 @@ tracks-take-player-stop = Pause this take
 tracks-take-player-restart = Play this take from the start
 tracks-take-player-position = Where playback is in the take
 tracks-take-player-target = Play into
+tracks-take-player-no-audio = This take's file has no audio data.
 take-playlist = Playlist
 take-playlist-empty = Nothing on the playlist yet. Add takes from a take's menu, or play a recording from the library and add it here.
 take-playlist-add = Add the take that is loaded to the playlist

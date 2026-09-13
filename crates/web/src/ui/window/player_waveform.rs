@@ -243,7 +243,19 @@ impl WindowManager {
         let frames = state.frames;
 
         if frames == 0 {
-            return Html::default();
+            // A take still being recorded legitimately has no frames yet --
+            // that is not the same as a finished take whose file turned out
+            // to hold none. Only the latter gets a persistent notice; the
+            // former stays blank and fills in as the recording grows.
+            let live = self
+                .item_recording(player.item)
+                .is_some_and(|(_, live)| live);
+
+            if live {
+                return Html::default();
+            }
+
+            return self.player_no_audio_view();
         }
 
         let played = (state.position.min(frames) as f64 / frames as f64) * 100.0;
@@ -327,6 +339,23 @@ impl WindowManager {
                     data-test="take-player-error"
                 >
                     {error.clone()}
+                </span>
+            </span>
+        }
+    }
+
+    /// The waveform box for a take that loaded fine but turned out to have no
+    /// audio in it: a lasting notice in place of the waveform, distinct from
+    /// [`Self::player_status_view`]'s loading and error states -- the load
+    /// itself did not fail, there is just nothing to draw or play.
+    fn player_no_audio_view(&self) -> Html {
+        html! {
+            <span class="tracks-take-player-waveform" data-test="take-player-waveform">
+                <span
+                    class="tracks-take-player-status"
+                    data-test="take-player-no-audio"
+                >
+                    {self.l10n.text("tracks-take-player-no-audio")}
                 </span>
             </span>
         }
