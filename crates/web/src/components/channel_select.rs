@@ -108,8 +108,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
     let mut html = VList::new();
 
     if let Some(back) = parents.borrow().last().copied() {
-        let mut class = props.class.clone();
-        class.push("btn-warning");
+        let class = props.class.clone();
 
         let onclick = Callback::from({
             let this = this.clone();
@@ -124,7 +123,7 @@ pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
         });
 
         html.push(html! {
-            <section {class} role="button" tabindex="0" {onclick} onkeydown={press()}>{l10n.text("channel-back")}</section>
+            <section {class} role="button" tabindex="0" data-test="channel-back" {onclick} onkeydown={press()}>{l10n.text("channel-back")}</section>
         });
     } else {
         if !current
