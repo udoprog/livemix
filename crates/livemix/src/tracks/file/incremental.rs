@@ -48,6 +48,13 @@ impl Reader {
         self.header.as_ref().map(|header| header.spec)
     }
 
+    /// The take's total frame count, latched by the first non-recording poll.
+    /// `None` before that -- callers that need it up front should poll once
+    /// first, which costs nothing extra since the header must be read anyway.
+    pub(crate) fn final_frames(&self) -> Option<u64> {
+        self.final_frames
+    }
+
     pub(crate) fn seek(&mut self, frame: u64) {
         self.position = frame;
     }
@@ -116,27 +123,44 @@ impl Reader {
         if frames > 0 {
             self.file
                 .seek(SeekFrom::Start(header.data + self.position * frame_bytes))?;
-            // Bound read-ahead to the observed complete prefix. A later append
-            // belongs to the next poll, even if it arrives during this read.
-            let mut input = io::BufReader::new((&mut self.file).take(frames as u64 * frame_bytes));
-            for sample in &mut out[..frames * width] {
-                *sample = match header.spec.sample_format {
-                    wav::SampleFormat::Float => f32::read(
+            let out = &mut out[..frames * width];
+            if header.spec.sample_format == wav::SampleFormat::Float {
+                // Every take this app records is written this way (see
+                // `file::create`), so this is the common path, not a special
+                // case: read the whole span's bytes in one call and fix them
+                // up in place, rather than a per-sample `Sample::read` through
+                // a fresh `BufReader` -- `parse_fmt_chunk` guarantees `Float`
+                // only ever means 32-bit (4-byte) samples, matching `f32`
+                // itself, so this is a bulk copy rather than a reinterpretation.
+                // SAFETY: `out` is a `&mut [f32]` of the same element count as
+                // the byte slice constructed here; `f32` has no padding and
+                // every bit pattern is a valid (if not always finite) `f32`,
+                // and the two views are never used at once.
+                let bytes = unsafe {
+                    std::slice::from_raw_parts_mut(out.as_mut_ptr().cast::<u8>(), out.len() * 4)
+                };
+                self.file.read_exact(bytes)?;
+                if cfg!(target_endian = "big") {
+                    for sample in out.iter_mut() {
+                        *sample = f32::from_bits(sample.to_bits().swap_bytes());
+                    }
+                }
+            } else {
+                // Bound read-ahead to the observed complete prefix. A later
+                // append belongs to the next poll, even if it arrives during
+                // this read. Kept general for formats this app only ever
+                // reads (an imported recording), never writes.
+                let mut input =
+                    io::BufReader::new((&mut self.file).take(frames as u64 * frame_bytes));
+                for sample in out.iter_mut() {
+                    let value = i32::read(
                         &mut input,
                         header.spec.sample_format,
                         header.sample_bytes,
                         header.spec.bits_per_sample,
-                    )?,
-                    wav::SampleFormat::Int => {
-                        let value = i32::read(
-                            &mut input,
-                            header.spec.sample_format,
-                            header.sample_bytes,
-                            header.spec.bits_per_sample,
-                        )?;
-                        value as f32 / (1u64 << (header.spec.bits_per_sample - 1)) as f32
-                    }
-                };
+                    )?;
+                    *sample = value as f32 / (1u64 << (header.spec.bits_per_sample - 1)) as f32;
+                }
             }
             self.position += frames as u64;
         }

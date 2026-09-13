@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
 use crate::mixer::{PortChannel, Scratch};
 use crate::storage::Storage;
@@ -173,39 +173,61 @@ impl Player {
     pub(crate) fn load(storage: &dyn Storage, path: &Path) -> Result<Arc<Self>> {
         let mut reader = super::file::incremental::Reader::open(storage, path)?;
         let mut block = vec![0.0; crate::MAX_BLOCK_FRAMES * api::MAX_CHANNELS];
-        let mut samples = Vec::new();
+        // The first poll parses the header and, for a completed take, latches
+        // its total length -- so the exact-size buffer can be allocated once,
+        // up front, and decoded straight into rather than grown block by
+        // block and then paid for again converting the finished `Vec<f32>`
+        // into the `Arc<[f32]>` `Samples` holds. `Arc<[T]>` cannot reuse a
+        // `Vec`'s allocation the way `Box<[T]>` can (it needs a header ahead
+        // of the data), so that conversion is a second full-buffer copy of
+        // the whole take -- for a long one, worth avoiding.
+        let mut read = reader.read_available(&mut block, false)?;
+        let spec = reader
+            .spec()
+            .ok_or_else(|| anyhow::anyhow!("WAV header is unavailable"))?;
+        ensure!(
+            (1..=api::MAX_CHANNELS).contains(&usize::from(spec.channels)),
+            "unsupported player channel count"
+        );
+        let channels = usize::from(spec.channels);
+        let frames = reader
+            .final_frames()
+            .context("completed WAV has no final length")?;
+        let total = usize::try_from(frames)
+            .ok()
+            .and_then(|frames| frames.checked_mul(channels))
+            .context("take is too long to load into memory")?;
+        let mut samples = Arc::<[f32]>::new_uninit_slice(total);
+        let mut at = 0;
         loop {
-            let read = reader.read_available(&mut block, false)?;
-            let spec = reader
-                .spec()
-                .ok_or_else(|| anyhow::anyhow!("WAV header is unavailable"))?;
-            ensure!(
-                (1..=api::MAX_CHANNELS).contains(&usize::from(spec.channels)),
-                "unsupported player channel count"
-            );
-            let count = read.frames * usize::from(spec.channels);
-            samples.try_reserve(count)?;
-            samples.extend(
-                block[..count]
-                    .iter()
-                    .map(|&sample| if sample.is_finite() { sample } else { 0.0 }),
-            );
+            let count = read.frames * channels;
+            let target = Arc::get_mut(&mut samples)
+                .expect("sole owner while decoding")
+                .get_mut(at..at + count)
+                .context("completed WAV decoded past its declared length")?;
+            for (slot, &sample) in target.iter_mut().zip(&block[..count]) {
+                slot.write(if sample.is_finite() { sample } else { 0.0 });
+            }
+            at += count;
             if read.finished {
                 break;
             }
             ensure!(read.frames != 0, "completed WAV stopped yielding frames");
+            read = reader.read_available(&mut block, false)?;
         }
-        let spec = reader
-            .spec()
-            .ok_or_else(|| anyhow::anyhow!("WAV header is unavailable"))?;
-        let channels = usize::from(spec.channels);
+        ensure!(
+            at == total,
+            "completed WAV decoded fewer samples than its declared length"
+        );
+        // SAFETY: every element of `0..total` was written by the loop above.
+        let samples = unsafe { samples.assume_init() };
         Self::new(
             path.display().to_string(),
             spec.sample_rate,
             spec.channels as u8,
-            (samples.len() / channels) as u64,
+            frames,
             Arc::new(Samples {
-                data: samples.into(),
+                data: samples,
                 channels,
             }),
         )
