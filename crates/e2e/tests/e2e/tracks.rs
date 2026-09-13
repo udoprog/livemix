@@ -1973,7 +1973,7 @@ pub async fn the_zoom_reading_offers_the_usual_spans(
     driver.wait_texts(SPAN, ["1.0m"]).await?;
 
     driver.find_one_by(SPAN).await?.context_click().await?;
-    driver.wait_count(STOP, 6).await?;
+    driver.wait_count(STOP, 9).await?;
 
     driver.snapshot("zoom-menu").await?;
 

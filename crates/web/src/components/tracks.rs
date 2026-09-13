@@ -51,14 +51,21 @@ const DEFAULT_SPAN: f64 = 60.0;
 /// The closest the timeline zooms in, in seconds across.
 const MIN_SPAN: f64 = 5.0;
 
-/// The furthest it zooms out. An hour, which is a session.
-const MAX_SPAN: f64 = 3600.0;
+/// The furthest it zooms out. Not "indefinitely" — a fit or a zoom still has to
+/// land on a finite, storable number — but a week is wider than any real
+/// session or take runs, so nothing legitimate is ever cut short by it.
+const MAX_SPAN: f64 = 604_800.0;
 
 /// What one notch of the wheel multiplies or divides the span by.
 const ZOOM_STEP: f64 = 1.25;
 
-/// The spans the zoom menu offers, in seconds.
-const ZOOM_STOPS: [f64; 6] = [5.0, 15.0, 60.0, 300.0, 900.0, 3600.0];
+/// The spans the zoom menu offers, in seconds. Stops past a day are not
+/// offered here even though [`MAX_SPAN`] reaches further: a fit still reaches
+/// a longer session, but a preset that wide is not a reading anybody chooses
+/// by hand.
+const ZOOM_STOPS: [f64; 9] = [
+    5.0, 15.0, 60.0, 300.0, 900.0, 3600.0, 14_400.0, 43_200.0, 86_400.0,
+];
 
 /// How much more than the material a fit shows.
 const FIT_MARGIN: f64 = 1.05;
@@ -3269,12 +3276,24 @@ pub(crate) fn track_name(global: &Global, l10n: &L10n, track: &Track) -> String 
 
 /// How much of the timeline is on screen, said in whichever unit reads.
 fn span_label(span: f64) -> String {
-    if span < 60.0 {
+    const MINUTE: f64 = 60.0;
+    const HOUR: f64 = 60.0 * MINUTE;
+    const DAY: f64 = 24.0 * HOUR;
+
+    if span < MINUTE {
         format!("{span:.1}s")
-    } else if span < 600.0 {
-        format!("{:.1}m", span / 60.0)
+    } else if span < 10.0 * MINUTE {
+        format!("{:.1}m", span / MINUTE)
+    } else if span < HOUR {
+        format!("{:.0}m", span / MINUTE)
+    } else if span < 10.0 * HOUR {
+        format!("{:.1}h", span / HOUR)
+    } else if span < DAY {
+        format!("{:.0}h", span / HOUR)
+    } else if span < 10.0 * DAY {
+        format!("{:.1}d", span / DAY)
     } else {
-        format!("{:.0}m", span / 60.0)
+        format!("{:.0}d", span / DAY)
     }
 }
 
@@ -3759,6 +3778,26 @@ mod tests {
             assert!(count >= was, "{count} at {width}, after {was}");
             was = count;
         }
+    }
+
+    /// **A span reads in whichever unit is closest to it**, all the way out to
+    /// the days a week-wide [`MAX_SPAN`] can reach.
+    #[test]
+    fn a_span_reads_in_the_unit_that_fits_it() {
+        use super::span_label;
+
+        assert_eq!(span_label(5.0), "5.0s");
+        assert_eq!(span_label(59.9), "59.9s");
+        assert_eq!(span_label(60.0), "1.0m");
+        assert_eq!(span_label(300.0), "5.0m");
+        assert_eq!(span_label(600.0), "10m");
+        assert_eq!(span_label(900.0), "15m");
+        assert_eq!(span_label(3_600.0), "1.0h");
+        assert_eq!(span_label(14_400.0), "4.0h");
+        assert_eq!(span_label(36_000.0), "10h");
+        assert_eq!(span_label(86_400.0), "1.0d");
+        assert_eq!(span_label(604_800.0), "7.0d");
+        assert_eq!(span_label(864_000.0), "10d");
     }
 
     /// **The rows a lane stacks its takes into.**
