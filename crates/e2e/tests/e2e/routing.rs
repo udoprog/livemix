@@ -405,6 +405,44 @@ pub async fn pressing_a_name_narrows_the_window_to_it(
     Ok(())
 }
 
+/// **A run's name is reached by keyboard too, wherever a press on it narrows
+/// the window.** Focusing it and pressing Enter narrows the same axis a click
+/// on it would.
+#[tracing::instrument(skip_all)]
+pub async fn pressing_enter_on_a_name_narrows_the_window_same_as_a_click(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 2, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    let rows = driver.find_all_texts(FROM_LINE).await?.len();
+
+    ensure!(rows > 1, "{rows} rows, so narrowing to one proves nothing");
+
+    let name = driver.find_first(By::Css(SOURCE_PORT_NAME)).await?;
+
+    ensure!(
+        name.attr("tabindex").await? == "0",
+        "a narrowable run-name must be focusable"
+    );
+    ensure!(
+        name.attr("role").await? == "button",
+        "a narrowable run-name must say what it is"
+    );
+
+    name.focus().await?;
+    driver.press_key(Key::Enter).await?;
+
+    driver.wait_count(SOURCE_PORT, 1).await?;
+    driver.wait_count(FROM_CHIP, 1).await?;
+
+    Ok(())
+}
+
 /// Filtering a signal leaves the desk's own lines alone.
 #[tracing::instrument(skip_all)]
 pub async fn the_signal_filter_leaves_this_desks_own_lines_alone(
@@ -1133,6 +1171,89 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
 
     driver.press_nth(SETTINGS, 0).await?;
     driver.wait_count("[data-test='plugin-editor']", 1).await?;
+
+    Ok(())
+}
+
+/// **An effect's band on the matrix is reached by keyboard too.** Focusing it
+/// and pressing Enter opens the same plugin's editor a click on that band
+/// would.
+#[tracing::instrument(skip_all)]
+pub async fn pressing_enter_on_an_effects_band_opens_it_same_as_a_click(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const NAME_FIELD: &str = "[data-test='plugin-name']";
+    const EDITOR: &str = "[data-test='plugin-editor']";
+
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 2, 0).await?;
+    add_plugin(driver, 0, "builtin:compressor").await?;
+    add_plugin(driver, 1, "builtin:reverb").await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.press_nth(SHOW_FX_FROM, 0).await?;
+    driver.press_nth(SHOW_FX_FROM, 1).await?;
+
+    driver
+        .wait_until("both effects' bands to be drawn", async || {
+            let titles = driver.find_all_attrs(SLOT, "title").await?;
+            Ok(titles.iter().any(|t| t.contains("Compressor"))
+                && titles.iter().any(|t| t.contains("Reverb")))
+        })
+        .await?;
+
+    let titles = driver.find_all_attrs(SLOT, "title").await?;
+    let compressor_at = titles
+        .iter()
+        .position(|t| t.contains("Compressor"))
+        .context("no compressor band drawn")?;
+    let reverb_at = titles
+        .iter()
+        .position(|t| t.contains("Reverb"))
+        .context("no reverb band drawn")?;
+
+    let bands = driver.find_all(By::Css(SLOT)).await?;
+
+    for band in &bands {
+        ensure!(
+            band.attr("tabindex").await? == "0",
+            "an effect's band must be focusable"
+        );
+        ensure!(
+            band.attr("role").await? == "button",
+            "an effect's band must say what it is"
+        );
+    }
+
+    async fn opened_placeholder(driver: &TestDriver) -> Result<String> {
+        Ok(driver
+            .find_all_attrs(NAME_FIELD, "placeholder")
+            .await?
+            .into_iter()
+            .next()
+            .unwrap_or_default())
+    }
+
+    bands[compressor_at].click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    driver
+        .wait_until("the click to open the compressor's editor", async || {
+            Ok(opened_placeholder(driver).await? == "Compressor")
+        })
+        .await?;
+
+    let bands = driver.find_all(By::Css(SLOT)).await?;
+    bands[reverb_at].focus().await?;
+    driver.press_key(Key::Enter).await?;
+
+    driver.wait_count(EDITOR, 1).await?;
+    driver
+        .wait_until(
+            "Enter to open the reverb's editor, the same one a click on its band opens",
+            async || Ok(opened_placeholder(driver).await? == "Reverb"),
+        )
+        .await?;
 
     Ok(())
 }

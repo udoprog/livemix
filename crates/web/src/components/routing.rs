@@ -23,7 +23,7 @@ use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
 use crate::ui::{
     ContextMenu, MenuItem, OpenWindows, Opened, RoutingAxis, RoutingEnd, RoutingFilter,
-    RoutingKind, RoutingKinds, RoutingOrigin, RoutingSignal, RulesFilter, WindowKind,
+    RoutingKind, RoutingKinds, RoutingOrigin, RoutingSignal, RulesFilter, WindowKind, press,
 };
 
 /// One tick of the matrix: the two ends it joins, and which channel of each, or
@@ -2460,6 +2460,7 @@ impl Routing {
     fn head(&self, ctx: &Context<Self>, run: &Run, axis: RoutingAxis) -> Html {
         let span = run.lines.len();
         let narrow = self.narrow(ctx, run, axis);
+        let pressable = narrow.is_some();
 
         let menu = run
             .lines
@@ -2491,10 +2492,13 @@ impl Routing {
                     )}
                     title={run.name.clone()}
                     data-test={menu.is_some().then_some("routing-line-menu")}
+                    role={pressable.then_some("button")}
+                    tabindex={pressable.then_some("0")}
                     oncontextmenu={menu}
                     onclick={narrow.map(|narrow| {
                         Callback::from(move |_: MouseEvent| narrow.emit(()))
                     })}
+                    onkeydown={pressable.then(press)}
                 >
                     <span class={classes!("name", "run-drift", drift(axis))}>
                         {run.name.clone()}
@@ -2747,9 +2751,12 @@ impl Routing {
                     (!enabled).then_some("bypassed"),
                 )}
                 {title}
+                role="button"
+                tabindex="0"
                 data-test="routing-line-menu"
                 oncontextmenu={self.menu_press(ctx, line.end)}
                 onclick={link.callback(move |_: MouseEvent| Msg::ShowEffect(host, plugin))}
+                onkeydown={press()}
             >
                 <InlineToggle
                     test="routing-power"
