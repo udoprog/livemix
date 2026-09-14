@@ -202,6 +202,36 @@ mod outcome_tests {
             Err(api::TrackActionRefusal::Recording)
         );
     }
+
+    #[test]
+    fn placing_library_recording_keeps_metadata_and_shares_id() {
+        let shared = desk();
+        let state = shared.shared();
+        let track = state.add_track(None, api::Insertion::Unknown).unwrap();
+        let recording = api::RecordingId::random();
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 2,
+            format: api::SampleFormat::Float32,
+            frames: 960,
+            signal: api::Signal::Audio,
+        };
+        state.add_library_recording(recording, &imported, 123);
+        state.name_recording(recording, "library.wav".into());
+        let before = state.recording(recording).unwrap();
+
+        let snippet = state
+            .place_library_recording(recording, track, 480)
+            .expect("library recording should be placeable");
+        let after = state.recording(recording).unwrap();
+        assert_eq!(after.file, before.file);
+        assert_eq!(after.name, before.name);
+        assert_eq!(after.frames, before.frames);
+        let placed = state.tracks().lock()[&track].snippets[&snippet].clone();
+        assert_eq!(placed.parts[0].recording_id, recording);
+        assert_eq!(placed.at, 480);
+        assert_eq!(placed.parts[0].len, imported.frames);
+    }
 }
 
 impl Auditioned {
@@ -1531,7 +1561,7 @@ impl<'a> SharedState<'a> {
             frames: recording.frames,
             signal: recording.signal,
         };
-        self.place_recording(recording_id, track_id, at, &imported, recording.started)
+        self.place_existing_recording(recording_id, track_id, at, &imported)
     }
 
     /// Take a file livemix did not record into the library alone: stored,
@@ -1609,25 +1639,7 @@ impl<'a> SharedState<'a> {
         imported: &crate::tracks::import::Imported,
         started: u64,
     ) -> Option<SnippetId> {
-        let snippet_id = SnippetId::random();
-
-        {
-            let mut tracks = self.inner.tracks.lock();
-            let track = tracks.get_mut(&track_id)?;
-
-            let ord = track
-                .snippets
-                .values()
-                .map(|s| s.ord)
-                .max()
-                .map(|top| top.saturating_add(1))
-                .unwrap_or(0);
-
-            track.snippets.insert(
-                snippet_id,
-                Snippet::one(snippet_id, recording_id, at, 0, imported.frames, ord, false),
-            );
-        }
+        let snippet_id = self.insert_snippet(recording_id, track_id, at, imported.frames)?;
 
         let stem = crate::tracks::file::stem(started, recording_id);
 
@@ -1657,6 +1669,44 @@ impl<'a> SharedState<'a> {
 
         self.notify_created(ClientEvent::RecordingUpdated(recording_id));
         self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+        Some(snippet_id)
+    }
+
+    /// Place a snippet referring to an existing recording without changing
+    /// that recording's metadata.
+    fn place_existing_recording(
+        &self,
+        recording_id: RecordingId,
+        track_id: TrackId,
+        at: u64,
+        imported: &crate::tracks::import::Imported,
+    ) -> Option<SnippetId> {
+        let snippet_id = self.insert_snippet(recording_id, track_id, at, imported.frames)?;
+        self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+        Some(snippet_id)
+    }
+
+    fn insert_snippet(
+        &self,
+        recording_id: RecordingId,
+        track_id: TrackId,
+        at: u64,
+        frames: u64,
+    ) -> Option<SnippetId> {
+        let snippet_id = SnippetId::random();
+        let mut tracks = self.inner.tracks.lock();
+        let track = tracks.get_mut(&track_id)?;
+        let ord = track
+            .snippets
+            .values()
+            .map(|s| s.ord)
+            .max()
+            .map(|top| top.saturating_add(1))
+            .unwrap_or(0);
+        track.snippets.insert(
+            snippet_id,
+            Snippet::one(snippet_id, recording_id, at, 0, frames, ord, false),
+        );
         Some(snippet_id)
     }
 

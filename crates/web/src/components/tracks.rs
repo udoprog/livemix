@@ -928,6 +928,7 @@ pub(crate) enum Msg {
     CarryDropLane(TrackId),
     LibraryDragOver,
     LibraryDrop(Option<api::RecordingId>, TrackId, f64),
+    LibraryPlaced(bool),
     ZoomMenu(Option<(f64, f64)>),
     SetSpan(f64),
     ZoomToFit,
@@ -1646,11 +1647,23 @@ impl Component for Tracks {
             Msg::LibraryDragOver => false,
             Msg::LibraryDrop(Some(recording_id), track_id, fraction) => {
                 let at = self.frames_of(fraction);
-                self.global
-                    .place_library_take(recording_id, track_id, at, Callback::from(|_| ()));
+                self.global.place_library_take(
+                    recording_id,
+                    track_id,
+                    at,
+                    ctx.link().callback(Msg::LibraryPlaced),
+                );
                 false
             }
             Msg::LibraryDrop(None, _, _) => false,
+            Msg::LibraryPlaced(true) => true,
+            Msg::LibraryPlaced(false) => {
+                self.errors.emit(Error::new(
+                    Message::Painting,
+                    "Could not place library recording",
+                ));
+                true
+            }
             Msg::AddDetached => {
                 self.global.add_track(None, Insertion::Unknown);
                 self.picking = None;
