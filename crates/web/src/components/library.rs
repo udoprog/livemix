@@ -208,6 +208,22 @@ impl Library {
         })
     }
 
+    fn history_file_outcome(&self, outcome: api::FileOutcome) -> AttrValue {
+        self.l10n.text(match outcome {
+            api::FileOutcome::Unchanged => "library-history-file-unchanged",
+            api::FileOutcome::Rewritten => "library-history-file-rewritten",
+            api::FileOutcome::Refused(_) => "library-history-file-refused",
+        })
+    }
+
+    fn history_waveform_outcome(&self, outcome: api::WaveformOutcome) -> AttrValue {
+        self.l10n.text(match outcome {
+            api::WaveformOutcome::Unchanged => "library-history-waveform-unchanged",
+            api::WaveformOutcome::Rebuilt => "library-history-waveform-rebuilt",
+            api::WaveformOutcome::Refused(_) => "library-history-waveform-refused",
+        })
+    }
+
     /// **What the recording is**, as one short line: the format widget other
     /// windows use is a row of its own boxes and does not fit a docked
     /// column a fifth that wide, so this reads the same locale keys into a
@@ -582,7 +598,7 @@ impl Library {
                 {confirm}
                 {remove_confirm}
                 if let Some(entries) = self.history.get(&id) {
-                    <details data-test="library-history">
+                    <details data-test="library-history" open={self.expanded_history.contains(&id)}>
                         <summary>{self.l10n.text("library-history")}</summary>
                         {for entries.iter().map(|entry| html! {
                             <div data-test="library-history-entry">
@@ -591,8 +607,8 @@ impl Library {
                                 <span data-test="library-history-outcome">{self.history_outcome(&entry.outcome)}</span>
                                 if let Some(detail) = &entry.detail {
                                     <span data-test="library-history-detail">{match detail {
-                                        api::RecordingHistoryDetail::Check { issues } => format!("{} {}", self.l10n.text("library-history-findings"), issues.len()),
-                                        api::RecordingHistoryDetail::Repair { .. } => self.l10n.text("library-history-repair-detail").to_string(),
+                                        api::RecordingHistoryDetail::Check { issues } => issues.iter().map(|issue| self.check_summary(recording, &api::CheckRecordingResponse { checked: true, refusal: None, repairable: false, needs_rewrite: false, issues: vec![issue.clone()] })).collect::<Vec<_>>().join(" "),
+                                        api::RecordingHistoryDetail::Repair { file, waveform } => format!("{}; {}", self.history_file_outcome(*file), self.history_waveform_outcome(*waveform)),
                                         api::RecordingHistoryDetail::Refusal(_) => self.l10n.text("library-history-refusal-detail").to_string(),
                                     }}</span>
                                 }
