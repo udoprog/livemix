@@ -817,7 +817,7 @@ api::define! {
     pub type RestoreRetiredTake;
     impl Endpoint for RestoreRetiredTake {
         impl Request for RestoreRetiredTakeRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = RetiredTakeResponse;
     }
 
     pub type RemoveRetiredTake;
@@ -4422,9 +4422,10 @@ mod tests {
         Color, ConfigField, DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId,
         GraphLinkUpdatedEvent, HealthEvent, Insertion, Kind, MAX_CHANNELS, MeterMessage,
         MidiControlKind, MidiMessage, MixId, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId,
-        PortId, PortUpdatedEvent, RawId, RetiredTakeResponse, Rule, SessionId, SessionItem, Signal,
-        StateEvent, Style, SurfaceId, TrackCapture, TrackTarget, ValueExt, WindowId, peak_bucket,
-        peak_level, spectrum_band, value_from_json,
+        PortId, PortUpdatedEvent, RawId, RemoveRetiredTake, RemoveRetiredTakes, RestoreRetiredTake,
+        RetiredTakeResponse, Rule, SessionId, SessionItem, Signal, StateEvent, Style, SurfaceId,
+        TrackCapture, TrackTarget, ValueExt, WindowId, peak_bucket, peak_level, spectrum_band,
+        value_from_json,
     };
 
     #[test]
@@ -4792,6 +4793,16 @@ mod tests {
 
     #[test]
     fn retired_take_responses_survive_descriptive_wire() {
+        let _: core::marker::PhantomData<RetiredTakeResponse> = core::marker::PhantomData::<
+            <RestoreRetiredTake as musli_web::api::Endpoint>::Response<'static>,
+        >;
+        let _: core::marker::PhantomData<RetiredTakeResponse> = core::marker::PhantomData::<
+            <RemoveRetiredTake as musli_web::api::Endpoint>::Response<'static>,
+        >;
+        let _: core::marker::PhantomData<RetiredTakeResponse> = core::marker::PhantomData::<
+            <RemoveRetiredTakes as musli_web::api::Endpoint>::Response<'static>,
+        >;
+
         for refusal in [
             None,
             Some(ActionRefusal::Missing),
