@@ -2632,11 +2632,42 @@ pub struct RebuildPeaksRequest {
     pub recording_id: RecordingId,
 }
 
-/// Whether a rebuild ran. `false` names a recording still being written, or
-/// one naming no take -- either way nothing on disk changed.
-#[derive(Debug, Default, Encode, Decode)]
+/// Why a rebuild, check, or repair did not run, or did not finish --
+/// [`RebuildPeaksResponse`], [`CheckRecordingResponse`] and
+/// [`RepairRecordingResponse`] all name their refusal this same way, so one
+/// mark and one set of reasons cover every place that can start one of these.
+#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum ActionRefusal {
+    /// The recording is still being written.
+    Recording,
+    /// The recording names no take, or its file could not be read.
+    Unreadable,
+    /// The same action on this file is already running -- started by this
+    /// same request racing another, or a second one arriving while this one
+    /// was still in flight.
+    Busy,
+    /// The action itself failed partway.
+    Failed,
+}
+
+/// Whether a rebuild ran, and why not when it did not. `rebuilt: false` with
+/// no `refusal` named a recording still being written or one naming no take
+/// before this carried a reason; now it always carries one when `rebuilt` is
+/// `false`.
+#[derive(Debug, Encode, Decode)]
 pub struct RebuildPeaksResponse {
     pub rebuilt: bool,
+    pub refusal: Option<ActionRefusal>,
+}
+
+impl Default for RebuildPeaksResponse {
+    fn default() -> Self {
+        Self {
+            rebuilt: false,
+            refusal: Some(ActionRefusal::Failed),
+        }
+    }
 }
 
 /// **Check a recording's file for problems that would shorten its waveform,
@@ -2684,10 +2715,11 @@ pub enum FileIssue {
 /// What checking a recording's file found. `checked` is `false` for a
 /// recording still being written, one naming no take, or a file that could
 /// not even be opened as a WAV -- any of which means the rest of this is not
-/// meaningful.
-#[derive(Debug, Default, Encode, Decode)]
+/// meaningful, and `refusal` says which.
+#[derive(Debug, Encode, Decode)]
 pub struct CheckRecordingResponse {
     pub checked: bool,
+    pub refusal: Option<ActionRefusal>,
     pub issues: Vec<FileIssue>,
     /// Whether fixing what was found means rewriting the audio file itself
     /// -- the destructive half of a repair, which the interface has to warn
@@ -2695,6 +2727,18 @@ pub struct CheckRecordingResponse {
     pub needs_rewrite: bool,
     /// Whether there is anything at all to fix, rewrite or not.
     pub repairable: bool,
+}
+
+impl Default for CheckRecordingResponse {
+    fn default() -> Self {
+        Self {
+            checked: false,
+            refusal: Some(ActionRefusal::Failed),
+            issues: Vec::new(),
+            needs_rewrite: false,
+            repairable: false,
+        }
+    }
 }
 
 /// **Fix whatever a check finds wrong with a recording's file.** Named by
@@ -2710,22 +2754,6 @@ pub struct RepairRecordingRequest {
     pub recording_id: RecordingId,
 }
 
-/// Why part of a repair did not happen.
-#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
-#[musli(Text, name_all = "kebab-case")]
-pub enum RepairRefusal {
-    /// The recording is still being written.
-    Recording,
-    /// The recording names no take, or its file could not be read.
-    Unreadable,
-    /// A repair of this file is already running -- started by this same
-    /// request racing another, or a second one arriving while this one was
-    /// still in flight.
-    Busy,
-    /// The rewrite, or the rebuild, itself failed.
-    Failed,
-}
-
 /// What happened to a recording's audio file.
 #[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
@@ -2735,7 +2763,7 @@ pub enum FileOutcome {
     /// The file's header was rewritten from its real audio -- the
     /// destructive half of a repair.
     Rewritten,
-    Refused(RepairRefusal),
+    Refused(ActionRefusal),
 }
 
 /// What happened to a recording's waveform summary.
@@ -2745,7 +2773,7 @@ pub enum WaveformOutcome {
     /// Nothing needed rebuilding.
     Unchanged,
     Rebuilt,
-    Refused(RepairRefusal),
+    Refused(ActionRefusal),
 }
 
 /// **The file outcome and the waveform outcome, reported separately** -- a
@@ -2761,8 +2789,8 @@ pub struct RepairRecordingResponse {
 impl Default for RepairRecordingResponse {
     fn default() -> Self {
         Self {
-            file: FileOutcome::Refused(RepairRefusal::Unreadable),
-            waveform: WaveformOutcome::Refused(RepairRefusal::Unreadable),
+            file: FileOutcome::Refused(ActionRefusal::Unreadable),
+            waveform: WaveformOutcome::Refused(ActionRefusal::Unreadable),
         }
     }
 }

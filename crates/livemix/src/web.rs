@@ -3557,17 +3557,24 @@ async fn rebuild_peaks(
     cache: &crate::tracks::peaks::Cache,
     recording_id: api::RecordingId,
 ) -> api::RebuildPeaksResponse {
+    fn refused(reason: api::ActionRefusal) -> api::RebuildPeaksResponse {
+        api::RebuildPeaksResponse {
+            rebuilt: false,
+            refusal: Some(reason),
+        }
+    }
+
     if recording_is_live(shared, recording_id) {
-        return api::RebuildPeaksResponse::default();
+        return refused(api::ActionRefusal::Recording);
     }
 
     let Some(recording) = shared.recording(recording_id) else {
-        return api::RebuildPeaksResponse::default();
+        return refused(api::ActionRefusal::Unreadable);
     };
 
     let files = shared.track_files();
 
-    let rebuilt = cache
+    match cache
         .rebuild(
             files.storage.clone(),
             files.directory().to_owned(),
@@ -3575,10 +3582,17 @@ async fn rebuild_peaks(
             recording.format,
         )
         .await
-        .inspect_err(|error| tracing::warn!(?error, ?recording_id, "Rebuilding a waveform"))
-        .unwrap_or(false);
-
-    api::RebuildPeaksResponse { rebuilt }
+    {
+        Ok(true) => api::RebuildPeaksResponse {
+            rebuilt: true,
+            refusal: None,
+        },
+        Ok(false) => refused(api::ActionRefusal::Busy),
+        Err(error) => {
+            tracing::warn!(?error, ?recording_id, "Rebuilding a waveform");
+            refused(api::ActionRefusal::Failed)
+        }
+    }
 }
 
 /// The wire's own telling of one [`crate::tracks::file::FileIssue`].
@@ -3616,17 +3630,28 @@ async fn check_recording(
     shared: &shared::SharedState<'_>,
     recording_id: api::RecordingId,
 ) -> api::CheckRecordingResponse {
+    fn refused(reason: api::ActionRefusal) -> api::CheckRecordingResponse {
+        api::CheckRecordingResponse {
+            checked: false,
+            refusal: Some(reason),
+            issues: Vec::new(),
+            needs_rewrite: false,
+            repairable: false,
+        }
+    }
+
     if recording_is_live(shared, recording_id) {
-        return api::CheckRecordingResponse::default();
+        return refused(api::ActionRefusal::Recording);
     }
 
     let Some(recording) = shared.recording(recording_id) else {
-        return api::CheckRecordingResponse::default();
+        return refused(api::ActionRefusal::Unreadable);
     };
 
     if recording.signal.is_midi() {
         return api::CheckRecordingResponse {
             checked: true,
+            refusal: None,
             issues: Vec::new(),
             needs_rewrite: false,
             repairable: false,
@@ -3645,17 +3670,18 @@ async fn check_recording(
     match checked {
         Ok(Ok(check)) => api::CheckRecordingResponse {
             checked: true,
+            refusal: None,
             needs_rewrite: check.needs_rewrite(),
             repairable: check.repairable(),
             issues: check.issues.into_iter().map(issue_to_api).collect(),
         },
         Ok(Err(error)) => {
             tracing::warn!(?error, ?recording_id, "Checking a recording's file");
-            api::CheckRecordingResponse::default()
+            refused(api::ActionRefusal::Unreadable)
         }
         Err(error) => {
             tracing::warn!(?error, ?recording_id, "Checking a recording's file");
-            api::CheckRecordingResponse::default()
+            refused(api::ActionRefusal::Failed)
         }
     }
 }
@@ -3681,7 +3707,7 @@ async fn repair_recording(
     cache: &crate::tracks::peaks::Cache,
     recording_id: api::RecordingId,
 ) -> api::RepairRecordingResponse {
-    fn refused(reason: api::RepairRefusal) -> api::RepairRecordingResponse {
+    fn refused(reason: api::ActionRefusal) -> api::RepairRecordingResponse {
         api::RepairRecordingResponse {
             file: api::FileOutcome::Refused(reason),
             waveform: api::WaveformOutcome::Refused(reason),
@@ -3689,11 +3715,11 @@ async fn repair_recording(
     }
 
     if recording_is_live(shared, recording_id) {
-        return refused(api::RepairRefusal::Recording);
+        return refused(api::ActionRefusal::Recording);
     }
 
     let Some(recording) = shared.recording(recording_id) else {
-        return refused(api::RepairRefusal::Unreadable);
+        return refused(api::ActionRefusal::Unreadable);
     };
 
     if recording.signal.is_midi() {
@@ -3725,7 +3751,7 @@ async fn repair_recording(
                 ?recording_id,
                 "Checking a recording's file before repairing it"
             );
-            return refused(api::RepairRefusal::Unreadable);
+            return refused(api::ActionRefusal::Unreadable);
         }
         Err(error) => {
             tracing::warn!(
@@ -3733,7 +3759,7 @@ async fn repair_recording(
                 ?recording_id,
                 "Checking a recording's file before repairing it"
             );
-            return refused(api::RepairRefusal::Unreadable);
+            return refused(api::ActionRefusal::Unreadable);
         }
     };
 
@@ -3754,10 +3780,10 @@ async fn repair_recording(
                 file_outcome = api::FileOutcome::Rewritten;
                 rebuild_needed = true;
             }
-            Ok(None) => return refused(api::RepairRefusal::Busy),
+            Ok(None) => return refused(api::ActionRefusal::Busy),
             Err(error) => {
                 tracing::warn!(?error, ?recording_id, "Repairing a recording's file");
-                return refused(api::RepairRefusal::Failed);
+                return refused(api::ActionRefusal::Failed);
             }
         }
     } else {
@@ -3787,14 +3813,14 @@ async fn repair_recording(
             .await
         {
             Ok(true) => api::WaveformOutcome::Rebuilt,
-            Ok(false) => api::WaveformOutcome::Refused(api::RepairRefusal::Busy),
+            Ok(false) => api::WaveformOutcome::Refused(api::ActionRefusal::Busy),
             Err(error) => {
                 tracing::warn!(
                     ?error,
                     ?recording_id,
                     "Rebuilding a waveform after a repair"
                 );
-                api::WaveformOutcome::Refused(api::RepairRefusal::Failed)
+                api::WaveformOutcome::Refused(api::ActionRefusal::Failed)
             }
         }
     } else {
@@ -4104,6 +4130,7 @@ mod tests {
             !response.rebuilt,
             "still recording -- nothing to rebuild yet"
         );
+        assert_eq!(response.refusal, Some(api::ActionRefusal::Recording));
     }
 
     /// **A rebuild names nothing for a recording that names no take.**
@@ -4122,6 +4149,7 @@ mod tests {
         let cache = Cache::default();
         let response = rebuild_peaks(&state, &cache, api::RecordingId::random()).await;
         assert!(!response.rebuilt);
+        assert_eq!(response.refusal, Some(api::ActionRefusal::Unreadable));
     }
 
     /// **A rebuild on a finished take reads the audio and replaces whatever
@@ -4177,6 +4205,7 @@ mod tests {
         let cache = Cache::default();
         let response = rebuild_peaks(&state, &cache, recording_id).await;
         assert!(response.rebuilt);
+        assert_eq!(response.refusal, None);
 
         let stored = memory
             .read(std::path::Path::new("/takes/take.peaks"))
@@ -4211,6 +4240,49 @@ mod tests {
         );
     }
 
+    /// **A rebuild of a take whose file cannot even be opened as a WAV names
+    /// that as the reason**, rather than the plain `false` a client once had
+    /// to guess at.
+    #[tokio::test]
+    async fn a_rebuild_names_why_a_broken_takes_file_cannot_be_read() {
+        use crate::storage::Storage;
+        use crate::tracks::peaks::Cache;
+
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+        state.finish_recording(recording_id, snippet_id, 4);
+
+        {
+            let mut recordings = state.recordings().lock();
+            let recording = recordings.get_mut(&recording_id).unwrap();
+            recording.file = "broken.wav".to_string();
+            recording.format = api::SampleFormat::Float32;
+        }
+
+        // A RIFF/WAVE header that never reaches a `fmt ` or `data` chunk --
+        // the same shape `a_broken_takes_load_error_reads_the_same_on_every_attempt`
+        // uses.
+        memory
+            .write(
+                std::path::Path::new("/takes/broken.wav"),
+                b"RIFF\x04\0\0\0WAVE",
+            )
+            .unwrap();
+
+        let cache = Cache::default();
+        let response = rebuild_peaks(&state, &cache, recording_id).await;
+        assert!(!response.rebuilt);
+        assert_eq!(response.refusal, Some(api::ActionRefusal::Failed));
+    }
+
     /// **A check refuses a take that is still being written**, the same as a
     /// rebuild does.
     #[tokio::test]
@@ -4231,6 +4303,61 @@ mod tests {
 
         let response = check_recording(&state, recording_id).await;
         assert!(!response.checked, "still recording -- nothing to check yet");
+        assert_eq!(response.refusal, Some(api::ActionRefusal::Recording));
+    }
+
+    /// **A check of a take whose file cannot even be opened as a WAV names
+    /// that as the reason**, the same as a rebuild does.
+    #[tokio::test]
+    async fn a_check_names_why_a_broken_takes_file_cannot_be_read() {
+        use crate::storage::Storage;
+
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+        state.finish_recording(recording_id, snippet_id, 4);
+
+        {
+            let mut recordings = state.recordings().lock();
+            let recording = recordings.get_mut(&recording_id).unwrap();
+            recording.file = "broken.wav".to_string();
+            recording.format = api::SampleFormat::Float32;
+        }
+
+        memory
+            .write(
+                std::path::Path::new("/takes/broken.wav"),
+                b"RIFF\x04\0\0\0WAVE",
+            )
+            .unwrap();
+
+        let response = check_recording(&state, recording_id).await;
+        assert!(!response.checked);
+        assert_eq!(response.refusal, Some(api::ActionRefusal::Unreadable));
+    }
+
+    /// **A check names nothing for a recording that names no take**, the
+    /// same as a rebuild does.
+    #[tokio::test]
+    async fn a_check_answers_nothing_for_an_unknown_recording() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let state = shared.shared();
+
+        let response = check_recording(&state, api::RecordingId::random()).await;
+        assert!(!response.checked);
+        assert_eq!(response.refusal, Some(api::ActionRefusal::Unreadable));
     }
 
     /// **A check on a take whose header wrapped or went stale finds the
@@ -4291,6 +4418,7 @@ mod tests {
 
         let checked = check_recording(&state, recording_id).await;
         assert!(checked.checked);
+        assert_eq!(checked.refusal, None);
         assert!(checked.repairable, "{:?}", checked.issues);
         assert!(checked.needs_rewrite, "{:?}", checked.issues);
         assert!(
@@ -4374,6 +4502,7 @@ mod tests {
 
         let checked = check_recording(&state, recording_id).await;
         assert!(checked.checked);
+        assert_eq!(checked.refusal, None);
         assert!(!checked.needs_rewrite, "{:?}", checked.issues);
         assert!(checked.repairable, "{:?}", checked.issues);
         assert!(
@@ -4489,6 +4618,7 @@ mod tests {
 
         let checked = check_recording(&state, recording_id).await;
         assert!(checked.checked);
+        assert_eq!(checked.refusal, None);
         assert!(!checked.needs_rewrite, "{:?}", checked.issues);
         assert!(
             !checked.repairable,
