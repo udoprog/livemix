@@ -4463,7 +4463,7 @@ mod tests {
 
         let response = remove_recording(&state, api::RecordingId::random()).await;
         assert!(!response.removed);
-        assert_eq!(response.refusal, Some(api::ActionRefusal::Unreadable));
+        assert_eq!(response.refusal, Some(api::ActionRefusal::Missing));
     }
 
     /// **Removing a recording still in use sets its audio aside rather than
