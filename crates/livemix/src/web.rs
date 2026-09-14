@@ -2899,17 +2899,11 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let response = if shared.recording(request.recording_id).is_none() {
-                    api::RevealResponse {
-                        revealed: false,
-                        refusal: Some(api::RevealRefusal::MissingRecording),
-                    }
-                } else if shared.track_files().is_unset() || !shared.tracks_directory().is_dir() {
-                    api::RevealResponse {
-                        revealed: false,
-                        refusal: Some(api::RevealRefusal::MissingDirectory),
-                    }
-                } else if let Some(dir) = take_directory(&shared, request.recording_id) {
+                let directory =
+                    (!shared.track_files().is_unset()).then(|| shared.tracks_directory());
+                let response = if let Ok(dir) =
+                    reveal_take_target(shared.recording(request.recording_id).is_some(), directory)
+                {
                     match browser::reveal(&dir).await {
                         Ok(Ok(())) => api::RevealResponse {
                             revealed: true,
@@ -2930,10 +2924,15 @@ impl ws::Handler for MyHandler {
                             }
                         }
                     }
-                } else {
+                } else if shared.recording(request.recording_id).is_none() {
                     api::RevealResponse {
                         revealed: false,
                         refusal: Some(api::RevealRefusal::MissingRecording),
+                    }
+                } else {
+                    api::RevealResponse {
+                        revealed: false,
+                        refusal: Some(api::RevealRefusal::MissingDirectory),
                     }
                 };
                 outgoing.write(response);
@@ -3741,6 +3740,22 @@ fn take_directory(
     Some(shared.tracks_directory())
 }
 
+fn reveal_take_target(
+    recording_exists: bool,
+    directory: Option<std::path::PathBuf>,
+) -> Result<std::path::PathBuf, api::RevealRefusal> {
+    if !recording_exists {
+        return Err(api::RevealRefusal::MissingRecording);
+    }
+    let Some(directory) = directory else {
+        return Err(api::RevealRefusal::MissingDirectory);
+    };
+    directory
+        .is_dir()
+        .then_some(directory)
+        .ok_or(api::RevealRefusal::MissingDirectory)
+}
+
 /// Whether any snippet on the desk is still writing `recording_id`. Shared by
 /// every request that only makes sense once a take is finished -- a rebuild,
 /// a check, or a repair all refuse while this is true, since a take being
@@ -4363,8 +4378,34 @@ mod tests {
     }
     use super::{
         Export, check_recording, rebuild_peaks, recording_file_problem, remove_recording,
-        repair_recording, restore_retired_take, take_directory,
+        repair_recording, restore_retired_take, reveal_take_target, take_directory,
     };
+
+    #[test]
+    fn reveal_take_target_classifies_all_prelaunch_cases() {
+        let missing = std::path::PathBuf::from("/definitely/missing/livemix-takes");
+        assert_eq!(
+            reveal_take_target(false, None),
+            Err(api::RevealRefusal::MissingRecording)
+        );
+        assert_eq!(
+            reveal_take_target(false, Some(missing.clone())),
+            Err(api::RevealRefusal::MissingRecording)
+        );
+        assert_eq!(
+            reveal_take_target(true, None),
+            Err(api::RevealRefusal::MissingDirectory)
+        );
+        assert_eq!(
+            reveal_take_target(true, Some(missing)),
+            Err(api::RevealRefusal::MissingDirectory)
+        );
+        let directory = tempfile::tempdir().unwrap();
+        assert_eq!(
+            reveal_take_target(true, Some(directory.path().to_owned())),
+            Ok(directory.path().to_owned())
+        );
+    }
     use crate::tracks::wav;
 
     #[tokio::test]
