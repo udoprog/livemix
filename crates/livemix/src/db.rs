@@ -1936,7 +1936,10 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                         entry.at as i64,
                         musli::json::to_string(&entry.action)?,
                         musli::json::to_string(&entry.outcome)?,
-                        entry.reason,
+                        entry
+                            .detail
+                            .map(|detail| musli::json::to_string(&detail))
+                            .transpose()?,
                     ))?;
                 }
             }
@@ -2848,7 +2851,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             at: at.max(0) as u64,
             action,
             outcome,
-            reason,
+            detail: reason.and_then(|reason| musli::json::from_str(&reason).ok()),
         });
     }
 
@@ -3117,13 +3120,15 @@ mod tests {
                 at: 200,
                 action: api::RecordingHistoryAction::Repaired,
                 outcome: api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Missing),
-                reason: Some("missing".into()),
+                detail: Some(api::RecordingHistoryDetail::Refusal(
+                    api::ActionRefusal::Missing,
+                )),
             },
             api::RecordingHistoryEntry {
                 at: 100,
                 action: api::RecordingHistoryAction::Checked,
                 outcome: api::RecordingHistoryOutcome::Succeeded,
-                reason: None,
+                detail: None,
             },
         ];
 

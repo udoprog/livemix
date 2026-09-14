@@ -3749,32 +3749,24 @@ impl<'a> SharedState<'a> {
         recording_id: RecordingId,
         action: api::RecordingHistoryAction,
         outcome: api::RecordingHistoryOutcome,
+        detail: Option<api::RecordingHistoryDetail>,
     ) {
         let changed = {
             let mut recordings = self.inner.recordings.lock();
             let Some(recording) = recordings.get_mut(&recording_id) else {
                 return;
             };
-            let reason = match &outcome {
-                api::RecordingHistoryOutcome::Succeeded => None,
-                api::RecordingHistoryOutcome::Failed => Some("failed".to_owned()),
-                api::RecordingHistoryOutcome::Refused(reason) => Some(
-                    match reason {
-                        api::ActionRefusal::Recording => "recording",
-                        api::ActionRefusal::Missing => "missing",
-                        api::ActionRefusal::Removed => "removed",
-                        api::ActionRefusal::Unreadable => "unreadable",
-                        api::ActionRefusal::Busy => "busy",
-                        api::ActionRefusal::Failed => "failed",
-                    }
-                    .to_owned(),
-                ),
-            };
+            let detail = detail.or_else(|| match &outcome {
+                api::RecordingHistoryOutcome::Refused(reason) => {
+                    Some(api::RecordingHistoryDetail::Refusal(*reason))
+                }
+                _ => None,
+            });
             recording.history.push(api::RecordingHistoryEntry {
                 at: crate::tracks::file::now_millis(),
                 action,
                 outcome,
-                reason,
+                detail,
             });
             true
         };

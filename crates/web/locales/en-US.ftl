@@ -2590,3 +2590,6 @@ library-history-missing = File missing
 library-history-removed = Already removed
 library-history-unreadable = File unreadable
 library-history-busy = Operation busy
+library-history-findings = Findings:
+library-history-repair-detail = File and waveform results recorded
+library-history-refusal-detail = Action was refused

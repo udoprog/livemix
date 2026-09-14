@@ -2643,7 +2643,15 @@ pub struct RecordingHistoryEntry {
     pub action: RecordingHistoryAction,
     pub outcome: RecordingHistoryOutcome,
     /// Optional operation detail, such as a check finding or refusal reason.
-    pub reason: Option<String>,
+    pub detail: Option<RecordingHistoryDetail>,
+}
+
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum RecordingHistoryDetail {
+    Check { issues: Vec<FileIssue> },
+    Repair { file: FileOutcome, waveform: WaveformOutcome },
+    Refusal(ActionRefusal),
 }
 
 #[derive(Debug, Encode, Decode)]

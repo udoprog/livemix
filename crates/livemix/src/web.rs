@@ -2843,6 +2843,7 @@ impl ws::Handler for MyHandler {
                             id,
                             api::RecordingHistoryAction::Restored,
                             api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Missing),
+                            None,
                         );
                     }
                     outgoing.write(api::RetiredTakeResponse {
@@ -2867,6 +2868,7 @@ impl ws::Handler for MyHandler {
                         refusal
                             .map(api::RecordingHistoryOutcome::Refused)
                             .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
+                        None,
                     );
                 }
                 outgoing.write(api::RetiredTakeResponse { refusal });
@@ -2965,6 +2967,7 @@ impl ws::Handler for MyHandler {
                         .refusal
                         .map(api::RecordingHistoryOutcome::Refused)
                         .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
+                    None,
                 );
                 outgoing.write(response);
             }
@@ -2981,6 +2984,9 @@ impl ws::Handler for MyHandler {
                         .refusal
                         .map(api::RecordingHistoryOutcome::Refused)
                         .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
+                    Some(api::RecordingHistoryDetail::Check {
+                        issues: response.issues.clone(),
+                    }),
                 );
                 outgoing.write(response);
             }
@@ -3001,6 +3007,10 @@ impl ws::Handler for MyHandler {
                     refusal
                         .map(api::RecordingHistoryOutcome::Refused)
                         .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
+                    Some(api::RecordingHistoryDetail::Repair {
+                        file: response.file.clone(),
+                        waveform: response.waveform.clone(),
+                    }),
                 );
                 outgoing.write(response);
             }
@@ -3017,6 +3027,7 @@ impl ws::Handler for MyHandler {
                         .refusal
                         .map(api::RecordingHistoryOutcome::Refused)
                         .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
+                    None,
                 );
                 outgoing.write(response);
             }
@@ -3071,6 +3082,7 @@ impl ws::Handler for MyHandler {
                         } else {
                             api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Failed)
                         },
+                        None,
                     );
                 }
                 outgoing.write(api::SetRecordingConfigResponse {
