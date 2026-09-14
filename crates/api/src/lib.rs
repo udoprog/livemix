@@ -4496,7 +4496,7 @@ mod tests {
         };
         let batch = TrackBatchResponse {
             applied: 1,
-            refused: 1,
+            refused: all.len() as u32,
             refusals: all.clone(),
         };
         let one_back: TrackActionResponse = musli::descriptive::from_slice(

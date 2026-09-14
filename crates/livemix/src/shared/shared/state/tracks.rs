@@ -92,6 +92,30 @@ mod outcome_tests {
             state.join_run_outcome(&[a, b], api::FadeShape::default()).0,
             1
         );
+        state
+            .inner
+            .tracks
+            .lock()
+            .get_mut(&track)
+            .unwrap()
+            .snippets
+            .get_mut(&c)
+            .unwrap()
+            .recording = true;
+        assert_eq!(
+            state.cut_snippet_outcome(c, 35),
+            Err(api::TrackActionRefusal::Recording)
+        );
+        state
+            .inner
+            .tracks
+            .lock()
+            .get_mut(&track)
+            .unwrap()
+            .snippets
+            .get_mut(&c)
+            .unwrap()
+            .recording = false;
         assert_eq!(state.cut_snippet_outcome(c, 35), Ok(()));
         assert_eq!(
             state.cut_snippet_outcome(c, 99),
@@ -113,6 +137,62 @@ mod outcome_tests {
             .get_mut(&d)
             .unwrap()
             .recording = true;
+        let same_lane_recording = state
+            .draw_take(recording, track, 40, 10, 48_000, 0)
+            .unwrap();
+        state
+            .inner
+            .tracks
+            .lock()
+            .get_mut(&track)
+            .unwrap()
+            .snippets
+            .get_mut(&same_lane_recording)
+            .unwrap()
+            .recording = true;
+        assert_eq!(
+            state
+                .join_run_outcome(&[c, same_lane_recording], api::FadeShape::default())
+                .1,
+            vec![api::TrackActionRefusal::Recording]
+        );
+        state
+            .inner
+            .tracks
+            .lock()
+            .get_mut(&track)
+            .unwrap()
+            .snippets
+            .get_mut(&same_lane_recording)
+            .unwrap()
+            .recording = false;
+        let gap = state
+            .draw_take(recording, track, 100, 10, 48_000, 0)
+            .unwrap();
+        assert_eq!(
+            state
+                .join_run_outcome(&[c, gap], api::FadeShape::default())
+                .1,
+            vec![api::TrackActionRefusal::NotAdjacent]
+        );
+        let adjacent = state.draw_take(recording, track, 35, 5, 48_000, 0).unwrap();
+        let later_gap = state
+            .draw_take(recording, track, 100, 5, 48_000, 0)
+            .unwrap();
+        let partial = state.join_run_outcome(&[c, adjacent, later_gap], api::FadeShape::default());
+        assert_eq!(partial.0, 1);
+        assert_eq!(partial.1, vec![api::TrackActionRefusal::NotAdjacent]);
+        let removable = state.draw_take(recording, other, 20, 5, 48_000, 0).unwrap();
+        assert_eq!(
+            state.remove_snippets_outcome(&[removable, d, api::SnippetId::new(777_777)]),
+            (
+                1,
+                vec![
+                    api::TrackActionRefusal::Recording,
+                    api::TrackActionRefusal::Missing
+                ]
+            )
+        );
         assert_eq!(
             state.remove_snippet_outcome(d),
             Err(api::TrackActionRefusal::Recording)
