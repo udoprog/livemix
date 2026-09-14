@@ -22,7 +22,7 @@ use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
 use crate::state::recording_player_target;
-use crate::ui::{OpenWindows, SizeWatch, TakeFolder, TakeLocation};
+use crate::ui::{OpenWindows, ProblemMark, SizeWatch, TakeFolder, TakeLocation};
 
 /// Below this, the entity table's columns cannot hold what they are asked to
 /// any more, and read a row down instead of across. A docked library is
@@ -254,14 +254,36 @@ impl Library {
         summary
     }
 
+    /// Why a rebuild did not run, in plain words -- shown on the row's
+    /// problem mark and in the log entry it wrote.
+    fn rebuild_refusal_text(&self, refusal: Option<api::ActionRefusal>) -> AttrValue {
+        self.l10n.text(match refusal {
+            Some(api::ActionRefusal::Recording) => "library-rebuild-refused-recording",
+            Some(api::ActionRefusal::Unreadable) => "library-rebuild-refused-unreadable",
+            Some(api::ActionRefusal::Busy) => "library-rebuild-refused-busy",
+            Some(api::ActionRefusal::Failed) | None => "library-rebuild-refused-failed",
+        })
+    }
+
+    /// Why a check did not run, in plain words -- same shape as
+    /// [`Self::rebuild_refusal_text`].
+    fn check_refusal_text(&self, refusal: Option<api::ActionRefusal>) -> AttrValue {
+        self.l10n.text(match refusal {
+            Some(api::ActionRefusal::Recording) => "library-check-refused-recording",
+            Some(api::ActionRefusal::Unreadable) => "library-check-refused-unreadable",
+            Some(api::ActionRefusal::Busy) => "library-check-refused-busy",
+            Some(api::ActionRefusal::Failed) | None => "library-check-refused-failed",
+        })
+    }
+
     /// Why a repair did not do part of its job, in plain words -- read from
     /// the toast a failed repair leaves.
-    fn repair_refusal_text(&self, reason: api::RepairRefusal) -> AttrValue {
+    fn repair_refusal_text(&self, reason: api::ActionRefusal) -> AttrValue {
         self.l10n.text(match reason {
-            api::RepairRefusal::Recording => "library-repair-refused-recording",
-            api::RepairRefusal::Unreadable => "library-repair-refused-unreadable",
-            api::RepairRefusal::Busy => "library-repair-refused-busy",
-            api::RepairRefusal::Failed => "library-repair-refused-failed",
+            api::ActionRefusal::Recording => "library-repair-refused-recording",
+            api::ActionRefusal::Unreadable => "library-repair-refused-unreadable",
+            api::ActionRefusal::Busy => "library-repair-refused-busy",
+            api::ActionRefusal::Failed => "library-repair-refused-failed",
         })
     }
 
@@ -281,6 +303,7 @@ impl Library {
         let checking = self.checking.contains(&id);
         let repairing = self.repairing.contains(&id);
         let check = self.checks.get(&id);
+        let problem = self.global.recording_problems().borrow().get(&id).cloned();
 
         // A rewrite is the destructive half of a repair and the only half
         // that needs its own confirmation; a `FrameCount` or `Peaks` issue
@@ -423,6 +446,9 @@ impl Library {
                         >
                             <icon name="check" />
                         </button>
+                    }
+                    if let Some(problem) = problem {
+                        <ProblemMark message={AttrValue::from(problem)} test="library-problem" />
                     }
                 </span>
 
@@ -631,12 +657,17 @@ impl Component for Library {
                 self.rebuilding_peaks.remove(&id);
 
                 if !response.rebuilt {
-                    self.errors.emit(Error::new(
-                        Message::RebuildingPeaks,
-                        self.l10n.text("library-rebuild-refused"),
-                    ));
+                    let message = self.rebuild_refusal_text(response.refusal).to_string();
+
+                    if self.global.report_recording_problem(id, message.clone()) {
+                        self.errors
+                            .emit(Error::new(Message::RebuildingPeaks, message));
+                    }
+
+                    return true;
                 }
 
+                self.global.clear_recording_problem(id);
                 true
             }
             Msg::Check(id) => {
@@ -656,13 +687,17 @@ impl Component for Library {
                 self.checking.remove(&id);
 
                 if !response.checked {
-                    self.errors.emit(Error::new(
-                        Message::CheckingRecording,
-                        self.l10n.text("library-check-refused"),
-                    ));
+                    let message = self.check_refusal_text(response.refusal).to_string();
+
+                    if self.global.report_recording_problem(id, message.clone()) {
+                        self.errors
+                            .emit(Error::new(Message::CheckingRecording, message));
+                    }
+
                     return true;
                 }
 
+                self.global.clear_recording_problem(id);
                 self.checks.insert(id, response);
                 true
             }
@@ -696,10 +731,14 @@ impl Component for Library {
                 };
 
                 if let Some(reason) = refusal {
-                    self.errors.emit(Error::new(
-                        Message::RepairingRecording,
-                        self.repair_refusal_text(reason),
-                    ));
+                    let message = self.repair_refusal_text(reason).to_string();
+
+                    if self.global.report_recording_problem(id, message.clone()) {
+                        self.errors
+                            .emit(Error::new(Message::RepairingRecording, message));
+                    }
+                } else {
+                    self.global.clear_recording_problem(id);
                 }
 
                 self.ask(ctx);

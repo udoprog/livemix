@@ -1049,7 +1049,7 @@ pub(crate) struct Tracks {
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _tracks: Listener<Change<TrackId>>,
     _transport: Listener<()>,
-    _take_problems: Listener<()>,
+    _recording_problems: Listener<()>,
     _ports: Listener<Change<api::PortId>>,
     _buses: Listener<Change<api::BusId>>,
     _connection: Listener<()>,
@@ -1172,7 +1172,8 @@ impl Component for Tracks {
 
         let _tracks = global.on_tracks(ctx.link().callback(|_| Msg::Changed));
         let _transport = global.on_transport(ctx.link().callback(|()| Msg::Changed));
-        let _take_problems = global.on_take_problems(ctx.link().callback(|()| Msg::Changed));
+        let _recording_problems =
+            global.on_recording_problems(ctx.link().callback(|()| Msg::Changed));
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
 
@@ -1206,7 +1207,7 @@ impl Component for Tracks {
             _open_windows_handle,
             _tracks,
             _transport,
-            _take_problems,
+            _recording_problems,
             _ports,
             _buses,
             _connection,
@@ -2515,20 +2516,17 @@ impl Component for Tracks {
                 }
 
                 if !response.rebuilt {
-                    let message = self.l10n.text("tracks-take-rebuild-refused").to_string();
-                    // The same take reports the same refusal once, not on
-                    // every retry: `Global::take_problems` is also what marks
+                    let message = self.rebuild_refusal_text(response.refusal).to_string();
+
+                    // `Global::report_recording_problem` is also what marks
                     // the take (here and in the take player) and answers the
                     // menu's "why", so a retry that hits the identical
                     // refusal only refreshes that mark rather than writing a
                     // second, indistinguishable row to the log.
-                    let mut problems = self.global.take_problems().borrow_mut();
-                    let repeat = problems.get(&recording_id) == Some(&message);
-                    problems.insert(recording_id, message.clone());
-                    drop(problems);
-                    self.global.take_problems_changed();
-
-                    if !repeat {
+                    if self
+                        .global
+                        .report_recording_problem(recording_id, message.clone())
+                    {
                         self.errors
                             .emit(Error::new(Message::RebuildingPeaks, message));
                     }
@@ -2536,11 +2534,7 @@ impl Component for Tracks {
                     return true;
                 }
 
-                self.global
-                    .take_problems()
-                    .borrow_mut()
-                    .remove(&recording_id);
-                self.global.take_problems_changed();
+                self.global.clear_recording_problem(recording_id);
 
                 // Nothing about the snippet or its ask changed -- only what
                 // the file holds under it -- so `want_peaks` would otherwise
@@ -2940,6 +2934,17 @@ impl Component for Tracks {
 }
 
 impl Tracks {
+    /// Why a rebuild did not run, in plain words -- read from the take's
+    /// problem mark and the log entry it wrote.
+    fn rebuild_refusal_text(&self, refusal: Option<api::ActionRefusal>) -> AttrValue {
+        self.l10n.text(match refusal {
+            Some(api::ActionRefusal::Recording) => "tracks-take-rebuild-refused-recording",
+            Some(api::ActionRefusal::Unreadable) => "tracks-take-rebuild-refused-unreadable",
+            Some(api::ActionRefusal::Busy) => "tracks-take-rebuild-refused-busy",
+            Some(api::ActionRefusal::Failed) | None => "tracks-take-rebuild-refused-failed",
+        })
+    }
+
     /// **The presses the window answers, wherever they land in it.** They are
     /// the same in the list and in the editor pane, and Delete is why that
     /// matters: a note picked in the pane is removed by the same key as one

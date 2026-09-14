@@ -2067,6 +2067,9 @@ dismiss = Dismiss
 confirm-hint = Click outside to cancel.
 settings-reset-hint = Double-click to restore the default
 
+# The mark a recording wears once one of its controls fails (ui/problem_mark.rs).
+problem-mark-view-log = See the full error in the log
+
 # What some audio is, wherever it is shown: a take's file, and the signal a lane
 # records. One set of names, because they are one set of facts.
 format-rate = Rate
@@ -2182,7 +2185,10 @@ tracks-take-add-to-playlist = Add this take to the take player's playlist, witho
 tracks-take-rebuild-peaks = Rebuild this take's waveform from its audio. A long take can take a while; the waveform redraws once it is done.
 tracks-take-rebuild-peaks-recording = Stop recording before rebuilding this take's waveform.
 tracks-take-rebuild-peaks-running = Already rebuilding this take's waveform.
-tracks-take-rebuild-refused = Could not rebuild this take's waveform.
+tracks-take-rebuild-refused-recording = Stop recording before rebuilding this take's waveform.
+tracks-take-rebuild-refused-unreadable = Could not read this take's audio file.
+tracks-take-rebuild-refused-busy = Already rebuilding this take's waveform.
+tracks-take-rebuild-refused-failed = Could not rebuild this take's waveform.
 tracks-take-problem-log = See the full error for this take in the log
 tracks-take-problem-log-label = Open the log
 # The small player a take opens: play, pause and restart, independent of the
@@ -2274,10 +2280,16 @@ library-importing =
     }
 library-rebuild = Rebuild this recording's waveform from its audio. A long recording can take a while; the waveform redraws once it is done.
 library-rebuild-running = Already rebuilding this recording's waveform.
-library-rebuild-refused = Could not rebuild this recording's waveform.
+library-rebuild-refused-recording = Stop recording before rebuilding this recording's waveform.
+library-rebuild-refused-unreadable = Could not read this recording's audio file.
+library-rebuild-refused-busy = Already rebuilding this recording's waveform.
+library-rebuild-refused-failed = Could not rebuild this recording's waveform.
 library-check = Check this recording's audio file for problems, such as a saved length that does not match what is really there.
 library-check-running = Checking this recording's audio file...
-library-check-refused = Could not check this recording's audio file.
+library-check-refused-recording = Stop recording before checking this recording's audio file.
+library-check-refused-unreadable = Could not read this recording's audio file.
+library-check-refused-busy = Already checking this recording's audio file.
+library-check-refused-failed = Could not check this recording's audio file.
 library-check-ok = No problems found in this recording's audio file.
 library-check-issue-header-length = The audio file says it holds { $declared }, but it really holds { $actual }.
 library-check-issue-frame-count = The recording says it holds { $recorded }, but its audio file holds { $actual }.

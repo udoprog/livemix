@@ -1671,11 +1671,12 @@ struct GlobalState {
     dcas: RefCell<ById<DcaId, Dca>>,
     tracks: RefCell<ById<TrackId, Track>>,
     recordings: RefCell<HashMap<RecordingId, Recording>>,
-    /// The last known reason a recording's take could not be played or its
-    /// waveform rebuilt, kept so the take player and the tracks lane agree on
-    /// which takes have a problem and neither logs the same failure twice --
-    /// see `Global::take_problems`.
-    take_problems: RefCell<HashMap<RecordingId, String>>,
+    /// The last known reason a recording's take could not be played, its
+    /// waveform rebuilt, or its file checked or repaired, kept so every place
+    /// that shows one -- the take player, the tracks lane, the library row --
+    /// agrees on which recordings have a problem, and none of them logs the
+    /// same failure twice -- see `Global::recording_problems`.
+    recording_problems: RefCell<HashMap<RecordingId, String>>,
     transport: RefCell<GlobalTransport>,
     timings: RefCell<GlobalTimings>,
     device_health: RefCell<Vec<api::DeviceHealth>>,
@@ -1702,10 +1703,10 @@ struct GlobalState {
     dcas_changed: Rc<Topic<Change<DcaId>>>,
     tracks_changed: Rc<Topic<Change<TrackId>>>,
     transport_changed: Rc<Topic<()>>,
-    /// Fires whenever `take_problems` changes, so a take's mark and its
+    /// Fires whenever `recording_problems` changes, so a take's mark and its
     /// player's own box redraw on their own rather than waiting for whatever
     /// next redraws them for an unrelated reason.
-    take_problems_changed: Rc<Topic<()>>,
+    recording_problems_changed: Rc<Topic<()>>,
     plugins_changed: Rc<Topic<Change<ChainHost>>>,
     graph_changed: Rc<Topic<()>>,
     sessions_changed: Rc<Topic<()>>,
@@ -1788,7 +1789,7 @@ impl GlobalState {
             dcas_changed: Topic::new(),
             tracks_changed: Topic::new(),
             transport_changed: Topic::new(),
-            take_problems_changed: Topic::new(),
+            recording_problems_changed: Topic::new(),
             plugins_changed: Topic::new(),
             graph_changed: Topic::new(),
             sessions_changed: Topic::new(),
@@ -1816,7 +1817,7 @@ impl GlobalState {
             dcas: RefCell::new(ById::new()),
             tracks: RefCell::new(ById::new()),
             recordings: RefCell::new(HashMap::new()),
-            take_problems: RefCell::new(HashMap::new()),
+            recording_problems: RefCell::new(HashMap::new()),
             transport: RefCell::new(GlobalTransport::default()),
             timings: RefCell::new(GlobalTimings::default()),
             device_health: RefCell::new(Vec::new()),
@@ -1946,11 +1947,12 @@ impl Global {
         self.state.transport_changed.listen(callback)
     }
 
-    /// Watch `take_problems` change: a take's play or rebuild failed, was
-    /// tried again, or was fixed.
+    /// Watch `recording_problems` change: a recording's take failed to play,
+    /// its waveform failed to rebuild, or its file failed a check or repair --
+    /// or one of those was tried again, or was fixed.
     #[inline]
-    pub(crate) fn on_take_problems(&self, callback: Callback<()>) -> Listener<()> {
-        self.state.take_problems_changed.listen(callback)
+    pub(crate) fn on_recording_problems(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.recording_problems_changed.listen(callback)
     }
 
     /// Watch one host's plugin chain changing.
@@ -2153,12 +2155,12 @@ impl Global {
         self.state.transport_changed.emit(());
     }
 
-    /// Report that `take_problems` changed -- call after writing to
-    /// [`Self::take_problems`], so whoever draws a take's mark or the take
+    /// Report that `recording_problems` changed -- call after writing to
+    /// [`Self::recording_problems`], so whoever draws a take's mark or the take
     /// player's own box redraws.
     #[inline]
-    pub(crate) fn take_problems_changed(&self) {
-        self.state.take_problems_changed.emit(());
+    pub(crate) fn recording_problems_changed(&self) {
+        self.state.recording_problems_changed.emit(());
     }
 
     /// Report that one host's chain moved.
@@ -5860,15 +5862,51 @@ impl Global {
         &self.state.recordings
     }
 
-    /// The last known reason each recording's take could not be played or
-    /// rebuilt. Shared between the take player and the tracks lane, both of
-    /// which write here on a failure and clear their entry on the next
-    /// success, so a take marks itself broken in only one place and a retry
-    /// that hits the identical failure is a fact this map already holds
-    /// rather than a fresh row for the log.
+    /// The last known reason each recording could not be played, rebuilt,
+    /// checked, or repaired. Shared between the take player, the tracks lane
+    /// and the library row, all of which write here on a failure and clear
+    /// their entry on the next success, so a recording marks itself broken
+    /// in only one place and a retry that hits the identical failure is a
+    /// fact this map already holds rather than a fresh row for the log.
     #[inline]
-    pub(crate) fn take_problems(&self) -> &RefCell<HashMap<RecordingId, String>> {
-        &self.state.take_problems
+    pub(crate) fn recording_problems(&self) -> &RefCell<HashMap<RecordingId, String>> {
+        &self.state.recording_problems
+    }
+
+    /// **Record `message` as the reason a rebuild, check or repair just
+    /// failed for `recording_id`, and say whether it is new.** Every caller
+    /// -- the tracks lane, the take player, the library row -- reports the
+    /// same way through here rather than each keeping its own repeat check,
+    /// so "the identical failure logs once" is one piece of code instead of
+    /// one per action. Returns `true` the first time this exact message is
+    /// seen for this recording, `false` on a retry that hit the same reason
+    /// -- a caller logs only on `true`. Pair with
+    /// [`Self::clear_recording_problem`] on that action's next success.
+    pub(crate) fn report_recording_problem(
+        &self,
+        recording_id: RecordingId,
+        message: String,
+    ) -> bool {
+        let mut problems = self.recording_problems().borrow_mut();
+        let repeat = problems.get(&recording_id) == Some(&message);
+        problems.insert(recording_id, message);
+        drop(problems);
+        self.recording_problems_changed();
+        !repeat
+    }
+
+    /// Clear whatever [`Self::report_recording_problem`] last recorded for
+    /// `recording_id`, on that action's success.
+    pub(crate) fn clear_recording_problem(&self, recording_id: RecordingId) {
+        let cleared = self
+            .recording_problems()
+            .borrow_mut()
+            .remove(&recording_id)
+            .is_some();
+
+        if cleared {
+            self.recording_problems_changed();
+        }
     }
 
     /// What one take plays: its recording, and the stretch of it.

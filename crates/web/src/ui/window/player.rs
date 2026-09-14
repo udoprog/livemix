@@ -426,37 +426,25 @@ impl WindowManager {
     }
 
     /// Keep the take's shared problem mark in step with what the player just
-    /// learned about it. This writes the same map a rebuild refusal does
-    /// (`Global::take_problems`, from `Msg::PeaksRebuilt` in
-    /// `components::tracks`), so the tracks lane's mark and this player's own
+    /// learned about it. This goes through the same
+    /// [`crate::state::Global::report_recording_problem`] a rebuild, check or
+    /// repair refusal does, so the tracks lane's mark and this player's own
     /// error box agree on which takes are broken, and a retry that hits the
-    /// identical failure logs it once rather than again. Notifies only when
-    /// the map actually changes -- a poll answering (None, None) every 100ms
-    /// while nothing is wrong must not fire a redraw every cycle.
+    /// identical failure logs it once rather than again.
     fn mark_take_problem(&self, item: PlayerItem, error: Option<String>) {
         let Some((recording_id, _)) = self.item_recording(item) else {
             return;
         };
 
-        let mut problems = self.global.take_problems().borrow_mut();
-
         let Some(message) = error else {
-            let cleared = problems.remove(&recording_id).is_some();
-            drop(problems);
-
-            if cleared {
-                self.global.take_problems_changed();
-            }
-
+            self.global.clear_recording_problem(recording_id);
             return;
         };
 
-        let repeat = problems.get(&recording_id) == Some(&message);
-        problems.insert(recording_id, message.clone());
-        drop(problems);
-
-        if !repeat {
-            self.global.take_problems_changed();
+        if self
+            .global
+            .report_recording_problem(recording_id, message.clone())
+        {
             self.errors.emit(Error::new(Message::PlayingTake, message));
         }
     }

@@ -61,7 +61,7 @@ impl Tracks {
         let fits = self.fits(track, snippet);
         let problem = self
             .global
-            .take_problems()
+            .recording_problems()
             .borrow()
             .contains_key(&snippet.recording_id());
 
@@ -437,7 +437,7 @@ impl Tracks {
         let mismatch = widths.and_then(|_| self.mismatch(track, snippet));
         let problem = self
             .global
-            .take_problems()
+            .recording_problems()
             .borrow()
             .get(&snippet.recording_id())
             .cloned();

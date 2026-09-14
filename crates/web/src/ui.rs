@@ -12,6 +12,9 @@ pub(crate) use self::clipboard::copy;
 mod take_location;
 pub(crate) use self::take_location::{TakeFolder, TakeLocation};
 
+mod problem_mark;
+pub(crate) use self::problem_mark::ProblemMark;
+
 mod portal;
 pub(crate) use self::portal::PortalHost;
 

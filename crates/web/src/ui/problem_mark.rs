@@ -1,0 +1,39 @@
+//! **The mark a recording wears once one of its controls fails** -- a
+//! rebuild, a check, a repair. One component so every place that can start
+//! one of those shows the same thing: the reason, on hover, and a way to see
+//! the log entry it came from, on a click.
+
+use web_sys::MouseEvent;
+use yew::prelude::*;
+
+use crate::ctx::use_ctx;
+use crate::l10n::L10n;
+use crate::ui::{OpenWindows, WindowKind};
+
+#[derive(Properties, PartialEq)]
+pub(crate) struct Props {
+    /// Why the last try failed, read on hover.
+    pub(crate) message: AttrValue,
+    pub(crate) test: AttrValue,
+}
+
+#[function_component(ProblemMark)]
+pub(crate) fn problem_mark(props: &Props) -> Html {
+    let l10n = use_ctx::<L10n>();
+    let open_windows = use_ctx::<OpenWindows>();
+
+    let onclick = Callback::from(move |_: MouseEvent| open_windows.show(WindowKind::Logs));
+
+    html! {
+        <button
+            type="button"
+            class="btn btn-danger"
+            data-test={props.test.clone()}
+            title={props.message.clone()}
+            aria-label={l10n.text("problem-mark-view-log")}
+            {onclick}
+        >
+            <icon name="exclamation-triangle" />
+        </button>
+    }
+}
