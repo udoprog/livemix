@@ -2156,7 +2156,6 @@ err-reading-retired = Reading the set-aside takes
 err-playing-note = Playing a note
 err-playing-take = Playing a take
 err-reading-midi = Reading MIDI traffic
-err-revealing-take = Opening a take's folder
 err-reveal-missing-recording = This recording is no longer available.
 err-reveal-missing-directory = The takes folder is not available. Check the recording directory settings.
 err-reveal-launch-failed = Could not open the folder. Check that a file manager is installed.

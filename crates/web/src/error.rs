@@ -180,8 +180,6 @@ pub(crate) enum Message {
     PlayingNote,
     #[display("Playing a take")]
     PlayingTake,
-    #[display("Opening a take's folder")]
-    RevealingTake,
     RevealMissingRecording,
     RevealMissingDirectory,
     RevealLaunchFailed,
@@ -264,7 +262,6 @@ impl Message {
             Message::ReadingRetired => "err-reading-retired",
             Message::PlayingNote => "err-playing-note",
             Message::PlayingTake => "err-playing-take",
-            Message::RevealingTake => "err-revealing-take",
             Message::RevealMissingRecording => "err-reveal-missing-recording",
             Message::RevealMissingDirectory => "err-reveal-missing-directory",
             Message::RevealLaunchFailed => "err-reveal-launch-failed",
