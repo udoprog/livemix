@@ -3145,7 +3145,7 @@ mod tests {
             "repeated failures are reported once"
         );
 
-        std::fs::remove_dir_all(crate::tracks::retired::directory(&tracks).join(&name))?;
+        storage.remove(&file::wav_path(&tracks, &stem))?;
         Store::new(shared.clone())
             .reap(api::RetiredPass::AfterRecording)
             .await?;
@@ -3156,6 +3156,16 @@ mod tests {
         assert!(
             client.next().is_none(),
             "identical failures are reported once"
+        );
+
+        let late = shared.notify_client();
+        late.initialize();
+        assert!(
+            !std::iter::from_fn(|| late.next()).any(|(_, event)| matches!(
+                event,
+                ClientEvent::RecordingReapChanged(file, Some(api::ActionRefusal::Failed))
+                    if file == name
+            ))
         );
 
         Ok(())
