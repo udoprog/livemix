@@ -103,36 +103,50 @@ impl<'a> SharedState<'a> {
     }
 
     /// Store one of a session's configuration values: its name or a colour.
-    pub(crate) fn set_session_config(&self, session_id: SessionId, key: ConfigKey, value: Value) {
+    pub(crate) fn set_session_config(
+        &self,
+        session_id: SessionId,
+        key: ConfigKey,
+        value: Value,
+    ) -> Result<bool, api::SessionRefusal> {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return Err(api::SessionRefusal::Invalid);
+        };
+        if !ConfigField::SESSION.contains(&field) {
+            return Err(api::SessionRefusal::Invalid);
+        }
+
         {
             let mut sessions = self.inner.sessions.lock();
 
             let Some(session) = sessions.get_mut(&session_id) else {
-                return;
+                return Err(api::SessionRefusal::Missing);
             };
 
             if !session.set_config(key, &value) {
-                return;
+                return Ok(false);
             }
         }
 
         self.notify(ClientEvent::SessionConfigChanged(session_id, key));
+        Ok(true)
     }
 
     /// Remove a session and everything it was showing.
-    pub(crate) fn remove_session(&self, session_id: SessionId) {
+    pub(crate) fn remove_session(&self, session_id: SessionId) -> bool {
         if session_id.is_default() {
-            return;
+            return false;
         }
 
         let removed = self.inner.sessions.lock().remove(&session_id).is_some();
 
         if !removed {
-            return;
+            return false;
         }
 
         self.inner.session_config.lock().remove(&session_id);
         self.notify(ClientEvent::SessionRemoved(session_id));
+        true
     }
 
     /// Store one of a session's application-level JSON settings.

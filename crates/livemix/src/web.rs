@@ -1432,14 +1432,12 @@ async fn handler(
         server: &mut ws::Server<axum08::AxumServer, MyHandler>,
         client: &SharedClient,
         session_id: api::SessionId,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let shared = client.shared();
 
-        let session_id = if shared.sessions().lock().contains_key(&session_id) {
-            session_id
-        } else {
-            api::SessionId::DEFAULT
-        };
+        if !shared.sessions().lock().contains_key(&session_id) {
+            return Ok(false);
+        }
 
         client.join_session(session_id);
 
@@ -1463,7 +1461,7 @@ async fn handler(
 
         server.broadcast(api::StateEvent::SessionStated)?;
 
-        Ok(())
+        Ok(true)
     }
 
     fn bus_config_event(
@@ -2556,9 +2554,20 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_session_config(request.session_id, request.key, request.value);
+                let result =
+                    shared.set_session_config(request.session_id, request.key, request.value);
+                let response = match result {
+                    Ok(changed) => api::SetSessionConfigResponse {
+                        changed,
+                        refusal: None,
+                    },
+                    Err(refusal) => api::SetSessionConfigResponse {
+                        changed: false,
+                        refusal: Some(refusal),
+                    },
+                };
 
-                outgoing.write(api::Empty);
+                outgoing.write(response);
             }
             api::Request::SendToSession => {
                 let Some(request) = incoming.read::<api::SendToSessionRequest>() else {
@@ -2568,25 +2577,41 @@ impl ws::Handler for MyHandler {
                 let landed =
                     shared.send_to_session(request.session_id, request.item, request.value);
 
-                outgoing.write(api::SendToSessionResponse { landed });
+                outgoing.write(api::SendToSessionResponse {
+                    refusal: landed.is_none().then_some(if request.item.is_empty() {
+                        api::SessionRefusal::Invalid
+                    } else {
+                        api::SessionRefusal::Missing
+                    }),
+                    landed,
+                });
             }
             api::Request::RemoveSession => {
                 let Some(request) = incoming.read::<api::RemoveSessionRequest>() else {
                     return Ok(());
                 };
 
-                shared.remove_session(request.session_id);
-                outgoing.write(api::Empty);
+                let removed = shared.remove_session(request.session_id);
+                outgoing.write(api::RemoveSessionResponse {
+                    removed,
+                    refusal: (!removed).then_some(api::SessionRefusal::Missing),
+                });
             }
             api::Request::JoinSession => {
                 let Some(request) = incoming.read::<api::JoinSessionRequest>() else {
                     return Ok(());
                 };
 
-                self.client
-                    .send(ClientEvent::JoinSession(request.session_id));
+                let joined = shared.sessions().lock().contains_key(&request.session_id);
+                if joined {
+                    self.client
+                        .send(ClientEvent::JoinSession(request.session_id));
+                }
 
-                outgoing.write(api::Empty);
+                outgoing.write(api::JoinSessionResponse {
+                    joined,
+                    refusal: (!joined).then_some(api::SessionRefusal::Missing),
+                });
             }
             api::Request::ForceQuantum => {
                 let Some(request) = incoming.read::<api::ForceQuantumRequest>() else {

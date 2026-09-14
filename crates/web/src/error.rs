@@ -126,6 +126,14 @@ pub(crate) enum Message {
     SavingLayout,
     #[display("Updating session")]
     UpdatingSession,
+    #[display("Joining session")]
+    JoiningSession,
+    #[display("Sending to session")]
+    SendingToSession,
+    #[display("Removing session")]
+    RemovingSession,
+    #[display("Updating session settings")]
+    UpdatingSessionSettings,
     #[display("Setting the graph quantum")]
     ForcingQuantum,
     #[display("Importing a take")]
@@ -200,6 +208,10 @@ impl Message {
             Message::UpdatingGraphLinks => "err-updating-graph-links",
             Message::SavingLayout => "err-saving-layout",
             Message::UpdatingSession => "err-updating-session",
+            Message::JoiningSession => "err-joining-session",
+            Message::SendingToSession => "err-sending-to-session",
+            Message::RemovingSession => "err-removing-session",
+            Message::UpdatingSessionSettings => "err-updating-session-settings",
             Message::ForcingQuantum => "err-forcing-quantum",
             Message::Importing => "err-importing",
             Message::ImportNoDirectory => "err-import-no-directory",
@@ -282,6 +294,17 @@ pub(crate) fn undo_message(redo: bool, applied: bool, partial: bool) -> Option<M
 #[cfg(test)]
 mod tests {
     use super::{Message, undo_message};
+
+    #[test]
+    fn session_outcomes_have_operation_specific_localized_keys() {
+        assert_eq!(Message::JoiningSession.key(), "err-joining-session");
+        assert_eq!(Message::SendingToSession.key(), "err-sending-to-session");
+        assert_eq!(Message::RemovingSession.key(), "err-removing-session");
+        assert_eq!(
+            Message::UpdatingSessionSettings.key(),
+            "err-updating-session-settings"
+        );
+    }
 
     #[test]
     fn history_outcomes_choose_direction_and_result() {

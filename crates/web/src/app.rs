@@ -1887,7 +1887,6 @@ impl Component for App {
                     return false;
                 }
 
-                crate::session::store(session_id);
                 self.join(session_id);
                 false
             }

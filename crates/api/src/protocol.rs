@@ -1582,6 +1582,23 @@ pub struct SetSessionConfigRequest {
     pub value: Value,
 }
 
+/// Why a session action could not be applied.
+#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum SessionRefusal {
+    /// Another client removed the requested session first.
+    Missing,
+    /// The request did not name a usable session item or setting.
+    Invalid,
+}
+
+/// Whether a session setting changed, and why not when the session was stale.
+#[derive(Debug, Encode, Decode)]
+pub struct SetSessionConfigResponse {
+    pub changed: bool,
+    pub refusal: Option<SessionRefusal>,
+}
+
 /// Put one made thing — a mixer, a control surface — into another session.
 #[derive(Debug, Encode, Decode)]
 #[musli(global)]
@@ -1595,6 +1612,7 @@ pub struct SendToSessionRequest {
 #[derive(Debug, Encode, Decode)]
 pub struct SendToSessionResponse {
     pub landed: Option<SessionItem>,
+    pub refusal: Option<SessionRefusal>,
 }
 
 /// Remove a session, and everything it was showing with it.
@@ -1603,10 +1621,24 @@ pub struct RemoveSessionRequest {
     pub session_id: SessionId,
 }
 
+/// Whether a session was removed, and why not when its id was stale.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveSessionResponse {
+    pub removed: bool,
+    pub refusal: Option<SessionRefusal>,
+}
+
 /// Join a session, leaving whichever one the client was in.
 #[derive(Debug, Encode, Decode)]
 pub struct JoinSessionRequest {
     pub session_id: SessionId,
+}
+
+/// Whether the requested session was joined, and why not when it was stale.
+#[derive(Debug, Encode, Decode)]
+pub struct JoinSessionResponse {
+    pub joined: bool,
+    pub refusal: Option<SessionRefusal>,
 }
 
 /// Write the graph's forced quantum and rate now, once.

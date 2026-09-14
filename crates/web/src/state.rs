@@ -5048,10 +5048,37 @@ impl Global {
             self.sessions_changed();
         }
 
-        self.send(
-            Message::UpdatingSession,
-            api::RemoveSessionRequest { session_id },
-        );
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RemoveSessionRequest { session_id })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+                        state.requests.borrow_mut().remove(&key);
+                        let response =
+                            result.and_then(|packet| packet.decode::<api::RemoveSessionResponse>());
+                        if response.is_err()
+                            || response
+                                .ok()
+                                .is_some_and(|response| response.refusal.is_some())
+                        {
+                            state.errors.emit(Error::bare(Message::RemovingSession));
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     /// Store one of a session's configuration values: its name, or a colour.
@@ -5072,23 +5099,79 @@ impl Global {
             self.sessions_changed();
         }
 
-        self.send(
-            Message::UpdatingSession,
-            api::SetSessionConfigRequest {
-                session_id,
-                key,
-                value,
-            },
-        );
+        self.when_open(move |state| {
+            let request_key = state.next_request.get();
+            state.next_request.set(request_key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::SetSessionConfigRequest {
+                    session_id,
+                    key,
+                    value,
+                })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+                        state.requests.borrow_mut().remove(&request_key);
+                        let response = result
+                            .and_then(|packet| packet.decode::<api::SetSessionConfigResponse>());
+                        if response.is_err()
+                            || response
+                                .ok()
+                                .is_some_and(|response| response.refusal.is_some())
+                        {
+                            state
+                                .errors
+                                .emit(Error::bare(Message::UpdatingSessionSettings));
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(request_key, request);
+            }
+        });
     }
 
     /// Ask to look through a session.
     #[inline]
     pub(crate) fn join_session(&self, session_id: SessionId) {
-        self.send(
-            Message::UpdatingSession,
-            api::JoinSessionRequest { session_id },
-        );
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::JoinSessionRequest { session_id })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+                        state.requests.borrow_mut().remove(&key);
+                        let response =
+                            result.and_then(|packet| packet.decode::<api::JoinSessionResponse>());
+                        if response.is_err()
+                            || response
+                                .ok()
+                                .is_some_and(|response| response.refusal.is_some())
+                        {
+                            state.errors.emit(Error::bare(Message::JoiningSession));
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     /// Make a session, and hand back which one it turned out to be.
@@ -5166,13 +5249,19 @@ impl Global {
 
                         let landed = result
                             .and_then(|packet| packet.decode::<api::SendToSessionResponse>())
-                            .map(|response| response.landed.is_some());
+                            .map(|response| {
+                                let landed = response.landed.is_some();
+                                if response.refusal.is_some() {
+                                    state.errors.emit(Error::bare(Message::SendingToSession));
+                                }
+                                landed
+                            });
 
                         match landed {
                             Ok(landed) => on_landed.emit(landed),
                             Err(error) => state
                                 .errors
-                                .emit(Error::new(Message::UpdatingSession, error)),
+                                .emit(Error::new(Message::SendingToSession, error)),
                         }
                     },
                 ))

@@ -466,7 +466,7 @@ api::define! {
     pub type SetSessionConfig;
     impl Endpoint for SetSessionConfig {
         impl Request for SetSessionConfigRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = SetSessionConfigResponse;
     }
 
     pub type SendToSession;
@@ -478,13 +478,13 @@ api::define! {
     pub type RemoveSession;
     impl Endpoint for RemoveSession {
         impl Request for RemoveSessionRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = RemoveSessionResponse;
     }
 
     pub type JoinSession;
     impl Endpoint for JoinSession {
         impl Request for JoinSessionRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = JoinSessionResponse;
     }
 
     pub type ForceQuantum;
@@ -4420,10 +4420,12 @@ mod tests {
     use super::{
         ActionRefusal, AddGraphLinkRequest, AddPortRequest, BusId, Carries, Channel, ChannelMap,
         Color, ConfigField, DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId,
-        GraphLinkUpdatedEvent, HealthEvent, Insertion, Kind, MAX_CHANNELS, MeterMessage,
-        MidiControlKind, MidiMessage, MixId, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId,
-        PortId, PortUpdatedEvent, RawId, RemoveRetiredTake, RemoveRetiredTakes, RestoreRetiredTake,
-        RetiredTakeResponse, Rule, SessionId, SessionItem, Signal, StateEvent, Style, SurfaceId,
+        GraphLinkUpdatedEvent, HealthEvent, Insertion, JoinSessionResponse, Kind, MAX_CHANNELS,
+        MeterMessage, MidiControlKind, MidiMessage, MixId, PEAK_BUCKET, PEAK_LEVELS,
+        ParseRawIdError, PluginId, PortId, PortUpdatedEvent, RawId, RemoveRetiredTake,
+        RemoveRetiredTakes, RemoveSessionResponse, RestoreRetiredTake, RetiredTakeResponse, Rule,
+        SessionId, SessionItem, SessionRefusal, SetSessionConfigResponse, Signal, StateEvent, Style,
+        SurfaceId,
         TrackCapture, TrackTarget, ValueExt, WindowId, peak_bucket, peak_level, spectrum_band,
         value_from_json,
     };
@@ -4477,6 +4479,35 @@ mod tests {
         assert_eq!(TrackCapture::Both.on(a, n), (true, true));
         assert_eq!(TrackCapture::Audio.on(a, n), (true, false));
         assert_eq!(TrackCapture::Notes.on(a, n), (false, true));
+    }
+
+    #[test]
+    fn session_responses_keep_success_and_refusal_distinct() {
+        let refused = SessionRefusal::Missing;
+        assert_eq!(
+            (JoinSessionResponse {
+                joined: false,
+                refusal: Some(refused),
+            })
+            .refusal,
+            Some(SessionRefusal::Missing)
+        );
+        assert!(
+            (SetSessionConfigResponse {
+                changed: true,
+                refusal: None,
+            })
+            .refusal
+            .is_none()
+        );
+        assert!(
+            (RemoveSessionResponse {
+                removed: true,
+                refusal: None,
+            })
+            .refusal
+            .is_none()
+        );
     }
 
     /// **A stored choice reads back as itself, and anything else reads as
