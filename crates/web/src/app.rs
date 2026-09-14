@@ -1753,6 +1753,8 @@ impl Component for App {
                 if self.global.midi_learn().borrow().is_some() {
                     *self.global.midi_learn().borrow_mut() = None;
                     self.global.midi_learn_changed();
+                    self.errors
+                        .emit(crate::error::Error::bare(Message::MidiLearnTimedOut));
                 }
 
                 false

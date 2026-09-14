@@ -2139,6 +2139,7 @@ err-repairing-recording = Repairing a recording's file
 err-removing-recording = Removing a recording from the library
 err-reading-library = Reading the library
 err-updating-library = Updating the library
+err-midi-learn-timeout = MIDI Learn timed out: check that a controller is connected and sending, then try again
 err-renaming-recording = Could not rename the recording: it may no longer exist or the name was rejected
 err-moving-recording = Could not move the recording: it may no longer exist or the folder was rejected
 tracks-snap = Snap to grid lines, take edges and the playhead

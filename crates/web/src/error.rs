@@ -150,6 +150,8 @@ pub(crate) enum Message {
     ReadingLibrary,
     #[display("Updating the library")]
     UpdatingLibrary,
+    #[display("MIDI Learn timed out")]
+    MidiLearnTimedOut,
     #[display("Renaming a recording")]
     RenamingRecording,
     #[display("Moving a recording")]
@@ -196,6 +198,7 @@ impl Message {
             Message::RemovingRecording => "err-removing-recording",
             Message::ReadingLibrary => "err-reading-library",
             Message::UpdatingLibrary => "err-updating-library",
+            Message::MidiLearnTimedOut => "err-midi-learn-timeout",
             Message::RenamingRecording => "err-renaming-recording",
             Message::MovingRecording => "err-moving-recording",
         }
