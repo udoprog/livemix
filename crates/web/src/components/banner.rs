@@ -2,6 +2,10 @@
 
 use yew::prelude::*;
 
+use crate::Global;
+use crate::ctx::use_ctx;
+use crate::l10n::L10n;
+use crate::state::use_changes;
 use crate::ui::Help;
 
 #[derive(Properties, PartialEq)]
@@ -33,5 +37,42 @@ pub(crate) fn Banner(props: &Props) -> Html {
                 <Help text={detail.clone()} />
             }
         </div>
+    }
+}
+
+/// The message a [`api::PersistProblem`] is read to a person as.
+fn persist_words(problem: api::PersistProblem) -> &'static str {
+    match problem {
+        api::PersistProblem::Locked => "persist-locked",
+        api::PersistProblem::Full => "persist-full",
+        api::PersistProblem::Other => "persist-other",
+    }
+}
+
+/// **Whether saving to the configuration database is currently failing**,
+/// watched live so it appears without anyone opening a window to find it and
+/// clears itself the moment a save gets through again. Stands wherever the
+/// workspace always does, since a save failing is not a fault of whichever
+/// window happens to be open.
+#[function_component]
+pub(crate) fn PersistNotice() -> Html {
+    let l10n = use_ctx::<L10n>();
+    let global = use_ctx::<Global>();
+
+    use_changes(|on| global.on_persist(on));
+
+    let Some(problem) = *global.persist_problem().borrow() else {
+        return html! {};
+    };
+
+    let key = persist_words(problem);
+
+    html! {
+        <Banner
+            class="form-wide"
+            test="persist-problem"
+            text={l10n.text(key)}
+            detail={l10n.text(&format!("{key}-detail"))}
+        />
     }
 }

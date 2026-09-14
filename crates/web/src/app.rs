@@ -20,8 +20,8 @@ use crate::ui::{
 use crate::components::Toolbar;
 use crate::components::{
     AnalyzerConfig, ConfigTarget, ControlMenu, Drag, Feeding, Flow, Help, MeterConfig, MixConfigs,
-    MixView, MixViewId, StripKey, StripTemplates, SurfaceConfigs, SurfaceId, SurfaceView,
-    TemplateView,
+    MixView, MixViewId, PersistNotice, StripKey, StripTemplates, SurfaceConfigs, SurfaceId,
+    SurfaceView, TemplateView,
 };
 
 use crate::{Fader, Global, GlobalSamples, Port};
@@ -73,6 +73,7 @@ enum Changed {
     Config(Change<ConfigKey>),
     Clock,
     Autostart,
+    Persist,
     Server,
     Timings,
     Track(Change<api::TrackId>),
@@ -128,6 +129,7 @@ impl Changed {
             api::StateEvent::SharedDevicesUpdated(..) => Changed::SharedDevices,
             api::StateEvent::GraphClockUpdated(..) => Changed::Clock,
             api::StateEvent::AutostartUpdated(..) => Changed::Autostart,
+            api::StateEvent::PersistUpdated(..) => Changed::Persist,
             api::StateEvent::ServerUpdated(..) => Changed::Server,
             api::StateEvent::TimingsUpdated(..)
             | api::StateEvent::TimingsHistory(..)
@@ -157,6 +159,7 @@ impl Changed {
                 global.config_changed(Change::All);
                 global.clock_changed();
                 global.autostart_changed();
+                global.persist_changed();
                 global.server_changed();
                 global.timings_changed();
                 global.track_changed(Change::All);
@@ -178,6 +181,7 @@ impl Changed {
             Changed::Config(change) => global.config_changed(change),
             Changed::Clock => global.clock_changed(),
             Changed::Autostart => global.autostart_changed(),
+            Changed::Persist => global.persist_changed(),
             Changed::Server => global.server_changed(),
             Changed::Timings => global.timings_changed(),
             Changed::MidiLearn => global.midi_learn_changed(),
@@ -1476,6 +1480,9 @@ impl Component for App {
                     api::StateEvent::AutostartUpdated(autostart) => {
                         *self.global.autostart().borrow_mut() = autostart;
                     }
+                    api::StateEvent::PersistUpdated(api::PersistEvent { problem }) => {
+                        *self.global.persist_problem().borrow_mut() = problem;
+                    }
                     api::StateEvent::GraphLinkUpdated(api::GraphLinkUpdatedEvent {
                         id,
                         port,
@@ -1913,6 +1920,8 @@ impl Component for App {
                                 onsetsession={self.onjoinsession.clone()}
                                 toolbar={self.toolbar.clone()}
                             />
+
+                            <PersistNotice key="persist-notice" />
 
                             if ready || self.ever_ready {
                                 <WindowManager

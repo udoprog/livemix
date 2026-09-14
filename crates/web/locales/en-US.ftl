@@ -1069,6 +1069,15 @@ server-follow-command-line = Restarting with the startup address. Reopen from th
 server-restarting = Waiting for livemix at { $url }...
 server-restarting-lost = livemix is restarting. Open it again from the tray icon, or by running livemix.
 
+## Persisting configuration (banner.rs)
+
+persist-locked = Changes are not being saved right now.
+persist-locked-detail = The configuration file is locked, maybe by another copy of livemix running on this machine. Saving resumes automatically once it is free.
+persist-full = Changes are not being saved right now.
+persist-full-detail = The disk holding the configuration file is full. Free up some space; saving resumes automatically.
+persist-other = Changes are not being saved right now.
+persist-other-detail = Something went wrong saving the configuration file. See Log for details. Saving resumes automatically once it works again.
+
 ## Solo (settings.rs)
 
 solo-title = Solo

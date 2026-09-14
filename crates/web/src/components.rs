@@ -273,7 +273,7 @@ mod address_menu;
 pub(crate) use self::address_menu::AddressMenu;
 
 mod banner;
-pub(crate) use self::banner::Banner;
+pub(crate) use self::banner::{Banner, PersistNotice};
 
 mod filter_bar;
 pub(crate) use self::filter_bar::{FilterBar, chip};

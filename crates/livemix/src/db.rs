@@ -5,7 +5,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::mem;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -687,22 +686,24 @@ impl Pending {
         self.state_dirty |= client.take_state_dirty().is_some();
     }
 
-    /// Everything owed, as the ops that state it, leaving nothing behind.
-    fn resolve(&mut self, state: &SharedState<'_>) -> Vec<Op> {
-        let state_dirty = mem::take(&mut self.state_dirty);
-        let keys = mem::take(&mut self.keys);
-
+    /// Everything owed, as the ops that state it. Leaves `keys` and
+    /// `state_dirty` exactly as they were -- call [`clear`](Self::clear) once
+    /// the ops this returned are durably written. Left alone, a batch a
+    /// failed write couldn't land is retried whole by the next call, and
+    /// anything the client adds before then coalesces into the same keys and
+    /// is written with its current value rather than the one seen here.
+    fn resolve(&self, state: &SharedState<'_>) -> Vec<Op> {
         let mut ops = Vec::new();
         let mut removed = Vec::new();
 
-        for (key, tense) in keys {
+        for (&key, &tense) in &self.keys {
             match tense {
                 Tense::Present => present_ops(state, key, &mut ops),
                 Tense::Removed => removed.push(key),
             }
         }
 
-        if state_dirty {
+        if self.state_dirty {
             restate_mixer(state, &mut ops);
         }
 
@@ -711,6 +712,14 @@ impl Pending {
         }
 
         ops
+    }
+
+    /// Drop everything owed. Call only once [`resolve`](Self::resolve)'s ops
+    /// have actually been written -- this is what lets a failed flush retry
+    /// rather than lose the batch.
+    fn clear(&mut self) {
+        self.keys.clear();
+        self.state_dirty = false;
     }
 }
 
@@ -1053,21 +1062,52 @@ impl Db {
         !pending.is_empty()
     }
 
-    /// Write everything owed, as one transaction, leaving nothing behind.
+    /// Write everything owed, as one transaction. A failed write leaves
+    /// everything owed exactly as it was, so a caller that retries later
+    /// (see [`classify_persist_error`]) writes the same batch rather than
+    /// losing it -- coalesced with whatever the client adds in the meantime.
     pub(crate) async fn flush(&self, client: &SharedClient) -> Result<()> {
         let ops = {
-            let mut pending = self.pending.lock();
+            let pending = self.pending.lock();
+
+            if pending.is_empty() {
+                return Ok(());
+            }
+
             pending.resolve(&client.shared())
         };
 
         if ops.is_empty() {
+            self.pending.lock().clear();
             return Ok(());
         }
 
         let mut w = self.pool.clone().exclusive().await?;
         blocking::spawn("db-apply", move || apply_ops(&mut w, ops)).await??;
+
+        self.pending.lock().clear();
+
         Ok(())
     }
+}
+
+/// Read a failed write's underlying [`sqll::Error`], if it has one, and say
+/// which of the plain-language cases a person can be told about it falls
+/// into. Whatever does not fit a named case -- including a failure with no
+/// [`sqll::Error`] in its chain at all, such as the pool itself refusing a
+/// connection -- is [`api::PersistProblem::Other`].
+pub(crate) fn classify_persist_error(error: &anyhow::Error) -> api::PersistProblem {
+    for cause in error.chain() {
+        if let Some(error) = cause.downcast_ref::<sqll::Error>() {
+            return match error.code().base() {
+                sqll::Code::BUSY | sqll::Code::LOCKED => api::PersistProblem::Locked,
+                sqll::Code::FULL => api::PersistProblem::Full,
+                _ => api::PersistProblem::Other,
+            };
+        }
+    }
+
+    api::PersistProblem::Other
 }
 
 /// The ops that state one identity as it now stands.
@@ -3182,6 +3222,86 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    /// A batch a write couldn't land is not thrown away: it is still owed
+    /// after the failure, so the very next flush -- with nothing touched
+    /// again in between -- writes it through.
+    #[tokio::test]
+    async fn a_failed_flush_keeps_the_batch_for_the_next_one() -> Result<()> {
+        let path = memory_db();
+        let db = Db::open(&path)?.without_default_desk();
+        let config = db.load().await?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let client = shared.notify_client();
+
+        let key = ConfigField::Meters.key();
+        let value = stored(r#"{"version":1}"#);
+        client.shared().set_config(key, value.clone());
+
+        assert!(db.drain(&client));
+
+        // Hold the write lock from a second connection so the pooled write
+        // connection's own attempt has to give up, the same way a held lock
+        // or a busy database would in the field. Left alone, this is real
+        // contention rather than a schema change, so the prepared statements
+        // `flush` retries with are never invalidated.
+        let blocker = OpenOptions::new()
+            .read_write()
+            .no_mutex()
+            .uri()
+            .open(&path)?;
+        blocker.execute("BEGIN EXCLUSIVE")?;
+
+        db.flush(&client)
+            .await
+            .expect_err("a write against a lock nobody released must fail");
+
+        blocker.execute("COMMIT")?;
+
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        assert_eq!(
+            reloaded.config.get(&key),
+            Some(&value),
+            "what the failed flush owed must still land, having never been \
+             re-sent by the client"
+        );
+
+        Ok(())
+    }
+
+    /// What a person can be told about a failed write is read off the real
+    /// [`sqll::Error`] in its chain, not guessed from the outermost message.
+    #[test]
+    fn a_persist_error_is_classified_from_its_sqll_cause() {
+        let busy = anyhow::Error::new(sqll::Error::new(sqll::Code::BUSY, "database is locked"))
+            .context("Applying UpsertConfig");
+        assert_eq!(classify_persist_error(&busy), api::PersistProblem::Locked);
+
+        let locked = anyhow::Error::new(sqll::Error::new(sqll::Code::LOCKED, "table is locked"))
+            .context("Applying UpsertConfig");
+        assert_eq!(classify_persist_error(&locked), api::PersistProblem::Locked);
+
+        let full = anyhow::Error::new(sqll::Error::new(
+            sqll::Code::FULL,
+            "database or disk is full",
+        ))
+        .context("Applying UpsertConfig");
+        assert_eq!(classify_persist_error(&full), api::PersistProblem::Full);
+
+        let other =
+            anyhow::Error::new(sqll::Error::new(sqll::Code::ERROR, "no such table: config"))
+                .context("Applying UpsertConfig");
+        assert_eq!(classify_persist_error(&other), api::PersistProblem::Other);
+
+        let unrelated = anyhow::anyhow!("the pool refused a connection");
+        assert_eq!(
+            classify_persist_error(&unrelated),
+            api::PersistProblem::Other
+        );
     }
 
     /// Resolving late means reading live state, so something that went away

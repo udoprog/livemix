@@ -181,6 +181,7 @@ impl Shared {
                 }),
                 timings_history: Mutex::new(TimingsHistory::new()),
                 device_health: Mutex::new(Vec::new()),
+                persist_problem: Mutex::new(None),
                 graph_rate: AtomicU32::new(0),
                 graph_quantum: AtomicU32::new(0),
                 graph_config: Mutex::new(
@@ -786,6 +787,20 @@ impl<'a> SharedState<'a> {
         self.inner.device_health.lock().clone()
     }
 
+    /// Say whether saving configuration to disk is currently failing, and
+    /// roughly why. `None` once a save has succeeded again.
+    #[inline]
+    pub(crate) fn set_persist_problem(&self, problem: Option<api::PersistProblem>) {
+        *self.inner.persist_problem.lock() = problem;
+    }
+
+    /// Whether saving configuration to disk is currently failing, and
+    /// roughly why, as it last said.
+    #[inline]
+    pub(crate) fn persist_problem(&self) -> Option<api::PersistProblem> {
+        *self.inner.persist_problem.lock()
+    }
+
     /// What has gone wrong over the last [`api::HEALTH_WINDOW`] windows.
     fn recent_health(&self) -> Health {
         let history = self.inner.timings_history.lock();
@@ -1243,6 +1258,7 @@ pub(super) struct Inner {
     peers: Mutex<HashMap<api::PeerId, api::PeerState>>,
     timings: Mutex<Timings>,
     device_health: Mutex<Vec<api::DeviceHealth>>,
+    persist_problem: Mutex<Option<api::PersistProblem>>,
     timings_history: Mutex<TimingsHistory>,
     graph_rate: AtomicU32,
     graph_quantum: AtomicU32,

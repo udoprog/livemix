@@ -751,11 +751,26 @@ where
                     }
                 }
                 () = flush.as_mut() => {
-                    if let Err(error) = db.flush(&client).await {
-                        tracing::error!("Failed to persist configuration: {error}");
-                    }
+                    match db.flush(&client).await {
+                        Ok(()) => {
+                            client.shared().set_persist_problem(None);
+                            last_write = Some(time::Instant::now());
+                        }
+                        Err(error) => {
+                            let problem = crate::db::classify_persist_error(&error);
 
-                    last_write = Some(time::Instant::now());
+                            tracing::error!(?problem, "Failed to persist configuration: {error}");
+
+                            client.shared().set_persist_problem(Some(problem));
+
+                            // The batch this attempt owed is still owed --
+                            // `Db::flush` only clears it once written. Try
+                            // again on the same cadence rather than waiting
+                            // on the next unrelated client event, and
+                            // without spinning.
+                            flush.set(Fuse::new(time::sleep(FLUSH_INTERVAL)));
+                        }
+                    }
                 }
                 _ = tracks.tick() => {
                     if let Err(error) = tracks.work().await {

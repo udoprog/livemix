@@ -382,6 +382,28 @@ pub struct DevicesHealthEvent {
     pub devices: Vec<DeviceHealth>,
 }
 
+/// A coarse, plain-language reason the periodic save of configuration to
+/// disk is failing. Not every failure fits one of the named cases; those are
+/// [`Other`](Self::Other), told apart from a success only by existing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum PersistProblem {
+    /// The database could not be locked for writing, likely because
+    /// something else is holding it.
+    Locked,
+    /// The disk that holds the database has no room left.
+    Full,
+    /// Some other failure, not one of the above.
+    Other,
+}
+
+/// Whether saving configuration to disk is currently failing, and roughly
+/// why. `None` once a save succeeds again.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct PersistEvent {
+    pub problem: Option<PersistProblem>,
+}
+
 /// An event emitted to provide diagnostics to the connected client about the
 /// state of the DSP by how long it takes to process audio samples.
 #[derive(Debug, Encode, Decode)]
@@ -2290,6 +2312,8 @@ pub enum StateEvent {
     RecordingRemoved(RecordingRemovedEvent),
     #[musli(Text, name = "transport-updated")]
     TransportUpdated(TransportEvent),
+    #[musli(Text, name = "persist-updated")]
+    PersistUpdated(PersistEvent),
 }
 
 impl StateEvent {
@@ -2349,6 +2373,7 @@ impl StateEvent {
             StateEvent::RecordingUpdated(_) => "recording-updated",
             StateEvent::RecordingRemoved(_) => "recording-removed",
             StateEvent::TransportUpdated(_) => "transport-updated",
+            StateEvent::PersistUpdated(_) => "persist-updated",
         }
     }
 }

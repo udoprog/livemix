@@ -1680,6 +1680,7 @@ struct GlobalState {
     transport: RefCell<GlobalTransport>,
     timings: RefCell<GlobalTimings>,
     device_health: RefCell<Vec<api::DeviceHealth>>,
+    persist_problem: RefCell<Option<api::PersistProblem>>,
     timings_history: RefCell<VecDeque<api::TimingSample>>,
     timings_first: Cell<u64>,
     clock: RefCell<GlobalClock>,
@@ -1717,6 +1718,7 @@ struct GlobalState {
     peers_changed: Rc<Topic<()>>,
     shared_devices_changed: Rc<Topic<()>>,
     autostart_changed: Rc<Topic<()>>,
+    persist_changed: Rc<Topic<()>>,
     server_changed: Rc<Topic<()>>,
     timings_changed: Rc<Topic<()>>,
     connection_changed: Rc<Topic<()>>,
@@ -1800,6 +1802,7 @@ impl GlobalState {
             peers_changed: Topic::new(),
             shared_devices_changed: Topic::new(),
             autostart_changed: Topic::new(),
+            persist_changed: Topic::new(),
             server_changed: Topic::new(),
             timings_changed: Topic::new(),
             connection_changed: Topic::new(),
@@ -1821,6 +1824,7 @@ impl GlobalState {
             transport: RefCell::new(GlobalTransport::default()),
             timings: RefCell::new(GlobalTimings::default()),
             device_health: RefCell::new(Vec::new()),
+            persist_problem: RefCell::new(None),
             timings_history: RefCell::new(VecDeque::new()),
             timings_first: Cell::new(0),
             clock: RefCell::new(GlobalClock::default()),
@@ -2075,6 +2079,12 @@ impl Global {
         self.state.autostart_changed.listen(callback)
     }
 
+    /// Watch whether saving configuration to disk is currently failing.
+    #[inline]
+    pub(crate) fn on_persist(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.persist_changed.listen(callback)
+    }
+
     /// Watch where the server is listening, and what it could listen on.
     #[inline]
     pub(crate) fn on_server(&self, callback: Callback<()>) -> Listener<()> {
@@ -2221,6 +2231,12 @@ impl Global {
     #[inline]
     pub(crate) fn autostart_changed(&self) {
         self.state.autostart_changed.emit(());
+    }
+
+    /// Report that whether saving configuration to disk is failing moved.
+    #[inline]
+    pub(crate) fn persist_changed(&self) {
+        self.state.persist_changed.emit(());
     }
 
     /// Report that where the server listens, or could listen, moved.
@@ -6115,6 +6131,13 @@ impl Global {
     #[inline]
     pub(crate) fn autostart(&self) -> &RefCell<GlobalAutostart> {
         &self.state.autostart
+    }
+
+    /// Whether saving configuration to disk is currently failing, and
+    /// roughly why, as it last said.
+    #[inline]
+    pub(crate) fn persist_problem(&self) -> &RefCell<Option<api::PersistProblem>> {
+        &self.state.persist_problem
     }
 
     #[inline]

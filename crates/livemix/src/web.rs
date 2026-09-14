@@ -1748,6 +1748,12 @@ async fn handler(
 
         server.broadcast(api::StateEvent::DevicesHealthUpdated(last_devices.clone()))?;
 
+        let mut last_persist = api::PersistEvent {
+            problem: client.shared().persist_problem(),
+        };
+
+        server.broadcast(api::StateEvent::PersistUpdated(last_persist))?;
+
         let mut last_autostart = autostart_event(autostart.as_ref()).await;
         server.broadcast(api::StateEvent::AutostartUpdated(last_autostart))?;
 
@@ -1802,6 +1808,15 @@ async fn handler(
                     if devices != last_devices {
                         last_devices = devices.clone();
                         server.broadcast(api::StateEvent::DevicesHealthUpdated(devices))?;
+                    }
+
+                    let persist = api::PersistEvent {
+                        problem: client.shared().persist_problem(),
+                    };
+
+                    if persist != last_persist {
+                        last_persist = persist;
+                        server.broadcast(api::StateEvent::PersistUpdated(persist))?;
                     }
 
                     let clock = graph_clock_event(&client);
