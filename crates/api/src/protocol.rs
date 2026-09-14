@@ -758,6 +758,7 @@ pub enum TrackActionRefusal {
     Recording,
     NotAdjacent,
     Outside,
+    DifferentTrack,
 }
 
 /// Result of one track or snippet edit.

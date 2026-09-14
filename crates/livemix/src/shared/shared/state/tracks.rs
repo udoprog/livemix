@@ -2524,6 +2524,12 @@ impl<'a> SharedState<'a> {
         let Some(a) = track.snippets.get(&snippet_id) else {
             return api::TrackActionRefusal::Missing;
         };
+        let Some(onto_track_id) = Self::track_of(&tracks, onto) else {
+            return api::TrackActionRefusal::Missing;
+        };
+        if onto_track_id != track_id {
+            return api::TrackActionRefusal::DifferentTrack;
+        }
         let Some(b) = track.snippets.get(&onto) else {
             return api::TrackActionRefusal::Missing;
         };

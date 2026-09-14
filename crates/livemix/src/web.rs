@@ -3194,10 +3194,10 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let applied = shared.remove_snippet(request.snippet_id);
+                let result = shared.remove_snippet_outcome(request.snippet_id);
                 outgoing.write(api::TrackActionResponse {
-                    applied,
-                    refusal: (!applied).then_some(api::TrackActionRefusal::Missing),
+                    applied: result.is_ok(),
+                    refusal: result.err(),
                 });
             }
             api::Request::SetTransport => {
