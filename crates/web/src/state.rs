@@ -5655,7 +5655,11 @@ impl Global {
         file: String,
         done: Callback<api::RetiredTakeResponse>,
     ) {
-        self.retired_remove_result(api::RemoveRetiredTakeRequest { file }, done);
+        self.retired_remove_result(
+            api::RemoveRetiredTakeRequest { file },
+            Message::RemovingRetiredTake,
+            done,
+        );
     }
 
     /// Bring one back onto a lane of its own.
@@ -5676,11 +5680,19 @@ impl Global {
     /// Remove every one of them.
     #[inline]
     pub(crate) fn remove_retired_takes(&self, done: Callback<api::RetiredTakeResponse>) {
-        self.retired_remove_result(api::RemoveRetiredTakesRequest, done);
+        self.retired_remove_result(
+            api::RemoveRetiredTakesRequest,
+            Message::RemovingRetiredTakes,
+            done,
+        );
     }
 
-    fn retired_remove_result<T>(&self, body: T, done: Callback<api::RetiredTakeResponse>)
-    where
+    fn retired_remove_result<T>(
+        &self,
+        body: T,
+        message: Message,
+        done: Callback<api::RetiredTakeResponse>,
+    ) where
         T: musli_web::api::Request + 'static,
     {
         self.when_open(move |state| {
@@ -5699,9 +5711,7 @@ impl Global {
                         match result.and_then(|packet| packet.decode::<api::RetiredTakeResponse>())
                         {
                             Ok(response) => done.emit(response),
-                            Err(error) => state
-                                .errors
-                                .emit(Error::new(Message::RemovingRetiredTake, error)),
+                            Err(error) => state.errors.emit(Error::new(message, error)),
                         }
                     },
                 ))

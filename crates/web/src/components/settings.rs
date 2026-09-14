@@ -206,6 +206,7 @@ pub(crate) enum Msg {
     RestoreRetired(String),
     RetiredChanged,
     RetiredResult(String, api::RetiredTakeResponse),
+    RetiredAllResult(api::RetiredTakeResponse),
 }
 
 /// Which of the set-aside takes a removal is about.
@@ -968,6 +969,11 @@ impl Component for Settings {
                 self.ask_retired(ctx);
                 true
             }
+            Msg::RetiredAllResult(response) => {
+                let _ = response;
+                self.ask_retired(ctx);
+                true
+            }
             Msg::RemoveRetired(target) => {
                 let callback_target = target.clone();
                 let done = ctx
@@ -975,7 +981,7 @@ impl Component for Settings {
                     .callback(
                         move |response: api::RetiredTakeResponse| match &callback_target {
                             RetiredTarget::One(file) => Msg::RetiredResult(file.clone(), response),
-                            RetiredTarget::All => Msg::RetiredChanged,
+                            RetiredTarget::All => Msg::RetiredAllResult(response),
                         },
                     );
 
