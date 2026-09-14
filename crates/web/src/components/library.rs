@@ -612,7 +612,7 @@ impl Library {
                         <summary>{self.l10n.text("library-history")}</summary>
                         {for entries.iter().map(|entry| html! {
                             <div data-test="library-history-entry">
-                                <span>{when(entry.at * 1000, self.l10n.text("retired-when-unknown"))}</span>
+                                <span>{when(entry.at, self.l10n.text("retired-when-unknown"))}</span>
                                 <span data-test="library-history-action">{self.history_action(&entry.action)}</span>
                                 <span data-test="library-history-outcome">{self.history_outcome(&entry.outcome)}</span>
                                 if let Some(detail) = &entry.detail {

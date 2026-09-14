@@ -2642,7 +2642,8 @@ pub struct RecordingHistoryEntry {
     pub at: u64,
     pub action: RecordingHistoryAction,
     pub outcome: RecordingHistoryOutcome,
-    /// Optional operation detail, such as a check finding or refusal reason.
+    /// Optional operation detail, such as check findings or repair outcomes;
+    /// refusal and failure reasons are carried by [`RecordingHistoryOutcome`].
     pub detail: Option<RecordingHistoryDetail>,
 }
 
