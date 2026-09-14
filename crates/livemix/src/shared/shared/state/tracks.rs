@@ -3762,12 +3762,15 @@ impl<'a> SharedState<'a> {
                 }
                 _ => None,
             });
-            recording.history.push(api::RecordingHistoryEntry {
-                at: crate::tracks::file::now_millis(),
-                action,
-                outcome,
-                detail,
-            });
+            recording.history.insert(
+                0,
+                api::RecordingHistoryEntry {
+                    at: crate::tracks::file::now_millis(),
+                    action,
+                    outcome,
+                    detail,
+                },
+            );
             true
         };
         if changed {
