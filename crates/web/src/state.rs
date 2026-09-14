@@ -6122,6 +6122,11 @@ impl Global {
             state.next_request.set(key.wrapping_add(1));
             let weak = Rc::downgrade(state);
             let optimistic = value.clone();
+            let message = match field {
+                api::ConfigField::Name => Message::RenamingRecording,
+                api::ConfigField::Folder => Message::MovingRecording,
+                _ => Message::UpdatingLibrary,
+            };
             let request = state
                 .channel
                 .borrow()
@@ -6135,36 +6140,30 @@ impl Global {
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else { return };
                         state.requests.borrow_mut().remove(&key);
+                        let rollback = || {
+                            Self::rollback_recording_config(
+                                &mut state.recordings.borrow_mut(),
+                                recording_id,
+                                field,
+                                &optimistic,
+                                previous.as_deref(),
+                            )
+                        };
                         match result
                             .and_then(|packet| packet.decode::<api::SetRecordingConfigResponse>())
                         {
                             Ok(response) if response.changed => {}
                             Ok(response) => {
-                                if let Some(recording) =
-                                    state.recordings.borrow_mut().get_mut(&recording_id)
-                                    && ((field == api::ConfigField::Name
-                                        && recording.name == optimistic)
-                                        || (field == api::ConfigField::Folder
-                                            && recording.folder == optimistic))
-                                {
-                                    if field == api::ConfigField::Name {
-                                        recording.name = previous.clone().unwrap_or_default();
-                                    } else {
-                                        recording.folder = previous.clone().unwrap_or_default();
-                                    }
-                                }
-                                let refusal = response
-                                    .refusal
-                                    .map(|r| format!("{r:?}"))
-                                    .unwrap_or_else(|| "unknown reason".into());
-                                state.errors.emit(Error::new(
-                                    Message::UpdatingLibrary,
-                                    format!("Recording update refused: {refusal}"),
-                                ));
+                                rollback();
+                                let _ = response.refusal;
+                                state
+                                    .errors
+                                    .emit(Error::new(message, "The desk refused this change"));
                             }
-                            Err(error) => state
-                                .errors
-                                .emit(Error::new(Message::UpdatingLibrary, error)),
+                            Err(error) => {
+                                rollback();
+                                state.errors.emit(Error::new(message, error));
+                            }
                         }
                     },
                 ))
@@ -6173,6 +6172,35 @@ impl Global {
                 state.requests.borrow_mut().insert(key, request);
             }
         });
+    }
+
+    /// Undo one optimistic library edit only while its value is still the
+    /// value sent by this request; a newer server update must win.
+    fn rollback_recording_config(
+        recordings: &mut HashMap<RecordingId, Recording>,
+        recording_id: RecordingId,
+        field: api::ConfigField,
+        optimistic: &str,
+        previous: Option<&str>,
+    ) -> bool {
+        let Some(recording) = recordings.get_mut(&recording_id) else {
+            return false;
+        };
+        let current = match field {
+            api::ConfigField::Name => &recording.name,
+            api::ConfigField::Folder => &recording.folder,
+            _ => return false,
+        };
+        if current != optimistic {
+            return false;
+        }
+        let old = previous.unwrap_or_default().to_owned();
+        match field {
+            api::ConfigField::Name => recording.name = old,
+            api::ConfigField::Folder => recording.folder = old,
+            _ => unreachable!(),
+        }
+        true
     }
 
     /// Ask for every recording the desk holds, whether or not a live take
@@ -6367,11 +6395,12 @@ impl PartialEq<Global> for Global {
 mod tests {
     use api::{
         BusId, Channel, ConfigField, ControllerId, DcaId, Direction, Insertion, Kind, Polarity,
-        PortId, Signal, Style,
+        PortId, RecordingId, Signal, Style,
     };
 
     use super::{
-        BTreeSet, Bus, Dca, Entry, Fader, Global, HashMap, Peaks, Port, StripLayoutConfig,
+        BTreeSet, Bus, Dca, Entry, Fader, Global, HashMap, Peaks, Port, Recording,
+        StripLayoutConfig,
     };
     use crate::error::ErrorSink;
 
@@ -6434,6 +6463,45 @@ mod tests {
 
     fn global() -> Global {
         Global::new(ErrorSink::new(yew::Callback::noop()))
+    }
+
+    #[test]
+    fn recording_config_rollback_ignores_a_stale_server_answer() {
+        let id = RecordingId::new(1);
+        let mut recordings = HashMap::new();
+        recordings.insert(
+            id,
+            Recording {
+                id,
+                file: "take.wav".into(),
+                rate: 48_000,
+                signal: Signal::Audio,
+                channels: 1,
+                format: api::SampleFormat::Float32,
+                frames: 1,
+                revision: 0,
+                started: 0,
+                name: "new".into(),
+                folder: String::new(),
+            },
+        );
+
+        assert!(!Global::rollback_recording_config(
+            &mut recordings,
+            id,
+            ConfigField::Name,
+            "old",
+            Some("before"),
+        ));
+        assert_eq!(recordings[&id].name, "new");
+        assert!(Global::rollback_recording_config(
+            &mut recordings,
+            id,
+            ConfigField::Name,
+            "new",
+            Some("before"),
+        ));
+        assert_eq!(recordings[&id].name, "before");
     }
 
     /// **The model says whether it has been filled in, and says no again the

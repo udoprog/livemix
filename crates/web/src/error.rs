@@ -142,6 +142,10 @@ pub(crate) enum Message {
     ReadingLibrary,
     #[display("Updating the library")]
     UpdatingLibrary,
+    #[display("Renaming a recording")]
+    RenamingRecording,
+    #[display("Moving a recording")]
+    MovingRecording,
 }
 
 impl Message {
@@ -180,6 +184,8 @@ impl Message {
             Message::RemovingRecording => "err-removing-recording",
             Message::ReadingLibrary => "err-reading-library",
             Message::UpdatingLibrary => "err-updating-library",
+            Message::RenamingRecording => "err-renaming-recording",
+            Message::MovingRecording => "err-moving-recording",
         }
     }
 }

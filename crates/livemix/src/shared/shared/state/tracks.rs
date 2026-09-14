@@ -5975,4 +5975,29 @@ mod tests {
         assert_eq!(library[0].uses[0].track_id, track_id);
         assert_eq!(library[0].uses.len(), 1, "{:?}", library[0].uses);
     }
+
+    #[test]
+    fn recording_config_reports_missing_and_changed_outcomes() {
+        let config = crate::config::Config::new();
+        let shared = Shared::from_config(&config, Arc::new(Memory::new())).unwrap();
+        let state = shared.shared();
+        let track_id = state.add_track(None, Insertion::PostFader).unwrap();
+        let missing = RecordingId::random();
+
+        assert!(!state.set_recording_config(
+            missing,
+            ConfigField::Name.key(),
+            Value::from(String::from("lost")),
+        ));
+
+        let (recording_id, _) = state
+            .begin_recording(track_id, 0, RATE, api::Signal::Audio, 1, 0)
+            .unwrap();
+        assert!(state.set_recording_config(
+            recording_id,
+            ConfigField::Name.key(),
+            Value::from(String::from("renamed")),
+        ));
+        assert_eq!(state.recording(recording_id).unwrap().name, "renamed");
+    }
 }
