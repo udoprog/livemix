@@ -1529,6 +1529,7 @@ impl Component for App {
                         direction: _,
                         rule,
                         enabled,
+                        failed,
                     }) => {
                         self.global.graph_links().borrow_mut().insert(
                             id,
@@ -1537,6 +1538,7 @@ impl Component for App {
                                 channel,
                                 rule,
                                 enabled,
+                                failed,
                             },
                         );
                     }

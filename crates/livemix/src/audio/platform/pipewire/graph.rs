@@ -50,7 +50,12 @@ pub(super) struct GraphLinkReconciler {
 
 impl Bridge {
     /// Record that a link we created has bound to a global id.
-    pub(super) fn note_graph_link_created(&mut self, object: GraphLinkObjectId, id: GlobalId) {
+    pub(super) fn note_graph_link_created(
+        &mut self,
+        client: &SharedClient,
+        object: GraphLinkObjectId,
+        id: GlobalId,
+    ) {
         if let Some(&(glid, ext_port)) = self.graph.by_object.get(&object)
             && let Some(live) = self
                 .graph
@@ -60,6 +65,7 @@ impl Bridge {
         {
             live.global = Some(id);
             self.graph.dirty = true;
+            client.shared().set_graph_link_failed(glid, false);
         }
     }
 
@@ -96,8 +102,17 @@ impl Bridge {
     }
 
     /// Record that a link we asked for was refused, so the next pass asks for
-    /// it again rather than believing it already made one.
-    pub(super) fn note_graph_link_failed(&mut self, object: GraphLinkObjectId, error: &str) {
+    /// it again rather than believing it already made one, and so the rule
+    /// behind it can be shown as refused rather than merely silent. Warns
+    /// once per problem rather than once per retry: a link that stays unable
+    /// to bind is asked for again every time the graph moves, and would
+    /// otherwise warn forever with nothing to show for it.
+    pub(super) fn note_graph_link_failed(
+        &mut self,
+        client: &SharedClient,
+        object: GraphLinkObjectId,
+        error: &str,
+    ) {
         let Some((glid, ext_port)) = self.graph.by_object.remove(&object) else {
             return;
         };
@@ -110,13 +125,15 @@ impl Bridge {
             self.graph.created.remove(&glid);
         }
 
-        tracing::warn!(
-            ?glid,
-            ?ext_port,
-            error,
-            "The daemon refused a link a rule asked for; it will be asked for \
-             again when the graph next moves"
-        );
+        if client.shared().set_graph_link_failed(glid, true) {
+            tracing::warn!(
+                ?glid,
+                ?ext_port,
+                error,
+                "The daemon refused a link a rule asked for; it will be asked for \
+                 again when the graph next moves"
+            );
+        }
     }
 
     /// Reconcile desired graph links and the external-port mirror against the
@@ -522,6 +539,33 @@ mod tests {
         Bridge::new(std::sync::Arc::default(), None)
     }
 
+    /// A client onto a `Shared` that already carries one persistent link, for
+    /// the passes that mark it failed or bound rather than only their own
+    /// bookkeeping.
+    fn shared_client_with_link(id: GraphLinkId, port: ApiPortId) -> crate::SharedClient {
+        let config = crate::config::Config::new();
+
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .expect("a shared state");
+
+        shared.shared().graph_links().lock().insert(
+            id,
+            crate::shared::GraphLink {
+                port,
+                channel: 0,
+                direction: api::Direction::Input,
+                rule: api::Rule::always(),
+                enabled: true,
+                failed: false,
+            },
+        );
+
+        shared.notify_client()
+    }
+
     /// **A link livemix made is livemix's to keep.**
     #[test]
     fn a_link_removed_from_under_us_is_made_again() {
@@ -603,6 +647,9 @@ mod tests {
         let rule = GraphLinkId::new(7);
         let ext = GlobalId::new(31);
         let object = GraphLinkObjectId::new(1);
+        let port = ApiPortId::new(9);
+
+        let client = shared_client_with_link(rule, port);
 
         bridge.graph.created.entry(rule).or_default().insert(
             ext,
@@ -614,7 +661,7 @@ mod tests {
 
         bridge.graph.by_object.insert(object, (rule, ext));
 
-        bridge.note_graph_link_failed(object, "unknown resource");
+        bridge.note_graph_link_failed(&client, object, "unknown resource");
 
         assert!(
             !bridge.graph.created.contains_key(&rule),
@@ -629,6 +676,44 @@ mod tests {
         assert!(
             !bridge.graph.dirty,
             "asking again is what the next graph change is for, not a loop"
+        );
+
+        assert!(
+            client.shared().graph_links().lock()[&rule].failed,
+            "the refusal reaches the rule itself, for the UI to show"
+        );
+    }
+
+    /// **A link that binds is not still shown as refused.** A retry that
+    /// finally succeeds clears the mark an earlier refusal left, rather than
+    /// leaving the UI pointing at a problem that is already over.
+    #[test]
+    fn a_link_that_binds_clears_an_earlier_refusal() {
+        let mut bridge = bridge();
+
+        let rule = GraphLinkId::new(7);
+        let ext = GlobalId::new(31);
+        let object = GraphLinkObjectId::new(1);
+        let port = ApiPortId::new(9);
+
+        let client = shared_client_with_link(rule, port);
+        client.shared().set_graph_link_failed(rule, true);
+
+        bridge.graph.created.entry(rule).or_default().insert(
+            ext,
+            LiveLink {
+                object,
+                global: None,
+            },
+        );
+
+        bridge.graph.by_object.insert(object, (rule, ext));
+
+        bridge.note_graph_link_created(&client, object, GlobalId::new(64));
+
+        assert!(
+            !client.shared().graph_links().lock()[&rule].failed,
+            "the refusal is cleared once the link actually binds"
         );
     }
 }

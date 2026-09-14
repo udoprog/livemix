@@ -2167,6 +2167,8 @@ pub struct GraphLinkUpdatedEvent {
     pub direction: Direction,
     pub rule: Rule,
     pub enabled: bool,
+    /// Whether the daemon is currently refusing the link this rule asks for.
+    pub failed: bool,
 }
 
 /// A graph link has been removed.

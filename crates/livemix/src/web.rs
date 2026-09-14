@@ -1167,6 +1167,7 @@ async fn handler(
                             direction: gl.direction,
                             rule: gl.rule.clone(),
                             enabled: gl.enabled,
+                            failed: gl.failed,
                         },
                     ))?;
                 }

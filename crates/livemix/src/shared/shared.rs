@@ -1125,10 +1125,19 @@ impl<'a> SharedState<'a> {
             let ports = self.inner.ports.lock();
 
             let Some(p) = ports.get(&port) else {
+                tracing::warn!(
+                    ?port,
+                    "Asked for a persistent link on a port that does not exist"
+                );
                 return;
             };
 
             if channel as usize >= p.kind.channels() + usize::from(p.midi_enabled) {
+                tracing::warn!(
+                    ?port,
+                    channel,
+                    "Asked for a persistent link on a channel the port does not have"
+                );
                 return;
             }
 
@@ -1140,6 +1149,7 @@ impl<'a> SharedState<'a> {
                     direction: p.direction,
                     rule,
                     enabled: true,
+                    failed: false,
                 },
             );
         }
@@ -1223,6 +1233,30 @@ impl<'a> SharedState<'a> {
         if let Some(port) = moved {
             self.notify(ClientEvent::GraphLinkUpdated(port, id));
         }
+    }
+
+    /// Record whether the daemon is currently refusing a persistent link, so
+    /// the UI can show it rather than only a log line. Returns whether this
+    /// is a change from what was last recorded, so a caller can warn once per
+    /// problem rather than once per retry.
+    pub(crate) fn set_graph_link_failed(&self, id: GraphLinkId, failed: bool) -> bool {
+        let port = {
+            let mut graph_links = self.inner.graph_links.lock();
+
+            let Some(gl) = graph_links.get_mut(&id) else {
+                return false;
+            };
+
+            if gl.failed == failed {
+                return false;
+            }
+
+            gl.failed = failed;
+            gl.port
+        };
+
+        self.notify(ClientEvent::GraphLinkUpdated(port, id));
+        true
     }
 
     /// Record a node seen in the graph.
@@ -1814,6 +1848,10 @@ pub(crate) struct GraphLink {
     pub(crate) direction: Direction,
     pub(crate) rule: Rule,
     pub(crate) enabled: bool,
+    /// Whether the daemon is currently refusing the link this rule asks for.
+    /// Cleared once the link binds; retried automatically whenever the graph
+    /// moves.
+    pub(crate) failed: bool,
 }
 
 /// What the driver says about its clock, as the backend last reported it.

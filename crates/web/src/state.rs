@@ -1157,6 +1157,8 @@ pub(crate) struct GraphLink {
     pub(crate) channel: u32,
     pub(crate) rule: Rule,
     pub(crate) enabled: bool,
+    /// Whether the daemon is currently refusing the link this rule asks for.
+    pub(crate) failed: bool,
 }
 
 /// One target's latest magnitudes, holding every analyzed channel end to end.
@@ -2481,6 +2483,7 @@ impl Global {
                     channel,
                     rule,
                     enabled: true,
+                    failed: false,
                 },
             );
 

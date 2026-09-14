@@ -195,6 +195,7 @@ fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
                 "node.name = \"Midi-Bridge\" and port.alias = \"Midi Through:Midi Through Port-0\"",
             )?,
             enabled: true,
+            failed: false,
         },
     );
 

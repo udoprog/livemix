@@ -443,13 +443,14 @@ impl<'a> AudioBackend<'a> {
                     self.bridge.graph.dirty = true;
                 }
                 StreamEvent::GraphLinkCreated { object, id } => {
-                    self.bridge.note_graph_link_created(object, id);
+                    self.bridge.note_graph_link_created(self.client, object, id);
                 }
                 StreamEvent::GraphLinkRemoved { object } => {
                     self.bridge.note_graph_link_removed(object);
                 }
                 StreamEvent::GraphLinkFailed { object, error } => {
-                    self.bridge.note_graph_link_failed(object, &error);
+                    self.bridge
+                        .note_graph_link_failed(self.client, object, &error);
                 }
                 StreamEvent::GraphSettingsChanged => {
                     publish_graph_clock(self.client, &self.stream);

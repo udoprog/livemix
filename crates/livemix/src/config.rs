@@ -1125,6 +1125,7 @@ impl GraphLink {
             direction: self.direction,
             rule: self.rule.clone(),
             enabled: self.enabled,
+            failed: false,
         }
     }
 }

@@ -4819,6 +4819,7 @@ mod tests {
                 direction: Direction::Input,
                 rule: rule.clone(),
                 enabled: true,
+                failed: false,
             });
 
             let bytes = musli::descriptive::to_vec(&event).expect("an event encodes");

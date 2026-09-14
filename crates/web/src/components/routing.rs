@@ -3682,6 +3682,7 @@ mod tests {
                 channel: 0,
                 rule: Rule::equals("node.name", "Minilab3"),
                 enabled: true,
+                failed: false,
             },
         )]);
 
