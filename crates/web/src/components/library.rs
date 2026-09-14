@@ -883,6 +883,26 @@ impl Component for Library {
             Msg::Checked(id, response) => {
                 self.checking.remove(&id);
 
+                let outcome = response
+                    .refusal
+                    .map(api::RecordingHistoryOutcome::Refused)
+                    .unwrap_or(api::RecordingHistoryOutcome::Succeeded);
+                Rc::make_mut(self.history.entry(id).or_default()).push(
+                    api::RecordingHistoryEntry {
+                        at: js_sys::Date::now() as u64,
+                        action: api::RecordingHistoryAction::Checked,
+                        outcome,
+                        reason: response.refusal.map(|reason| match reason {
+                            api::ActionRefusal::Recording => "recording".into(),
+                            api::ActionRefusal::Missing => "missing".into(),
+                            api::ActionRefusal::Removed => "removed".into(),
+                            api::ActionRefusal::Unreadable => "unreadable".into(),
+                            api::ActionRefusal::Busy => "busy".into(),
+                            api::ActionRefusal::Failed => "failed".into(),
+                        }),
+                    },
+                );
+
                 if !response.checked {
                     let message = self.check_refusal_text(response.refusal).to_string();
 
