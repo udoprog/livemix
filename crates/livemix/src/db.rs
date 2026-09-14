@@ -2837,7 +2837,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     }
 
     let mut q = r.select_recording_history.query()?;
-    while let Some((id, at, action, outcome, reason)) = q.next()? {
+    while let Some((id, at, action, outcome, detail_json)) = q.next()? {
         let Some(recording) = recordings.get_mut(&id) else {
             continue;
         };
@@ -2852,15 +2852,16 @@ fn load_all(r: &mut Read) -> Result<Config> {
             );
             continue;
         };
-        let detail = reason
-            .map(|reason| match musli::json::from_str(&reason) {
+        let detail = match detail_json {
+            None => None,
+            Some(detail) => match musli::json::from_str(&detail) {
                 Ok(detail) => Some(detail),
                 Err(error) => {
                     tracing::warn!(?id, ?error, "Skipping unreadable recording history detail");
-                    None
+                    continue;
                 }
-            })
-            .flatten();
+            },
+        };
         recording.history.push(api::RecordingHistoryEntry {
             at: at.max(0) as u64,
             action,
