@@ -183,7 +183,7 @@ async fn import(
     let files = shared.shared().track_files();
 
     if files.is_unset() {
-        return (StatusCode::CONFLICT, "nowhere to keep recordings").into_response();
+        return StatusCode::CONFLICT.into_response();
     }
 
     let recording_id = api::RecordingId::random();
@@ -199,11 +199,11 @@ async fn import(
         Ok(Ok(imported)) => imported,
         Ok(Err(error)) => {
             tracing::warn!(?error, "Could not import a take");
-            return (StatusCode::BAD_REQUEST, "not a take livemix can read").into_response();
+            return StatusCode::BAD_REQUEST.into_response();
         }
         Err(error) => {
             tracing::error!(?error, "Could not import a take");
-            return (StatusCode::INTERNAL_SERVER_ERROR, "import failed").into_response();
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
 
@@ -218,7 +218,7 @@ async fn import(
         .import_recording(recording_id, track_id, import.at, &imported, started)
         .is_none()
     {
-        return (StatusCode::NOT_FOUND, "no such lane").into_response();
+        return StatusCode::NOT_FOUND.into_response();
     }
 
     StatusCode::NO_CONTENT.into_response()
