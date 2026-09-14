@@ -1758,6 +1758,17 @@ pub struct AuditionNoteRequest {
 #[derive(Debug, Encode, Decode)]
 pub struct RestartRequest;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum RestartRefusal {
+    LaunchFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct RestartResponse {
+    pub refusal: Option<RestartRefusal>,
+}
+
 /// Show the server's log directory in its own machine's file browser.
 #[derive(Debug, Encode, Decode)]
 pub struct OpenLogsRequest;

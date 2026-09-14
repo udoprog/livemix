@@ -532,7 +532,7 @@ api::define! {
     pub type Restart;
     impl Endpoint for Restart {
         impl Request for RestartRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = RestartResponse;
     }
 
     pub type AddTrack;
@@ -4425,6 +4425,7 @@ mod tests {
         ParseRawIdError, PluginId, PortId, PortUpdatedEvent, RawId, RecordingReapEvent,
         RemoveRetiredTake, RemoveRetiredTakes, RemoveSessionResponse, RestoreRetiredTake,
         RetiredTakeResponse, Rule, SendToSessionResponse, SessionId, SessionItem, SessionRefusal,
+        SetAutostartResponse,
         SetSessionConfigResponse, Signal, StateEvent, Style, SurfaceId, TrackActionRefusal,
         TrackActionResponse, TrackBatchResponse, TrackCapture, TrackTarget, ValueExt, WindowId,
         peak_bucket, peak_level, spectrum_band, value_from_json,
@@ -4513,6 +4514,16 @@ mod tests {
         assert_eq!(batch_back.refused, batch.refused);
         assert_eq!(batch_back.refusals, batch.refusals);
         assert_eq!(batch_back.refusals, all);
+    }
+
+    #[test]
+    fn autostart_refusals_are_stable_wire_values() {
+        let response = SetAutostartResponse {
+            refusal: Some(super::AutostartRefusal::WritingEntry),
+        };
+        let bytes = musli::descriptive::to_vec(&response).unwrap();
+        let decoded: SetAutostartResponse = musli::descriptive::from_slice(&bytes).unwrap();
+        assert_eq!(decoded, response);
     }
 
     #[test]

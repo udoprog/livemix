@@ -100,6 +100,8 @@ pub(crate) enum Message {
     UpdatingConfig,
     #[display("Setting desktop autostart")]
     SettingAutostart,
+    #[display("Restarting livemix")]
+    Restarting,
     #[display("Desktop autostart is unavailable")]
     AutostartUnsupported,
     #[display("Could not resolve the executable for desktop autostart")]
@@ -217,6 +219,7 @@ impl Message {
             Message::UpdatingPlugins => "err-updating-plugins",
             Message::UpdatingConfig => "err-updating-config",
             Message::SettingAutostart => "err-setting-autostart",
+            Message::Restarting => "err-restarting",
             Message::AutostartUnsupported => "err-autostart-unsupported",
             Message::AutostartResolvingExecutable => "err-autostart-executable",
             Message::AutostartCreatingDirectory => "err-autostart-directory",

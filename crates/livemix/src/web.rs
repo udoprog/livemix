@@ -52,6 +52,14 @@ fn autostart_refusal(error: &autostart::SetError) -> api::AutostartRefusal {
     }
 }
 
+fn launch_restart() -> anyhow::Result<()> {
+    std::process::Command::new(std::env::current_exe()?)
+        .args(std::env::args_os().skip(1))
+        .spawn()
+        .map(|_| ())
+        .map_err(Into::into)
+}
+
 #[cfg(test)]
 mod concurrent_take_tests;
 
@@ -2724,10 +2732,19 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 }
 
-                outgoing.write(api::Empty);
+                let refusal = match launch_restart() {
+                    Ok(()) => {
+                        tracing::info!("Restart requested by a client; child launched");
+                        self.stopping.ask(crate::Exit::Quit);
+                        None
+                    }
+                    Err(error) => {
+                        tracing::warn!("Failed to launch restart child: {error}");
+                        Some(api::RestartRefusal::LaunchFailed)
+                    }
+                };
 
-                tracing::info!("Restart requested by a client");
-                self.stopping.ask(crate::Exit::Restart);
+                outgoing.write(api::RestartResponse { refusal });
             }
             api::Request::OpenLogs => {
                 if incoming.read::<api::OpenLogsRequest>().is_none() {

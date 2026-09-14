@@ -2114,6 +2114,7 @@ err-decoding-samples = Decoding output samples
 err-updating-plugins = Updating plugin chain
 err-updating-config = Updating channel configuration
 err-setting-autostart = Setting desktop autostart
+err-restarting = Could not restart livemix
 err-autostart-unsupported = Desktop autostart is unavailable
 err-autostart-executable = Could not resolve the executable for desktop autostart
 err-autostart-directory = Could not create the desktop autostart folder

@@ -5534,7 +5534,31 @@ impl Global {
     /// Ask the server to stop and start again from the executable on disk.
     #[inline]
     pub(crate) fn restart(&self) {
-        self.send(Message::UpdatingConfig, api::RestartRequest);
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RestartRequest)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else { return };
+                        state.requests.borrow_mut().remove(&key);
+                        match result.and_then(|packet| packet.decode::<api::RestartResponse>()) {
+                            Ok(response) if response.refusal.is_none() => {}
+                            Ok(_) => state.errors.emit(Error::bare(Message::Restarting)),
+                            Err(error) => state.errors.emit(Error::new(Message::Restarting, error)),
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     /// Ask the server to show its log directory on its own machine.
@@ -6745,7 +6769,7 @@ mod tests {
 
     use super::{
         BTreeSet, Bus, Dca, Entry, Fader, Global, HashMap, Peaks, Port, Recording,
-        StripLayoutConfig, classify_session_response, classify_track_response,
+        StripLayoutConfig, autostart_message, classify_session_response, classify_track_response,
     };
     use crate::error::ErrorSink;
     use crate::error::Message;
@@ -6784,6 +6808,18 @@ mod tests {
         let transport =
             classify_track_response::<api::TrackActionResponse, _>(Err(()), |_| true, message);
         assert!(matches!(transport, Err(Message::JoiningTakes)));
+    }
+
+    #[test]
+    fn autostart_refusals_map_to_actionable_messages() {
+        assert_eq!(
+            autostart_message(api::AutostartRefusal::WritingEntry),
+            Message::AutostartWritingEntry
+        );
+        assert_eq!(
+            autostart_message(api::AutostartRefusal::Unsupported),
+            Message::AutostartUnsupported
+        );
     }
 
     #[test]
