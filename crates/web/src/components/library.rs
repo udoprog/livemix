@@ -74,6 +74,7 @@ pub(crate) struct Library {
     narrow: bool,
     import_input: NodeRef,
     importing: usize,
+    import_problem: Option<AttrValue>,
     rebuilding_peaks: HashSet<RecordingId>,
     checking: HashSet<RecordingId>,
     checks: HashMap<RecordingId, api::CheckRecordingResponse>,
@@ -622,6 +623,7 @@ impl Component for Library {
             narrow: false,
             import_input: NodeRef::default(),
             importing: 0,
+            import_problem: None,
             rebuilding_peaks: HashSet::new(),
             checking: HashSet::new(),
             checks: HashMap::new(),
@@ -707,6 +709,7 @@ impl Component for Library {
                 true
             }
             Msg::ImportSucceeded(id, folder) => {
+                self.import_problem = None;
                 self.importing = self.importing.saturating_sub(1);
 
                 if !folder.is_empty() {
@@ -718,6 +721,7 @@ impl Component for Library {
             }
             Msg::ImportFailed => {
                 self.importing = self.importing.saturating_sub(1);
+                self.import_problem = Some(self.l10n.text("err-import-failed"));
                 true
             }
             Msg::RebuildPeaks(id) => {
@@ -937,6 +941,9 @@ impl Component for Library {
                             )}
                         </span>
                     }
+                    {self.import_problem.as_ref().map(|message| html! {
+                        <ProblemMark message={message.clone()} test="library-import-problem" />
+                    })}
                 </row>
 
                 <div class="library-list">

@@ -23,8 +23,8 @@ use crate::l10n::{L10n, args};
 use crate::state::{self, Change, GlobalSamples, Listener};
 use crate::travel::Travel;
 use crate::ui::{
-    Help, OpenWindows, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingSignal,
-    RulesFilter, SizeWatch, WindowKind,
+    Help, OpenWindows, ProblemMark, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind,
+    RoutingSignal, RulesFilter, SizeWatch, WindowKind,
 };
 use crate::{Global, gain};
 
@@ -99,6 +99,7 @@ pub(crate) enum Msg {
     SetSamples(GlobalSamples),
     Import,
     Imported,
+    ImportFailed(AttrValue),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -139,6 +140,7 @@ pub(crate) struct Config {
     size: SizeWatch,
     narrow: bool,
     import_input: NodeRef,
+    import_problem: Option<AttrValue>,
 }
 
 impl Component for Config {
@@ -194,6 +196,7 @@ impl Component for Config {
             size: SizeWatch::new(),
             narrow: false,
             import_input: NodeRef::default(),
+            import_problem: None,
         }
     }
 
@@ -531,8 +534,12 @@ impl Component for Config {
 
                 let at = self.global.transport().borrow().transport.position;
 
-                self.import(track_id, at, &file);
+                self.import(ctx, track_id, at, &file);
                 false
+            }
+            Msg::ImportFailed(problem) => {
+                self.import_problem = Some(problem);
+                true
             }
             Msg::ToggleMidiEnabled => {
                 if let Some(midi_enabled) = self.identity(ctx).and_then(|id| id.midi_enabled) {
@@ -1573,6 +1580,9 @@ impl Component for Config {
                 {track_capture_field}
                 {track_format_fields}
                 {track_import_field}
+                {self.import_problem.as_ref().map(|message| html! {
+                    <ProblemMark message={message.clone()} test="config-import-problem" />
+                })}
                 {signal_fields}
                 {external_fields}
                 {connect_field}
@@ -2239,12 +2249,12 @@ impl Config {
     }
 
     /// Send a file to the server, to become a take on `track_id` at `at`.
-    fn import(&self, track_id: TrackId, at: u64, file: &web_sys::File) {
+    fn import(&self, ctx: &Context<Self>, track_id: TrackId, at: u64, file: &web_sys::File) {
         let request = match web_sys::XmlHttpRequest::new() {
             Ok(request) => request,
             Err(error) => {
-                self.errors
-                    .emit(Error::new(Message::ImportingConfig, format!("{error:?}")));
+                ctx.link()
+                    .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
                 return;
             }
         };
@@ -2252,17 +2262,20 @@ impl Config {
         let url = format!("/tracks/import?track={track_id}&at={at}");
 
         if let Err(error) = request.open_with_async("POST", &url, true) {
-            self.errors
-                .emit(Error::new(Message::ImportingConfig, format!("{error:?}")));
+            ctx.link()
+                .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
             return;
         }
 
-        let errors = self.errors.clone();
+        let link = ctx.link().clone();
+        let l10n = self.l10n.clone();
         let watching = request.clone();
 
         let onload = Closure::<dyn FnMut()>::new(move || {
             if !(200..300).contains(&watching.status().unwrap_or(0)) {
-                errors.emit(Error::bare(import_message(watching.status().unwrap_or(0))));
+                link.send_message(Msg::ImportFailed(
+                    l10n.text(import_message(watching.status().unwrap_or(0)).key()),
+                ));
             }
         });
 
@@ -2271,8 +2284,8 @@ impl Config {
         onload.forget();
 
         if let Err(error) = request.send_with_opt_blob(Some(file)) {
-            self.errors
-                .emit(Error::new(Message::ImportingConfig, format!("{error:?}")));
+            ctx.link()
+                .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
         }
     }
 }
