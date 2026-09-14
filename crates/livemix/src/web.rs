@@ -2899,7 +2899,12 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let response = if shared.track_files().is_unset() {
+                let response = if shared.recording(request.recording_id).is_none() {
+                    api::RevealResponse {
+                        revealed: false,
+                        refusal: Some(api::RevealRefusal::MissingRecording),
+                    }
+                } else if shared.track_files().is_unset() || !shared.tracks_directory().is_dir() {
                     api::RevealResponse {
                         revealed: false,
                         refusal: Some(api::RevealRefusal::MissingDirectory),

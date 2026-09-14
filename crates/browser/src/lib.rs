@@ -22,7 +22,7 @@ pub fn reveal(path: &std::path::Path) -> blocking::TaskHandle<Result<(), LaunchE
 #[derive(Debug)]
 pub enum LaunchError {
     Spawn(std::io::Error),
-    Exit,
+    Exit(std::process::ExitStatus),
 }
 
 /// Hand one thing to whatever the desktop nominates to open it, and wait for the
@@ -64,7 +64,7 @@ fn launch_command(
             tracing::debug!("Opened {}", what());
             Ok(())
         }
-        Ok(_) => Err(LaunchError::Exit),
+        Ok(status) => Err(LaunchError::Exit(status)),
         Err(error) => Err(LaunchError::Spawn(error)),
     }
 }
@@ -81,7 +81,7 @@ mod tests {
         ));
         assert!(matches!(
             launch_command("false", "x".as_ref(), || "x".into()),
-            Err(LaunchError::Exit)
+            Err(LaunchError::Exit(_))
         ));
     }
 }
