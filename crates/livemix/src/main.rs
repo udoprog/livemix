@@ -128,10 +128,25 @@ mod restart_tests {
 
     #[test]
     fn restart_wait_gate_blocks_until_parent_closes() {
-        let (tx, rx) = mpsc::channel();
-        let join = thread::spawn(move || wait_restart_parent(&mut Gate(rx)));
-        assert!(tx.send(()).is_ok());
-        assert!(join.join().unwrap().is_ok());
+        let (gate_tx, gate_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let join = thread::spawn(move || {
+            let result = wait_restart_parent(&mut Gate(gate_rx));
+            done_tx.send(result).unwrap();
+        });
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_millis(20))
+                .is_err()
+        );
+        drop(gate_tx);
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap()
+                .is_ok()
+        );
+        join.join().unwrap();
     }
 }
 
