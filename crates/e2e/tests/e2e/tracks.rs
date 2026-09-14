@@ -3449,6 +3449,9 @@ const TAKE_SHADOW: &str = "[data-test='take-shadow']";
 /// The take of a stack that carries no [`TAKE_SHADOW`] of its own: the one in
 /// front, since nothing in the stack outranks it.
 const UNSHADOWED_TAKE: &str = "[data-test='take']:not(:has([data-test='take-shadow']))";
+/// The take a [`TAKE_SHADOW`] falls on: the one behind, since something in
+/// the stack outranks it.
+const SHADOWED_TAKE: &str = "[data-test='take']:has([data-test='take-shadow'])";
 
 /// **An unjoined overlap covers the take behind it, and muting the one in
 /// front uncovers it.** `play()` in the audio store never mixes two
@@ -3474,6 +3477,15 @@ pub async fn a_take_covered_by_the_one_in_front_is_shadowed(
 
     driver.wait_count(TAKE, 2).await?;
     driver.wait_count(TAKE_SHADOW, 1).await?;
+
+    let front_top = driver.find_one_by(UNSHADOWED_TAKE).await?.rect().await?.y;
+    let behind_top = driver.find_one_by(SHADOWED_TAKE).await?.rect().await?.y;
+
+    ensure!(
+        front_top < behind_top,
+        "the take in front should draw in the stack's top row: front at {front_top}, \
+         behind at {behind_top}"
+    );
 
     driver.snapshot("take-shadowed-by-overlap").await?;
 
