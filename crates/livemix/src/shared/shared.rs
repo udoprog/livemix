@@ -1,5 +1,6 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::mem;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
@@ -788,10 +789,15 @@ impl<'a> SharedState<'a> {
     }
 
     /// Say whether saving configuration to disk is currently failing, and
-    /// roughly why. `None` once a save has succeeded again.
+    /// roughly why. `None` once a save has succeeded again. Answers with
+    /// whatever this replaced, so a caller can tell a fresh problem, or one
+    /// that changed kind, from a retry repeating what it already said.
     #[inline]
-    pub(crate) fn set_persist_problem(&self, problem: Option<api::PersistProblem>) {
-        *self.inner.persist_problem.lock() = problem;
+    pub(crate) fn set_persist_problem(
+        &self,
+        problem: Option<api::PersistProblem>,
+    ) -> Option<api::PersistProblem> {
+        mem::replace(&mut *self.inner.persist_problem.lock(), problem)
     }
 
     /// Whether saving configuration to disk is currently failing, and

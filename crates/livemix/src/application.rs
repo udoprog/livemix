@@ -753,15 +753,29 @@ where
                 () = flush.as_mut() => {
                     match db.flush(&client).await {
                         Ok(()) => {
-                            client.shared().set_persist_problem(None);
+                            let was_failing = client.shared().set_persist_problem(None).is_some();
+
+                            if was_failing {
+                                tracing::info!("Persisting configuration recovered");
+                            }
+
                             last_write = Some(time::Instant::now());
                         }
                         Err(error) => {
                             let problem = crate::db::classify_persist_error(&error);
+                            let previous = client.shared().set_persist_problem(Some(problem));
 
-                            tracing::error!(?problem, "Failed to persist configuration: {error}");
-
-                            client.shared().set_persist_problem(Some(problem));
+                            // Report the start of a problem and a change of
+                            // kind, not a retry still failing the same way --
+                            // otherwise a disk that stays full logs one line
+                            // every `FLUSH_INTERVAL` for as long as it does,
+                            // burying the very log the note sends people to.
+                            if previous != Some(problem) {
+                                tracing::error!(
+                                    ?problem,
+                                    "Failed to persist configuration: {error}"
+                                );
+                            }
 
                             // The batch this attempt owed is still owed --
                             // `Db::flush` only clears it once written. Try

@@ -3273,6 +3273,88 @@ mod tests {
         Ok(())
     }
 
+    /// The state a `PersistUpdated` event is built from -- `Shared`'s own
+    /// `persist_problem`, the same cell `web.rs` reads to decide whether to
+    /// broadcast -- carries the classified problem for as long as a flush
+    /// keeps failing, and goes back to `None` the moment one lands. This is
+    /// the whole of what a client is told: `web.rs` only turns whatever this
+    /// holds into `api::PersistEvent { problem: shared.persist_problem() }`,
+    /// so proving this is proving that.
+    #[tokio::test]
+    async fn shared_state_carries_the_problem_until_a_flush_recovers() -> Result<()> {
+        let path = memory_db();
+        let db = Db::open(&path)?.without_default_desk();
+        let config = db.load().await?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let client = shared.notify_client();
+
+        assert_eq!(
+            client.shared().persist_problem(),
+            None,
+            "nothing has gone wrong yet"
+        );
+
+        client
+            .shared()
+            .set_config(ConfigField::Meters.key(), stored(r#"{"version":1}"#));
+        assert!(db.drain(&client));
+
+        let blocker = OpenOptions::new()
+            .read_write()
+            .no_mutex()
+            .uri()
+            .open(&path)?;
+        blocker.execute("BEGIN EXCLUSIVE")?;
+
+        let error = db
+            .flush(&client)
+            .await
+            .expect_err("a write against a lock nobody released must fail");
+        let problem = classify_persist_error(&error);
+        let previous = client.shared().set_persist_problem(Some(problem));
+
+        assert_eq!(previous, None, "the first failure replaces no problem");
+        assert_eq!(
+            client.shared().persist_problem(),
+            Some(problem),
+            "a client asking now must be told a save is failing"
+        );
+        assert_eq!(
+            api::PersistEvent {
+                problem: client.shared().persist_problem()
+            },
+            api::PersistEvent {
+                problem: Some(problem)
+            },
+            "which is exactly the event web.rs would broadcast"
+        );
+
+        blocker.execute("COMMIT")?;
+        db.flush(&client).await?;
+
+        let previous = client.shared().set_persist_problem(None);
+        assert_eq!(
+            previous,
+            Some(problem),
+            "recovering replaces the problem that was there"
+        );
+        assert_eq!(
+            client.shared().persist_problem(),
+            None,
+            "a client asking now must be told saving is fine again"
+        );
+        assert_eq!(
+            api::PersistEvent {
+                problem: client.shared().persist_problem()
+            },
+            api::PersistEvent::default(),
+            "which is exactly the event web.rs would broadcast to clear it"
+        );
+
+        Ok(())
+    }
+
     /// What a person can be told about a failed write is read off the real
     /// [`sqll::Error`] in its chain, not guessed from the outermost message.
     #[test]
