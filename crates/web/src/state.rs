@@ -2288,49 +2288,6 @@ impl Global {
         self.when_open(move |state| GlobalState::dispatch(state, message, body));
     }
 
-    /// **Send one, and say when the desk has done it.** For a request whose
-    /// effect something is about to ask about: the desk answers these off a
-    /// blocking task, so a question sent behind one can be answered before the
-    /// work it asks about has happened.
-    fn when_done<T>(&self, message: Message, body: T, done: Callback<()>)
-    where
-        T: musli_web::api::Request + 'static,
-    {
-        self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
-
-            let weak = Rc::downgrade(state);
-
-            let request = state
-                .channel
-                .borrow()
-                .request()
-                .body(body)
-                .on_raw_packet(Callback::from(
-                    move |result: Result<ws::RawPacket, ws::Error>| {
-                        let Some(state) = weak.upgrade() else {
-                            return;
-                        };
-
-                        state.requests.borrow_mut().remove(&key);
-
-                        if let Err(error) = result {
-                            state.errors.emit(Error::new(message, error));
-                            return;
-                        }
-
-                        done.emit(());
-                    },
-                ))
-                .send();
-
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
-        });
-    }
-
     fn restore_retired_result(&self, file: String, done: Callback<api::RetiredTakeResponse>) {
         self.when_open(move |state| {
             let key = state.next_request.get();

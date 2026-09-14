@@ -204,7 +204,6 @@ pub(crate) enum Msg {
     ArmRemoveRetired(Option<RetiredTarget>),
     RemoveRetired(RetiredTarget),
     RestoreRetired(String),
-    RetiredChanged,
     RetiredResult(String, api::RetiredTakeResponse),
     RetiredAllResult(api::RetiredTakeResponse),
 }
@@ -959,10 +958,6 @@ impl Component for Settings {
                     });
                 self.global.restore_retired_take(file, done);
                 true
-            }
-            Msg::RetiredChanged => {
-                self.ask_retired(ctx);
-                false
             }
             Msg::RetiredResult(file, response) => {
                 update_retired_problem(&mut self.retired_problems, &file, response.refusal);
