@@ -501,6 +501,19 @@ pub(crate) fn open(storage: &dyn Storage, path: &Path) -> Result<Reader> {
         .with_context(|| anyhow::anyhow!("Reading the header of {}", path.display()))
 }
 
+/// **Whether `error` -- as [`open`], [`rebuild_peaks`], or [`check`] returns
+/// it -- says the file itself is not there**, as opposed to being there but
+/// unreadable or otherwise broken. [`open`] wraps the underlying
+/// `std::io::Error` in context on its way up rather than losing it, so this
+/// walks the whole chain rather than looking only at the outermost cause.
+pub(crate) fn is_missing(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
 /// Read `frames` frames of a take, starting `offset` frames in, interleaved.
 pub(crate) fn read_frames(
     reader: &mut Reader,

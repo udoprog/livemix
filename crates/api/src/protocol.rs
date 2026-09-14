@@ -2488,6 +2488,13 @@ pub struct RecordingUpdatedEvent {
     /// The library's organizing tag for this recording. Empty means unfiled.
     #[musli(default)]
     pub folder: String,
+    /// **Whether this recording already looks broken**, checked once as this
+    /// event itself is built rather than left for a reader to discover by
+    /// trying to play, rebuild, or check it. `None` most of the time; a live
+    /// take (still being written) never carries one, since its file is
+    /// naturally still growing. See [`ActionRefusal`].
+    #[musli(default)]
+    pub problem: Option<ActionRefusal>,
 }
 
 /// A recording is gone, and so is its file.
@@ -2661,12 +2668,21 @@ pub struct RebuildPeaksRequest {
 /// [`RebuildPeaksResponse`], [`CheckRecordingResponse`] and
 /// [`RepairRecordingResponse`] all name their refusal this same way, so one
 /// mark and one set of reasons cover every place that can start one of these.
+/// Also what [`RecordingUpdatedEvent::problem`] carries when a recording
+/// already looks broken before anyone tries one of these at all -- today,
+/// only ever [`Self::Missing`], from the one check cheap enough to run on
+/// every sync: whether the file is there.
 #[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum ActionRefusal {
     /// The recording is still being written.
     Recording,
-    /// The recording names no take, or its file could not be read.
+    /// The recording names no take, or its file is nowhere to be found on
+    /// disk. Fixed only by restoring it from the retired list, or by
+    /// removing the take -- never by a rebuild, check, or repair, which all
+    /// need a file to read.
+    Missing,
+    /// The file is there, but could not be opened or read as a WAV.
     Unreadable,
     /// The same action on this file is already running -- started by this
     /// same request racing another, or a second one arriving while this one

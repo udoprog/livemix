@@ -259,6 +259,7 @@ impl Library {
     fn rebuild_refusal_text(&self, refusal: Option<api::ActionRefusal>) -> AttrValue {
         self.l10n.text(match refusal {
             Some(api::ActionRefusal::Recording) => "library-rebuild-refused-recording",
+            Some(api::ActionRefusal::Missing) => "library-rebuild-refused-missing",
             Some(api::ActionRefusal::Unreadable) => "library-rebuild-refused-unreadable",
             Some(api::ActionRefusal::Busy) => "library-rebuild-refused-busy",
             Some(api::ActionRefusal::Failed) | None => "library-rebuild-refused-failed",
@@ -270,6 +271,7 @@ impl Library {
     fn check_refusal_text(&self, refusal: Option<api::ActionRefusal>) -> AttrValue {
         self.l10n.text(match refusal {
             Some(api::ActionRefusal::Recording) => "library-check-refused-recording",
+            Some(api::ActionRefusal::Missing) => "library-check-refused-missing",
             Some(api::ActionRefusal::Unreadable) => "library-check-refused-unreadable",
             Some(api::ActionRefusal::Busy) => "library-check-refused-busy",
             Some(api::ActionRefusal::Failed) | None => "library-check-refused-failed",
@@ -281,6 +283,7 @@ impl Library {
     fn repair_refusal_text(&self, reason: api::ActionRefusal) -> AttrValue {
         self.l10n.text(match reason {
             api::ActionRefusal::Recording => "library-repair-refused-recording",
+            api::ActionRefusal::Missing => "library-repair-refused-missing",
             api::ActionRefusal::Unreadable => "library-repair-refused-unreadable",
             api::ActionRefusal::Busy => "library-repair-refused-busy",
             api::ActionRefusal::Failed => "library-repair-refused-failed",

@@ -1142,7 +1142,7 @@ async fn handler(
                         continue;
                     };
 
-                    server.broadcast(recording_event(&recording))?;
+                    server.broadcast(recording_event(&shared, &recording))?;
                 }
                 ClientEvent::RecordingRemoved(recording_id) => {
                     server.broadcast(api::StateEvent::RecordingRemoved(
@@ -1525,7 +1525,7 @@ async fn handler(
     }
 
     /// The wire form of one recording.
-    fn recording_event(r: &shared::Recording) -> api::StateEvent {
+    fn recording_event(shared: &shared::SharedState<'_>, r: &shared::Recording) -> api::StateEvent {
         api::StateEvent::RecordingUpdated(api::RecordingUpdatedEvent {
             recording_id: r.id,
             file: r.file.clone(),
@@ -1538,6 +1538,7 @@ async fn handler(
             started: r.started,
             name: r.name.clone(),
             folder: r.folder.clone(),
+            problem: recording_file_problem(shared, r),
         })
     }
 
@@ -3559,6 +3560,35 @@ fn recording_is_live(shared: &shared::SharedState<'_>, recording_id: api::Record
         .any(|snippet| snippet.recording && snippet.recording_id() == recording_id)
 }
 
+/// **Whether `recording`'s file is already known to be gone**, checked
+/// cheaply -- existence only, never a read -- so a lane can mark a take
+/// before anyone tries to play, rebuild, or check it. `None` while the
+/// recording is still being written, since its file is naturally not there
+/// yet or still growing, and that is not what this reports; also `None` for
+/// MIDI, which names no WAV to be missing, and while no directory is set at
+/// all. A deeper problem (the file is there but will not open, say) is still
+/// only ever found by actually trying a rebuild, check, or repair.
+fn recording_file_problem(
+    shared: &shared::SharedState<'_>,
+    recording: &shared::Recording,
+) -> Option<api::ActionRefusal> {
+    if recording.signal.is_midi() || recording_is_live(shared, recording.id) {
+        return None;
+    }
+
+    let files = shared.track_files();
+
+    if files.is_unset()
+        || files
+            .storage()
+            .exists(&files.directory().join(&recording.file))
+    {
+        None
+    } else {
+        Some(api::ActionRefusal::Missing)
+    }
+}
+
 /// **Recompute one take's waveform from its audio, on request.**
 ///
 /// Refused while any snippet is still writing this recording; see
@@ -3584,7 +3614,7 @@ async fn rebuild_peaks(
     }
 
     let Some(recording) = shared.recording(recording_id) else {
-        return refused(api::ActionRefusal::Unreadable);
+        return refused(api::ActionRefusal::Missing);
     };
 
     let files = shared.track_files();
@@ -3605,7 +3635,12 @@ async fn rebuild_peaks(
         Ok(false) => refused(api::ActionRefusal::Busy),
         Err(error) => {
             tracing::warn!(?error, ?recording_id, "Rebuilding a waveform");
-            refused(api::ActionRefusal::Failed)
+
+            if crate::tracks::file::is_missing(&error) {
+                refused(api::ActionRefusal::Missing)
+            } else {
+                refused(api::ActionRefusal::Failed)
+            }
         }
     }
 }
@@ -3660,7 +3695,7 @@ async fn check_recording(
     }
 
     let Some(recording) = shared.recording(recording_id) else {
-        return refused(api::ActionRefusal::Unreadable);
+        return refused(api::ActionRefusal::Missing);
     };
 
     if recording.signal.is_midi() {
@@ -3692,7 +3727,12 @@ async fn check_recording(
         },
         Ok(Err(error)) => {
             tracing::warn!(?error, ?recording_id, "Checking a recording's file");
-            refused(api::ActionRefusal::Unreadable)
+
+            if crate::tracks::file::is_missing(&error) {
+                refused(api::ActionRefusal::Missing)
+            } else {
+                refused(api::ActionRefusal::Unreadable)
+            }
         }
         Err(error) => {
             tracing::warn!(?error, ?recording_id, "Checking a recording's file");
@@ -3734,7 +3774,7 @@ async fn repair_recording(
     }
 
     let Some(recording) = shared.recording(recording_id) else {
-        return refused(api::ActionRefusal::Unreadable);
+        return refused(api::ActionRefusal::Missing);
     };
 
     if recording.signal.is_midi() {
@@ -3766,7 +3806,12 @@ async fn repair_recording(
                 ?recording_id,
                 "Checking a recording's file before repairing it"
             );
-            return refused(api::ActionRefusal::Unreadable);
+
+            return if crate::tracks::file::is_missing(&error) {
+                refused(api::ActionRefusal::Missing)
+            } else {
+                refused(api::ActionRefusal::Unreadable)
+            };
         }
         Err(error) => {
             tracing::warn!(
@@ -3835,7 +3880,12 @@ async fn repair_recording(
                     ?recording_id,
                     "Rebuilding a waveform after a repair"
                 );
-                api::WaveformOutcome::Refused(api::ActionRefusal::Failed)
+
+                if crate::tracks::file::is_missing(&error) {
+                    api::WaveformOutcome::Refused(api::ActionRefusal::Missing)
+                } else {
+                    api::WaveformOutcome::Refused(api::ActionRefusal::Failed)
+                }
             }
         }
     } else {
@@ -3850,7 +3900,10 @@ async fn repair_recording(
 
 #[cfg(test)]
 mod tests {
-    use super::{Export, check_recording, rebuild_peaks, repair_recording, take_directory};
+    use super::{
+        Export, check_recording, rebuild_peaks, recording_file_problem, repair_recording,
+        take_directory,
+    };
     use crate::tracks::wav;
 
     #[tokio::test]
@@ -4164,7 +4217,7 @@ mod tests {
         let cache = Cache::default();
         let response = rebuild_peaks(&state, &cache, api::RecordingId::random()).await;
         assert!(!response.rebuilt);
-        assert_eq!(response.refusal, Some(api::ActionRefusal::Unreadable));
+        assert_eq!(response.refusal, Some(api::ActionRefusal::Missing));
     }
 
     /// **A rebuild on a finished take reads the audio and replaces whatever
@@ -4358,6 +4411,107 @@ mod tests {
         assert_eq!(response.refusal, Some(api::ActionRefusal::Unreadable));
     }
 
+    /// **A check of a take whose file is simply not there at all names that
+    /// as `Missing`, not `Unreadable`** -- the file being gone is a different
+    /// fact from the file being there but broken, and only the first of
+    /// those is fixed by restoring the take or removing it rather than by a
+    /// repair.
+    #[tokio::test]
+    async fn a_check_names_a_missing_file_as_missing_not_unreadable() {
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory).unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+        state.finish_recording(recording_id, snippet_id, 4);
+
+        {
+            let mut recordings = state.recordings().lock();
+            let recording = recordings.get_mut(&recording_id).unwrap();
+            recording.file = "gone.wav".to_string();
+            recording.format = api::SampleFormat::Float32;
+        }
+
+        // Nothing ever wrote "gone.wav" -- this is what a file deleted, or
+        // moved, out from under the desk looks like, rather than one that
+        // exists and merely will not open.
+        let response = check_recording(&state, recording_id).await;
+        assert!(!response.checked);
+        assert_eq!(response.refusal, Some(api::ActionRefusal::Missing));
+    }
+
+    /// **A take whose file is missing from disk is reported broken the
+    /// moment its recording is looked at, without anyone trying to play,
+    /// rebuild, check, or repair it first.** `RecordingUpdatedEvent::problem`
+    /// (`recording_event`, its only caller) is what the browser reads to
+    /// mark the lane; a live take, and MIDI, never carry one.
+    #[tokio::test]
+    async fn a_finished_takes_missing_file_is_reported_broken_without_trying_it() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+        state.finish_recording(recording_id, snippet_id, 4);
+
+        {
+            let mut recordings = state.recordings().lock();
+            let recording = recordings.get_mut(&recording_id).unwrap();
+            recording.file = "gone.wav".to_string();
+        }
+
+        let recording = state.recording(recording_id).unwrap();
+        assert_eq!(
+            recording_file_problem(&state, &recording),
+            Some(api::ActionRefusal::Missing),
+            "a finished take whose file is gone should be reported broken"
+        );
+
+        // Still being written: naturally has no file on disk yet, and that
+        // is not this.
+        let (live_id, _) = state
+            .begin_recording(track_id, 1_000, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+        let live = state.recording(live_id).unwrap();
+        assert_eq!(
+            recording_file_problem(&state, &live),
+            None,
+            "a take still being written is not 'missing'"
+        );
+
+        // MIDI names no WAV to be missing at all.
+        let (midi_id, midi_snippet_id) = state
+            .begin_recording(track_id, 2_000, 48_000, api::Signal::Midi, 1, 0)
+            .unwrap();
+        state.finish_recording(midi_id, midi_snippet_id, 0);
+
+        {
+            let mut recordings = state.recordings().lock();
+            let recording = recordings.get_mut(&midi_id).unwrap();
+            recording.file = "also-gone.mid".to_string();
+        }
+
+        let midi = state.recording(midi_id).unwrap();
+        assert_eq!(
+            recording_file_problem(&state, &midi),
+            None,
+            "MIDI names no WAV, so it is never reported missing this way"
+        );
+    }
+
     /// **A check names nothing for a recording that names no take**, the
     /// same as a rebuild does.
     #[tokio::test]
@@ -4372,7 +4526,7 @@ mod tests {
 
         let response = check_recording(&state, api::RecordingId::random()).await;
         assert!(!response.checked);
-        assert_eq!(response.refusal, Some(api::ActionRefusal::Unreadable));
+        assert_eq!(response.refusal, Some(api::ActionRefusal::Missing));
     }
 
     /// **A check on a take whose header wrapped or went stale finds the

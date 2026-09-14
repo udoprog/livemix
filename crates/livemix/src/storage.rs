@@ -43,6 +43,12 @@ pub trait Storage: Send + Sync + 'static {
         file.write_all(bytes)?;
         file.flush()
     }
+
+    /// Whether `path` is there at all -- the same question [`Self::open`]
+    /// answers, without keeping the handle it opens.
+    fn exists(&self, path: &Path) -> bool {
+        self.open(path).is_ok()
+    }
 }
 
 /// An `Arc` over any storage reads through to what it wraps, so a caller that

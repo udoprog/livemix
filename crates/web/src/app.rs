@@ -1429,6 +1429,7 @@ impl Component for App {
                         started,
                         name,
                         folder,
+                        problem,
                     }) => {
                         let recording = crate::state::Recording {
                             id: recording_id,
@@ -1443,6 +1444,23 @@ impl Component for App {
                             name,
                             folder,
                         };
+
+                        // The desk already checked this, before anyone tries
+                        // to play, rebuild, check, or repair the recording --
+                        // report or clear it through the same map those
+                        // actions themselves write to, so the take's mark and
+                        // its menu read one fact rather than two.
+                        match problem {
+                            Some(_) => {
+                                self.global.report_recording_problem(
+                                    recording_id,
+                                    self.l10n.text("tracks-take-recording-missing").to_string(),
+                                );
+                            }
+                            None => {
+                                self.global.clear_recording_problem(recording_id);
+                            }
+                        }
 
                         let mut recordings = self.global.recordings().borrow_mut();
 

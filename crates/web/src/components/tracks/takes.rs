@@ -27,6 +27,40 @@ impl Tracks {
         shadow_of(snippet.at, snippet.len(), fronts.map(|s| (s.at, s.len())))
     }
 
+    /// **Why this take looks broken, in one plain sentence -- if it does at
+    /// all.** The lane's own mark and the take's menu both read this rather
+    /// than each keeping a separate look at the same fact: a snippet whose
+    /// recording is nowhere in `Global::recordings` at all (its row is gone,
+    /// which is the same dead end whether the take never got one or the
+    /// recording it named was removed out from under it); the same recording
+    /// already known broken -- `Global::recording_problems`, populated the
+    /// moment this recording last synced (see `RecordingUpdatedEvent::problem`
+    /// and `app.rs`) as much as by a rebuild, check, play, or repair that
+    /// failed against it; or, simplest of all, a finished take whose file
+    /// turned out to hold no audio at all, the same fact the take player
+    /// shows on its own (93dd7ee4) but read here straight off the recording's
+    /// own frame count, without opening it.
+    fn take_problem(&self, snippet: &Snippet, recording: Option<&Recording>) -> Option<AttrValue> {
+        let Some(recording) = recording else {
+            return Some(self.l10n.text("tracks-take-recording-missing"));
+        };
+
+        if let Some(problem) = self
+            .global
+            .recording_problems()
+            .borrow()
+            .get(&snippet.recording_id())
+        {
+            return Some(AttrValue::from(problem.clone()));
+        }
+
+        if !snippet.recording && recording.frames == 0 {
+            return Some(self.l10n.text("tracks-take-player-no-audio"));
+        }
+
+        None
+    }
+
     /// One take, drawn where it sits and as wide as it is long.
     pub(crate) fn take(
         &self,
@@ -59,11 +93,7 @@ impl Tracks {
             .is_some_and(|r| graph != 0 && r.rate != 0 && r.rate != graph);
 
         let fits = self.fits(track, snippet);
-        let problem = self
-            .global
-            .recording_problems()
-            .borrow()
-            .contains_key(&snippet.recording_id());
+        let problem = self.take_problem(snippet, recording.as_ref()).is_some();
 
         let class = classes!(
             "tracks-take",
@@ -435,12 +465,6 @@ impl Tracks {
         let fold = track.fold;
         let widths = self.widths(track, snippet);
         let mismatch = widths.and_then(|_| self.mismatch(track, snippet));
-        let problem = self
-            .global
-            .recording_problems()
-            .borrow()
-            .get(&snippet.recording_id())
-            .cloned();
 
         let joinable = self.selected.len() > 1 && self.selected.contains(&snippet_id);
         let faded = snippet.is_faded();
@@ -462,6 +486,7 @@ impl Tracks {
         let recordings = self.global.recordings();
         let recordings = recordings.borrow();
         let recording = recordings.get(&snippet.recording_id());
+        let problem = self.take_problem(snippet, recording);
 
         let can_play = recording
             .filter(|r| !r.signal.is_midi())
