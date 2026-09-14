@@ -338,7 +338,7 @@ impl WindowManager {
                     class="tracks-take-player-status error"
                     data-test="take-player-error"
                 >
-                    {take_player_guidance(*error)}
+                    {PlayerOpen::take_player_guidance(*error)}
                 </span>
             </span>
         }
@@ -359,17 +359,5 @@ impl WindowManager {
                 </span>
             </span>
         }
-    }
-}
-
-fn take_player_guidance(error: api::TakePlayerError) -> &'static str {
-    match error {
-        api::TakePlayerError::Missing => "This take is no longer available.",
-        api::TakePlayerError::Busy => "This take is already being loaded; try again shortly.",
-        api::TakePlayerError::Unreadable => "This take file cannot be read.",
-        api::TakePlayerError::NoAudio => "This destination has no audio channel.",
-        api::TakePlayerError::UnsupportedChannels => "This take has unsupported audio channels.",
-        api::TakePlayerError::TooLong => "This take is too long to load.",
-        api::TakePlayerError::Failed => "The take could not be loaded.",
     }
 }

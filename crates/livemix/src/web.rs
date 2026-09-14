@@ -36,9 +36,8 @@ fn take_player_error(error: &anyhow::Error) -> api::TakePlayerError {
         "No take is loaded" | "No such bus" | "No such port" => api::TakePlayerError::Missing,
         "WAV header is unavailable" => api::TakePlayerError::Unreadable,
         "unsupported player channel count" => api::TakePlayerError::UnsupportedChannels,
-        "completed WAV has no final length" | "take is too long to load into memory" => {
-            api::TakePlayerError::TooLong
-        }
+        "completed WAV has no final length" => api::TakePlayerError::Unreadable,
+        "take is too long to load into memory" => api::TakePlayerError::TooLong,
         _ => api::TakePlayerError::Failed,
     }
 }

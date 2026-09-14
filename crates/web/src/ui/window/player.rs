@@ -436,17 +436,33 @@ impl WindowManager {
             return;
         };
 
-        let Some(_message) = error else {
+        let Some(message) = error else {
             self.global.clear_recording_problem(recording_id);
             return;
         };
 
-        let message = format!("Take player failed: {error:?}");
+        let message = Self::take_player_guidance(message);
         if self
             .global
             .report_recording_problem(recording_id, message.clone())
         {
             self.errors.emit(Error::new(Message::PlayingTake, message));
+        }
+    }
+
+    pub(super) fn take_player_guidance(error: api::TakePlayerError) -> String {
+        match error {
+            api::TakePlayerError::Missing => "This take is no longer available.".into(),
+            api::TakePlayerError::Busy => {
+                "This take is already being loaded; try again shortly.".into()
+            }
+            api::TakePlayerError::Unreadable => "This take file cannot be read.".into(),
+            api::TakePlayerError::NoAudio => "This destination has no audio channel.".into(),
+            api::TakePlayerError::UnsupportedChannels => {
+                "This take has unsupported audio channels.".into()
+            }
+            api::TakePlayerError::TooLong => "This take is too long to load.".into(),
+            api::TakePlayerError::Failed => "The take could not be loaded.".into(),
         }
     }
 

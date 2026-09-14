@@ -3893,7 +3893,7 @@ impl Global {
                                     state.errors.emit(Error::bare(message))
                                 }
                             }
-                            Err(_error) => {
+                            Err(error) => {
                                 state.errors.emit(Error::new(Message::UpdatingMix, error))
                             }
                         }
@@ -4403,7 +4403,7 @@ impl Global {
                             .and_then(|packet| packet.decode::<api::EditNotesBatchResponse>())
                         {
                             Ok(response) => on_taken.emit(response.taken),
-                            Err(_error) => {
+                            Err(error) => {
                                 state.errors.emit(Error::new(Message::UpdatingMix, error));
                                 on_taken.emit(vec![false; count]);
                             }
@@ -4455,7 +4455,7 @@ impl Global {
 
                         match result.and_then(|packet| packet.decode::<api::DrawTakeResponse>()) {
                             Ok(response) => on_taken.emit(response.taken),
-                            Err(_error) => {
+                            Err(error) => {
                                 state.errors.emit(Error::new(Message::Painting, error));
                                 on_taken.emit(false);
                             }
@@ -4499,7 +4499,7 @@ impl Global {
                             Ok(response) => {
                                 on_entries.emit(response.present.then_some(response.entries))
                             }
-                            Err(error) => {
+Err(error) => {
                                 state.errors.emit(Error::new(Message::UpdatingMix, error))
                             }
                         }
@@ -5329,7 +5329,7 @@ impl Global {
                         match result.and_then(|packet| packet.decode::<api::RebuildPeaksResponse>())
                         {
                             Ok(response) => on_done.emit(response),
-                            Err(error) => {
+                            Err(_error) => {
                                 // Still tell the caller, with the same "nothing
                                 // changed" answer a refusal carries. Tracks
                                 // only clears its in-flight guard
@@ -5384,7 +5384,7 @@ impl Global {
                             .and_then(|packet| packet.decode::<api::CheckRecordingResponse>())
                         {
                             Ok(response) => on_done.emit(response),
-                            Err(error) => {
+                            Err(_error) => {
                                 state
                                     .errors
                                     .emit(Error::new(Message::CheckingRecording, error));
