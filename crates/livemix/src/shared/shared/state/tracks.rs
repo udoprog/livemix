@@ -30,6 +30,40 @@ pub(crate) enum Auditioned {
     Gone { owner: usize },
 }
 
+#[cfg(test)]
+mod outcome_tests {
+    #[test]
+    fn missing_track_edit_outcomes_are_typed() {
+        let config = crate::config::Config::new();
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::Shared::from_config(&config, storage).expect("a shared desk");
+        let state = shared.shared();
+        let missing = api::SnippetId::new(99_999);
+        let track = api::TrackId::new(99_999);
+
+        assert_eq!(
+            state.remove_track_outcome(track),
+            Err(api::TrackActionRefusal::Missing)
+        );
+        assert_eq!(
+            state.remove_snippet_outcome(missing),
+            Err(api::TrackActionRefusal::Missing)
+        );
+        assert_eq!(
+            state.remove_snippets_outcome(&[missing]),
+            (0, vec![api::TrackActionRefusal::Missing])
+        );
+        assert_eq!(
+            state.cut_snippet_outcome(missing, 1),
+            Err(api::TrackActionRefusal::Missing)
+        );
+        assert_eq!(
+            state.join_run_outcome(&[missing], api::FadeShape::default()),
+            (0, vec![api::TrackActionRefusal::Missing])
+        );
+    }
+}
+
 impl Auditioned {
     /// The connection this belongs to.
     #[inline]
@@ -2458,6 +2492,15 @@ impl<'a> SharedState<'a> {
         let Some((&first, rest)) = ordered.split_first() else {
             return (0, vec![]);
         };
+        if !self
+            .inner
+            .tracks
+            .lock()
+            .values()
+            .any(|track| track.snippets.contains_key(&first))
+        {
+            return (0, vec![api::TrackActionRefusal::Missing]);
+        }
         let mut applied = 0;
         let mut refusals = vec![];
         for &next in rest {
@@ -2831,6 +2874,31 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
         self.notify_created(ClientEvent::SnippetUpdated(tail_id));
         Some(tail_id)
+    }
+
+    pub(crate) fn cut_snippet_outcome(
+        &self,
+        snippet_id: SnippetId,
+        at: u64,
+    ) -> Result<(), api::TrackActionRefusal> {
+        if self.cut_snippet(snippet_id, at).is_some() {
+            return Ok(());
+        }
+        let tracks = self.inner.tracks.lock();
+        let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+            return Err(api::TrackActionRefusal::Missing);
+        };
+        let Some(snippet) = tracks
+            .get(&track_id)
+            .and_then(|track| track.snippets.get(&snippet_id))
+        else {
+            return Err(api::TrackActionRefusal::Missing);
+        };
+        Err(if snippet.recording {
+            api::TrackActionRefusal::Recording
+        } else {
+            api::TrackActionRefusal::Outside
+        })
     }
 
     /// Remove a take.

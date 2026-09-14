@@ -3128,10 +3128,10 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let applied = shared.cut_snippet(request.snippet_id, request.at).is_some();
+                let result = shared.cut_snippet_outcome(request.snippet_id, request.at);
                 outgoing.write(api::TrackActionResponse {
-                    applied,
-                    refusal: (!applied).then_some(api::TrackActionRefusal::Outside),
+                    applied: result.is_ok(),
+                    refusal: result.err(),
                 });
             }
             api::Request::JoinSnippets => {
