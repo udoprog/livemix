@@ -1354,6 +1354,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove a track, and every take on it.
+    #[cfg(test)]
     pub(crate) fn remove_track(&self, track_id: TrackId) {
         let _ = self.remove_track_outcome(track_id);
     }
@@ -2585,6 +2586,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// **Join two takes into one, crossfading where they overlap.**
+    #[cfg(test)]
     pub(crate) fn join_run(&self, snippets: &[SnippetId], shape: api::FadeShape) -> (u32, u32) {
         let mut ordered = snippets.to_vec();
 
@@ -2653,6 +2655,7 @@ impl<'a> SharedState<'a> {
         (applied, refusals)
     }
 
+    #[cfg(test)]
     pub(crate) fn join_snippets(
         &self,
         snippet_id: SnippetId,
@@ -2973,6 +2976,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Cut a take in two at a point on the transport.
+    #[cfg(test)]
     pub(crate) fn cut_snippet(&self, snippet_id: SnippetId, at: u64) -> Option<SnippetId> {
         self.cut_snippet_result(snippet_id, at).ok()
     }
@@ -3043,6 +3047,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove a take.
+    #[cfg(test)]
     pub(crate) fn remove_snippet(&self, snippet_id: SnippetId) -> bool {
         self.remove_snippet_outcome(snippet_id).is_ok()
     }
@@ -3061,6 +3066,7 @@ impl<'a> SharedState<'a> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn remove_snippets(&self, snippets: &[SnippetId]) -> (u32, u32) {
         let (removed, steps): (Vec<_>, Vec<_>) = snippets
             .iter()
@@ -3093,6 +3099,7 @@ impl<'a> SharedState<'a> {
         (applied, refusals)
     }
 
+    #[cfg(test)]
     fn remove_snippet_step(&self, snippet_id: SnippetId) -> Option<(TrackId, Undo)> {
         self.remove_snippet_step_result(snippet_id).ok()
     }
