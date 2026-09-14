@@ -4988,6 +4988,43 @@ mod tests {
             recording_id,
             "the restore fixed the existing take rather than making a new one"
         );
+        drop(tracks);
+
+        // A startup retirement is restored onto a fresh recording id.  The
+        // history entry must follow that authoritative id, not the old stem.
+        crate::tracks::retired::retire(
+            &*memory,
+            std::path::Path::new(DIRECTORY),
+            &wav_path,
+            api::RetiredPass::Startup,
+            None,
+        )
+        .expect("retire for fresh-id restore");
+        let startup = crate::tracks::retired::list(&*memory, std::path::Path::new(DIRECTORY), None)
+            .expect("list startup retirement")
+            .into_iter()
+            .find(|entry| entry.pass == api::RetiredPass::Startup)
+            .expect("startup retirement");
+        let fresh = restore_retired_take(&state, startup.file)
+            .await
+            .expect("fresh restore");
+        assert_ne!(fresh, recording_id);
+        state.add_recording_history(
+            fresh,
+            api::RecordingHistoryAction::Restored,
+            api::RecordingHistoryOutcome::Succeeded,
+            None,
+        );
+        assert!(state.recording(fresh).is_some_and(|recording| {
+            matches!(
+                recording.history.last(),
+                Some(api::RecordingHistoryEntry {
+                    action: api::RecordingHistoryAction::Restored,
+                    outcome: api::RecordingHistoryOutcome::Succeeded,
+                    ..
+                })
+            )
+        }));
     }
 
     /// **A rebuild on a finished take reads the audio and replaces whatever
