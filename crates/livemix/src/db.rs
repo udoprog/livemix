@@ -154,8 +154,9 @@ struct Read {
     select_recordings: TypedStatement<(), (RecordingId,)>,
     #[sql = "SELECT recording_id, key, value FROM recording_config"]
     select_recording_config: TypedStatement<(), (RecordingId, ConfigKey, String)>,
-    #[sql = "SELECT recording_id, at, action, outcome FROM recording_history ORDER BY at DESC, id DESC"]
-    select_recording_history: TypedStatement<(), (RecordingId, i64, String, String)>,
+    #[sql = "SELECT recording_id, at, action, outcome, reason FROM recording_history ORDER BY at DESC, id DESC"]
+    select_recording_history:
+        TypedStatement<(), (RecordingId, i64, String, String, Option<String>)>,
     #[sql = "SELECT file, pass, at FROM retired_takes"]
     select_retired_takes: TypedStatement<(), (String, String, i64)>,
 }
@@ -366,7 +367,8 @@ struct Write {
     #[sql = "DELETE FROM recording_history WHERE recording_id = ?"]
     delete_recording_history: TypedStatement<(RecordingId,), ()>,
     #[sql = "INSERT INTO recording_history (recording_id, at, action, outcome) VALUES (?, ?, ?, ?)"]
-    insert_recording_history: TypedStatement<(RecordingId, i64, String, String), ()>,
+    insert_recording_history:
+        TypedStatement<(RecordingId, i64, String, String, Option<String>), ()>,
 
     #[sql = "INSERT INTO retired_takes (file, pass, at) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(file) DO UPDATE SET pass = excluded.pass, at = excluded.at"]
@@ -1934,6 +1936,7 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                         entry.at as i64,
                         musli::json::to_string(&entry.action)?,
                         musli::json::to_string(&entry.outcome)?,
+                        entry.reason,
                     ))?;
                 }
             }
@@ -2831,7 +2834,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     }
 
     let mut q = r.select_recording_history.query()?;
-    while let Some((id, at, action, outcome)) = q.next()? {
+    while let Some((id, at, action, outcome, reason)) = q.next()? {
         let Some(recording) = recordings.get_mut(&id) else {
             continue;
         };
@@ -2845,6 +2848,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             at: at.max(0) as u64,
             action,
             outcome,
+            reason,
         });
     }
 
@@ -3113,11 +3117,13 @@ mod tests {
                 at: 200,
                 action: api::RecordingHistoryAction::Repaired,
                 outcome: api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Missing),
+                reason: Some("missing".into()),
             },
             api::RecordingHistoryEntry {
                 at: 100,
                 action: api::RecordingHistoryAction::Checked,
                 outcome: api::RecordingHistoryOutcome::Succeeded,
+                reason: None,
             },
         ];
 

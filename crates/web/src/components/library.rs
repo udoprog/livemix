@@ -585,8 +585,11 @@ impl Library {
                         {for entries.iter().map(|entry| html! {
                             <div class="library-history-entry" data-test="library-history-entry">
                                 <span class="library-history-when">{when(entry.at * 1000, self.l10n.text("retired-when-unknown"))}</span>
-                                <span class="library-history-action">{self.history_action(&entry.action)}</span>
-                                <span class="library-history-outcome">{self.history_outcome(&entry.outcome)}</span>
+                                <span class="library-history-action" data-test="library-history-action">{self.history_action(&entry.action)}</span>
+                                <span class="library-history-outcome" data-test="library-history-outcome">{self.history_outcome(&entry.outcome)}</span>
+                                if let Some(reason) = &entry.reason {
+                                    <span class="library-history-reason" data-test="library-history-reason">{reason.clone()}</span>
+                                }
                             </div>
                         })}
                     </details>

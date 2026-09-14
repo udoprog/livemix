@@ -33,3 +33,50 @@ pub async fn the_library_reads_like_its_siblings(
 
     Ok(())
 }
+
+/// **A checked file leaves a visible, localized history entry on its own row.**
+#[tracing::instrument(skip_all)]
+pub async fn a_library_recording_shows_check_history(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    let wav = session.write_wav("history.wav", 44_100, 32)?;
+    driver
+        .find_one_by("[data-test='library-import']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='library-import-file']")
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+
+    let row = driver.find_nth("[data-test='library-row']", 0).await?;
+    row.find_one_by("[data-test='library-check']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count("[data-test='library-history']", 1)
+        .await?;
+    driver
+        .find_one_by("[data-test='library-history'] summary")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-entry']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-action']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-outcome']", 1)
+        .await?;
+    Ok(())
+}

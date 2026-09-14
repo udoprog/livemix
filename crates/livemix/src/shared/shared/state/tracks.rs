@@ -3755,10 +3755,26 @@ impl<'a> SharedState<'a> {
             let Some(recording) = recordings.get_mut(&recording_id) else {
                 return;
             };
+            let reason = match &outcome {
+                api::RecordingHistoryOutcome::Succeeded => None,
+                api::RecordingHistoryOutcome::Failed => Some("failed".to_owned()),
+                api::RecordingHistoryOutcome::Refused(reason) => Some(
+                    match reason {
+                        api::ActionRefusal::Recording => "recording",
+                        api::ActionRefusal::Missing => "missing",
+                        api::ActionRefusal::Removed => "removed",
+                        api::ActionRefusal::Unreadable => "unreadable",
+                        api::ActionRefusal::Busy => "busy",
+                        api::ActionRefusal::Failed => "failed",
+                    }
+                    .to_owned(),
+                ),
+            };
             recording.history.push(api::RecordingHistoryEntry {
                 at: crate::tracks::file::now_millis(),
                 action,
                 outcome,
+                reason,
             });
             true
         };

@@ -2642,6 +2642,8 @@ pub struct RecordingHistoryEntry {
     pub at: u64,
     pub action: RecordingHistoryAction,
     pub outcome: RecordingHistoryOutcome,
+    /// Optional operation detail, such as a check finding or refusal reason.
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Encode, Decode)]

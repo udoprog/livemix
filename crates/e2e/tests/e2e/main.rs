@@ -606,7 +606,7 @@ e2e::harness! {
         the_language_picker_lists_the_locales_livemix_ships,
     },
     library::{
-        the_library_reads_like_its_siblings,
+        a_library_recording_shows_check_history, the_library_reads_like_its_siblings,
     },
     logs::{
         a_line_logged_while_the_window_is_open_arrives_in_it,
