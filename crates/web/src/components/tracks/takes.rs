@@ -474,7 +474,9 @@ impl Tracks {
         let widths = self.widths(track, snippet);
         let mismatch = widths.and_then(|_| self.mismatch(track, snippet));
 
-        let joinable = self.selected.len() > 1 && self.selected.contains(&snippet_id);
+        let joinable = self.selected.len() > 1
+            && self.selected.contains(&snippet_id)
+            && self.can_join_selection();
         let faded = snippet.is_faded();
 
         let (fold_title, fold_label, fold_icon) = if widths.is_some_and(|(t, f)| t > f) {
@@ -786,6 +788,33 @@ impl Tracks {
                 ])}
             </ContextMenu>
         }
+    }
+
+    /// Join is offered only when the authoritative local model says every
+    /// selected finished take belongs to this lane and touches its neighbour.
+    fn can_join_selection(&self) -> bool {
+        let tracks = self.global.tracks().borrow();
+        let mut selected = tracks.values().filter_map(|track| {
+            let takes = track
+                .snippets
+                .values()
+                .filter(|snippet| self.selected.contains(&snippet.id))
+                .collect::<Vec<_>>();
+            (!takes.is_empty()).then_some((track.id, takes))
+        });
+        let Some((_, mut takes)) = selected.next() else {
+            return false;
+        };
+        if selected.next().is_some() || takes.len() != self.selected.len() {
+            return false;
+        }
+        if takes.iter().any(|take| take.recording) {
+            return false;
+        }
+        takes.sort_by_key(|take| (take.at, take.id));
+        takes
+            .windows(2)
+            .all(|pair| pair[1].at <= pair[0].at.saturating_add(pair[0].len()))
     }
 
     /// Where the last take on any lane ends, in frames.
