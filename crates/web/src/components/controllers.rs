@@ -118,10 +118,12 @@ pub(crate) fn side(global: &Global, id: ControllerId, direction: Direction) -> O
 }
 
 /// Whether the persistent link wiring a controller's control or feedback
-/// port to a device is one the daemon is currently refusing -- the same
-/// missing-device shape as an unplugged interface, but with no per-row mark
-/// of its own until now: picking a device for a controller is just a graph
-/// link, opened through the Routing window.
+/// port to a device is one the daemon is actively refusing (format mismatch,
+/// device busy, device gone but still named by something else in the
+/// graph) -- picking a device for a controller is just a graph link, opened
+/// through the Routing window, and this is the same failure `rules.rs` shows
+/// on a rule row. See [`device_link_absent`] for the more ordinary case: the
+/// device simply is not there.
 pub(crate) fn device_link_failed(global: &Global, port: PortId) -> bool {
     let channel = {
         let ports = global.ports().borrow();
@@ -136,6 +138,47 @@ pub(crate) fn device_link_failed(global: &Global, port: PortId) -> bool {
         .borrow()
         .values()
         .any(|gl| gl.port == port && gl.channel == channel && gl.enabled && gl.failed)
+}
+
+/// Whether an enabled link naming a controller's device currently reaches
+/// nothing in the graph: unplugging a device does not refuse a link, it
+/// just takes the device's port out of the graph, so this is what actually
+/// catches "unplugged" -- [`device_link_failed`] never will. A channel
+/// nobody has picked a device for yet has no link at all, so it is never
+/// reported as absent either.
+pub(crate) fn device_link_absent(global: &Global, port: PortId) -> bool {
+    let ports = global.ports().borrow();
+
+    let Some(port_row) = ports.get(&port) else {
+        return false;
+    };
+
+    let direction = port_row.direction;
+    let channel = port_row.kind.channels() as u32;
+
+    let graph_links = global.graph_links().borrow();
+
+    let Some(gl) = graph_links
+        .values()
+        .find(|gl| gl.port == port && gl.channel == channel && gl.enabled)
+    else {
+        return false;
+    };
+
+    if gl.failed {
+        return false;
+    }
+
+    let wanted = direction.opposite();
+    let nodes = global.graph_nodes().borrow();
+    let graph_ports = global.graph_ports().borrow();
+
+    !graph_ports.values().any(|p| {
+        p.direction == wanted
+            && nodes
+                .get(&p.node)
+                .is_some_and(|node| gl.rule.is_match(&p.matched(node)))
+    })
 }
 
 /// What to call a controller, wherever one is named without its row in hand.
@@ -653,6 +696,49 @@ impl Controllers {
             .collect()
     }
 
+    /// The small warning beside a wire button when the link naming that
+    /// side's device has a problem, if it does -- the daemon refusing it
+    /// outright, or the device simply not being there right now. `None` when
+    /// the link is fine, or nothing has been picked yet. Presses the same
+    /// jump into Routing the wire button beside it opens.
+    fn device_problem_badge(
+        &self,
+        port: PortId,
+        axis: RoutingAxis,
+        kind: RoutingKind,
+        test: &'static str,
+    ) -> Option<Html> {
+        let (test, title) = if device_link_failed(&self.global, port) {
+            (format!("{test}-failed"), "controllers-device-failed")
+        } else if device_link_absent(&self.global, port) {
+            (format!("{test}-absent"), "controllers-device-absent")
+        } else {
+            return None;
+        };
+
+        let open_windows = self.open_windows.clone();
+
+        Some(html! {
+            <button
+                type="button"
+                class="btn"
+                data-test={test}
+                title={self.l10n.text(title)}
+                onclick={Callback::from(move |_: MouseEvent| {
+                    open_windows.show_routing(RoutingFilter::wiring(
+                        axis,
+                        RoutingEnd::port(port),
+                        kind,
+                        &[RoutingKind::Devices],
+                        Some(RoutingSignal::Midi),
+                    ));
+                })}
+            >
+                <icon name="exclamation-triangle" class="danger" />
+            </button>
+        })
+    }
+
     /// One controller of this desk.
     fn row(&self, ctx: &Context<Self>, id: ControllerId, held: &Controller) -> Html {
         let link = ctx.link();
@@ -757,28 +843,12 @@ impl Controllers {
                 <div class="actions entity-actions">
                     <div class="segmented">
                         if let Some(control) = side(&self.global, id, Direction::Input) {
-                            if device_link_failed(&self.global, control) {
-                                <button
-                                    type="button"
-                                    class="btn"
-                                    data-test="controller-wire-in-failed"
-                                    title={self.l10n.text("controllers-device-failed")}
-                                    onclick={
-                                        let open_windows = self.open_windows.clone();
-                                        Callback::from(move |_: MouseEvent| {
-                                            open_windows.show_routing(RoutingFilter::wiring(
-                                                RoutingAxis::To,
-                                                RoutingEnd::port(control),
-                                                RoutingKind::Control(Direction::Input),
-                                                &[RoutingKind::Devices],
-                                                Some(RoutingSignal::Midi),
-                                            ));
-                                        })
-                                    }
-                                >
-                                    <icon name="exclamation-triangle" class="danger" />
-                                </button>
-                            }
+                            {self.device_problem_badge(
+                                control,
+                                RoutingAxis::To,
+                                RoutingKind::Control(Direction::Input),
+                                "controller-wire-in",
+                            )}
                             <button
                                 type="button"
                                 class="btn"
@@ -802,28 +872,12 @@ impl Controllers {
                         }
 
                         if let Some(feedback) = side(&self.global, id, Direction::Output) {
-                            if device_link_failed(&self.global, feedback) {
-                                <button
-                                    type="button"
-                                    class="btn"
-                                    data-test="controller-wire-out-failed"
-                                    title={self.l10n.text("controllers-device-failed")}
-                                    onclick={
-                                        let open_windows = self.open_windows.clone();
-                                        Callback::from(move |_: MouseEvent| {
-                                            open_windows.show_routing(RoutingFilter::wiring(
-                                                RoutingAxis::From,
-                                                RoutingEnd::port(feedback),
-                                                RoutingKind::Control(Direction::Output),
-                                                &[RoutingKind::Devices],
-                                                Some(RoutingSignal::Midi),
-                                            ));
-                                        })
-                                    }
-                                >
-                                    <icon name="exclamation-triangle" class="danger" />
-                                </button>
-                            }
+                            {self.device_problem_badge(
+                                feedback,
+                                RoutingAxis::From,
+                                RoutingKind::Control(Direction::Output),
+                                "controller-wire-out",
+                            )}
                             <button
                                 type="button"
                                 class="btn"
@@ -1203,7 +1257,10 @@ pub(crate) fn ControllerMeters(props: &ControllerMetersProps) -> Html {
 
 #[cfg(test)]
 mod tests {
-    use api::{Carries, Channel, GraphLinkId, Insertion, Kind, Polarity, Rule, Signal};
+    use api::{
+        Carries, Channel, GlobalId, GraphLinkId, GraphNode, GraphPort, Insertion, Kind, Polarity,
+        Props, Rule, Signal,
+    };
 
     use crate::error::ErrorSink;
     use crate::state::{Fader, GraphLink, Port};
@@ -1251,14 +1308,45 @@ mod tests {
     }
 
     fn link(global: &Global, port: PortId, enabled: bool, failed: bool) {
+        link_with_rule(global, port, Rule::always(), enabled, failed);
+    }
+
+    fn link_with_rule(global: &Global, port: PortId, rule: Rule, enabled: bool, failed: bool) {
         global.graph_links().borrow_mut().insert(
             GraphLinkId::new(1),
             GraphLink {
                 port,
                 channel: 0,
-                rule: Rule::always(),
+                rule,
                 enabled,
                 failed,
+            },
+        );
+    }
+
+    /// An external device's single port, named so a rule can single it out.
+    fn external_port(global: &Global, node_name: &str, direction: Direction) {
+        let node_id = GlobalId::new(10);
+        let port_id = GlobalId::new(11);
+
+        let mut node_props = Props::new();
+        node_props.insert("node.name", node_name);
+
+        global.graph_nodes().borrow_mut().insert(
+            node_id,
+            GraphNode {
+                id: node_id,
+                props: node_props,
+            },
+        );
+
+        global.graph_ports().borrow_mut().insert(
+            port_id,
+            GraphPort {
+                id: port_id,
+                node: node_id,
+                direction,
+                props: Props::new(),
             },
         );
     }
@@ -1300,5 +1388,76 @@ mod tests {
         link(&global, id, false, true);
 
         assert!(!device_link_failed(&global, id));
+    }
+
+    /// **An unplugged device shows on the controller's row too**, even
+    /// though nothing was ever refused: the device's port just left the
+    /// graph, which `device_link_failed` cannot see.
+    #[test]
+    fn an_unplugged_device_is_shown_as_not_connected() {
+        let global = global();
+        let id = PortId::new(1);
+
+        port(&global, id);
+        link_with_rule(
+            &global,
+            id,
+            Rule::equals("node.name", "Interface"),
+            true,
+            false,
+        );
+
+        assert!(device_link_absent(&global, id));
+    }
+
+    /// The device the rule names is right there in the graph, so nothing is
+    /// wrong with the link.
+    #[test]
+    fn a_device_the_rule_still_reaches_is_not_shown_as_absent() {
+        let global = global();
+        let id = PortId::new(1);
+
+        port(&global, id);
+        link_with_rule(
+            &global,
+            id,
+            Rule::equals("node.name", "Interface"),
+            true,
+            false,
+        );
+        external_port(&global, "Interface", Direction::Output);
+
+        assert!(!device_link_absent(&global, id));
+    }
+
+    /// A link the daemon is actively refusing is shown as refused, not as
+    /// merely absent -- the two badges never both apply.
+    #[test]
+    fn a_failed_link_is_not_also_shown_as_absent() {
+        let global = global();
+        let id = PortId::new(1);
+
+        port(&global, id);
+        link_with_rule(
+            &global,
+            id,
+            Rule::equals("node.name", "Interface"),
+            true,
+            true,
+        );
+
+        assert!(!device_link_absent(&global, id));
+    }
+
+    /// A channel nobody has picked a device for has no link at all, so it
+    /// is not reported as absent either -- there is nothing missing yet.
+    #[test]
+    fn a_channel_with_no_link_is_not_shown_as_absent() {
+        let global = global();
+        let id = PortId::new(1);
+
+        port(&global, id);
+
+        assert!(!device_link_absent(&global, id));
     }
 }

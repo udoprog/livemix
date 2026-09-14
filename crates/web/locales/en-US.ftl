@@ -1649,6 +1649,7 @@ controllers-config-hint = Edit this controller's settings
 controllers-set-control-device = Set control device
 controllers-set-feedback-device = Set feedback device
 controllers-device-failed = The device refused this connection. Open the matrix to try another device or connection.
+controllers-device-absent = Device not connected. Plug it back in, or open the matrix to pick another device.
 controllers-remove-hint = Remove this controller and its ports
 controllers-remove = Remove
 controllers-remove-prompt = Remove this controller?
@@ -1948,7 +1949,7 @@ rules-filter-port = Show only this port's rules
 rules-showing-port = Rules on
 rules-showing-device = Rules reaching
 rules-showing-link = One rule on
-rules-link-failed = The device refused this connection. It will be tried again the next time the graph changes.
+rules-link-failed = The device refused this connection. Press the button beside it to try again. See Log for why.
 
 ## Graph inspector (inspector.rs)
 
