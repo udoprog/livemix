@@ -253,6 +253,7 @@ impl Shared {
                         .collect(),
                 ),
                 recording_problems: Mutex::new(HashMap::new()),
+                reap_problems: Mutex::new(HashSet::new()),
                 note_revision: AtomicU64::new(0),
                 note_work: tokio::sync::Mutex::new(()),
                 stepping: tokio::sync::Mutex::new(()),
@@ -845,6 +846,18 @@ impl<'a> SharedState<'a> {
             .copied()
     }
 
+    /// Record whether a background reap currently cannot set aside `file`.
+    /// The return value says whether this changed, so identical failures are
+    /// reported once and a recovery can clear the visible notification.
+    #[inline]
+    pub(crate) fn set_reap_problem(&self, file: &str, failed: bool) -> bool {
+        if failed {
+            self.inner.reap_problems.lock().insert(file.to_owned())
+        } else {
+            self.inner.reap_problems.lock().remove(file)
+        }
+    }
+
     /// What has gone wrong over the last [`api::HEALTH_WINDOW`] windows.
     fn recent_health(&self) -> Health {
         let history = self.inner.timings_history.lock();
@@ -1379,6 +1392,7 @@ pub(super) struct Inner {
     /// take's own start, write, or finish fails, and read by
     /// [`SharedState::recording_problem`] whenever that recording syncs.
     recording_problems: Mutex<HashMap<RecordingId, api::ActionRefusal>>,
+    reap_problems: Mutex<HashSet<String>>,
     note_revision: AtomicU64,
     note_work: tokio::sync::Mutex<()>,
     stepping: tokio::sync::Mutex<()>,
@@ -1986,6 +2000,21 @@ mod tests {
             ids[ids.len() - super::UNDO_DEPTH..],
             "the history gave up something other than its oldest step"
         );
+    }
+
+    #[test]
+    fn a_reap_failure_is_reported_once_and_cleared_on_recovery() {
+        let config = crate::config::Config::new();
+        let shared = std::sync::Arc::new(
+            super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap(),
+        );
+        let state = shared.shared();
+
+        assert!(state.set_reap_problem("orphan.wav", true));
+        assert!(!state.set_reap_problem("orphan.wav", true));
+        assert!(state.set_reap_problem("orphan.wav", false));
+        assert!(!state.set_reap_problem("orphan.wav", false));
     }
 
     /// **A take is retired the moment undo depth takes its last name, not at

@@ -93,6 +93,7 @@ impl Changed {
             api::StateEvent::RecordingUpdated(_) | api::StateEvent::RecordingRemoved(_) => {
                 Changed::Track(Change::All)
             }
+            api::StateEvent::RecordingReapUpdated(_) => Changed::Everything,
             api::StateEvent::PortRemoved(e) => Changed::Port(Change::One(e.port_id)),
             api::StateEvent::PortConfigUpdated(e) => Changed::Port(Change::One(e.port_id)),
             api::StateEvent::BusUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
@@ -1502,6 +1503,26 @@ impl Component for App {
                             .is_none()
                         {
                             return false;
+                        }
+                    }
+                    api::StateEvent::RecordingReapUpdated(api::RecordingReapEvent {
+                        problem: Some(_),
+                        ..
+                    }) => {
+                        self.errors
+                            .emit(crate::error::Error::bare(Message::ReapingRecordings));
+                    }
+                    api::StateEvent::RecordingReapUpdated(api::RecordingReapEvent {
+                        problem: None,
+                        ..
+                    }) => {
+                        if self
+                            .error
+                            .as_ref()
+                            .is_some_and(|error| error.message == Message::ReapingRecordings)
+                        {
+                            self.error = None;
+                            return true;
                         }
                     }
                     api::StateEvent::TransportUpdated(api::TransportEvent {

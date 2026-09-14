@@ -4423,10 +4423,10 @@ mod tests {
         GraphLinkUpdatedEvent, HealthEvent, Insertion, JoinSessionResponse, Kind, MAX_CHANNELS,
         MeterMessage, MidiControlKind, MidiMessage, MixId, PEAK_BUCKET, PEAK_LEVELS,
         ParseRawIdError, PluginId, PortId, PortUpdatedEvent, RawId, RemoveRetiredTake,
-        RemoveRetiredTakes, RemoveSessionResponse, RestoreRetiredTake, RetiredTakeResponse, Rule,
-        SendToSessionResponse, SessionId, SessionItem, SessionRefusal, SetSessionConfigResponse,
-        Signal, StateEvent, Style, SurfaceId, TrackCapture, TrackTarget, ValueExt, WindowId,
-        peak_bucket, peak_level, spectrum_band, value_from_json,
+        RemoveRetiredTakes, RemoveSessionResponse, RecordingReapEvent, RestoreRetiredTake,
+        RetiredTakeResponse, Rule, SendToSessionResponse, SessionId, SessionItem, SessionRefusal,
+        SetSessionConfigResponse, Signal, StateEvent, Style, SurfaceId, TrackCapture, TrackTarget,
+        ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
     };
 
     #[test]
@@ -4888,6 +4888,21 @@ mod tests {
             let back: RetiredTakeResponse =
                 musli::descriptive::from_slice(&bytes).expect("response decodes");
             assert_eq!(back.refusal, refusal);
+        }
+    }
+
+    #[test]
+    fn recording_reap_events_survive_descriptive_wire() {
+        for problem in [None, Some(ActionRefusal::Failed)] {
+            let event = StateEvent::RecordingReapUpdated(RecordingReapEvent {
+                file: "take.wav".to_owned(),
+                problem,
+            });
+            let bytes = musli::descriptive::to_vec(&event).expect("event encodes");
+            let back: StateEvent = musli::descriptive::from_slice(&bytes).expect("event decodes");
+            assert!(
+                matches!(back, StateEvent::RecordingReapUpdated(RecordingReapEvent { problem: got, .. }) if got == problem)
+            );
         }
     }
 

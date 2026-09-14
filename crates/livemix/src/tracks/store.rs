@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use api::{MAX_CHANNELS, SnippetId, TrackId};
 use tokio::time::{self, Interval, MissedTickBehavior};
 
-use crate::shared::Shared;
+use crate::shared::{ClientEvent, Shared};
 
 use super::Formats;
 use super::file::{self, PeakWriter};
@@ -1526,11 +1526,23 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
         if let Err(error) =
             super::retired::retire(files.storage(), files.directory(), &path, pass, db.as_ref())
         {
+            if state.set_reap_problem(name, true) {
+                shared
+                    .notify_client()
+                    .send(ClientEvent::RecordingReapChanged(
+                        name.to_owned(),
+                        Some(api::ActionRefusal::Failed),
+                    ));
+            }
             tracing::warn!(
                 ?path,
                 ?error,
                 "Could not set an unreferenced recording aside"
             );
+        } else if state.set_reap_problem(name, false) {
+            shared
+                .notify_client()
+                .send(ClientEvent::RecordingReapChanged(name.to_owned(), None));
         }
     }
 

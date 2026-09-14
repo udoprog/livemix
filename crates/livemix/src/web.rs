@@ -1162,6 +1162,11 @@ async fn handler(
                         api::RecordingRemovedEvent { recording_id },
                     ))?;
                 }
+                ClientEvent::RecordingReapChanged(file, problem) => {
+                    server.broadcast(api::StateEvent::RecordingReapUpdated(
+                        api::RecordingReapEvent { file, problem },
+                    ))?;
+                }
                 ClientEvent::TransportChanged => {
                     server.broadcast(transport_event(&shared))?;
                 }

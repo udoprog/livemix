@@ -146,6 +146,7 @@ pub enum ClientEvent {
     HistoryChanged,
     RecordingUpdated(RecordingId),
     RecordingRemoved(RecordingId),
+    RecordingReapChanged(String, Option<api::ActionRefusal>),
     TransportChanged,
 }
 

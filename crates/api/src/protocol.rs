@@ -2364,6 +2364,8 @@ pub enum StateEvent {
     SnippetRemoved(SnippetRemovedEvent),
     RecordingUpdated(RecordingUpdatedEvent),
     RecordingRemoved(RecordingRemovedEvent),
+    #[musli(Text, name = "recording-reap-updated")]
+    RecordingReapUpdated(RecordingReapEvent),
     #[musli(Text, name = "transport-updated")]
     TransportUpdated(TransportEvent),
     #[musli(Text, name = "persist-updated")]
@@ -2426,6 +2428,7 @@ impl StateEvent {
             StateEvent::SnippetRemoved(_) => "snippet-removed",
             StateEvent::RecordingUpdated(_) => "recording-updated",
             StateEvent::RecordingRemoved(_) => "recording-removed",
+            StateEvent::RecordingReapUpdated(_) => "recording-reap-updated",
             StateEvent::TransportUpdated(_) => "transport-updated",
             StateEvent::PersistUpdated(_) => "persist-updated",
         }
@@ -2555,6 +2558,13 @@ pub struct RecordingUpdatedEvent {
 #[derive(Debug, Encode, Decode)]
 pub struct RecordingRemovedEvent {
     pub recording_id: RecordingId,
+}
+
+/// A background recording reap failed or recovered for one file.
+#[derive(Debug, Encode, Decode)]
+pub struct RecordingReapEvent {
+    pub file: String,
+    pub problem: Option<ActionRefusal>,
 }
 
 /// A take is gone.

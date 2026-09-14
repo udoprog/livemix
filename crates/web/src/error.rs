@@ -180,6 +180,8 @@ pub(crate) enum Message {
     RenamingRecording,
     #[display("Moving a recording")]
     MovingRecording,
+    #[display("Setting aside an unreferenced recording")]
+    ReapingRecordings,
 }
 
 impl Message {
@@ -237,6 +239,7 @@ impl Message {
             Message::MidiLearnTimedOut => "err-midi-learn-timeout",
             Message::RenamingRecording => "err-renaming-recording",
             Message::MovingRecording => "err-moving-recording",
+            Message::ReapingRecordings => "err-reaping-recordings",
         }
     }
 }
@@ -319,6 +322,11 @@ mod tests {
         assert_eq!(undo_message(true, true, true), Some(Message::RedoPartial));
         assert_eq!(undo_message(true, false, false), Some(Message::RedoNothing));
         assert_eq!(undo_message(false, true, false), None);
+    }
+
+    #[test]
+    fn background_reap_failure_has_a_localized_key() {
+        assert_eq!(Message::ReapingRecordings.key(), "err-reaping-recordings");
     }
 }
 
