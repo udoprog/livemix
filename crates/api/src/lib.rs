@@ -823,13 +823,13 @@ api::define! {
     pub type RemoveRetiredTake;
     impl Endpoint for RemoveRetiredTake {
         impl Request for RemoveRetiredTakeRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = RetiredTakeResponse;
     }
 
     pub type RemoveRetiredTakes;
     impl Endpoint for RemoveRetiredTakes {
         impl Request for RemoveRetiredTakesRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = RetiredTakeResponse;
     }
 
     pub type RevealTake;

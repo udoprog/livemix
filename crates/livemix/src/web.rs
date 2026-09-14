@@ -2780,12 +2780,17 @@ impl ws::Handler for MyHandler {
                 let storage = files.storage.clone();
                 let file = request.file.to_owned();
 
-                blocking::spawn("remove-retired-take", move || {
+                let refusal = blocking::spawn("remove-retired-take", move || {
                     crate::tracks::retired::remove(&*storage, &directory, &file)
                 })
-                .await??;
+                .await?
+                .err()
+                .map(|error| {
+                    tracing::warn!(?error, "Removing retired take");
+                    api::ActionRefusal::Failed
+                });
 
-                outgoing.write(api::Empty);
+                outgoing.write(api::RetiredTakeResponse { refusal });
             }
             api::Request::RemoveRetiredTakes => {
                 if incoming.read::<api::RemoveRetiredTakesRequest>().is_none() {
@@ -2796,12 +2801,17 @@ impl ws::Handler for MyHandler {
                 let directory = files.directory().to_owned();
                 let storage = files.storage.clone();
 
-                blocking::spawn("remove-retired-takes", move || {
+                let refusal = blocking::spawn("remove-retired-takes", move || {
                     crate::tracks::retired::remove_all(&*storage, &directory)
                 })
-                .await??;
+                .await?
+                .err()
+                .map(|error| {
+                    tracing::warn!(?error, "Removing retired takes");
+                    api::ActionRefusal::Failed
+                });
 
-                outgoing.write(api::Empty);
+                outgoing.write(api::RetiredTakeResponse { refusal });
             }
             api::Request::RevealTake => {
                 let Some(request) = incoming.read::<api::RevealTakeRequest>() else {

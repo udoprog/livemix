@@ -5651,11 +5651,7 @@ impl Global {
     /// Remove one set-aside take from disk for good.
     #[inline]
     pub(crate) fn remove_retired_take(&self, file: String, done: Callback<()>) {
-        self.when_done(
-            Message::RemovingRetiredTake,
-            api::RemoveRetiredTakeRequest { file },
-            done,
-        );
+        self.retired_remove_result(api::RemoveRetiredTakeRequest { file }, done);
     }
 
     /// Bring one back onto a lane of its own.
@@ -5674,11 +5670,44 @@ impl Global {
     /// Remove every one of them.
     #[inline]
     pub(crate) fn remove_retired_takes(&self, done: Callback<()>) {
-        self.when_done(
-            Message::RemovingRetiredTakes,
-            api::RemoveRetiredTakesRequest,
-            done,
-        );
+        self.retired_remove_result(api::RemoveRetiredTakesRequest, done);
+    }
+
+    fn retired_remove_result<T>(&self, body: T, done: Callback<()>)
+    where
+        T: musli_web::api::Request + 'static,
+    {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(body)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else { return };
+                        state.requests.borrow_mut().remove(&key);
+                        match result.and_then(|packet| packet.decode::<api::RetiredTakeResponse>())
+                        {
+                            Ok(response) if response.refusal.is_none() => done.emit(()),
+                            Ok(_) => state.errors.emit(Error::new(
+                                Message::RemovingRetiredTake,
+                                "The desk refused to remove this retired take",
+                            )),
+                            Err(error) => state
+                                .errors
+                                .emit(Error::new(Message::RemovingRetiredTake, error)),
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     /// Ask the desk to throw away everything it has kept about MIDI traffic.
