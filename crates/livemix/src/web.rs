@@ -42,21 +42,13 @@ fn take_player_error(error: &anyhow::Error) -> api::TakePlayerError {
     }
 }
 
-fn autostart_refusal(error: &anyhow::Error) -> api::AutostartRefusal {
-    let context = error.chain().map(ToString::to_string).collect::<Vec<_>>();
-    if context
-        .iter()
-        .any(|cause| cause.starts_with("Resolving the executable"))
-    {
-        api::AutostartRefusal::ResolvingExecutable
-    } else if context.iter().any(|cause| cause.starts_with("Creating ")) {
-        api::AutostartRefusal::CreatingDirectory
-    } else if context.iter().any(|cause| cause.starts_with("Writing ")) {
-        api::AutostartRefusal::WritingEntry
-    } else if context.iter().any(|cause| cause.starts_with("Removing ")) {
-        api::AutostartRefusal::RemovingEntry
-    } else {
-        api::AutostartRefusal::Failed
+fn autostart_refusal(error: &autostart::SetError) -> api::AutostartRefusal {
+    match error.kind() {
+        autostart::SetFailure::ResolvingExecutable => api::AutostartRefusal::ResolvingExecutable,
+        autostart::SetFailure::CreatingDirectory => api::AutostartRefusal::CreatingDirectory,
+        autostart::SetFailure::WritingEntry => api::AutostartRefusal::WritingEntry,
+        autostart::SetFailure::RemovingEntry => api::AutostartRefusal::RemovingEntry,
+        autostart::SetFailure::Failed => api::AutostartRefusal::Failed,
     }
 }
 

@@ -31,6 +31,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use std::fmt;
 
 pub mod desktop;
 mod platform;
@@ -50,6 +51,37 @@ pub struct Autostart {
     description: String,
     icon: Option<fn() -> Option<String>>,
     args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetFailure {
+    ResolvingExecutable,
+    CreatingDirectory,
+    WritingEntry,
+    RemovingEntry,
+    Failed,
+}
+
+#[derive(Debug)]
+pub struct SetError {
+    kind: SetFailure,
+    source: anyhow::Error,
+}
+
+impl SetError {
+    pub fn kind(&self) -> SetFailure {
+        self.kind
+    }
+}
+impl fmt::Display for SetError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.source.fmt(f)
+    }
+}
+impl std::error::Error for SetError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source.source()
+    }
 }
 
 impl Autostart {
@@ -100,8 +132,27 @@ impl Autostart {
     }
 
     /// Install or remove the autostart entry.
-    pub async fn set(&self, enabled: bool) -> Result<()> {
-        platform::set(self, enabled).await
+    pub async fn set(&self, enabled: bool) -> Result<(), SetError> {
+        platform::set(self, enabled).await.map_err(|source| {
+            let kind = source
+                .chain()
+                .map(ToString::to_string)
+                .find_map(|cause| {
+                    if cause.starts_with("Resolving the executable") {
+                        Some(SetFailure::ResolvingExecutable)
+                    } else if cause.starts_with("Creating ") {
+                        Some(SetFailure::CreatingDirectory)
+                    } else if cause.starts_with("Writing ") {
+                        Some(SetFailure::WritingEntry)
+                    } else if cause.starts_with("Removing ") {
+                        Some(SetFailure::RemovingEntry)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(SetFailure::Failed);
+            SetError { kind, source }
+        })
     }
 
     pub(crate) fn id(&self) -> &str {
