@@ -3744,6 +3744,29 @@ impl<'a> SharedState<'a> {
             .map(|recording| recording.history.clone())
     }
 
+    pub(crate) fn add_recording_history(
+        &self,
+        recording_id: RecordingId,
+        action: api::RecordingHistoryAction,
+        outcome: api::RecordingHistoryOutcome,
+    ) {
+        let changed = {
+            let mut recordings = self.inner.recordings.lock();
+            let Some(recording) = recordings.get_mut(&recording_id) else {
+                return;
+            };
+            recording.history.push(api::RecordingHistoryEntry {
+                at: crate::tracks::file::now_millis(),
+                action,
+                outcome,
+            });
+            true
+        };
+        if changed {
+            self.notify(ClientEvent::RecordingUpdated(recording_id));
+        }
+    }
+
     /// Every recording, for a bulk re-sync and for persistence.
     pub(crate) fn recordings(&self) -> &Mutex<HashMap<RecordingId, Recording>> {
         &self.inner.recordings

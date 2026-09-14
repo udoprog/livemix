@@ -2836,6 +2836,15 @@ impl ws::Handler for MyHandler {
                 };
 
                 if shared.track_files().is_unset() {
+                    if let Some(id) =
+                        crate::tracks::file::stem_recording_id(retired_file_stem(&request.file))
+                    {
+                        shared.add_recording_history(
+                            id,
+                            api::RecordingHistoryAction::Restored,
+                            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Missing),
+                        );
+                    }
                     outgoing.write(api::RetiredTakeResponse {
                         refusal: Some(api::ActionRefusal::Missing),
                     });
@@ -2849,6 +2858,17 @@ impl ws::Handler for MyHandler {
                         tracing::warn!(?error, "Restoring retired take");
                         api::ActionRefusal::Failed
                     });
+                if let Some(id) =
+                    crate::tracks::file::stem_recording_id(retired_file_stem(&request.file))
+                {
+                    shared.add_recording_history(
+                        id,
+                        api::RecordingHistoryAction::Restored,
+                        refusal
+                            .map(api::RecordingHistoryOutcome::Refused)
+                            .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
+                    );
+                }
                 outgoing.write(api::RetiredTakeResponse { refusal });
             }
             api::Request::RemoveRetiredTake => {
@@ -2937,28 +2957,68 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                outgoing.write(rebuild_peaks(&shared, &self.peaks, request.recording_id).await);
+                let response = rebuild_peaks(&shared, &self.peaks, request.recording_id).await;
+                shared.add_recording_history(
+                    request.recording_id,
+                    api::RecordingHistoryAction::Rebuilt,
+                    response
+                        .refusal
+                        .map(api::RecordingHistoryOutcome::Refused)
+                        .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
+                );
+                outgoing.write(response);
             }
             api::Request::CheckRecording => {
                 let Some(request) = incoming.read::<api::CheckRecordingRequest>() else {
                     return Ok(());
                 };
 
-                outgoing.write(check_recording(&shared, request.recording_id).await);
+                let response = check_recording(&shared, request.recording_id).await;
+                shared.add_recording_history(
+                    request.recording_id,
+                    api::RecordingHistoryAction::Checked,
+                    response
+                        .refusal
+                        .map(api::RecordingHistoryOutcome::Refused)
+                        .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
+                );
+                outgoing.write(response);
             }
             api::Request::RepairRecording => {
                 let Some(request) = incoming.read::<api::RepairRecordingRequest>() else {
                     return Ok(());
                 };
 
-                outgoing.write(repair_recording(&shared, &self.peaks, request.recording_id).await);
+                let response = repair_recording(&shared, &self.peaks, request.recording_id).await;
+                let refusal = match (&response.file, &response.waveform) {
+                    (api::FileOutcome::Refused(reason), _)
+                    | (_, api::WaveformOutcome::Refused(reason)) => Some(*reason),
+                    _ => None,
+                };
+                shared.add_recording_history(
+                    request.recording_id,
+                    api::RecordingHistoryAction::Repaired,
+                    refusal
+                        .map(api::RecordingHistoryOutcome::Refused)
+                        .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
+                );
+                outgoing.write(response);
             }
             api::Request::RemoveRecording => {
                 let Some(request) = incoming.read::<api::RemoveRecordingRequest>() else {
                     return Ok(());
                 };
 
-                outgoing.write(remove_recording(&shared, request.recording_id).await);
+                let response = remove_recording(&shared, request.recording_id).await;
+                shared.add_recording_history(
+                    request.recording_id,
+                    api::RecordingHistoryAction::Retired,
+                    response
+                        .refusal
+                        .map(api::RecordingHistoryOutcome::Refused)
+                        .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
+                );
+                outgoing.write(response);
             }
             api::Request::RevealRetiredTakes => {
                 if incoming.read::<api::RevealRetiredTakesRequest>().is_none() {
@@ -3002,6 +3062,17 @@ impl ws::Handler for MyHandler {
 
                 let changed =
                     shared.set_recording_config(request.recording_id, request.key, request.value);
+                if request.key == api::ConfigField::Name.key() {
+                    shared.add_recording_history(
+                        request.recording_id,
+                        api::RecordingHistoryAction::Renamed,
+                        if changed {
+                            api::RecordingHistoryOutcome::Succeeded
+                        } else {
+                            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Failed)
+                        },
+                    );
+                }
                 outgoing.write(api::SetRecordingConfigResponse {
                     changed,
                     refusal: if changed {
