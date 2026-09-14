@@ -18,7 +18,7 @@ use crate::components::{
     strip_source_name, tap_width,
 };
 use crate::ctx::link_ctx;
-use crate::error::{Error, ErrorSink, Message};
+use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{L10n, args};
 use crate::state::{self, Change, GlobalSamples, Listener};
 use crate::travel::Travel;
@@ -2262,8 +2262,7 @@ impl Config {
 
         let onload = Closure::<dyn FnMut()>::new(move || {
             if !(200..300).contains(&watching.status().unwrap_or(0)) {
-                let detail = watching.response_text().ok().flatten().unwrap_or_default();
-                errors.emit(Error::new(Message::Importing, detail));
+                errors.emit(Error::bare(import_message(watching.status().unwrap_or(0))));
             }
         });
 

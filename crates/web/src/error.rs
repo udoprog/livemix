@@ -130,6 +130,14 @@ pub(crate) enum Message {
     ForcingQuantum,
     #[display("Importing a take")]
     Importing,
+    #[display("Import needs a recordings folder")]
+    ImportNoDirectory,
+    #[display("The file is not a supported take")]
+    ImportInvalidTake,
+    #[display("The destination lane no longer exists")]
+    ImportNoLane,
+    #[display("Import failed on the server")]
+    ImportFailed,
     #[display("Drawing a take")]
     Painting,
     #[display("Reading the log")]
@@ -194,6 +202,10 @@ impl Message {
             Message::UpdatingSession => "err-updating-session",
             Message::ForcingQuantum => "err-forcing-quantum",
             Message::Importing => "err-importing",
+            Message::ImportNoDirectory => "err-import-no-directory",
+            Message::ImportInvalidTake => "err-import-invalid-take",
+            Message::ImportNoLane => "err-import-no-lane",
+            Message::ImportFailed => "err-import-failed",
             Message::Painting => "err-painting",
             Message::ReadingLogs => "err-reading-logs",
             Message::ReadingMidi => "err-reading-midi",
@@ -211,6 +223,29 @@ impl Message {
             Message::RenamingRecording => "err-renaming-recording",
             Message::MovingRecording => "err-moving-recording",
         }
+    }
+}
+
+/// Map the import endpoint's stable HTTP refusal statuses to localized UI text.
+pub(crate) fn import_message(status: u16) -> Message {
+    match status {
+        409 => Message::ImportNoDirectory,
+        400 => Message::ImportInvalidTake,
+        404 => Message::ImportNoLane,
+        _ => Message::ImportFailed,
+    }
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::{Message, import_message};
+
+    #[test]
+    fn import_refusals_use_specific_messages() {
+        assert_eq!(import_message(409), Message::ImportNoDirectory);
+        assert_eq!(import_message(400), Message::ImportInvalidTake);
+        assert_eq!(import_message(404), Message::ImportNoLane);
+        assert_eq!(import_message(500), Message::ImportFailed);
     }
 }
 

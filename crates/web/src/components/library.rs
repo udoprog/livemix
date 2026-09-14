@@ -19,7 +19,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{Choice, Confirm, EntityTable, Select, TextInput, track_name, when};
 use crate::ctx::link_ctx;
-use crate::error::{Error, ErrorSink, Message};
+use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{L10n, args};
 use crate::state::recording_player_target;
 use crate::ui::{OpenWindows, ProblemMark, SizeWatch, TakeFolder, TakeLocation};
@@ -570,8 +570,7 @@ impl Library {
             let status = watching.status().unwrap_or(0);
 
             if !(200..300).contains(&status) {
-                let detail = watching.response_text().ok().flatten().unwrap_or_default();
-                errors.emit(Error::new(Message::Importing, detail));
+                errors.emit(Error::bare(import_message(status)));
                 done.emit(None);
                 return;
             }
