@@ -1660,12 +1660,8 @@ fn restart_message(refusal: Option<api::RestartRefusal>) -> Option<Message> {
     refusal.map(|_| Message::Restarting)
 }
 
-#[allow(dead_code)]
-fn restart_outcome(response: Result<api::RestartResponse, ()>) -> Option<Message> {
-    match response {
-        Ok(response) => restart_message(response.refusal),
-        Err(()) => Some(Message::Restarting),
-    }
+fn restart_outcome<E>(response: Result<api::RestartResponse, E>) -> Result<Option<Message>, E> {
+    response.map(|response| restart_message(response.refusal))
 }
 
 /// The playhead, and where takes are written.
@@ -5559,11 +5555,11 @@ impl Global {
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else { return };
                         state.requests.borrow_mut().remove(&key);
-                        match result.and_then(|packet| packet.decode::<api::RestartResponse>()) {
-                            Ok(response) if response.refusal.is_none() => {}
-                            Ok(response) => state.errors.emit(Error::bare(
-                                restart_message(response.refusal).unwrap_or(Message::Restarting),
-                            )),
+                        match restart_outcome(
+                            result.and_then(|packet| packet.decode::<api::RestartResponse>()),
+                        ) {
+                            Ok(None) => {}
+                            Ok(Some(message)) => state.errors.emit(Error::bare(message)),
                             Err(error) => state.errors.emit(Error::new(Message::Restarting, error)),
                         }
                     },
@@ -6784,7 +6780,7 @@ mod tests {
     use super::{
         BTreeSet, Bus, Dca, Entry, Fader, Global, HashMap, Peaks, Port, Recording,
         StripLayoutConfig, autostart_message, classify_session_response, classify_track_response,
-        restart_message,
+        restart_message, restart_outcome,
     };
     use crate::error::ErrorSink;
     use crate::error::Message;
@@ -6858,6 +6854,17 @@ mod tests {
             restart_message(Some(api::RestartRefusal::LaunchFailed)),
             Some(Message::Restarting)
         );
+        assert_eq!(
+            restart_outcome::<()>(Ok(api::RestartResponse { refusal: None })),
+            Ok(None)
+        );
+        assert_eq!(
+            restart_outcome::<()>(Ok(api::RestartResponse {
+                refusal: Some(api::RestartRefusal::LaunchFailed)
+            })),
+            Ok(Some(Message::Restarting))
+        );
+        assert_eq!(restart_outcome::<&str>(Err("transport")), Err("transport"));
     }
 
     #[test]
