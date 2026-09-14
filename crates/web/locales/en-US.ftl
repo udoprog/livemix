@@ -2129,7 +2129,6 @@ err-saving-layout = Saving mixer layout
 err-updating-session = Updating session
 err-forcing-quantum = Setting the graph quantum
 err-importing = Importing a take
-err-importing-config = Importing session configuration
 err-import-no-directory = Import needs a recordings folder
 err-import-invalid-take = The file is not a supported take
 err-import-no-lane = The destination lane no longer exists

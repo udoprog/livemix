@@ -2253,6 +2253,8 @@ impl Config {
         let request = match web_sys::XmlHttpRequest::new() {
             Ok(request) => request,
             Err(error) => {
+                self.errors
+                    .emit(Error::new(Message::Importing, format!("{error:?}")));
                 ctx.link()
                     .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
                 return;
@@ -2262,6 +2264,8 @@ impl Config {
         let url = format!("/tracks/import?track={track_id}&at={at}");
 
         if let Err(error) = request.open_with_async("POST", &url, true) {
+            self.errors
+                .emit(Error::new(Message::Importing, format!("{error:?}")));
             ctx.link()
                 .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
             return;
@@ -2269,13 +2273,14 @@ impl Config {
 
         let link = ctx.link().clone();
         let l10n = self.l10n.clone();
+        let errors = self.errors.clone();
         let watching = request.clone();
 
         let onload = Closure::<dyn FnMut()>::new(move || {
             if !(200..300).contains(&watching.status().unwrap_or(0)) {
-                link.send_message(Msg::ImportFailed(
-                    l10n.text(import_message(watching.status().unwrap_or(0)).key()),
-                ));
+                let reason = import_message(watching.status().unwrap_or(0));
+                errors.emit(Error::bare(reason));
+                link.send_message(Msg::ImportFailed(l10n.text(reason.key())));
             }
         });
 
@@ -2284,6 +2289,8 @@ impl Config {
         onload.forget();
 
         if let Err(error) = request.send_with_opt_blob(Some(file)) {
+            self.errors
+                .emit(Error::new(Message::Importing, format!("{error:?}")));
             ctx.link()
                 .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
         }

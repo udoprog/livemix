@@ -42,7 +42,7 @@ pub(crate) enum Msg {
     Import,
     Imported,
     ImportSucceeded(RecordingId, String),
-    ImportFailed,
+    ImportFailed(AttrValue),
     RebuildPeaks(RecordingId),
     PeaksRebuilt(RecordingId, api::RebuildPeaksResponse),
     Check(RecordingId),
@@ -545,7 +545,8 @@ impl Library {
             Err(error) => {
                 self.errors
                     .emit(Error::new(Message::Importing, format!("{error:?}")));
-                ctx.link().send_message(Msg::ImportFailed);
+                ctx.link()
+                    .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
                 return;
             }
         };
@@ -553,18 +554,20 @@ impl Library {
         if let Err(error) = request.open_with_async("POST", "/tracks/import", true) {
             self.errors
                 .emit(Error::new(Message::Importing, format!("{error:?}")));
-            ctx.link().send_message(Msg::ImportFailed);
+            ctx.link()
+                .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
             return;
         }
 
         let errors = self.errors.clone();
+        let l10n = self.l10n.clone();
         let watching = request.clone();
         let folder = self.filter.clone();
         let done = ctx
             .link()
             .callback(move |id: Option<RecordingId>| match id {
                 Some(id) => Msg::ImportSucceeded(id, folder.clone()),
-                None => Msg::ImportFailed,
+                None => Msg::ImportFailed(l10n.text("err-import-failed")),
             });
 
         let onload = Closure::<dyn FnMut()>::new(move || {
@@ -591,7 +594,8 @@ impl Library {
         if let Err(error) = request.send_with_opt_blob(Some(file)) {
             self.errors
                 .emit(Error::new(Message::Importing, format!("{error:?}")));
-            ctx.link().send_message(Msg::ImportFailed);
+            ctx.link()
+                .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
         }
     }
 }
@@ -741,9 +745,9 @@ impl Component for Library {
                 self.ask(ctx);
                 true
             }
-            Msg::ImportFailed => {
+            Msg::ImportFailed(problem) => {
                 self.importing = self.importing.saturating_sub(1);
-                self.import_problem = Some(self.l10n.text("err-import-failed"));
+                self.import_problem = Some(problem);
                 true
             }
             Msg::RebuildPeaks(id) => {
