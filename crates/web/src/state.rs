@@ -5620,7 +5620,7 @@ impl Global {
     #[inline]
     pub(crate) fn remove_retired_take(&self, file: String, done: Callback<()>) {
         self.when_done(
-            Message::UpdatingConfig,
+            Message::RemovingRetiredTake,
             api::RemoveRetiredTakeRequest { file },
             done,
         );
@@ -5630,7 +5630,7 @@ impl Global {
     #[inline]
     pub(crate) fn restore_retired_take(&self, file: String, done: Callback<()>) {
         self.when_done(
-            Message::UpdatingConfig,
+            Message::RestoringRetiredTake,
             api::RestoreRetiredTakeRequest { file },
             done,
         );
@@ -5640,7 +5640,7 @@ impl Global {
     #[inline]
     pub(crate) fn remove_retired_takes(&self, done: Callback<()>) {
         self.when_done(
-            Message::UpdatingConfig,
+            Message::RemovingRetiredTakes,
             api::RemoveRetiredTakesRequest,
             done,
         );

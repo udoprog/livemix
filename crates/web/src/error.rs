@@ -98,6 +98,12 @@ pub(crate) enum Message {
     UpdatingPlugins,
     #[display("Updating channel configuration")]
     UpdatingConfig,
+    #[display("Restoring a retired take")]
+    RestoringRetiredTake,
+    #[display("Removing a retired take")]
+    RemovingRetiredTake,
+    #[display("Removing retired takes")]
+    RemovingRetiredTakes,
     #[display("Updating mix state")]
     UpdatingMix,
     #[display("Undo partially applied")]
@@ -172,6 +178,9 @@ impl Message {
             Message::DecodingSamples => "err-decoding-samples",
             Message::UpdatingPlugins => "err-updating-plugins",
             Message::UpdatingConfig => "err-updating-config",
+            Message::RestoringRetiredTake => "err-restoring-retired-take",
+            Message::RemovingRetiredTake => "err-removing-retired-take",
+            Message::RemovingRetiredTakes => "err-removing-retired-takes",
             Message::UpdatingMix => "err-updating-mix",
             Message::UndoPartial => "err-undo-partial",
             Message::UndoNothing => "err-undo-nothing",
