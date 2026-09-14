@@ -9492,7 +9492,7 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
     driver.find_one_by(LIBRARY_PROBLEM).await?.click().await?;
     driver.wait_count("[data-window='library']", 1).await?;
     driver
-        .wait_count("[data-test='library-history']", 1)
+        .wait_count("[data-test='library-history'][open]", 1)
         .await?;
 
     Ok(())

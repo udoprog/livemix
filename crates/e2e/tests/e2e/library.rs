@@ -62,12 +62,15 @@ pub async fn a_library_recording_shows_check_history(
         .click()
         .await?;
     driver
-        .wait_count("[data-test='library-history'][open]", 1)
+        .wait_count("[data-test='library-history']", 1)
         .await?;
     driver
         .find_one_by("[data-test='library-history'] summary")
         .await?
         .click()
+        .await?;
+    driver
+        .wait_count("[data-test='library-history'][open]", 1)
         .await?;
     driver
         .wait_count("[data-test='library-history-entry']", 1)
