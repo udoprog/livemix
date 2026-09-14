@@ -2863,13 +2863,10 @@ impl ws::Handler for MyHandler {
                 let old_id =
                     crate::tracks::file::stem_recording_id(retired_file_stem(&request.file));
                 let restored = restore_retired_take(&shared, request.file.to_owned()).await;
-                let (restored_id, refusal) = match restored {
-                    Ok(id) => (Some(id), None),
-                    Err(error) => {
-                        tracing::warn!(?error, "Restoring retired take");
-                        (old_id, Some(api::ActionRefusal::Failed))
-                    }
-                };
+                let (restored_id, refusal) = restored_history_target(restored, old_id, |error| {
+                    tracing::warn!(?error, "Restoring retired take");
+                    api::ActionRefusal::Failed
+                });
                 if let Some(id) = restored_id {
                     shared.add_recording_history(
                         id,
@@ -3513,6 +3510,17 @@ impl ws::Handler for MyHandler {
         }
 
         Ok(())
+    }
+}
+
+fn restored_history_target(
+    restored: Result<api::RecordingId>,
+    old_id: Option<api::RecordingId>,
+    refusal: impl FnOnce(anyhow::Error) -> api::ActionRefusal,
+) -> (Option<api::RecordingId>, Option<api::ActionRefusal>) {
+    match restored {
+        Ok(id) => (Some(id), None),
+        Err(error) => (old_id, Some(refusal(error))),
     }
 }
 
@@ -4406,7 +4414,7 @@ async fn restore_retired_take(
 
 #[cfg(test)]
 mod tests {
-    use super::{history_outcome, take_player_error};
+    use super::{history_outcome, restored_history_target, take_player_error};
 
     #[test]
     fn restart_launch_rejects_missing_executable() {
@@ -4445,6 +4453,16 @@ mod tests {
             super::history_outcome(Some(api::ActionRefusal::Missing)),
             api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Missing)
         );
+    }
+
+    #[test]
+    fn fresh_restore_history_targets_the_new_recording_id() {
+        let fresh = api::RecordingId::new(91);
+        let old = api::RecordingId::new(12);
+        let (target, refusal) =
+            restored_history_target(Ok(fresh), Some(old), |_| api::ActionRefusal::Failed);
+        assert_eq!(target, Some(fresh));
+        assert_eq!(refusal, None);
     }
 
     #[test]
