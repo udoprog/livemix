@@ -3117,12 +3117,13 @@ mod tests {
         let recording_id = RecordingId::new(42);
         let entries = vec![
             api::RecordingHistoryEntry {
-                at: 200,
+                at: 100,
                 action: api::RecordingHistoryAction::Repaired,
                 outcome: api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Missing),
-                detail: Some(api::RecordingHistoryDetail::Refusal(
-                    api::ActionRefusal::Missing,
-                )),
+                detail: Some(api::RecordingHistoryDetail::Repair {
+                    file: api::FileOutcome::Refused(api::ActionRefusal::Missing),
+                    waveform: api::WaveformOutcome::Unchanged,
+                }),
             },
             api::RecordingHistoryEntry {
                 at: 100,

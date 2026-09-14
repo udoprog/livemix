@@ -4426,6 +4426,23 @@ mod tests {
             api::AutostartRefusal::Failed
         );
     }
+
+    #[test]
+    fn history_outcome_preserves_success_failure_and_refusal() {
+        assert_eq!(
+            super::history_outcome(None),
+            api::RecordingHistoryOutcome::Succeeded
+        );
+        assert_eq!(
+            super::history_outcome(Some(api::ActionRefusal::Failed)),
+            api::RecordingHistoryOutcome::Failed
+        );
+        assert_eq!(
+            super::history_outcome(Some(api::ActionRefusal::Missing)),
+            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Missing)
+        );
+    }
+
     #[test]
     fn take_player_error_causes_are_categorized() {
         let cases = [

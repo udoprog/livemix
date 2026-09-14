@@ -62,7 +62,7 @@ pub async fn a_library_recording_shows_check_history(
         .click()
         .await?;
     driver
-        .wait_count("[data-test='library-history']", 1)
+        .wait_count("[data-test='library-history'][open]", 1)
         .await?;
     driver
         .find_one_by("[data-test='library-history'] summary")
@@ -78,5 +78,23 @@ pub async fn a_library_recording_shows_check_history(
     driver
         .wait_count("[data-test='library-history-outcome']", 1)
         .await?;
+    let action = driver
+        .find_one_by("[data-test='library-history-action']")
+        .await?
+        .text()
+        .await?;
+    let outcome = driver
+        .find_one_by("[data-test='library-history-outcome']")
+        .await?
+        .text()
+        .await?;
+    assert_eq!(action, "Checked");
+    assert_eq!(outcome, "Succeeded");
+    let detail = driver
+        .find_one_by("[data-test='library-history-detail']")
+        .await?
+        .text()
+        .await?;
+    assert_eq!(detail, "No problems found");
     Ok(())
 }

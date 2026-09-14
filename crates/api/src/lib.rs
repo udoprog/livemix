@@ -5725,7 +5725,7 @@ mod tests {
                 RecordingHistoryEntry {
                     at: 1,
                     action: RecordingHistoryAction::Checked,
-                    outcome: RecordingHistoryOutcome::Refused(ActionRefusal::Failed),
+                    outcome: RecordingHistoryOutcome::Failed,
                     detail: Some(RecordingHistoryDetail::Check {
                         issues: vec![FileIssue::FrameCount {
                             recorded_frames: 12,

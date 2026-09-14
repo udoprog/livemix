@@ -1395,7 +1395,10 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
     );
 
     driver.find_one_by(TAKE_PROBLEM_LOG).await?.click().await?;
-    driver.wait_count("[data-window='logs']", 1).await?;
+    driver.wait_count("[data-window='library']", 1).await?;
+    driver
+        .wait_count("[data-test='library-history'][open]", 1)
+        .await?;
 
     // The backend's own line names the file and, being a fresh read each
     // time, legitimately repeats once per deliberate click -- two clicks are
@@ -9487,7 +9490,10 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
     );
 
     driver.find_one_by(LIBRARY_PROBLEM).await?.click().await?;
-    driver.wait_count("[data-window='logs']", 1).await?;
+    driver.wait_count("[data-window='library']", 1).await?;
+    driver
+        .wait_count("[data-test='library-history']", 1)
+        .await?;
 
     Ok(())
 }

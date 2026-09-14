@@ -30,6 +30,15 @@ use crate::ui::{OpenWindows, ProblemMark, SizeWatch, TakeFolder, TakeLocation};
 /// of the workspace.
 const NARROW_BELOW: f64 = 30.0 * 16.0;
 
+fn history_target_changed(
+    previous: Option<(RecordingId, u64)>,
+    current: Option<(RecordingId, u64)>,
+) -> Option<RecordingId> {
+    current.and_then(|(id, revision)| {
+        (previous.is_none_or(|(_, old_revision)| old_revision != revision)).then_some(id)
+    })
+}
+
 pub(crate) enum Msg {
     SetL10n(L10n),
     Recordings(Rc<Vec<api::LibraryRecording>>),
@@ -721,6 +730,17 @@ mod import_feedback_tests {
         assert!(!set_import_problem(&mut problem, Some(message)));
         assert_eq!(problem.as_deref(), Some("Import failed"));
     }
+
+    #[test]
+    fn history_navigation_reacts_once_per_window_revision() {
+        let id = RecordingId::new(7);
+        assert_eq!(history_target_changed(None, Some((id, 1))), Some(id));
+        assert_eq!(history_target_changed(Some((id, 1)), Some((id, 1))), None);
+        assert_eq!(
+            history_target_changed(Some((id, 1)), Some((id, 2))),
+            Some(id)
+        );
+    }
 }
 
 impl Component for Library {
@@ -820,10 +840,10 @@ impl Component for Library {
                 true
             }
             Msg::SetOpenWindows(open_windows) => {
-                let previous = self.open_windows.history_of().map(|(_, revision)| revision);
-                if let Some((id, revision)) = open_windows.history_of()
-                    && previous.is_none_or(|old| revision != old)
-                {
+                if let Some(id) = history_target_changed(
+                    self.open_windows.history_of(),
+                    open_windows.history_of(),
+                ) {
                     self.expanded_history.insert(id);
                     self.selected_history = Some(id);
                     self.ask_history(ctx, id);
