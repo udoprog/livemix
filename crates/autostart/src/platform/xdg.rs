@@ -44,45 +44,32 @@ pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<(), SetE
         false => None,
     };
 
-    blocking::spawn("autostart-write", move || -> Result<()> {
+    blocking::spawn("autostart-write", move || -> Result<(), SetError> {
         match contents {
             Some(contents) => {
                 if let Some(parent) = path.parent() {
                     fs::create_dir_all(parent)
-                        .with_context(|| anyhow!("Creating {}", parent.display()))?;
+                        .with_context(|| anyhow!("Creating {}", parent.display()))
+                        .map_err(|error| SetError::new(SetFailure::CreatingDirectory, error))?;
                 }
 
-                fs::write(&path, contents).with_context(|| anyhow!("Writing {}", path.display()))
+                fs::write(&path, contents)
+                    .with_context(|| anyhow!("Writing {}", path.display()))
+                    .map_err(|error| SetError::new(SetFailure::WritingEntry, error))
             }
             None => match fs::remove_file(&path) {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(error).with_context(|| anyhow!("Removing {}", path.display())),
+                Err(error) => Err(SetError::new(
+                    SetFailure::RemovingEntry,
+                    anyhow!("Removing {}: {error}", path.display()),
+                )),
             },
         }
     })
     .await
     .context("Autostart write panicked")
-    .map_err(|error| {
-        SetError::new(
-            if enabled {
-                SetFailure::WritingEntry
-            } else {
-                SetFailure::RemovingEntry
-            },
-            error,
-        )
-    })?
-    .map_err(|error| {
-        SetError::new(
-            if enabled {
-                SetFailure::WritingEntry
-            } else {
-                SetFailure::RemovingEntry
-            },
-            error,
-        )
-    })
+    .map_err(|error| SetError::new(SetFailure::Failed, error))?
 }
 
 fn path(autostart: &Autostart) -> Result<PathBuf> {
