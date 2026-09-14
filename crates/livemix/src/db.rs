@@ -154,7 +154,7 @@ struct Read {
     select_recordings: TypedStatement<(), (RecordingId,)>,
     #[sql = "SELECT recording_id, key, value FROM recording_config"]
     select_recording_config: TypedStatement<(), (RecordingId, ConfigKey, String)>,
-    #[sql = "SELECT recording_id, at, action, outcome, detail FROM recording_history ORDER BY at DESC, id DESC"]
+    #[sql = "SELECT recording_id, at, action, outcome, detail FROM recording_history ORDER BY at DESC, id ASC"]
     select_recording_history:
         TypedStatement<(), (RecordingId, i64, String, String, Option<String>)>,
     #[sql = "SELECT file, pass, at FROM retired_takes"]

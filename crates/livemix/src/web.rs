@@ -29,6 +29,14 @@ use crate::{Shared, SharedClient, SpectraFrame};
 
 mod moving;
 
+fn history_outcome(refusal: Option<api::ActionRefusal>) -> api::RecordingHistoryOutcome {
+    match refusal {
+        None => api::RecordingHistoryOutcome::Succeeded,
+        Some(api::ActionRefusal::Failed) => api::RecordingHistoryOutcome::Failed,
+        Some(reason) => api::RecordingHistoryOutcome::Refused(reason),
+    }
+}
+
 fn take_player_error(error: &anyhow::Error) -> api::TakePlayerError {
     match error.to_string().as_str() {
         "Player load was superseded" => api::TakePlayerError::Busy,
@@ -2865,9 +2873,7 @@ impl ws::Handler for MyHandler {
                     shared.add_recording_history(
                         id,
                         api::RecordingHistoryAction::Restored,
-                        refusal
-                            .map(api::RecordingHistoryOutcome::Refused)
-                            .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
+                        history_outcome(refusal),
                         None,
                     );
                 }
