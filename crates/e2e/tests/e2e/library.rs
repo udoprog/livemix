@@ -58,7 +58,7 @@ pub async fn a_library_recording_shows_check_history(
 
     let row = driver.find_nth("[data-test='library-row']", 0).await?;
     row.context_click().await?;
-    driver.wait_count("[data-test='library-menu']", 1).await?;
+    driver.wait_count("menu", 1).await?;
     driver
         .find_one_by("[data-test='library-check']")
         .await?
@@ -134,22 +134,58 @@ pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
     driver.set_window_size(420, 700).await?;
     let grid = driver.find_one_by("[data-test='library-table']").await?;
     let narrow = grid.css("grid-template-columns").await?;
+    let narrow_card = driver
+        .find_nth("[data-test='library-row']", 0)
+        .await?
+        .rect()
+        .await?;
+    let narrow_card_2 = driver
+        .find_nth("[data-test='library-row']", 1)
+        .await?
+        .rect()
+        .await?;
+    driver.snapshot("library-cards-docked").await?;
     driver.set_window_size(1600, 900).await?;
     let wide = grid.css("grid-template-columns").await?;
+    let wide_card = driver
+        .find_nth("[data-test='library-row']", 0)
+        .await?
+        .rect()
+        .await?;
+    let wide_card_2 = driver
+        .find_nth("[data-test='library-row']", 1)
+        .await?
+        .rect()
+        .await?;
     ensure!(
         narrow != wide,
         "the card grid did not gain columns at a wider window"
     );
+    ensure!(
+        (narrow_card.x - narrow_card_2.x).abs() < 1.0,
+        "docked cards are not stacked in one column"
+    );
+    ensure!(
+        (wide_card.x - wide_card_2.x).abs() > 1.0,
+        "wide layout did not add a card column"
+    );
+    ensure!(
+        wide_card.width < 1600.0,
+        "wide cards stretched across the full window"
+    );
+    driver.snapshot("library-cards-wide").await?;
 
     let row = driver.find_nth("[data-test='library-row']", 0).await?;
     row.context_click().await?;
-    driver.wait_count("[data-test='library-menu']", 1).await?;
+    driver.wait_count("menu", 1).await?;
     driver
         .find_one_by("[data-test='library-copy-path']")
         .await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count("menu", 0).await?;
     driver
         .press_key_on("[data-test='library-row']", "ContextMenu")
         .await?;
-    driver.wait_count("[data-test='library-menu']", 1).await?;
+    driver.wait_count("menu", 1).await?;
     Ok(())
 }

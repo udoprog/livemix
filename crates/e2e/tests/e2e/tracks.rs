@@ -9479,6 +9479,12 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
     // **A failed check (245e219a) marks the row the same way**, through the
     // same shared store: the library's check button used to leave nothing
     // but a tooltip on the check button itself.
+    driver
+        .find_one_by(LIBRARY_ROW)
+        .await?
+        .context_click()
+        .await?;
+    driver.wait_count("menu", 1).await?;
     driver.find_one_by(LIBRARY_CHECK).await?.click().await?;
     driver.wait_count(LIBRARY_PROBLEM, 1).await?;
     let checked = driver
@@ -9640,6 +9646,12 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
         "the row does not say the take on the lane still plays this recording"
     );
 
+    driver
+        .find_one_by(LIBRARY_ROW)
+        .await?
+        .context_click()
+        .await?;
+    driver.wait_count("menu", 1).await?;
     driver.find_one_by(LIBRARY_REMOVE).await?.click().await?;
     driver.wait_count(LIBRARY_REMOVE_CONFIRM, 1).await?;
 
