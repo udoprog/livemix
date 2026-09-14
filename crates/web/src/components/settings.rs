@@ -35,7 +35,7 @@ use crate::state::GlobalAutostart;
 use crate::state::Listener;
 use crate::theme::{Theme, ThemeConfig};
 use crate::toolbar::{ToolbarConfig, ToolbarItem};
-use crate::ui::{Help, OpenWindows, SizeWatch, TakeFolder, TakeLocation, WindowKind};
+use crate::ui::{Help, OpenWindows, ProblemMark, SizeWatch, TakeFolder, TakeLocation, WindowKind};
 
 /// Which page of the settings window is showing.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
@@ -2449,6 +2449,9 @@ impl Settings {
                 <div class="entity-row" data-test="retired-row">
                     <span class="entity-name" data-test="retired-file" title={path.clone()}>
                         {take.file.clone()}
+                        if let Some(key) = self.retired_problems.get(&take.file) {
+                            <ProblemMark message={self.l10n.text(key)} test="retired-problem" />
+                        }
                     </span>
 
                     <span class="entity-cell" data-test="retired-pass">
