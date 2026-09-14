@@ -4425,8 +4425,8 @@ mod tests {
         ParseRawIdError, PluginId, PortId, PortUpdatedEvent, RawId, RecordingReapEvent,
         RemoveRetiredTake, RemoveRetiredTakes, RemoveSessionResponse, RestoreRetiredTake,
         RetiredTakeResponse, Rule, SendToSessionResponse, SessionId, SessionItem, SessionRefusal,
-        SetSessionConfigResponse, Signal, StateEvent, Style, SurfaceId, TrackCapture, TrackTarget,
-        TrackActionRefusal, TrackActionResponse, TrackBatchResponse, ValueExt, WindowId,
+        SetSessionConfigResponse, Signal, StateEvent, Style, SurfaceId, TrackActionRefusal,
+        TrackActionResponse, TrackBatchResponse, TrackCapture, TrackTarget, ValueExt, WindowId,
         peak_bucket, peak_level, spectrum_band, value_from_json,
     };
 
