@@ -9,7 +9,7 @@ use windows_sys::Win32::System::Registry::{
     RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 
-use crate::{Autostart, Status};
+use crate::{Autostart, SetError, SetFailure, Status};
 
 /// Where a per-user login command goes.
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -96,22 +96,27 @@ pub(crate) async fn status(autostart: &Autostart) -> Result<Status> {
     }
 }
 
-pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<()> {
-    let key = Key::open(KEY_WRITE)?;
+pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<(), SetError> {
+    let key = Key::open(KEY_WRITE).map_err(|error| SetError::new(SetFailure::Failed, error))?;
     let name = value_name(autostart);
 
     if !enabled {
         let status = unsafe { RegDeleteValueW(key.0, name.as_ptr()) };
 
         if status != 0 && status != ERROR_FILE_NOT_FOUND {
-            return Err(io::Error::from_raw_os_error(status as i32))
-                .context("removing livemix from the Run key");
+            return Err(SetError::new(
+                SetFailure::RemovingEntry,
+                io::Error::from_raw_os_error(status as i32).into(),
+            ));
         }
 
         return Ok(());
     }
 
-    let command = wide(&command(autostart)?);
+    let command = wide(
+        &command(autostart)
+            .map_err(|error| SetError::new(SetFailure::ResolvingExecutable, error))?,
+    );
 
     let bytes = std::mem::size_of_val(command.as_slice());
 
@@ -127,8 +132,10 @@ pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<()> {
     };
 
     if status != 0 {
-        return Err(io::Error::from_raw_os_error(status as i32))
-            .context("asking livemix to start with the session");
+        return Err(SetError::new(
+            SetFailure::WritingEntry,
+            io::Error::from_raw_os_error(status as i32).into(),
+        ));
     }
 
     Ok(())

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::desktop::{escape, exec};
-use crate::{Autostart, Status};
+use crate::{Autostart, SetError, SetFailure, Status};
 
 pub(crate) async fn status(autostart: &Autostart) -> Result<Status> {
     let path = path(autostart)?;
@@ -33,11 +33,14 @@ pub(crate) async fn status(autostart: &Autostart) -> Result<Status> {
     })
 }
 
-pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<()> {
-    let path = path(autostart)?;
+pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<(), SetError> {
+    let path = path(autostart).map_err(|error| SetError::new(SetFailure::Failed, error))?;
 
     let contents = match enabled {
-        true => Some(entry(autostart)?),
+        true => Some(
+            entry(autostart)
+                .map_err(|error| SetError::new(SetFailure::ResolvingExecutable, error))?,
+        ),
         false => None,
     };
 
@@ -59,7 +62,27 @@ pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<()> {
         }
     })
     .await
-    .context("Autostart write panicked")?
+    .context("Autostart write panicked")
+    .map_err(|error| {
+        SetError::new(
+            if enabled {
+                SetFailure::WritingEntry
+            } else {
+                SetFailure::RemovingEntry
+            },
+            error,
+        )
+    })?
+    .map_err(|error| {
+        SetError::new(
+            if enabled {
+                SetFailure::WritingEntry
+            } else {
+                SetFailure::RemovingEntry
+            },
+            error,
+        )
+    })
 }
 
 fn path(autostart: &Autostart) -> Result<PathBuf> {

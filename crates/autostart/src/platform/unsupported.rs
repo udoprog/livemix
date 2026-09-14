@@ -2,12 +2,15 @@
 
 use anyhow::{Result, bail};
 
-use crate::{Autostart, Status};
+use crate::{Autostart, SetError, SetFailure, Status};
 
 pub(crate) async fn status(_: &Autostart) -> Result<Status> {
     Ok(Status::default())
 }
 
-pub(crate) async fn set(_: &Autostart, _: bool) -> Result<()> {
-    bail!("Autostart is not supported on this platform");
+pub(crate) async fn set(_: &Autostart, _: bool) -> Result<(), SetError> {
+    Err(SetError::new(
+        SetFailure::Failed,
+        anyhow::anyhow!("Autostart is not supported on this platform"),
+    ))
 }

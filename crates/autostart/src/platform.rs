@@ -20,8 +20,6 @@
 //! `Autostart::command` is where the argv to be installed comes from, so a
 //! backend never works out how to relaunch livemix for itself.
 
-use crate::{Autostart, SetError, SetFailure};
-
 cfg_select! {
     unix => {
         #[path = "platform/xdg.rs"]
@@ -37,10 +35,4 @@ cfg_select! {
     }
 }
 
-pub(crate) use self::imp::status;
-
-pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<(), SetError> {
-    imp::set(autostart, enabled)
-        .await
-        .map_err(|source| SetError::new(SetFailure::Failed, source))
-}
+pub(crate) use self::imp::{set, status};
