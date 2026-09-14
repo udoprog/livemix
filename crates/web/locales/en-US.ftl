@@ -2592,7 +2592,6 @@ library-history-unreadable = File unreadable
 library-history-busy = Operation busy
 library-history-findings = Findings:
 library-history-repair-detail = File and waveform results recorded
-library-history-refusal-detail = Action was refused
 library-history-file-unchanged = Audio file unchanged
 library-history-file-rewritten = Audio file rewritten
 library-history-file-refused = Audio file refused

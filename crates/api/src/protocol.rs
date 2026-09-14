@@ -2649,9 +2649,13 @@ pub struct RecordingHistoryEntry {
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum RecordingHistoryDetail {
-    Check { issues: Vec<FileIssue> },
-    Repair { file: FileOutcome, waveform: WaveformOutcome },
-    Refusal(ActionRefusal),
+    Check {
+        issues: Vec<FileIssue>,
+    },
+    Repair {
+        file: FileOutcome,
+        waveform: WaveformOutcome,
+    },
 }
 
 #[derive(Debug, Encode, Decode)]

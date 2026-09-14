@@ -3756,12 +3756,6 @@ impl<'a> SharedState<'a> {
             let Some(recording) = recordings.get_mut(&recording_id) else {
                 return;
             };
-            let detail = detail.or_else(|| match &outcome {
-                api::RecordingHistoryOutcome::Refused(reason) => {
-                    Some(api::RecordingHistoryDetail::Refusal(*reason))
-                }
-                _ => None,
-            });
             recording.history.insert(
                 0,
                 api::RecordingHistoryEntry {

@@ -609,7 +609,6 @@ impl Library {
                                     <span data-test="library-history-detail">{match detail {
                                         api::RecordingHistoryDetail::Check { issues } => issues.iter().map(|issue| self.check_summary(recording, &api::CheckRecordingResponse { checked: true, refusal: None, repairable: false, needs_rewrite: false, issues: vec![issue.clone()] })).collect::<Vec<_>>().join(" "),
                                         api::RecordingHistoryDetail::Repair { file, waveform } => format!("{}; {}", self.history_file_outcome(*file), self.history_waveform_outcome(*waveform)),
-                                        api::RecordingHistoryDetail::Refusal(_) => self.l10n.text("library-history-refusal-detail").to_string(),
                                     }}</span>
                                 }
                             </div>
