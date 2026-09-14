@@ -2067,6 +2067,65 @@ pub async fn a_controllers_port_row_names_what_is_joined_to_it(
     Ok(())
 }
 
+/// The controller row's two device-problem badges: the daemon refusing the
+/// link outright, and the device it names simply not being in the graph.
+const WIRE_CONTROL_FAILED: &str = "[data-test='controller-wire-in-failed']";
+const WIRE_CONTROL_ABSENT: &str = "[data-test='controller-wire-in-absent']";
+
+/// **An unplugged device is marked, not merely silent.** Unplugging does not
+/// refuse a link -- the device's port simply leaves the graph -- so this is
+/// the one case `device_link_failed` cannot catch, and the only way this
+/// suite can put a device in that state at all: there is no live hook to
+/// remove one graph port from a running session, but dropping the whole
+/// `graph` fixture on a restart the desk's own config survives is the same
+/// shape of loss from the rule's point of view.
+#[tracing::instrument(skip_all)]
+pub async fn an_unplugged_controllers_device_is_marked_not_connected(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window("toolbar-controllers").await?;
+
+    let before = driver.find_all(By::Css(CONTROLLER)).await?.len();
+    driver.press_nth(CONTROLLER_ADD, 0).await?;
+    driver.wait_count(CONTROLLER, before + 1).await?;
+
+    let mine = before;
+
+    driver.press_nth(WIRE_CONTROL, mine).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver
+        .wait_until("a crossing to wire the control port to", async || {
+            Ok(!driver.find_all(By::Css(LINK_CELL)).await?.is_empty())
+        })
+        .await?;
+
+    driver.press_nth(LINK_CELL, 0).await?;
+    driver.wait_count(LINK_ON, 1).await?;
+
+    driver.open_window("toolbar-controllers").await?;
+    driver.wait_count(WIRE_CONTROL_FAILED, 0).await?;
+    driver.wait_count(WIRE_CONTROL_ABSENT, 0).await?;
+
+    // Everything the `graph` fixture published leaves with the session that
+    // seeded it; the controller and the rule it wired are the desk's own and
+    // come back from the database exactly as they were.
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+
+    driver.open_window("toolbar-controllers").await?;
+
+    driver.wait_count(WIRE_CONTROL_ABSENT, 1).await?;
+    driver.wait_count(WIRE_CONTROL_FAILED, 0).await?;
+
+    driver.snapshot("controller-device-absent").await?;
+
+    Ok(())
+}
+
 /// The two rows in a strip's menu that open the matrix. One question per axis:
 /// what feeds this end, and what it feeds.
 const ROUTES_IN: &str = "routes-in";
