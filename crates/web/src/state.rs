@@ -6,7 +6,7 @@ use std::rc::{Rc, Weak};
 use yew::prelude::*;
 
 use crate::components::{Stretch, StripLayoutConfig};
-use crate::error::{Error, ErrorSink, Message, RcError};
+use crate::error::{Error, ErrorSink, Message, RcError, undo_message};
 
 use api::{
     BusId, Carries, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey,
@@ -3880,23 +3880,25 @@ impl Global {
                 .borrow()
                 .request()
                 .body(api::UndoRequest { redo })
-                .on_raw_packet(Callback::from(move |result: Result<ws::RawPacket, ws::Error>| {
-                    let Some(state) = weak.upgrade() else { return };
-                    state.requests.borrow_mut().remove(&key);
-                    let result = result.and_then(|packet| packet.decode::<api::UndoResponse>());
-                    match result {
-                        Ok(response) if response.partial => state.errors.emit(Error::new(
-                            Message::UpdatingMix,
-                            "Only part of the history step was applied; the rest remains available to retry.",
-                        )),
-                        Ok(response) if !response.applied => state.errors.emit(Error::new(
-                            Message::UpdatingMix,
-                            "The history step could not be applied; nothing changed.",
-                        )),
-                        Ok(_) => {}
-                        Err(error) => state.errors.emit(Error::new(Message::UpdatingMix, error)),
-                    }
-                }))
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else { return };
+                        state.requests.borrow_mut().remove(&key);
+                        let result = result.and_then(|packet| packet.decode::<api::UndoResponse>());
+                        match result {
+                            Ok(response) => {
+                                if let Some(message) =
+                                    undo_message(redo, response.applied, response.partial)
+                                {
+                                    state.errors.emit(Error::new(message, message))
+                                }
+                            }
+                            Err(error) => {
+                                state.errors.emit(Error::new(Message::UpdatingMix, error))
+                            }
+                        }
+                    },
+                ))
                 .send();
             if request.is_pending() {
                 state.requests.borrow_mut().insert(key, request);

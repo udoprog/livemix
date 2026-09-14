@@ -80,7 +80,7 @@ pub(crate) struct Error {
 
 /// One variant per distinct operation, so a failure points at exactly what was
 /// being attempted.
-#[derive(Debug, Clone, Copy, Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display)]
 pub(crate) enum Message {
     #[display("WebSocket Error")]
     WebSocketError,
@@ -100,6 +100,14 @@ pub(crate) enum Message {
     UpdatingConfig,
     #[display("Updating mix state")]
     UpdatingMix,
+    #[display("Undo partially applied")]
+    UndoPartial,
+    #[display("Undo made no changes")]
+    UndoNothing,
+    #[display("Redo partially applied")]
+    RedoPartial,
+    #[display("Redo made no changes")]
+    RedoNothing,
     #[display("Updating port")]
     UpdatingPort,
     #[display("Updating bus")]
@@ -163,6 +171,10 @@ impl Message {
             Message::UpdatingPlugins => "err-updating-plugins",
             Message::UpdatingConfig => "err-updating-config",
             Message::UpdatingMix => "err-updating-mix",
+            Message::UndoPartial => "err-undo-partial",
+            Message::UndoNothing => "err-undo-nothing",
+            Message::RedoPartial => "err-redo-partial",
+            Message::RedoNothing => "err-redo-nothing",
             Message::UpdatingPort => "err-updating-port",
             Message::UpdatingBus => "err-updating-bus",
             Message::UpdatingRouting => "err-updating-routing",
@@ -187,6 +199,42 @@ impl Message {
             Message::RenamingRecording => "err-renaming-recording",
             Message::MovingRecording => "err-moving-recording",
         }
+    }
+}
+
+/// Select the localized outcome shown after a history request completes.
+pub(crate) fn undo_message(redo: bool, applied: bool, partial: bool) -> Option<Message> {
+    if partial {
+        Some(if redo {
+            Message::RedoPartial
+        } else {
+            Message::UndoPartial
+        })
+    } else if !applied {
+        Some(if redo {
+            Message::RedoNothing
+        } else {
+            Message::UndoNothing
+        })
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Message, undo_message};
+
+    #[test]
+    fn history_outcomes_choose_direction_and_result() {
+        assert_eq!(undo_message(false, true, true), Some(Message::UndoPartial));
+        assert_eq!(
+            undo_message(false, false, false),
+            Some(Message::UndoNothing)
+        );
+        assert_eq!(undo_message(true, true, true), Some(Message::RedoPartial));
+        assert_eq!(undo_message(true, false, false), Some(Message::RedoNothing));
+        assert_eq!(undo_message(false, true, false), None);
     }
 }
 
