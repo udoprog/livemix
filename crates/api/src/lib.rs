@@ -526,7 +526,7 @@ api::define! {
     pub type SetAutostart;
     impl Endpoint for SetAutostart {
         impl Request for SetAutostartRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = SetAutostartResponse;
     }
 
     pub type Restart;

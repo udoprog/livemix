@@ -2070,6 +2070,24 @@ pub struct SetAutostartRequest {
     pub enabled: bool,
 }
 
+/// Why an autostart entry could not be changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum AutostartRefusal {
+    Unsupported,
+    ResolvingExecutable,
+    CreatingDirectory,
+    WritingEntry,
+    RemovingEntry,
+    Failed,
+}
+
+/// Whether an autostart change was applied, and its stable refusal category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct SetAutostartResponse {
+    pub refusal: Option<AutostartRefusal>,
+}
+
 /// Whether livemix starts with the desktop session, as the platform currently
 /// has it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]

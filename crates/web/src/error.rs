@@ -98,6 +98,20 @@ pub(crate) enum Message {
     UpdatingPlugins,
     #[display("Updating channel configuration")]
     UpdatingConfig,
+    #[display("Setting desktop autostart")]
+    SettingAutostart,
+    #[display("Desktop autostart is unavailable")]
+    AutostartUnsupported,
+    #[display("Could not resolve the executable for desktop autostart")]
+    AutostartResolvingExecutable,
+    #[display("Could not create the desktop autostart folder")]
+    AutostartCreatingDirectory,
+    #[display("Could not write the desktop autostart entry")]
+    AutostartWritingEntry,
+    #[display("Could not remove the desktop autostart entry")]
+    AutostartRemovingEntry,
+    #[display("Could not change desktop autostart")]
+    AutostartFailed,
     #[display("Restoring a retired take")]
     RestoringRetiredTake,
     #[display("Removing a retired take")]
@@ -202,6 +216,13 @@ impl Message {
             Message::DecodingSamples => "err-decoding-samples",
             Message::UpdatingPlugins => "err-updating-plugins",
             Message::UpdatingConfig => "err-updating-config",
+            Message::SettingAutostart => "err-setting-autostart",
+            Message::AutostartUnsupported => "err-autostart-unsupported",
+            Message::AutostartResolvingExecutable => "err-autostart-executable",
+            Message::AutostartCreatingDirectory => "err-autostart-directory",
+            Message::AutostartWritingEntry => "err-autostart-writing",
+            Message::AutostartRemovingEntry => "err-autostart-removing",
+            Message::AutostartFailed => "err-autostart-failed",
             Message::RestoringRetiredTake => "err-restoring-retired-take",
             Message::RemovingRetiredTake => "err-removing-retired-take",
             Message::RemovingRetiredTakes => "err-removing-retired-takes",

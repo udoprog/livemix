@@ -1645,6 +1645,17 @@ pub(crate) type GlobalClock = api::GraphClockEvent;
 /// Whether livemix starts with the desktop session, mirrored from the server.
 pub(crate) type GlobalAutostart = api::AutostartEvent;
 
+fn autostart_message(refusal: api::AutostartRefusal) -> Message {
+    match refusal {
+        api::AutostartRefusal::Unsupported => Message::AutostartUnsupported,
+        api::AutostartRefusal::ResolvingExecutable => Message::AutostartResolvingExecutable,
+        api::AutostartRefusal::CreatingDirectory => Message::AutostartCreatingDirectory,
+        api::AutostartRefusal::WritingEntry => Message::AutostartWritingEntry,
+        api::AutostartRefusal::RemovingEntry => Message::AutostartRemovingEntry,
+        api::AutostartRefusal::Failed => Message::AutostartFailed,
+    }
+}
+
 /// The playhead, and where takes are written.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct GlobalTransport {
@@ -5424,10 +5435,37 @@ impl Global {
     /// Ask to start with the desktop session, or to stop.
     #[inline]
     pub(crate) fn set_autostart(&self, enabled: bool) {
-        self.send(
-            Message::UpdatingConfig,
-            api::SetAutostartRequest { enabled },
-        );
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::SetAutostartRequest { enabled })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else { return };
+                        state.requests.borrow_mut().remove(&key);
+                        match result.and_then(|packet| packet.decode::<api::SetAutostartResponse>())
+                        {
+                            Ok(response) => {
+                                if let Some(refusal) = response.refusal {
+                                    state.errors.emit(Error::bare(autostart_message(refusal)));
+                                }
+                            }
+                            Err(error) => state
+                                .errors
+                                .emit(Error::new(Message::SettingAutostart, error)),
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     /// Ask for the virtual instrument to be offered, or to be taken away. The

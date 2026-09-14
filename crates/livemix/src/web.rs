@@ -42,6 +42,24 @@ fn take_player_error(error: &anyhow::Error) -> api::TakePlayerError {
     }
 }
 
+fn autostart_refusal(error: &anyhow::Error) -> api::AutostartRefusal {
+    let context = error.chain().map(ToString::to_string).collect::<Vec<_>>();
+    if context
+        .iter()
+        .any(|cause| cause.starts_with("Resolving the executable"))
+    {
+        api::AutostartRefusal::ResolvingExecutable
+    } else if context.iter().any(|cause| cause.starts_with("Creating ")) {
+        api::AutostartRefusal::CreatingDirectory
+    } else if context.iter().any(|cause| cause.starts_with("Writing ")) {
+        api::AutostartRefusal::WritingEntry
+    } else if context.iter().any(|cause| cause.starts_with("Removing ")) {
+        api::AutostartRefusal::RemovingEntry
+    } else {
+        api::AutostartRefusal::Failed
+    }
+}
+
 #[cfg(test)]
 mod concurrent_take_tests;
 
@@ -2693,13 +2711,21 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                if let Some(autostart) = &self.autostart
-                    && let Err(error) = autostart.set(request.enabled).await
-                {
-                    tracing::warn!("Failed to set autostart to {}: {error}", request.enabled);
-                }
+                let refusal = match &self.autostart {
+                    None => Some(api::AutostartRefusal::Unsupported),
+                    Some(autostart) => match autostart.set(request.enabled).await {
+                        Ok(()) => None,
+                        Err(error) => {
+                            tracing::warn!(
+                                "Failed to set autostart to {}: {error}",
+                                request.enabled
+                            );
+                            Some(autostart_refusal(&error))
+                        }
+                    },
+                };
 
-                outgoing.write(api::Empty);
+                outgoing.write(api::SetAutostartResponse { refusal });
             }
             api::Request::Restart => {
                 if incoming.read::<api::RestartRequest>().is_none() {
@@ -4203,6 +4229,18 @@ async fn restore_retired_take(shared: &shared::SharedState<'_>, file: String) ->
 #[cfg(test)]
 mod tests {
     use super::take_player_error;
+
+    #[test]
+    fn autostart_failure_causes_are_categorized() {
+        assert_eq!(
+            super::autostart_refusal(&anyhow::anyhow!("Writing /tmp/a.desktop")),
+            api::AutostartRefusal::WritingEntry
+        );
+        assert_eq!(
+            super::autostart_refusal(&anyhow::anyhow!("unexpected failure")),
+            api::AutostartRefusal::Failed
+        );
+    }
     #[test]
     fn take_player_error_causes_are_categorized() {
         let cases = [
