@@ -118,11 +118,14 @@ mod restart_tests {
 
     struct Gate(mpsc::Receiver<()>);
     impl io::Read for Gate {
-        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-            self.0
-                .recv()
-                .map(|_| 0)
-                .map_err(|_| io::ErrorKind::UnexpectedEof.into())
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            match self.0.recv() {
+                Ok(()) if !buffer.is_empty() => {
+                    buffer[0] = 0;
+                    Ok(1)
+                }
+                Ok(()) | Err(_) => Ok(0),
+            }
         }
     }
 
