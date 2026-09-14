@@ -9310,6 +9310,40 @@ pub async fn the_librarys_import_creates_no_take(
     Ok(())
 }
 
+/// **A recording imported into the Library can be placed on a lane and undone**
+/// without removing the recording from the Library.
+#[tracing::instrument(skip_all)]
+pub async fn a_library_recording_can_be_dragged_onto_a_lane_and_undone(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    let wav = session.write_wav("library-drag.wav", 44_100, 128)?;
+    driver.open_window("toolbar-library").await?;
+    driver.wait_count("[data-window='library']", 1).await?;
+    driver
+        .find_one_by("[data-test='library-import']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='library-import-file']")
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+
+    let card = driver.find_one_by("[data-test='library-row']").await?;
+    let lane = driver.find_one_by("[data-test='lane']").await?;
+    driver.drag_onto(&card, &lane).await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    driver.find_one_by(UNDO).await?.click().await?;
+    driver.wait_count(TAKE, 0).await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+    Ok(())
+}
+
 /// Both upload surfaces keep the mapped invalid-take reason beside the control
 /// that was used, rather than only in the toolbar.
 #[tracing::instrument(skip_all)]
