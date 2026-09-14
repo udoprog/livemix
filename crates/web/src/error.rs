@@ -82,7 +82,7 @@ pub(crate) struct Error {
 /// being attempted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Display)]
 pub(crate) enum Message {
-    #[display("WebSocket Error")]
+    #[display("Connection lost; reconnecting")]
     WebSocketError,
     #[display("Missing window")]
     MissingWindow,

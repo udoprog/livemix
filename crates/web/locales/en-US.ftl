@@ -2105,7 +2105,7 @@ settings-off = Off
 
 ## Errors (error.rs Message)
 
-err-websocket = WebSocket Error
+err-websocket = Connection lost; reconnecting. Check your network if it does not return.
 err-missing-window = Missing window
 err-reading-viewport = Reading viewport
 err-positioning-menu = Positioning menu
