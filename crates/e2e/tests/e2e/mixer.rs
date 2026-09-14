@@ -2614,7 +2614,7 @@ pub async fn a_strips_capabilities_have_one_clear_heading(
     driver.snapshot("strip-capabilities-open").await?;
 
     driver.wait_count(CARRIES, 1).await?;
-    driver.wait_texts(CARRIES, ["Carries"]).await?;
+    driver.wait_texts(CARRIES, ["CARRIES"]).await?;
     driver.wait_texts(AUDIO_LABEL, ["Audio"]).await?;
     driver.wait_texts(MIDI_LABEL, ["MIDI"]).await?;
     driver
