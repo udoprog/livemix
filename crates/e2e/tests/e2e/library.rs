@@ -98,6 +98,9 @@ pub async fn a_library_recording_shows_check_history(
         .await?
         .text()
         .await?;
-    assert_eq!(detail, "No problems found");
+    assert_eq!(
+        detail,
+        "The waveform preview for this recording is missing or incomplete."
+    );
     Ok(())
 }
