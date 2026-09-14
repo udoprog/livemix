@@ -3506,6 +3506,17 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(draw_take(&shared, &request).await);
             }
+            api::Request::PlaceLibraryTake => {
+                let Some(request) = incoming.read::<api::PlaceLibraryTakeRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(api::PlaceLibraryTakeResponse {
+                    taken: shared
+                        .place_library_recording(request.recording_id, request.track_id, request.at)
+                        .is_some(),
+                });
+            }
             api::Request::Unknown(_) => {}
         }
 

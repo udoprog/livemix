@@ -4637,6 +4637,55 @@ impl Global {
         });
     }
 
+    /// Place an existing library recording on a track at a transport frame.
+    /// The server retains the recording id, so this creates a take without
+    /// importing or duplicating the file.
+    pub(crate) fn place_library_take(
+        &self,
+        recording_id: RecordingId,
+        track_id: TrackId,
+        at: u64,
+        on_taken: Callback<bool>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::PlaceLibraryTakeRequest {
+                    recording_id,
+                    track_id,
+                    at,
+                })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+                        state.requests.borrow_mut().remove(&key);
+                        match result
+                            .and_then(|packet| packet.decode::<api::PlaceLibraryTakeResponse>())
+                        {
+                            Ok(response) => on_taken.emit(response.taken),
+                            Err(error) => {
+                                state.errors.emit(Error::new(Message::Painting, error));
+                                on_taken.emit(false);
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Ask what one keyed table's row actually holds.
     pub(crate) fn raw_config(
         &self,

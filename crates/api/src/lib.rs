@@ -703,6 +703,12 @@ api::define! {
         type Response<'de> = DrawTakeResponse;
     }
 
+    pub type PlaceLibraryTake;
+    impl Endpoint for PlaceLibraryTake {
+        impl Request for PlaceLibraryTakeRequest;
+        type Response<'de> = PlaceLibraryTakeResponse;
+    }
+
     pub type ReorderSnippet;
     impl Endpoint for ReorderSnippet {
         impl Request for ReorderSnippetRequest;

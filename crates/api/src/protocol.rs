@@ -1182,6 +1182,21 @@ pub struct DrawTakeResponse {
     pub taken: bool,
 }
 
+/// Place an existing library recording on a track without copying its file.
+#[derive(Debug, Encode, Decode)]
+pub struct PlaceLibraryTakeRequest {
+    pub recording_id: RecordingId,
+    pub track_id: TrackId,
+    pub at: u64,
+}
+
+/// Whether the library recording was placed on the requested track.
+#[derive(Debug, Encode, Decode)]
+pub struct PlaceLibraryTakeResponse {
+    #[musli(default)]
+    pub taken: bool,
+}
+
 /// A DCA, as the server now holds it.
 #[derive(Debug, Encode, Decode)]
 pub struct DcaUpdatedEvent {

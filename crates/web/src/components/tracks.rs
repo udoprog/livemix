@@ -388,6 +388,8 @@ pub(crate) struct LanePresses {
     pub(crate) carry_over: Callback<DragEvent>,
     pub(crate) carry_off: Callback<DragEvent>,
     pub(crate) carry_drop: Callback<DragEvent>,
+    pub(crate) library_over: Callback<DragEvent>,
+    pub(crate) library_drop: Callback<DragEvent>,
     pub(crate) grab_head: Callback<PointerEvent>,
     pub(crate) drag_head: Callback<PointerEvent>,
     pub(crate) drop_head: Callback<PointerEvent>,
@@ -492,6 +494,27 @@ impl LanePresses {
                 e.prevent_default();
                 Msg::CarryDropLane(track_id)
             }),
+            library_over: link.callback(|e: DragEvent| {
+                if e.data_transfer().is_some() {
+                    e.prevent_default();
+                }
+                Msg::LibraryDragOver
+            }),
+            library_drop: {
+                let ruler = ruler.clone();
+                link.callback(move |e: DragEvent| {
+                    e.prevent_default();
+                    let Some(transfer) = e.data_transfer() else {
+                        return Msg::LibraryDrop(None, track_id, 0.0);
+                    };
+                    let id = transfer
+                        .get_data("application/x-livemix-recording")
+                        .ok()
+                        .and_then(|raw| raw.parse().ok());
+                    let fraction = fraction_of_drag(&ruler, &e).unwrap_or_default();
+                    Msg::LibraryDrop(id, track_id, fraction)
+                })
+            },
             grab_head: {
                 let resizing = resizing.clone();
 
@@ -903,6 +926,8 @@ pub(crate) enum Msg {
     CarryOverLane(TrackId),
     CarryOffLane(TrackId),
     CarryDropLane(TrackId),
+    LibraryDragOver,
+    LibraryDrop(Option<api::RecordingId>, TrackId, f64),
     ZoomMenu(Option<(f64, f64)>),
     SetSpan(f64),
     ZoomToFit,
@@ -1618,6 +1643,14 @@ impl Component for Tracks {
 
                 true
             }
+            Msg::LibraryDragOver => false,
+            Msg::LibraryDrop(Some(recording_id), track_id, fraction) => {
+                let at = self.frames_of(fraction);
+                self.global
+                    .place_library_take(recording_id, track_id, at, Callback::from(|_| ()));
+                false
+            }
+            Msg::LibraryDrop(None, _, _) => false,
             Msg::AddDetached => {
                 self.global.add_track(None, Insertion::Unknown);
                 self.picking = None;
@@ -3408,6 +3441,14 @@ pub(crate) fn fraction_of(track: &NodeRef, event: &MouseEvent) -> Option<f64> {
     }
 
     Some(((f64::from(event.client_x()) - rect.left()) / rect.width()).clamp(0.0, 1.0))
+}
+
+/// Where a native drag landed across the timeline ruler.
+fn fraction_of_drag(track: &NodeRef, event: &DragEvent) -> Option<f64> {
+    let element = track.cast::<web_sys::Element>()?;
+    let rect = element.get_bounding_client_rect();
+    (rect.width() > 0.0)
+        .then(|| ((f64::from(event.client_x()) - rect.left()) / rect.width()).clamp(0.0, 1.0))
 }
 
 /// A take move/restack is preview-only until released. Resize and fade

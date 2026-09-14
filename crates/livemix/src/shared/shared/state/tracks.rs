@@ -1511,6 +1511,29 @@ impl<'a> SharedState<'a> {
         self.place_recording(recording_id, track_id, at, imported, started)
     }
 
+    /// Place a finished library recording on a lane, retaining the recording
+    /// id so multiple takes can share the same file without importing it.
+    pub(crate) fn place_library_recording(
+        &self,
+        recording_id: RecordingId,
+        track_id: TrackId,
+        at: u64,
+    ) -> Option<SnippetId> {
+        let recording = self.recording(recording_id)?;
+        if recording.removed || recording.file.is_empty() || recording.frames == 0 {
+            return None;
+        }
+
+        let imported = crate::tracks::import::Imported {
+            rate: recording.rate,
+            channels: recording.channels,
+            format: recording.format,
+            frames: recording.frames,
+            signal: recording.signal,
+        };
+        self.place_recording(recording_id, track_id, at, &imported, recording.started)
+    }
+
     /// Take a file livemix did not record into the library alone: stored,
     /// listed, playable, organized -- but laid on no lane.
     pub(crate) fn add_library_recording(
