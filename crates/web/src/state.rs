@@ -4499,7 +4499,7 @@ impl Global {
                             Ok(response) => {
                                 on_entries.emit(response.present.then_some(response.entries))
                             }
-Err(error) => {
+                            Err(error) => {
                                 state.errors.emit(Error::new(Message::UpdatingMix, error))
                             }
                         }
@@ -5329,7 +5329,7 @@ Err(error) => {
                         match result.and_then(|packet| packet.decode::<api::RebuildPeaksResponse>())
                         {
                             Ok(response) => on_done.emit(response),
-                            Err(_error) => {
+                            Err(error) => {
                                 // Still tell the caller, with the same "nothing
                                 // changed" answer a refusal carries. Tracks
                                 // only clears its in-flight guard
@@ -5384,7 +5384,7 @@ Err(error) => {
                             .and_then(|packet| packet.decode::<api::CheckRecordingResponse>())
                         {
                             Ok(response) => on_done.emit(response),
-                            Err(_error) => {
+                            Err(error) => {
                                 state
                                     .errors
                                     .emit(Error::new(Message::CheckingRecording, error));

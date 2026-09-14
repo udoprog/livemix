@@ -338,7 +338,7 @@ impl WindowManager {
                     class="tracks-take-player-status error"
                     data-test="take-player-error"
                 >
-                    {PlayerOpen::take_player_guidance(*error)}
+                    {self.l10n.text(WindowManager::take_player_guidance(*error))}
                 </span>
             </span>
         }
