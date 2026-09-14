@@ -13,16 +13,18 @@ use std::rc::Rc;
 use api::RecordingId;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use web_sys::{HtmlElement, HtmlInputElement, MouseEvent};
+use web_sys::{DragEvent, HtmlElement, HtmlInputElement, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Choice, Confirm, EntityTable, Select, TextInput, track_name, when};
+use crate::components::{Choice, Confirm, Select, TextInput, track_name, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{L10n, args};
 use crate::state::recording_player_target;
-use crate::ui::{OpenWindows, ProblemMark, SizeWatch, TakeFolder, TakeLocation};
+use crate::ui::{
+    ContextMenu, MenuItem, OpenWindows, ProblemMark, SizeWatch, TakeFolder, TakeLocation,
+};
 
 /// Below this, the entity table's columns cannot hold what they are asked to
 /// any more, and read a row down instead of across. A docked library is
@@ -64,6 +66,7 @@ pub(crate) enum Msg {
     ArmRemove(Option<RecordingId>),
     RemoveRecording(RecordingId),
     Removed(RecordingId, api::RemoveRecordingResponse),
+    Menu(Option<(RecordingId, (f64, f64))>),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -98,6 +101,7 @@ pub(crate) struct Library {
     removing: HashSet<RecordingId>,
     confirm_remove: Option<RecordingId>,
     remove_anchor: NodeRef,
+    menu: Option<(RecordingId, (f64, f64))>,
 }
 
 impl Library {
@@ -395,38 +399,15 @@ impl Library {
 
         let playable =
             !recording.signal.is_midi() && recording_player_target(&self.global, id).is_some();
-        let checkable = !recording.signal.is_midi();
-
         let onname = link.callback(move |name| Msg::SetName(id, name));
         let onfolder = link.callback(move |folder| Msg::SetFolder(id, folder));
 
-        let rebuilding = self.rebuilding_peaks.contains(&id);
-        let checking = self.checking.contains(&id);
-        let repairing = self.repairing.contains(&id);
-        let removing = self.removing.contains(&id);
-        let check = self.checks.get(&id);
         let problem = self
             .global
             .recording_problems()
             .borrow()
             .get(&id)
             .map(|problem| problem.message.clone());
-
-        // A rewrite is the destructive half of a repair and the only half
-        // that needs its own confirmation; a `FrameCount` or `Peaks` issue
-        // alone is fixed the moment it is pressed, the same as any other
-        // editor action.
-        let needs_rewrite = check.is_some_and(|check| check.needs_rewrite) && !repairing;
-        let needs_fix =
-            check.is_some_and(|check| check.repairable && !check.needs_rewrite) && !repairing;
-
-        let check_title = if checking {
-            self.l10n.text("library-check-running")
-        } else if let Some(check) = check {
-            AttrValue::from(self.check_summary(recording, check))
-        } else {
-            self.l10n.text("library-check")
-        };
 
         let armed = self.confirm_repair == Some(id);
 
@@ -485,8 +466,29 @@ impl Library {
             }
         });
 
+        let oncontextmenu = link.callback(move |event: MouseEvent| {
+            event.prevent_default();
+            Msg::Menu(Some((
+                id,
+                (event.client_x() as f64, event.client_y() as f64),
+            )))
+        });
+        let onmenukey = link.batch_callback(move |event: KeyboardEvent| {
+            if event.key() == "ContextMenu" || (event.shift_key() && event.key() == "F10") {
+                event.prevent_default();
+                Some(Msg::Menu(Some((id, (0.0, 0.0)))))
+            } else {
+                None
+            }
+        });
+        let ondragstart = Callback::from(move |event: DragEvent| {
+            if let Some(data) = event.data_transfer() {
+                _ = data.set_data("application/x-livemix-recording", &id.to_string());
+            }
+        });
+
         html! {
-            <div class="entity-row" data-test="library-row" data-recording-id={id.to_string()} tabindex="-1" key={id.to_string()}>
+            <article class="library-card" data-test="library-row" data-recording-id={id.to_string()} tabindex="0" draggable={playable.then_some(AttrValue::from("true"))} key={id.to_string()} {oncontextmenu} onkeydown={onmenukey} ondragstart={ondragstart}>
                 <span class="entity-name">
                     <TextInput
                         value={recording.name.clone()}
@@ -497,7 +499,7 @@ impl Library {
                     />
                 </span>
 
-                <span class="entity-cell" data-test="library-detail">{self.detail(recording)}</span>
+                <span class="entity-cell" data-test="library-detail"><span class="offscreen">{self.l10n.text("library-recording")}</span>{self.detail(recording)}</span>
 
                 <span class="entity-cell">
                     <TextInput
@@ -510,6 +512,7 @@ impl Library {
                 </span>
 
                 <span class="entity-cell" data-test="library-uses">
+                    <span class="offscreen">{self.l10n.text("library-used-by")}</span>
                     if recording.uses.is_empty() {
                         {self.l10n.text("library-unused")}
                     } else {
@@ -517,87 +520,10 @@ impl Library {
                     }
                 </span>
 
-                <span class="actions entity-actions">
-                    <div class="segmented">
-                        if playable {
-                            <button
-                                type="button"
-                                class="btn"
-                                data-test="library-play"
-                                title={self.l10n.text("library-play")}
-                                onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}
-                            >
-                                <icon name="play" />
-                            </button>
-                        }
-                        if checkable {
-                            <button
-                                type="button"
-                                class="btn"
-                                data-test="library-rebuild"
-                                title={self.l10n.text(if rebuilding {
-                                    "library-rebuild-running"
-                                } else {
-                                    "library-rebuild"
-                                })}
-                                disabled={rebuilding}
-                                onclick={link.callback(move |_: MouseEvent| Msg::RebuildPeaks(id))}
-                            >
-                                <icon name="arrow-path" />
-                            </button>
-                            <button
-                                type="button"
-                                class="btn"
-                                data-test="library-check"
-                                title={check_title}
-                                disabled={checking}
-                                onclick={link.callback(move |_: MouseEvent| Msg::Check(id))}
-                            >
-                                <icon name="check" />
-                            </button>
-                        }
-                        <TakeLocation
-                            path={self.path(&recording.file)}
-                            folder={TakeFolder::Recording(id)}
-                            copy_test="library-copy-path"
-                            reveal_test="library-reveal"
-                        />
-                        <button
-                            ref={self.remove_anchor.clone()}
-                            type="button"
-                            class="btn"
-                            data-test="library-remove"
-                            title={self.l10n.text(if removing {
-                                "library-remove-running"
-                            } else {
-                                "library-remove-hint"
-                            })}
-                            disabled={removing}
-                            onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}
-                        >
-                            <icon name="trash" />
-                        </button>
-                    </div>
-                    if needs_rewrite {
-                        <button
-                            ref={self.repair_anchor.clone()}
-                            type="button"
-                            class="btn btn-danger"
-                            data-test="library-repair"
-                            title={self.l10n.text("library-repair-hint")}
-                            onclick={link.callback(move |_: MouseEvent| Msg::ArmRepair(Some(id)))}
-                        >
-                            <icon name="exclamation-triangle" />
-                        </button>
-                    } else if needs_fix {
-                        <button
-                            type="button"
-                            class="btn"
-                            data-test="library-fix"
-                            title={self.l10n.text("library-fix-hint")}
-                            onclick={link.callback(move |_: MouseEvent| Msg::Repair(id))}
-                        >
-                            <icon name="check" />
+                <span class="library-card-actions">
+                    if playable {
+                        <button type="button" class="btn" data-test="library-play" title={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
+                            <icon name="play" />
                         </button>
                     }
                     if let Some(problem) = problem {
@@ -625,7 +551,53 @@ impl Library {
                         })}
                     </details>
                 }
-            </div>
+            </article>
+        }
+    }
+
+    fn card_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some((id, at)) = self.menu else {
+            return html! {};
+        };
+        let Some(recording) = self.recordings.iter().find(|r| r.recording_id == id) else {
+            return html! {};
+        };
+        let link = ctx.link();
+        let checkable = !recording.signal.is_midi();
+        let playable =
+            !recording.signal.is_midi() && recording_player_target(&self.global, id).is_some();
+        let rebuilding = self.rebuilding_peaks.contains(&id);
+        let checking = self.checking.contains(&id);
+        let removing = self.removing.contains(&id);
+        let check_title = if checking {
+            self.l10n.text("library-check-running")
+        } else {
+            self.l10n.text("library-check")
+        };
+        let needs_rewrite = self
+            .checks
+            .get(&id)
+            .is_some_and(|check| check.needs_rewrite)
+            && !self.repairing.contains(&id);
+        let needs_fix = self
+            .checks
+            .get(&id)
+            .is_some_and(|check| check.repairable && !check.needs_rewrite)
+            && !self.repairing.contains(&id);
+        html! {
+            <ContextMenu at={Some(at)} on_close={link.callback(|()| Msg::Menu(None))} prompt={self.l10n.text("library-menu")}>
+                <menu-group>
+                    if playable { <MenuItem test={Some(AttrValue::from("library-menu-play"))} onclick={link.callback(move |_| Msg::Play(id))}><icon name="play" />{self.l10n.text("library-play-action")}</MenuItem> }
+                    if checkable {
+                        <MenuItem test={Some(AttrValue::from("library-rebuild"))} disabled={rebuilding} title={Some(self.l10n.text(if rebuilding { "library-rebuild-running" } else { "library-rebuild" }))} onclick={link.callback(move |_| Msg::RebuildPeaks(id))}><icon name="arrow-path" />{self.l10n.text("library-rebuild")}</MenuItem>
+                        <MenuItem test={Some(AttrValue::from("library-check"))} disabled={checking} title={Some(check_title)} onclick={link.callback(move |_| Msg::Check(id))}><icon name="check" />{self.l10n.text("library-check")}</MenuItem>
+                    }
+                    <MenuItem test={Some(AttrValue::from("library-reveal"))} onclick={link.callback(move |_| Msg::Menu(None))}><TakeLocation path={self.path(&recording.file)} folder={TakeFolder::Recording(id)} copy_test="library-copy-path" reveal_test="library-reveal" /></MenuItem>
+                    if needs_rewrite { <MenuItem danger={true} test={Some(AttrValue::from("library-repair"))} onclick={link.callback(move |_| Msg::ArmRepair(Some(id)))}><icon name="exclamation-triangle" />{self.l10n.text("library-repair")}</MenuItem> }
+                    if needs_fix { <MenuItem test={Some(AttrValue::from("library-fix"))} onclick={link.callback(move |_| Msg::Repair(id))}><icon name="check" />{self.l10n.text("library-fix-hint")}</MenuItem> }
+                    <MenuItem danger={true} test={Some(AttrValue::from("library-remove"))} disabled={removing} title={Some(self.l10n.text(if removing { "library-remove-running" } else { "library-remove-hint" }))} onclick={link.callback(move |_| Msg::ArmRemove(Some(id)))}><icon name="trash" />{self.l10n.text("library-remove-hint")}</MenuItem>
+                </menu-group>
+            </ContextMenu>
         }
     }
 
@@ -783,6 +755,7 @@ impl Component for Library {
             removing: HashSet::new(),
             confirm_remove: None,
             remove_anchor: NodeRef::default(),
+            menu: None,
         };
 
         if let Some((id, _)) = library.open_windows.history_of() {
@@ -852,8 +825,13 @@ impl Component for Library {
                 true
             }
             Msg::Play(id) => {
+                self.menu = None;
                 self.open_windows.play_recording(id);
                 false
+            }
+            Msg::Menu(menu) => {
+                self.menu = menu;
+                true
             }
             Msg::Import => {
                 if let Some(input) = self.import_input.cast::<HtmlInputElement>() {
@@ -899,6 +877,7 @@ impl Component for Library {
                 true
             }
             Msg::RebuildPeaks(id) => {
+                self.menu = None;
                 if !self.rebuilding_peaks.insert(id) {
                     return false;
                 }
@@ -929,6 +908,7 @@ impl Component for Library {
                 true
             }
             Msg::Check(id) => {
+                self.menu = None;
                 if !self.checking.insert(id) {
                     return false;
                 }
@@ -961,6 +941,7 @@ impl Component for Library {
                 true
             }
             Msg::ArmRepair(id) => {
+                self.menu = None;
                 self.confirm_repair = id;
                 true
             }
@@ -1004,6 +985,7 @@ impl Component for Library {
                 true
             }
             Msg::ArmRemove(id) => {
+                self.menu = None;
                 self.confirm_remove = id;
                 true
             }
@@ -1132,24 +1114,15 @@ impl Component for Library {
                 </row>
 
                 <div class="library-list">
-                    <EntityTable
-                        class={classes!("library-table", self.narrow.then_some("narrow"))}
-                        test="library-table"
-                        columns="minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1fr) auto"
-                        headings={html! {
-                            <>
-                                <span class="entity-head">{self.l10n.text("library-name")}</span>
-                                <span class="entity-head">{self.l10n.text("library-recording")}</span>
-                                <span class="entity-head">{self.l10n.text("library-folder")}</span>
-                                <span class="entity-head">{self.l10n.text("library-used-by")}</span>
-                            </>
-                        }}
-                        empty={shown.is_empty().then(|| self.l10n.text("library-none"))}
-                        empty_test="library-none"
-                    >
-                        {for shown.iter().map(|recording| self.row(ctx, recording))}
-                    </EntityTable>
+                    <div class="library-grid" data-test="library-table">
+                        if shown.is_empty() {
+                            <div class="entity-empty" data-test="library-none">{self.l10n.text("library-none")}</div>
+                        } else {
+                            {for shown.iter().map(|recording| self.row(ctx, recording))}
+                        }
+                    </div>
                 </div>
+                {self.card_menu(ctx)}
             </column>
         }
     }

@@ -16,3 +16,39 @@
     min-height: 0;
     overflow: auto;
 }
+
+.library-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    align-items: start;
+    gap: $padding;
+    padding: $padding-sm;
+}
+
+.library-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: $padding-sm $padding;
+    min-width: 0;
+    padding: $padding;
+    border: $ring-width solid $border-color;
+    border-radius: $border-radius;
+    background: $raised-color;
+
+    &:focus-visible {
+        outline: $focus-ring-width solid $primary-color;
+        outline-offset: $focus-ring-width;
+    }
+}
+
+.library-card .entity-name,
+.library-card .entity-cell,
+.library-card details {
+    grid-column: 1 / -1;
+}
+
+.library-card-actions {
+    display: flex;
+    align-items: start;
+    justify-content: end;
+}
