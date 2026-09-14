@@ -2594,7 +2594,11 @@ impl ws::Handler for MyHandler {
                 let removed = shared.remove_session(request.session_id);
                 outgoing.write(api::RemoveSessionResponse {
                     removed,
-                    refusal: (!removed).then_some(api::SessionRefusal::Missing),
+                    refusal: (!removed).then_some(if request.session_id.is_default() {
+                        api::SessionRefusal::Protected
+                    } else {
+                        api::SessionRefusal::Missing
+                    }),
                 });
             }
             api::Request::JoinSession => {

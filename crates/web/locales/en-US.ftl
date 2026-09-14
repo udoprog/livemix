@@ -2130,6 +2130,7 @@ err-updating-session = Updating session
 err-joining-session = Could not join that session. It may have been removed; choose another session.
 err-sending-to-session = Could not send this arrangement. The destination session may have been removed.
 err-removing-session = Could not remove that session. It may already have been removed.
+err-removing-default-session = The default session is always available and cannot be removed.
 err-updating-session-settings = Could not update that session. It may have been removed.
 err-forcing-quantum = Setting the graph quantum
 err-importing = Importing a take

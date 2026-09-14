@@ -4424,10 +4424,10 @@ mod tests {
         MeterMessage, MidiControlKind, MidiMessage, MixId, PEAK_BUCKET, PEAK_LEVELS,
         ParseRawIdError, PluginId, PortId, PortUpdatedEvent, RawId, RemoveRetiredTake,
         RemoveRetiredTakes, RemoveSessionResponse, RestoreRetiredTake, RetiredTakeResponse, Rule,
-        SessionId, SessionItem, SessionRefusal, SetSessionConfigResponse, Signal, StateEvent, Style,
-        SurfaceId,
-        TrackCapture, TrackTarget, ValueExt, WindowId, peak_bucket, peak_level, spectrum_band,
-        value_from_json,
+        SendToSessionResponse,
+        SessionId, SessionItem, SessionRefusal, SetSessionConfigResponse, Signal, StateEvent,
+        Style, SurfaceId, TrackCapture, TrackTarget, ValueExt, WindowId, peak_bucket, peak_level,
+        spectrum_band, value_from_json,
     };
 
     #[test]
@@ -4508,6 +4508,51 @@ mod tests {
             .refusal
             .is_none()
         );
+    }
+
+    #[test]
+    fn session_responses_round_trip_on_descriptive_wire() {
+        let join = JoinSessionResponse {
+            joined: false,
+            refusal: Some(SessionRefusal::Missing),
+        };
+        let config = SetSessionConfigResponse {
+            changed: true,
+            refusal: None,
+        };
+        let remove = RemoveSessionResponse {
+            removed: false,
+            refusal: Some(SessionRefusal::Invalid),
+        };
+        let send = SendToSessionResponse {
+            landed: Some(SessionItem::Mix { id: MixId::new(7) }),
+            refusal: None,
+        };
+
+        let join_back: JoinSessionResponse = musli::descriptive::from_slice(
+            &musli::descriptive::to_vec(&join).expect("join response encodes"),
+        )
+        .expect("join response decodes");
+        let config_back: SetSessionConfigResponse = musli::descriptive::from_slice(
+            &musli::descriptive::to_vec(&config).expect("config response encodes"),
+        )
+        .expect("config response decodes");
+        let remove_back: RemoveSessionResponse = musli::descriptive::from_slice(
+            &musli::descriptive::to_vec(&remove).expect("remove response encodes"),
+        )
+        .expect("remove response decodes");
+        let send_back: SendToSessionResponse = musli::descriptive::from_slice(
+            &musli::descriptive::to_vec(&send).expect("send response encodes"),
+        )
+        .expect("send response decodes");
+
+        assert_eq!(join_back.refusal, Some(SessionRefusal::Missing));
+        assert!(join_back.joined == join.joined);
+        assert_eq!(config_back.changed, config.changed);
+        assert_eq!(remove_back.refusal, Some(SessionRefusal::Invalid));
+        assert_eq!(remove_back.removed, remove.removed);
+        assert_eq!(send_back.landed, send.landed);
+        assert_eq!(send_back.refusal, send.refusal);
     }
 
     /// **A stored choice reads back as itself, and anything else reads as

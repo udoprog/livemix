@@ -1590,6 +1590,8 @@ pub enum SessionRefusal {
     Missing,
     /// The request did not name a usable session item or setting.
     Invalid,
+    /// The default session is always present and cannot be removed.
+    Protected,
 }
 
 /// Whether a session setting changed, and why not when the session was stale.

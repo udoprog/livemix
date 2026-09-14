@@ -132,6 +132,8 @@ pub(crate) enum Message {
     SendingToSession,
     #[display("Removing session")]
     RemovingSession,
+    #[display("The default session cannot be removed")]
+    RemovingDefaultSession,
     #[display("Updating session settings")]
     UpdatingSessionSettings,
     #[display("Setting the graph quantum")]
@@ -211,6 +213,7 @@ impl Message {
             Message::JoiningSession => "err-joining-session",
             Message::SendingToSession => "err-sending-to-session",
             Message::RemovingSession => "err-removing-session",
+            Message::RemovingDefaultSession => "err-removing-default-session",
             Message::UpdatingSessionSettings => "err-updating-session-settings",
             Message::ForcingQuantum => "err-forcing-quantum",
             Message::Importing => "err-importing",

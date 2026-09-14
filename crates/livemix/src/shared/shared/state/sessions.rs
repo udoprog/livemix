@@ -224,3 +224,65 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::SessionPresenceChanged);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_actions_report_missing_invalid_unchanged_and_success() {
+        let config = crate::config::Config::new();
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::Shared::from_config(&config, storage).expect("a shared desk");
+        let state = shared.shared();
+        let missing = api::SessionId::new(999);
+
+        assert_eq!(
+            state.set_session_config(
+                missing,
+                ConfigField::Name.key(),
+                Value::from(String::from("gone"))
+            ),
+            Err(api::SessionRefusal::Missing)
+        );
+        assert_eq!(
+            state.set_session_config(
+                api::SessionId::DEFAULT,
+                ConfigField::Gain.key(),
+                Value::from(String::from("invalid")),
+            ),
+            Err(api::SessionRefusal::Invalid)
+        );
+
+        let session = state.add_session();
+        assert_eq!(
+            state.set_session_config(
+                session,
+                ConfigField::Name.key(),
+                Value::from(String::from("new"))
+            ),
+            Ok(true)
+        );
+        assert_eq!(
+            state.set_session_config(
+                session,
+                ConfigField::Name.key(),
+                Value::from(String::from("new"))
+            ),
+            Ok(false)
+        );
+        assert_eq!(
+            state.send_to_session(
+                missing,
+                api::SessionItem::Mix {
+                    id: api::MixId::new(1)
+                },
+                Value::from(String::from("x"))
+            ),
+            None
+        );
+        assert!(state.remove_session(missing) == false);
+        assert!(state.remove_session(api::SessionId::DEFAULT) == false);
+        assert!(state.remove_session(session));
+    }
+}

@@ -8,6 +8,18 @@ use yew::prelude::*;
 use crate::components::{Stretch, StripLayoutConfig};
 use crate::error::{Error, ErrorSink, Message, RcError, undo_message};
 
+/// Turn a session response into either its value or an operation-specific
+/// localized error, keeping transport and semantic refusals on one path.
+fn classify_session_response<T, E>(
+    result: Result<T, E>,
+    refusal: impl FnOnce(&T) -> Option<api::SessionRefusal>,
+    message: Message,
+) -> Result<T, Message> {
+    result
+        .map_err(|_| message)
+        .and_then(|value| refusal(&value).map_or(Ok(value), |_| Err(message)))
+}
+
 use api::{
     BusId, Carries, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey,
     ControlTarget, DcaId, DcaTarget, Direction, GlobalId, GraphLinkId, Insertion, Kind,
@@ -5065,12 +5077,24 @@ impl Global {
                         state.requests.borrow_mut().remove(&key);
                         let response =
                             result.and_then(|packet| packet.decode::<api::RemoveSessionResponse>());
-                        if response.is_err()
-                            || response
-                                .ok()
-                                .is_some_and(|response| response.refusal.is_some())
-                        {
-                            state.errors.emit(Error::bare(Message::RemovingSession));
+                        let classified = match response {
+                            Ok(response) => {
+                                let message =
+                                    if response.refusal == Some(api::SessionRefusal::Protected) {
+                                        Message::RemovingDefaultSession
+                                    } else {
+                                        Message::RemovingSession
+                                    };
+                                classify_session_response(
+                                    Ok::<_, ws::Error>(response),
+                                    |response| response.refusal,
+                                    message,
+                                )
+                            }
+                            Err(_) => Err(Message::RemovingSession),
+                        };
+                        if let Err(message) = classified {
+                            state.errors.emit(Error::bare(message));
                         }
                     },
                 ))
@@ -5120,14 +5144,12 @@ impl Global {
                         state.requests.borrow_mut().remove(&request_key);
                         let response = result
                             .and_then(|packet| packet.decode::<api::SetSessionConfigResponse>());
-                        if response.is_err()
-                            || response
-                                .ok()
-                                .is_some_and(|response| response.refusal.is_some())
-                        {
-                            state
-                                .errors
-                                .emit(Error::bare(Message::UpdatingSessionSettings));
+                        if let Err(message) = classify_session_response(
+                            response,
+                            |response| response.refusal,
+                            Message::UpdatingSessionSettings,
+                        ) {
+                            state.errors.emit(Error::bare(message));
                         }
                     },
                 ))
@@ -5158,12 +5180,12 @@ impl Global {
                         state.requests.borrow_mut().remove(&key);
                         let response =
                             result.and_then(|packet| packet.decode::<api::JoinSessionResponse>());
-                        if response.is_err()
-                            || response
-                                .ok()
-                                .is_some_and(|response| response.refusal.is_some())
-                        {
-                            state.errors.emit(Error::bare(Message::JoiningSession));
+                        if let Err(message) = classify_session_response(
+                            response,
+                            |response| response.refusal,
+                            Message::JoiningSession,
+                        ) {
+                            state.errors.emit(Error::bare(message));
                         }
                     },
                 ))
@@ -5247,21 +5269,18 @@ impl Global {
 
                         state.requests.borrow_mut().remove(&key);
 
-                        let landed = result
-                            .and_then(|packet| packet.decode::<api::SendToSessionResponse>())
-                            .map(|response| {
-                                let landed = response.landed.is_some();
-                                if response.refusal.is_some() {
-                                    state.errors.emit(Error::bare(Message::SendingToSession));
-                                }
-                                landed
-                            });
-
-                        match landed {
-                            Ok(landed) => on_landed.emit(landed),
-                            Err(error) => state
-                                .errors
-                                .emit(Error::new(Message::SendingToSession, error)),
+                        let response =
+                            result.and_then(|packet| packet.decode::<api::SendToSessionResponse>());
+                        match classify_session_response(
+                            response,
+                            |response| response.refusal,
+                            Message::SendingToSession,
+                        ) {
+                            Ok(response) => on_landed.emit(response.landed.is_some()),
+                            Err(message) => {
+                                on_landed.emit(false);
+                                state.errors.emit(Error::bare(message));
+                            }
                         }
                     },
                 ))
@@ -6559,9 +6578,30 @@ mod tests {
 
     use super::{
         BTreeSet, Bus, Dca, Entry, Fader, Global, HashMap, Peaks, Port, Recording,
-        StripLayoutConfig,
+        StripLayoutConfig, classify_session_response,
     };
     use crate::error::ErrorSink;
+    use crate::error::Message;
+
+    #[test]
+    fn session_response_classification_distinguishes_success_refusal_and_decode_failure() {
+        let success =
+            classify_session_response(Ok::<u8, ()>(7u8), |_| None, Message::JoiningSession);
+        assert_eq!(success, Ok(7));
+
+        let refusal = classify_session_response(
+            Ok::<u8, ()>(7u8),
+            |_| Some(api::SessionRefusal::Missing),
+            Message::JoiningSession,
+        );
+        assert_eq!(refusal, Err(Message::JoiningSession));
+
+        let decode_failure: Result<u8, ()> = Err(());
+        assert_eq!(
+            classify_session_response(decode_failure, |_| None, Message::JoiningSession),
+            Err(Message::JoiningSession)
+        );
+    }
 
     /// **A summary only ever grows where the audio it holds leaves off.**
     #[test]
