@@ -5867,7 +5867,7 @@ impl Global {
 
                         match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
                             Ok(response) => on_state.emit(response),
-                            Err(error) => {
+                            Err(_error) => {
                                 // A raw-packet failure never reaches the desk's
                                 // own TakePlayerResponse.error, so the player
                                 // would otherwise spin forever on a load this
@@ -5921,7 +5921,7 @@ impl Global {
 
                         match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
                             Ok(response) => on_state.emit(response),
-                            Err(error) => {
+                            Err(_error) => {
                                 // Answered the same way `load_take_player`'s
                                 // own raw-packet failure is: a synthesized
                                 // response, so `apply_player_state` is the one
@@ -5971,7 +5971,7 @@ impl Global {
 
                         match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
                             Ok(response) => on_state.emit(response),
-                            Err(error) => {
+                            Err(_error) => {
                                 // Same reasoning as `load_take_player` and
                                 // `take_player` above: a synthesized answer,
                                 // not a log entry of its own, so a retry that
