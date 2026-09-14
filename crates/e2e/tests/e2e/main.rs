@@ -558,6 +558,7 @@ e2e::harness! {
         a_key_records_nothing_unless_every_gate_is_open(internal_audio),
         the_library_lists_an_imported_recording,
         the_librarys_import_creates_no_take,
+        import_failures_mark_both_upload_surfaces,
         a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why,
         a_rebuild_failure_mark_survives_a_rename,
         removing_an_in_use_recording_warns_before_it_leaves_the_library,

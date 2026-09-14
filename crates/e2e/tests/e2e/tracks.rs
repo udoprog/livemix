@@ -9305,6 +9305,49 @@ pub async fn the_librarys_import_creates_no_take(
     Ok(())
 }
 
+/// Both upload surfaces keep the mapped invalid-take reason beside the control
+/// that was used, rather than only in the toolbar.
+#[tracing::instrument(skip_all)]
+pub async fn import_failures_mark_both_upload_surfaces(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+
+    const LIBRARY: &str = "toolbar-library";
+    const LIBRARY_IMPORT: &str = "[data-test='library-import']";
+    const LIBRARY_FILE: &str = "[data-test='library-import-file']";
+    const CONFIG_IMPORT: &str = "[data-test='config-track-import']";
+    const CONFIG_FILE: &str = "[data-test='import-file']";
+    let invalid = session.write_wav("invalid-import.wav", 44_100, 44_100)?;
+    session.storage().write(&invalid, b"not a wav")?;
+
+    one_lane(driver).await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver.find_one_by(CONFIG_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(CONFIG_FILE)
+        .await?
+        .send_keys(&invalid.display().to_string())
+        .await?;
+    driver
+        .wait_count("[data-test='config-import-problem']", 1)
+        .await?;
+
+    driver.open_window(LIBRARY).await?;
+    driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(LIBRARY_FILE)
+        .await?
+        .send_keys(&invalid.display().to_string())
+        .await?;
+    driver
+        .wait_count("[data-test='library-import-problem']", 1)
+        .await?;
+    Ok(())
+}
+
 /// **A library recording whose file genuinely fails to read gets a mark on
 /// its row you can click to see why** (ec58a3ae, 245e219a) -- the same shape
 /// `a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why` proved
