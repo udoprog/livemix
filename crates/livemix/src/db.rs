@@ -2842,16 +2842,30 @@ fn load_all(r: &mut Read) -> Result<Config> {
             continue;
         };
         let Ok(action) = musli::json::from_str(&action) else {
+            tracing::warn!(?id, "Skipping recording history row with unreadable action");
             continue;
         };
         let Ok(outcome) = musli::json::from_str(&outcome) else {
+            tracing::warn!(
+                ?id,
+                "Skipping recording history row with unreadable outcome"
+            );
             continue;
         };
+        let detail = reason
+            .map(|reason| match musli::json::from_str(&reason) {
+                Ok(detail) => Some(detail),
+                Err(error) => {
+                    tracing::warn!(?id, ?error, "Skipping unreadable recording history detail");
+                    None
+                }
+            })
+            .flatten();
         recording.history.push(api::RecordingHistoryEntry {
             at: at.max(0) as u64,
             action,
             outcome,
-            detail: reason.and_then(|reason| musli::json::from_str(&reason).ok()),
+            detail,
         });
     }
 

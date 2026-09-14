@@ -4402,7 +4402,7 @@ async fn restore_retired_take(shared: &shared::SharedState<'_>, file: String) ->
 
 #[cfg(test)]
 mod tests {
-    use super::take_player_error;
+    use super::{history_outcome, take_player_error};
 
     #[test]
     fn restart_launch_rejects_missing_executable() {
