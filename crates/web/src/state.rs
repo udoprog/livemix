@@ -8,6 +8,16 @@ use yew::prelude::*;
 use crate::components::{Stretch, StripLayoutConfig};
 use crate::error::{Error, ErrorSink, Message, RcError, undo_message};
 
+fn classify_track_response<T, E>(
+    result: Result<T, E>,
+    applied: impl FnOnce(&T) -> bool,
+    message: Message,
+) -> Result<T, Message> {
+    result
+        .map_err(|_| message)
+        .and_then(|value| applied(&value).then_some(value).ok_or(message))
+}
+
 /// Turn a session response into either its value or an operation-specific
 /// localized error, keeping transport and semantic refusals on one path.
 fn classify_session_response<T, E>(
@@ -3712,7 +3722,39 @@ impl Global {
     /// Remove a track, and every take on it.
     pub(crate) fn remove_track(&self, track_id: TrackId) {
         // The server can refuse a lane whose writer has not finished yet.
-        self.send(Message::UpdatingMix, api::RemoveTrackRequest { track_id });
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RemoveTrackRequest { track_id })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+                        state.requests.borrow_mut().remove(&key);
+                        let response =
+                            result.and_then(|packet| packet.decode::<api::TrackActionResponse>());
+                        if classify_track_response(
+                            response,
+                            |response| response.applied,
+                            Message::RemovingTrack,
+                        )
+                        .is_err()
+                        {
+                            state.errors.emit(Error::bare(Message::RemovingTrack));
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     /// Move a track to its stored index within the lanes.
@@ -3978,10 +4020,39 @@ impl Global {
             }
         }
 
-        self.send(
-            Message::UpdatingMix,
-            api::CutSnippetRequest { snippet_id, at },
-        );
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::CutSnippetRequest { snippet_id, at })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+                        state.requests.borrow_mut().remove(&key);
+                        let response =
+                            result.and_then(|packet| packet.decode::<api::TrackActionResponse>());
+                        if classify_track_response(
+                            response,
+                            |response| response.applied,
+                            Message::CuttingTake,
+                        )
+                        .is_err()
+                        {
+                            state.errors.emit(Error::bare(Message::CuttingTake));
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     /// **Join a run of overlapping takes into one, crossfading where they
@@ -4043,13 +4114,42 @@ impl Global {
             }
         }
 
-        self.send(
-            Message::UpdatingMix,
-            api::JoinSnippetsRequest {
-                snippets: ordered,
-                shape,
-            },
-        );
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::JoinSnippetsRequest {
+                    snippets: ordered,
+                    shape,
+                })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+                        state.requests.borrow_mut().remove(&key);
+                        let response =
+                            result.and_then(|packet| packet.decode::<api::TrackBatchResponse>());
+                        if classify_track_response(
+                            response,
+                            |response| response.refused == 0,
+                            Message::JoiningTakes,
+                        )
+                        .is_err()
+                        {
+                            state.errors.emit(Error::bare(Message::JoiningTakes));
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     pub(crate) fn part_snippet(&self, snippet_id: SnippetId) {
@@ -4202,10 +4302,39 @@ impl Global {
         for &snippet_id in &snippets {
             self.remove_snippet_local(snippet_id);
         }
-        self.send(
-            Message::UpdatingMix,
-            api::RemoveSnippetsRequest { snippets },
-        );
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RemoveSnippetsRequest { snippets })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+                        state.requests.borrow_mut().remove(&key);
+                        let response =
+                            result.and_then(|packet| packet.decode::<api::TrackBatchResponse>());
+                        if classify_track_response(
+                            response,
+                            |response| response.refused == 0,
+                            Message::EditingTakes,
+                        )
+                        .is_err()
+                        {
+                            state.errors.emit(Error::bare(Message::EditingTakes));
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     fn remove_snippet_local(&self, snippet_id: SnippetId) {

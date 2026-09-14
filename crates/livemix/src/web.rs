@@ -3068,8 +3068,20 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.remove_track(request.track_id);
-                outgoing.write(api::Empty);
+                let recording = shared
+                    .tracks()
+                    .lock()
+                    .get(&request.track_id)
+                    .is_some_and(|track| track.snippets.values().any(|snippet| snippet.recording));
+                let applied = shared.remove_track(request.track_id);
+                outgoing.write(api::TrackActionResponse {
+                    applied,
+                    refusal: (!applied).then_some(if recording {
+                        api::TrackActionRefusal::Recording
+                    } else {
+                        api::TrackActionRefusal::Missing
+                    }),
+                });
             }
             api::Request::ReorderTrack => {
                 let Some(request) = incoming.read::<api::ReorderTrackRequest>() else {
@@ -3105,8 +3117,12 @@ impl ws::Handler for MyHandler {
                 let Some(request) = incoming.read::<api::RemoveSnippetsRequest>() else {
                     return Ok(());
                 };
-                shared.remove_snippets(&request.snippets);
-                outgoing.write(api::Empty);
+                let (applied, refused) = shared.remove_snippets(&request.snippets);
+                outgoing.write(api::TrackBatchResponse {
+                    applied,
+                    refused,
+                    refusal: (refused > 0).then_some(api::TrackActionRefusal::Recording),
+                });
             }
             api::Request::EditNotesBatch => {
                 let Some(request) = incoming.read::<api::EditNotesBatchRequest>() else {
@@ -3121,16 +3137,33 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.cut_snippet(request.snippet_id, request.at);
-                outgoing.write(api::Empty);
+                let recording = shared
+                    .tracks()
+                    .lock()
+                    .values()
+                    .find_map(|track| track.snippets.get(&request.snippet_id))
+                    .is_some_and(|snippet| snippet.recording);
+                let applied = shared.cut_snippet(request.snippet_id, request.at).is_some();
+                outgoing.write(api::TrackActionResponse {
+                    applied,
+                    refusal: (!applied).then_some(if recording {
+                        api::TrackActionRefusal::Recording
+                    } else {
+                        api::TrackActionRefusal::Outside
+                    }),
+                });
             }
             api::Request::JoinSnippets => {
                 let Some(request) = incoming.read::<api::JoinSnippetsRequest>() else {
                     return Ok(());
                 };
 
-                shared.join_run(&request.snippets, request.shape);
-                outgoing.write(api::Empty);
+                let (applied, refused) = shared.join_run(&request.snippets, request.shape);
+                outgoing.write(api::TrackBatchResponse {
+                    applied,
+                    refused,
+                    refusal: (refused > 0).then_some(api::TrackActionRefusal::NotAdjacent),
+                });
             }
             api::Request::PartSnippet => {
                 let Some(request) = incoming.read::<api::PartSnippetRequest>() else {
@@ -3180,8 +3213,21 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.remove_snippet(request.snippet_id);
-                outgoing.write(api::Empty);
+                let recording = shared
+                    .tracks()
+                    .lock()
+                    .values()
+                    .find_map(|track| track.snippets.get(&request.snippet_id))
+                    .is_some_and(|snippet| snippet.recording);
+                let applied = shared.remove_snippet(request.snippet_id);
+                outgoing.write(api::TrackActionResponse {
+                    applied,
+                    refusal: (!applied).then_some(if recording {
+                        api::TrackActionRefusal::Recording
+                    } else {
+                        api::TrackActionRefusal::Missing
+                    }),
+                });
             }
             api::Request::SetTransport => {
                 let Some(request) = incoming.read::<api::SetTransportRequest>() else {

@@ -106,6 +106,10 @@ pub(crate) enum Message {
     RemovingRetiredTakes,
     #[display("Updating mix state")]
     UpdatingMix,
+    RemovingTrack,
+    EditingTakes,
+    JoiningTakes,
+    CuttingTake,
     #[display("Undo partially applied")]
     UndoPartial,
     #[display("Undo made no changes")]
@@ -202,6 +206,10 @@ impl Message {
             Message::RemovingRetiredTake => "err-removing-retired-take",
             Message::RemovingRetiredTakes => "err-removing-retired-takes",
             Message::UpdatingMix => "err-updating-mix",
+            Message::RemovingTrack => "err-removing-track",
+            Message::EditingTakes => "err-editing-takes",
+            Message::JoiningTakes => "err-joining-takes",
+            Message::CuttingTake => "err-cutting-take",
             Message::UndoPartial => "err-undo-partial",
             Message::UndoNothing => "err-undo-nothing",
             Message::RedoPartial => "err-redo-partial",

@@ -750,6 +750,31 @@ pub struct RemoveTrackRequest {
     pub track_id: TrackId,
 }
 
+/// Why a track or snippet edit could not be applied.
+#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum TrackActionRefusal {
+    Missing,
+    Recording,
+    NotAdjacent,
+    Outside,
+}
+
+/// Result of one track or snippet edit.
+#[derive(Debug, Encode, Decode)]
+pub struct TrackActionResponse {
+    pub applied: bool,
+    pub refusal: Option<TrackActionRefusal>,
+}
+
+/// Result of a batch edit, including items refused while others landed.
+#[derive(Debug, Encode, Decode)]
+pub struct TrackBatchResponse {
+    pub applied: u32,
+    pub refused: u32,
+    pub refusal: Option<TrackActionRefusal>,
+}
+
 /// Move a track within the tracks.
 #[derive(Debug, Encode, Decode)]
 pub struct ReorderTrackRequest {

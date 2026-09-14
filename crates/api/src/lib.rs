@@ -568,7 +568,7 @@ api::define! {
     pub type RemoveTrack;
     impl Endpoint for RemoveTrack {
         impl Request for RemoveTrackRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = TrackActionResponse;
     }
 
     pub type ReorderTrack;
@@ -604,7 +604,7 @@ api::define! {
     pub type RemoveSnippets;
     impl Endpoint for RemoveSnippets {
         impl Request for RemoveSnippetsRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = TrackBatchResponse;
     }
 
     pub type EditNotesBatch;
@@ -616,13 +616,13 @@ api::define! {
     pub type CutSnippet;
     impl Endpoint for CutSnippet {
         impl Request for CutSnippetRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = TrackActionResponse;
     }
 
     pub type JoinSnippets;
     impl Endpoint for JoinSnippets {
         impl Request for JoinSnippetsRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = TrackBatchResponse;
     }
 
     pub type PartSnippet;
@@ -652,7 +652,7 @@ api::define! {
     pub type RemoveSnippet;
     impl Endpoint for RemoveSnippet {
         impl Request for RemoveSnippetRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = TrackActionResponse;
     }
 
     pub type SetTransport;
@@ -4426,7 +4426,8 @@ mod tests {
         RemoveRetiredTake, RemoveRetiredTakes, RemoveSessionResponse, RestoreRetiredTake,
         RetiredTakeResponse, Rule, SendToSessionResponse, SessionId, SessionItem, SessionRefusal,
         SetSessionConfigResponse, Signal, StateEvent, Style, SurfaceId, TrackCapture, TrackTarget,
-        ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
+        TrackActionRefusal, TrackActionResponse, TrackBatchResponse, ValueExt, WindowId,
+        peak_bucket, peak_level, spectrum_band, value_from_json,
     };
 
     #[test]
@@ -4478,6 +4479,32 @@ mod tests {
         assert_eq!(TrackCapture::Both.on(a, n), (true, true));
         assert_eq!(TrackCapture::Audio.on(a, n), (true, false));
         assert_eq!(TrackCapture::Notes.on(a, n), (false, true));
+    }
+
+    #[test]
+    fn track_action_responses_round_trip_descriptively() {
+        let one = TrackActionResponse {
+            applied: false,
+            refusal: Some(TrackActionRefusal::Recording),
+        };
+        let batch = TrackBatchResponse {
+            applied: 1,
+            refused: 1,
+            refusal: Some(TrackActionRefusal::NotAdjacent),
+        };
+        let one_back: TrackActionResponse = musli::descriptive::from_slice(
+            &musli::descriptive::to_vec(&one).expect("track response encodes"),
+        )
+        .expect("track response decodes");
+        let batch_back: TrackBatchResponse = musli::descriptive::from_slice(
+            &musli::descriptive::to_vec(&batch).expect("batch response encodes"),
+        )
+        .expect("batch response decodes");
+        assert_eq!(one_back.applied, one.applied);
+        assert_eq!(one_back.refusal, one.refusal);
+        assert_eq!(batch_back.applied, batch.applied);
+        assert_eq!(batch_back.refused, batch.refused);
+        assert_eq!(batch_back.refusal, batch.refusal);
     }
 
     #[test]

@@ -1180,18 +1180,18 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove a track, and every take on it.
-    pub(crate) fn remove_track(&self, track_id: TrackId) {
+    pub(crate) fn remove_track(&self, track_id: TrackId) -> bool {
         let track = {
             let mut tracks = self.inner.tracks.lock();
             let Some(track) = tracks.get(&track_id) else {
-                return;
+                return false;
             };
             // Keep the lane until its writers have published their final takes.
             if track.snippets.values().any(|snippet| snippet.recording) {
-                return;
+                return false;
             }
             let Some(track) = tracks.remove(&track_id) else {
-                return;
+                return false;
             };
             track
         };
@@ -1205,6 +1205,7 @@ impl<'a> SharedState<'a> {
         if let Some(target) = track.target {
             self.as_desk().sync_strip_record(target);
         }
+        true
     }
 
     /// Reorder the given track.
@@ -2403,7 +2404,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// **Join two takes into one, crossfading where they overlap.**
-    pub(crate) fn join_run(&self, snippets: &[SnippetId], shape: api::FadeShape) {
+    pub(crate) fn join_run(&self, snippets: &[SnippetId], shape: api::FadeShape) -> (u32, u32) {
         let mut ordered = snippets.to_vec();
 
         ordered.sort_by_key(|id| {
@@ -2418,12 +2419,19 @@ impl<'a> SharedState<'a> {
         });
 
         let Some((&first, rest)) = ordered.split_first() else {
-            return;
+            return (0, 0);
         };
 
+        let mut applied = 0;
+        let mut refused = 0;
         for &next in rest {
-            self.join_snippets(next, first, shape);
+            if self.join_snippets(next, first, shape).is_some() {
+                applied += 1;
+            } else {
+                refused += 1;
+            }
         }
+        (applied, refused)
     }
 
     pub(crate) fn join_snippets(
@@ -2770,14 +2778,16 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove a take.
-    pub(crate) fn remove_snippet(&self, snippet_id: SnippetId) {
+    pub(crate) fn remove_snippet(&self, snippet_id: SnippetId) -> bool {
         if let Some((track_id, step)) = self.remove_snippet_step(snippet_id) {
             self.remember(step);
             self.notify(ClientEvent::SnippetRemoved(track_id, snippet_id));
+            return true;
         }
+        false
     }
 
-    pub(crate) fn remove_snippets(&self, snippets: &[SnippetId]) {
+    pub(crate) fn remove_snippets(&self, snippets: &[SnippetId]) -> (u32, u32) {
         let (removed, steps): (Vec<_>, Vec<_>) = snippets
             .iter()
             .filter_map(|id| {
@@ -2785,10 +2795,13 @@ impl<'a> SharedState<'a> {
                     .map(|(track_id, step)| ((track_id, *id), step))
             })
             .unzip();
+        let applied = steps.len() as u32;
+        let refused = snippets.len() as u32 - applied;
         self.remember_batch(steps);
         for (track_id, snippet_id) in removed {
             self.notify(ClientEvent::SnippetRemoved(track_id, snippet_id));
         }
+        (applied, refused)
     }
 
     fn remove_snippet_step(&self, snippet_id: SnippetId) -> Option<(TrackId, Undo)> {
