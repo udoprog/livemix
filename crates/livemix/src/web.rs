@@ -2755,12 +2755,20 @@ impl ws::Handler for MyHandler {
                 };
 
                 if shared.track_files().is_unset() {
-                    outgoing.write(api::Empty);
+                    outgoing.write(api::RetiredTakeResponse {
+                        refusal: Some(api::ActionRefusal::Missing),
+                    });
                     return Ok(());
                 }
 
-                restore_retired_take(&shared, request.file.to_owned()).await?;
-                outgoing.write(api::Empty);
+                let refusal = restore_retired_take(&shared, request.file.to_owned())
+                    .await
+                    .err()
+                    .map(|error| {
+                        tracing::warn!(?error, "Restoring retired take");
+                        api::ActionRefusal::Failed
+                    });
+                outgoing.write(api::RetiredTakeResponse { refusal });
             }
             api::Request::RemoveRetiredTake => {
                 let Some(request) = incoming.read::<api::RemoveRetiredTakeRequest>() else {
@@ -4089,7 +4097,9 @@ async fn restore_retired_take(shared: &shared::SharedState<'_>, file: String) ->
     if pass == api::RetiredPass::LibraryRemoved {
         let Some(recording_id) = crate::tracks::file::stem_recording_id(retired_file_stem(&file))
         else {
-            return Ok(());
+            return Err(anyhow::anyhow!(
+                "retired recording filename has no recording id"
+            ));
         };
 
         let taken = files.clone();
@@ -4122,7 +4132,7 @@ async fn restore_retired_take(shared: &shared::SharedState<'_>, file: String) ->
     .await??;
 
     let Some(track_id) = shared.add_track(None, api::Insertion::PostFader) else {
-        return Ok(());
+        return Err(anyhow::anyhow!("could not create a lane for restored take"));
     };
 
     shared.import_recording(recording_id, track_id, 0, &imported, started);

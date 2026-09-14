@@ -2654,6 +2654,14 @@ pub struct RestoreRetiredTakeRequest {
     pub file: String,
 }
 
+/// Result of restoring or removing one retired take. A refusal is returned
+/// in-band so the row that asked can show the reason instead of losing it to a
+/// generic websocket error.
+#[derive(Debug, Encode, Decode)]
+pub struct RetiredTakeResponse {
+    pub refusal: Option<ActionRefusal>,
+}
+
 /// Remove one set-aside take from disk, for good.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveRetiredTakeRequest {

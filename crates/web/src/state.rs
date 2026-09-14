@@ -2331,6 +2331,38 @@ impl Global {
         });
     }
 
+    fn restore_retired_result(&self, file: String, done: Callback<api::RetiredTakeResponse>) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RestoreRetiredTakeRequest { file })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+                        state.requests.borrow_mut().remove(&key);
+                        match result.and_then(|packet| packet.decode::<api::RetiredTakeResponse>())
+                        {
+                            Ok(response) => done.emit(response),
+                            Err(error) => state
+                                .errors
+                                .emit(Error::new(Message::RestoringRetiredTake, error)),
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Reassign which of a source's channels feed which of a bus's.
     #[inline]
     pub(crate) fn set_bus_input_channels(
@@ -5629,10 +5661,13 @@ impl Global {
     /// Bring one back onto a lane of its own.
     #[inline]
     pub(crate) fn restore_retired_take(&self, file: String, done: Callback<()>) {
-        self.when_done(
-            Message::RestoringRetiredTake,
-            api::RestoreRetiredTakeRequest { file },
-            done,
+        self.restore_retired_result(
+            file,
+            Callback::from(move |response: api::RetiredTakeResponse| {
+                if response.refusal.is_none() {
+                    done.emit(());
+                }
+            }),
         );
     }
 
