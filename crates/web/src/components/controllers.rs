@@ -117,6 +117,27 @@ pub(crate) fn side(global: &Global, id: ControllerId, direction: Direction) -> O
     found.into_iter().next()
 }
 
+/// Whether the persistent link wiring a controller's control or feedback
+/// port to a device is one the daemon is currently refusing -- the same
+/// missing-device shape as an unplugged interface, but with no per-row mark
+/// of its own until now: picking a device for a controller is just a graph
+/// link, opened through the Routing window.
+pub(crate) fn device_link_failed(global: &Global, port: PortId) -> bool {
+    let channel = {
+        let ports = global.ports().borrow();
+        let Some(port_row) = ports.get(&port) else {
+            return false;
+        };
+        port_row.kind.channels() as u32
+    };
+
+    global
+        .graph_links()
+        .borrow()
+        .values()
+        .any(|gl| gl.port == port && gl.channel == channel && gl.enabled && gl.failed)
+}
+
 /// What to call a controller, wherever one is named without its row in hand.
 pub(crate) fn label(id: ControllerId, held: &Controller) -> String {
     held.label(id)
@@ -736,6 +757,28 @@ impl Controllers {
                 <div class="actions entity-actions">
                     <div class="segmented">
                         if let Some(control) = side(&self.global, id, Direction::Input) {
+                            if device_link_failed(&self.global, control) {
+                                <button
+                                    type="button"
+                                    class="btn"
+                                    data-test="controller-wire-in-failed"
+                                    title={self.l10n.text("controllers-device-failed")}
+                                    onclick={
+                                        let open_windows = self.open_windows.clone();
+                                        Callback::from(move |_: MouseEvent| {
+                                            open_windows.show_routing(RoutingFilter::wiring(
+                                                RoutingAxis::To,
+                                                RoutingEnd::port(control),
+                                                RoutingKind::Control(Direction::Input),
+                                                &[RoutingKind::Devices],
+                                                Some(RoutingSignal::Midi),
+                                            ));
+                                        })
+                                    }
+                                >
+                                    <icon name="exclamation-triangle" class="danger" />
+                                </button>
+                            }
                             <button
                                 type="button"
                                 class="btn"
@@ -759,6 +802,28 @@ impl Controllers {
                         }
 
                         if let Some(feedback) = side(&self.global, id, Direction::Output) {
+                            if device_link_failed(&self.global, feedback) {
+                                <button
+                                    type="button"
+                                    class="btn"
+                                    data-test="controller-wire-out-failed"
+                                    title={self.l10n.text("controllers-device-failed")}
+                                    onclick={
+                                        let open_windows = self.open_windows.clone();
+                                        Callback::from(move |_: MouseEvent| {
+                                            open_windows.show_routing(RoutingFilter::wiring(
+                                                RoutingAxis::From,
+                                                RoutingEnd::port(feedback),
+                                                RoutingKind::Control(Direction::Output),
+                                                &[RoutingKind::Devices],
+                                                Some(RoutingSignal::Midi),
+                                            ));
+                                        })
+                                    }
+                                >
+                                    <icon name="exclamation-triangle" class="danger" />
+                                </button>
+                            }
                             <button
                                 type="button"
                                 class="btn"
@@ -1133,5 +1198,107 @@ pub(crate) fn ControllerMeters(props: &ControllerMetersProps) -> Html {
             {bar(ears(Direction::Input), false)}
             {bar(ears(Direction::Output), true)}
         </span>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use api::{Carries, Channel, GraphLinkId, Insertion, Kind, Polarity, Rule, Signal};
+
+    use crate::error::ErrorSink;
+    use crate::state::{Fader, GraphLink, Port};
+
+    use super::*;
+
+    fn global() -> Global {
+        Global::new(ErrorSink::new(Callback::noop()))
+    }
+
+    /// A bare port, present only so `device_link_failed` has something to
+    /// look a channel count up on.
+    fn port(global: &Global, id: PortId) {
+        let mut ports = global.ports().borrow_mut();
+
+        let crate::state::Entry::Vacant(vacant) = ports.entry(id) else {
+            return;
+        };
+
+        vacant.insert(Port {
+            direction: Direction::Input,
+            id,
+            order: 0,
+            name: String::new(),
+            channel: Channel::default(),
+            kind: Kind::None,
+            midi_enabled: true,
+            carries: Carries::of(Signal::Midi),
+            style: Style::default(),
+            controllers: Vec::new(),
+            analyze: false,
+            meter: Insertion::default(),
+            trim: 1.0,
+            polarity: Polarity::default(),
+            balance: 0.0,
+            monitor: false,
+            record: false,
+            desktop: false,
+            device: false,
+            width: api::STRIP_UNITS,
+            layout: None,
+            fader: Fader::default(),
+            outputs: HashMap::new(),
+        });
+    }
+
+    fn link(global: &Global, port: PortId, enabled: bool, failed: bool) {
+        global.graph_links().borrow_mut().insert(
+            GraphLinkId::new(1),
+            GraphLink {
+                port,
+                channel: 0,
+                rule: Rule::always(),
+                enabled,
+                failed,
+            },
+        );
+    }
+
+    /// **A device the daemon keeps refusing shows on the controller's own
+    /// row**, the same missing-device shape as an unplugged interface.
+    #[test]
+    fn a_refused_device_link_is_seen_on_its_port() {
+        let global = global();
+        let id = PortId::new(1);
+
+        port(&global, id);
+        link(&global, id, true, true);
+
+        assert!(device_link_failed(&global, id));
+    }
+
+    /// A link that has never been asked to bind, or one still doing so, is
+    /// not shown as refused.
+    #[test]
+    fn a_link_that_has_not_failed_is_not_shown_as_one() {
+        let global = global();
+        let id = PortId::new(1);
+
+        port(&global, id);
+        link(&global, id, true, false);
+
+        assert!(!device_link_failed(&global, id));
+    }
+
+    /// A disabled rule is already shown as off; it is not also shown as
+    /// refused, whatever it last did before it was disabled.
+    #[test]
+    fn a_disabled_link_is_not_shown_as_failed() {
+        let global = global();
+        let id = PortId::new(1);
+
+        port(&global, id);
+        link(&global, id, false, true);
+
+        assert!(!device_link_failed(&global, id));
     }
 }

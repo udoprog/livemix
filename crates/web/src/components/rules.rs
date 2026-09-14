@@ -436,7 +436,16 @@ impl Rules {
             .iter()
             .filter(|(_, gl)| gl.port == port && gl.channel == channel)
             .filter(|&(&id, _)| only.is_none_or(|only| only.contains(&id)))
-            .map(|(&id, gl)| self.rule_row(ctx, RuleId::Link(id), &gl.rule, gl.enabled, direction))
+            .map(|(&id, gl)| {
+                self.rule_row(
+                    ctx,
+                    RuleId::Link(id),
+                    &gl.rule,
+                    gl.enabled,
+                    gl.failed,
+                    direction,
+                )
+            })
             .collect::<Vec<_>>();
 
         let onadd = ctx.link().callback(move |_: MouseEvent| Msg::Add(target));
@@ -519,6 +528,7 @@ impl Rules {
         id: RuleId,
         rule: &Rule,
         enabled: bool,
+        failed: bool,
         direction: Direction,
     ) -> Html {
         let stored = rule.to_string();
@@ -603,6 +613,12 @@ impl Rules {
                 </row>
                 {self.problem(&text, parsed.as_ref().err())}
                 {self.matches(ctx, id, parsed.as_ref().ok(), direction)}
+
+                if enabled && failed {
+                    <span class="form-mistake" data-test="rule-failed">
+                        {self.l10n.text("rules-link-failed")}
+                    </span>
+                }
 
                 if !enabled {
                     <span class="form-hint">{self.l10n.text("rules-disabled")}</span>

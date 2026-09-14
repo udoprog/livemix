@@ -1648,6 +1648,7 @@ controllers-config-hint = Edit this controller's settings
 # for what the reader is setting, not for which way the desk hears it.
 controllers-set-control-device = Set control device
 controllers-set-feedback-device = Set feedback device
+controllers-device-failed = The device refused this connection. Open the matrix to try another device or connection.
 controllers-remove-hint = Remove this controller and its ports
 controllers-remove = Remove
 controllers-remove-prompt = Remove this controller?
@@ -1947,6 +1948,7 @@ rules-filter-port = Show only this port's rules
 rules-showing-port = Rules on
 rules-showing-device = Rules reaching
 rules-showing-link = One rule on
+rules-link-failed = The device refused this connection. It will be tried again the next time the graph changes.
 
 ## Graph inspector (inspector.rs)
 
