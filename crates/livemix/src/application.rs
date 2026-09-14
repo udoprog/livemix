@@ -751,7 +751,9 @@ where
                     }
                 }
                 () = flush.as_mut() => {
-                    db.flush(&client).await.context("persisting configuration")?;
+                    if let Err(error) = db.flush(&client).await {
+                        tracing::error!("Failed to persist configuration: {error}");
+                    }
 
                     last_write = Some(time::Instant::now());
                 }
