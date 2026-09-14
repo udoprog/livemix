@@ -202,6 +202,17 @@ impl Message {
     }
 }
 
+impl Error {
+    /// Create a user-facing outcome with no duplicate, non-localized cause.
+    pub(crate) fn bare(message: Message) -> Self {
+        Self {
+            message,
+            source: None,
+            seq: Cell::new(None),
+        }
+    }
+}
+
 /// Select the localized outcome shown after a history request completes.
 pub(crate) fn undo_message(redo: bool, applied: bool, partial: bool) -> Option<Message> {
     if partial {

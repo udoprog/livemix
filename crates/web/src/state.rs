@@ -3890,7 +3890,7 @@ impl Global {
                                 if let Some(message) =
                                     undo_message(redo, response.applied, response.partial)
                                 {
-                                    state.errors.emit(Error::new(message, message))
+                                    state.errors.emit(Error::bare(message))
                                 }
                             }
                             Err(error) => {
