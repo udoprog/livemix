@@ -6195,10 +6195,10 @@ impl Global {
             return false;
         }
         let old = previous.unwrap_or_default().to_owned();
-        match field {
-            api::ConfigField::Name => recording.name = old,
-            api::ConfigField::Folder => recording.folder = old,
-            _ => unreachable!(),
+        if field == api::ConfigField::Name {
+            recording.name = old;
+        } else {
+            recording.folder = old;
         }
         true
     }
