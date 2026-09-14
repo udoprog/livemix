@@ -15,6 +15,8 @@ pub(crate) struct Props {
     /// Why the last try failed, read on hover.
     pub(crate) message: AttrValue,
     pub(crate) test: AttrValue,
+    #[prop_or_default]
+    pub(crate) onactivate: Option<Callback<()>>,
 }
 
 #[function_component(ProblemMark)]
@@ -22,7 +24,14 @@ pub(crate) fn problem_mark(props: &Props) -> Html {
     let l10n = use_ctx::<L10n>();
     let open_windows = use_ctx::<OpenWindows>();
 
-    let onclick = Callback::from(move |_: MouseEvent| open_windows.show(WindowKind::Logs));
+    let onactivate = props.onactivate.clone();
+    let onclick = Callback::from(move |_: MouseEvent| {
+        if let Some(callback) = &onactivate {
+            callback.emit(());
+        } else {
+            open_windows.show(WindowKind::Logs);
+        }
+    });
 
     html! {
         <button

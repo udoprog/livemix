@@ -34,6 +34,7 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     Recordings(Rc<Vec<api::LibraryRecording>>),
     History(RecordingId, Rc<Vec<api::RecordingHistoryEntry>>),
+    ShowHistory(RecordingId),
     SetName(RecordingId, String),
     SetFolder(RecordingId, String),
     SetFilter(String),
@@ -70,6 +71,7 @@ pub(crate) struct Library {
     _errors_handle: Option<ContextHandle<ErrorSink>>,
     recordings: Rc<Vec<api::LibraryRecording>>,
     history: HashMap<RecordingId, Rc<Vec<api::RecordingHistoryEntry>>>,
+    expanded_history: HashSet<RecordingId>,
     filter: String,
     root: NodeRef,
     size: SizeWatch,
@@ -573,7 +575,7 @@ impl Library {
                         </button>
                     }
                     if let Some(problem) = problem {
-                        <ProblemMark message={AttrValue::from(problem)} test="library-problem" />
+                        <ProblemMark message={AttrValue::from(problem)} test="library-problem" onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
                     }
                 </span>
 
@@ -587,8 +589,12 @@ impl Library {
                                 <span>{when(entry.at * 1000, self.l10n.text("retired-when-unknown"))}</span>
                                 <span data-test="library-history-action">{self.history_action(&entry.action)}</span>
                                 <span data-test="library-history-outcome">{self.history_outcome(&entry.outcome)}</span>
-                                if let Some(reason) = &entry.reason {
-                                    <span data-test="library-history-reason">{reason.clone()}</span>
+                                if let Some(detail) = &entry.detail {
+                                    <span data-test="library-history-detail">{match detail {
+                                        api::RecordingHistoryDetail::Check { issues } => format!("{} {}", self.l10n.text("library-history-findings"), issues.len()),
+                                        api::RecordingHistoryDetail::Repair { .. } => self.l10n.text("library-history-repair-detail").to_string(),
+                                        api::RecordingHistoryDetail::Refusal(_) => self.l10n.text("library-history-refusal-detail").to_string(),
+                                    }}</span>
                                 }
                             </div>
                         })}
@@ -723,6 +729,7 @@ impl Component for Library {
             _errors_handle,
             recordings: Rc::new(Vec::new()),
             history: HashMap::new(),
+            expanded_history: HashSet::new(),
             filter: String::new(),
             root: NodeRef::default(),
             size: SizeWatch::new(),
@@ -760,6 +767,11 @@ impl Component for Library {
             }
             Msg::History(id, entries) => {
                 self.history.insert(id, entries);
+                true
+            }
+            Msg::ShowHistory(id) => {
+                self.expanded_history.insert(id);
+                self.ask_history(ctx, id);
                 true
             }
             Msg::SetName(id, name) => {
@@ -882,26 +894,7 @@ impl Component for Library {
             }
             Msg::Checked(id, response) => {
                 self.checking.remove(&id);
-
-                let outcome = response
-                    .refusal
-                    .map(api::RecordingHistoryOutcome::Refused)
-                    .unwrap_or(api::RecordingHistoryOutcome::Succeeded);
-                Rc::make_mut(self.history.entry(id).or_default()).push(
-                    api::RecordingHistoryEntry {
-                        at: js_sys::Date::now() as u64,
-                        action: api::RecordingHistoryAction::Checked,
-                        outcome,
-                        reason: response.refusal.map(|reason| match reason {
-                            api::ActionRefusal::Recording => "recording".into(),
-                            api::ActionRefusal::Missing => "missing".into(),
-                            api::ActionRefusal::Removed => "removed".into(),
-                            api::ActionRefusal::Unreadable => "unreadable".into(),
-                            api::ActionRefusal::Busy => "busy".into(),
-                            api::ActionRefusal::Failed => "failed".into(),
-                        }),
-                    },
-                );
+                self.ask_history(ctx, id);
 
                 if !response.checked {
                     let message = self.check_refusal_text(response.refusal).to_string();
