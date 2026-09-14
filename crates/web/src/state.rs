@@ -6707,10 +6707,46 @@ mod tests {
 
     use super::{
         BTreeSet, Bus, Dca, Entry, Fader, Global, HashMap, Peaks, Port, Recording,
-        StripLayoutConfig, classify_session_response,
+        StripLayoutConfig, classify_session_response, classify_track_response,
     };
     use crate::error::ErrorSink;
     use crate::error::Message;
+
+    #[test]
+    fn track_response_classification_covers_transport_refusal_partial_and_success() {
+        let message = Message::JoiningTakes;
+        let success = classify_track_response(
+            Ok::<_, ()>(api::TrackActionResponse {
+                applied: true,
+                refusal: None,
+            }),
+            |response| response.applied,
+            message,
+        );
+        assert!(success.is_ok());
+        let refusal = classify_track_response(
+            Ok::<_, ()>(api::TrackActionResponse {
+                applied: false,
+                refusal: Some(api::TrackActionRefusal::Recording),
+            }),
+            |response| response.applied,
+            message,
+        );
+        assert!(matches!(refusal, Err(Message::JoiningTakes)));
+        let partial = classify_track_response(
+            Ok::<_, ()>(api::TrackBatchResponse {
+                applied: 1,
+                refused: 1,
+                refusals: vec![api::TrackActionRefusal::DifferentTrack],
+            }),
+            |response| response.applied > 0 && response.refused == 0,
+            message,
+        );
+        assert!(matches!(partial, Err(Message::JoiningTakes)));
+        let transport =
+            classify_track_response::<api::TrackActionResponse, _>(Err(()), |_| true, message);
+        assert!(matches!(transport, Err(Message::JoiningTakes)));
+    }
 
     #[test]
     fn session_response_classification_distinguishes_success_refusal_and_decode_failure() {

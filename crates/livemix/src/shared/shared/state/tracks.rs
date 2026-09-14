@@ -32,11 +32,15 @@ pub(crate) enum Auditioned {
 
 #[cfg(test)]
 mod outcome_tests {
-    #[test]
-    fn missing_track_edit_outcomes_are_typed() {
+    fn desk() -> crate::Shared {
         let config = crate::config::Config::new();
         let storage = std::sync::Arc::new(crate::storage::Memory::new());
-        let shared = crate::Shared::from_config(&config, storage).expect("a shared desk");
+        crate::Shared::from_config(&config, storage).expect("a shared desk")
+    }
+
+    #[test]
+    fn missing_track_edit_outcomes_are_typed() {
+        let shared = desk();
         let state = shared.shared();
         let missing = api::SnippetId::new(99_999);
         let track = api::TrackId::new(99_999);
@@ -60,6 +64,62 @@ mod outcome_tests {
         assert_eq!(
             state.join_run_outcome(&[missing], api::FadeShape::default()),
             (0, vec![api::TrackActionRefusal::Missing])
+        );
+    }
+
+    #[test]
+    fn constructed_outcomes_cover_recording_cut_and_join_causes() {
+        let shared = desk();
+        let state = shared.shared();
+        let track = state.add_track(None, api::Insertion::Unknown).unwrap();
+        let recording = api::RecordingId::random();
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 100,
+            signal: api::Signal::Midi,
+        };
+        state.add_library_recording(recording, &imported, 0);
+        let a = state.draw_take(recording, track, 0, 10, 48_000, 0).unwrap();
+        let b = state
+            .draw_take(recording, track, 10, 10, 48_000, 0)
+            .unwrap();
+        let c = state
+            .draw_take(recording, track, 30, 10, 48_000, 0)
+            .unwrap();
+        assert_eq!(
+            state.join_run_outcome(&[a, b], api::FadeShape::default()).0,
+            1
+        );
+        assert_eq!(state.cut_snippet_outcome(c, 35), Ok(()));
+        assert_eq!(
+            state.cut_snippet_outcome(c, 99),
+            Err(api::TrackActionRefusal::Outside)
+        );
+        let other = state.add_track(None, api::Insertion::Unknown).unwrap();
+        let d = state.draw_take(recording, other, 0, 10, 48_000, 0).unwrap();
+        assert_eq!(
+            state.join_run_outcome(&[a, d], api::FadeShape::default()).1,
+            vec![api::TrackActionRefusal::DifferentTrack]
+        );
+        state
+            .inner
+            .tracks
+            .lock()
+            .get_mut(&other)
+            .unwrap()
+            .snippets
+            .get_mut(&d)
+            .unwrap()
+            .recording = true;
+        assert_eq!(
+            state.remove_snippet_outcome(d),
+            Err(api::TrackActionRefusal::Recording)
+        );
+        assert_eq!(
+            state.remove_track_outcome(other),
+            Err(api::TrackActionRefusal::Recording)
         );
     }
 }
@@ -2466,7 +2526,7 @@ impl<'a> SharedState<'a> {
         let mut applied = 0;
         let mut refused = 0;
         for &next in rest {
-            if self.join_snippets(next, first, shape).is_some() {
+            if self.join_snippet_result(next, first, shape).is_ok() {
                 applied += 1;
             } else {
                 refused += 1;
@@ -2492,51 +2552,25 @@ impl<'a> SharedState<'a> {
         let Some((&first, rest)) = ordered.split_first() else {
             return (0, vec![]);
         };
-        if !self
-            .inner
-            .tracks
-            .lock()
-            .values()
-            .any(|track| track.snippets.contains_key(&first))
+        if rest.is_empty()
+            && !self
+                .inner
+                .tracks
+                .lock()
+                .values()
+                .any(|track| track.snippets.contains_key(&first))
         {
             return (0, vec![api::TrackActionRefusal::Missing]);
         }
         let mut applied = 0;
         let mut refusals = vec![];
         for &next in rest {
-            if self.join_snippets(next, first, shape).is_some() {
-                applied += 1;
-            } else {
-                refusals.push(self.join_refusal(next, first));
+            match self.join_snippet_result(next, first, shape) {
+                Ok(_) => applied += 1,
+                Err(refusal) => refusals.push(refusal),
             }
         }
         (applied, refusals)
-    }
-
-    fn join_refusal(&self, snippet_id: SnippetId, onto: SnippetId) -> api::TrackActionRefusal {
-        let tracks = self.inner.tracks.lock();
-        let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
-            return api::TrackActionRefusal::Missing;
-        };
-        let Some(track) = tracks.get(&track_id) else {
-            return api::TrackActionRefusal::Missing;
-        };
-        let Some(a) = track.snippets.get(&snippet_id) else {
-            return api::TrackActionRefusal::Missing;
-        };
-        let Some(onto_track_id) = Self::track_of(&tracks, onto) else {
-            return api::TrackActionRefusal::Missing;
-        };
-        if onto_track_id != track_id {
-            return api::TrackActionRefusal::DifferentTrack;
-        }
-        let Some(b) = track.snippets.get(&onto) else {
-            return api::TrackActionRefusal::Missing;
-        };
-        if a.recording || b.recording {
-            return api::TrackActionRefusal::Recording;
-        }
-        api::TrackActionRefusal::NotAdjacent
     }
 
     pub(crate) fn join_snippets(
@@ -2545,26 +2579,44 @@ impl<'a> SharedState<'a> {
         onto: SnippetId,
         shape: api::FadeShape,
     ) -> Option<SnippetId> {
+        self.join_snippet_result(snippet_id, onto, shape).ok()
+    }
+
+    fn join_snippet_result(
+        &self,
+        snippet_id: SnippetId,
+        onto: SnippetId,
+        shape: api::FadeShape,
+    ) -> Result<SnippetId, api::TrackActionRefusal> {
         if snippet_id == onto {
-            return None;
+            return Err(api::TrackActionRefusal::NotAdjacent);
         }
 
         let (kept, dropped, track_id, steps) = {
             let mut tracks = self.inner.tracks.lock();
 
-            let track_id = Self::track_of(&tracks, snippet_id)?;
+            let track_id =
+                Self::track_of(&tracks, snippet_id).ok_or(api::TrackActionRefusal::Missing)?;
 
-            if Self::track_of(&tracks, onto)? != track_id {
-                return None;
+            if Self::track_of(&tracks, onto).ok_or(api::TrackActionRefusal::Missing)? != track_id {
+                return Err(api::TrackActionRefusal::DifferentTrack);
             }
 
-            let track = tracks.get_mut(&track_id)?;
+            let track = tracks
+                .get_mut(&track_id)
+                .ok_or(api::TrackActionRefusal::Missing)?;
 
-            let a = track.snippets.get(&snippet_id)?;
-            let b = track.snippets.get(&onto)?;
+            let a = track
+                .snippets
+                .get(&snippet_id)
+                .ok_or(api::TrackActionRefusal::Missing)?;
+            let b = track
+                .snippets
+                .get(&onto)
+                .ok_or(api::TrackActionRefusal::Missing)?;
 
             if a.recording || b.recording {
-                return None;
+                return Err(api::TrackActionRefusal::Recording);
             }
 
             let (first, second) = match (a.at, a.id) <= (b.at, b.id) {
@@ -2572,17 +2624,23 @@ impl<'a> SharedState<'a> {
                 false => (onto, snippet_id),
             };
 
-            let taken = track.snippets.remove(&second)?;
-            let kept = track.snippets.get_mut(&first)?;
+            let taken = track
+                .snippets
+                .remove(&second)
+                .ok_or(api::TrackActionRefusal::Missing)?;
+            let kept = track
+                .snippets
+                .get_mut(&first)
+                .ok_or(api::TrackActionRefusal::Missing)?;
 
             let Some(start) = taken.at.checked_sub(kept.at) else {
                 track.snippets.insert(second, taken);
-                return None;
+                return Err(api::TrackActionRefusal::NotAdjacent);
             };
 
             if start > kept.len() {
                 track.snippets.insert(second, taken);
-                return None;
+                return Err(api::TrackActionRefusal::NotAdjacent);
             }
 
             // The later take is removed, so its inverse must recreate it.
@@ -2622,7 +2680,7 @@ impl<'a> SharedState<'a> {
 
         self.notify_created(ClientEvent::SnippetRemoved(track_id, dropped));
         self.notify_created(ClientEvent::SnippetUpdated(kept));
-        Some(kept)
+        Ok(kept)
     }
 
     /// **Take a crossfaded take apart**, leaving one take where each part
@@ -2836,21 +2894,35 @@ impl<'a> SharedState<'a> {
 
     /// Cut a take in two at a point on the transport.
     pub(crate) fn cut_snippet(&self, snippet_id: SnippetId, at: u64) -> Option<SnippetId> {
+        self.cut_snippet_result(snippet_id, at).ok()
+    }
+
+    fn cut_snippet_result(
+        &self,
+        snippet_id: SnippetId,
+        at: u64,
+    ) -> Result<SnippetId, api::TrackActionRefusal> {
         let tail_id = SnippetId::random();
         let step = self.placed(snippet_id);
 
         {
             let mut tracks = self.inner.tracks.lock();
-            let track_id = Self::track_of(&tracks, snippet_id)?;
-            let track = tracks.get_mut(&track_id)?;
-            let snippet = track.snippets.get_mut(&snippet_id)?;
+            let track_id =
+                Self::track_of(&tracks, snippet_id).ok_or(api::TrackActionRefusal::Missing)?;
+            let track = tracks
+                .get_mut(&track_id)
+                .ok_or(api::TrackActionRefusal::Missing)?;
+            let snippet = track
+                .snippets
+                .get_mut(&snippet_id)
+                .ok_or(api::TrackActionRefusal::Missing)?;
 
             if snippet.recording {
-                return None;
+                return Err(api::TrackActionRefusal::Recording);
             }
 
             if !snippet.covers(at) || at == snippet.at {
-                return None;
+                return Err(api::TrackActionRefusal::Outside);
             }
 
             let head = at - snippet.at;
@@ -2879,7 +2951,7 @@ impl<'a> SharedState<'a> {
 
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
         self.notify_created(ClientEvent::SnippetUpdated(tail_id));
-        Some(tail_id)
+        Ok(tail_id)
     }
 
     pub(crate) fn cut_snippet_outcome(
@@ -2887,24 +2959,7 @@ impl<'a> SharedState<'a> {
         snippet_id: SnippetId,
         at: u64,
     ) -> Result<(), api::TrackActionRefusal> {
-        if self.cut_snippet(snippet_id, at).is_some() {
-            return Ok(());
-        }
-        let tracks = self.inner.tracks.lock();
-        let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
-            return Err(api::TrackActionRefusal::Missing);
-        };
-        let Some(snippet) = tracks
-            .get(&track_id)
-            .and_then(|track| track.snippets.get(&snippet_id))
-        else {
-            return Err(api::TrackActionRefusal::Missing);
-        };
-        Err(if snippet.recording {
-            api::TrackActionRefusal::Recording
-        } else {
-            api::TrackActionRefusal::Outside
-        })
+        self.cut_snippet_result(snippet_id, at).map(|_| ())
     }
 
     /// Remove a take.
@@ -2916,22 +2971,14 @@ impl<'a> SharedState<'a> {
         &self,
         snippet_id: SnippetId,
     ) -> Result<(), api::TrackActionRefusal> {
-        if let Some((track_id, step)) = self.remove_snippet_step(snippet_id) {
-            self.remember(step);
-            self.notify(ClientEvent::SnippetRemoved(track_id, snippet_id));
-            return Ok(());
+        match self.remove_snippet_step_result(snippet_id) {
+            Ok((track_id, step)) => {
+                self.remember(step);
+                self.notify(ClientEvent::SnippetRemoved(track_id, snippet_id));
+                Ok(())
+            }
+            Err(refusal) => Err(refusal),
         }
-        let tracks = self.inner.tracks.lock();
-        let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
-            return Err(api::TrackActionRefusal::Missing);
-        };
-        let refusal = tracks
-            .get(&track_id)
-            .and_then(|t| t.snippets.get(&snippet_id))
-            .filter(|snippet| snippet.recording)
-            .map(|_| api::TrackActionRefusal::Recording)
-            .unwrap_or(api::TrackActionRefusal::Missing);
-        Err(refusal)
     }
 
     pub(crate) fn remove_snippets(&self, snippets: &[SnippetId]) -> (u32, u32) {
@@ -2967,24 +3014,39 @@ impl<'a> SharedState<'a> {
     }
 
     fn remove_snippet_step(&self, snippet_id: SnippetId) -> Option<(TrackId, Undo)> {
+        self.remove_snippet_step_result(snippet_id).ok()
+    }
+
+    fn remove_snippet_step_result(
+        &self,
+        snippet_id: SnippetId,
+    ) -> Result<(TrackId, Undo), api::TrackActionRefusal> {
         let (track_id, removed) = {
             let mut tracks = self.inner.tracks.lock();
 
-            let track_id = Self::track_of(&tracks, snippet_id)?;
-            let track = tracks.get_mut(&track_id)?;
+            let track_id =
+                Self::track_of(&tracks, snippet_id).ok_or(api::TrackActionRefusal::Missing)?;
+            let track = tracks
+                .get_mut(&track_id)
+                .ok_or(api::TrackActionRefusal::Missing)?;
 
             match track.snippets.get(&snippet_id) {
-                Some(snippet) if snippet.recording => return None,
+                Some(snippet) if snippet.recording => {
+                    return Err(api::TrackActionRefusal::Recording);
+                }
                 Some(_) => {}
-                None => return None,
+                None => return Err(api::TrackActionRefusal::Missing),
             }
 
-            let removed = track.snippets.remove(&snippet_id)?;
+            let removed = track
+                .snippets
+                .remove(&snippet_id)
+                .ok_or(api::TrackActionRefusal::Missing)?;
 
             (track_id, removed)
         };
 
-        Some((
+        Ok((
             track_id,
             Undo::RestoreSnippet {
                 track_id,

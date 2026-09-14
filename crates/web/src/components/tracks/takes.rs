@@ -794,27 +794,20 @@ impl Tracks {
     /// selected finished take belongs to this lane and touches its neighbour.
     fn can_join_selection(&self) -> bool {
         let tracks = self.global.tracks().borrow();
-        let mut selected = tracks.values().filter_map(|track| {
-            let takes = track
-                .snippets
-                .values()
-                .filter(|snippet| self.selected.contains(&snippet.id))
-                .collect::<Vec<_>>();
-            (!takes.is_empty()).then_some((track.id, takes))
-        });
-        let Some((_, mut takes)) = selected.next() else {
-            return false;
-        };
-        if selected.next().is_some() || takes.len() != self.selected.len() {
-            return false;
-        }
-        if takes.iter().any(|take| take.recording) {
-            return false;
-        }
-        takes.sort_by_key(|take| (take.at, take.id));
-        takes
-            .windows(2)
-            .all(|pair| pair[1].at <= pair[0].at.saturating_add(pair[0].len()))
+        let takes = tracks
+            .values()
+            .flat_map(|track| {
+                track.snippets.values().filter_map(|take| {
+                    self.selected.contains(&take.id).then_some((
+                        track.id,
+                        take.at,
+                        take.len(),
+                        take.recording,
+                    ))
+                })
+            })
+            .collect::<Vec<_>>();
+        takes.len() == self.selected.len() && join_selection_allowed(&takes)
     }
 
     /// Where the last take on any lane ends, in frames.
@@ -884,6 +877,23 @@ impl Tracks {
     }
 }
 
+fn join_selection_allowed(takes: &[(api::TrackId, u64, u64, bool)]) -> bool {
+    let Some((track, ..)) = takes.first() else {
+        return false;
+    };
+    if takes
+        .iter()
+        .any(|(id, _, _, recording)| id != track || *recording)
+    {
+        return false;
+    }
+    let mut ordered = takes.to_vec();
+    ordered.sort_by_key(|(_, at, _, _)| *at);
+    ordered
+        .windows(2)
+        .all(|pair| pair[1].1 <= pair[0].1.saturating_add(pair[0].2))
+}
+
 /// **Where a take of `(at, len)` is covered by any of `fronts`**, each also
 /// given as `(at, len)` and already known to sort ahead of it -- merged into
 /// the fewest stretches that say the same thing. See [`Tracks::shadowed`],
@@ -916,7 +926,34 @@ fn shadow_of(at: u64, len: u64, fronts: impl Iterator<Item = (u64, u64)>) -> Vec
 
 #[cfg(test)]
 mod tests {
-    use super::shadow_of;
+    use super::{join_selection_allowed, shadow_of};
+    use api::TrackId;
+
+    #[test]
+    fn join_gate_requires_one_finished_adjacent_lane() {
+        let lane = TrackId::new(1);
+        let other = TrackId::new(2);
+        assert!(join_selection_allowed(&[
+            (lane, 0, 10, false),
+            (lane, 10, 5, false)
+        ]));
+        assert!(join_selection_allowed(&[
+            (lane, 0, 10, false),
+            (lane, 9, 5, false)
+        ]));
+        assert!(!join_selection_allowed(&[
+            (lane, 0, 10, false),
+            (lane, 11, 5, false)
+        ]));
+        assert!(!join_selection_allowed(&[
+            (lane, 0, 10, true),
+            (lane, 10, 5, false)
+        ]));
+        assert!(!join_selection_allowed(&[
+            (lane, 0, 10, false),
+            (other, 10, 5, false)
+        ]));
+    }
 
     /// **Nothing in front leaves nothing shadowed.**
     #[test]

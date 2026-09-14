@@ -4483,6 +4483,13 @@ mod tests {
 
     #[test]
     fn track_action_responses_round_trip_descriptively() {
+        let all = vec![
+            TrackActionRefusal::Missing,
+            TrackActionRefusal::Recording,
+            TrackActionRefusal::NotAdjacent,
+            TrackActionRefusal::Outside,
+            TrackActionRefusal::DifferentTrack,
+        ];
         let one = TrackActionResponse {
             applied: false,
             refusal: Some(TrackActionRefusal::Recording),
@@ -4490,7 +4497,7 @@ mod tests {
         let batch = TrackBatchResponse {
             applied: 1,
             refused: 1,
-            refusals: vec![TrackActionRefusal::NotAdjacent],
+            refusals: all.clone(),
         };
         let one_back: TrackActionResponse = musli::descriptive::from_slice(
             &musli::descriptive::to_vec(&one).expect("track response encodes"),
@@ -4505,6 +4512,7 @@ mod tests {
         assert_eq!(batch_back.applied, batch.applied);
         assert_eq!(batch_back.refused, batch.refused);
         assert_eq!(batch_back.refusals, batch.refusals);
+        assert_eq!(batch_back.refusals, all);
     }
 
     #[test]
