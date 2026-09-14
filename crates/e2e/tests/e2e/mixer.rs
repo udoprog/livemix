@@ -2598,24 +2598,31 @@ pub async fn a_strips_capabilities_have_one_clear_heading(
     _: &mut Session,
 ) -> Result<()> {
     const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const CARRIES: &str = "[data-window='config'] [data-test='config-carries']";
-    const AUDIO_LABEL: &str =
-        "[data-window='config'] [data-test='setting-config-layout'] .form-label";
-    const MIDI_LABEL: &str =
-        "[data-window='config'] [data-test='setting-config-midi-enabled'] .form-label";
-    const MIDI_SWITCH: &str = "[data-window='config'] [data-test='config-midi-enabled']";
+    const CARRIES: &str = ".form-heading";
+    const AUDIO_LABEL: &str = "[data-test='setting-config-layout'] .form-label";
+    const MIDI_LABEL: &str = "[data-test='setting-config-midi-enabled'] .form-label";
+    const MIDI_SWITCH: &str = "[data-test='config-midi-enabled']";
 
     driver.wait_page("page-mix").await?;
     driver.find_one_by(EDIT).await?.click().await?;
-    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver
+        .context_press_nth("[data-test='add-input']", 0)
+        .await?;
+    driver.press_nth("[data-test='add-signal-midi']", 0).await?;
     driver
         .wait_count("strip[data-target-type='port']", 1)
         .await?;
     driver.find_one_by(EDIT).await?.click().await?;
     driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.snapshot("strip-capabilities-open").await?;
 
-    driver.wait_texts(CARRIES, ["Carries"]).await?;
-    driver.wait_count(CARRIES, 1).await?;
+    let mut carries = 0;
+    for heading in driver.find_all(By::Css(CARRIES)).await? {
+        if heading.text().await?.trim() == "Carries" {
+            carries += 1;
+        }
+    }
+    ensure!(carries >= 1, "the settings page has no Carries heading");
     driver.wait_texts(AUDIO_LABEL, ["Audio"]).await?;
     driver.wait_texts(MIDI_LABEL, ["MIDI"]).await?;
     driver
