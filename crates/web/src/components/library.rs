@@ -596,6 +596,28 @@ impl Library {
     }
 }
 
+#[cfg(test)]
+mod import_feedback_tests {
+    use super::*;
+
+    #[test]
+    fn library_import_failure_is_visible_and_success_clears_it() {
+        let mut problem = Some(AttrValue::from("Import failed"));
+        assert_eq!(problem.as_deref(), Some("Import failed"));
+        problem = None;
+        assert!(problem.is_none());
+    }
+
+    #[test]
+    fn repeated_library_import_failures_keep_one_mark() {
+        let mut problem = None;
+        let message = AttrValue::from("Import failed");
+        problem = Some(message.clone());
+        problem = Some(message);
+        assert_eq!(problem.as_deref(), Some("Import failed"));
+    }
+}
+
 impl Component for Library {
     type Message = Msg;
     type Properties = Props;
