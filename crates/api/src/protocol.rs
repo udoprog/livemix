@@ -772,7 +772,7 @@ pub struct TrackActionResponse {
 pub struct TrackBatchResponse {
     pub applied: u32,
     pub refused: u32,
-    pub refusal: Option<TrackActionRefusal>,
+    pub refusals: Vec<TrackActionRefusal>,
 }
 
 /// Move a track within the tracks.

@@ -1180,18 +1180,25 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove a track, and every take on it.
-    pub(crate) fn remove_track(&self, track_id: TrackId) -> bool {
+    pub(crate) fn remove_track(&self, track_id: TrackId) {
+        let _ = self.remove_track_outcome(track_id);
+    }
+
+    pub(crate) fn remove_track_outcome(
+        &self,
+        track_id: TrackId,
+    ) -> Result<(), api::TrackActionRefusal> {
         let track = {
             let mut tracks = self.inner.tracks.lock();
             let Some(track) = tracks.get(&track_id) else {
-                return false;
+                return Err(api::TrackActionRefusal::Missing);
             };
             // Keep the lane until its writers have published their final takes.
             if track.snippets.values().any(|snippet| snippet.recording) {
-                return false;
+                return Err(api::TrackActionRefusal::Recording);
             }
             let Some(track) = tracks.remove(&track_id) else {
-                return false;
+                return Err(api::TrackActionRefusal::Missing);
             };
             track
         };
@@ -1205,7 +1212,7 @@ impl<'a> SharedState<'a> {
         if let Some(target) = track.target {
             self.as_desk().sync_strip_record(target);
         }
-        true
+        Ok(())
     }
 
     /// Reorder the given track.
@@ -2434,6 +2441,55 @@ impl<'a> SharedState<'a> {
         (applied, refused)
     }
 
+    pub(crate) fn join_run_outcome(
+        &self,
+        snippets: &[SnippetId],
+        shape: api::FadeShape,
+    ) -> (u32, Vec<api::TrackActionRefusal>) {
+        let mut ordered = snippets.to_vec();
+        ordered.sort_by_key(|id| {
+            let tracks = self.inner.tracks.lock();
+            let at = tracks
+                .values()
+                .find_map(|t| t.snippets.get(id))
+                .map(|s| s.at);
+            (at, *id)
+        });
+        let Some((&first, rest)) = ordered.split_first() else {
+            return (0, vec![]);
+        };
+        let mut applied = 0;
+        let mut refusals = vec![];
+        for &next in rest {
+            if self.join_snippets(next, first, shape).is_some() {
+                applied += 1;
+            } else {
+                refusals.push(self.join_refusal(next, first));
+            }
+        }
+        (applied, refusals)
+    }
+
+    fn join_refusal(&self, snippet_id: SnippetId, onto: SnippetId) -> api::TrackActionRefusal {
+        let tracks = self.inner.tracks.lock();
+        let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+            return api::TrackActionRefusal::Missing;
+        };
+        let Some(track) = tracks.get(&track_id) else {
+            return api::TrackActionRefusal::Missing;
+        };
+        let Some(a) = track.snippets.get(&snippet_id) else {
+            return api::TrackActionRefusal::Missing;
+        };
+        let Some(b) = track.snippets.get(&onto) else {
+            return api::TrackActionRefusal::Missing;
+        };
+        if a.recording || b.recording {
+            return api::TrackActionRefusal::Recording;
+        }
+        api::TrackActionRefusal::NotAdjacent
+    }
+
     pub(crate) fn join_snippets(
         &self,
         snippet_id: SnippetId,
@@ -2779,12 +2835,29 @@ impl<'a> SharedState<'a> {
 
     /// Remove a take.
     pub(crate) fn remove_snippet(&self, snippet_id: SnippetId) -> bool {
+        self.remove_snippet_outcome(snippet_id).is_ok()
+    }
+
+    pub(crate) fn remove_snippet_outcome(
+        &self,
+        snippet_id: SnippetId,
+    ) -> Result<(), api::TrackActionRefusal> {
         if let Some((track_id, step)) = self.remove_snippet_step(snippet_id) {
             self.remember(step);
             self.notify(ClientEvent::SnippetRemoved(track_id, snippet_id));
-            return true;
+            return Ok(());
         }
-        false
+        let tracks = self.inner.tracks.lock();
+        let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+            return Err(api::TrackActionRefusal::Missing);
+        };
+        let refusal = tracks
+            .get(&track_id)
+            .and_then(|t| t.snippets.get(&snippet_id))
+            .filter(|snippet| snippet.recording)
+            .map(|_| api::TrackActionRefusal::Recording)
+            .unwrap_or(api::TrackActionRefusal::Missing);
+        Err(refusal)
     }
 
     pub(crate) fn remove_snippets(&self, snippets: &[SnippetId]) -> (u32, u32) {
@@ -2802,6 +2875,21 @@ impl<'a> SharedState<'a> {
             self.notify(ClientEvent::SnippetRemoved(track_id, snippet_id));
         }
         (applied, refused)
+    }
+
+    pub(crate) fn remove_snippets_outcome(
+        &self,
+        snippets: &[SnippetId],
+    ) -> (u32, Vec<api::TrackActionRefusal>) {
+        let mut applied = 0;
+        let mut refusals = vec![];
+        for &snippet_id in snippets {
+            match self.remove_snippet_outcome(snippet_id) {
+                Ok(()) => applied += 1,
+                Err(refusal) => refusals.push(refusal),
+            }
+        }
+        (applied, refusals)
     }
 
     fn remove_snippet_step(&self, snippet_id: SnippetId) -> Option<(TrackId, Undo)> {

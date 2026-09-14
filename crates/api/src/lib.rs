@@ -4490,7 +4490,7 @@ mod tests {
         let batch = TrackBatchResponse {
             applied: 1,
             refused: 1,
-            refusal: Some(TrackActionRefusal::NotAdjacent),
+            refusals: vec![TrackActionRefusal::NotAdjacent],
         };
         let one_back: TrackActionResponse = musli::descriptive::from_slice(
             &musli::descriptive::to_vec(&one).expect("track response encodes"),
@@ -4504,7 +4504,7 @@ mod tests {
         assert_eq!(one_back.refusal, one.refusal);
         assert_eq!(batch_back.applied, batch.applied);
         assert_eq!(batch_back.refused, batch.refused);
-        assert_eq!(batch_back.refusal, batch.refusal);
+        assert_eq!(batch_back.refusals, batch.refusals);
     }
 
     #[test]
