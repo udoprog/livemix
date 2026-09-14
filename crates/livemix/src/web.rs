@@ -33,7 +33,12 @@ fn take_player_error(error: &anyhow::Error) -> api::TakePlayerError {
     match error.to_string().as_str() {
         "Player load was superseded" => api::TakePlayerError::Busy,
         "Bus has no audio channels" | "Port has no audio channels" => api::TakePlayerError::NoAudio,
-        "No take is loaded" => api::TakePlayerError::Missing,
+        "No take is loaded" | "No such bus" | "No such port" => api::TakePlayerError::Missing,
+        "WAV header is unavailable" => api::TakePlayerError::Unreadable,
+        "unsupported player channel count" => api::TakePlayerError::UnsupportedChannels,
+        "completed WAV has no final length" | "take is too long to load into memory" => {
+            api::TakePlayerError::TooLong
+        }
         _ => api::TakePlayerError::Failed,
     }
 }
