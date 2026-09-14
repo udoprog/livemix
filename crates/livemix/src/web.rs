@@ -4131,6 +4131,38 @@ async fn restore_retired_take(shared: &shared::SharedState<'_>, file: String) ->
 
 #[cfg(test)]
 mod tests {
+    use super::take_player_error;
+    #[test]
+    fn take_player_error_causes_are_categorized() {
+        let cases = [
+            ("Player load was superseded", api::TakePlayerError::Busy),
+            ("Bus has no audio channels", api::TakePlayerError::NoAudio),
+            ("Port has no audio channels", api::TakePlayerError::NoAudio),
+            ("No take is loaded", api::TakePlayerError::Missing),
+            ("No such bus", api::TakePlayerError::Missing),
+            ("No such port", api::TakePlayerError::Missing),
+            (
+                "WAV header is unavailable",
+                api::TakePlayerError::Unreadable,
+            ),
+            (
+                "unsupported player channel count",
+                api::TakePlayerError::UnsupportedChannels,
+            ),
+            (
+                "completed WAV has no final length",
+                api::TakePlayerError::Unreadable,
+            ),
+            (
+                "take is too long to load into memory",
+                api::TakePlayerError::TooLong,
+            ),
+            ("an unknown player failure", api::TakePlayerError::Failed),
+        ];
+        for (cause, expected) in cases {
+            assert_eq!(take_player_error(&anyhow::anyhow!(cause)), expected);
+        }
+    }
     use super::{
         Export, check_recording, rebuild_peaks, recording_file_problem, remove_recording,
         repair_recording, restore_retired_take, take_directory,

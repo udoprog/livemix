@@ -986,7 +986,41 @@ pub(super) fn target_exists(global: &super::Global, target: api::TrackTarget) ->
 
 #[cfg(test)]
 mod tests {
-    use super::ended;
+    use super::{WindowManager, ended};
+
+    #[test]
+    fn every_take_player_error_has_a_fluent_key() {
+        let cases = [
+            (
+                api::TakePlayerError::Missing,
+                "tracks-take-player-error-missing",
+            ),
+            (api::TakePlayerError::Busy, "tracks-take-player-error-busy"),
+            (
+                api::TakePlayerError::Unreadable,
+                "tracks-take-player-error-unreadable",
+            ),
+            (
+                api::TakePlayerError::NoAudio,
+                "tracks-take-player-error-no-audio",
+            ),
+            (
+                api::TakePlayerError::UnsupportedChannels,
+                "tracks-take-player-error-channels",
+            ),
+            (
+                api::TakePlayerError::TooLong,
+                "tracks-take-player-error-too-long",
+            ),
+            (
+                api::TakePlayerError::Failed,
+                "tracks-take-player-error-failed",
+            ),
+        ];
+        for (error, key) in cases {
+            assert_eq!(WindowManager::take_player_guidance(error), key);
+        }
+    }
 
     fn state(position: u64, playing: bool) -> api::TakePlayerState {
         api::TakePlayerState {
