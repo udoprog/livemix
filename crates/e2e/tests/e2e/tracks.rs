@@ -9321,6 +9321,8 @@ pub async fn import_failures_mark_both_upload_surfaces(
     const CONFIG_FILE: &str = "[data-test='import-file']";
     let invalid = session.write_wav("invalid-import.wav", 44_100, 44_100)?;
     session.storage().write(&invalid, b"not a wav")?;
+    let valid_config = session.write_wav("valid-config-import.wav", 44_100, 44_100)?;
+    let valid_library = session.write_wav("valid-library-import.wav", 44_100, 44_100)?;
 
     one_lane(driver).await?;
     let head = driver.find_one_by(LANE_HEAD).await?;
@@ -9334,6 +9336,33 @@ pub async fn import_failures_mark_both_upload_surfaces(
     driver
         .wait_count("[data-test='config-import-problem']", 1)
         .await?;
+    let config_mark = driver
+        .find_one_by("[data-test='config-import-problem']")
+        .await?;
+    ensure!(
+        config_mark
+            .attr("title")
+            .await?
+            .contains("not a valid take")
+    );
+    driver.find_one_by(CONFIG_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(CONFIG_FILE)
+        .await?
+        .send_keys(&invalid.display().to_string())
+        .await?;
+    driver
+        .wait_count("[data-test='config-import-problem']", 1)
+        .await?;
+    driver.find_one_by(CONFIG_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(CONFIG_FILE)
+        .await?
+        .send_keys(&valid_config.display().to_string())
+        .await?;
+    driver
+        .wait_count("[data-test='config-import-problem']", 0)
+        .await?;
 
     driver.open_window(LIBRARY).await?;
     driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
@@ -9344,6 +9373,33 @@ pub async fn import_failures_mark_both_upload_surfaces(
         .await?;
     driver
         .wait_count("[data-test='library-import-problem']", 1)
+        .await?;
+    let library_mark = driver
+        .find_one_by("[data-test='library-import-problem']")
+        .await?;
+    ensure!(
+        library_mark
+            .attr("title")
+            .await?
+            .contains("not a valid take")
+    );
+    driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(LIBRARY_FILE)
+        .await?
+        .send_keys(&invalid.display().to_string())
+        .await?;
+    driver
+        .wait_count("[data-test='library-import-problem']", 1)
+        .await?;
+    driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(LIBRARY_FILE)
+        .await?
+        .send_keys(&valid_library.display().to_string())
+        .await?;
+    driver
+        .wait_count("[data-test='library-import-problem']", 0)
         .await?;
     Ok(())
 }
