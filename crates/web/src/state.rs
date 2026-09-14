@@ -5650,30 +5650,36 @@ impl Global {
 
     /// Remove one set-aside take from disk for good.
     #[inline]
-    pub(crate) fn remove_retired_take(&self, file: String, done: Callback<()>) {
+    pub(crate) fn remove_retired_take(
+        &self,
+        file: String,
+        done: Callback<api::RetiredTakeResponse>,
+    ) {
         self.retired_remove_result(api::RemoveRetiredTakeRequest { file }, done);
     }
 
     /// Bring one back onto a lane of its own.
     #[inline]
-    pub(crate) fn restore_retired_take(&self, file: String, done: Callback<()>) {
+    pub(crate) fn restore_retired_take(
+        &self,
+        file: String,
+        done: Callback<api::RetiredTakeResponse>,
+    ) {
         self.restore_retired_result(
             file,
             Callback::from(move |response: api::RetiredTakeResponse| {
-                if response.refusal.is_none() {
-                    done.emit(());
-                }
+                done.emit(response);
             }),
         );
     }
 
     /// Remove every one of them.
     #[inline]
-    pub(crate) fn remove_retired_takes(&self, done: Callback<()>) {
+    pub(crate) fn remove_retired_takes(&self, done: Callback<api::RetiredTakeResponse>) {
         self.retired_remove_result(api::RemoveRetiredTakesRequest, done);
     }
 
-    fn retired_remove_result<T>(&self, body: T, done: Callback<()>)
+    fn retired_remove_result<T>(&self, body: T, done: Callback<api::RetiredTakeResponse>)
     where
         T: musli_web::api::Request + 'static,
     {
@@ -5692,11 +5698,7 @@ impl Global {
                         state.requests.borrow_mut().remove(&key);
                         match result.and_then(|packet| packet.decode::<api::RetiredTakeResponse>())
                         {
-                            Ok(response) if response.refusal.is_none() => done.emit(()),
-                            Ok(_) => state.errors.emit(Error::new(
-                                Message::RemovingRetiredTake,
-                                "The desk refused to remove this retired take",
-                            )),
+                            Ok(response) => done.emit(response),
                             Err(error) => state
                                 .errors
                                 .emit(Error::new(Message::RemovingRetiredTake, error)),
