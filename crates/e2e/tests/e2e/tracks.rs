@@ -9051,3 +9051,102 @@ pub async fn the_librarys_import_creates_no_take(
 
     Ok(())
 }
+
+/// **A library recording whose file genuinely fails to read gets a mark on
+/// its row you can click to see why** (ec58a3ae, 245e219a) -- the same shape
+/// `a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why` proved
+/// for a take's own menu, now for the library's rebuild and check buttons,
+/// which used to leave no visible sign at all beyond a toast that scrolled
+/// away and a tooltip nobody was hovering.
+#[tracing::instrument(skip_all)]
+pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+
+    const LIBRARY_ENTRY: &str = "toolbar-library";
+    const LIBRARY_WINDOW: &str = "[data-window='library']";
+    const LIBRARY_ROW: &str = "[data-test='library-row']";
+    const LIBRARY_NAME: &str = "[data-test='library-name']";
+    const LIBRARY_IMPORT: &str = "[data-test='library-import']";
+    const LIBRARY_IMPORT_FILE: &str = "[data-test='library-import-file']";
+    const LIBRARY_REBUILD: &str = "[data-test='library-rebuild']";
+    const LIBRARY_CHECK: &str = "[data-test='library-check']";
+    const LIBRARY_PROBLEM: &str = "[data-test='library-problem']";
+
+    let wav = session.write_wav("library-broken.wav", 44_100, 44_100)?;
+
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(LIBRARY_IMPORT_FILE)
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver.wait_count(LIBRARY_PROBLEM, 0).await?;
+
+    let file = driver
+        .find_one_by(LIBRARY_NAME)
+        .await?
+        .attr("placeholder")
+        .await?;
+
+    // The same broken RIFF/WAVE header
+    // `a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why`
+    // corrupts a take's file with, written over the recording the import
+    // above just stored.
+    let path = std::path::Path::new(livemix::testing::TRACKS).join(&file);
+    session
+        .storage()
+        .write(&path, b"RIFF\x04\0\0\0WAVE")
+        .context("corrupting the imported recording's file")?;
+
+    driver.find_one_by(LIBRARY_REBUILD).await?.click().await?;
+    driver.wait_count(LIBRARY_PROBLEM, 1).await?;
+    driver.snapshot("library-rebuild-broken").await?;
+
+    let first = driver
+        .find_one_by(LIBRARY_PROBLEM)
+        .await?
+        .attr("title")
+        .await?;
+    ensure!(!first.is_empty(), "the library row's mark names no reason");
+
+    // Retrying the identical failure must not add a second mark.
+    driver.find_one_by(LIBRARY_REBUILD).await?.click().await?;
+    driver.wait_count(LIBRARY_PROBLEM, 1).await?;
+    let second = driver
+        .find_one_by(LIBRARY_PROBLEM)
+        .await?
+        .attr("title")
+        .await?;
+    ensure!(
+        second == first,
+        "the same failure read differently on a retry: {first:?} then {second:?}"
+    );
+
+    // **A failed check (245e219a) marks the row the same way**, through the
+    // same shared store: the library's check button used to leave nothing
+    // but a tooltip on the check button itself.
+    driver.find_one_by(LIBRARY_CHECK).await?.click().await?;
+    driver.wait_count(LIBRARY_PROBLEM, 1).await?;
+    let checked = driver
+        .find_one_by(LIBRARY_PROBLEM)
+        .await?
+        .attr("title")
+        .await?;
+    ensure!(
+        !checked.is_empty(),
+        "the library row's mark names no reason after a failed check"
+    );
+
+    driver.find_one_by(LIBRARY_PROBLEM).await?.click().await?;
+    driver.wait_count("[data-window='logs']", 1).await?;
+
+    Ok(())
+}
