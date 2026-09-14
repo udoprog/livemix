@@ -851,11 +851,30 @@ impl<'a> SharedState<'a> {
     /// reported once and a recovery can clear the visible notification.
     #[inline]
     pub(crate) fn set_reap_problem(&self, file: &str, failed: bool) -> bool {
-        if failed {
+        let changed = if failed {
             self.inner.reap_problems.lock().insert(file.to_owned())
         } else {
             self.inner.reap_problems.lock().remove(file)
+        };
+
+        if changed {
+            self.inner.notify(
+                ChannelId::NONE,
+                super::client::ClientEvent::RecordingReapChanged(
+                    file.to_owned(),
+                    failed.then_some(api::ActionRefusal::Failed),
+                ),
+            );
         }
+
+        changed
+    }
+
+    /// The files whose background reaping is still failing, for replay to a
+    /// client that connects after the original failure.
+    #[inline]
+    pub(crate) fn reap_problems(&self) -> Vec<String> {
+        self.inner.reap_problems.lock().iter().cloned().collect()
     }
 
     /// What has gone wrong over the last [`api::HEALTH_WINDOW`] windows.

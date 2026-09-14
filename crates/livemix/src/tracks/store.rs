@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use api::{MAX_CHANNELS, SnippetId, TrackId};
 use tokio::time::{self, Interval, MissedTickBehavior};
 
-use crate::shared::{ClientEvent, Shared};
+use crate::shared::Shared;
 
 use super::Formats;
 use super::file::{self, PeakWriter};
@@ -1526,23 +1526,14 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
         if let Err(error) =
             super::retired::retire(files.storage(), files.directory(), &path, pass, db.as_ref())
         {
-            if state.set_reap_problem(name, true) {
-                shared
-                    .notify_client()
-                    .send(ClientEvent::RecordingReapChanged(
-                        name.to_owned(),
-                        Some(api::ActionRefusal::Failed),
-                    ));
-            }
+            state.set_reap_problem(name, true);
             tracing::warn!(
                 ?path,
                 ?error,
                 "Could not set an unreferenced recording aside"
             );
-        } else if state.set_reap_problem(name, false) {
-            shared
-                .notify_client()
-                .send(ClientEvent::RecordingReapChanged(name.to_owned(), None));
+        } else {
+            state.set_reap_problem(name, false);
         }
     }
 
@@ -1564,7 +1555,8 @@ mod tests {
     use api::{Insertion, TrackId, TrackTarget};
 
     use crate::config::Config;
-    use crate::shared::Shared;
+    use crate::shared::{ClientEvent, Shared};
+    use crate::storage::Storage;
 
     use super::super::{Format, Formats, RING_SECONDS, Ring, wav};
     use super::{PeakWriter, Store, file};
@@ -3106,6 +3098,47 @@ mod tests {
         assert_eq!(retired.len(), 1, "the orphan is kept: {retired:?}");
         assert_eq!(retired[0].file, file::wav_name(&orphan));
         assert_eq!(retired[0].pass, api::RetiredPass::AfterRecording);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_reap_failure_emits_once_and_recovery_emits_clear() -> anyhow::Result<()> {
+        let config = Config::new();
+        let directory = tempfile::tempdir()?;
+        let storage = std::sync::Arc::new(crate::storage::Disk);
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let state = shared.shared();
+        let tracks = directory.path().join("takes");
+        state.set_tracks_directory(tracks.clone());
+
+        let stem = file::stem(0, api::RecordingId::random());
+        let name = file::wav_name(&stem);
+        let client = shared.notify_client();
+        storage.write(&file::wav_path(&tracks, &stem), b"audio")?;
+        std::fs::create_dir_all(crate::tracks::retired::directory(&tracks).join(&name))?;
+
+        Store::new(shared.clone())
+            .reap(api::RetiredPass::AfterRecording)
+            .await?;
+        assert!(matches!(
+            client.next().map(|(_, event)| event),
+            Some(ClientEvent::RecordingReapChanged(file, Some(api::ActionRefusal::Failed)))
+                if file == name
+        ));
+
+        std::fs::remove_dir_all(crate::tracks::retired::directory(&tracks).join(&name))?;
+        Store::new(shared.clone())
+            .reap(api::RetiredPass::AfterRecording)
+            .await?;
+        assert!(matches!(
+            client.next().map(|(_, event)| event),
+            Some(ClientEvent::RecordingReapChanged(file, None)) if file == name
+        ));
+        assert!(
+            client.next().is_none(),
+            "identical failures are reported once"
+        );
 
         Ok(())
     }
