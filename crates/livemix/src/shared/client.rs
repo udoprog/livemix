@@ -650,6 +650,17 @@ mod tests {
                     if file == "orphan.wav"
             ))
         );
+
+        shared.shared().set_reap_problem("orphan.wav", false);
+        let late = shared.notify_client();
+        late.initialize();
+        assert!(
+            !std::iter::from_fn(|| late.next()).any(|(_, event)| matches!(
+                event,
+                ClientEvent::RecordingReapChanged(file, Some(api::ActionRefusal::Failed))
+                    if file == "orphan.wav"
+            ))
+        );
     }
 
     /// Without a recording lane, Carries only changes the surface's controls

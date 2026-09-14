@@ -1499,6 +1499,7 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
     let wav_suffix = format!(".{}", file::WAV);
     let peaks_suffix = format!(".{}", file::PEAKS);
     let midi_suffix = format!(".{}", super::midi::MIDI);
+    let mut failed = HashSet::new();
 
     for path in entries {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
@@ -1526,6 +1527,7 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
         if let Err(error) =
             super::retired::retire(files.storage(), files.directory(), &path, pass, db.as_ref())
         {
+            failed.insert(name.to_owned());
             state.set_reap_problem(name, true);
             tracing::warn!(
                 ?path,
@@ -1534,6 +1536,14 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
             );
         } else {
             state.set_reap_problem(name, false);
+        }
+    }
+
+    // Reconcile failures whose files were removed, moved, or newly referenced
+    // since the last pass, so stale failures stop replaying to new clients.
+    for file in state.reap_problems() {
+        if !failed.contains(&file) {
+            state.set_reap_problem(&file, false);
         }
     }
 
@@ -3126,6 +3136,14 @@ mod tests {
             Some(ClientEvent::RecordingReapChanged(file, Some(api::ActionRefusal::Failed)))
                 if file == name
         ));
+
+        Store::new(shared.clone())
+            .reap(api::RetiredPass::AfterRecording)
+            .await?;
+        assert!(
+            client.next().is_none(),
+            "repeated failures are reported once"
+        );
 
         std::fs::remove_dir_all(crate::tracks::retired::directory(&tracks).join(&name))?;
         Store::new(shared.clone())
