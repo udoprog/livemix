@@ -147,6 +147,7 @@ e2e::harness! {
         a_route_says_where_it_is_taken_from,
         a_midi_channel_stays_configurable_and_greys_only_carrying_nothing,
         a_strips_settings_are_behind_its_menu,
+        a_strips_capabilities_have_one_clear_heading,
         a_strip_is_built_out_of_the_rows_its_layout_says,
         a_layout_row_is_dragged_into_place,
         a_layout_row_dropped_on_itself_stays_put,

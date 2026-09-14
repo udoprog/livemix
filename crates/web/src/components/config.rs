@@ -894,7 +894,11 @@ impl Component for Config {
                             onclick={ctx.link().callback(|_: MouseEvent| Msg::ToggleMidiEnabled)}
                         >
                             <icon name="musical-note" />
-                            <span>{self.l10n.text("kind-midi")}</span>
+                            <span>{self.l10n.text(if enabled {
+                                "config-midi-enabled-on"
+                            } else {
+                                "config-midi-enabled-off"
+                            })}</span>
                         </Toggle>
                     },
                     None,
@@ -910,8 +914,6 @@ impl Component for Config {
             .then(|| {
                 html! {
                     <>
-                        {form::heading(&self.l10n, "config-audio-support", None)}
-
                         {layout_field}
                         {channel_field}
                         {monitor_field}
@@ -922,9 +924,17 @@ impl Component for Config {
             let midi_fields = midi_enabled.map(|midi_enabled| {
                 html! {
                     <>
-                        {form::heading(&self.l10n, "config-midi-support", None)}
-
                         {midi_enabled}
+                    </>
+                }
+            });
+
+            let carries_fields = (audio_fields.is_some() || midi_fields.is_some()).then(|| {
+                html! {
+                    <>
+                        {form::heading(&self.l10n, "config-carries", None)}
+                        {audio_fields}
+                        {midi_fields}
                     </>
                 }
             });
@@ -965,8 +975,7 @@ impl Component for Config {
                         None,
                     )}
 
-                    {audio_fields}
-                    {midi_fields}
+                    {carries_fields}
                     {colour_fields}
                 </>
             }

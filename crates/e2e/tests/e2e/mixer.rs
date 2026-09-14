@@ -2590,6 +2590,46 @@ pub async fn a_strips_settings_are_behind_its_menu(
     Ok(())
 }
 
+/// **A strip's audio and MIDI capabilities share one clear heading**, so each
+/// row says what it carries without repeating the kind in a separate section.
+#[tracing::instrument(skip_all)]
+pub async fn a_strips_capabilities_have_one_clear_heading(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const CARRIES: &str = "[data-window='config'] .form-heading";
+    const AUDIO_LABEL: &str =
+        "[data-window='config'] [data-test='setting-config-layout'] .form-label";
+    const MIDI_LABEL: &str =
+        "[data-window='config'] [data-test='setting-config-midi-enabled'] .form-label";
+    const MIDI_SWITCH: &str = "[data-window='config'] [data-test='config-midi-enabled']";
+
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver
+        .wait_count("strip[data-target-type='port']", 1)
+        .await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+
+    driver.wait_texts(CARRIES, ["Carries"]).await?;
+    driver.wait_count(CARRIES, 1).await?;
+    driver.wait_texts(AUDIO_LABEL, ["Audio"]).await?;
+    driver.wait_texts(MIDI_LABEL, ["MIDI"]).await?;
+    driver
+        .wait_texts(&format!("{MIDI_SWITCH} span"), ["Off"])
+        .await?;
+    driver.find_one_by(MIDI_SWITCH).await?.click().await?;
+    driver
+        .wait_texts(&format!("{MIDI_SWITCH} span"), ["On"])
+        .await?;
+    driver.snapshot("strip-capabilities").await?;
+
+    Ok(())
+}
+
 /// **Every block in the open menu is drawn as a button.**
 async fn every_block_is_a_button(driver: &TestDriver) -> Result<()> {
     let rows = driver.find_all(By::Css("menu menu-item")).await?;
