@@ -385,7 +385,8 @@ impl OpenWindows {
     }
 
     pub(crate) fn show_history(&self, recording_id: api::RecordingId) {
-        self.press.emit((WindowKind::Library, Press::ShowHistory(recording_id)));
+        self.press
+            .emit((WindowKind::Library, Press::ShowHistory(recording_id)));
     }
 
     /// The row the Logs window was last asked to jump to, and which press
