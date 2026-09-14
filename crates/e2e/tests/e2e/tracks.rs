@@ -1419,6 +1419,79 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
     Ok(())
 }
 
+/// **A take whose recording's file has already vanished from disk is marked
+/// broken the moment its lane is drawn -- nobody has to try to play,
+/// rebuild, or check it first.** Reached the same way
+/// `a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why`
+/// reaches a broken file: through the storage the desk already has the take
+/// open against, since nothing a browser action does removes a file outright.
+///
+/// Deleting the file changes nothing the running desk has been told about,
+/// so the only way to see this without an action is to ask it fresh --
+/// `driver.reload()` is "the only way to ask what the server holds"; a
+/// missing file is checked (cheaply: existence only) as part of that answer,
+/// same as `a_finished_takes_missing_file_is_reported_broken_without_trying_it`
+/// checks server-side (`crates/livemix/src/web.rs`).
+#[tracing::instrument(skip_all)]
+pub async fn a_takes_recording_missing_from_disk_is_marked_broken_without_trying_it(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+
+    import_take(driver, session).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    let file = driver
+        .find_one_by(TAKE_RECORDING)
+        .await?
+        .attr("value")
+        .await?;
+    driver.close_menu().await?;
+
+    let path = std::path::Path::new(livemix::testing::TRACKS).join(&file);
+    session
+        .storage()
+        .remove(&path)
+        .context("removing the take's file")?;
+
+    driver.reload().await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+
+    // A docked window is ~320px wide, and that is where a mark this small
+    // would go unnoticed first. Close the config window import_take left
+    // open (reload restores it too), or it -- not the tracks pane -- is
+    // what gets the width; see `a_take_covered_by_the_one_in_front_is_shadowed`.
+    driver
+        .find_one_by("[data-window='config'] [data-test='window-close']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(CONFIG_WINDOW, 0).await?;
+
+    driver.set_window_size(320, 700).await?;
+    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+    driver.snapshot("take-missing-marked-narrow").await?;
+    driver.set_window_size(1600, 1000).await?;
+    driver.snapshot("take-missing-marked").await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PROBLEM, 1).await?;
+
+    let text = driver.find_one_by(TAKE_PROBLEM).await?.text().await?;
+    ensure!(!text.is_empty(), "the take's menu names no reason");
+
+    ensure!(
+        driver.error_seen().await?.is_none(),
+        "a missing file being noticed should not itself surface an error toast"
+    );
+
+    Ok(())
+}
+
 /// The take menu's own Play, and the small player it opens.
 const TAKE_PLAY: &str = "[data-test='take-play']";
 const TAKE_PLAYER_PLAY: &str = "[data-test='take-player-play']";
