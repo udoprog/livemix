@@ -114,6 +114,7 @@ pub(crate) enum Press {
     ShowPlayer(PlayerItem),
     AddToPlaylist(PlayerItem),
     ShowLog(u64),
+    ShowHistory(api::RecordingId),
     Retarget(WindowKind),
 }
 
@@ -377,6 +378,10 @@ impl OpenWindows {
     #[inline]
     pub(crate) fn jump_to_log(&self, seq: u64) {
         self.press.emit((WindowKind::Logs, Press::ShowLog(seq)));
+    }
+
+    pub(crate) fn show_history(&self, recording_id: api::RecordingId) {
+        self.press.emit((WindowKind::Library, Press::ShowHistory(recording_id)));
     }
 
     /// The row the Logs window was last asked to jump to, and which press
