@@ -33,6 +33,7 @@ const NARROW_BELOW: f64 = 30.0 * 16.0;
 pub(crate) enum Msg {
     SetL10n(L10n),
     Recordings(Rc<Vec<api::LibraryRecording>>),
+    History(RecordingId, Rc<Vec<api::RecordingHistoryEntry>>),
     SetName(RecordingId, String),
     SetFolder(RecordingId, String),
     SetFilter(String),
@@ -68,6 +69,7 @@ pub(crate) struct Library {
     errors: ErrorSink,
     _errors_handle: Option<ContextHandle<ErrorSink>>,
     recordings: Rc<Vec<api::LibraryRecording>>,
+    history: HashMap<RecordingId, Rc<Vec<api::RecordingHistoryEntry>>>,
     filter: String,
     root: NodeRef,
     size: SizeWatch,
@@ -95,6 +97,15 @@ impl Library {
             });
 
         self.global.library_recordings(on_recordings);
+    }
+
+    fn ask_history(&self, ctx: &Context<Self>, id: RecordingId) {
+        let callback = ctx
+            .link()
+            .callback(move |response: api::RecordingHistoryResponse| {
+                Msg::History(id, Rc::new(response.entries))
+            });
+        self.global.recording_history(id, callback);
     }
 
     /// Change one field of one recording in the list already on hand, so the
@@ -157,6 +168,42 @@ impl Library {
         names.sort_unstable();
         names.dedup();
         names.join(", ")
+    }
+
+    fn history_action(&self, action: &api::RecordingHistoryAction) -> AttrValue {
+        self.l10n.text(match action {
+            api::RecordingHistoryAction::Checked => "library-history-checked",
+            api::RecordingHistoryAction::Repaired => "library-history-repaired",
+            api::RecordingHistoryAction::Rebuilt => "library-history-rebuilt",
+            api::RecordingHistoryAction::Renamed => "library-history-renamed",
+            api::RecordingHistoryAction::Retired => "library-history-retired",
+            api::RecordingHistoryAction::Restored => "library-history-restored",
+        })
+    }
+
+    fn history_outcome(&self, outcome: &api::RecordingHistoryOutcome) -> AttrValue {
+        self.l10n.text(match outcome {
+            api::RecordingHistoryOutcome::Succeeded => "library-history-succeeded",
+            api::RecordingHistoryOutcome::Failed => "library-history-failed",
+            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Recording) => {
+                "library-history-recording"
+            }
+            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Missing) => {
+                "library-history-missing"
+            }
+            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Removed) => {
+                "library-history-removed"
+            }
+            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Unreadable) => {
+                "library-history-unreadable"
+            }
+            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Busy) => {
+                "library-history-busy"
+            }
+            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Failed) => {
+                "library-history-failed"
+            }
+        })
     }
 
     /// **What the recording is**, as one short line: the format widget other
@@ -532,6 +579,18 @@ impl Library {
 
                 {confirm}
                 {remove_confirm}
+                if let Some(entries) = self.history.get(&id) {
+                    <details class="library-history" data-test="library-history">
+                        <summary>{self.l10n.text("library-history")}</summary>
+                        {for entries.iter().map(|entry| html! {
+                            <div class="library-history-entry" data-test="library-history-entry">
+                                <span class="library-history-when">{when(entry.at * 1000, self.l10n.text("retired-when-unknown"))}</span>
+                                <span class="library-history-action">{self.history_action(&entry.action)}</span>
+                                <span class="library-history-outcome">{self.history_outcome(&entry.outcome)}</span>
+                            </div>
+                        })}
+                    </details>
+                }
             </div>
         }
     }
@@ -660,6 +719,7 @@ impl Component for Library {
             errors,
             _errors_handle,
             recordings: Rc::new(Vec::new()),
+            history: HashMap::new(),
             filter: String::new(),
             root: NodeRef::default(),
             size: SizeWatch::new(),
@@ -690,6 +750,13 @@ impl Component for Library {
             }
             Msg::Recordings(recordings) => {
                 self.recordings = recordings;
+                for recording in self.recordings.iter() {
+                    self.ask_history(ctx, recording.recording_id);
+                }
+                true
+            }
+            Msg::History(id, entries) => {
+                self.history.insert(id, entries);
                 true
             }
             Msg::SetName(id, name) => {

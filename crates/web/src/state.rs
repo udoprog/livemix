@@ -6677,6 +6677,43 @@ impl Global {
         });
     }
 
+    pub(crate) fn recording_history(
+        &self,
+        recording_id: api::RecordingId,
+        on_history: Callback<api::RecordingHistoryResponse>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RecordingHistoryRequest { recording_id })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+                        state.requests.borrow_mut().remove(&key);
+                        match result
+                            .and_then(|packet| packet.decode::<api::RecordingHistoryResponse>())
+                        {
+                            Ok(response) => on_history.emit(response),
+                            Err(error) => state
+                                .errors
+                                .emit(Error::new(Message::ReadingLibrary, error)),
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// The playhead, and where takes are written.
     #[inline]
     pub(crate) fn transport(&self) -> &RefCell<GlobalTransport> {
