@@ -560,7 +560,9 @@ impl Library {
         }
 
         let errors = self.errors.clone();
+        let fail = ctx.link().clone();
         let l10n = self.l10n.clone();
+        let load_l10n = l10n.clone();
         let watching = request.clone();
         let folder = self.filter.clone();
         let done = ctx
@@ -575,7 +577,9 @@ impl Library {
 
             if !(200..300).contains(&status) {
                 errors.emit(Error::bare(import_message(status)));
-                done.emit(None);
+                fail.send_message(Msg::ImportFailed(
+                    load_l10n.text(import_message(status).key()),
+                ));
                 return;
             }
 
@@ -600,15 +604,28 @@ impl Library {
     }
 }
 
+fn set_import_problem(slot: &mut Option<AttrValue>, problem: Option<AttrValue>) -> bool {
+    if *slot == problem {
+        false
+    } else {
+        *slot = problem;
+        true
+    }
+}
+
 #[cfg(test)]
 mod import_feedback_tests {
     use super::*;
 
     #[test]
     fn library_import_failure_is_visible_and_success_clears_it() {
-        let mut problem = Some(AttrValue::from("Import failed"));
+        let mut problem = None;
+        assert!(set_import_problem(
+            &mut problem,
+            Some(AttrValue::from("Import failed"))
+        ));
         assert_eq!(problem.as_deref(), Some("Import failed"));
-        problem = None;
+        assert!(set_import_problem(&mut problem, None));
         assert!(problem.is_none());
     }
 
@@ -616,8 +633,8 @@ mod import_feedback_tests {
     fn repeated_library_import_failures_keep_one_mark() {
         let mut problem = None;
         let message = AttrValue::from("Import failed");
-        problem = Some(message.clone());
-        problem = Some(message);
+        assert!(set_import_problem(&mut problem, Some(message.clone())));
+        assert!(!set_import_problem(&mut problem, Some(message)));
         assert_eq!(problem.as_deref(), Some("Import failed"));
     }
 }
@@ -735,7 +752,7 @@ impl Component for Library {
                 true
             }
             Msg::ImportSucceeded(id, folder) => {
-                self.import_problem = None;
+                set_import_problem(&mut self.import_problem, None);
                 self.importing = self.importing.saturating_sub(1);
 
                 if !folder.is_empty() {
@@ -747,7 +764,7 @@ impl Component for Library {
             }
             Msg::ImportFailed(problem) => {
                 self.importing = self.importing.saturating_sub(1);
-                self.import_problem = Some(problem);
+                set_import_problem(&mut self.import_problem, Some(problem));
                 true
             }
             Msg::RebuildPeaks(id) => {

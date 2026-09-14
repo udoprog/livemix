@@ -100,6 +100,7 @@ pub(crate) enum Msg {
     Import,
     Imported,
     ImportFailed(AttrValue),
+    ImportSucceeded,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -538,7 +539,11 @@ impl Component for Config {
                 false
             }
             Msg::ImportFailed(problem) => {
-                self.import_problem = Some(problem);
+                set_import_problem(&mut self.import_problem, Some(problem));
+                true
+            }
+            Msg::ImportSucceeded => {
+                set_import_problem(&mut self.import_problem, None);
                 true
             }
             Msg::ToggleMidiEnabled => {
@@ -1603,6 +1608,15 @@ impl Component for Config {
     }
 }
 
+fn set_import_problem(slot: &mut Option<AttrValue>, problem: Option<AttrValue>) -> bool {
+    if *slot == problem {
+        false
+    } else {
+        *slot = problem;
+        true
+    }
+}
+
 /// What a target *is*, as opposed to how it is metered: the fields the ports and
 /// buses pages used to own, which now live in this dialog.
 #[derive(Clone, PartialEq)]
@@ -2281,6 +2295,8 @@ impl Config {
                 let reason = import_message(watching.status().unwrap_or(0));
                 errors.emit(Error::bare(reason));
                 link.send_message(Msg::ImportFailed(l10n.text(reason.key())));
+            } else {
+                link.send_message(Msg::ImportSucceeded);
             }
         });
 
@@ -2303,9 +2319,13 @@ mod import_feedback_tests {
 
     #[test]
     fn config_import_failure_is_retained_until_success() {
-        let mut problem = Some(AttrValue::from("Import failed"));
+        let mut problem = None;
+        assert!(set_import_problem(
+            &mut problem,
+            Some(AttrValue::from("Import failed"))
+        ));
         assert_eq!(problem.as_deref(), Some("Import failed"));
-        problem = None;
+        assert!(set_import_problem(&mut problem, None));
         assert!(problem.is_none());
     }
 
@@ -2313,8 +2333,8 @@ mod import_feedback_tests {
     fn repeated_config_import_failure_does_not_duplicate_state() {
         let mut problem = None;
         let message = AttrValue::from("Import failed");
-        problem = Some(message.clone());
-        problem = Some(message);
+        assert!(set_import_problem(&mut problem, Some(message.clone())));
+        assert!(!set_import_problem(&mut problem, Some(message)));
         assert_eq!(problem.as_deref(), Some("Import failed"));
     }
 }
