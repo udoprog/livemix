@@ -4414,7 +4414,7 @@ async fn restore_retired_take(
 
 #[cfg(test)]
 mod tests {
-    use super::{history_outcome, restored_history_target, take_player_error};
+    use super::{restored_history_target, take_player_error};
 
     #[test]
     fn restart_launch_rejects_missing_executable() {
