@@ -366,7 +366,7 @@ struct Write {
     delete_recording: TypedStatement<(RecordingId,), ()>,
     #[sql = "DELETE FROM recording_history WHERE recording_id = ?"]
     delete_recording_history: TypedStatement<(RecordingId,), ()>,
-    #[sql = "INSERT INTO recording_history (recording_id, at, action, outcome) VALUES (?, ?, ?, ?)"]
+    #[sql = "INSERT INTO recording_history (recording_id, at, action, outcome, reason) VALUES (?, ?, ?, ?, ?)"]
     insert_recording_history:
         TypedStatement<(RecordingId, i64, String, String, Option<String>), ()>,
 
