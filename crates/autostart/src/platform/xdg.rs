@@ -44,32 +44,33 @@ pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<(), SetE
         false => None,
     };
 
-    blocking::spawn("autostart-write", move || -> Result<(), SetError> {
-        match contents {
-            Some(contents) => {
-                if let Some(parent) = path.parent() {
-                    fs::create_dir_all(parent)
-                        .with_context(|| anyhow!("Creating {}", parent.display()))
-                        .map_err(|error| SetError::new(SetFailure::CreatingDirectory, error))?;
-                }
+    blocking::spawn("autostart-write", move || write_entry(path, contents))
+        .await
+        .context("Autostart write panicked")
+        .map_err(|error| SetError::new(SetFailure::Failed, error))?
+}
 
-                fs::write(&path, contents)
-                    .with_context(|| anyhow!("Writing {}", path.display()))
-                    .map_err(|error| SetError::new(SetFailure::WritingEntry, error))
+fn write_entry(path: PathBuf, contents: Option<String>) -> Result<(), SetError> {
+    match contents {
+        Some(contents) => {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .with_context(|| anyhow!("Creating {}", parent.display()))
+                    .map_err(|error| SetError::new(SetFailure::CreatingDirectory, error))?;
             }
-            None => match fs::remove_file(&path) {
-                Ok(()) => Ok(()),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(SetError::new(
-                    SetFailure::RemovingEntry,
-                    anyhow!("Removing {}: {error}", path.display()),
-                )),
-            },
+            fs::write(&path, contents)
+                .with_context(|| anyhow!("Writing {}", path.display()))
+                .map_err(|error| SetError::new(SetFailure::WritingEntry, error))
         }
-    })
-    .await
-    .context("Autostart write panicked")
-    .map_err(|error| SetError::new(SetFailure::Failed, error))?
+        None => match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(SetError::new(
+                SetFailure::RemovingEntry,
+                anyhow!("Removing {}: {error}", path.display()),
+            )),
+        },
+    }
 }
 
 fn path(autostart: &Autostart) -> Result<PathBuf> {
@@ -152,8 +153,9 @@ fn is_enabled(contents: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{entry, is_enabled};
+    use super::{entry, is_enabled, write_entry};
     use crate::Autostart;
+    use crate::SetFailure;
 
     /// An entry names an icon only when there is one to name, and asks for it at
     /// the moment it is written rather than when the `Autostart` was built.
@@ -188,5 +190,26 @@ mod tests {
     fn only_the_desktop_entry_group_counts() {
         let contents = "[Desktop Entry]\nName=livemix\n\n[Other Group]\nHidden=true\n";
         assert!(is_enabled(contents));
+    }
+
+    #[test]
+    fn filesystem_failures_keep_their_operation_stage() {
+        let root = std::env::temp_dir().join(format!("livemix-autostart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let ancestor = root.join("ancestor");
+        std::fs::write(&ancestor, b"file").unwrap();
+        let error = write_entry(ancestor.join("entry"), Some("contents".into())).unwrap_err();
+        assert_eq!(error.kind(), SetFailure::CreatingDirectory);
+
+        let target = root.join("target");
+        std::fs::create_dir(&target).unwrap();
+        let error = write_entry(target.clone(), Some("contents".into())).unwrap_err();
+        assert_eq!(error.kind(), SetFailure::WritingEntry);
+
+        let error = write_entry(target, None).unwrap_err();
+        assert_eq!(error.kind(), SetFailure::RemovingEntry);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
