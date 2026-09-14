@@ -964,13 +964,11 @@ impl Component for Settings {
                 false
             }
             Msg::RetiredResult(file, response) => {
-                if response.refusal.is_some() {
-                    self.retired_problems
-                        .entry(file)
-                        .or_insert("retired-operation-failed");
-                } else {
-                    self.retired_problems.remove(&file);
-                }
+                update_retired_problem(
+                    &mut self.retired_problems,
+                    &file,
+                    response.refusal.is_some(),
+                );
                 self.ask_retired(ctx);
                 true
             }
@@ -1078,6 +1076,19 @@ impl Component for Settings {
                 </div>
             </div>
         }
+    }
+}
+
+fn update_retired_problem(
+    map: &mut HashMap<String, &'static str>,
+    file: &str,
+    failed: bool,
+) -> bool {
+    if failed {
+        map.insert(file.to_owned(), "retired-operation-failed")
+            .is_none()
+    } else {
+        map.remove(file).is_some()
     }
 }
 
@@ -4034,5 +4045,21 @@ fn size(bytes: u64) -> String {
     match unit {
         0 => format!("{bytes} B"),
         _ => format!("{value:.1} {}", UNITS[unit]),
+    }
+}
+
+#[cfg(test)]
+mod retired_problem_tests {
+    use super::update_retired_problem;
+    use std::collections::HashMap;
+
+    #[test]
+    fn retired_problem_is_deduplicated_and_cleared() {
+        let mut map = HashMap::new();
+        assert!(update_retired_problem(&mut map, "a.wav", true));
+        assert!(!update_retired_problem(&mut map, "a.wav", true));
+        assert_eq!(map.get("a.wav"), Some(&"retired-operation-failed"));
+        assert!(update_retired_problem(&mut map, "a.wav", false));
+        assert!(map.is_empty());
     }
 }
