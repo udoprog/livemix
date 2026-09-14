@@ -1660,6 +1660,14 @@ fn restart_message(refusal: Option<api::RestartRefusal>) -> Option<Message> {
     refusal.map(|_| Message::Restarting)
 }
 
+#[allow(dead_code)]
+fn restart_outcome(response: Result<api::RestartResponse, ()>) -> Option<Message> {
+    match response {
+        Ok(response) => restart_message(response.refusal),
+        Err(()) => Some(Message::Restarting),
+    }
+}
+
 /// The playhead, and where takes are written.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct GlobalTransport {
@@ -5553,11 +5561,9 @@ impl Global {
                         state.requests.borrow_mut().remove(&key);
                         match result.and_then(|packet| packet.decode::<api::RestartResponse>()) {
                             Ok(response) if response.refusal.is_none() => {}
-                            Ok(response) => {
-                                if let Some(message) = restart_message(response.refusal) {
-                                    state.errors.emit(Error::bare(message));
-                                }
-                            }
+                            Ok(response) => state.errors.emit(Error::bare(
+                                restart_message(response.refusal).unwrap_or(Message::Restarting),
+                            )),
                             Err(error) => state.errors.emit(Error::new(Message::Restarting, error)),
                         }
                     },
@@ -6778,6 +6784,7 @@ mod tests {
     use super::{
         BTreeSet, Bus, Dca, Entry, Fader, Global, HashMap, Peaks, Port, Recording,
         StripLayoutConfig, autostart_message, classify_session_response, classify_track_response,
+        restart_message,
     };
     use crate::error::ErrorSink;
     use crate::error::Message;
@@ -6820,13 +6827,36 @@ mod tests {
 
     #[test]
     fn autostart_refusals_map_to_actionable_messages() {
+        let cases = [
+            (
+                api::AutostartRefusal::Unsupported,
+                Message::AutostartUnsupported,
+            ),
+            (
+                api::AutostartRefusal::ResolvingExecutable,
+                Message::AutostartResolvingExecutable,
+            ),
+            (
+                api::AutostartRefusal::CreatingDirectory,
+                Message::AutostartCreatingDirectory,
+            ),
+            (
+                api::AutostartRefusal::WritingEntry,
+                Message::AutostartWritingEntry,
+            ),
+            (
+                api::AutostartRefusal::RemovingEntry,
+                Message::AutostartRemovingEntry,
+            ),
+            (api::AutostartRefusal::Failed, Message::AutostartFailed),
+        ];
+        for (refusal, message) in cases {
+            assert_eq!(autostart_message(refusal), message);
+        }
+        assert_eq!(restart_message(None), None);
         assert_eq!(
-            autostart_message(api::AutostartRefusal::WritingEntry),
-            Message::AutostartWritingEntry
-        );
-        assert_eq!(
-            autostart_message(api::AutostartRefusal::Unsupported),
-            Message::AutostartUnsupported
+            restart_message(Some(api::RestartRefusal::LaunchFailed)),
+            Some(Message::Restarting)
         );
     }
 

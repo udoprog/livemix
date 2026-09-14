@@ -4431,6 +4431,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_autostart_refusal_round_trips_on_wire() {
+        for refusal in [
+            super::AutostartRefusal::Unsupported,
+            super::AutostartRefusal::ResolvingExecutable,
+            super::AutostartRefusal::CreatingDirectory,
+            super::AutostartRefusal::WritingEntry,
+            super::AutostartRefusal::RemovingEntry,
+            super::AutostartRefusal::Failed,
+        ] {
+            let response = super::SetAutostartResponse {
+                refusal: Some(refusal),
+            };
+            let bytes = musli::descriptive::to_vec(&response).unwrap();
+            let back: super::SetAutostartResponse = musli::descriptive::from_slice(&bytes).unwrap();
+            assert_eq!(back, response);
+        }
+    }
+
     use super::{
         ActionRefusal, AddGraphLinkRequest, AddPortRequest, BusId, Carries, Channel, ChannelMap,
         Color, ConfigField, DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId,
