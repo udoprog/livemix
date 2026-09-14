@@ -57,7 +57,10 @@ pub async fn a_library_recording_shows_check_history(
     driver.wait_count("[data-test='library-row']", 1).await?;
 
     let row = driver.find_nth("[data-test='library-row']", 0).await?;
-    row.find_one_by("[data-test='library-check']")
+    row.context_click().await?;
+    driver.wait_count("[data-test='library-menu']", 1).await?;
+    driver
+        .find_one_by("[data-test='library-check']")
         .await?
         .click()
         .await?;
@@ -102,5 +105,51 @@ pub async fn a_library_recording_shows_check_history(
         detail,
         "The waveform preview for this recording is missing or incomplete."
     );
+    Ok(())
+}
+
+/// **Cards gain columns at wide sizes and expose actions by both pointer and keyboard.**
+#[tracing::instrument(skip_all)]
+pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    for name in ["card-one.wav", "card-two.wav"] {
+        let wav = session.write_wav(name, 44_100, 32)?;
+        driver
+            .find_one_by("[data-test='library-import']")
+            .await?
+            .click()
+            .await?;
+        driver
+            .find_one_by("[data-test='library-import-file']")
+            .await?
+            .send_keys(&wav.display().to_string())
+            .await?;
+    }
+    driver.wait_count("[data-test='library-row']", 2).await?;
+    driver.set_window_size(420, 700).await?;
+    let grid = driver.find_one_by("[data-test='library-table']").await?;
+    let narrow = grid.css("grid-template-columns").await?;
+    driver.set_window_size(1600, 900).await?;
+    let wide = grid.css("grid-template-columns").await?;
+    ensure!(
+        narrow != wide,
+        "the card grid did not gain columns at a wider window"
+    );
+
+    let row = driver.find_nth("[data-test='library-row']", 0).await?;
+    row.context_click().await?;
+    driver.wait_count("[data-test='library-menu']", 1).await?;
+    driver
+        .find_one_by("[data-test='library-copy-path']")
+        .await?;
+    driver
+        .press_key_on("[data-test='library-row']", "ContextMenu")
+        .await?;
+    driver.wait_count("[data-test='library-menu']", 1).await?;
     Ok(())
 }
