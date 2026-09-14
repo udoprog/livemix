@@ -2860,16 +2860,17 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 }
 
-                let refusal = restore_retired_take(&shared, request.file.to_owned())
-                    .await
-                    .err()
-                    .map(|error| {
+                let old_id =
+                    crate::tracks::file::stem_recording_id(retired_file_stem(&request.file));
+                let restored = restore_retired_take(&shared, request.file.to_owned()).await;
+                let (restored_id, refusal) = match restored {
+                    Ok(id) => (Some(id), None),
+                    Err(error) => {
                         tracing::warn!(?error, "Restoring retired take");
-                        api::ActionRefusal::Failed
-                    });
-                if let Some(id) =
-                    crate::tracks::file::stem_recording_id(retired_file_stem(&request.file))
-                {
+                        (old_id, Some(api::ActionRefusal::Failed))
+                    }
+                };
+                if let Some(id) = restored_id {
                     shared.add_recording_history(
                         id,
                         api::RecordingHistoryAction::Restored,
@@ -4337,7 +4338,10 @@ fn retired_file_stem(file: &str) -> &str {
 /// [`api::RetiredPass::AfterRecording`] or [`api::RetiredPass::Forgotten`] --
 /// was already unlinked from every lane before it was set aside, so it comes
 /// back onto a fresh one of its own instead, under a freshly minted id.
-async fn restore_retired_take(shared: &shared::SharedState<'_>, file: String) -> Result<()> {
+async fn restore_retired_take(
+    shared: &shared::SharedState<'_>,
+    file: String,
+) -> Result<api::RecordingId> {
     let files = shared.track_files();
     let directory = files.directory().to_owned();
     let storage = files.storage.clone();
@@ -4378,7 +4382,7 @@ async fn restore_retired_take(shared: &shared::SharedState<'_>, file: String) ->
         .await??;
 
         shared.set_recording_removed(recording_id, false);
-        return Ok(());
+        return Ok(recording_id);
     }
 
     let recording_id = api::RecordingId::random();
@@ -4397,7 +4401,7 @@ async fn restore_retired_take(shared: &shared::SharedState<'_>, file: String) ->
     };
 
     shared.import_recording(recording_id, track_id, 0, &imported, started);
-    Ok(())
+    Ok(recording_id)
 }
 
 #[cfg(test)]
