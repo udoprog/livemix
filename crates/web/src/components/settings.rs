@@ -4060,7 +4060,7 @@ fn size(bytes: u64) -> String {
 
 #[cfg(test)]
 mod retired_problem_tests {
-    use super::update_retired_problem;
+    use super::{retired_refusal_key, update_retired_problem};
     use std::collections::HashMap;
 
     #[test]
@@ -4079,5 +4079,25 @@ mod retired_problem_tests {
         assert_eq!(map.get("a.wav"), Some(&"retired-error-missing"));
         assert!(update_retired_problem(&mut map, "a.wav", None));
         assert!(map.is_empty());
+    }
+
+    #[test]
+    fn every_retired_refusal_has_a_localized_key() {
+        assert_eq!(
+            retired_refusal_key(api::ActionRefusal::Missing),
+            "retired-error-missing"
+        );
+        assert_eq!(
+            retired_refusal_key(api::ActionRefusal::Busy),
+            "retired-error-busy"
+        );
+        assert_eq!(
+            retired_refusal_key(api::ActionRefusal::Failed),
+            "retired-error-failed"
+        );
+        assert_eq!(
+            retired_refusal_key(api::ActionRefusal::Unreadable),
+            "retired-error-failed"
+        );
     }
 }
