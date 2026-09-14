@@ -4099,5 +4099,13 @@ mod retired_problem_tests {
             retired_refusal_key(api::ActionRefusal::Unreadable),
             "retired-error-failed"
         );
+        assert_eq!(
+            retired_refusal_key(api::ActionRefusal::Recording),
+            "retired-error-failed"
+        );
+        assert_eq!(
+            retired_refusal_key(api::ActionRefusal::Removed),
+            "retired-error-failed"
+        );
     }
 }

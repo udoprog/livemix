@@ -4418,12 +4418,13 @@ mod tests {
     use core::str::FromStr;
 
     use super::{
-        AddGraphLinkRequest, AddPortRequest, BusId, Carries, Channel, ChannelMap, Color,
-        ConfigField, DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId, GraphLinkUpdatedEvent,
-        HealthEvent, Insertion, Kind, MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage,
-        MixId, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId, PortId, PortUpdatedEvent,
-        RawId, Rule, SessionId, SessionItem, Signal, StateEvent, Style, SurfaceId, TrackCapture,
-        TrackTarget, ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
+        ActionRefusal, AddGraphLinkRequest, AddPortRequest, BusId, Carries, Channel, ChannelMap,
+        Color, ConfigField, DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId,
+        GraphLinkUpdatedEvent, HealthEvent, Insertion, Kind, MAX_CHANNELS, MeterMessage,
+        MidiControlKind, MidiMessage, MixId, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId,
+        PortId, PortUpdatedEvent, RawId, RetiredTakeResponse, Rule, SessionId, SessionItem, Signal,
+        StateEvent, Style, SurfaceId, TrackCapture, TrackTarget, ValueExt, WindowId, peak_bucket,
+        peak_level, spectrum_band, value_from_json,
     };
 
     #[test]
@@ -4787,6 +4788,21 @@ mod tests {
             musli::descriptive::from_slice::<u64>(&bytes).expect("as a number"),
             id.get()
         );
+    }
+
+    #[test]
+    fn retired_take_responses_survive_descriptive_wire() {
+        for refusal in [
+            None,
+            Some(ActionRefusal::Missing),
+            Some(ActionRefusal::Failed),
+        ] {
+            let response = RetiredTakeResponse { refusal };
+            let bytes = musli::descriptive::to_vec(&response).expect("response encodes");
+            let back: RetiredTakeResponse =
+                musli::descriptive::from_slice(&bytes).expect("response decodes");
+            assert_eq!(back.refusal, refusal);
+        }
     }
 
     /// **Every rule survives the wire, including the two empty ones.**
