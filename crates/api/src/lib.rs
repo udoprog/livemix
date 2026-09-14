@@ -4424,10 +4424,9 @@ mod tests {
         MeterMessage, MidiControlKind, MidiMessage, MixId, PEAK_BUCKET, PEAK_LEVELS,
         ParseRawIdError, PluginId, PortId, PortUpdatedEvent, RawId, RemoveRetiredTake,
         RemoveRetiredTakes, RemoveSessionResponse, RestoreRetiredTake, RetiredTakeResponse, Rule,
-        SendToSessionResponse,
-        SessionId, SessionItem, SessionRefusal, SetSessionConfigResponse, Signal, StateEvent,
-        Style, SurfaceId, TrackCapture, TrackTarget, ValueExt, WindowId, peak_bucket, peak_level,
-        spectrum_band, value_from_json,
+        SendToSessionResponse, SessionId, SessionItem, SessionRefusal, SetSessionConfigResponse,
+        Signal, StateEvent, Style, SurfaceId, TrackCapture, TrackTarget, ValueExt, WindowId,
+        peak_bucket, peak_level, spectrum_band, value_from_json,
     };
 
     #[test]
