@@ -2567,7 +2567,7 @@ impl Component for Tracks {
             }
             Msg::ViewTakeProblem => {
                 self.menu = None;
-                self.open_windows.show(WindowKind::Logs);
+                self.open_windows.show(WindowKind::Library);
                 true
             }
             Msg::EditorSeam(seamed) => self.editor_seam(seamed),

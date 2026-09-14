@@ -154,7 +154,7 @@ struct Read {
     select_recordings: TypedStatement<(), (RecordingId,)>,
     #[sql = "SELECT recording_id, key, value FROM recording_config"]
     select_recording_config: TypedStatement<(), (RecordingId, ConfigKey, String)>,
-    #[sql = "SELECT recording_id, at, action, outcome, reason FROM recording_history ORDER BY at DESC, id DESC"]
+    #[sql = "SELECT recording_id, at, action, outcome, detail FROM recording_history ORDER BY at DESC, id DESC"]
     select_recording_history:
         TypedStatement<(), (RecordingId, i64, String, String, Option<String>)>,
     #[sql = "SELECT file, pass, at FROM retired_takes"]
@@ -366,7 +366,7 @@ struct Write {
     delete_recording: TypedStatement<(RecordingId,), ()>,
     #[sql = "DELETE FROM recording_history WHERE recording_id = ?"]
     delete_recording_history: TypedStatement<(RecordingId,), ()>,
-    #[sql = "INSERT INTO recording_history (recording_id, at, action, outcome, reason) VALUES (?, ?, ?, ?, ?)"]
+    #[sql = "INSERT INTO recording_history (recording_id, at, action, outcome, detail) VALUES (?, ?, ?, ?, ?)"]
     insert_recording_history:
         TypedStatement<(RecordingId, i64, String, String, Option<String>), ()>,
 

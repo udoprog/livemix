@@ -421,7 +421,7 @@ CREATE TABLE recording_history (
     at INTEGER NOT NULL,
     action TEXT NOT NULL,
     outcome TEXT NOT NULL,
-    reason TEXT
+    detail TEXT
 ) STRICT;
 
 -- One take: a collection of recording parts, placed on one lane.
