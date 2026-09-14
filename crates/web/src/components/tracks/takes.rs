@@ -649,7 +649,10 @@ impl Tracks {
                             self.l10n.text("tracks-take-problem-log-label").to_string(),
                             icon("document-text"),
                             None,
-                            link.callback(|_: MouseEvent| Msg::ViewTakeProblem),
+                            {
+                                let recording_id = snippet.recording_id();
+                                link.callback(move |_: MouseEvent| Msg::ViewTakeProblem(recording_id))
+                            },
                         )}
                     </menu-group>
                 }

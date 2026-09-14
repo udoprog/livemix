@@ -2240,8 +2240,8 @@ tracks-take-rebuild-refused-failed = Could not rebuild this take's waveform.
 tracks-take-recording-missing = This take's recording is not part of this project. Remove the take.
 tracks-take-file-missing = This take's audio file is no longer in the takes folder. Put it back there, or remove the take.
 tracks-take-recording-removed = This take's recording was removed from the library. Restore it from the retired list in Settings, or remove the take.
-tracks-take-problem-log = See the full error for this take in the log
-tracks-take-problem-log-label = Open the log
+tracks-take-problem-log = See the full error for this take in file history
+tracks-take-problem-log-label = View file history
 # The small player a take opens: play, pause and restart, independent of the
 # main transport.
 tracks-take-player = Take player
@@ -2590,11 +2590,10 @@ library-history-missing = File missing
 library-history-removed = Already removed
 library-history-unreadable = File unreadable
 library-history-busy = Operation busy
-library-history-findings = Findings:
-library-history-repair-detail = File and waveform results recorded
 library-history-file-unchanged = Audio file unchanged
 library-history-file-rewritten = Audio file rewritten
 library-history-file-refused = Audio file refused
 library-history-waveform-unchanged = Waveform unchanged
 library-history-waveform-rebuilt = Waveform rebuilt
 library-history-waveform-refused = Waveform refused
+problem-mark-view-history = View file history

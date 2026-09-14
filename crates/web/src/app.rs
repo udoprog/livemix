@@ -266,6 +266,7 @@ pub(crate) struct App {
     playlist_add: Option<(crate::ui::PlayerItem, u64)>,
     inspect: Option<(crate::ui::Inspecting, u64)>,
     log_jump: Option<(u64, u64)>,
+    history: Option<(api::RecordingId, u64)>,
     settings_device: Option<Rc<str>>,
     retarget: Option<Rc<(WindowKind, WindowKind)>>,
     shown: Option<WindowKind>,
@@ -571,6 +572,7 @@ impl Component for App {
             playlist_add: None,
             inspect: None,
             log_jump: None,
+            history: None,
             settings_device: None,
             retarget: None,
             shown: None,
@@ -1727,7 +1729,8 @@ impl Component for App {
                     | Press::ShowPlayer(_)
                     | Press::AddToPlaylist(_)
                     | Press::Inspect(_)
-                    | Press::ShowLog(_) => {
+                    | Press::ShowLog(_)
+                    | Press::ShowHistory(_) => {
                         open.insert(id);
                     }
                     Press::Close => {
@@ -1780,6 +1783,10 @@ impl Component for App {
 
                 if let Press::ShowLog(seq) = &press {
                     self.log_jump = Some((*seq, self.open_windows_revision));
+                }
+
+                if let Press::ShowHistory(recording_id) = &press {
+                    self.history = Some((*recording_id, self.open_windows_revision));
                 }
 
                 true
@@ -1961,6 +1968,7 @@ impl Component for App {
             self.player_target,
             self.playlist_add,
             self.log_jump,
+            self.history,
             self.retarget.clone(),
             self.shown,
             self.onpresswindow.clone(),

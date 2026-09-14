@@ -13,7 +13,7 @@ use std::rc::Rc;
 use api::RecordingId;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use web_sys::{HtmlInputElement, MouseEvent};
+use web_sys::{HtmlElement, HtmlInputElement, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
@@ -72,6 +72,7 @@ pub(crate) struct Library {
     recordings: Rc<Vec<api::LibraryRecording>>,
     history: HashMap<RecordingId, Rc<Vec<api::RecordingHistoryEntry>>>,
     expanded_history: HashSet<RecordingId>,
+    selected_history: Option<RecordingId>,
     filter: String,
     root: NodeRef,
     size: SizeWatch,
@@ -476,7 +477,7 @@ impl Library {
         });
 
         html! {
-            <div class="entity-row" data-test="library-row" key={id.to_string()}>
+            <div class="entity-row" data-test="library-row" data-recording-id={id.to_string()} tabindex="-1" key={id.to_string()}>
                 <span class="entity-name">
                     <TextInput
                         value={recording.name.clone()}
@@ -591,7 +592,7 @@ impl Library {
                         </button>
                     }
                     if let Some(problem) = problem {
-                        <ProblemMark message={AttrValue::from(problem)} test="library-problem" onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
+                        <ProblemMark message={AttrValue::from(problem)} test="library-problem" history=true onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
                     }
                 </span>
 
@@ -733,7 +734,7 @@ impl Component for Library {
             link_ctx(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
         let (errors, _errors_handle) = link_ctx::<Self, ErrorSink>(ctx.link(), Callback::noop());
 
-        let library = Self {
+        let mut library = Self {
             global,
             _global_handle,
             l10n,
@@ -745,6 +746,7 @@ impl Component for Library {
             recordings: Rc::new(Vec::new()),
             history: HashMap::new(),
             expanded_history: HashSet::new(),
+            selected_history: None,
             filter: String::new(),
             root: NodeRef::default(),
             size: SizeWatch::new(),
@@ -763,6 +765,11 @@ impl Component for Library {
             remove_anchor: NodeRef::default(),
         };
 
+        if let Some((id, _)) = library.open_windows.history_of() {
+            library.expanded_history.insert(id);
+            library.selected_history = Some(id);
+            library.ask_history(ctx, id);
+        }
         library.ask(ctx);
         library
     }
@@ -785,9 +792,8 @@ impl Component for Library {
                 true
             }
             Msg::ShowHistory(id) => {
-                self.expanded_history.insert(id);
-                self.ask_history(ctx, id);
-                true
+                self.open_windows.show_history(id);
+                false
             }
             Msg::SetName(id, name) => {
                 self.global.rename_recording(id, name.clone());
@@ -814,8 +820,16 @@ impl Component for Library {
                 true
             }
             Msg::SetOpenWindows(open_windows) => {
+                let previous = self.open_windows.history_of().map(|(_, revision)| revision);
+                if let Some((id, revision)) = open_windows.history_of()
+                    && previous.is_none_or(|old| revision != old)
+                {
+                    self.expanded_history.insert(id);
+                    self.selected_history = Some(id);
+                    self.ask_history(ctx, id);
+                }
                 self.open_windows = open_windows;
-                false
+                true
             }
             Msg::Play(id) => {
                 self.open_windows.play_recording(id);
@@ -1019,6 +1033,16 @@ impl Component for Library {
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
         self.size
             .measure(&self.root, ctx.link().callback(Msg::SetWidth));
+
+        if let Some(id) = self.selected_history
+            && let Some(root) = self.root.cast::<HtmlElement>()
+            && let Ok(Some(row)) = root.query_selector(&format!("[data-recording-id='{id}']"))
+            && let Ok(row) = row.dyn_into::<HtmlElement>()
+        {
+            row.scroll_into_view();
+            _ = row.focus();
+            self.selected_history = None;
+        }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {

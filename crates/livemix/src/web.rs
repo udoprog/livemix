@@ -2971,7 +2971,7 @@ impl ws::Handler for MyHandler {
                     api::RecordingHistoryAction::Rebuilt,
                     response
                         .refusal
-                        .map(api::RecordingHistoryOutcome::Refused)
+                        .map(|reason| history_outcome(Some(reason)))
                         .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
                     None,
                 );
@@ -2988,7 +2988,7 @@ impl ws::Handler for MyHandler {
                     api::RecordingHistoryAction::Checked,
                     response
                         .refusal
-                        .map(api::RecordingHistoryOutcome::Refused)
+                        .map(|reason| history_outcome(Some(reason)))
                         .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
                     Some(api::RecordingHistoryDetail::Check {
                         issues: response.issues.clone(),
@@ -3011,7 +3011,7 @@ impl ws::Handler for MyHandler {
                     request.recording_id,
                     api::RecordingHistoryAction::Repaired,
                     refusal
-                        .map(api::RecordingHistoryOutcome::Refused)
+                        .map(|reason| history_outcome(Some(reason)))
                         .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
                     Some(api::RecordingHistoryDetail::Repair {
                         file: response.file.clone(),
@@ -3031,7 +3031,7 @@ impl ws::Handler for MyHandler {
                     api::RecordingHistoryAction::Retired,
                     response
                         .refusal
-                        .map(api::RecordingHistoryOutcome::Refused)
+                        .map(|reason| history_outcome(Some(reason)))
                         .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
                     None,
                 );
@@ -3086,7 +3086,7 @@ impl ws::Handler for MyHandler {
                         if changed {
                             api::RecordingHistoryOutcome::Succeeded
                         } else {
-                            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Failed)
+                            history_outcome(Some(api::ActionRefusal::Failed))
                         },
                         None,
                     );

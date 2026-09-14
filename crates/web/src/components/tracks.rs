@@ -29,7 +29,7 @@ use crate::components::{Confirm, Format, MidiFormat};
 use crate::error::{Error, ErrorSink, Message};
 use crate::ui::{
     ContextMenu, MenuItem, MenuRow, OpenWindows, SizeWatch, TakeFolder, TakeLocation, Ticker,
-    WindowKind, is_typing, press,
+    is_typing, press,
 };
 
 mod editor;
@@ -1022,7 +1022,7 @@ pub(crate) enum Msg {
     RebuildPeaks(api::RecordingId),
     PeaksRebuilt(api::RecordingId, api::RebuildPeaksResponse),
     RebuildTick,
-    ViewTakeProblem,
+    ViewTakeProblem(api::RecordingId),
     EditorSeam(Seamed),
     Quantize,
     QuantizeWhat(bool),
@@ -2565,9 +2565,9 @@ impl Component for Tracks {
 
                 true
             }
-            Msg::ViewTakeProblem => {
+            Msg::ViewTakeProblem(recording_id) => {
                 self.menu = None;
-                self.open_windows.show(WindowKind::Library);
+                self.open_windows.show_history(recording_id);
                 true
             }
             Msg::EditorSeam(seamed) => self.editor_seam(seamed),

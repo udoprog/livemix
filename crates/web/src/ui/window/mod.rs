@@ -137,6 +137,7 @@ pub(crate) struct OpenWindows {
     player: Option<(PlayerItem, u64)>,
     playlist_add: Option<(PlayerItem, u64)>,
     log_jump: Option<(u64, u64)>,
+    history: Option<(api::RecordingId, u64)>,
     retarget: Option<Rc<(WindowKind, WindowKind)>>,
     shown: Option<WindowKind>,
     press: Callback<(WindowKind, Press)>,
@@ -155,6 +156,7 @@ impl OpenWindows {
         player: Option<(PlayerItem, u64)>,
         playlist_add: Option<(PlayerItem, u64)>,
         log_jump: Option<(u64, u64)>,
+        history: Option<(api::RecordingId, u64)>,
         retarget: Option<Rc<(WindowKind, WindowKind)>>,
         shown: Option<WindowKind>,
         press: Callback<(WindowKind, Press)>,
@@ -170,6 +172,7 @@ impl OpenWindows {
             player,
             playlist_add,
             log_jump,
+            history,
             retarget,
             shown,
             press,
@@ -183,6 +186,7 @@ impl OpenWindows {
         Self::new(
             Rc::new(BTreeSet::new()),
             0,
+            None,
             None,
             None,
             None,
@@ -390,6 +394,17 @@ impl OpenWindows {
     #[inline]
     fn log_jump_of(&self) -> Option<(u64, u64)> {
         self.log_jump
+    }
+
+    /// The recording whose history was last requested, and the press revision.
+    pub(crate) fn history_of(&self) -> Option<(api::RecordingId, u64)> {
+        self.history
+    }
+
+    /// Open Library and select one recording's history.
+    pub(crate) fn show_history(&self, recording_id: api::RecordingId) {
+        self.press
+            .emit((WindowKind::Library, Press::ShowHistory(recording_id)));
     }
 
     /// Show one device's settings, opening the window if it is not up.
