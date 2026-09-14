@@ -252,6 +252,7 @@ impl Shared {
                         .map(|r| (r.id, r.to_shared()))
                         .collect(),
                 ),
+                recording_problems: Mutex::new(HashMap::new()),
                 note_revision: AtomicU64::new(0),
                 note_work: tokio::sync::Mutex::new(()),
                 stepping: tokio::sync::Mutex::new(()),
@@ -807,6 +808,43 @@ impl<'a> SharedState<'a> {
         *self.inner.persist_problem.lock()
     }
 
+    /// **Mark `recording_id` broken because a live take's own start, write,
+    /// or finish just failed** -- disk full, EIO, permission, anything the
+    /// disk side of recording can hit that a cheap file-exists check would
+    /// not catch. Answers with whatever this replaces, the same way
+    /// [`Self::set_persist_problem`] does, so a caller can tell a fresh
+    /// failure from a retry still failing the same way.
+    #[inline]
+    pub(crate) fn set_recording_problem(
+        &self,
+        recording_id: RecordingId,
+        problem: Option<api::ActionRefusal>,
+    ) -> Option<api::ActionRefusal> {
+        match problem {
+            Some(problem) => self
+                .inner
+                .recording_problems
+                .lock()
+                .insert(recording_id, problem),
+            None => self.inner.recording_problems.lock().remove(&recording_id),
+        }
+    }
+
+    /// Whatever [`Self::set_recording_problem`] last recorded for
+    /// `recording_id`, checked whenever it syncs -- see
+    /// `crate::web::recording_event`.
+    #[inline]
+    pub(crate) fn recording_problem(
+        &self,
+        recording_id: RecordingId,
+    ) -> Option<api::ActionRefusal> {
+        self.inner
+            .recording_problems
+            .lock()
+            .get(&recording_id)
+            .copied()
+    }
+
     /// What has gone wrong over the last [`api::HEALTH_WINDOW`] windows.
     fn recent_health(&self) -> Health {
         let history = self.inner.timings_history.lock();
@@ -1303,6 +1341,10 @@ pub(super) struct Inner {
     tracks: Mutex<HashMap<TrackId, Track>>,
     undo: Mutex<History>,
     recordings: Mutex<HashMap<RecordingId, Recording>>,
+    /// Set by [`SharedState::set_recording_problem`] the moment a live
+    /// take's own start, write, or finish fails, and read by
+    /// [`SharedState::recording_problem`] whenever that recording syncs.
+    recording_problems: Mutex<HashMap<RecordingId, api::ActionRefusal>>,
     note_revision: AtomicU64,
     note_work: tokio::sync::Mutex<()>,
     stepping: tokio::sync::Mutex<()>,

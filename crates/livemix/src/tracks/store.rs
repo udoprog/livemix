@@ -91,6 +91,13 @@ struct Lane {
     playback_events: Option<EventProducer>,
     writing_audio: Option<Recording>,
     writing_notes: Option<Recording>,
+    /// Set once starting or writing the audio take just failed, so capture
+    /// stops retrying the same broken writer every tick; cleared the moment
+    /// this lane is not capturing, so the next take gets a fresh try. See
+    /// [`capture_audio`].
+    audio_failed: bool,
+    /// The note-take counterpart of `audio_failed`. See [`capture_notes`].
+    notes_failed: bool,
     audio: Cursor,
     notes: NoteCursor,
     readers: HashMap<String, file::Reader>,
@@ -324,6 +331,8 @@ impl Store {
                 playback_events: None,
                 writing_audio: None,
                 writing_notes: None,
+                audio_failed: false,
+                notes_failed: false,
                 audio: Cursor::default(),
                 notes: NoteCursor::default(),
                 readers: HashMap::new(),
@@ -445,6 +454,13 @@ fn capture_audio(
         .as_ref()
         .is_some_and(|take| take.generation != transport.generation);
 
+    if !capturing {
+        // A fresh take earns a fresh try, even if the last one on this lane
+        // failed -- otherwise a single disk-full moment would silently stop
+        // this track from ever recording again for the rest of the session.
+        lane.audio_failed = false;
+    }
+
     if let Some(take) = lane.writing_audio.as_ref()
         && matches!(take.writing, Writing::Audio { .. })
         && take.frames >= file::max_take_frames(lane.formats.capture.channels)
@@ -462,12 +478,12 @@ fn capture_audio(
         }
     }
 
-    if capturing && lane.writing_audio.is_none() {
+    if capturing && lane.writing_audio.is_none() && !lane.audio_failed {
         let at = transport
             .position
             .saturating_sub((available / width) as u64);
 
-        lane.writing_audio = start_take(
+        lane.writing_audio = match start_take(
             state,
             files,
             track_id,
@@ -476,7 +492,14 @@ fn capture_audio(
             lane.formats.capture,
             api::Signal::Audio,
             transport.generation,
-        );
+        ) {
+            Started::Recording(recording) => Some(recording),
+            Started::Gone => None,
+            Started::Failed => {
+                lane.audio_failed = true;
+                None
+            }
+        };
     }
 
     let Some(take) = lane.writing_audio.as_mut() else {
@@ -511,42 +534,28 @@ fn capture_audio(
         0
     };
 
-    if capturing && !seeked {
-        let elapsed = transport.position.saturating_sub(take.at);
-        let want = elapsed.saturating_sub(arriving);
-
-        if want > take.frames {
-            let mut gap = want - take.frames;
-
-            const BLOCK: u64 = 4096;
-
-            let silence = vec![0.0f32; BLOCK as usize * width];
-            take.frames += gap;
-
-            while gap > 0 {
-                let frames = BLOCK.min(gap);
-                let len = frames as usize * width;
-
-                for &sample in &silence[..len] {
-                    writer.write_sample(sample)?;
-                }
-
-                peaks.push(&silence[..len]);
-                gap -= frames;
-            }
-        }
-    }
-
     let block = &scratch.samples[..(arriving as usize) * width];
 
-    for &sample in block {
-        writer.write_sample(sample)?;
+    if let Err(error) = write_capture(
+        writer,
+        peaks,
+        &mut take.frames,
+        width,
+        transport,
+        take.at,
+        capturing,
+        seeked,
+        arriving,
+        block,
+    ) {
+        lane.audio_failed = true;
+
+        if let Some(recording) = lane.writing_audio.take() {
+            fail_take(state, files, recording, error);
+        }
+
+        return Ok(());
     }
-
-    peaks.push(block);
-    take.frames += arriving;
-
-    writer.flush()?;
 
     let (bucket, channels) = peaks.shape();
 
@@ -575,6 +584,101 @@ fn capture_audio(
     Ok(())
 }
 
+/// **Write one capture pass to disk: the silence a punch-in backdates, then
+/// the block just drained from the ring, then a flush.** The one place
+/// [`capture_audio`] reaches storage, pulled out on its own so a write
+/// failure -- disk full, EIO, permission -- is caught once here rather than
+/// at three separate `?`s, none of which used to do anything but abort the
+/// whole capture pass for every other lane too (see 9fe09084).
+#[allow(clippy::too_many_arguments)]
+fn write_capture(
+    writer: &mut file::Writer,
+    peaks: &mut PeakWriter,
+    frames: &mut u64,
+    width: usize,
+    transport: &api::TransportState,
+    at: u64,
+    capturing: bool,
+    seeked: bool,
+    arriving: u64,
+    block: &[f32],
+) -> Result<()> {
+    if capturing && !seeked {
+        let elapsed = transport.position.saturating_sub(at);
+        let want = elapsed.saturating_sub(arriving);
+
+        if want > *frames {
+            let mut gap = want - *frames;
+
+            const BLOCK: u64 = 4096;
+
+            let silence = vec![0.0f32; BLOCK as usize * width];
+            *frames += gap;
+
+            while gap > 0 {
+                let step = BLOCK.min(gap);
+                let len = step as usize * width;
+
+                for &sample in &silence[..len] {
+                    writer.write_sample(sample)?;
+                }
+
+                peaks.push(&silence[..len]);
+                gap -= step;
+            }
+        }
+    }
+
+    for &sample in block {
+        writer.write_sample(sample)?;
+    }
+
+    peaks.push(block);
+    *frames += arriving;
+
+    writer.flush()
+}
+
+/// **Report or clear a live recording's problem**, logging only when it is
+/// new or has changed kind -- the same "once per problem, not once per
+/// retry" rule already applied to a persisting-configuration failure (see
+/// `Shared::set_persist_problem` and its caller in `application.rs`), so a
+/// disk that stays full logs one line rather than one every tick.
+fn report_recording_problem(
+    state: &crate::shared::SharedState<'_>,
+    stem: &str,
+    recording_id: api::RecordingId,
+    problem: api::ActionRefusal,
+    error: &anyhow::Error,
+) {
+    let previous = state.set_recording_problem(recording_id, Some(problem));
+
+    if previous != Some(problem) {
+        tracing::error!(stem, ?error, ?problem, "A take's recording failed");
+    }
+}
+
+/// **Give up on a take whose writer just failed**, marking its recording
+/// broken the same way a missing file already is (see
+/// [`report_recording_problem`]) and closing it out, rather than retrying
+/// the same broken writer every tick.
+fn fail_take(
+    state: &crate::shared::SharedState<'_>,
+    files: &Files,
+    recording: Recording,
+    error: anyhow::Error,
+) {
+    report_recording_problem(
+        state,
+        &recording.stem,
+        recording.recording_id,
+        api::ActionRefusal::Failed,
+        &error,
+    );
+
+    finish_take(state, files, recording);
+}
+
 /// **Drain one lane's event ring into the note take it belongs to.** The other
 /// half of [`capture`]; see [`capture_audio`].
 #[allow(clippy::too_many_arguments)]
@@ -593,6 +697,10 @@ fn capture_notes(
         .as_ref()
         .is_some_and(|take| take.generation != transport.generation);
 
+    if !capturing {
+        lane.notes_failed = false;
+    }
+
     // Drained before the take is opened, because where the take starts is
     // decided by what is already in the ring. The audio side back-dates by
     // `available / width` for the same reason; a note take opened at the
@@ -605,7 +713,7 @@ fn capture_notes(
         ring.drain(&mut scratch.events);
     }
 
-    if capturing && lane.writing_notes.is_none() {
+    if capturing && lane.writing_notes.is_none() && !lane.notes_failed {
         let width = usize::from(lane.formats.capture.channels.max(1));
 
         // A lane taking both anchors both halves at one place, or one pass
@@ -624,7 +732,7 @@ fn capture_notes(
             at = at.min(message.frame);
         }
 
-        lane.writing_notes = start_take(
+        lane.writing_notes = match start_take(
             state,
             files,
             track_id,
@@ -633,23 +741,30 @@ fn capture_notes(
             lane.formats.capture,
             api::Signal::Midi,
             transport.generation,
-        );
+        ) {
+            Started::Recording(recording) => Some(recording),
+            Started::Gone => None,
+            Started::Failed => {
+                lane.notes_failed = true;
+                None
+            }
+        };
     }
 
     let Some(take) = lane.writing_notes.as_mut() else {
         return Ok(());
     };
 
-    if let Writing::Midi { writer } = &mut take.writing {
-        for message in midi::records(&scratch.events) {
-            let Some(frame) = message.frame.checked_sub(take.at) else {
-                continue;
-            };
+    if let Writing::Midi { writer } = &mut take.writing
+        && let Err(error) = write_notes(writer, &scratch.events, take.at)
+    {
+        lane.notes_failed = true;
 
-            writer.push(frame, message.kind, message.data)?;
+        if let Some(recording) = lane.writing_notes.take() {
+            fail_take(state, files, recording, error);
         }
 
-        writer.flush()?;
+        return Ok(());
     }
 
     if capturing && !seeked {
@@ -667,8 +782,25 @@ fn capture_notes(
     Ok(())
 }
 
+/// Write one drain of a lane's event ring into its note take, then flush --
+/// the note-take counterpart of [`write_capture`].
+fn write_notes(writer: &mut midi::Writer, events: &[u8], at: u64) -> Result<()> {
+    for message in midi::records(events) {
+        let Some(frame) = message.frame.checked_sub(at) else {
+            continue;
+        };
+
+        writer.push(frame, message.kind, message.data)?;
+    }
+
+    writer.flush()
+}
+
 /// Close a take: write its audio, write its summary, and say it has stopped
-/// growing.
+/// growing. A failure finalizing the writer or storing the waveform summary
+/// is marked the same way a failed start or write already is, rather than
+/// only ever logged and dropped -- the take looked fine right up to the
+/// moment it stopped, and finishing is the last chance to say otherwise.
 fn finish_take(state: &crate::shared::SharedState<'_>, files: &Files, recording: Recording) {
     let Recording {
         recording_id,
@@ -684,17 +816,35 @@ fn finish_take(state: &crate::shared::SharedState<'_>, files: &Files, recording:
             let peaks = peaks.finish();
 
             if let Err(error) = writer.finalize() {
-                tracing::error!(stem, ?error, "Could not finish a take");
+                report_recording_problem(
+                    state,
+                    &stem,
+                    recording_id,
+                    api::ActionRefusal::Failed,
+                    &error,
+                );
             }
 
             if let Err(error) = file::store_peaks(files.storage(), files.directory(), &stem, &peaks)
             {
-                tracing::warn!(stem, ?error, "Could not store the waveform summary");
+                report_recording_problem(
+                    state,
+                    &stem,
+                    recording_id,
+                    api::ActionRefusal::Failed,
+                    &error,
+                );
             }
         }
         Writing::Midi { writer } => {
             if let Err(error) = writer.finalize() {
-                tracing::error!(stem, ?error, "Could not finish a take");
+                report_recording_problem(
+                    state,
+                    &stem,
+                    recording_id,
+                    api::ActionRefusal::Failed,
+                    &error,
+                );
             }
         }
     }
@@ -729,8 +879,13 @@ fn begin(shared: &Shared, files: &Files, lanes: &mut HashMap<TrackId, Lane>) -> 
             continue;
         };
 
+        // An explicit request to start recording earns a fresh try even if
+        // an earlier attempt this same armed stretch failed.
+        lane.audio_failed = false;
+        lane.notes_failed = false;
+
         if format.audio && lane.writing_audio.is_none() {
-            lane.writing_audio = start_take(
+            lane.writing_audio = match start_take(
                 &state,
                 files,
                 track_id,
@@ -739,11 +894,18 @@ fn begin(shared: &Shared, files: &Files, lanes: &mut HashMap<TrackId, Lane>) -> 
                 format,
                 api::Signal::Audio,
                 transport.generation,
-            );
+            ) {
+                Started::Recording(recording) => Some(recording),
+                Started::Gone => None,
+                Started::Failed => {
+                    lane.audio_failed = true;
+                    None
+                }
+            };
         }
 
         if format.notes && lane.writing_notes.is_none() {
-            lane.writing_notes = start_take(
+            lane.writing_notes = match start_take(
                 &state,
                 files,
                 track_id,
@@ -752,11 +914,33 @@ fn begin(shared: &Shared, files: &Files, lanes: &mut HashMap<TrackId, Lane>) -> 
                 format,
                 api::Signal::Midi,
                 transport.generation,
-            );
+            ) {
+                Started::Recording(recording) => Some(recording),
+                Started::Gone => None,
+                Started::Failed => {
+                    lane.notes_failed = true;
+                    None
+                }
+            };
         }
     }
 
     Ok(())
+}
+
+/// What trying to open a take found.
+enum Started {
+    /// Recording under way.
+    Recording(Recording),
+    /// The track this would have gone on is gone -- not a failure, just
+    /// lost the race with whatever removed it.
+    Gone,
+    /// The file itself could not be opened. Already marked broken through
+    /// [`report_recording_problem`], and the recording and its take are
+    /// left standing rather than removed, so an armed track that could not
+    /// start looks broken instead of indistinguishable from one that never
+    /// tried.
+    Failed,
 }
 
 /// Open a take of one kind on one lane, at `at` on the transport. A lane
@@ -772,11 +956,14 @@ fn start_take(
     format: super::Format,
     signal: api::Signal,
     generation: u32,
-) -> Option<Recording> {
+) -> Started {
     let super::Format { rate, channels, .. } = format;
 
-    let (recording_id, snippet_id) =
-        state.begin_recording(track_id, at, rate, signal, channels, started)?;
+    let Some((recording_id, snippet_id)) =
+        state.begin_recording(track_id, at, rate, signal, channels, started)
+    else {
+        return Started::Gone;
+    };
 
     let stem = file::stem(started, recording_id);
 
@@ -803,16 +990,27 @@ fn start_take(
     let writing = match opened {
         Ok(writing) => writing,
         Err(error) => {
-            tracing::error!(?path, ?error, "Could not start a take");
-            state.remove_snippet(snippet_id);
-            state.remove_recording(recording_id);
-            return None;
+            // Named and finished rather than removed: an empty, finished
+            // take with a problem mark already reads as broken (the same
+            // way a take whose file turned out to hold no audio does), so
+            // this looks like a failed recording instead of nothing having
+            // happened at all.
+            state.name_recording(recording_id, name);
+            report_recording_problem(
+                state,
+                &stem,
+                recording_id,
+                api::ActionRefusal::Failed,
+                &error,
+            );
+            state.finish_recording(recording_id, snippet_id, 0);
+            return Started::Failed;
         }
     };
 
     state.name_recording(recording_id, name);
 
-    Some(Recording {
+    Started::Recording(Recording {
         recording_id,
         snippet_id,
         stem,

@@ -1538,8 +1538,24 @@ async fn handler(
             started: r.started,
             name: r.name.clone(),
             folder: r.folder.clone(),
-            problem: recording_file_problem(shared, r),
+            problem: recording_problem(shared, r),
         })
+    }
+
+    /// **Whether `recording` looks broken, checked the two ways that can be
+    /// true.** A live take whose own start, write, or finish just failed on
+    /// the disk side carries that regardless of whether its file exists --
+    /// see `crate::tracks::store` and `Shared::set_recording_problem` --
+    /// checked first since it is the more specific fact; only once that
+    /// says nothing does this fall back to [`recording_file_problem`]'s
+    /// cheap existence check.
+    fn recording_problem(
+        shared: &shared::SharedState<'_>,
+        recording: &shared::Recording,
+    ) -> Option<api::ActionRefusal> {
+        shared
+            .recording_problem(recording.id)
+            .or_else(|| recording_file_problem(shared, recording))
     }
 
     /// The wire form of one take.
