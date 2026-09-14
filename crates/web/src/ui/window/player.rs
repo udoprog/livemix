@@ -82,7 +82,7 @@ pub(super) struct PlayerOpen {
     target: api::TrackTarget,
     pub(super) token: u64,
     pub(super) state: Option<api::TakePlayerState>,
-    pub(super) error: Option<String>,
+    pub(super) error: Option<api::TakePlayerError>,
     pub(super) waveform: PlayerWaveform,
 }
 
@@ -431,16 +431,17 @@ impl WindowManager {
     /// repair refusal does, so the tracks lane's mark and this player's own
     /// error box agree on which takes are broken, and a retry that hits the
     /// identical failure logs it once rather than again.
-    fn mark_take_problem(&self, item: PlayerItem, error: Option<String>) {
+    fn mark_take_problem(&self, item: PlayerItem, error: Option<api::TakePlayerError>) {
         let Some((recording_id, _)) = self.item_recording(item) else {
             return;
         };
 
-        let Some(message) = error else {
+        let Some(_message) = error else {
             self.global.clear_recording_problem(recording_id);
             return;
         };
 
+        let message = format!("Take player failed: {error:?}");
         if self
             .global
             .report_recording_problem(recording_id, message.clone())

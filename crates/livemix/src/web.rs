@@ -29,6 +29,15 @@ use crate::{Shared, SharedClient, SpectraFrame};
 
 mod moving;
 
+fn take_player_error(error: &anyhow::Error) -> api::TakePlayerError {
+    match error.to_string().as_str() {
+        "Player load was superseded" => api::TakePlayerError::Busy,
+        "Bus has no audio channels" | "Port has no audio channels" => api::TakePlayerError::NoAudio,
+        "No take is loaded" => api::TakePlayerError::Missing,
+        _ => api::TakePlayerError::Failed,
+    }
+}
+
 #[cfg(test)]
 mod concurrent_take_tests;
 
@@ -3133,7 +3142,7 @@ impl ws::Handler for MyHandler {
                 let result = load_take_player(&shared, &request).await;
                 let mut response = shared.take_player(request.target);
                 if let Err(error) = result {
-                    response.error = Some(error.to_string());
+                    response.error = Some(take_player_error(&error));
                 }
                 outgoing.write(response);
             }
@@ -3150,7 +3159,7 @@ impl ws::Handler for MyHandler {
                 let result = shared.control_take_player(request.target, request.command);
                 let mut response = shared.take_player(request.target);
                 if let Err(error) = result {
-                    response.error = Some(error.to_string());
+                    response.error = Some(take_player_error(&error));
                 }
                 outgoing.write(response);
             }

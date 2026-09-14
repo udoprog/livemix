@@ -345,7 +345,7 @@ impl<'a> SharedState<'a> {
         let Some(port) = ports.get(&id) else {
             return api::TakePlayerResponse {
                 player: None,
-                error: Some("No such port".into()),
+                error: Some(api::TakePlayerError::Missing),
             };
         };
         api::TakePlayerResponse {

@@ -338,7 +338,7 @@ impl WindowManager {
                     class="tracks-take-player-status error"
                     data-test="take-player-error"
                 >
-                    {error.clone()}
+                    {format!("{error:?}")}
                 </span>
             </span>
         }

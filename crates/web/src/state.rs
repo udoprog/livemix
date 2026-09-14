@@ -3893,7 +3893,7 @@ impl Global {
                                     state.errors.emit(Error::bare(message))
                                 }
                             }
-                            Err(error) => {
+                            Err(_error) => {
                                 state.errors.emit(Error::new(Message::UpdatingMix, error))
                             }
                         }
@@ -4403,7 +4403,7 @@ impl Global {
                             .and_then(|packet| packet.decode::<api::EditNotesBatchResponse>())
                         {
                             Ok(response) => on_taken.emit(response.taken),
-                            Err(error) => {
+                            Err(_error) => {
                                 state.errors.emit(Error::new(Message::UpdatingMix, error));
                                 on_taken.emit(vec![false; count]);
                             }
@@ -4455,7 +4455,7 @@ impl Global {
 
                         match result.and_then(|packet| packet.decode::<api::DrawTakeResponse>()) {
                             Ok(response) => on_taken.emit(response.taken),
-                            Err(error) => {
+                            Err(_error) => {
                                 state.errors.emit(Error::new(Message::Painting, error));
                                 on_taken.emit(false);
                             }
@@ -5734,7 +5734,7 @@ impl Global {
                                 // would defeat that.
                                 on_state.emit(api::TakePlayerResponse {
                                     player: None,
-                                    error: Some(error.to_string()),
+                                    error: Some(api::TakePlayerError::Failed),
                                 });
                             }
                         }
@@ -5783,7 +5783,7 @@ impl Global {
                                 // same failure once rather than on every poll.
                                 on_state.emit(api::TakePlayerResponse {
                                     player: None,
-                                    error: Some(error.to_string()),
+                                    error: Some(api::TakePlayerError::Failed),
                                 });
                             }
                         }
@@ -5833,7 +5833,7 @@ impl Global {
                                 // time.
                                 on_state.emit(api::TakePlayerResponse {
                                     player: None,
-                                    error: Some(error.to_string()),
+                                    error: Some(api::TakePlayerError::Failed),
                                 });
                             }
                         }

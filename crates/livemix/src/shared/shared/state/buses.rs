@@ -277,7 +277,7 @@ impl<'a> SharedState<'a> {
         let Some(bus) = buses.get(&id) else {
             return api::TakePlayerResponse {
                 player: None,
-                error: Some("No such bus".into()),
+                error: Some(api::TakePlayerError::Missing),
             };
         };
         api::TakePlayerResponse {

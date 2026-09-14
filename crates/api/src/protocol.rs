@@ -864,7 +864,18 @@ pub struct TakePlayerState {
 #[derive(Debug, Encode, Decode)]
 pub struct TakePlayerResponse {
     pub player: Option<TakePlayerState>,
-    pub error: Option<String>,
+    pub error: Option<TakePlayerError>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub enum TakePlayerError {
+    Missing,
+    Busy,
+    Unreadable,
+    NoAudio,
+    UnsupportedChannels,
+    TooLong,
+    Failed,
 }
 
 /// Ask for a take's waveform, from `from` onwards.
