@@ -3401,6 +3401,17 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(edit_notes(&shared, &request).await);
             }
+            api::Request::RecordingHistory => {
+                let Some(request) = incoming.read::<api::RecordingHistoryRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(api::RecordingHistoryResponse {
+                    entries: shared
+                        .recording_history(request.recording_id)
+                        .unwrap_or_default(),
+                });
+            }
             api::Request::DrawTake => {
                 let Some(request) = incoming.read::<api::DrawTakeRequest>() else {
                     return Ok(());

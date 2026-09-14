@@ -976,6 +976,7 @@ pub(crate) struct Recording {
     pub(crate) name: String,
     pub(crate) folder: String,
     pub(crate) removed: bool,
+    pub(crate) history: Vec<api::RecordingHistoryEntry>,
 }
 
 impl Recording {
@@ -1055,6 +1056,7 @@ impl Recording {
             name: self.name.clone(),
             folder: self.folder.clone(),
             removed: self.removed,
+            history: self.history.clone(),
         }
     }
 }

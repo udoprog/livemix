@@ -703,6 +703,7 @@ pub struct Recording {
     /// row -- `file` included -- is kept exactly as it was, so the take
     /// still resolves an id, just not a file that is still there to read.
     pub(crate) removed: bool,
+    pub(crate) history: Vec<api::RecordingHistoryEntry>,
 }
 
 impl Recording {
@@ -1489,6 +1490,7 @@ impl<'a> SharedState<'a> {
                 name: String::new(),
                 folder: String::new(),
                 removed: false,
+                history: Vec::new(),
             },
         );
 
@@ -1539,6 +1541,7 @@ impl<'a> SharedState<'a> {
                 name: String::new(),
                 folder: String::new(),
                 removed: false,
+                history: Vec::new(),
             },
         );
 
@@ -1625,6 +1628,7 @@ impl<'a> SharedState<'a> {
                 name: String::new(),
                 folder: String::new(),
                 removed: false,
+                history: Vec::new(),
             },
         );
 
@@ -3727,6 +3731,17 @@ impl<'a> SharedState<'a> {
     /// What a recording is: its file, and what that file holds.
     pub(crate) fn recording(&self, recording_id: RecordingId) -> Option<Recording> {
         self.inner.recordings.lock().get(&recording_id).cloned()
+    }
+
+    pub(crate) fn recording_history(
+        &self,
+        recording_id: RecordingId,
+    ) -> Option<Vec<api::RecordingHistoryEntry>> {
+        self.inner
+            .recordings
+            .lock()
+            .get(&recording_id)
+            .map(|recording| recording.history.clone())
     }
 
     /// Every recording, for a bulk re-sync and for persistence.

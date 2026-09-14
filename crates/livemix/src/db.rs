@@ -154,6 +154,8 @@ struct Read {
     select_recordings: TypedStatement<(), (RecordingId,)>,
     #[sql = "SELECT recording_id, key, value FROM recording_config"]
     select_recording_config: TypedStatement<(), (RecordingId, ConfigKey, String)>,
+    #[sql = "SELECT recording_id, at, action, outcome FROM recording_history ORDER BY at DESC, id DESC"]
+    select_recording_history: TypedStatement<(), (RecordingId, i64, String, String)>,
     #[sql = "SELECT file, pass, at FROM retired_takes"]
     select_retired_takes: TypedStatement<(), (String, String, i64)>,
 }
@@ -361,6 +363,10 @@ struct Write {
     upsert_recording_config: TypedStatement<(RecordingId, ConfigKey, String), ()>,
     #[sql = "DELETE FROM recordings WHERE id = ?"]
     delete_recording: TypedStatement<(RecordingId,), ()>,
+    #[sql = "DELETE FROM recording_history WHERE recording_id = ?"]
+    delete_recording_history: TypedStatement<(RecordingId,), ()>,
+    #[sql = "INSERT INTO recording_history (recording_id, at, action, outcome) VALUES (?, ?, ?, ?)"]
+    insert_recording_history: TypedStatement<(RecordingId, i64, String, String), ()>,
 
     #[sql = "INSERT INTO retired_takes (file, pass, at) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(file) DO UPDATE SET pass = excluded.pass, at = excluded.at"]
@@ -518,6 +524,10 @@ enum Op {
         value: Value,
     },
     RemoveRecording(RecordingId),
+    ReplaceRecordingHistory {
+        id: RecordingId,
+        entries: Vec<api::RecordingHistoryEntry>,
+    },
 }
 
 /// The last word on one identity: that it is there and should be written down as
@@ -1916,6 +1926,17 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             Op::RemoveRecording(id) => {
                 w.delete_recording.execute((id,))?;
             }
+            Op::ReplaceRecordingHistory { id, entries } => {
+                w.delete_recording_history.execute((id,))?;
+                for entry in entries {
+                    w.insert_recording_history.execute((
+                        id,
+                        entry.at as i64,
+                        musli::json::to_string(&entry.action)?,
+                        musli::json::to_string(&entry.outcome)?,
+                    ))?;
+                }
+            }
         }
     }
 
@@ -1963,6 +1984,7 @@ fn op_name(op: &Op) -> &'static str {
         Op::UpsertRecording { .. } => "UpsertRecording",
         Op::UpsertRecordingConfig { .. } => "UpsertRecordingConfig",
         Op::RemoveRecording(..) => "RemoveRecording",
+        Op::ReplaceRecordingHistory { .. } => "ReplaceRecordingHistory",
     }
 }
 
@@ -2207,6 +2229,11 @@ fn recording_ops(r: &crate::shared::Recording, ops: &mut Vec<Op>) {
             });
         }
     }
+
+    ops.push(Op::ReplaceRecordingHistory {
+        id: r.id,
+        entries: r.history.clone(),
+    });
 }
 
 /// One value of a send, as it is stored. See [`port_value`] for why persistence
@@ -2784,6 +2811,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 name: String::new(),
                 folder: String::new(),
                 removed: false,
+                history: Vec::new(),
             },
         );
     }
@@ -2800,6 +2828,24 @@ fn load_all(r: &mut Read) -> Result<Config> {
         };
 
         recording.set_config(key, &value);
+    }
+
+    let mut q = r.select_recording_history.query()?;
+    while let Some((id, at, action, outcome)) = q.next()? {
+        let Some(recording) = recordings.get_mut(&id) else {
+            continue;
+        };
+        let Ok(action) = musli::json::from_str(&action) else {
+            continue;
+        };
+        let Ok(outcome) = musli::json::from_str(&outcome) else {
+            continue;
+        };
+        recording.history.push(api::RecordingHistoryEntry {
+            at: at.max(0) as u64,
+            action,
+            outcome,
+        });
     }
 
     recordings.retain(|id, r| {
@@ -3055,6 +3101,49 @@ mod tests {
     /// document the component that owns the key decodes.
     fn stored(json: &str) -> Value {
         api::value_from_json(json).expect("a payload is JSON")
+    }
+
+    #[tokio::test]
+    async fn recording_history_round_trips_with_its_recording() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        db.load().await?;
+        let recording_id = RecordingId::new(42);
+        let entries = vec![
+            api::RecordingHistoryEntry {
+                at: 200,
+                action: api::RecordingHistoryAction::Repaired,
+                outcome: api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Missing),
+            },
+            api::RecordingHistoryEntry {
+                at: 100,
+                action: api::RecordingHistoryAction::Checked,
+                outcome: api::RecordingHistoryOutcome::Succeeded,
+            },
+        ];
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![
+                    Op::UpsertRecording { id: recording_id },
+                    Op::UpsertRecordingConfig {
+                        id: recording_id,
+                        key: ConfigField::File.key(),
+                        value: stored(r#""takes/example.wav""#),
+                    },
+                    Op::ReplaceRecordingHistory {
+                        id: recording_id,
+                        entries: entries.clone(),
+                    },
+                ],
+            )?;
+        }
+
+        let loaded = db.load().await?;
+        assert_eq!(loaded.recordings[&recording_id].history, entries);
+        assert_eq!(loaded.recordings[&recording_id].file, "takes/example.wav");
+        Ok(())
     }
 
     use std::sync::atomic::{AtomicU64, Ordering};
