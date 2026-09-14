@@ -965,6 +965,13 @@ pub struct UndoRequest {
     pub redo: bool,
 }
 
+/// Reports how much of a history step the desk could apply.
+#[derive(Debug, Encode, Decode)]
+pub struct UndoResponse {
+    pub applied: bool,
+    pub partial: bool,
+}
+
 #[derive(Debug, Encode, Decode)]
 pub struct SnippetPeaksRequest {
     pub from: u32,

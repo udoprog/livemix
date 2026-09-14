@@ -3871,7 +3871,37 @@ impl Global {
 
     /// Copy a take, leaving the audio alone.
     pub(crate) fn undo(&self, redo: bool) {
-        self.send(Message::UpdatingMix, api::UndoRequest { redo });
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::UndoRequest { redo })
+                .on_raw_packet(Callback::from(move |result: Result<ws::RawPacket, ws::Error>| {
+                    let Some(state) = weak.upgrade() else { return };
+                    state.requests.borrow_mut().remove(&key);
+                    let result = result.and_then(|packet| packet.decode::<api::UndoResponse>());
+                    match result {
+                        Ok(response) if response.partial => state.errors.emit(Error::new(
+                            Message::UpdatingMix,
+                            "Only part of the history step was applied; the rest remains available to retry.",
+                        )),
+                        Ok(response) if !response.applied => state.errors.emit(Error::new(
+                            Message::UpdatingMix,
+                            "The history step could not be applied; nothing changed.",
+                        )),
+                        Ok(_) => {}
+                        Err(error) => state.errors.emit(Error::new(Message::UpdatingMix, error)),
+                    }
+                }))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     pub(crate) fn copy_snippets(&self, snippets: Vec<api::CopySnippetRequest>) {

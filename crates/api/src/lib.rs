@@ -736,7 +736,7 @@ api::define! {
     pub type Undo;
     impl Endpoint for Undo {
         impl Request for UndoRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = UndoResponse;
     }
 
     pub type SetTrackFeed;

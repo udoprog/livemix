@@ -274,6 +274,12 @@ struct Applied {
     retry: Option<Undo>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HistoryResult {
+    pub applied: bool,
+    pub partial: bool,
+}
+
 impl History {
     /// Every recording the history could still bring back. **Every part of a
     /// snippet, not its first**: a crossfaded take names one recording per part,
@@ -1910,34 +1916,53 @@ impl<'a> SharedState<'a> {
     /// truncations. Completion moves only the claimed operation, never a newer
     /// edit that has taken its index. The async lock precedes `note_work` and
     /// neither is reachable from the audio thread.
+    #[cfg(test)]
     pub(crate) async fn undo(&self) -> bool {
-        self.step_history(false).await
+        self.undo_result().await.applied
     }
 
     /// Take one step forward, returning whether any part made progress. See
     /// [`SharedState::undo`] for why one press runs at a time.
+    #[cfg(test)]
     pub(crate) async fn redo(&self) -> bool {
+        self.redo_result().await.applied
+    }
+
+    pub(crate) async fn undo_result(&self) -> HistoryResult {
+        self.step_history(false).await
+    }
+
+    pub(crate) async fn redo_result(&self) -> HistoryResult {
         self.step_history(true).await
     }
 
-    async fn step_history(&self, redo: bool) -> bool {
+    async fn step_history(&self, redo: bool) -> HistoryResult {
         let _held = self.inner.stepping.lock().await;
 
         let step = {
             let mut undo = self.inner.undo.lock();
             let index = if redo {
                 if !undo.can_redo() {
-                    return false;
+                    return HistoryResult {
+                        applied: false,
+                        partial: false,
+                    };
                 }
                 undo.at
             } else {
                 if !undo.can_undo() {
-                    return false;
+                    return HistoryResult {
+                        applied: false,
+                        partial: false,
+                    };
                 }
                 undo.at - 1
             };
             let Some(step) = undo.steps.get(index).cloned() else {
-                return false;
+                return HistoryResult {
+                    applied: false,
+                    partial: false,
+                };
             };
             undo.claim = Some(HistoryClaim {
                 index: Some(index),
@@ -2025,7 +2050,10 @@ impl<'a> SharedState<'a> {
         if changed {
             self.mark_history_dirty();
         }
-        applied
+        HistoryResult {
+            applied,
+            partial: failed && applied,
+        }
     }
 
     /// Each inverse is built only after its change lands. Failed sub-steps keep

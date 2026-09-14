@@ -3173,13 +3173,16 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                if request.redo {
-                    shared.redo().await;
+                let result = if request.redo {
+                    shared.redo_result().await
                 } else {
-                    shared.undo().await;
-                }
+                    shared.undo_result().await
+                };
 
-                outgoing.write(api::Empty);
+                outgoing.write(api::UndoResponse {
+                    applied: result.applied,
+                    partial: result.partial,
+                });
             }
             api::Request::CopySnippet => {
                 let Some(request) = incoming.read::<api::CopySnippetRequest>() else {
