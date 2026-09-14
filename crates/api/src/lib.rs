@@ -874,6 +874,12 @@ api::define! {
         type Response<'de> = LibraryRecordingsResponse;
     }
 
+    pub type RecordingHistory;
+    impl Endpoint for RecordingHistory {
+        impl Request for RecordingHistoryRequest;
+        type Response<'de> = RecordingHistoryResponse;
+    }
+
     pub type RemoveRecording;
     impl Endpoint for RemoveRecording {
         impl Request for RemoveRecordingRequest;

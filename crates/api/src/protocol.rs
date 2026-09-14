@@ -2615,6 +2615,45 @@ pub struct RecordingRemovedEvent {
     pub recording_id: RecordingId,
 }
 
+/// One operation performed on a recording's file.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum RecordingHistoryAction {
+    Checked,
+    Repaired,
+    Rebuilt,
+    Renamed,
+    Retired,
+    Restored,
+}
+
+/// Whether an operation completed and, when it did not, why.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum RecordingHistoryOutcome {
+    Succeeded,
+    Refused(ActionRefusal),
+    Failed,
+}
+
+/// A durable operation record for one recording's file.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub struct RecordingHistoryEntry {
+    pub at: u64,
+    pub action: RecordingHistoryAction,
+    pub outcome: RecordingHistoryOutcome,
+}
+
+#[derive(Debug, Encode, Decode)]
+pub struct RecordingHistoryRequest {
+    pub recording_id: RecordingId,
+}
+
+#[derive(Debug, Encode, Decode)]
+pub struct RecordingHistoryResponse {
+    pub entries: Vec<RecordingHistoryEntry>,
+}
+
 /// A background recording reap failed or recovered for one file.
 #[derive(Debug, Encode, Decode)]
 pub struct RecordingReapEvent {

@@ -414,6 +414,16 @@ CREATE TABLE recording_config (
     PRIMARY KEY (recording_id, key)
 ) STRICT;
 
+-- What has been done to a recording's file.
+CREATE TABLE recording_history (
+    id INTEGER PRIMARY KEY,
+    recording_id INTEGER NOT NULL REFERENCES recordings (id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    reason TEXT
+) STRICT;
+
 -- One take: a collection of recording parts, placed on one lane.
 --
 -- The lane and first recording remain foreign keys. The complete ordered part
