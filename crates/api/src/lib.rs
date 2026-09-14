@@ -4417,6 +4417,20 @@ pub use self::protocol::*;
 mod tests {
     use core::str::FromStr;
 
+    #[test]
+    fn restart_response_round_trips_success_and_refusal() {
+        for response in [
+            super::RestartResponse { refusal: None },
+            super::RestartResponse {
+                refusal: Some(super::RestartRefusal::LaunchFailed),
+            },
+        ] {
+            let bytes = musli::descriptive::to_vec(&response).unwrap();
+            let back: super::RestartResponse = musli::descriptive::from_slice(&bytes).unwrap();
+            assert_eq!(back, response);
+        }
+    }
+
     use super::{
         ActionRefusal, AddGraphLinkRequest, AddPortRequest, BusId, Carries, Channel, ChannelMap,
         Color, ConfigField, DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId,

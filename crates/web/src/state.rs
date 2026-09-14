@@ -1656,6 +1656,10 @@ fn autostart_message(refusal: api::AutostartRefusal) -> Message {
     }
 }
 
+fn restart_message(refusal: Option<api::RestartRefusal>) -> Option<Message> {
+    refusal.map(|_| Message::Restarting)
+}
+
 /// The playhead, and where takes are written.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct GlobalTransport {
@@ -5549,7 +5553,11 @@ impl Global {
                         state.requests.borrow_mut().remove(&key);
                         match result.and_then(|packet| packet.decode::<api::RestartResponse>()) {
                             Ok(response) if response.refusal.is_none() => {}
-                            Ok(_) => state.errors.emit(Error::bare(Message::Restarting)),
+                            Ok(response) => {
+                                if let Some(message) = restart_message(response.refusal) {
+                                    state.errors.emit(Error::bare(message));
+                                }
+                            }
                             Err(error) => state.errors.emit(Error::new(Message::Restarting, error)),
                         }
                     },
