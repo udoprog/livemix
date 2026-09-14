@@ -930,7 +930,23 @@ impl Component for Settings {
                 true
             }
             Msg::RestoreRetired(file) => {
-                let done = ctx.link().callback(|()| Msg::RetiredChanged);
+                let global = self.global.clone();
+                let requested_file = file.clone();
+                let done = ctx.link().callback(move |()| {
+                    // The restore update is attributed to this request and
+                    // is not echoed to this browser. Clear the local mark
+                    // for the recording whose file was restored.
+                    if let Some(id) = global
+                        .recordings()
+                        .borrow()
+                        .values()
+                        .find(|recording| recording.file == requested_file)
+                        .map(|recording| recording.id)
+                    {
+                        global.clear_recording_problem(id);
+                    }
+                    Msg::RetiredChanged
+                });
                 self.global.restore_retired_take(file, done);
                 true
             }

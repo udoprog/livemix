@@ -858,7 +858,14 @@ impl Component for Library {
                     return true;
                 }
 
-                self.global.clear_recording_problem(id);
+                // The server's update is attributed to this request and is
+                // therefore not broadcast back to this socket. Mark the
+                // recording locally so takes on this desk immediately show
+                // that its audio now lives in the retired list.
+                self.global.report_recording_problem(
+                    id,
+                    self.l10n.text("tracks-take-recording-removed").to_string(),
+                );
                 self.ask(ctx);
                 true
             }
