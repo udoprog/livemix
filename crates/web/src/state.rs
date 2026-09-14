@@ -18,6 +18,24 @@ fn classify_track_response<T, E>(
         .and_then(|value| applied(&value).then_some(value).ok_or(message))
 }
 
+enum RevealClassification<E> {
+    Success,
+    Refused(Message),
+    Transport(E),
+}
+
+fn classify_reveal_response<E>(result: Result<api::RevealResponse, E>) -> RevealClassification<E> {
+    match result {
+        Ok(response) if response.revealed => RevealClassification::Success,
+        Ok(response) => RevealClassification::Refused(match response.refusal {
+            Some(api::RevealRefusal::MissingRecording) => Message::RevealMissingRecording,
+            Some(api::RevealRefusal::MissingDirectory) => Message::RevealMissingDirectory,
+            Some(api::RevealRefusal::LaunchFailed) | None => Message::RevealLaunchFailed,
+        }),
+        Err(error) => RevealClassification::Transport(error),
+    }
+}
+
 /// Turn a session response into either its value or an operation-specific
 /// localized error, keeping transport and semantic refusals on one path.
 fn classify_session_response<T, E>(
@@ -5582,17 +5600,51 @@ impl Global {
     /// where it lives.
     #[inline]
     pub(crate) fn reveal_take(&self, recording_id: api::RecordingId) {
-        self.send(
-            Message::RevealingTake,
-            api::RevealTakeRequest { recording_id },
-        );
+        self.reveal_request(api::RevealTakeRequest { recording_id });
     }
 
     /// Ask the server to show where set-aside takes are kept on its own
     /// machine.
     #[inline]
     pub(crate) fn reveal_retired_takes(&self) {
-        self.send(Message::RevealingTake, api::RevealRetiredTakesRequest);
+        self.reveal_request(api::RevealRetiredTakesRequest);
+    }
+
+    fn reveal_request<T>(&self, body: T)
+    where
+        T: musli_web::api::Request + 'static,
+    {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(body)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else { return };
+                        state.requests.borrow_mut().remove(&key);
+                        let response =
+                            result.and_then(|packet| packet.decode::<api::RevealResponse>());
+                        match classify_reveal_response(response) {
+                            RevealClassification::Success => {}
+                            RevealClassification::Refused(message) => {
+                                state.errors.emit(Error::new(message, "reveal refused"));
+                            }
+                            RevealClassification::Transport(error) => state
+                                .errors
+                                .emit(Error::new(Message::RevealLaunchFailed, error)),
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     /// Ask the server to recompute one take's waveform from its audio,
@@ -6779,11 +6831,49 @@ mod tests {
 
     use super::{
         BTreeSet, Bus, Dca, Entry, Fader, Global, HashMap, Peaks, Port, Recording,
-        StripLayoutConfig, autostart_message, classify_session_response, classify_track_response,
-        restart_message, restart_outcome,
+        StripLayoutConfig, autostart_message, classify_reveal_response, classify_session_response,
+        classify_track_response, restart_message, restart_outcome,
     };
     use crate::error::ErrorSink;
     use crate::error::Message;
+
+    #[test]
+    fn reveal_response_classification_maps_every_cause() {
+        let ok = api::RevealResponse {
+            revealed: true,
+            refusal: None,
+        };
+        assert!(matches!(
+            classify_reveal_response::<()>(Ok(ok)),
+            super::RevealClassification::Success
+        ));
+        for (refusal, expected) in [
+            (
+                api::RevealRefusal::MissingRecording,
+                Message::RevealMissingRecording,
+            ),
+            (
+                api::RevealRefusal::MissingDirectory,
+                Message::RevealMissingDirectory,
+            ),
+            (
+                api::RevealRefusal::LaunchFailed,
+                Message::RevealLaunchFailed,
+            ),
+        ] {
+            let classified = classify_reveal_response::<()>(Ok(api::RevealResponse {
+                revealed: false,
+                refusal: Some(refusal),
+            }));
+            assert!(
+                matches!(classified, super::RevealClassification::Refused(message) if message == expected)
+            );
+        }
+        assert!(matches!(
+            classify_reveal_response::<()>(Err(())),
+            super::RevealClassification::Transport(())
+        ));
+    }
 
     #[test]
     fn track_response_classification_covers_transport_refusal_partial_and_success() {

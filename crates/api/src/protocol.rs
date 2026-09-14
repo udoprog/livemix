@@ -2787,6 +2787,20 @@ pub struct RevealTakeRequest {
 #[derive(Debug, Encode, Decode)]
 pub struct RevealRetiredTakesRequest;
 
+#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum RevealRefusal {
+    MissingDirectory,
+    MissingRecording,
+    LaunchFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
+pub struct RevealResponse {
+    pub revealed: bool,
+    pub refusal: Option<RevealRefusal>,
+}
+
 /// **Recompute one take's waveform from its audio, discarding whatever
 /// summary is already there.** Named by recording rather than by take, since
 /// the file a summary is drawn from belongs to the recording and every take

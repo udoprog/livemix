@@ -835,13 +835,13 @@ api::define! {
     pub type RevealTake;
     impl Endpoint for RevealTake {
         impl Request for RevealTakeRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = RevealResponse;
     }
 
     pub type RevealRetiredTakes;
     impl Endpoint for RevealRetiredTakes {
         impl Request for RevealRetiredTakesRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = RevealResponse;
     }
 
     pub type RebuildPeaks;
@@ -4457,10 +4457,11 @@ mod tests {
         MeterMessage, MidiControlKind, MidiMessage, MixId, PEAK_BUCKET, PEAK_LEVELS,
         ParseRawIdError, PluginId, PortId, PortUpdatedEvent, RawId, RecordingReapEvent,
         RemoveRetiredTake, RemoveRetiredTakes, RemoveSessionResponse, RestoreRetiredTake,
-        RetiredTakeResponse, Rule, SendToSessionResponse, SessionId, SessionItem, SessionRefusal,
-        SetAutostartResponse, SetSessionConfigResponse, Signal, StateEvent, Style, SurfaceId,
-        TrackActionRefusal, TrackActionResponse, TrackBatchResponse, TrackCapture, TrackTarget,
-        ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
+        RetiredTakeResponse, RevealRefusal, RevealResponse, Rule, SendToSessionResponse, SessionId,
+        SessionItem, SessionRefusal, SetAutostartResponse, SetSessionConfigResponse, Signal,
+        StateEvent, Style, SurfaceId, TrackActionRefusal, TrackActionResponse, TrackBatchResponse,
+        TrackCapture, TrackTarget, ValueExt, WindowId, peak_bucket, peak_level, spectrum_band,
+        value_from_json,
     };
 
     #[test]
@@ -4512,6 +4513,24 @@ mod tests {
         assert_eq!(TrackCapture::Both.on(a, n), (true, true));
         assert_eq!(TrackCapture::Audio.on(a, n), (true, false));
         assert_eq!(TrackCapture::Notes.on(a, n), (false, true));
+    }
+
+    #[test]
+    fn reveal_responses_round_trip_descriptively() {
+        for refusal in [
+            None,
+            Some(RevealRefusal::MissingDirectory),
+            Some(RevealRefusal::MissingRecording),
+            Some(RevealRefusal::LaunchFailed),
+        ] {
+            let response = RevealResponse {
+                revealed: refusal.is_none(),
+                refusal,
+            };
+            let bytes = musli::descriptive::to_vec(&response).unwrap();
+            let back: RevealResponse = musli::descriptive::from_slice(&bytes).unwrap();
+            assert_eq!(back, response);
+        }
     }
 
     #[test]

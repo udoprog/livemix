@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
+pub type TaskHandle<T> = JoinHandle<T>;
+
 /// What is running, and what to call the next one.
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
     tasks: BTreeMap::new(),

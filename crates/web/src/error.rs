@@ -182,6 +182,9 @@ pub(crate) enum Message {
     PlayingTake,
     #[display("Opening a take's folder")]
     RevealingTake,
+    RevealMissingRecording,
+    RevealMissingDirectory,
+    RevealLaunchFailed,
     #[display("Rebuilding a take's waveform")]
     RebuildingPeaks,
     #[display("Checking a recording's file")]
@@ -262,6 +265,9 @@ impl Message {
             Message::PlayingNote => "err-playing-note",
             Message::PlayingTake => "err-playing-take",
             Message::RevealingTake => "err-revealing-take",
+            Message::RevealMissingRecording => "err-reveal-missing-recording",
+            Message::RevealMissingDirectory => "err-reveal-missing-directory",
+            Message::RevealLaunchFailed => "err-reveal-launch-failed",
             Message::RebuildingPeaks => "err-rebuilding-peaks",
             Message::CheckingRecording => "err-checking-recording",
             Message::RepairingRecording => "err-repairing-recording",

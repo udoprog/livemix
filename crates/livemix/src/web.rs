@@ -2899,11 +2899,39 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                if let Some(dir) = take_directory(&shared, request.recording_id) {
-                    browser::reveal(&dir);
-                }
-
-                outgoing.write(api::Empty);
+                let response = if shared.track_files().is_unset() {
+                    api::RevealResponse {
+                        revealed: false,
+                        refusal: Some(api::RevealRefusal::MissingDirectory),
+                    }
+                } else if let Some(dir) = take_directory(&shared, request.recording_id) {
+                    match browser::reveal(&dir).await {
+                        Ok(Ok(())) => api::RevealResponse {
+                            revealed: true,
+                            refusal: None,
+                        },
+                        Ok(Err(error)) => {
+                            tracing::warn!(?error, "Revealing take folder");
+                            api::RevealResponse {
+                                revealed: false,
+                                refusal: Some(api::RevealRefusal::LaunchFailed),
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(?error, "Revealing take folder task");
+                            api::RevealResponse {
+                                revealed: false,
+                                refusal: Some(api::RevealRefusal::LaunchFailed),
+                            }
+                        }
+                    }
+                } else {
+                    api::RevealResponse {
+                        revealed: false,
+                        refusal: Some(api::RevealRefusal::MissingRecording),
+                    }
+                };
+                outgoing.write(response);
             }
             api::Request::RebuildPeaks => {
                 let Some(request) = incoming.read::<api::RebuildPeaksRequest>() else {
@@ -2938,11 +2966,35 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 }
 
-                browser::reveal(&crate::tracks::retired::directory(
-                    &shared.tracks_directory(),
-                ));
-
-                outgoing.write(api::Empty);
+                let directory = crate::tracks::retired::directory(&shared.tracks_directory());
+                let response = if !directory.is_dir() {
+                    api::RevealResponse {
+                        revealed: false,
+                        refusal: Some(api::RevealRefusal::MissingDirectory),
+                    }
+                } else {
+                    match browser::reveal(&directory).await {
+                        Ok(Ok(())) => api::RevealResponse {
+                            revealed: true,
+                            refusal: None,
+                        },
+                        Ok(Err(error)) => {
+                            tracing::warn!(?error, "Revealing retired takes folder");
+                            api::RevealResponse {
+                                revealed: false,
+                                refusal: Some(api::RevealRefusal::LaunchFailed),
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(?error, "Revealing retired takes folder task");
+                            api::RevealResponse {
+                                revealed: false,
+                                refusal: Some(api::RevealRefusal::LaunchFailed),
+                            }
+                        }
+                    }
+                };
+                outgoing.write(response);
             }
             api::Request::SetRecordingConfig => {
                 let Some(request) = incoming.read::<api::SetRecordingConfigRequest>() else {
