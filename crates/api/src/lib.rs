@@ -865,7 +865,7 @@ api::define! {
     pub type SetRecordingConfig;
     impl Endpoint for SetRecordingConfig {
         impl Request for SetRecordingConfigRequest;
-        type Response<'de> = Empty;
+        type Response<'de> = SetRecordingConfigResponse;
     }
 
     pub type LibraryRecordings;

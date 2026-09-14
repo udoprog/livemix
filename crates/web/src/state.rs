@@ -6067,18 +6067,17 @@ impl Global {
             return;
         }
 
+        let previous = self
+            .recordings()
+            .borrow()
+            .get(&recording_id)
+            .map(|r| r.name.clone());
+
         if let Some(r) = self.recordings().borrow_mut().get_mut(&recording_id) {
             r.name = name.clone();
         }
 
-        self.send(
-            Message::UpdatingLibrary,
-            api::SetRecordingConfigRequest {
-                recording_id,
-                key: api::ConfigField::Name.key(),
-                value: api::Value::from(name),
-            },
-        );
+        self.send_recording_config(recording_id, api::ConfigField::Name, name, previous);
     }
 
     /// File a recording under a library folder, or empty to take it out of
@@ -6096,18 +6095,84 @@ impl Global {
             return;
         }
 
+        let previous = self
+            .recordings()
+            .borrow()
+            .get(&recording_id)
+            .map(|r| r.folder.clone());
+
         if let Some(r) = self.recordings().borrow_mut().get_mut(&recording_id) {
             r.folder = folder.clone();
         }
 
-        self.send(
-            Message::UpdatingLibrary,
-            api::SetRecordingConfigRequest {
-                recording_id,
-                key: api::ConfigField::Folder.key(),
-                value: api::Value::from(folder),
-            },
-        );
+        self.send_recording_config(recording_id, api::ConfigField::Folder, folder, previous);
+    }
+
+    /// Send an optimistic library edit and restore its old value when the
+    /// server rejects it, while leaving a concurrent server update untouched.
+    fn send_recording_config(
+        &self,
+        recording_id: RecordingId,
+        field: api::ConfigField,
+        value: String,
+        previous: Option<String>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let optimistic = value.clone();
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::SetRecordingConfigRequest {
+                    recording_id,
+                    key: field.key(),
+                    value: api::Value::from(value),
+                })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else { return };
+                        state.requests.borrow_mut().remove(&key);
+                        match result
+                            .and_then(|packet| packet.decode::<api::SetRecordingConfigResponse>())
+                        {
+                            Ok(response) if response.changed => {}
+                            Ok(response) => {
+                                if let Some(recording) =
+                                    state.recordings.borrow_mut().get_mut(&recording_id)
+                                    && ((field == api::ConfigField::Name
+                                        && recording.name == optimistic)
+                                        || (field == api::ConfigField::Folder
+                                            && recording.folder == optimistic))
+                                {
+                                    if field == api::ConfigField::Name {
+                                        recording.name = previous.clone().unwrap_or_default();
+                                    } else {
+                                        recording.folder = previous.clone().unwrap_or_default();
+                                    }
+                                }
+                                let refusal = response
+                                    .refusal
+                                    .map(|r| format!("{r:?}"))
+                                    .unwrap_or_else(|| "unknown reason".into());
+                                state.errors.emit(Error::new(
+                                    Message::UpdatingLibrary,
+                                    format!("Recording update refused: {refusal}"),
+                                ));
+                            }
+                            Err(error) => state
+                                .errors
+                                .emit(Error::new(Message::UpdatingLibrary, error)),
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     /// Ask for every recording the desk holds, whether or not a live take

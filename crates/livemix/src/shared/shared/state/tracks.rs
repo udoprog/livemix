@@ -3389,20 +3389,21 @@ impl<'a> SharedState<'a> {
         recording_id: RecordingId,
         key: ConfigKey,
         value: Value,
-    ) {
+    ) -> bool {
         {
             let mut recordings = self.inner.recordings.lock();
 
             let Some(recording) = recordings.get_mut(&recording_id) else {
-                return;
+                return false;
             };
 
             if !recording.set_config(key, &value) {
-                return;
+                return false;
             }
         }
 
         self.notify(ClientEvent::RecordingUpdated(recording_id));
+        true
     }
 
     /// Every recording the desk holds, whether or not a live take still plays

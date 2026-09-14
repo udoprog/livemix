@@ -2837,8 +2837,19 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_recording_config(request.recording_id, request.key, request.value);
-                outgoing.write(api::Empty);
+                let changed =
+                    shared.set_recording_config(request.recording_id, request.key, request.value);
+                outgoing.write(api::SetRecordingConfigResponse {
+                    changed,
+                    refusal: if changed {
+                        None
+                    } else {
+                        shared
+                            .recording(request.recording_id)
+                            .map(|_| api::ActionRefusal::Failed)
+                            .or(Some(api::ActionRefusal::Missing))
+                    },
+                });
             }
             api::Request::LibraryRecordings => {
                 if incoming.read::<api::LibraryRecordingsRequest>().is_none() {

@@ -2859,6 +2859,23 @@ pub struct SetRecordingConfigRequest {
     pub value: Value,
 }
 
+/// Whether a recording rename or filing was applied, and why not when the
+/// recording disappeared or the requested field/value was rejected.
+#[derive(Debug, Encode, Decode)]
+pub struct SetRecordingConfigResponse {
+    pub changed: bool,
+    pub refusal: Option<ActionRefusal>,
+}
+
+impl Default for SetRecordingConfigResponse {
+    fn default() -> Self {
+        Self {
+            changed: false,
+            refusal: Some(ActionRefusal::Failed),
+        }
+    }
+}
+
 /// Ask for every recording the desk holds, whether or not a live take still
 /// plays it.
 #[derive(Debug, Encode, Decode)]
