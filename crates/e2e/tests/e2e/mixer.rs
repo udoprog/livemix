@@ -2598,7 +2598,7 @@ pub async fn a_strips_capabilities_have_one_clear_heading(
     _: &mut Session,
 ) -> Result<()> {
     const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const CARRIES: &str = "[data-window='config'] .form-heading";
+    const CARRIES: &str = "[data-window='config'] [data-test='config-carries']";
     const AUDIO_LABEL: &str =
         "[data-window='config'] [data-test='setting-config-layout'] .form-label";
     const MIDI_LABEL: &str =

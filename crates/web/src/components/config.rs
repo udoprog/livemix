@@ -932,7 +932,7 @@ impl Component for Config {
             let carries_fields = (audio_fields.is_some() || midi_fields.is_some()).then(|| {
                 html! {
                     <>
-                        {form::heading(&self.l10n, "config-carries", None)}
+                        {form::heading_with_test(&self.l10n, "config-carries", "config-carries", None)}
                         {audio_fields}
                         {midi_fields}
                     </>
