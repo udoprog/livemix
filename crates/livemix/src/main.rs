@@ -1,6 +1,7 @@
 #![cfg_attr(all(not(feature = "cli"), windows), windows_subsystem = "windows")]
 
 use std::env;
+use std::io::Read;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -66,6 +67,10 @@ fn report_panics() {
 }
 
 fn main() -> Result<()> {
+    if env::var_os("LIVEMIX_RESTART_WAIT").is_some() {
+        wait_restart_parent(&mut std::io::stdin()).context("Waiting for the previous process")?;
+    }
+
     let logs = livemix::logging::init();
 
     report_panics();
@@ -95,6 +100,38 @@ fn main() -> Result<()> {
     match result? {
         Exit::Quit => Ok(()),
         Exit::Restart => restart(&exe),
+    }
+}
+
+fn wait_restart_parent(reader: &mut impl Read) -> std::io::Result<()> {
+    let mut buffer = [0u8; 1];
+    while reader.read(&mut buffer)? != 0 {}
+    Ok(())
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::wait_restart_parent;
+    use std::io;
+    use std::sync::mpsc;
+    use std::thread;
+
+    struct Gate(mpsc::Receiver<()>);
+    impl io::Read for Gate {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            self.0
+                .recv()
+                .map(|_| 0)
+                .map_err(|_| io::ErrorKind::UnexpectedEof.into())
+        }
+    }
+
+    #[test]
+    fn restart_wait_gate_blocks_until_parent_closes() {
+        let (tx, rx) = mpsc::channel();
+        let join = thread::spawn(move || wait_restart_parent(&mut Gate(rx)));
+        assert!(tx.send(()).is_ok());
+        assert!(join.join().unwrap().is_ok());
     }
 }
 

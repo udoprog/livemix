@@ -4252,6 +4252,17 @@ mod tests {
     use super::take_player_error;
 
     #[test]
+    fn restart_launch_rejects_missing_executable() {
+        let error = super::launch_restart_with(
+            "/definitely/missing/livemix",
+            std::iter::empty::<std::ffi::OsString>(),
+        )
+        .err()
+        .expect("missing executable must refuse");
+        assert!(error.to_string().contains("No such file"));
+    }
+
+    #[test]
     fn autostart_failure_causes_are_categorized() {
         assert_eq!(
             super::autostart_refusal(autostart::SetFailure::WritingEntry),
