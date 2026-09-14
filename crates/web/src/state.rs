@@ -5710,7 +5710,12 @@ impl Global {
                         state.requests.borrow_mut().remove(&key);
                         match result.and_then(|packet| packet.decode::<api::RetiredTakeResponse>())
                         {
-                            Ok(response) => done.emit(response),
+                            Ok(response) => {
+                                if response.refusal.is_some() {
+                                    state.errors.emit(Error::bare(message));
+                                }
+                                done.emit(response);
+                            }
                             Err(error) => state.errors.emit(Error::new(message, error)),
                         }
                     },
