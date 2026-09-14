@@ -22,9 +22,7 @@ use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{L10n, args};
 use crate::state::recording_player_target;
-use crate::ui::{
-    ContextMenu, MenuItem, OpenWindows, ProblemMark, SizeWatch, TakeFolder, TakeLocation,
-};
+use crate::ui::{ContextMenu, MenuItem, OpenWindows, ProblemMark, SizeWatch};
 
 /// Below this, the entity table's columns cannot hold what they are asked to
 /// any more, and read a row down instead of across. A docked library is
@@ -399,6 +397,7 @@ impl Library {
 
         let playable =
             !recording.signal.is_midi() && recording_player_target(&self.global, id).is_some();
+        let placeable = recording.frames > 0 && !recording.file.is_empty();
         let onname = link.callback(move |name| Msg::SetName(id, name));
         let onfolder = link.callback(move |folder| Msg::SetFolder(id, folder));
 
@@ -488,7 +487,7 @@ impl Library {
         });
 
         html! {
-            <article class="library-card" data-test="library-row" data-recording-id={id.to_string()} tabindex="0" draggable={playable.then_some(AttrValue::from("true"))} key={id.to_string()} {oncontextmenu} onkeydown={onmenukey} ondragstart={ondragstart}>
+            <article class="library-card" data-test="library-row" data-recording-id={id.to_string()} tabindex="0" draggable={placeable.then_some(AttrValue::from("true"))} key={id.to_string()} {oncontextmenu} onkeydown={onmenukey} ondragstart={ondragstart}>
                 <span class="entity-name">
                     <TextInput
                         value={recording.name.clone()}
@@ -524,6 +523,11 @@ impl Library {
                     if playable {
                         <button type="button" class="btn" data-test="library-play" title={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
                             <icon name="play" />
+                        </button>
+                    }
+                    if !recording.signal.is_midi() {
+                        <button type="button" class="btn" data-test="library-rebuild" title={self.l10n.text("library-rebuild")} onclick={link.callback(move |_: MouseEvent| Msg::RebuildPeaks(id))}>
+                            <icon name="arrow-path" />
                         </button>
                     }
                     if let Some(problem) = problem {
@@ -563,6 +567,7 @@ impl Library {
             return html! {};
         };
         let link = ctx.link();
+        let global = self.global.clone();
         let checkable = !recording.signal.is_midi();
         let playable =
             !recording.signal.is_midi() && recording_player_target(&self.global, id).is_some();
@@ -592,10 +597,11 @@ impl Library {
                         <MenuItem test={Some(AttrValue::from("library-rebuild"))} disabled={rebuilding} title={Some(self.l10n.text(if rebuilding { "library-rebuild-running" } else { "library-rebuild" }))} onclick={link.callback(move |_| Msg::RebuildPeaks(id))}><icon name="arrow-path" />{self.l10n.text("library-rebuild")}</MenuItem>
                         <MenuItem test={Some(AttrValue::from("library-check"))} disabled={checking} title={Some(check_title)} onclick={link.callback(move |_| Msg::Check(id))}><icon name="check" />{self.l10n.text("library-check")}</MenuItem>
                     }
-                    <MenuItem test={Some(AttrValue::from("library-reveal"))} onclick={link.callback(move |_| Msg::Menu(None))}><TakeLocation path={self.path(&recording.file)} folder={TakeFolder::Recording(id)} copy_test="library-copy-path" reveal_test="library-reveal" /></MenuItem>
-                    if needs_rewrite { <MenuItem danger={true} test={Some(AttrValue::from("library-repair"))} onclick={link.callback(move |_| Msg::ArmRepair(Some(id)))}><icon name="exclamation-triangle" />{self.l10n.text("library-repair")}</MenuItem> }
+                    <MenuItem test={Some(AttrValue::from("library-copy-path"))} onclick={link.callback({ let path = self.path(&recording.file); move |_| { crate::ui::copy(&path); Msg::Menu(None) } })}><icon name="clipboard-document" />{self.l10n.text("tracks-take-copy-path")}</MenuItem>
+                    <MenuItem test={Some(AttrValue::from("library-reveal"))} onclick={link.callback(move |_| { global.reveal_take(id); Msg::Menu(None) })}><icon name="folder-open" />{self.l10n.text("tracks-take-reveal")}</MenuItem>
+                    if needs_rewrite { <MenuItem node_ref={self.repair_anchor.clone()} danger={true} test={Some(AttrValue::from("library-repair"))} onclick={link.callback(move |_| Msg::ArmRepair(Some(id)))}><icon name="exclamation-triangle" />{self.l10n.text("library-repair")}</MenuItem> }
                     if needs_fix { <MenuItem test={Some(AttrValue::from("library-fix"))} onclick={link.callback(move |_| Msg::Repair(id))}><icon name="check" />{self.l10n.text("library-fix-hint")}</MenuItem> }
-                    <MenuItem danger={true} test={Some(AttrValue::from("library-remove"))} disabled={removing} title={Some(self.l10n.text(if removing { "library-remove-running" } else { "library-remove-hint" }))} onclick={link.callback(move |_| Msg::ArmRemove(Some(id)))}><icon name="trash" />{self.l10n.text("library-remove-hint")}</MenuItem>
+                    <MenuItem node_ref={self.remove_anchor.clone()} danger={true} test={Some(AttrValue::from("library-remove"))} disabled={removing} title={Some(self.l10n.text(if removing { "library-remove-running" } else { "library-remove-hint" }))} onclick={link.callback(move |_| Msg::ArmRemove(Some(id)))}><icon name="trash" />{self.l10n.text("library-remove-hint")}</MenuItem>
                 </menu-group>
             </ContextMenu>
         }
