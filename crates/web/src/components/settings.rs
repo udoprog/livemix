@@ -964,11 +964,7 @@ impl Component for Settings {
                 false
             }
             Msg::RetiredResult(file, response) => {
-                update_retired_problem(
-                    &mut self.retired_problems,
-                    &file,
-                    response.refusal.is_some(),
-                );
+                update_retired_problem(&mut self.retired_problems, &file, response.refusal);
                 self.ask_retired(ctx);
                 true
             }
@@ -1082,13 +1078,21 @@ impl Component for Settings {
 fn update_retired_problem(
     map: &mut HashMap<String, &'static str>,
     file: &str,
-    failed: bool,
+    refusal: Option<api::ActionRefusal>,
 ) -> bool {
-    if failed {
-        map.insert(file.to_owned(), "retired-operation-failed")
+    if let Some(refusal) = refusal {
+        map.insert(file.to_owned(), retired_refusal_key(refusal))
             .is_none()
     } else {
         map.remove(file).is_some()
+    }
+}
+
+fn retired_refusal_key(refusal: api::ActionRefusal) -> &'static str {
+    match refusal {
+        api::ActionRefusal::Missing => "retired-error-missing",
+        api::ActionRefusal::Busy => "retired-error-busy",
+        _ => "retired-error-failed",
     }
 }
 
@@ -4056,10 +4060,18 @@ mod retired_problem_tests {
     #[test]
     fn retired_problem_is_deduplicated_and_cleared() {
         let mut map = HashMap::new();
-        assert!(update_retired_problem(&mut map, "a.wav", true));
-        assert!(!update_retired_problem(&mut map, "a.wav", true));
-        assert_eq!(map.get("a.wav"), Some(&"retired-operation-failed"));
-        assert!(update_retired_problem(&mut map, "a.wav", false));
+        assert!(update_retired_problem(
+            &mut map,
+            "a.wav",
+            Some(api::ActionRefusal::Missing)
+        ));
+        assert!(!update_retired_problem(
+            &mut map,
+            "a.wav",
+            Some(api::ActionRefusal::Missing)
+        ));
+        assert_eq!(map.get("a.wav"), Some(&"retired-error-missing"));
+        assert!(update_retired_problem(&mut map, "a.wav", None));
         assert!(map.is_empty());
     }
 }

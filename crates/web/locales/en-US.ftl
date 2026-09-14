@@ -2549,3 +2549,6 @@ shortcuts-resize-cell = Resize a control while the surface is unlocked
 shortcuts-open-menu = Open the context menu
 shortcuts-walk-menu = Navigate menu items
 shortcuts-close-menu = Close the menu
+retired-error-missing = This retired take is no longer available.
+retired-error-busy = This retired-take operation is already in progress.
+retired-error-failed = Livemix could not complete this retired-take operation.
