@@ -1461,6 +1461,12 @@ pub async fn a_takes_recording_missing_from_disk_is_marked_broken_without_trying
 
     driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
 
+    let hover = driver.find_one_by(TAKE).await?.attr("title").await?;
+    ensure!(
+        !hover.is_empty(),
+        "hovering the take names no reason it looks broken"
+    );
+
     // A docked window is ~320px wide, and that is where a mark this small
     // would go unnoticed first. Close the config window import_take left
     // open (reload restores it too), or it -- not the tracks pane -- is

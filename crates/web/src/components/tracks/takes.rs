@@ -93,7 +93,7 @@ impl Tracks {
             .is_some_and(|r| graph != 0 && r.rate != 0 && r.rate != graph);
 
         let fits = self.fits(track, snippet);
-        let problem = self.take_problem(snippet, recording.as_ref()).is_some();
+        let problem = self.take_problem(snippet, recording.as_ref());
 
         let class = classes!(
             "tracks-take",
@@ -101,7 +101,7 @@ impl Tracks {
             snippet.recording.then_some("recording"),
             stale.then_some("stale"),
             (!fits).then_some("mismatched"),
-            problem.then_some("no-audio"),
+            problem.is_some().then_some("no-audio"),
             snippet.muted.then_some("muted"),
         );
 
@@ -117,7 +117,7 @@ impl Tracks {
 
         let shadow = self.shadowed(track, snippet);
 
-        let title = self.take_title(track, snippet, at, fits, !shadow.is_empty());
+        let title = self.take_title(track, snippet, at, fits, !shadow.is_empty(), problem);
 
         html! {
             <section
@@ -256,6 +256,7 @@ impl Tracks {
         at: u64,
         fits: bool,
         shadowed: bool,
+        problem: Option<AttrValue>,
     ) -> AttrValue {
         let len = snippet.len();
         let rate = self.rate();
@@ -274,6 +275,7 @@ impl Tracks {
             && held.name == track.name
             && held.mismatch == mismatch
             && held.shadowed == shadowed
+            && held.problem == problem
         {
             return held.title.clone();
         }
@@ -297,6 +299,11 @@ impl Tracks {
             built.push_str(&self.l10n.text("tracks-take-shadowed"));
         }
 
+        if let Some(problem) = &problem {
+            built.push_str(". ");
+            built.push_str(problem);
+        }
+
         let title = AttrValue::from(built);
 
         titles.insert(
@@ -308,6 +315,7 @@ impl Tracks {
                 name: track.name.clone(),
                 mismatch,
                 shadowed,
+                problem,
                 title: title.clone(),
             },
         );

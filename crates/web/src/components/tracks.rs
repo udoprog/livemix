@@ -648,6 +648,7 @@ struct TakeTitle {
     name: String,
     mismatch: Option<(usize, usize, String)>,
     shadowed: bool,
+    problem: Option<AttrValue>,
     title: AttrValue,
 }
 
