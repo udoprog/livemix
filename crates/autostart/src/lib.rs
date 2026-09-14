@@ -69,6 +69,10 @@ pub struct SetError {
 }
 
 impl SetError {
+    pub fn new(kind: SetFailure, source: anyhow::Error) -> Self {
+        Self { kind, source }
+    }
+
     pub fn kind(&self) -> SetFailure {
         self.kind
     }
@@ -133,26 +137,7 @@ impl Autostart {
 
     /// Install or remove the autostart entry.
     pub async fn set(&self, enabled: bool) -> Result<(), SetError> {
-        platform::set(self, enabled).await.map_err(|source| {
-            let kind = source
-                .chain()
-                .map(ToString::to_string)
-                .find_map(|cause| {
-                    if cause.starts_with("Resolving the executable") {
-                        Some(SetFailure::ResolvingExecutable)
-                    } else if cause.starts_with("Creating ") {
-                        Some(SetFailure::CreatingDirectory)
-                    } else if cause.starts_with("Writing ") {
-                        Some(SetFailure::WritingEntry)
-                    } else if cause.starts_with("Removing ") {
-                        Some(SetFailure::RemovingEntry)
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(SetFailure::Failed);
-            SetError { kind, source }
-        })
+        platform::set(self, enabled).await
     }
 
     pub(crate) fn id(&self) -> &str {
