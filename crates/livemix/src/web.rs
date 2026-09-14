@@ -42,8 +42,8 @@ fn take_player_error(error: &anyhow::Error) -> api::TakePlayerError {
     }
 }
 
-fn autostart_refusal(error: &autostart::SetError) -> api::AutostartRefusal {
-    match error.kind() {
+fn autostart_refusal(kind: autostart::SetFailure) -> api::AutostartRefusal {
+    match kind {
         autostart::SetFailure::ResolvingExecutable => api::AutostartRefusal::ResolvingExecutable,
         autostart::SetFailure::CreatingDirectory => api::AutostartRefusal::CreatingDirectory,
         autostart::SetFailure::WritingEntry => api::AutostartRefusal::WritingEntry,
@@ -2720,7 +2720,7 @@ impl ws::Handler for MyHandler {
                                 "Failed to set autostart to {}: {error}",
                                 request.enabled
                             );
-                            Some(autostart_refusal(&error))
+                            Some(autostart_refusal(error.kind()))
                         }
                     },
                 };
@@ -4242,11 +4242,11 @@ mod tests {
     #[test]
     fn autostart_failure_causes_are_categorized() {
         assert_eq!(
-            super::autostart_refusal(&anyhow::anyhow!("Writing /tmp/a.desktop")),
+            super::autostart_refusal(autostart::SetFailure::WritingEntry),
             api::AutostartRefusal::WritingEntry
         );
         assert_eq!(
-            super::autostart_refusal(&anyhow::anyhow!("unexpected failure")),
+            super::autostart_refusal(autostart::SetFailure::Failed),
             api::AutostartRefusal::Failed
         );
     }
