@@ -2244,7 +2244,7 @@ impl Config {
             Ok(request) => request,
             Err(error) => {
                 self.errors
-                    .emit(Error::new(Message::Importing, format!("{error:?}")));
+                    .emit(Error::new(Message::ImportingConfig, format!("{error:?}")));
                 return;
             }
         };
@@ -2253,7 +2253,7 @@ impl Config {
 
         if let Err(error) = request.open_with_async("POST", &url, true) {
             self.errors
-                .emit(Error::new(Message::Importing, format!("{error:?}")));
+                .emit(Error::new(Message::ImportingConfig, format!("{error:?}")));
             return;
         }
 
@@ -2272,7 +2272,7 @@ impl Config {
 
         if let Err(error) = request.send_with_opt_blob(Some(file)) {
             self.errors
-                .emit(Error::new(Message::Importing, format!("{error:?}")));
+                .emit(Error::new(Message::ImportingConfig, format!("{error:?}")));
         }
     }
 }

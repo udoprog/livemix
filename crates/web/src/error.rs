@@ -130,6 +130,8 @@ pub(crate) enum Message {
     ForcingQuantum,
     #[display("Importing a take")]
     Importing,
+    #[display("Importing session configuration")]
+    ImportingConfig,
     #[display("Import needs a recordings folder")]
     ImportNoDirectory,
     #[display("The file is not a supported take")]
@@ -202,6 +204,7 @@ impl Message {
             Message::UpdatingSession => "err-updating-session",
             Message::ForcingQuantum => "err-forcing-quantum",
             Message::Importing => "err-importing",
+            Message::ImportingConfig => "err-importing-config",
             Message::ImportNoDirectory => "err-import-no-directory",
             Message::ImportInvalidTake => "err-import-invalid-take",
             Message::ImportNoLane => "err-import-no-lane",
