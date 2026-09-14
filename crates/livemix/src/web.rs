@@ -2901,10 +2901,11 @@ impl ws::Handler for MyHandler {
 
                 let directory =
                     (!shared.track_files().is_unset()).then(|| shared.tracks_directory());
-                let response = if let Ok(dir) =
-                    reveal_take_target(shared.recording(request.recording_id).is_some(), directory)
-                {
-                    match browser::reveal(&dir).await {
+                let response = match reveal_take_target(
+                    shared.recording(request.recording_id).is_some(),
+                    directory,
+                ) {
+                    Ok(dir) => match browser::reveal(&dir).await {
                         Ok(Ok(())) => api::RevealResponse {
                             revealed: true,
                             refusal: None,
@@ -2923,17 +2924,11 @@ impl ws::Handler for MyHandler {
                                 refusal: Some(api::RevealRefusal::LaunchFailed),
                             }
                         }
-                    }
-                } else if shared.recording(request.recording_id).is_none() {
-                    api::RevealResponse {
+                    },
+                    Err(refusal) => api::RevealResponse {
                         revealed: false,
-                        refusal: Some(api::RevealRefusal::MissingRecording),
-                    }
-                } else {
-                    api::RevealResponse {
-                        revealed: false,
-                        refusal: Some(api::RevealRefusal::MissingDirectory),
-                    }
+                        refusal: Some(refusal),
+                    },
                 };
                 outgoing.write(response);
             }
@@ -3726,20 +3721,6 @@ async fn snippet_notes(
     }
 }
 
-/// **Where a take's recording lives, resolved from its own id.** `None` for
-/// an id that names no take - the caller reveals nothing rather than opening
-/// a directory nobody asked about, which is what keeps a client that can only
-/// ever name a take from steering `browser::reveal` anywhere else. Split out
-/// of the `RevealTake` request handler so this resolution is checkable
-/// without shelling out to a real desktop opener the way that handler does.
-fn take_directory(
-    shared: &shared::SharedState<'_>,
-    recording_id: api::RecordingId,
-) -> Option<std::path::PathBuf> {
-    shared.recording(recording_id)?;
-    Some(shared.tracks_directory())
-}
-
 fn reveal_take_target(
     recording_exists: bool,
     directory: Option<std::path::PathBuf>,
@@ -4378,7 +4359,7 @@ mod tests {
     }
     use super::{
         Export, check_recording, rebuild_peaks, recording_file_problem, remove_recording,
-        repair_recording, restore_retired_take, reveal_take_target, take_directory,
+        repair_recording, restore_retired_take, reveal_take_target,
     };
 
     #[test]
@@ -4642,34 +4623,6 @@ mod tests {
             results.iter().all(|&answered| answered),
             "the race for the broken summary must not cost any asker its own answer: {results:?}"
         );
-    }
-
-    /// **A reveal request names a take, never a path, and the server is the
-    /// only one that turns one into the other.** A recording that exists
-    /// resolves to the one directory every live take's file already sits in;
-    /// an id naming nothing - the shape a client sending anything but a real
-    /// take's id would take - resolves to nothing, so `RevealTake` never asks
-    /// `browser::reveal` to open a directory nobody asked about.
-    #[tokio::test]
-    async fn a_reveal_request_resolves_only_a_take_that_exists() {
-        let config = crate::config::Config::new();
-        let memory = std::sync::Arc::new(crate::storage::Memory::new());
-        let shared = crate::shared::Shared::from_config(&config, memory).unwrap();
-        let state = shared.shared();
-
-        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
-
-        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
-        let (recording_id, _) = state
-            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
-            .unwrap();
-
-        assert_eq!(
-            take_directory(&state, recording_id),
-            Some(std::path::PathBuf::from("/takes"))
-        );
-
-        assert_eq!(take_directory(&state, api::RecordingId::random()), None);
     }
 
     /// **A rebuild refuses a take that is still being written**, rather than
