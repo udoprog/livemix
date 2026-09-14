@@ -52,12 +52,23 @@ fn autostart_refusal(kind: autostart::SetFailure) -> api::AutostartRefusal {
     }
 }
 
-fn launch_restart() -> anyhow::Result<()> {
-    std::process::Command::new(std::env::current_exe()?)
-        .args(std::env::args_os().skip(1))
-        .spawn()
-        .map(|_| ())
-        .map_err(Into::into)
+fn launch_restart_with(
+    exe: impl AsRef<std::path::Path>,
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> anyhow::Result<std::process::ChildStdin> {
+    let mut child = std::process::Command::new(exe.as_ref())
+        .args(args)
+        .env("LIVEMIX_RESTART_WAIT", "1")
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("restart child stdin was not piped"))
+}
+
+fn launch_restart() -> anyhow::Result<std::process::ChildStdin> {
+    launch_restart_with(std::env::current_exe()?, std::env::args_os().skip(1))
 }
 
 #[cfg(test)]
@@ -2732,19 +2743,20 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 }
 
-                let refusal = match launch_restart() {
-                    Ok(()) => {
+                match launch_restart() {
+                    Ok(gate) => {
                         tracing::info!("Restart requested by a client; child launched");
+                        outgoing.write(api::RestartResponse { refusal: None });
+                        std::mem::forget(gate);
                         self.stopping.ask(crate::Exit::Quit);
-                        None
                     }
                     Err(error) => {
                         tracing::warn!("Failed to launch restart child: {error}");
-                        Some(api::RestartRefusal::LaunchFailed)
+                        outgoing.write(api::RestartResponse {
+                            refusal: Some(api::RestartRefusal::LaunchFailed),
+                        });
                     }
-                };
-
-                outgoing.write(api::RestartResponse { refusal });
+                }
             }
             api::Request::OpenLogs => {
                 if incoming.read::<api::OpenLogsRequest>().is_none() {
