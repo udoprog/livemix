@@ -694,7 +694,7 @@ impl Component for Config {
 
         let transport_buttons = (switch_blocks.is_some() || record_block.is_some()).then(|| {
             html! {
-                <row class="wrap gap-sm">
+                <row class="form-wide wrap gap-sm">
                     {switch_blocks}
                     {record_block}
                 </row>

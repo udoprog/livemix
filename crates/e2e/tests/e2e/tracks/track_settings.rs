@@ -5,6 +5,9 @@ use super::*;
 const SETTINGS: &str = "[data-test='lane-menu-settings']";
 const CONFIG_WINDOW: &str = "[data-window='config']";
 const CONFIG_NAME: &str = "[data-window='config'] [data-test='config-name']";
+const CONFIG_MUTE: &str = "[data-window='config'] [data-test='config-mute']";
+const CONFIG_SOLO: &str = "[data-window='config'] [data-test='config-solo']";
+const CONFIG_RECORD: &str = "[data-window='config'] [data-test='config-record']";
 const MOVE_UP: &str = "[data-window='config'] [data-test='config-track-move-up']";
 const MOVE_DOWN: &str = "[data-window='config'] [data-test='config-track-move-down']";
 
@@ -47,6 +50,17 @@ pub async fn most_of_the_lane_menu_moved_to_its_settings_page(
     driver.wait_count(CONFIG_NAME, 1).await?;
 
     driver.snapshot("track-settings-page").await?;
+
+    // The three transport controls share the settings form's wide row. A
+    // direct grid child would instead land in the label column and collapse
+    // into narrow letter/icon slivers.
+    for selector in [CONFIG_MUTE, CONFIG_SOLO, CONFIG_RECORD] {
+        let width = driver.find_one_by(selector).await?.rect().await?.width;
+        ensure!(
+            width >= 48.0,
+            "track-settings control {selector} is only {width}px wide"
+        );
+    }
 
     Ok(())
 }
