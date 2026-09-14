@@ -1750,11 +1750,11 @@ impl Component for App {
                 false
             }
             Msg::MidiLearnLapsed => {
-                if self.global.midi_learn().borrow().is_some() {
+                if let Some(message) = midi_learn_lapse(self.global.midi_learn().borrow().is_some())
+                {
                     *self.global.midi_learn().borrow_mut() = None;
                     self.global.midi_learn_changed();
-                    self.errors
-                        .emit(crate::error::Error::bare(Message::MidiLearnTimedOut));
+                    self.errors.emit(crate::error::Error::bare(message));
                 }
 
                 false
@@ -2012,5 +2012,21 @@ impl Component for App {
                 </ContextProvider<GlobalSamples>>
             </ContextProvider<Global>>
         }
+    }
+}
+
+fn midi_learn_lapse(active: bool) -> Option<Message> {
+    active.then_some(Message::MidiLearnTimedOut)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::midi_learn_lapse;
+    use crate::error::Message;
+
+    #[test]
+    fn an_active_learn_lapse_is_reported_but_manual_cancel_is_silent() {
+        assert_eq!(midi_learn_lapse(true), Some(Message::MidiLearnTimedOut));
+        assert_eq!(midi_learn_lapse(false), None);
     }
 }
