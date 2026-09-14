@@ -203,8 +203,8 @@ mod outcome_tests {
         );
     }
 
-    #[test]
-    fn placing_library_recording_keeps_metadata_and_shares_id() {
+    #[tokio::test]
+    async fn placing_library_recording_keeps_metadata_and_is_undoable() {
         let shared = desk();
         let state = shared.shared();
         let track = state.add_track(None, api::Insertion::Unknown).unwrap();
@@ -218,6 +218,18 @@ mod outcome_tests {
         };
         state.add_library_recording(recording, &imported, 123);
         state.name_recording(recording, "library.wav".into());
+        {
+            let mut recordings = state.inner.recordings.lock();
+            let row = recordings.get_mut(&recording).unwrap();
+            row.folder = "archive".into();
+            row.revision = 7;
+        }
+        state.add_recording_history(
+            recording,
+            api::RecordingHistoryAction::Checked,
+            api::RecordingHistoryOutcome::Succeeded,
+            None,
+        );
         let before = state.recording(recording).unwrap();
 
         let snippet = state
@@ -226,11 +238,22 @@ mod outcome_tests {
         let after = state.recording(recording).unwrap();
         assert_eq!(after.file, before.file);
         assert_eq!(after.name, before.name);
+        assert_eq!(after.folder, before.folder);
+        assert_eq!(after.revision, before.revision);
+        assert_eq!(after.history, before.history);
         assert_eq!(after.frames, before.frames);
         let placed = state.tracks().lock()[&track].snippets[&snippet].clone();
         assert_eq!(placed.parts[0].recording_id, recording);
         assert_eq!(placed.at, 480);
         assert_eq!(placed.parts[0].len, imported.frames);
+        assert!(state.undo_result().await.applied);
+        assert!(state.tracks().lock()[&track].snippets.is_empty());
+        let after_undo = state.recording(recording).unwrap();
+        assert_eq!(after_undo.file, before.file);
+        assert_eq!(after_undo.name, before.name);
+        assert_eq!(after_undo.folder, before.folder);
+        assert_eq!(after_undo.revision, before.revision);
+        assert_eq!(after_undo.history, before.history);
     }
 }
 
@@ -1682,6 +1705,7 @@ impl<'a> SharedState<'a> {
         imported: &crate::tracks::import::Imported,
     ) -> Option<SnippetId> {
         let snippet_id = self.insert_snippet(recording_id, track_id, at, imported.frames)?;
+        self.remember(Undo::DropSnippet { snippet_id });
         self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
         Some(snippet_id)
     }

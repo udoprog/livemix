@@ -1659,8 +1659,8 @@ impl Component for Tracks {
             Msg::LibraryPlaced(true) => true,
             Msg::LibraryPlaced(false) => {
                 self.errors.emit(Error::new(
-                    Message::Painting,
-                    "Could not place library recording",
+                    Message::PlacingLibraryTake,
+                    self.l10n.text("err-placing-library-take"),
                 ));
                 true
             }

@@ -2151,6 +2151,7 @@ err-import-invalid-take = The file is not a supported take
 err-import-no-lane = The destination lane no longer exists
 err-import-failed = Import failed on the server
 err-painting = Drawing a take
+err-placing-library-take = Could not place that library recording on the track.
 err-reading-logs = Reading the log
 err-reading-retired = Reading the set-aside takes
 err-playing-note = Playing a note

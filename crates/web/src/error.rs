@@ -170,6 +170,8 @@ pub(crate) enum Message {
     ImportFailed,
     #[display("Drawing a take")]
     Painting,
+    #[display("Placing a library recording")]
+    PlacingLibraryTake,
     #[display("Reading the log")]
     ReadingLogs,
     #[display("Reading MIDI traffic")]
@@ -257,6 +259,7 @@ impl Message {
             Message::ImportNoLane => "err-import-no-lane",
             Message::ImportFailed => "err-import-failed",
             Message::Painting => "err-painting",
+            Message::PlacingLibraryTake => "err-placing-library-take",
             Message::ReadingLogs => "err-reading-logs",
             Message::ReadingMidi => "err-reading-midi",
             Message::ReadingRetired => "err-reading-retired",
