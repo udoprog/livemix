@@ -1,6 +1,7 @@
 //! The settings window: everything about livemix that is a setting rather than
 //! a mix.
 
+use std::collections::HashMap;
 use std::mem;
 use std::rc::Rc;
 
@@ -204,6 +205,7 @@ pub(crate) enum Msg {
     RemoveRetired(RetiredTarget),
     RestoreRetired(String),
     RetiredChanged,
+    RetiredResult(String, api::RetiredTakeResponse),
 }
 
 /// Which of the set-aside takes a removal is about.
@@ -269,6 +271,7 @@ pub(crate) struct Settings {
     retired_directory: Rc<str>,
     confirm_retired: Option<RetiredTarget>,
     retired_anchor: NodeRef,
+    retired_problems: HashMap<String, &'static str>,
     templates: TemplateView,
     _templates_handle: Option<ContextHandle<TemplateView>>,
     template_open: Option<api::StripTemplateId>,
@@ -375,6 +378,7 @@ impl Component for Settings {
             retired_directory: Rc::from(""),
             confirm_retired: None,
             retired_anchor: NodeRef::default(),
+            retired_problems: HashMap::new(),
             templates,
             _templates_handle,
             template_open: None,
@@ -936,7 +940,7 @@ impl Component for Settings {
                     .link()
                     .callback(move |response: api::RetiredTakeResponse| {
                         if response.refusal.is_some() {
-                            return Msg::RetiredChanged;
+                            return Msg::RetiredResult(requested_file.clone(), response);
                         }
                         // The restore update is attributed to this request and
                         // is not echoed to this browser. Clear the local mark
@@ -950,7 +954,7 @@ impl Component for Settings {
                         {
                             global.clear_recording_problem(id);
                         }
-                        Msg::RetiredChanged
+                        Msg::RetiredResult(requested_file.clone(), response)
                     });
                 self.global.restore_retired_take(file, done);
                 true
@@ -959,10 +963,27 @@ impl Component for Settings {
                 self.ask_retired(ctx);
                 false
             }
+            Msg::RetiredResult(file, response) => {
+                if response.refusal.is_some() {
+                    self.retired_problems
+                        .entry(file)
+                        .or_insert("retired-operation-failed");
+                } else {
+                    self.retired_problems.remove(&file);
+                }
+                self.ask_retired(ctx);
+                true
+            }
             Msg::RemoveRetired(target) => {
+                let callback_target = target.clone();
                 let done = ctx
                     .link()
-                    .callback(|_: api::RetiredTakeResponse| Msg::RetiredChanged);
+                    .callback(
+                        move |response: api::RetiredTakeResponse| match &callback_target {
+                            RetiredTarget::One(file) => Msg::RetiredResult(file.clone(), response),
+                            RetiredTarget::All => Msg::RetiredChanged,
+                        },
+                    );
 
                 match &target {
                     RetiredTarget::One(file) => {
