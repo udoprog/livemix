@@ -3518,6 +3518,168 @@ pub async fn a_take_covered_by_the_one_in_front_is_shadowed(
     Ok(())
 }
 
+/// A mono, 16-bit WAV of `frames` frames holding a full-swing square wave at
+/// `level` -- unlike `Session::write_wav`'s fixed ramp, so two takes can be
+/// told apart by loudness rather than only by where they sit.
+fn constant_wav(rate: u32, frames: u32, level: i16) -> Vec<u8> {
+    let bytes = 2 * frames;
+
+    let mut wav = Vec::with_capacity(44 + bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&bytes.to_le_bytes());
+
+    for frame in 0..frames {
+        let sample = if frame % 2 == 0 { level } else { -level };
+        wav.extend_from_slice(&sample.to_le_bytes());
+    }
+
+    wav
+}
+
+/// Whether the take that carries no [`TAKE_SHADOW`] is `loud_id`.
+async fn front_is(driver: &TestDriver, loud_id: &str) -> Result<bool> {
+    let front = driver
+        .find_one_by(UNSHADOWED_TAKE)
+        .await?
+        .attr("data-snippet")
+        .await?;
+
+    Ok(front == loud_id)
+}
+
+const ARROW_UP: &str = "\u{e013}";
+/// The lane's own Export, which renders the whole track rather than a
+/// selected take -- see `Msg::Export(false)`.
+const EXPORT: &str = "[data-test='export']";
+
+/// The loudest sample magnitude a track's own Export renders, read back
+/// through the same WAV reader [`export_download_single_audio_take`] uses.
+async fn exported_peak(driver: &TestDriver, name: &str) -> Result<f32> {
+    let bytes = export_file(driver, name).await?;
+    let (_, _, samples) = read_wav_f32(&bytes)?;
+    Ok(samples.iter().fold(0.0f32, |peak, &s| peak.max(s.abs())))
+}
+
+/// **What plays over an overlap is the take in front, checked against a real
+/// render rather than against the sort traced by eye.** Two takes at the same
+/// position, one loud and one all but silent, exported once as they land and
+/// again after an ArrowUp restack swaps who is in front -- so the shadow
+/// overlay, the keyboard restack, and this track's own Export button all
+/// answer the same question the same way. The render (`render_into` in
+/// crates/livemix/src/tracks/export.rs) walks the same ascending
+/// `(ord, at, id)` order `play()` does and overwrites rather than sums where
+/// takes cross, which is the account `Tracks::shadowed`'s own doc comment
+/// gives of `play()` -- the two are meant to answer alike.
+#[tracing::instrument(skip_all)]
+pub async fn the_take_in_front_of_a_stack_is_the_one_actually_heard(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const RATE: u32 = 44_100;
+    const FRAMES: u32 = RATE / 4;
+    const LOUD: i16 = 30_000;
+    const QUIET: i16 = 8;
+
+    one_lane(driver).await?;
+
+    let loud_path = session.write_wav("loud.wav", RATE, 0)?;
+    std::fs::write(&loud_path, constant_wav(RATE, FRAMES, LOUD))?;
+    let quiet_path = session.write_wav("quiet.wav", RATE, 0)?;
+    std::fs::write(&quiet_path, constant_wav(RATE, FRAMES, QUIET))?;
+
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver
+        .find_one_by(CONFIG_TRACK_IMPORT)
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&loud_path.display().to_string())
+        .await?;
+    driver.wait_count(TAKE, 1).await?;
+    let loud_id = driver.find_one_by(TAKE).await?.attr("data-snippet").await?;
+
+    // Both imports land at the playhead, which nothing here has moved, so the
+    // second lands squarely on top of the first rather than after it.
+    driver
+        .find_one_by(CONFIG_TRACK_IMPORT)
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&quiet_path.display().to_string())
+        .await?;
+    driver.wait_count(TAKE, 2).await?;
+
+    let name = driver
+        .find_one_by("[data-test='lane-name']")
+        .await?
+        .text()
+        .await?;
+    ensure!(!name.is_empty(), "the fixture needs a named lane to export");
+
+    driver
+        .find_one_by("[data-window='config'] [data-test='window-close']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(CONFIG_WINDOW, 0).await?;
+    driver.wait_count(TAKE_SHADOW, 1).await?;
+
+    let loud_first = front_is(driver, &loud_id).await?;
+
+    driver.press_nth(EXPORT, 0).await?;
+    let first_peak = exported_peak(driver, &format!("{name}.wav")).await?;
+    std::fs::remove_file(driver.downloads().join(format!("{name}.wav")))?;
+
+    // Select whichever take is behind and push it in front, the way a person
+    // would with the ArrowUp shortcut -- see `shortcuts-restack`.
+    driver.find_one_by(SHADOWED_TAKE).await?.click().await?;
+    driver
+        .find_one_by("body")
+        .await?
+        .send_keys(ARROW_UP)
+        .await?;
+
+    let loud_second = front_is(driver, &loud_id).await?;
+    ensure!(
+        loud_second != loud_first,
+        "ArrowUp on the take behind should have swapped who is in front"
+    );
+
+    driver.press_nth(EXPORT, 0).await?;
+    let second_peak = exported_peak(driver, &format!("{name}.wav")).await?;
+
+    let (loud_peak, quiet_peak) = if loud_first {
+        (first_peak, second_peak)
+    } else {
+        (second_peak, first_peak)
+    };
+
+    ensure!(
+        loud_peak > 0.5 && quiet_peak < 0.01,
+        "the take in front should be the one heard: the render peaked at {loud_peak} while \
+         loud was in front, and at {quiet_peak} while quiet was in front"
+    );
+
+    Ok(())
+}
+
 /// The piano roll: the drawing a MIDI take makes in place of a waveform, one
 /// element per note so that a test can name one and a pointer can aim at one.
 const ROLL: &str = "[data-test='piano-roll']";
