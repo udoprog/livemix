@@ -9403,3 +9403,110 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
 
     Ok(())
 }
+
+/// **A rebuild failure's mark survives an unrelated sync of the same
+/// recording** -- another session renaming it. `RecordingUpdatedEvent`
+/// carries `problem` on every sync, not only ones caused by an actual play,
+/// rebuild, check, or repair attempt, and the browser used to fold a `None`
+/// there into an unconditional clear of whatever `Global::recording_problems`
+/// held for that recording -- wiping a real, still-true failure mark the
+/// instant anything else about the recording changed.
+///
+/// Renamed from a **second tab**, not this one: `app.rs` skips a broadcast
+/// echoing this very session's own request (`Msg::StateUpdate` compares
+/// `packet.channel()` against `Global::channel()`), on the reasoning that a
+/// client which just asked for a change already applied it locally -- so
+/// renaming from the same tab this take is drawn in would never even reach
+/// the code this proves.
+///
+/// Marked on the take (not the library row): `Tracks` listens for
+/// `Global::recording_problems` changing and redraws on its own
+/// (`Global::on_recording_problems`), where `Library` only ever reads the
+/// map from within its own message handlers -- a rename's answering sync
+/// lands inside neither, so proving this on the library row would prove
+/// nothing either way.
+#[tracing::instrument(skip_all)]
+pub async fn a_rebuild_failure_mark_survives_a_rename(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+
+    const LIBRARY_ENTRY: &str = "toolbar-library";
+    const LIBRARY_NAME: &str = "[data-test='library-name']";
+
+    import_take(driver, session).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    let file = driver
+        .find_one_by(TAKE_RECORDING)
+        .await?
+        .attr("value")
+        .await?;
+    driver.close_menu().await?;
+
+    let path = std::path::Path::new(livemix::testing::TRACKS).join(&file);
+    session
+        .storage()
+        .write(&path, b"RIFF\x04\0\0\0WAVE")
+        .context("corrupting the take's file")?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_REBUILD).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+    driver.close_menu().await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PROBLEM, 1).await?;
+    let before = driver.find_one_by(TAKE_PROBLEM).await?.text().await?;
+    ensure!(!before.is_empty(), "the take's menu names no reason");
+    driver.close_menu().await?;
+
+    // A second tab is a second client: its rename's own broadcast is not an
+    // echo of anything *this* tab asked for, so it actually reaches the
+    // code this test is proving.
+    driver
+        .in_new_tab("tracks", async || {
+            driver.open_window(LIBRARY_ENTRY).await?;
+
+            let name = driver.find_one_by(LIBRARY_NAME).await?;
+            name.send_keys("Renamed while broken\u{e007}").await?;
+            driver
+                .wait_until("the rename to take", async || {
+                    Ok(name.value().await? == "Renamed while broken")
+                })
+                .await
+        })
+        .await?;
+
+    // The second tab's own view of the rename settling is not proof this
+    // tab has received and acted on that recording's answering sync yet --
+    // a wrongly-clearing handler could still wipe the mark moments later.
+    // Poll for it disappearing instead of reading it once: two seconds is a
+    // large multiple of a localhost round trip, so a mark still standing at
+    // the end of it is standing for good, not merely not-yet-cleared.
+    let cleared = driver
+        .wait_until_within(
+            std::time::Duration::from_secs(2),
+            "the rebuild mark to (wrongly) clear after the rename",
+            async || {
+                Ok(driver
+                    .find_all(By::Css(&format!("{TAKE}.no-audio")))
+                    .await?
+                    .is_empty())
+            },
+        )
+        .await
+        .is_ok();
+    ensure!(!cleared, "a rename wiped the rebuild failure's own mark");
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PROBLEM, 1).await?;
+    let after = driver.find_one_by(TAKE_PROBLEM).await?.text().await?;
+    ensure!(
+        after == before,
+        "a rename changed the rebuild failure's own mark: {before:?} then {after:?}"
+    );
+
+    Ok(())
+}

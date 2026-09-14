@@ -1449,16 +1449,20 @@ impl Component for App {
                         // to play, rebuild, check, or repair the recording --
                         // report or clear it through the same map those
                         // actions themselves write to, so the take's mark and
-                        // its menu read one fact rather than two.
+                        // its menu read one fact rather than two. Reported
+                        // and cleared as a *synced* problem: a rebuild, check,
+                        // repair, or play failure sitting in this same map
+                        // must survive an unrelated sync of this recording
+                        // (a rename, say) reporting none.
                         match problem {
                             Some(_) => {
-                                self.global.report_recording_problem(
+                                self.global.report_synced_recording_problem(
                                     recording_id,
-                                    self.l10n.text("tracks-take-recording-missing").to_string(),
+                                    self.l10n.text("tracks-take-file-missing").to_string(),
                                 );
                             }
                             None => {
-                                self.global.clear_recording_problem(recording_id);
+                                self.global.clear_synced_recording_problem(recording_id);
                             }
                         }
 

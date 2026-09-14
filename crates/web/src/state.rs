@@ -628,6 +628,20 @@ pub(crate) struct Recording {
     pub(crate) folder: String,
 }
 
+/// One entry of [`Global::recording_problems`].
+#[derive(Debug, Clone)]
+pub(crate) struct RecordingProblem {
+    pub(crate) message: String,
+    /// Whether this was reported by [`Global::report_synced_recording_problem`]
+    /// (`RecordingUpdatedEvent::problem`, as the recording last synced)
+    /// rather than by [`Global::report_recording_problem`] (an actual
+    /// attempt to play, rebuild, check, or repair it). Only this kind is
+    /// ever cleared by a later sync reporting none --
+    /// [`Global::clear_synced_recording_problem`] leaves the other kind
+    /// standing, since a sync is not the action whose failure it reported.
+    synced: bool,
+}
+
 impl Snippet {
     /// Where this take ends on the transport, in frames.
     #[inline]
@@ -1676,7 +1690,7 @@ struct GlobalState {
     /// that shows one -- the take player, the tracks lane, the library row --
     /// agrees on which recordings have a problem, and none of them logs the
     /// same failure twice -- see `Global::recording_problems`.
-    recording_problems: RefCell<HashMap<RecordingId, String>>,
+    recording_problems: RefCell<HashMap<RecordingId, RecordingProblem>>,
     transport: RefCell<GlobalTransport>,
     timings: RefCell<GlobalTimings>,
     device_health: RefCell<Vec<api::DeviceHealth>>,
@@ -5885,30 +5899,30 @@ impl Global {
     /// in only one place and a retry that hits the identical failure is a
     /// fact this map already holds rather than a fresh row for the log.
     #[inline]
-    pub(crate) fn recording_problems(&self) -> &RefCell<HashMap<RecordingId, String>> {
+    pub(crate) fn recording_problems(&self) -> &RefCell<HashMap<RecordingId, RecordingProblem>> {
         &self.state.recording_problems
     }
 
-    /// **Record `message` as the reason a rebuild, check or repair just
-    /// failed for `recording_id`, and say whether it is new.** Every caller
-    /// -- the tracks lane, the take player, the library row -- reports the
-    /// same way through here rather than each keeping its own repeat check,
-    /// so "the identical failure logs once" is one piece of code instead of
-    /// one per action. Returns `true` the first time this exact message is
-    /// seen for this recording, `false` on a retry that hit the same reason
-    /// -- a caller logs only on `true`. Pair with
+    /// **Record `message` as the reason a rebuild, check, repair, or play
+    /// just failed for `recording_id`, and say whether it is new.** Every
+    /// caller -- the tracks lane, the take player, the library row -- reports
+    /// the same way through here rather than each keeping its own repeat
+    /// check, so "the identical failure logs once" is one piece of code
+    /// instead of one per action. Returns `true` the first time this exact
+    /// message is seen for this recording, `false` on a retry that hit the
+    /// same reason -- a caller logs only on `true`. Pair with
     /// [`Self::clear_recording_problem`] on that action's next success.
+    ///
+    /// Stands until that pairing clears it, no matter how many unrelated
+    /// syncs of this recording land in between -- unlike
+    /// [`Self::report_synced_recording_problem`], which a later sync is
+    /// allowed to take back on its own.
     pub(crate) fn report_recording_problem(
         &self,
         recording_id: RecordingId,
         message: String,
     ) -> bool {
-        let mut problems = self.recording_problems().borrow_mut();
-        let repeat = problems.get(&recording_id) == Some(&message);
-        problems.insert(recording_id, message);
-        drop(problems);
-        self.recording_problems_changed();
-        !repeat
+        self.set_recording_problem(recording_id, message, false)
     }
 
     /// Clear whatever [`Self::report_recording_problem`] last recorded for
@@ -5923,6 +5937,55 @@ impl Global {
         if cleared {
             self.recording_problems_changed();
         }
+    }
+
+    /// **Record `message` as what `RecordingUpdatedEvent::problem` said was
+    /// wrong with `recording_id` as it last synced** -- checked cheaply and
+    /// proactively, before anyone tries to play, rebuild, check, or repair
+    /// it. Marked apart from [`Self::report_recording_problem`] so a later
+    /// sync reporting none is only ever allowed to take back a problem
+    /// reported this same way -- see [`Self::clear_synced_recording_problem`].
+    pub(crate) fn report_synced_recording_problem(
+        &self,
+        recording_id: RecordingId,
+        message: String,
+    ) -> bool {
+        self.set_recording_problem(recording_id, message, true)
+    }
+
+    fn set_recording_problem(
+        &self,
+        recording_id: RecordingId,
+        message: String,
+        synced: bool,
+    ) -> bool {
+        let mut problems = self.recording_problems().borrow_mut();
+        let repeat = problems
+            .get(&recording_id)
+            .is_some_and(|p| p.message == message);
+        problems.insert(recording_id, RecordingProblem { message, synced });
+        drop(problems);
+        self.recording_problems_changed();
+        !repeat
+    }
+
+    /// **Clear a problem [`Self::report_synced_recording_problem`] recorded
+    /// for `recording_id`, now that a fresh sync says there is none -- but
+    /// only that kind.** A rebuild, check, repair, or play failure reported
+    /// through [`Self::report_recording_problem`] stands until that very
+    /// action is retried and succeeds; an unrelated sync of the same
+    /// recording (a rename, say, or its folder changing) must not silently
+    /// wipe a mark that is still true.
+    pub(crate) fn clear_synced_recording_problem(&self, recording_id: RecordingId) {
+        let mut problems = self.recording_problems().borrow_mut();
+
+        if !problems.get(&recording_id).is_some_and(|p| p.synced) {
+            return;
+        }
+
+        problems.remove(&recording_id);
+        drop(problems);
+        self.recording_problems_changed();
     }
 
     /// What one take plays: its recording, and the stretch of it.
@@ -6735,5 +6798,79 @@ mod tests {
 
         assert!(dca.set_config(ConfigField::StripLayout.key(), &stored));
         assert_eq!(dca.layout.as_ref(), Some(&arrangement));
+    }
+
+    /// **A rebuild, check, repair, or play failure survives an unrelated
+    /// sync of the same recording** -- a rename, say, or its folder
+    /// changing. `app.rs` calls `clear_synced_recording_problem` on every
+    /// `RecordingUpdatedEvent` reporting no problem, whether or not anything
+    /// about the recording actually changed, and that must never wipe a
+    /// mark [`Global::report_recording_problem`] itself set -- only its own
+    /// kind, from [`Global::report_synced_recording_problem`].
+    #[test]
+    fn a_rebuild_failure_mark_survives_an_unrelated_sync() {
+        let global = global();
+        let recording_id = api::RecordingId::new(1);
+
+        global.report_recording_problem(
+            recording_id,
+            "Could not rebuild this take's waveform.".to_string(),
+        );
+        assert!(
+            global
+                .recording_problems()
+                .borrow()
+                .contains_key(&recording_id)
+        );
+
+        // The sync a rename produces says nothing about a problem -- the
+        // file is right there, the failure was about something else -- so
+        // this must leave the mark standing.
+        global.clear_synced_recording_problem(recording_id);
+        assert!(
+            global
+                .recording_problems()
+                .borrow()
+                .contains_key(&recording_id),
+            "an unrelated sync wiped a real rebuild failure"
+        );
+
+        // Only the action's own retry succeeding clears it.
+        global.clear_recording_problem(recording_id);
+        assert!(
+            !global
+                .recording_problems()
+                .borrow()
+                .contains_key(&recording_id)
+        );
+    }
+
+    /// **A synced "file missing" mark is exactly what the next clean sync
+    /// is allowed to clear** -- the counterpart to
+    /// [`a_rebuild_failure_mark_survives_an_unrelated_sync`], proving
+    /// `clear_synced_recording_problem` still does its one job.
+    #[test]
+    fn a_synced_missing_file_mark_clears_on_the_next_clean_sync() {
+        let global = global();
+        let recording_id = api::RecordingId::new(1);
+
+        global.report_synced_recording_problem(
+            recording_id,
+            "This take's audio file is no longer in the takes folder.".to_string(),
+        );
+        assert!(
+            global
+                .recording_problems()
+                .borrow()
+                .contains_key(&recording_id)
+        );
+
+        global.clear_synced_recording_problem(recording_id);
+        assert!(
+            !global
+                .recording_problems()
+                .borrow()
+                .contains_key(&recording_id)
+        );
     }
 }

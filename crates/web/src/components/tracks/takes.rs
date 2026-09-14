@@ -51,7 +51,7 @@ impl Tracks {
             .borrow()
             .get(&snippet.recording_id())
         {
-            return Some(AttrValue::from(problem.clone()));
+            return Some(AttrValue::from(problem.message.clone()));
         }
 
         if !snippet.recording && recording.frames == 0 {

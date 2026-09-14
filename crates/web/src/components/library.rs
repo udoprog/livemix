@@ -306,7 +306,12 @@ impl Library {
         let checking = self.checking.contains(&id);
         let repairing = self.repairing.contains(&id);
         let check = self.checks.get(&id);
-        let problem = self.global.recording_problems().borrow().get(&id).cloned();
+        let problem = self
+            .global
+            .recording_problems()
+            .borrow()
+            .get(&id)
+            .map(|problem| problem.message.clone());
 
         // A rewrite is the destructive half of a repair and the only half
         // that needs its own confirmation; a `FrameCount` or `Peaks` issue

@@ -558,6 +558,7 @@ e2e::harness! {
         the_library_lists_an_imported_recording,
         the_librarys_import_creates_no_take,
         a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why,
+        a_rebuild_failure_mark_survives_a_rename,
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),
