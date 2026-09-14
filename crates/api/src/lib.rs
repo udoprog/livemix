@@ -885,6 +885,7 @@ api::define! {
         impl Request for RemoveRecordingRequest;
         type Response<'de> = RemoveRecordingResponse;
     }
+
 }
 
 macro_rules! id {
@@ -4458,15 +4459,17 @@ mod tests {
 
     use super::{
         ActionRefusal, AddGraphLinkRequest, AddPortRequest, BusId, Carries, Channel, ChannelMap,
-        Color, ConfigField, DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId,
-        GraphLinkUpdatedEvent, HealthEvent, Insertion, JoinSessionResponse, Kind, MAX_CHANNELS,
-        MeterMessage, MidiControlKind, MidiMessage, MixId, PEAK_BUCKET, PEAK_LEVELS,
-        ParseRawIdError, PluginId, PortId, PortUpdatedEvent, RawId, RecordingReapEvent,
-        RemoveRetiredTake, RemoveRetiredTakes, RemoveSessionResponse, RestoreRetiredTake,
-        RetiredTakeResponse, RevealRefusal, RevealResponse, Rule, SendToSessionResponse, SessionId,
-        SessionItem, SessionRefusal, SetAutostartResponse, SetSessionConfigResponse, Signal,
-        StateEvent, Style, SurfaceId, TrackActionRefusal, TrackActionResponse, TrackBatchResponse,
-        TrackCapture, TrackTarget, ValueExt, WindowId, peak_bucket, peak_level, spectrum_band,
+        Color, ConfigField, DEFAULT_SPECTRUM_BANDS, DcaId, Direction, FileIssue, FileOutcome,
+        GraphLinkId, GraphLinkUpdatedEvent, HealthEvent, Insertion, JoinSessionResponse, Kind,
+        MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage, MixId, PEAK_BUCKET, PEAK_LEVELS,
+        ParseRawIdError, PluginId, PortId, PortUpdatedEvent, RawId, RecordingHistoryAction,
+        RecordingHistoryDetail, RecordingHistoryEntry, RecordingHistoryOutcome,
+        RecordingHistoryResponse, RecordingReapEvent, RemoveRetiredTake, RemoveRetiredTakes,
+        RemoveSessionResponse, RestoreRetiredTake, RetiredTakeResponse, RevealRefusal,
+        RevealResponse, Rule, SendToSessionResponse, SessionId, SessionItem, SessionRefusal,
+        SetAutostartResponse, SetSessionConfigResponse, Signal, StateEvent, Style, SurfaceId,
+        TrackActionRefusal, TrackActionResponse, TrackBatchResponse, TrackCapture, TrackTarget,
+        ValueExt, WaveformOutcome, WindowId, peak_bucket, peak_level, spectrum_band,
         value_from_json,
     };
 
@@ -5713,5 +5716,37 @@ mod tests {
             }
             .is_empty()
         );
+    }
+
+    #[test]
+    fn recording_history_details_survive_descriptive_wire() {
+        let response = RecordingHistoryResponse {
+            entries: vec![
+                RecordingHistoryEntry {
+                    at: 1,
+                    action: RecordingHistoryAction::Checked,
+                    outcome: RecordingHistoryOutcome::Refused(ActionRefusal::Failed),
+                    detail: Some(RecordingHistoryDetail::Check {
+                        issues: vec![FileIssue::FrameCount {
+                            recorded_frames: 12,
+                            actual_frames: 9,
+                        }],
+                    }),
+                },
+                RecordingHistoryEntry {
+                    at: 2,
+                    action: RecordingHistoryAction::Repaired,
+                    outcome: RecordingHistoryOutcome::Succeeded,
+                    detail: Some(RecordingHistoryDetail::Repair {
+                        file: FileOutcome::Rewritten,
+                        waveform: WaveformOutcome::Rebuilt,
+                    }),
+                },
+            ],
+        };
+        let bytes = musli::descriptive::to_vec(&response).expect("history encodes");
+        let back: RecordingHistoryResponse =
+            musli::descriptive::from_slice(&bytes).expect("history decodes");
+        assert_eq!(back.entries, response.entries);
     }
 }
