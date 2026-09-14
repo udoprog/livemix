@@ -975,6 +975,7 @@ pub(crate) struct Recording {
     pub(crate) started: u64,
     pub(crate) name: String,
     pub(crate) folder: String,
+    pub(crate) removed: bool,
 }
 
 impl Recording {
@@ -1030,6 +1031,11 @@ impl Recording {
                     self.folder = folder;
                 }
             }
+            ConfigField::Removed => {
+                if let Some(removed) = value.as_bool() {
+                    self.removed = removed;
+                }
+            }
             _ => {}
         }
     }
@@ -1048,6 +1054,7 @@ impl Recording {
             revision: 0,
             name: self.name.clone(),
             folder: self.folder.clone(),
+            removed: self.removed,
         }
     }
 }

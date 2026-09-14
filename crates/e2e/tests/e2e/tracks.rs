@@ -9510,3 +9510,91 @@ pub async fn a_rebuild_failure_mark_survives_a_rename(
 
     Ok(())
 }
+
+/// **Removing a recording still in use warns first, naming what plays it and
+/// what happens to it** (3a5b818d) -- the reporter's want was that a
+/// recording never leaves the library out from under a lane without saying
+/// so first. The take is left exactly where it was; only the recording
+/// leaves the library, which is what the row losing its own listing here
+/// stands in for -- the take turning visibly broken on its lane is
+/// ae467b7e's own mark, proved by its own test.
+#[tracing::instrument(skip_all)]
+pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const LIBRARY_ENTRY: &str = "toolbar-library";
+    const LIBRARY_WINDOW: &str = "[data-window='library']";
+    const LIBRARY_ROW: &str = "[data-test='library-row']";
+    const LIBRARY_USES: &str = "[data-test='library-uses']";
+    const LIBRARY_REMOVE: &str = "[data-test='library-remove']";
+    const LIBRARY_REMOVE_CONFIRM: &str = "[data-test='library-remove-confirm']";
+    const CONFIRM_COST: &str = "[data-test='confirm-cost']";
+    const LIBRARY_UNUSED: &str = "Not used";
+
+    import_take(driver, session).await?;
+
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+
+    let uses = driver.find_one_by(LIBRARY_USES).await?.text().await?;
+    ensure!(
+        uses != LIBRARY_UNUSED,
+        "the row does not say the take on the lane still plays this recording"
+    );
+
+    driver.find_one_by(LIBRARY_REMOVE).await?.click().await?;
+    driver.wait_count(LIBRARY_REMOVE_CONFIRM, 1).await?;
+
+    let cost = driver.find_one_by(CONFIRM_COST).await?.text().await?;
+    ensure!(
+        cost.contains(&uses),
+        "the warning does not name what still plays this recording: {cost:?}"
+    );
+
+    driver.snapshot("library-remove-in-use-confirm").await?;
+
+    driver
+        .find_one_by(LIBRARY_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(LIBRARY_ROW, 0).await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    // ae467b7e's own mark, but the reason has to be this card's: a removed
+    // recording is not a file that wandered off, and saying so would send
+    // the user to put a file back in a folder rather than to the retired
+    // list that actually has it.
+    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PROBLEM, 1).await?;
+    let reason = driver.find_one_by(TAKE_PROBLEM).await?.text().await?;
+    ensure!(
+        reason.contains("retired list"),
+        "the take's mark reads as a plain missing file rather than naming \
+         the retired list a removed recording is actually found in: {reason:?}"
+    );
+    driver.close_menu().await?;
+
+    // Restored from the same retired list the mark just named: the mark
+    // clears, since restoring is exactly what it said would fix this.
+    const SETTINGS_ENTRY: &str = "toolbar-settings";
+    const SETTINGS_TAB: &str = "settings-tab";
+    const RETIRED_PAGE: &str = "retired";
+    const RETIRED_ROW: &str = "[data-test='retired-row']";
+    const RETIRED_RESTORE: &str = "[data-test='retired-restore']";
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, RETIRED_PAGE).await?;
+    driver.wait_count(RETIRED_ROW, 1).await?;
+    driver.find_one_by(RETIRED_RESTORE).await?.click().await?;
+    driver.wait_count(RETIRED_ROW, 0).await?;
+
+    driver.wait_count(&format!("{TAKE}.no-audio"), 0).await?;
+
+    Ok(())
+}

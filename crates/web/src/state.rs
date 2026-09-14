@@ -5415,6 +5415,54 @@ impl Global {
         });
     }
 
+    /// Ask the server to remove one recording from the library. The caller is
+    /// the one that has to have warned about takes still using it, from
+    /// [`api::LibraryRecording::uses`] -- this is only the request/reply.
+    pub(crate) fn remove_recording(
+        &self,
+        recording_id: api::RecordingId,
+        on_done: Callback<api::RemoveRecordingResponse>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RemoveRecordingRequest { recording_id })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result
+                            .and_then(|packet| packet.decode::<api::RemoveRecordingResponse>())
+                        {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::RemovingRecording, error));
+                                on_done.emit(api::RemoveRecordingResponse::default());
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Ask for whatever the server has logged since `after`.
     pub(crate) fn logs(&self, after: u64, on_logs: Callback<api::LogsResponse>) {
         self.when_open(move |state| {

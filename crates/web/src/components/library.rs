@@ -50,6 +50,9 @@ pub(crate) enum Msg {
     ArmRepair(Option<RecordingId>),
     Repair(RecordingId),
     Repaired(RecordingId, api::RepairRecordingResponse),
+    ArmRemove(Option<RecordingId>),
+    RemoveRecording(RecordingId),
+    Removed(RecordingId, api::RemoveRecordingResponse),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -77,6 +80,9 @@ pub(crate) struct Library {
     repairing: HashSet<RecordingId>,
     confirm_repair: Option<RecordingId>,
     repair_anchor: NodeRef,
+    removing: HashSet<RecordingId>,
+    confirm_remove: Option<RecordingId>,
+    remove_anchor: NodeRef,
 }
 
 impl Library {
@@ -260,6 +266,7 @@ impl Library {
         self.l10n.text(match refusal {
             Some(api::ActionRefusal::Recording) => "library-rebuild-refused-recording",
             Some(api::ActionRefusal::Missing) => "library-rebuild-refused-missing",
+            Some(api::ActionRefusal::Removed) => "library-rebuild-refused-removed",
             Some(api::ActionRefusal::Unreadable) => "library-rebuild-refused-unreadable",
             Some(api::ActionRefusal::Busy) => "library-rebuild-refused-busy",
             Some(api::ActionRefusal::Failed) | None => "library-rebuild-refused-failed",
@@ -272,6 +279,7 @@ impl Library {
         self.l10n.text(match refusal {
             Some(api::ActionRefusal::Recording) => "library-check-refused-recording",
             Some(api::ActionRefusal::Missing) => "library-check-refused-missing",
+            Some(api::ActionRefusal::Removed) => "library-check-refused-removed",
             Some(api::ActionRefusal::Unreadable) => "library-check-refused-unreadable",
             Some(api::ActionRefusal::Busy) => "library-check-refused-busy",
             Some(api::ActionRefusal::Failed) | None => "library-check-refused-failed",
@@ -284,9 +292,23 @@ impl Library {
         self.l10n.text(match reason {
             api::ActionRefusal::Recording => "library-repair-refused-recording",
             api::ActionRefusal::Missing => "library-repair-refused-missing",
+            api::ActionRefusal::Removed => "library-repair-refused-removed",
             api::ActionRefusal::Unreadable => "library-repair-refused-unreadable",
             api::ActionRefusal::Busy => "library-repair-refused-busy",
             api::ActionRefusal::Failed => "library-repair-refused-failed",
+        })
+    }
+
+    /// Why a removal did not run, in plain words -- same shape as
+    /// [`Self::rebuild_refusal_text`].
+    fn remove_refusal_text(&self, refusal: Option<api::ActionRefusal>) -> AttrValue {
+        self.l10n.text(match refusal {
+            Some(api::ActionRefusal::Recording) => "library-remove-refused-recording",
+            Some(api::ActionRefusal::Missing) => "library-remove-refused-missing",
+            Some(api::ActionRefusal::Removed) => "library-remove-refused-removed",
+            Some(api::ActionRefusal::Unreadable) => "library-remove-refused-unreadable",
+            Some(api::ActionRefusal::Busy) => "library-remove-refused-busy",
+            Some(api::ActionRefusal::Failed) | None => "library-remove-refused-failed",
         })
     }
 
@@ -305,6 +327,7 @@ impl Library {
         let rebuilding = self.rebuilding_peaks.contains(&id);
         let checking = self.checking.contains(&id);
         let repairing = self.repairing.contains(&id);
+        let removing = self.removing.contains(&id);
         let check = self.checks.get(&id);
         let problem = self
             .global
@@ -351,6 +374,37 @@ impl Library {
                     onconfirm={link.callback(move |()| Msg::Repair(id))}
                     oncancel={link.callback(|()| Msg::ArmRepair(None))}
                     test="library-repair-confirm"
+                />
+            }
+        });
+
+        let armed_remove = self.confirm_remove == Some(id);
+
+        let remove_confirm = armed_remove.then(|| {
+            let name = if recording.name.is_empty() {
+                recording.file.clone()
+            } else {
+                recording.name.clone()
+            };
+
+            let cost = if recording.uses.is_empty() {
+                self.l10n.text("library-remove-cost")
+            } else {
+                AttrValue::from(
+                    self.l10n
+                        .msg("library-remove-cost-used", &args([("uses", uses.clone())])),
+                )
+            };
+
+            html! {
+                <Confirm
+                    prompt={self.l10n.msg("library-remove-prompt", &args([("name", name)]))}
+                    {cost}
+                    action={self.l10n.text("library-remove")}
+                    anchor={self.remove_anchor.clone()}
+                    onconfirm={link.callback(move |()| Msg::RemoveRecording(id))}
+                    oncancel={link.callback(|()| Msg::ArmRemove(None))}
+                    test="library-remove-confirm"
                 />
             }
         });
@@ -432,6 +486,21 @@ impl Library {
                             copy_test="library-copy-path"
                             reveal_test="library-reveal"
                         />
+                        <button
+                            ref={self.remove_anchor.clone()}
+                            type="button"
+                            class="btn"
+                            data-test="library-remove"
+                            title={self.l10n.text(if removing {
+                                "library-remove-running"
+                            } else {
+                                "library-remove-hint"
+                            })}
+                            disabled={removing}
+                            onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}
+                        >
+                            <icon name="trash" />
+                        </button>
                     </div>
                     if needs_rewrite {
                         <button
@@ -461,6 +530,7 @@ impl Library {
                 </span>
 
                 {confirm}
+                {remove_confirm}
             </div>
         }
     }
@@ -559,6 +629,9 @@ impl Component for Library {
             repairing: HashSet::new(),
             confirm_repair: None,
             repair_anchor: NodeRef::default(),
+            removing: HashSet::new(),
+            confirm_remove: None,
+            remove_anchor: NodeRef::default(),
         };
 
         library.ask(ctx);
@@ -749,6 +822,43 @@ impl Component for Library {
                     self.global.clear_recording_problem(id);
                 }
 
+                self.ask(ctx);
+                true
+            }
+            Msg::ArmRemove(id) => {
+                self.confirm_remove = id;
+                true
+            }
+            Msg::RemoveRecording(id) => {
+                self.confirm_remove = None;
+
+                if !self.removing.insert(id) {
+                    return false;
+                }
+
+                let link = ctx.link().clone();
+                self.global.remove_recording(
+                    id,
+                    link.callback(move |response| Msg::Removed(id, response)),
+                );
+
+                true
+            }
+            Msg::Removed(id, response) => {
+                self.removing.remove(&id);
+
+                if !response.removed {
+                    let message = self.remove_refusal_text(response.refusal).to_string();
+
+                    if self.global.report_recording_problem(id, message.clone()) {
+                        self.errors
+                            .emit(Error::new(Message::RemovingRecording, message));
+                    }
+
+                    return true;
+                }
+
+                self.global.clear_recording_problem(id);
                 self.ask(ctx);
                 true
             }

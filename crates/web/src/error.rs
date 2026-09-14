@@ -136,6 +136,8 @@ pub(crate) enum Message {
     CheckingRecording,
     #[display("Repairing a recording's file")]
     RepairingRecording,
+    #[display("Removing a recording from the library")]
+    RemovingRecording,
     #[display("Reading the library")]
     ReadingLibrary,
     #[display("Updating the library")]
@@ -175,6 +177,7 @@ impl Message {
             Message::RebuildingPeaks => "err-rebuilding-peaks",
             Message::CheckingRecording => "err-checking-recording",
             Message::RepairingRecording => "err-repairing-recording",
+            Message::RemovingRecording => "err-removing-recording",
             Message::ReadingLibrary => "err-reading-library",
             Message::UpdatingLibrary => "err-updating-library",
         }

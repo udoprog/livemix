@@ -360,17 +360,16 @@ impl PeakWriter {
     }
 }
 
-/// **Whether a stem is one livemix wrote**, which is the shape [`stem`] makes:
-/// a sortable stamp, a dash, and the recording's own identifier.
-pub(crate) fn is_livemix_stem(stem: &str) -> bool {
-    let Some((stamp, id)) = stem.split_once('-') else {
-        return false;
-    };
-
+/// **The recording a stem names, if it is one livemix wrote** -- the shape
+/// [`stem`] makes: a sortable stamp, a dash, and the recording's own
+/// identifier. `None` for anything else, a file nobody here wrote or one
+/// whose name has been tampered with.
+pub(crate) fn stem_recording_id(stem: &str) -> Option<RecordingId> {
+    let (stamp, id) = stem.split_once('-')?;
     let stamp = stamp.as_bytes();
 
     if stamp.len() != 15 || stamp[8] != b'T' {
-        return false;
+        return None;
     }
 
     if !stamp
@@ -378,10 +377,15 @@ pub(crate) fn is_livemix_stem(stem: &str) -> bool {
         .enumerate()
         .all(|(at, byte)| at == 8 || byte.is_ascii_digit())
     {
-        return false;
+        return None;
     }
 
-    id.parse::<RecordingId>().is_ok()
+    id.parse().ok()
+}
+
+/// Whether a stem is one livemix wrote. See [`stem_recording_id`].
+pub(crate) fn is_livemix_stem(stem: &str) -> bool {
+    stem_recording_id(stem).is_some()
 }
 
 /// The stem a recording started at `started` is written under.

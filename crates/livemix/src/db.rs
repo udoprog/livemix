@@ -2164,6 +2164,7 @@ pub(crate) fn recording_value(r: &crate::shared::Recording, field: ConfigField) 
         ConfigField::Started => Value::i64(r.started as i64),
         ConfigField::Name => Value::from(r.name.clone()),
         ConfigField::Folder => Value::from(r.folder.clone()),
+        ConfigField::Removed => Value::i64(i64::from(r.removed)),
         _ => return None,
     })
 }
@@ -2175,6 +2176,7 @@ fn retired_pass_key(pass: api::RetiredPass) -> &'static str {
         api::RetiredPass::Startup => "startup",
         api::RetiredPass::AfterRecording => "after-recording",
         api::RetiredPass::Forgotten => "forgotten",
+        api::RetiredPass::LibraryRemoved => "library-removed",
     }
 }
 
@@ -2184,6 +2186,7 @@ fn retired_pass_from_key(key: &str) -> api::RetiredPass {
     match key {
         "after-recording" => api::RetiredPass::AfterRecording,
         "forgotten" => api::RetiredPass::Forgotten,
+        "library-removed" => api::RetiredPass::LibraryRemoved,
         _ => api::RetiredPass::Startup,
     }
 }
@@ -2779,6 +2782,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 started: 0,
                 name: String::new(),
                 folder: String::new(),
+                removed: false,
             },
         );
     }
@@ -3384,6 +3388,81 @@ mod tests {
             classify_persist_error(&unrelated),
             api::PersistProblem::Other
         );
+    }
+
+    /// **A recording removed straight from the library while a take still
+    /// plays it persists, reloads, and un-persists the same way** --
+    /// `set_recording_removed` never deletes the row `snippets.recording_id`
+    /// depends on and never clears `file`, so the take's own row keeps
+    /// finding a recording to reference on every write and every reload,
+    /// right up until it is genuinely deleted or restored (`web.rs`'s
+    /// `remove_recording` and `restore_retired_take`, apart from the file
+    /// work either side of them).
+    #[tokio::test]
+    async fn a_recording_removed_while_still_named_survives_a_reload() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        // Loaded once before anything is written, exactly as a real desk's
+        // startup would -- an empty database is otherwise reinitialized with
+        // a fresh default configuration on its *first* load, which would
+        // overwrite everything this test is about to flush to it.
+        let config = db.load().await?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 1,
+            signal: Signal::Audio,
+        };
+
+        let recording_id = RecordingId::random();
+        let snippet_id = state
+            .import_recording(recording_id, track_id, 0, &imported, 0)
+            .expect("a take on the lane");
+
+        // Removed from the library before either the import above or this
+        // removal has ever reached the database, in the same unflushed
+        // batch -- the take's own row is not spared for having been written
+        // first.
+        state.set_recording_removed(recording_id, true);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        assert!(
+            reloaded.tracks[&track_id]
+                .snippets
+                .contains_key(&snippet_id),
+            "the take did not survive the same batch that removed its recording"
+        );
+        assert!(
+            !reloaded.recordings[&recording_id].file.is_empty(),
+            "the recording's own file name is not kept once it is removed \
+             from the library, which is what would make a restore able to \
+             find it again"
+        );
+
+        // Restored: the same take resolves the same recording again.
+        state.set_recording_removed(recording_id, false);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        assert!(
+            reloaded.tracks[&track_id]
+                .snippets
+                .contains_key(&snippet_id)
+        );
+
+        Ok(())
     }
 
     /// Resolving late means reading live state, so something that went away

@@ -149,17 +149,7 @@ pub(crate) fn list(
             continue;
         }
 
-        let (pass, at) = known.get(name).copied().unwrap_or_else(|| {
-            let note = storage
-                .read(&note_path(&path))
-                .ok()
-                .and_then(|bytes| musli::json::from_slice::<Note>(&bytes).ok());
-
-            (
-                note.as_ref().map(|n| n.pass).unwrap_or_default(),
-                note.as_ref().map(|n| n.at).unwrap_or(0),
-            )
-        });
+        let (pass, at) = resolved(storage, &path, &known, name);
 
         let bytes = storage.read(&path).map(|bytes| bytes.len() as u64);
 
@@ -174,6 +164,45 @@ pub(crate) fn list(
     takes.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.file.cmp(&b.file)));
 
     Ok(takes)
+}
+
+/// One entry's pass and retirement time, resolved the database's own way
+/// first and a sidecar note beside `path` otherwise — the fallback [`list`]
+/// and [`pass_of`] both need for a file the database never recorded, or
+/// cannot be reached.
+fn resolved(
+    storage: &dyn Storage,
+    path: &Path,
+    known: &HashMap<String, (api::RetiredPass, u64)>,
+    name: &str,
+) -> (api::RetiredPass, u64) {
+    known.get(name).copied().unwrap_or_else(|| {
+        let note = storage
+            .read(&note_path(path))
+            .ok()
+            .and_then(|bytes| musli::json::from_slice::<Note>(&bytes).ok());
+
+        (
+            note.as_ref().map(|n| n.pass).unwrap_or_default(),
+            note.as_ref().map(|n| n.at).unwrap_or(0),
+        )
+    })
+}
+
+/// **The pass one set-aside file was retired under**, resolved the same way
+/// [`list`] resolves every entry. Used to tell a recording
+/// [`api::RetiredPass::LibraryRemoved`] restores straight back into the
+/// library apart from an ordinary retired take, which restores onto a fresh
+/// lane instead.
+pub(crate) fn pass_of(
+    storage: &dyn Storage,
+    tracks: &Path,
+    file_name: &str,
+    db: Option<&Db>,
+) -> api::RetiredPass {
+    let known = read_known(db);
+    let path = directory(tracks).join(file_name);
+    resolved(storage, &path, &known, file_name).0
 }
 
 /// Every retirement the database already knows about, by file name. Empty

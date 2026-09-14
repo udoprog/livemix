@@ -873,6 +873,12 @@ api::define! {
         impl Request for LibraryRecordingsRequest;
         type Response<'de> = LibraryRecordingsResponse;
     }
+
+    pub type RemoveRecording;
+    impl Endpoint for RemoveRecording {
+        impl Request for RemoveRecordingRequest;
+        type Response<'de> = RemoveRecordingResponse;
+    }
 }
 
 macro_rules! id {

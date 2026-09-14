@@ -2412,6 +2412,7 @@ impl Settings {
                             api::RetiredPass::Startup => "retired-pass-startup",
                             api::RetiredPass::AfterRecording => "retired-pass-after-recording",
                             api::RetiredPass::Forgotten => "retired-pass-forgotten",
+                            api::RetiredPass::LibraryRemoved => "retired-pass-library-removed",
                         })}
                     </span>
 
@@ -2433,7 +2434,11 @@ impl Settings {
                             type="button"
                             class="entity-action"
                             data-test="retired-restore"
-                            title={self.l10n.text("retired-restore-action")}
+                            title={self.l10n.text(if take.pass == api::RetiredPass::LibraryRemoved {
+                                "retired-restore-library-action"
+                            } else {
+                                "retired-restore-action"
+                            })}
                             onclick={restore}
                         >
                             <icon name="arrow-uturn-left" />

@@ -2599,6 +2599,11 @@ pub enum RetiredPass {
     /// Retired the moment the undo step that named it fell out of the
     /// history, rather than found unnamed by a later sweep.
     Forgotten,
+    /// Removed straight from the library, by name, while a take may still
+    /// have been playing it. Unlike the other three, restoring one of these
+    /// goes back into the library under its own id rather than onto a fresh
+    /// lane, so whatever still named it plays again.
+    LibraryRemoved,
 }
 
 /// Ask for every take that has been set aside and not yet removed for good.
@@ -2669,9 +2674,9 @@ pub struct RebuildPeaksRequest {
 /// [`RepairRecordingResponse`] all name their refusal this same way, so one
 /// mark and one set of reasons cover every place that can start one of these.
 /// Also what [`RecordingUpdatedEvent::problem`] carries when a recording
-/// already looks broken before anyone tries one of these at all -- today,
-/// only ever [`Self::Missing`], from the one check cheap enough to run on
-/// every sync: whether the file is there.
+/// already looks broken before anyone tries one of these at all -- from the
+/// checks cheap enough to run on every sync: whether the file is there, and
+/// whether the row itself is marked removed.
 #[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum ActionRefusal {
@@ -2690,6 +2695,13 @@ pub enum ActionRefusal {
     Busy,
     /// The action itself failed partway.
     Failed,
+    /// The recording was taken out of the library on purpose
+    /// (`RemoveRecordingRequest`), and its file set aside rather than
+    /// deleted -- unlike [`Self::Missing`], the file did not simply go
+    /// missing, and the fix is not to put one back in the takes folder but
+    /// to restore this recording from the retired list, or to remove the
+    /// take.
+    Removed,
 }
 
 /// Whether a rebuild ran, and why not when it did not. `rebuilt: false` with
@@ -2879,4 +2891,32 @@ pub struct LibraryRecording {
 #[derive(Debug, Encode, Decode)]
 pub struct LibraryRecordingsResponse {
     pub recordings: Vec<LibraryRecording>,
+}
+
+/// **Remove one recording from the library**, warning first when
+/// [`LibraryRecording::uses`] is not empty -- the browser is the one that
+/// warns, from that same field, before this is ever sent. The audio is set
+/// aside under [`RetiredPass::LibraryRemoved`] rather than deleted, so it can
+/// still be brought back from the retired list. Refused the same way
+/// [`RebuildPeaksRequest`] is: a recording still being written, or one naming
+/// no take.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveRecordingRequest {
+    pub recording_id: RecordingId,
+}
+
+/// Whether a removal ran, and why not when it did not.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveRecordingResponse {
+    pub removed: bool,
+    pub refusal: Option<ActionRefusal>,
+}
+
+impl Default for RemoveRecordingResponse {
+    fn default() -> Self {
+        Self {
+            removed: false,
+            refusal: Some(ActionRefusal::Failed),
+        }
+    }
 }

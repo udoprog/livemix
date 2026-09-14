@@ -559,6 +559,7 @@ e2e::harness! {
         the_librarys_import_creates_no_take,
         a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why,
         a_rebuild_failure_mark_survives_a_rename,
+        removing_an_in_use_recording_warns_before_it_leaves_the_library,
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),

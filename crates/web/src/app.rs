@@ -276,6 +276,23 @@ impl App {
         self.global.join_session(session_id);
     }
 
+    /// **Why a take's recording already looked broken, before anyone tried
+    /// it** -- read off the same [`api::ActionRefusal`] a rebuild, check, or
+    /// repair would answer with, so the reason a lane shows is one this
+    /// desk actually checked rather than a single fixed guess. A recording
+    /// removed from the library on purpose points at the retired list
+    /// specifically, not at the takes folder a rebuild or check would name.
+    fn synced_recording_problem_text(&self, refusal: api::ActionRefusal) -> AttrValue {
+        self.l10n.text(match refusal {
+            api::ActionRefusal::Removed => "tracks-take-recording-removed",
+            api::ActionRefusal::Recording
+            | api::ActionRefusal::Missing
+            | api::ActionRefusal::Unreadable
+            | api::ActionRefusal::Busy
+            | api::ActionRefusal::Failed => "tracks-take-file-missing",
+        })
+    }
+
     /// Put an error up as the toolbar's mark, and tell the server so it
     /// becomes a row in the log the mark points back to. Every editor error
     /// reaches the log this way, whichever `Msg` noticed it.
@@ -1455,10 +1472,10 @@ impl Component for App {
                         // must survive an unrelated sync of this recording
                         // (a rename, say) reporting none.
                         match problem {
-                            Some(_) => {
+                            Some(refusal) => {
                                 self.global.report_synced_recording_problem(
                                     recording_id,
-                                    self.l10n.text("tracks-take-file-missing").to_string(),
+                                    self.synced_recording_problem_text(refusal).to_string(),
                                 );
                             }
                             None => {

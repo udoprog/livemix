@@ -2724,41 +2724,12 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let files = shared.track_files();
-
-                if files.is_unset() {
+                if shared.track_files().is_unset() {
                     outgoing.write(api::Empty);
                     return Ok(());
                 }
 
-                let directory = files.directory().to_owned();
-                let storage = files.storage.clone();
-                let file = request.file.to_owned();
-                let db = shared.db();
-
-                let recording_id = api::RecordingId::random();
-                let started = crate::tracks::file::now_millis();
-                let stem = crate::tracks::file::stem(started, recording_id);
-
-                let taken = files.clone();
-
-                let imported = blocking::spawn("restore-retired-take", move || {
-                    let bytes = crate::tracks::retired::take_back(
-                        &*storage,
-                        &directory,
-                        &file,
-                        db.as_ref(),
-                    )?;
-                    crate::tracks::import::store(&taken, &stem, &bytes)
-                })
-                .await??;
-
-                let Some(track_id) = shared.add_track(None, api::Insertion::PostFader) else {
-                    outgoing.write(api::Empty);
-                    return Ok(());
-                };
-
-                shared.import_recording(recording_id, track_id, 0, &imported, started);
+                restore_retired_take(&shared, request.file.to_owned()).await?;
                 outgoing.write(api::Empty);
             }
             api::Request::RemoveRetiredTake => {
@@ -2825,6 +2796,13 @@ impl ws::Handler for MyHandler {
                 };
 
                 outgoing.write(repair_recording(&shared, &self.peaks, request.recording_id).await);
+            }
+            api::Request::RemoveRecording => {
+                let Some(request) = incoming.read::<api::RemoveRecordingRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(remove_recording(&shared, request.recording_id).await);
             }
             api::Request::RevealRetiredTakes => {
                 if incoming.read::<api::RevealRetiredTakesRequest>().is_none() {
@@ -3568,10 +3546,20 @@ fn recording_is_live(shared: &shared::SharedState<'_>, recording_id: api::Record
 /// MIDI, which names no WAV to be missing, and while no directory is set at
 /// all. A deeper problem (the file is there but will not open, say) is still
 /// only ever found by actually trying a rebuild, check, or repair.
+///
+/// Checked first and apart from the rest: a recording taken out of the
+/// library on purpose (`remove_recording`) always names
+/// [`api::ActionRefusal::Removed`], never [`api::ActionRefusal::Missing`],
+/// whatever its signal or its file's own state -- the fix is to restore it
+/// from the retired list, not to put a file back in the takes folder.
 fn recording_file_problem(
     shared: &shared::SharedState<'_>,
     recording: &shared::Recording,
 ) -> Option<api::ActionRefusal> {
+    if recording.removed {
+        return Some(api::ActionRefusal::Removed);
+    }
+
     if recording.signal.is_midi() || recording_is_live(shared, recording.id) {
         return None;
     }
@@ -3616,6 +3604,10 @@ async fn rebuild_peaks(
     let Some(recording) = shared.recording(recording_id) else {
         return refused(api::ActionRefusal::Missing);
     };
+
+    if recording.removed {
+        return refused(api::ActionRefusal::Removed);
+    }
 
     let files = shared.track_files();
 
@@ -3698,6 +3690,10 @@ async fn check_recording(
         return refused(api::ActionRefusal::Missing);
     };
 
+    if recording.removed {
+        return refused(api::ActionRefusal::Removed);
+    }
+
     if recording.signal.is_midi() {
         return api::CheckRecordingResponse {
             checked: true,
@@ -3776,6 +3772,10 @@ async fn repair_recording(
     let Some(recording) = shared.recording(recording_id) else {
         return refused(api::ActionRefusal::Missing);
     };
+
+    if recording.removed {
+        return refused(api::ActionRefusal::Removed);
+    }
 
     if recording.signal.is_midi() {
         return api::RepairRecordingResponse {
@@ -3898,11 +3898,198 @@ async fn repair_recording(
     }
 }
 
+/// **Remove one recording from the library, on request.** The browser is the
+/// one that warns when [`api::LibraryRecording::uses`] is not empty, from
+/// that same field, before this is ever sent -- a take still naming this
+/// recording is left exactly where it is, on whatever lane it was on. Its
+/// row is marked [`removed`](shared::Recording::removed) rather than deleted
+/// -- `file` and everything else about it are left exactly as they were, so
+/// that take still resolves an id and a file name, just not, once the file
+/// itself is really set aside below, a file that is still there to read.
+///
+/// Refused while any snippet is still writing this recording; see
+/// [`recording_is_live`]. The audio (and its waveform summary, for a WAV) is
+/// set aside under [`api::RetiredPass::LibraryRemoved`] rather than deleted --
+/// see [`restore_retired_take`] for how one comes back.
+async fn remove_recording(
+    shared: &shared::SharedState<'_>,
+    recording_id: api::RecordingId,
+) -> api::RemoveRecordingResponse {
+    fn refused(reason: api::ActionRefusal) -> api::RemoveRecordingResponse {
+        api::RemoveRecordingResponse {
+            removed: false,
+            refusal: Some(reason),
+        }
+    }
+
+    if recording_is_live(shared, recording_id) {
+        return refused(api::ActionRefusal::Recording);
+    }
+
+    let Some(recording) = shared.recording(recording_id) else {
+        return refused(api::ActionRefusal::Missing);
+    };
+
+    if recording.removed {
+        return refused(api::ActionRefusal::Removed);
+    }
+
+    if recording.file.is_empty() {
+        return refused(api::ActionRefusal::Missing);
+    }
+
+    let files = shared.track_files();
+    let directory = files.directory().to_owned();
+    let storage = files.storage.clone();
+    let db = shared.db();
+    let file = recording.file;
+
+    let retired = blocking::spawn("remove-library-recording", move || -> Result<()> {
+        let path = directory.join(&file);
+
+        crate::tracks::retired::retire(
+            &*storage,
+            &directory,
+            &path,
+            api::RetiredPass::LibraryRemoved,
+            db.as_ref(),
+        )?;
+
+        if path
+            .extension()
+            .is_some_and(|extension| extension == crate::tracks::file::WAV)
+        {
+            let peaks = path.with_extension(crate::tracks::file::PEAKS);
+
+            if storage.open(&peaks).is_ok() {
+                crate::tracks::retired::retire(
+                    &*storage,
+                    &directory,
+                    &peaks,
+                    api::RetiredPass::LibraryRemoved,
+                    db.as_ref(),
+                )?;
+            }
+        }
+
+        Ok(())
+    })
+    .await;
+
+    match retired {
+        Ok(Ok(())) => {
+            shared.set_recording_removed(recording_id, true);
+            api::RemoveRecordingResponse {
+                removed: true,
+                refusal: None,
+            }
+        }
+        Ok(Err(error)) => {
+            tracing::warn!(
+                ?error,
+                ?recording_id,
+                "Removing a recording from the library"
+            );
+            refused(api::ActionRefusal::Failed)
+        }
+        Err(error) => {
+            tracing::warn!(
+                ?error,
+                ?recording_id,
+                "Removing a recording from the library"
+            );
+            refused(api::ActionRefusal::Failed)
+        }
+    }
+}
+
+/// The stem a set-aside file's own name is built from, which is its name
+/// without whatever extension [`crate::tracks::import::store`] gave it back.
+fn retired_file_stem(file: &str) -> &str {
+    std::path::Path::new(file)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(file)
+}
+
+/// **Bring one set-aside file back, on request.**
+///
+/// A file [`remove_recording`] set aside -- [`api::RetiredPass::LibraryRemoved`]
+/// -- goes back into the library under its own id: that row was never
+/// touched when it left (see [`remove_recording`]'s own doc comment), so
+/// clearing [`removed`](shared::Recording::removed) is the whole of the
+/// answer once the audio itself is back on disk, and a take still naming
+/// that id plays again the moment this finishes, with no new lane and no new
+/// take. Anything else retired -- [`api::RetiredPass::Startup`],
+/// [`api::RetiredPass::AfterRecording`] or [`api::RetiredPass::Forgotten`] --
+/// was already unlinked from every lane before it was set aside, so it comes
+/// back onto a fresh one of its own instead, under a freshly minted id.
+async fn restore_retired_take(shared: &shared::SharedState<'_>, file: String) -> Result<()> {
+    let files = shared.track_files();
+    let directory = files.directory().to_owned();
+    let storage = files.storage.clone();
+    let db = shared.db();
+
+    let pass = {
+        let directory = directory.clone();
+        let storage = storage.clone();
+        let file = file.clone();
+        let db = db.clone();
+
+        blocking::spawn("retired-take-pass", move || {
+            crate::tracks::retired::pass_of(&*storage, &directory, &file, db.as_ref())
+        })
+        .await?
+    };
+
+    if pass == api::RetiredPass::LibraryRemoved {
+        let Some(recording_id) = crate::tracks::file::stem_recording_id(retired_file_stem(&file))
+        else {
+            return Ok(());
+        };
+
+        let taken = files.clone();
+        let stem = retired_file_stem(&file).to_owned();
+        let restoring = file.clone();
+
+        blocking::spawn("restore-library-recording", move || {
+            let bytes =
+                crate::tracks::retired::take_back(&*storage, &directory, &restoring, db.as_ref())?;
+            // The bytes are validated as something livemix can read the
+            // same way any other import is, even though what they describe
+            // is already known -- this row was never touched by removing it.
+            crate::tracks::import::store(&taken, &stem, &bytes)
+        })
+        .await??;
+
+        shared.set_recording_removed(recording_id, false);
+        return Ok(());
+    }
+
+    let recording_id = api::RecordingId::random();
+    let started = crate::tracks::file::now_millis();
+    let stem = crate::tracks::file::stem(started, recording_id);
+    let taken = files.clone();
+
+    let imported = blocking::spawn("restore-retired-take", move || {
+        let bytes = crate::tracks::retired::take_back(&*storage, &directory, &file, db.as_ref())?;
+        crate::tracks::import::store(&taken, &stem, &bytes)
+    })
+    .await??;
+
+    let Some(track_id) = shared.add_track(None, api::Insertion::PostFader) else {
+        return Ok(());
+    };
+
+    shared.import_recording(recording_id, track_id, 0, &imported, started);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        Export, check_recording, rebuild_peaks, recording_file_problem, repair_recording,
-        take_directory,
+        Export, check_recording, rebuild_peaks, recording_file_problem, remove_recording,
+        repair_recording, restore_retired_take, take_directory,
     };
     use crate::tracks::wav;
 
@@ -4218,6 +4405,182 @@ mod tests {
         let response = rebuild_peaks(&state, &cache, api::RecordingId::random()).await;
         assert!(!response.rebuilt);
         assert_eq!(response.refusal, Some(api::ActionRefusal::Missing));
+    }
+
+    /// **A removal refuses a take that is still being written**, same as a
+    /// rebuild -- `remove_recording` is a finished-file path too.
+    #[tokio::test]
+    async fn a_remove_refuses_a_recording_still_recording() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, _snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+
+        let response = remove_recording(&state, recording_id).await;
+        assert!(
+            !response.removed,
+            "still recording -- nothing to remove yet"
+        );
+        assert_eq!(response.refusal, Some(api::ActionRefusal::Recording));
+    }
+
+    /// **A removal names nothing for a recording that names no take.**
+    #[tokio::test]
+    async fn a_remove_answers_nothing_for_an_unknown_recording() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let state = shared.shared();
+
+        let response = remove_recording(&state, api::RecordingId::random()).await;
+        assert!(!response.removed);
+        assert_eq!(response.refusal, Some(api::ActionRefusal::Unreadable));
+    }
+
+    /// **Removing a recording still in use sets its audio aside rather than
+    /// deleting it, and leaves the take that plays it exactly where it is** --
+    /// on its lane, still naming a recording row that survives (marked
+    /// [`removed`](shared::Recording::removed) rather than deleted), whose
+    /// file is now the one thing missing, per the reporter's decision that a
+    /// broken take is the cost of removing library audio still in use rather
+    /// than silently retiring lanes the user never touched. Restoring the
+    /// same file from the retired list clears that mark -- no new track, no
+    /// new take -- so the same take resolves a real file again.
+    #[tokio::test]
+    async fn removing_a_recording_still_in_use_sets_it_aside_and_restoring_it_fixes_the_same_take()
+    {
+        use crate::storage::Storage;
+        use crate::tracks::file;
+        use crate::tracks::import::Imported;
+
+        const DIRECTORY: &str = "/takes";
+
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+
+        let recording_id = api::RecordingId::random();
+        let started = 0;
+        let stem = file::stem(started, recording_id);
+        let wav_path = file::wav_path(std::path::Path::new(DIRECTORY), &stem);
+
+        let mut writer = wav::Writer::new(
+            memory.create(&wav_path).expect("a file to write"),
+            wav::WavSpec {
+                channels: 1,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: wav::SampleFormat::Float,
+            },
+        )
+        .expect("a WAV writer");
+        for _ in 0..5 {
+            writer.write_sample(0.0f32).expect("a sample");
+        }
+        writer.finalize().expect("a finished WAV");
+
+        let imported = Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 5,
+            signal: api::Signal::Audio,
+        };
+
+        let snippet_id = state
+            .import_recording(recording_id, track_id, 0, &imported, started)
+            .expect("a take on the lane");
+
+        assert!(state.recording(recording_id).is_some(), "in place first");
+
+        let response = remove_recording(&state, recording_id).await;
+        assert!(response.removed, "in use is not a reason to refuse");
+        assert_eq!(response.refusal, None);
+
+        assert!(
+            state
+                .recording(recording_id)
+                .expect("still in the row")
+                .removed,
+            "removed from the library -- the row survives so the take that \
+             still names it keeps naming something, just not a file that is \
+             still there to read"
+        );
+        assert!(
+            memory.open(&wav_path).is_err(),
+            "the audio left the tracks directory"
+        );
+
+        let tracks = state.tracks().lock();
+        let still_there = tracks
+            .get(&track_id)
+            .expect("the lane")
+            .snippets
+            .get(&snippet_id)
+            .expect("the take is untouched by a removal, not retired off its lane");
+        assert_eq!(
+            still_there.recording_id(),
+            recording_id,
+            "the take still names the removed recording"
+        );
+        drop(tracks);
+
+        let listed = crate::tracks::retired::list(&*memory, std::path::Path::new(DIRECTORY), None)
+            .expect("a listing");
+        assert_eq!(listed.len(), 1, "the audio is kept, not deleted");
+        assert_eq!(listed[0].pass, api::RetiredPass::LibraryRemoved);
+        assert_eq!(listed[0].file, file::wav_name(&stem));
+
+        restore_retired_take(&state, listed[0].file.clone())
+            .await
+            .expect("a restore");
+
+        let restored = state
+            .recording(recording_id)
+            .expect("the same id is back in the library");
+        assert_eq!(restored.file, file::wav_name(&stem));
+        assert!(!restored.removed, "restored, so no longer marked removed");
+
+        assert!(
+            memory.read(&wav_path).is_ok(),
+            "the audio is back where the take on the lane already looks for it"
+        );
+
+        assert!(
+            crate::tracks::retired::list(&*memory, std::path::Path::new(DIRECTORY), None)
+                .expect("a listing")
+                .is_empty(),
+            "restored, so no longer retired"
+        );
+
+        let tracks = state.tracks().lock();
+        assert_eq!(
+            tracks
+                .get(&track_id)
+                .expect("the lane")
+                .snippets
+                .get(&snippet_id)
+                .expect("still the same take")
+                .recording_id(),
+            recording_id,
+            "the restore fixed the existing take rather than making a new one"
+        );
     }
 
     /// **A rebuild on a finished take reads the audio and replaces whatever

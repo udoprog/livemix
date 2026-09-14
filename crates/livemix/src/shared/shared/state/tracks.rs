@@ -516,6 +516,13 @@ pub struct Recording {
     pub(crate) name: String,
     /// The library's organizing tag for this recording. Empty means unfiled.
     pub(crate) folder: String,
+    /// Taken out of the library on purpose (`crate::web::remove_recording`),
+    /// with its file set aside rather than deleted. Left `true` on a
+    /// recording still named by a take is exactly what leaves that take
+    /// broken until the recording is restored: everything else about this
+    /// row -- `file` included -- is kept exactly as it was, so the take
+    /// still resolves an id, just not a file that is still there to read.
+    pub(crate) removed: bool,
 }
 
 impl Recording {
@@ -1292,6 +1299,7 @@ impl<'a> SharedState<'a> {
                 revision: 0,
                 name: String::new(),
                 folder: String::new(),
+                removed: false,
             },
         );
 
@@ -1341,6 +1349,7 @@ impl<'a> SharedState<'a> {
                 revision: 0,
                 name: String::new(),
                 folder: String::new(),
+                removed: false,
             },
         );
 
@@ -1426,6 +1435,7 @@ impl<'a> SharedState<'a> {
                 revision: 0,
                 name: String::new(),
                 folder: String::new(),
+                removed: false,
             },
         );
 
@@ -3338,6 +3348,30 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::RecordingRemoved(recording_id));
     }
 
+    /// **Take a recording out of the library, or bring it back in** --
+    /// `crate::web::remove_recording` and a restore from the retired list,
+    /// respectively. Unlike [`Self::remove_recording`], nothing here is
+    /// deleted: a take still naming this id is left exactly where it is,
+    /// still finding the row -- just not, once its file is really set aside,
+    /// a file still there to read.
+    pub(crate) fn set_recording_removed(&self, recording_id: RecordingId, removed: bool) {
+        {
+            let mut recordings = self.inner.recordings.lock();
+
+            let Some(recording) = recordings.get_mut(&recording_id) else {
+                return;
+            };
+
+            if recording.removed == removed {
+                return;
+            }
+
+            recording.removed = removed;
+        }
+
+        self.notify(ClientEvent::RecordingUpdated(recording_id));
+    }
+
     /// What a recording is: its file, and what that file holds.
     pub(crate) fn recording(&self, recording_id: RecordingId) -> Option<Recording> {
         self.inner.recordings.lock().get(&recording_id).cloned()
@@ -3391,7 +3425,7 @@ impl<'a> SharedState<'a> {
             .recordings
             .lock()
             .values()
-            .filter(|r| !r.file.is_empty())
+            .filter(|r| !r.file.is_empty() && !r.removed)
             .map(|r| api::LibraryRecording {
                 recording_id: r.id,
                 file: r.file.clone(),

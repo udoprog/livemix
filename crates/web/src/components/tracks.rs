@@ -2941,6 +2941,7 @@ impl Tracks {
         self.l10n.text(match refusal {
             Some(api::ActionRefusal::Recording) => "tracks-take-rebuild-refused-recording",
             Some(api::ActionRefusal::Missing) => "tracks-take-rebuild-refused-missing",
+            Some(api::ActionRefusal::Removed) => "tracks-take-recording-removed",
             Some(api::ActionRefusal::Unreadable) => "tracks-take-rebuild-refused-unreadable",
             Some(api::ActionRefusal::Busy) => "tracks-take-rebuild-refused-busy",
             Some(api::ActionRefusal::Failed) | None => "tracks-take-rebuild-refused-failed",
