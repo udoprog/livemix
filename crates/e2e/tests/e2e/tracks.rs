@@ -1399,6 +1399,8 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
     driver
         .wait_count("[data-test='library-history'][open]", 1)
         .await?;
+    driver.open_window("toolbar-logs").await?;
+    driver.wait_count("[data-window='logs']", 1).await?;
 
     // The backend's own line names the file and, being a fresh read each
     // time, legitimately repeats once per deliberate click -- two clicks are
