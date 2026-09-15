@@ -752,6 +752,13 @@ fn import_is_reconciled(stage: &ImportStage, arrived: &HashSet<RecordingId>) -> 
     }
 }
 
+fn pending_import_problem(pending: &[PendingImport]) -> Option<AttrValue> {
+    pending.iter().rev().find_map(|import| match &import.stage {
+        ImportStage::Failed(problem) => Some(problem.clone()),
+        ImportStage::Importing | ImportStage::Awaiting(_) => None,
+    })
+}
+
 fn set_import_problem(slot: &mut Option<AttrValue>, problem: Option<AttrValue>) -> bool {
     if *slot == problem {
         false
@@ -966,7 +973,6 @@ impl Component for Library {
                 true
             }
             Msg::ImportSucceeded(token, id) => {
-                set_import_problem(&mut self.import_problem, None);
                 if let Some(pending) = self
                     .pending_imports
                     .iter_mut()
@@ -977,6 +983,10 @@ impl Component for Library {
                         self.global.set_recording_folder(id, pending.folder.clone());
                     }
                 }
+                set_import_problem(
+                    &mut self.import_problem,
+                    pending_import_problem(&self.pending_imports),
+                );
 
                 self.ask(ctx);
                 true
@@ -1005,6 +1015,10 @@ impl Component for Library {
                 }
                 pending.stage = ImportStage::Importing;
                 let file = pending.file.clone();
+                set_import_problem(
+                    &mut self.import_problem,
+                    pending_import_problem(&self.pending_imports),
+                );
                 self.import(ctx, token, &file);
                 true
             }
@@ -1012,6 +1026,10 @@ impl Component for Library {
                 let before = self.pending_imports.len();
                 self.pending_imports
                     .retain(|pending| pending.token != token);
+                set_import_problem(
+                    &mut self.import_problem,
+                    pending_import_problem(&self.pending_imports),
+                );
                 before != self.pending_imports.len()
             }
             Msg::RebuildPeaks(id) => {
