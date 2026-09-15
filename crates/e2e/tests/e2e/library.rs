@@ -220,6 +220,17 @@ pub async fn library_logical_folders_can_be_managed(
         })
         .await?;
 
+    // Capture the useful managed state before removal: the renamed label,
+    // its count, and its assignment are what the visual review is meant to see.
+    driver.snapshot("library-folders-docked").await?;
+    driver
+        .find_one_by("[data-window='library'] [data-test='window-float']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(".window-floating", 1).await?;
+    driver.snapshot("library-folders-wide").await?;
+
     driver
         .find_one_by("[data-test='library-remove-folder']")
         .await?
@@ -237,14 +248,6 @@ pub async fn library_logical_folders_can_be_managed(
             .is_empty(),
         "removing a logical folder did not clear the recording assignment"
     );
-    driver.snapshot("library-folders-docked").await?;
-    driver
-        .find_one_by("[data-window='library'] [data-test='window-float']")
-        .await?
-        .click()
-        .await?;
-    driver.wait_count(".window-floating", 1).await?;
-    driver.snapshot("library-folders-wide").await?;
     Ok(())
 }
 
