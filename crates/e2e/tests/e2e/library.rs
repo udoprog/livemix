@@ -220,6 +220,21 @@ pub async fn library_logical_folders_can_be_managed(
         })
         .await?;
 
+    let window = driver.find_one_by(LIBRARY_WINDOW).await?.rect().await?;
+    let right = window.x + window.width;
+    for selector in [
+        "[data-test='library-folder-item']",
+        "[data-test='library-folder-name']",
+        "[data-test='library-select-folder']",
+        "[data-test='library-remove-folder']",
+    ] {
+        let rect = driver.find_one_by(selector).await?.rect().await?;
+        ensure!(
+            rect.x >= window.x && rect.x + rect.width <= right,
+            "{selector} overflows the library window horizontally"
+        );
+    }
+
     // Capture the useful managed state before removal: the renamed label,
     // its count, and its assignment are what the visual review is meant to see.
     driver.snapshot("library-folders-docked").await?;

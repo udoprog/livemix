@@ -24,9 +24,16 @@
 }
 
 .library-folder {
-    display: inline-flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
     gap: $padding-sm;
+    width: min(100%, 30rem);
+    min-width: 0;
+
+    .segmented {
+        min-width: 0;
+    }
 }
 
 .library-list {
