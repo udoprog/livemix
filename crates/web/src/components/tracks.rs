@@ -1708,7 +1708,7 @@ impl Component for Tracks {
                     at,
                     ctx.link().callback(Msg::LibraryPlaced),
                 );
-                false
+                true
             }
             Msg::LibraryDrop(None, _, _) => self.library_drag.take().is_some(),
             Msg::LibraryPlaced(true) => true,

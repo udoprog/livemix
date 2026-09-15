@@ -9318,7 +9318,7 @@ pub async fn a_library_recording_can_be_dragged_onto_a_lane_and_undone(
     session: &mut Session,
 ) -> Result<()> {
     one_lane(driver).await?;
-    let wav = session.write_wav("library-drag.wav", 44_100, 128)?;
+    let wav = session.write_wav("library-drag.wav", 44_100, 44_100)?;
     driver.open_window("toolbar-library").await?;
     driver.wait_count("[data-window='library']", 1).await?;
     driver
@@ -9349,6 +9349,9 @@ pub async fn a_library_recording_can_be_dragged_onto_a_lane_and_undone(
         .wait_count("[data-test='library-take-ghost']", 0)
         .await?;
     driver.drag_onto(&card, &lane).await?;
+    driver
+        .wait_count("[data-test='library-take-ghost']", 0)
+        .await?;
     driver.wait_count(TAKE, 1).await?;
 
     driver.find_one_by(UNDO).await?.click().await?;
