@@ -437,6 +437,30 @@ toggle.controller-name-press {
     }
 }
 
+.status-label {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    padding: $padding-xs $padding;
+    border-radius: $border-radius;
+    background: $sunken-color;
+    color: $hint-color;
+    font-size: $text-sm;
+    font-weight: 600;
+
+    &.success {
+        color: $success-color;
+    }
+
+    &.warning {
+        color: $warning-color;
+    }
+
+    &.danger {
+        color: $danger-color;
+    }
+}
+
 .text {
     @include color-variants();
 }

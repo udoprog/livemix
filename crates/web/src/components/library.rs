@@ -238,6 +238,15 @@ impl Library {
         })
     }
 
+    fn history_status(outcome: &api::RecordingHistoryOutcome) -> &'static str {
+        match outcome {
+            api::RecordingHistoryOutcome::Succeeded => "success",
+            api::RecordingHistoryOutcome::Failed | api::RecordingHistoryOutcome::Refused(_) => {
+                "danger"
+            }
+        }
+    }
+
     fn history_file_outcome(&self, outcome: api::FileOutcome) -> AttrValue {
         self.l10n.text(match outcome {
             api::FileOutcome::Unchanged => "library-history-file-unchanged",
@@ -559,12 +568,12 @@ impl Library {
                     <details data-test="library-history" open={self.expanded_history.contains(&id)}>
                         <summary>{self.l10n.text("library-history")}</summary>
                         {for entries.iter().map(|entry| html! {
-                            <div data-test="library-history-entry">
-                                <span>{when(entry.at, self.l10n.text("retired-when-unknown"))}</span>
-                                <span data-test="library-history-action">{self.history_action(&entry.action)}</span>
-                                <span data-test="library-history-outcome">{self.history_outcome(&entry.outcome)}</span>
+                            <div class="library-history-entry" data-test="library-history-entry">
+                                <time class="library-history-time">{when(entry.at, self.l10n.text("retired-when-unknown"))}</time>
+                                <strong class="library-history-action" data-test="library-history-action">{self.history_action(&entry.action)}</strong>
+                                <span class={classes!("status-label", Self::history_status(&entry.outcome))} data-test="library-history-outcome">{self.history_outcome(&entry.outcome)}</span>
                                 if let Some(detail) = &entry.detail {
-                                    <span data-test="library-history-detail">{match detail {
+                                    <span class="library-history-detail" data-test="library-history-detail">{match detail {
                                         api::RecordingHistoryDetail::Check { issues } => issues.iter().map(|issue| self.check_summary(recording, &api::CheckRecordingResponse { checked: true, refusal: None, repairable: false, needs_rewrite: false, issues: vec![issue.clone()] })).collect::<Vec<_>>().join(" "),
                                         api::RecordingHistoryDetail::Repair { file, waveform } => format!("{}; {}", self.history_file_outcome(*file), self.history_waveform_outcome(*waveform)),
                                     }}</span>
@@ -610,16 +619,16 @@ impl Library {
         html! {
             <ContextMenu at={Some(at)} on_close={link.callback(|()| Msg::Menu(None))} prompt={self.l10n.text("library-menu")}>
                 <menu-group>
-                    if playable { <MenuItem test={Some(AttrValue::from("library-menu-play"))} onclick={link.callback(move |_| Msg::Play(id))}><icon name="play" />{self.l10n.text("library-play-action")}</MenuItem> }
+                    if playable { <MenuItem test={Some(AttrValue::from("library-menu-play"))} label={Some(self.l10n.text("library-play"))} title={Some(self.l10n.text("library-play"))} onclick={link.callback(move |_| Msg::Play(id))}><icon name="play" />{self.l10n.text("library-play-action")}</MenuItem> }
                     if checkable {
-                        <MenuItem test={Some(AttrValue::from("library-rebuild"))} disabled={rebuilding} title={Some(self.l10n.text(if rebuilding { "library-rebuild-running" } else { "library-rebuild" }))} onclick={link.callback(move |_| Msg::RebuildPeaks(id))}><icon name="arrow-path" />{self.l10n.text("library-rebuild")}</MenuItem>
-                        <MenuItem test={Some(AttrValue::from("library-check"))} disabled={checking} title={Some(check_title)} onclick={link.callback(move |_| Msg::Check(id))}><icon name="check" />{self.l10n.text("library-check")}</MenuItem>
+                        <MenuItem test={Some(AttrValue::from("library-rebuild"))} disabled={rebuilding} label={Some(self.l10n.text("library-rebuild"))} title={Some(self.l10n.text(if rebuilding { "library-rebuild-running" } else { "library-rebuild" }))} onclick={link.callback(move |_| Msg::RebuildPeaks(id))}><icon name="arrow-path" />{self.l10n.text("library-rebuild-action")}</MenuItem>
+                        <MenuItem test={Some(AttrValue::from("library-check"))} disabled={checking} label={Some(self.l10n.text("library-check"))} title={Some(check_title)} onclick={link.callback(move |_| Msg::Check(id))}><icon name="check" />{self.l10n.text("library-check-action")}</MenuItem>
                     }
-                    <MenuItem test={Some(AttrValue::from("library-copy-path"))} onclick={link.callback({ let path = self.path(&recording.file); move |_| { crate::ui::copy(&path); Msg::Menu(None) } })}><icon name="clipboard-document" />{self.l10n.text("tracks-take-copy-path")}</MenuItem>
-                    <MenuItem test={Some(AttrValue::from("library-reveal"))} onclick={link.callback(move |_| { global.reveal_take(id); Msg::Menu(None) })}><icon name="folder-open" />{self.l10n.text("tracks-take-reveal")}</MenuItem>
-                    if needs_rewrite { <MenuItem node_ref={self.repair_anchor.clone()} danger={true} test={Some(AttrValue::from("library-repair"))} onclick={link.callback(move |_| Msg::ArmRepair(Some(id)))}><icon name="exclamation-triangle" />{self.l10n.text("library-repair")}</MenuItem> }
-                    if needs_fix { <MenuItem test={Some(AttrValue::from("library-fix"))} onclick={link.callback(move |_| Msg::Repair(id))}><icon name="check" />{self.l10n.text("library-fix-hint")}</MenuItem> }
-                    <MenuItem node_ref={self.remove_anchor.clone()} danger={true} test={Some(AttrValue::from("library-remove"))} disabled={removing} title={Some(self.l10n.text(if removing { "library-remove-running" } else { "library-remove-hint" }))} onclick={link.callback(move |_| Msg::ArmRemove(Some(id)))}><icon name="trash" />{self.l10n.text("library-remove-hint")}</MenuItem>
+                    <MenuItem test={Some(AttrValue::from("library-copy-path"))} label={Some(self.l10n.text("tracks-take-copy-path"))} title={Some(self.l10n.text("tracks-take-copy-path"))} onclick={link.callback({ let path = self.path(&recording.file); move |_| { crate::ui::copy(&path); Msg::Menu(None) } })}><icon name="clipboard-document" />{self.l10n.text("library-copy-path-action")}</MenuItem>
+                    <MenuItem test={Some(AttrValue::from("library-reveal"))} label={Some(self.l10n.text("tracks-take-reveal"))} title={Some(self.l10n.text("tracks-take-reveal"))} onclick={link.callback(move |_| { global.reveal_take(id); Msg::Menu(None) })}><icon name="folder-open" />{self.l10n.text("library-reveal-action")}</MenuItem>
+                    if needs_rewrite { <MenuItem node_ref={self.repair_anchor.clone()} danger={true} test={Some(AttrValue::from("library-repair"))} label={Some(self.l10n.text("library-repair-hint"))} title={Some(self.l10n.text("library-repair-hint"))} onclick={link.callback(move |_| Msg::ArmRepair(Some(id)))}><icon name="exclamation-triangle" />{self.l10n.text("library-repair")}</MenuItem> }
+                    if needs_fix { <MenuItem test={Some(AttrValue::from("library-fix"))} label={Some(self.l10n.text("library-fix-hint"))} title={Some(self.l10n.text("library-fix-hint"))} onclick={link.callback(move |_| Msg::Repair(id))}><icon name="check" />{self.l10n.text("library-fix-action")}</MenuItem> }
+                    <MenuItem node_ref={self.remove_anchor.clone()} danger={true} test={Some(AttrValue::from("library-remove"))} disabled={removing} label={Some(self.l10n.text("library-remove-hint"))} title={Some(self.l10n.text(if removing { "library-remove-running" } else { "library-remove-hint" }))} onclick={link.callback(move |_| Msg::ArmRemove(Some(id)))}><icon name="trash" />{self.l10n.text("library-remove")}</MenuItem>
                 </menu-group>
             </ContextMenu>
         }
@@ -1235,7 +1244,7 @@ impl Component for Library {
         );
 
         html! {
-            <column class="library-page" ref={self.root.clone()}>
+            <column class={classes!("library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
                 <row class="library-filter">
                     <Select<String>
                         current={self.filter.clone()}

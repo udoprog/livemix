@@ -96,6 +96,17 @@ pub async fn a_library_recording_shows_check_history(
         .await?;
     assert_eq!(action, "Checked");
     assert_eq!(outcome, "Succeeded");
+    let outcome_class = driver
+        .find_one_by("[data-test='library-history-outcome']")
+        .await?
+        .attr("class")
+        .await?;
+    ensure!(
+        outcome_class
+            .split_whitespace()
+            .any(|class| class == "success"),
+        "a successful history outcome is not visibly classified"
+    );
     let detail = driver
         .find_one_by("[data-test='library-history-detail']")
         .await?
@@ -105,6 +116,7 @@ pub async fn a_library_recording_shows_check_history(
         detail,
         "The waveform preview for this recording is missing or incomplete."
     );
+    driver.snapshot("library-history-docked").await?;
     Ok(())
 }
 
@@ -245,9 +257,18 @@ pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
     let row = driver.find_nth("[data-test='library-row']", 0).await?;
     row.context_click().await?;
     driver.wait_count("menu", 1).await?;
-    driver
+    let copy = driver
         .find_one_by("[data-test='library-copy-path']")
         .await?;
+    assert_eq!(copy.text().await?, "Copy path");
+    assert_eq!(
+        copy.attr("aria-label").await?,
+        "Copy recording path on the server"
+    );
+    assert_eq!(
+        copy.attr("title").await?,
+        "Copy recording path on the server"
+    );
     driver.press_key(Key::Escape).await?;
     driver.wait_count("menu", 0).await?;
     driver

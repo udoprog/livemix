@@ -29,6 +29,8 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) title: Option<AttrValue>,
     #[prop_or_default]
+    pub(crate) label: Option<AttrValue>,
+    #[prop_or_default]
     pub(crate) style: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) kind: Option<AttrValue>,
@@ -67,6 +69,7 @@ pub(crate) fn menu_item(props: &Props) -> Html {
             data-shape={props.shape.clone()}
             data-choice={props.choice.clone()}
             title={props.title.clone()}
+            aria-label={props.label.clone()}
             style={props.style.clone()}
             aria-pressed={props.pressed.map(said)}
             aria-disabled={props.disabled.then_some(AttrValue::from("true"))}

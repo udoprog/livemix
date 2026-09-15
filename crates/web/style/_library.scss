@@ -56,3 +56,58 @@
     align-items: start;
     justify-content: end;
 }
+
+.library-card details {
+    margin-top: $padding-sm;
+    padding-top: $padding-sm;
+    border-top: $ring-width solid $border-color;
+
+    summary {
+        color: $heading-color;
+        font-size: $text-sm;
+        font-weight: 600;
+        cursor: pointer;
+    }
+}
+
+.library-history-entry {
+    display: grid;
+    grid-template-columns: minmax(7rem, auto) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: $padding-sm $padding;
+    padding-block: $padding;
+
+    & + & {
+        border-top: $ring-width solid $border-color;
+    }
+}
+
+.library-history-time {
+    color: $hint-color;
+    font-family: $monospace-font;
+    font-size: $text-sm;
+    font-variant-numeric: tabular-nums;
+}
+
+.library-history-action {
+    min-width: 0;
+    color: $heading-color;
+    font-size: $text-sm;
+}
+
+.library-history-detail {
+    grid-column: 2 / -1;
+    min-width: 0;
+    color: $hint-color;
+    font-size: $text-sm;
+    line-height: $line-height-prose;
+}
+
+.library-page.narrow .library-history-entry {
+    grid-template-columns: minmax(0, 1fr) auto;
+
+    .library-history-time,
+    .library-history-detail {
+        grid-column: 1 / -1;
+    }
+}
