@@ -2590,6 +2590,100 @@ pub async fn a_strips_settings_are_behind_its_menu(
     Ok(())
 }
 
+/// **A strip's transport controls are compact squares, with its two fader
+/// switches kept together and its record arm standing apart.**
+#[tracing::instrument(skip_all)]
+pub async fn strip_settings_transport_controls_are_square_buttons(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const BUTTONS: [&str; 3] = [
+        "[data-test='config-mute']",
+        "[data-test='config-solo']",
+        "[data-test='config-record']",
+    ];
+
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+
+    driver
+        .wait_count(
+            "[data-test='config-transport-switches'] > button[data-test='config-mute']",
+            1,
+        )
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='config-transport-switches'] > button[data-test='config-solo']",
+            1,
+        )
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='config-transport-buttons'] > button[data-test='config-record']",
+            1,
+        )
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='config-transport-switches'] [data-test='config-record']",
+            0,
+        )
+        .await?;
+
+    driver.wait_texts(BUTTONS[0], ["M"]).await?;
+    driver.wait_texts(BUTTONS[1], ["S"]).await?;
+    driver
+        .wait_count(&format!("{} > icon[name='record-circle']", BUTTONS[2]), 1)
+        .await?;
+
+    for selector in BUTTONS {
+        let button = driver.find_one_by(selector).await?;
+        let box_ = button.rect().await?;
+        ensure!(
+            (box_.width - box_.height).abs() <= 1.0,
+            "strip-settings control {selector} is {:.1}x{:.1}, which is not square",
+            box_.width,
+            box_.height
+        );
+        ensure!(
+            !button.attr("title").await?.is_empty()
+                && button.attr("title").await? == button.attr("aria-label").await?,
+            "strip-settings control {selector} lost its tooltip or label"
+        );
+
+        let before = button.pressed().await?;
+        button.click().await?;
+        driver
+            .wait_until("the transport press to change its state", async || {
+                Ok(driver.find_one_by(selector).await?.pressed().await? != before)
+            })
+            .await?;
+    }
+
+    driver.snapshot("strip-settings-transport-docked").await?;
+    driver.set_window_size(2400, 1000).await?;
+
+    for selector in BUTTONS {
+        let box_ = driver.find_one_by(selector).await?.rect().await?;
+        ensure!(
+            (box_.width - box_.height).abs() <= 1.0,
+            "wide strip-settings control {selector} is {:.1}x{:.1}",
+            box_.width,
+            box_.height
+        );
+    }
+
+    driver.snapshot("strip-settings-transport-wide").await?;
+
+    Ok(())
+}
+
 /// **A strip's audio and MIDI capabilities share one clear heading**, so each
 /// row says what it carries without repeating the kind in a separate section.
 #[tracing::instrument(skip_all)]

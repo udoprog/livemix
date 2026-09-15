@@ -351,10 +351,16 @@ toggle.controller-name-press {
     @include block-variants($hover: true);
 }
 
+.btn-square,
 .btn:has(> icon):not(:has(> :not(icon))) {
     padding: 0;
 
     @include square-control;
+}
+
+.btn-square {
+    flex: 0 0 auto;
+    font-weight: bold;
 }
 
 .btn[aria-pressed='true'] {

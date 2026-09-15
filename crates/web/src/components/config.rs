@@ -10,12 +10,12 @@ use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
-    Block, Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW, Feeding,
-    Flow, Format, KindSelect, LayoutEditor, MidiFormat, MixView, NameField, Note, Number,
-    NumberField, Point, ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Select,
-    StripKey, StripLayoutConfig, TapSelect, TemplateView, Toggle, Wired, block_row, capture_offers,
-    channel_name, channel_short_name, controllers, feed_choices, form, nodes, point_has_audio,
-    strip_source_name, tap_width,
+    Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW, Feeding, Flow,
+    Format, KindSelect, LayoutEditor, MidiFormat, MixView, NameField, Note, Number, NumberField,
+    Point, ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Select, StripKey,
+    StripLayoutConfig, TapSelect, TemplateView, Toggle, Wired, capture_offers, channel_name,
+    channel_short_name, controllers, feed_choices, form, nodes, point_has_audio, strip_source_name,
+    tap_width,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
@@ -24,7 +24,7 @@ use crate::state::{self, Change, GlobalSamples, Listener};
 use crate::travel::Travel;
 use crate::ui::{
     Help, OpenWindows, ProblemMark, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind,
-    RoutingSignal, RulesFilter, SizeWatch, WindowKind,
+    RoutingSignal, RulesFilter, SizeWatch, WindowKind, said,
 };
 use crate::{Global, gain};
 
@@ -664,39 +664,61 @@ impl Component for Config {
             )
         });
 
-        // Mute, solo and record are drawn as the strip itself draws them
-        // (strip.rs `switches`/`record`, tracks/lane.rs `track_controls`): a
-        // letter block for mute/solo, an icon block for record, grouped the
-        // same way the strip's own default layout keeps them -- mute and solo
-        // welded into one run, record standing on its own beside it.
-        let switch_blocks = fader.as_ref().map(|(_, fader)| {
-            let mute = Block::new("mute", "config-mute", self.l10n.text("strip-mute"))
-                .body(html! { { self.l10n.text("strip-mute-label") } })
-                .pressed(fader.mute)
-                .onclick(ctx.link().callback(|_: MouseEvent| Msg::ToggleMute));
+        let switch_buttons = fader.as_ref().map(|(_, fader)| {
+            let mute_title = self.l10n.text("strip-mute");
+            let solo_title = self.l10n.text("strip-solo");
 
-            let solo = Block::new("solo", "config-solo", self.l10n.text("strip-solo"))
-                .body(html! { { self.l10n.text("strip-solo-label") } })
-                .pressed(fader.solo)
-                .onclick(ctx.link().callback(|_: MouseEvent| Msg::ToggleSolo));
-
-            block_row([mute, solo])
-        });
-
-        let record_block = record.map(|record| {
-            let block = Block::new("record", "config-record", self.l10n.text("strip-record"))
-                .icon("record-circle")
-                .pressed(record)
-                .onclick(ctx.link().callback(|_: MouseEvent| Msg::ToggleRecord));
-
-            block_row([block])
-        });
-
-        let transport_buttons = (switch_blocks.is_some() || record_block.is_some()).then(|| {
             html! {
-                <row class="form-wide wrap gap-sm">
-                    {switch_blocks}
-                    {record_block}
+                <div class="segmented" data-test="config-transport-switches">
+                    <button
+                        type="button"
+                        class="btn btn-square"
+                        data-test="config-mute"
+                        title={mute_title.clone()}
+                        aria-label={mute_title}
+                        aria-pressed={said(fader.mute)}
+                        onclick={ctx.link().callback(|_: MouseEvent| Msg::ToggleMute)}
+                    >
+                        {self.l10n.text("strip-mute-label")}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-square"
+                        data-test="config-solo"
+                        title={solo_title.clone()}
+                        aria-label={solo_title}
+                        aria-pressed={said(fader.solo)}
+                        onclick={ctx.link().callback(|_: MouseEvent| Msg::ToggleSolo)}
+                    >
+                        {self.l10n.text("strip-solo-label")}
+                    </button>
+                </div>
+            }
+        });
+
+        let record_button = record.map(|record| {
+            let title = self.l10n.text("strip-record");
+
+            html! {
+                <button
+                    type="button"
+                    class="btn btn-square"
+                    data-test="config-record"
+                    title={title.clone()}
+                    aria-label={title}
+                    aria-pressed={said(record)}
+                    onclick={ctx.link().callback(|_: MouseEvent| Msg::ToggleRecord)}
+                >
+                    <icon name="record-circle" />
+                </button>
+            }
+        });
+
+        let transport_buttons = (switch_buttons.is_some() || record_button.is_some()).then(|| {
+            html! {
+                <row class="form-wide wrap gap-sm" data-test="config-transport-buttons">
+                    {switch_buttons}
+                    {record_button}
                 </row>
             }
         });
