@@ -11,6 +11,24 @@
     @include toolbar;
 }
 
+.library-folders {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $padding-sm;
+    padding-inline: $padding-sm;
+
+    .form-hint {
+        flex: 1 1 100%;
+    }
+}
+
+.library-folder {
+    display: inline-flex;
+    align-items: center;
+    gap: $padding-sm;
+}
+
 .library-list {
     flex: 1 1 auto;
     min-height: 0;

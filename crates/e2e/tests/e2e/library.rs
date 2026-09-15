@@ -120,6 +120,98 @@ pub async fn a_library_recording_shows_check_history(
     Ok(())
 }
 
+/// **Logical folders can be created, assigned, filtered, renamed, and removed**
+/// without touching the recording itself or implying a filesystem directory.
+#[tracing::instrument(skip_all)]
+pub async fn library_logical_folders_can_be_managed(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    let wav = session.write_wav("folder-management.wav", 44_100, 32)?;
+    driver
+        .find_one_by("[data-test='library-import']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='library-import-file']")
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+
+    let new_folder = driver
+        .find_one_by("[data-test='library-new-folder']")
+        .await?;
+    new_folder.send_keys("Session one").await?;
+    new_folder.press_key(Key::Tab).await?;
+    driver
+        .find_one_by("[data-test='library-create-folder']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count("[data-test='library-folder-item']", 1)
+        .await?;
+
+    let assignment = driver.find_one_by("[data-test='library-folder']").await?;
+    assignment.send_keys("Session one").await?;
+    assignment.press_key(Key::Tab).await?;
+    driver
+        .find_one_by("[data-test='library-select-folder']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+
+    let folder_name = driver
+        .find_one_by("[data-test='library-folder-name']")
+        .await?;
+    folder_name.send_keys(" renamed").await?;
+    folder_name.press_key(Key::Tab).await?;
+    driver
+        .wait_until("the folder rename", async || {
+            Ok(driver
+                .find_one_by("[data-test='library-folder-name']")
+                .await?
+                .value()
+                .await?
+                == "Session one renamed")
+        })
+        .await?;
+
+    driver
+        .find_one_by("[data-test='library-remove-folder']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count("[data-test='library-folder-item']", 0)
+        .await?;
+    ensure!(
+        driver
+            .find_one_by("[data-test='library-folder']")
+            .await?
+            .value()
+            .await?
+            .is_empty(),
+        "removing a logical folder did not clear the recording assignment"
+    );
+    driver.snapshot("library-folders-docked").await?;
+    driver
+        .find_one_by("[data-window='library'] [data-test='window-float']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(".window-floating", 1).await?;
+    driver.snapshot("library-folders-wide").await?;
+    Ok(())
+}
+
 /// **Each selected file appears under its own name while concurrent uploads
 /// are still waiting for their responses**, then gives way to the server's
 /// authoritative recording rather than briefly disappearing.

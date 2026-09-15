@@ -47,6 +47,10 @@ pub(crate) enum Msg {
     SetName(RecordingId, String),
     SetFolder(RecordingId, String),
     SetFilter(String),
+    SetNewFolder(String),
+    CreateFolder,
+    RenameFolder(String, String),
+    RemoveFolder(String),
     SetWidth(f64),
     SetOpenWindows(OpenWindows),
     Play(RecordingId),
@@ -101,6 +105,8 @@ pub(crate) struct Library {
     expanded_history: HashSet<RecordingId>,
     selected_history: Option<RecordingId>,
     filter: String,
+    created_folders: Vec<String>,
+    new_folder: String,
     root: NodeRef,
     size: SizeWatch,
     narrow: bool,
@@ -179,6 +185,8 @@ impl Library {
             .map(|r| r.folder.clone())
             .filter(|folder| !folder.is_empty())
             .collect::<Vec<_>>();
+
+        folders.extend(self.created_folders.iter().cloned());
 
         folders.sort_unstable();
         folders.dedup();
@@ -886,6 +894,8 @@ impl Component for Library {
             expanded_history: HashSet::new(),
             selected_history: None,
             filter: String::new(),
+            created_folders: Vec::new(),
+            new_folder: String::new(),
             root: NodeRef::default(),
             size: SizeWatch::new(),
             narrow: false,
@@ -948,6 +958,83 @@ impl Component for Library {
             }
             Msg::SetFilter(filter) => {
                 self.filter = filter;
+                true
+            }
+            Msg::SetNewFolder(folder) => {
+                self.new_folder = folder;
+                true
+            }
+            Msg::CreateFolder => {
+                let folder = self.new_folder.trim().to_string();
+                if folder.is_empty() || self.folders().iter().any(|existing| existing == &folder) {
+                    return false;
+                }
+                self.created_folders.push(folder.clone());
+                self.new_folder.clear();
+                self.filter = folder;
+                true
+            }
+            Msg::RenameFolder(old, new) => {
+                let old = old.trim().to_string();
+                let new = new.trim().to_string();
+                if old.is_empty()
+                    || new.is_empty()
+                    || old == new
+                    || self.folders().iter().any(|folder| folder == &new)
+                {
+                    return false;
+                }
+                for recording in self
+                    .recordings
+                    .iter()
+                    .filter(|recording| recording.folder == old)
+                    .map(|recording| recording.recording_id)
+                    .collect::<Vec<_>>()
+                {
+                    self.global.set_recording_folder(recording, new.clone());
+                    self.edit(recording, |recording| recording.folder = new.clone());
+                }
+                for pending in &mut self.pending_imports {
+                    if pending.folder == old {
+                        pending.folder = new.clone();
+                    }
+                }
+                if let Some(folder) = self
+                    .created_folders
+                    .iter_mut()
+                    .find(|folder| **folder == old)
+                {
+                    *folder = new.clone();
+                }
+                if self.filter == old {
+                    self.filter = new;
+                }
+                true
+            }
+            Msg::RemoveFolder(folder) => {
+                let folder = folder.trim().to_string();
+                if folder.is_empty() {
+                    return false;
+                }
+                for recording in self
+                    .recordings
+                    .iter()
+                    .filter(|recording| recording.folder == folder)
+                    .map(|recording| recording.recording_id)
+                    .collect::<Vec<_>>()
+                {
+                    self.global.set_recording_folder(recording, String::new());
+                    self.edit(recording, |recording| recording.folder.clear());
+                }
+                for pending in &mut self.pending_imports {
+                    if pending.folder == folder {
+                        pending.folder.clear();
+                    }
+                }
+                self.created_folders.retain(|existing| existing != &folder);
+                if self.filter == folder {
+                    self.filter.clear();
+                }
                 true
             }
             Msg::SetWidth(width) => {
@@ -1271,6 +1358,7 @@ impl Component for Library {
             .count();
 
         let onfilter = link.callback(Msg::SetFilter);
+        let onnewfolder = link.callback(Msg::SetNewFolder);
 
         let mut options = vec![Choice::new(
             String::new(),
@@ -1314,6 +1402,25 @@ impl Component for Library {
                         <span>{self.l10n.text("library-import-label")}</span>
                     </button>
 
+                    <TextInput
+                        value={self.new_folder.clone()}
+                        placeholder={self.l10n.text("library-new-folder-placeholder")}
+                        title={self.l10n.text("library-new-folder")}
+                        test="library-new-folder"
+                        onchange={onnewfolder}
+                    />
+                    <button
+                        type="button"
+                        class="btn"
+                        data-test="library-create-folder"
+                        title={self.l10n.text("library-create-folder")}
+                        disabled={self.new_folder.trim().is_empty()}
+                        onclick={link.callback(|_: MouseEvent| Msg::CreateFolder)}
+                    >
+                        <icon name="plus" />
+                        <span>{self.l10n.text("library-create-folder-label")}</span>
+                    </button>
+
                     if importing > 0 {
                         <span class="form-hint" data-test="library-importing">
                             {self.l10n.msg(
@@ -1327,10 +1434,33 @@ impl Component for Library {
                     })}
                 </row>
 
+                <section class="library-folders" data-test="library-folders">
+                    <strong>{self.l10n.text("library-folders-title")}</strong>
+                    <span class="form-hint">{self.l10n.text("library-folders-hint")}</span>
+                    {for self.folders().into_iter().map(|folder| {
+                        let count = self.recordings.iter().filter(|recording| recording.folder == folder).count();
+                        let old = folder.clone();
+                        let remove = folder.clone();
+                        html! {
+                            <div class="library-folder" data-test="library-folder-item">
+                                <TextInput value={folder.clone()} title={self.l10n.text("library-rename-folder")} test="library-folder-name" onchange={link.callback(move |name| Msg::RenameFolder(old.clone(), name))} />
+                                <button type="button" class="btn" data-test="library-select-folder" onclick={link.callback({ let folder = folder.clone(); move |_: MouseEvent| Msg::SetFilter(folder.clone()) })}>
+                                    {self.l10n.msg("library-folder-count", &args([ ("count", count.to_string()) ]))}
+                                </button>
+                                <button type="button" class="btn btn-danger" data-test="library-remove-folder" title={self.l10n.text("library-remove-folder")} onclick={link.callback(move |_: MouseEvent| Msg::RemoveFolder(remove.clone()))}>
+                                    <icon name="trash" />
+                                </button>
+                            </div>
+                        }
+                    })}
+                </section>
+
                 <div class="library-list">
                     <div class="library-grid" data-test="library-table">
                         if shown.is_empty() && shown_pending.is_empty() {
-                            <div class="entity-empty" data-test="library-none">{self.l10n.text("library-none")}</div>
+                            <div class="entity-empty" data-test="library-none">
+                                {if self.filter.is_empty() { self.l10n.text("library-none").to_string() } else { self.l10n.msg("library-folder-empty", &args([("folder", self.filter.clone())]))}}
+                            </div>
                         } else {
                             {for shown_pending.iter().map(|pending| self.pending_row(ctx, pending))}
                             {for shown.iter().map(|recording| self.row(ctx, recording))}
