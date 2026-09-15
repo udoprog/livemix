@@ -151,6 +151,7 @@ pub async fn library_imports_are_visible_while_responses_are_delayed(
             ["Importing...", "Importing...", "Importing..."],
         )
         .await?;
+    driver.snapshot("library-imports-pending").await?;
 
     driver.wait_count("[data-test='library-row']", 2).await?;
     driver
@@ -162,6 +163,7 @@ pub async fn library_imports_are_visible_while_responses_are_delayed(
     driver
         .wait_count("[data-test='library-import-retry']", 1)
         .await?;
+    driver.snapshot("library-import-failed").await?;
     driver
         .find_one_by("[data-test='library-import-dismiss']")
         .await?
