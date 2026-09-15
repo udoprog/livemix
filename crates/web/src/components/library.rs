@@ -1392,7 +1392,7 @@ impl Component for Library {
 
                     <button
                         type="button"
-                        class={classes!("btn", self.new_folder.trim().is_empty().then_some("disabled"))}
+                        class="btn"
                         data-test="library-import"
                         title={self.l10n.text("library-import")}
                         onclick={link.callback(|_: MouseEvent| Msg::Import)}
@@ -1410,7 +1410,7 @@ impl Component for Library {
                     />
                     <button
                         type="button"
-                        class="btn"
+                        class={classes!("btn", self.new_folder.trim().is_empty().then_some("disabled"))}
                         data-test="library-create-folder"
                         title={self.l10n.text("library-create-folder")}
                         disabled={self.new_folder.trim().is_empty()}

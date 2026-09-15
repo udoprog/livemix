@@ -147,8 +147,44 @@ pub async fn library_logical_folders_can_be_managed(
     let new_folder = driver
         .find_one_by("[data-test='library-new-folder']")
         .await?;
+    let import = driver.find_one_by("[data-test='library-import']").await?;
+    let create = driver
+        .find_one_by("[data-test='library-create-folder']")
+        .await?;
+    ensure!(
+        import.attr("disabled").await?.is_empty(),
+        "Import is disabled while no folder name is typed"
+    );
+    ensure!(
+        !create.attr("disabled").await?.is_empty(),
+        "Create folder is not natively disabled while empty"
+    );
+    ensure!(
+        create
+            .attr("class")
+            .await?
+            .split_whitespace()
+            .any(|class| class == "disabled"),
+        "Create folder is missing its visual disabled class while empty"
+    );
     new_folder.send_keys("Session one").await?;
     driver.press_key(Key::Tab).await?;
+    ensure!(
+        import.attr("disabled").await?.is_empty(),
+        "Import became disabled while creating a folder"
+    );
+    ensure!(
+        create.attr("disabled").await?.is_empty(),
+        "Create folder stayed natively disabled after typing"
+    );
+    ensure!(
+        !create
+            .attr("class")
+            .await?
+            .split_whitespace()
+            .any(|class| class == "disabled"),
+        "Create folder stayed visually disabled after typing"
+    );
     driver
         .find_one_by("[data-test='library-create-folder']")
         .await?
