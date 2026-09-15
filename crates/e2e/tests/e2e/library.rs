@@ -123,7 +123,9 @@ pub async fn library_imports_are_visible_while_responses_are_delayed(
 
     let first = session.write_wav("pending-one.wav", 44_100, 32)?;
     let second = session.write_wav("pending-two.wav", 44_100, 32)?;
-    for wav in [&first, &second] {
+    let failed = session.write_wav("pending-broken.wav", 44_100, 32)?;
+    std::fs::write(&failed, b"not a wav")?;
+    for wav in [&first, &second, &failed] {
         driver
             .find_one_by("[data-test='library-import']")
             .await?
@@ -139,18 +141,32 @@ pub async fn library_imports_are_visible_while_responses_are_delayed(
     driver
         .wait_texts(
             "[data-test='library-pending-name']",
-            ["pending-one.wav", "pending-two.wav"],
+            ["pending-one.wav", "pending-two.wav", "pending-broken.wav"],
         )
         .await?;
     driver.wait_count("[data-test='library-row']", 0).await?;
     driver
         .wait_texts(
             "[data-test='library-pending-status']",
-            ["Importing...", "Importing..."],
+            ["Importing...", "Importing...", "Importing..."],
         )
         .await?;
 
     driver.wait_count("[data-test='library-row']", 2).await?;
+    driver
+        .wait_texts("[data-test='library-pending-status']", ["Import failed"])
+        .await?;
+    driver
+        .wait_count("[data-test='library-pending-problem']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-import-retry']", 1)
+        .await?;
+    driver
+        .find_one_by("[data-test='library-import-dismiss']")
+        .await?
+        .click()
+        .await?;
     driver
         .wait_count("[data-test='library-pending-import']", 0)
         .await?;
