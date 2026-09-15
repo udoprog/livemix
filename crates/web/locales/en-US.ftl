@@ -2337,6 +2337,9 @@ library-play-action = Play recording
 library-menu = Recording actions
 library-import = Import a WAV into the library. It is stored and listed, but placed on no lane.
 library-import-label = Import
+library-import-pending = Importing...
+library-import-failed = Import failed
+library-import-retry = Try this import again
 library-importing =
     { $count ->
         [one] Importing one file…

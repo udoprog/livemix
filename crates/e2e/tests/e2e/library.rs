@@ -108,6 +108,55 @@ pub async fn a_library_recording_shows_check_history(
     Ok(())
 }
 
+/// **Each selected file appears under its own name while concurrent uploads
+/// are still waiting for their responses**, then gives way to the server's
+/// authoritative recording rather than briefly disappearing.
+#[tracing::instrument(skip_all)]
+pub async fn library_imports_are_visible_while_responses_are_delayed(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver.delay_library_import_responses(1_500).await?;
+
+    let first = session.write_wav("pending-one.wav", 44_100, 32)?;
+    let second = session.write_wav("pending-two.wav", 44_100, 32)?;
+    for wav in [&first, &second] {
+        driver
+            .find_one_by("[data-test='library-import']")
+            .await?
+            .click()
+            .await?;
+        driver
+            .find_one_by("[data-test='library-import-file']")
+            .await?
+            .send_keys(&wav.display().to_string())
+            .await?;
+    }
+
+    driver
+        .wait_texts(
+            "[data-test='library-pending-name']",
+            ["pending-one.wav", "pending-two.wav"],
+        )
+        .await?;
+    driver.wait_count("[data-test='library-row']", 0).await?;
+    driver
+        .wait_texts(
+            "[data-test='library-pending-status']",
+            ["Importing...", "Importing..."],
+        )
+        .await?;
+
+    driver.wait_count("[data-test='library-row']", 2).await?;
+    driver
+        .wait_count("[data-test='library-pending-import']", 0)
+        .await?;
+    Ok(())
+}
+
 /// **Cards gain columns at wide sizes and expose actions by both pointer and keyboard.**
 #[tracing::instrument(skip_all)]
 pub async fn library_cards_are_responsive_and_have_an_accessible_menu(

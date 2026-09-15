@@ -1095,6 +1095,38 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Hold completion of library-import XHRs after the server has answered.
+    /// The browser still uploads normally; only the page's response callback is
+    /// delayed, which leaves its optimistic state observable without changing
+    /// the production server.
+    pub async fn delay_library_import_responses(&self, millis: u64) -> Result<()> {
+        let script = format!(
+            "const inject = document.createElement('script'); \
+             inject.textContent = `(() => {{ \
+                 const prototype = XMLHttpRequest.prototype; \
+                 const open = prototype.open; \
+                 const send = prototype.send; \
+                 prototype.open = function(method, url, ...rest) {{ \
+                     this.__delayLibraryImport = String(url).startsWith('/tracks/import'); \
+                     return open.call(this, method, url, ...rest); \
+                 }}; \
+                 prototype.send = function(body) {{ \
+                     if (this.__delayLibraryImport) {{ \
+                         const load = this.onload; \
+                         this.onload = null; \
+                         this.addEventListener('load', event => \
+                             setTimeout(() => load.call(this, event), {millis}), \
+                             {{ once: true }}); \
+                     }} \
+                     return send.call(this, body); \
+                 }}; \
+             }})();`; \
+             document.documentElement.appendChild(inject); inject.remove();"
+        );
+        self.inner.execute(script, Vec::new()).await?;
+        Ok(())
+    }
+
     /// Wait for the copy affordance to pass the complete text to the clipboard API.
     pub async fn wait_copied(&self, text: &str) -> Result<()> {
         self.wait_until("the full text to be copied", async || {

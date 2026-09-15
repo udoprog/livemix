@@ -52,8 +52,10 @@ pub(crate) enum Msg {
     Play(RecordingId),
     Import,
     Imported,
-    ImportSucceeded(RecordingId, String),
-    ImportFailed(AttrValue),
+    ImportSucceeded(u64, RecordingId),
+    ImportFailed(u64, AttrValue),
+    RetryImport(u64),
+    DismissImport(u64),
     RebuildPeaks(RecordingId),
     PeaksRebuilt(RecordingId, api::RebuildPeaksResponse),
     Check(RecordingId),
@@ -65,6 +67,21 @@ pub(crate) enum Msg {
     RemoveRecording(RecordingId),
     Removed(RecordingId, api::RemoveRecordingResponse),
     Menu(Option<(RecordingId, (f64, f64))>),
+}
+
+#[derive(Clone, PartialEq)]
+enum ImportStage {
+    Importing,
+    Awaiting(RecordingId),
+    Failed(AttrValue),
+}
+
+struct PendingImport {
+    token: u64,
+    file: web_sys::File,
+    name: String,
+    folder: String,
+    stage: ImportStage,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -88,7 +105,8 @@ pub(crate) struct Library {
     size: SizeWatch,
     narrow: bool,
     import_input: NodeRef,
-    importing: usize,
+    next_import: u64,
+    pending_imports: Vec<PendingImport>,
     import_problem: Option<AttrValue>,
     rebuilding_peaks: HashSet<RecordingId>,
     checking: HashSet<RecordingId>,
@@ -610,14 +628,16 @@ impl Library {
     /// Send one file to the server to become a recording in the library
     /// alone -- stored, listed, playable, organized, but placed on no lane.
     /// The current folder filter, if any, is where it lands.
-    fn import(&self, ctx: &Context<Self>, file: &web_sys::File) {
+    fn import(&self, ctx: &Context<Self>, token: u64, file: &web_sys::File) {
         let request = match web_sys::XmlHttpRequest::new() {
             Ok(request) => request,
             Err(error) => {
                 self.errors
                     .emit(Error::new(Message::Importing, format!("{error:?}")));
-                ctx.link()
-                    .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
+                ctx.link().send_message(Msg::ImportFailed(
+                    token,
+                    self.l10n.text("err-import-failed"),
+                ));
                 return;
             }
         };
@@ -625,8 +645,10 @@ impl Library {
         if let Err(error) = request.open_with_async("POST", "/tracks/import", true) {
             self.errors
                 .emit(Error::new(Message::Importing, format!("{error:?}")));
-            ctx.link()
-                .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
+            ctx.link().send_message(Msg::ImportFailed(
+                token,
+                self.l10n.text("err-import-failed"),
+            ));
             return;
         }
 
@@ -635,12 +657,11 @@ impl Library {
         let l10n = self.l10n.clone();
         let load_l10n = l10n.clone();
         let watching = request.clone();
-        let folder = self.filter.clone();
         let done = ctx
             .link()
             .callback(move |id: Option<RecordingId>| match id {
-                Some(id) => Msg::ImportSucceeded(id, folder.clone()),
-                None => Msg::ImportFailed(l10n.text("err-import-failed")),
+                Some(id) => Msg::ImportSucceeded(token, id),
+                None => Msg::ImportFailed(token, l10n.text("err-import-failed")),
             });
 
         let onload = Closure::<dyn FnMut()>::new(move || {
@@ -649,6 +670,7 @@ impl Library {
             if !(200..300).contains(&status) {
                 errors.emit(Error::bare(import_message(status)));
                 fail.send_message(Msg::ImportFailed(
+                    token,
                     load_l10n.text(import_message(status).key()),
                 ));
                 return;
@@ -669,9 +691,64 @@ impl Library {
         if let Err(error) = request.send_with_opt_blob(Some(file)) {
             self.errors
                 .emit(Error::new(Message::Importing, format!("{error:?}")));
-            ctx.link()
-                .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
+            ctx.link().send_message(Msg::ImportFailed(
+                token,
+                self.l10n.text("err-import-failed"),
+            ));
         }
+    }
+
+    fn pending_row(&self, ctx: &Context<Self>, pending: &PendingImport) -> Html {
+        let token = pending.token;
+        let failed = match &pending.stage {
+            ImportStage::Failed(problem) => Some(problem.clone()),
+            ImportStage::Importing | ImportStage::Awaiting(_) => None,
+        };
+        let status = if failed.is_some() {
+            self.l10n.text("library-import-failed")
+        } else {
+            self.l10n.text("library-import-pending")
+        };
+
+        html! {
+            <article class="library-card library-import-pending" data-test="library-pending-import" data-import-token={token.to_string()}>
+                <strong class="entity-name" data-test="library-pending-name">{&pending.name}</strong>
+                <span class="entity-cell" data-test="library-pending-status">{status}</span>
+                <span class="entity-cell" data-test="library-pending-folder">
+                    if pending.folder.is_empty() {
+                        {self.l10n.text("library-unfiled")}
+                    } else {
+                        {&pending.folder}
+                    }
+                </span>
+                if let Some(problem) = failed {
+                    <span class="library-card-actions">
+                        <ProblemMark message={problem} test="library-pending-problem" />
+                        <button type="button" class="btn" data-test="library-import-retry" title={self.l10n.text("library-import-retry")} onclick={ctx.link().callback(move |_: MouseEvent| Msg::RetryImport(token))}>
+                            <icon name="arrow-path" />
+                        </button>
+                        <button type="button" class="btn" data-test="library-import-dismiss" title={self.l10n.text("dismiss")} onclick={ctx.link().callback(move |_: MouseEvent| Msg::DismissImport(token))}>
+                            <icon name="x-mark" />
+                        </button>
+                    </span>
+                }
+            </article>
+        }
+    }
+}
+
+fn reconcile_imports(pending: &mut Vec<PendingImport>, recordings: &[api::LibraryRecording]) {
+    let arrived = recordings
+        .iter()
+        .map(|recording| recording.recording_id)
+        .collect::<HashSet<_>>();
+    pending.retain(|import| !import_is_reconciled(&import.stage, &arrived));
+}
+
+fn import_is_reconciled(stage: &ImportStage, arrived: &HashSet<RecordingId>) -> bool {
+    match stage {
+        ImportStage::Awaiting(id) => arrived.contains(id),
+        ImportStage::Importing | ImportStage::Failed(_) => false,
     }
 }
 
@@ -707,6 +784,18 @@ mod import_feedback_tests {
         assert!(set_import_problem(&mut problem, Some(message.clone())));
         assert!(!set_import_problem(&mut problem, Some(message)));
         assert_eq!(problem.as_deref(), Some("Import failed"));
+    }
+
+    #[test]
+    fn a_pending_import_waits_for_its_authoritative_recording() {
+        let id = RecordingId::new(17);
+        let stage = ImportStage::Awaiting(id);
+        assert!(!import_is_reconciled(&stage, &HashSet::new()));
+        assert!(import_is_reconciled(&stage, &HashSet::from([id])));
+        assert!(!import_is_reconciled(
+            &ImportStage::Failed(AttrValue::from("Import failed")),
+            &HashSet::from([id]),
+        ));
     }
 
     #[test]
@@ -750,7 +839,8 @@ impl Component for Library {
             size: SizeWatch::new(),
             narrow: false,
             import_input: NodeRef::default(),
-            importing: 0,
+            next_import: 0,
+            pending_imports: Vec::new(),
             import_problem: None,
             rebuilding_peaks: HashSet::new(),
             checking: HashSet::new(),
@@ -780,6 +870,7 @@ impl Component for Library {
                 true
             }
             Msg::Recordings(recordings) => {
+                reconcile_imports(&mut self.pending_imports, &recordings);
                 self.recordings = recordings;
                 for recording in self.recordings.iter() {
                     self.ask_history(ctx, recording.recording_id);
@@ -860,27 +951,68 @@ impl Component for Library {
                         continue;
                     };
 
-                    self.importing += 1;
-                    self.import(ctx, &file);
+                    let token = self.next_import;
+                    self.next_import = self.next_import.wrapping_add(1);
+                    self.pending_imports.push(PendingImport {
+                        token,
+                        name: file.name(),
+                        file: file.clone(),
+                        folder: self.filter.clone(),
+                        stage: ImportStage::Importing,
+                    });
+                    self.import(ctx, token, &file);
                 }
 
                 true
             }
-            Msg::ImportSucceeded(id, folder) => {
+            Msg::ImportSucceeded(token, id) => {
                 set_import_problem(&mut self.import_problem, None);
-                self.importing = self.importing.saturating_sub(1);
-
-                if !folder.is_empty() {
-                    self.global.set_recording_folder(id, folder);
+                if let Some(pending) = self
+                    .pending_imports
+                    .iter_mut()
+                    .find(|pending| pending.token == token)
+                {
+                    pending.stage = ImportStage::Awaiting(id);
+                    if !pending.folder.is_empty() {
+                        self.global.set_recording_folder(id, pending.folder.clone());
+                    }
                 }
 
                 self.ask(ctx);
                 true
             }
-            Msg::ImportFailed(problem) => {
-                self.importing = self.importing.saturating_sub(1);
+            Msg::ImportFailed(token, problem) => {
+                if let Some(pending) = self
+                    .pending_imports
+                    .iter_mut()
+                    .find(|pending| pending.token == token)
+                {
+                    pending.stage = ImportStage::Failed(problem.clone());
+                }
                 set_import_problem(&mut self.import_problem, Some(problem));
                 true
+            }
+            Msg::RetryImport(token) => {
+                let Some(pending) = self
+                    .pending_imports
+                    .iter_mut()
+                    .find(|pending| pending.token == token)
+                else {
+                    return false;
+                };
+                if !matches!(pending.stage, ImportStage::Failed(_)) {
+                    return false;
+                }
+                pending.stage = ImportStage::Importing;
+                let file = pending.file.clone();
+                self.import(ctx, token, &file);
+                true
+            }
+            Msg::DismissImport(token) => {
+                let before = self.pending_imports.len();
+                self.pending_imports
+                    .retain(|pending| pending.token != token);
+                before != self.pending_imports.len()
             }
             Msg::RebuildPeaks(id) => {
                 self.menu = None;
@@ -1061,6 +1193,16 @@ impl Component for Library {
             .iter()
             .filter(|r| self.filter.is_empty() || r.folder == self.filter)
             .collect::<Vec<_>>();
+        let shown_pending = self
+            .pending_imports
+            .iter()
+            .filter(|pending| self.filter.is_empty() || pending.folder == self.filter)
+            .collect::<Vec<_>>();
+        let importing = self
+            .pending_imports
+            .iter()
+            .filter(|pending| matches!(pending.stage, ImportStage::Importing))
+            .count();
 
         let onfilter = link.callback(Msg::SetFilter);
 
@@ -1106,11 +1248,11 @@ impl Component for Library {
                         <span>{self.l10n.text("library-import-label")}</span>
                     </button>
 
-                    if self.importing > 0 {
+                    if importing > 0 {
                         <span class="form-hint" data-test="library-importing">
                             {self.l10n.msg(
                                 "library-importing",
-                                &args([("count", self.importing.to_string())]),
+                                &args([("count", importing.to_string())]),
                             )}
                         </span>
                     }
@@ -1121,9 +1263,10 @@ impl Component for Library {
 
                 <div class="library-list">
                     <div class="library-grid" data-test="library-table">
-                        if shown.is_empty() {
+                        if shown.is_empty() && shown_pending.is_empty() {
                             <div class="entity-empty" data-test="library-none">{self.l10n.text("library-none")}</div>
                         } else {
+                            {for shown_pending.iter().map(|pending| self.pending_row(ctx, pending))}
                             {for shown.iter().map(|recording| self.row(ctx, recording))}
                         }
                     </div>
