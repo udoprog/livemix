@@ -573,7 +573,7 @@ impl Library {
                         </span>
                         <span class="library-check-summary">{self.check_summary(recording, check)}</span>
                         if check.needs_rewrite {
-                            <button ref={self.repair_anchor.clone()} type="button" class="btn danger" data-test="library-repair" title={self.l10n.text("library-repair-hint")} disabled={repairing} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepair(Some(id)))}>
+                            <button ref={self.repair_anchor.clone()} type="button" class={classes!("btn", "btn-danger", repairing.then_some("disabled"))} data-test="library-repair" title={self.l10n.text("library-repair-hint")} disabled={repairing} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepair(Some(id)))}>
                                 <icon name="exclamation-triangle" />
                                 <span>{self.l10n.text("library-repair")}</span>
                             </button>
@@ -588,7 +588,7 @@ impl Library {
                                     <icon name="folder-open" />
                                     <span>{self.l10n.text("library-reveal-action")}</span>
                                 </button>
-                                <button ref={self.remove_anchor.clone()} type="button" class="btn danger" data-test="library-remove" title={self.l10n.text("library-remove-hint")} disabled={removing} onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}>
+                                <button ref={self.remove_anchor.clone()} type="button" class={classes!("btn", "btn-danger", removing.then_some("disabled"))} data-test="library-remove" title={self.l10n.text("library-remove-hint")} disabled={removing} onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}>
                                     <icon name="trash" />
                                     <span>{self.l10n.text("library-remove")}</span>
                                 </button>

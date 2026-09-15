@@ -342,6 +342,25 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
         repair.attr("title").await?.contains("audio file"),
         "the surfaced repair does not say it changes the audio file"
     );
+    ensure!(
+        repair
+            .attr("class")
+            .await?
+            .split_whitespace()
+            .any(|class| class == "btn-danger"),
+        "the surfaced destructive repair does not use the danger button variant"
+    );
+    let native_disabled = !repair.attr("disabled").await?.is_empty();
+    let visual_disabled = repair
+        .attr("class")
+        .await?
+        .split_whitespace()
+        .any(|class| class == "disabled");
+    ensure!(
+        native_disabled == visual_disabled,
+        "the repair's native and visual disabled states disagree"
+    );
+    ensure!(!native_disabled, "the idle repair is disabled");
     repair.click().await?;
     driver
         .wait_count("[data-test='library-repair-confirm']", 1)
