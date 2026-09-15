@@ -1,6 +1,33 @@
 use super::*;
 
 impl Tracks {
+    /// A take-shaped preview for a library recording that has not been placed
+    /// yet. It deliberately shares the take's positioning variables while its
+    /// own class makes the pending insertion distinct from a moved take.
+    pub(crate) fn library_ghost(&self, at: u64, len: u64) -> Html {
+        let left = self.percent_of(at);
+        let width = (self.percent_of(at.saturating_add(len)) - left).max(0.2);
+        let seen = left < 100.0 && left + width > 0.0;
+
+        html! {
+            <section
+                class="tracks-take tracks-library-ghost"
+                style={format!(
+                    "left: {left:.4}%; width: {width:.4}%; \
+                     --take-top: 0%; --take-height: 100%",
+                )}
+                data-test="library-take-ghost"
+                data-at={at.to_string()}
+                data-len={len.to_string()}
+                aria-hidden="true"
+            >
+                if seen {
+                    <span class="tracks-take-label">{self.l10n.text("tracks-library-take-ghost")}</span>
+                }
+            </section>
+        }
+    }
+
     /// **The stretches of a take that a take stacked in front of it wins
     /// outright**, because the audio store never mixes two overlapping takes:
     /// whichever sorts later by `(ord, at, id)` replaces the other sample for

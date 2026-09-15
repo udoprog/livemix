@@ -363,6 +363,10 @@ impl Tracks {
             .into_iter()
             .map(|(take, row)| self.take(ctx, track, take, row, stacked))
             .collect::<Html>();
+        let library_ghost = self
+            .library_drag
+            .filter(|drag| drag.track == track_id)
+            .map(|drag| self.library_ghost(drag.at, drag.len));
 
         html! {
             <section
@@ -371,6 +375,7 @@ impl Tracks {
                 data-test="lane"
                 key={track_id}
                 ondragover={presses.library_over.clone()}
+                ondragleave={presses.library_off.clone()}
                 ondrop={presses.library_drop.clone()}
             >
                 <column
@@ -422,6 +427,7 @@ impl Tracks {
                 </column>
                 <section class="tracks-timeline" onwheel={presses.wheel.clone()}>
                     {self.grid_marks()}
+                    {library_ghost}
                     {takes}
                     {self.playhead_mark()}
                     {self.ghost_mark()}

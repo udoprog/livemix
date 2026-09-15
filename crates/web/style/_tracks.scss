@@ -506,6 +506,24 @@
     }
 }
 
+.tracks-library-ghost {
+    z-index: 2;
+    background: theme.alpha($link-color, 22%);
+    border: 1px dashed $link-color;
+    cursor: copy;
+    opacity: 0.9;
+    pointer-events: none;
+
+    .tracks-take-label {
+        display: block;
+        padding: $padding-sm;
+        color: $link-color;
+        font-size: $text-sm;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+}
+
 $take-band: $padding-lg;
 
 .tracks-edge {

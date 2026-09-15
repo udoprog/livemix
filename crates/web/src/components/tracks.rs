@@ -215,6 +215,17 @@ pub(crate) struct Drag {
     restack: i32,
 }
 
+/// A library recording currently over a lane, before it becomes a take.
+/// The start and length are the same frame values sent by the drop path, so
+/// the preview never promises a different placement than releasing would.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LibraryDrag {
+    recording: api::RecordingId,
+    track: TrackId,
+    at: u64,
+    len: u64,
+}
+
 /// A menu that was asked for by pointing: what it is about, and where the
 /// pointer was.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -389,6 +400,7 @@ pub(crate) struct LanePresses {
     pub(crate) carry_off: Callback<DragEvent>,
     pub(crate) carry_drop: Callback<DragEvent>,
     pub(crate) library_over: Callback<DragEvent>,
+    pub(crate) library_off: Callback<DragEvent>,
     pub(crate) library_drop: Callback<DragEvent>,
     pub(crate) grab_head: Callback<PointerEvent>,
     pub(crate) drag_head: Callback<PointerEvent>,
@@ -494,12 +506,25 @@ impl LanePresses {
                 e.prevent_default();
                 Msg::CarryDropLane(track_id)
             }),
-            library_over: link.callback(|e: DragEvent| {
-                if e.data_transfer().is_some() {
+            library_over: {
+                let ruler = ruler.clone();
+                link.callback(move |e: DragEvent| {
+                    let Some(transfer) = e.data_transfer() else {
+                        return Msg::LibraryDragOff;
+                    };
+                    let Some(id) = transfer
+                        .get_data("application/x-livemix-recording")
+                        .ok()
+                        .and_then(|raw| raw.parse().ok())
+                    else {
+                        return Msg::LibraryDragOff;
+                    };
                     e.prevent_default();
-                }
-                Msg::LibraryDragOver
-            }),
+                    let fraction = fraction_of_drag(&ruler, &e).unwrap_or_default();
+                    Msg::LibraryDragOver(id, track_id, fraction)
+                })
+            },
+            library_off: link.callback(|_: DragEvent| Msg::LibraryDragOff),
             library_drop: {
                 let ruler = ruler.clone();
                 link.callback(move |e: DragEvent| {
@@ -926,7 +951,8 @@ pub(crate) enum Msg {
     CarryOverLane(TrackId),
     CarryOffLane(TrackId),
     CarryDropLane(TrackId),
-    LibraryDragOver,
+    LibraryDragOver(api::RecordingId, TrackId, f64),
+    LibraryDragOff,
     LibraryDrop(Option<api::RecordingId>, TrackId, f64),
     LibraryPlaced(bool),
     ZoomMenu(Option<(f64, f64)>),
@@ -1112,6 +1138,7 @@ pub(crate) struct Tracks {
     /// that ends the rebuild. Absent otherwise -- nothing to poll for.
     rebuild_ticker: Option<Ticker>,
     drag: Option<Drag>,
+    library_drag: Option<LibraryDrag>,
     clipboard: Vec<(SnippetId, u64, usize)>,
     track: Option<TrackId>,
     pressed: Option<Gesture>,
@@ -1253,6 +1280,7 @@ impl Component for Tracks {
             rebuilding_peaks: HashSet::new(),
             rebuild_ticker: None,
             drag: None,
+            library_drag: None,
             picking: None,
             menu_lane: None,
             zoom_menu: None,
@@ -1644,8 +1672,35 @@ impl Component for Tracks {
 
                 true
             }
-            Msg::LibraryDragOver => false,
+            Msg::LibraryDragOver(recording, track, fraction) => {
+                let len = self
+                    .global
+                    .recordings()
+                    .borrow()
+                    .get(&recording)
+                    .filter(|r| !r.file.is_empty() && r.frames > 0)
+                    .map(|r| r.frames);
+                let Some(len) = len else {
+                    if self.library_drag.take().is_some() {
+                        return true;
+                    }
+                    return false;
+                };
+                let next = LibraryDrag {
+                    recording,
+                    track,
+                    at: self.frames_of(fraction),
+                    len,
+                };
+                if self.library_drag == Some(next) {
+                    return false;
+                }
+                self.library_drag = Some(next);
+                true
+            }
+            Msg::LibraryDragOff => self.library_drag.take().is_some(),
             Msg::LibraryDrop(Some(recording_id), track_id, fraction) => {
+                self.library_drag = None;
                 let at = self.frames_of(fraction);
                 self.global.place_library_take(
                     recording_id,
@@ -1655,7 +1710,7 @@ impl Component for Tracks {
                 );
                 false
             }
-            Msg::LibraryDrop(None, _, _) => false,
+            Msg::LibraryDrop(None, _, _) => self.library_drag.take().is_some(),
             Msg::LibraryPlaced(true) => true,
             Msg::LibraryPlaced(false) => {
                 self.errors.emit(Error::new(

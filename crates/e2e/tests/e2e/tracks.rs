@@ -9335,6 +9335,19 @@ pub async fn a_library_recording_can_be_dragged_onto_a_lane_and_undone(
 
     let card = driver.find_one_by("[data-test='library-row']").await?;
     let lane = driver.find_one_by("[data-test='lane']").await?;
+    driver.drag_over(&card, &lane).await?;
+    driver
+        .wait_count("[data-test='library-take-ghost']", 1)
+        .await?;
+    let ghost = driver
+        .find_one_by("[data-test='library-take-ghost']")
+        .await?;
+    ensure!(ghost.attr("data-len").await?.parse::<u64>()? > 0);
+    driver.snapshot("library-take-ghost-docked").await?;
+    driver.drag_off(&lane).await?;
+    driver
+        .wait_count("[data-test='library-take-ghost']", 0)
+        .await?;
     driver.drag_onto(&card, &lane).await?;
     driver.wait_count(TAKE, 1).await?;
 
