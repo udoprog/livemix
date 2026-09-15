@@ -609,7 +609,7 @@ e2e::harness! {
         the_language_picker_lists_the_locales_livemix_ships,
     },
     library::{
-        a_library_recording_shows_check_history, library_cards_are_responsive_and_have_an_accessible_menu, library_imports_are_visible_while_responses_are_delayed, the_library_reads_like_its_siblings,
+        a_library_check_surfaces_and_repairs_a_wav_header, a_library_recording_shows_check_history, library_cards_are_responsive_and_have_an_accessible_menu, library_imports_are_visible_while_responses_are_delayed, the_library_reads_like_its_siblings,
     },
     logs::{
         a_line_logged_while_the_window_is_open_arrives_in_it,

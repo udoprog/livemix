@@ -277,3 +277,104 @@ pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
     driver.wait_count("menu", 1).await?;
     Ok(())
 }
+
+/// **A header-length problem offers its destructive repair on the card, and
+/// that repair rewrites the WAV rather than only changing library metadata.**
+#[tracing::instrument(skip_all)]
+pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    let wav = session.write_wav("repair-header.wav", 44_100, 32)?;
+    let mut source = std::fs::read(&wav).context("reading the WAV fixture")?;
+    let data_at = source
+        .windows(4)
+        .position(|bytes| bytes == b"data")
+        .context("the WAV fixture has no data chunk")?;
+    source[data_at + 4..data_at + 8].copy_from_slice(&8u32.to_le_bytes());
+    std::fs::write(&wav, source).context("breaking the WAV fixture's data length")?;
+
+    driver
+        .find_one_by("[data-test='library-import']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='library-import-file']")
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+
+    let file = driver
+        .find_one_by("[data-test='library-name']")
+        .await?
+        .attr("placeholder")
+        .await?;
+    driver
+        .find_one_by("[data-test='library-row']")
+        .await?
+        .context_click()
+        .await?;
+    driver.wait_count("menu", 1).await?;
+    driver
+        .find_one_by("[data-test='library-check']")
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count("[data-test='library-check-result']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history'][open]", 1)
+        .await?;
+    let repair = driver
+        .find_one_by("button[data-test='library-repair']")
+        .await?;
+    ensure!(
+        repair.attr("title").await?.contains("audio file"),
+        "the surfaced repair does not say it changes the audio file"
+    );
+    repair.click().await?;
+    driver
+        .wait_count("[data-test='library-repair-confirm']", 1)
+        .await?;
+    driver.snapshot("library-repair-confirm-docked").await?;
+    driver
+        .find_one_by("[data-test='library-repair-confirm']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count("[data-test='library-check-result']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-entry']", 2)
+        .await?;
+    driver
+        .find_one_by_xpath("//*[@data-test='library-history-action'][.='Repaired']")
+        .await?;
+
+    let stored = session
+        .storage()
+        .read(&std::path::Path::new(livemix::testing::TRACKS).join(file))
+        .context("reading the repaired library WAV")?;
+    let data_at = stored
+        .windows(4)
+        .position(|bytes| bytes == b"data")
+        .context("the repaired WAV has no data chunk")?;
+    let declared = u32::from_le_bytes(stored[data_at + 4..data_at + 8].try_into()?);
+    let actual = u32::try_from(stored.len() - data_at - 8)?;
+    assert_eq!(
+        declared, actual,
+        "repair did not rewrite the WAV data length"
+    );
+    Ok(())
+}

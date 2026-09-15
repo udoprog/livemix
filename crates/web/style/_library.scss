@@ -57,6 +57,29 @@
     justify-content: end;
 }
 
+.library-check-result {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: $padding;
+    padding: $padding;
+    border-radius: $border-radius;
+    background: $sunken-color;
+}
+
+.library-check-summary {
+    min-width: 0;
+    color: $text-color;
+    font-size: $text-sm;
+    line-height: $line-height-prose;
+}
+
+.library-check-remedies {
+    display: flex;
+    gap: $padding-sm;
+}
+
 .library-card details {
     margin-top: $padding-sm;
     padding-top: $padding-sm;
@@ -109,5 +132,14 @@
     .library-history-time,
     .library-history-detail {
         grid-column: 1 / -1;
+    }
+}
+
+.library-page.narrow .library-check-result {
+    grid-template-columns: minmax(0, 1fr) auto;
+
+    .library-check-summary {
+        grid-column: 1 / -1;
+        grid-row: 2;
     }
 }

@@ -436,6 +436,9 @@ impl Library {
             .map(|problem| problem.message.clone());
 
         let armed = self.confirm_repair == Some(id);
+        let check = self.checks.get(&id);
+        let repairing = self.repairing.contains(&id);
+        let removing = self.removing.contains(&id);
 
         let confirm = armed.then(|| {
             html! {
@@ -512,6 +515,7 @@ impl Library {
                 _ = data.set_data("application/x-livemix-recording", &id.to_string());
             }
         });
+        let global = self.global.clone();
 
         html! {
             <article class="library-card" data-test="library-row" data-recording-id={id.to_string()} tabindex="0" draggable={placeable.then_some(AttrValue::from("true"))} key={id.to_string()} {oncontextmenu} onkeydown={onmenukey} ondragstart={ondragstart}>
@@ -561,6 +565,37 @@ impl Library {
                         <ProblemMark message={AttrValue::from(problem)} test="library-problem" history=true onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
                     }
                 </span>
+
+                if let Some(check) = check {
+                    <section class="library-check-result" data-test="library-check-result">
+                        <span class={classes!("status-label", if check.issues.is_empty() { "success" } else { "warning" })}>
+                            {self.l10n.text(if check.issues.is_empty() { "library-check-clear" } else { "library-check-found" })}
+                        </span>
+                        <span class="library-check-summary">{self.check_summary(recording, check)}</span>
+                        if check.needs_rewrite {
+                            <button ref={self.repair_anchor.clone()} type="button" class="btn danger" data-test="library-repair" title={self.l10n.text("library-repair-hint")} disabled={repairing} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepair(Some(id)))}>
+                                <icon name="exclamation-triangle" />
+                                <span>{self.l10n.text("library-repair")}</span>
+                            </button>
+                        } else if check.repairable {
+                            <button type="button" class="btn" data-test="library-fix" title={self.l10n.text("library-fix-hint")} disabled={repairing} onclick={link.callback(move |_: MouseEvent| Msg::Repair(id))}>
+                                <icon name="check" />
+                                <span>{self.l10n.text("library-fix-action")}</span>
+                            </button>
+                        } else if !check.issues.is_empty() {
+                            <span class="library-check-remedies">
+                                <button type="button" class="btn" data-test="library-reveal" title={self.l10n.text("tracks-take-reveal")} onclick={link.callback(move |_: MouseEvent| { global.reveal_take(id); Msg::Menu(None) })}>
+                                    <icon name="folder-open" />
+                                    <span>{self.l10n.text("library-reveal-action")}</span>
+                                </button>
+                                <button ref={self.remove_anchor.clone()} type="button" class="btn danger" data-test="library-remove" title={self.l10n.text("library-remove-hint")} disabled={removing} onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}>
+                                    <icon name="trash" />
+                                    <span>{self.l10n.text("library-remove")}</span>
+                                </button>
+                            </span>
+                        }
+                    </section>
+                }
 
                 {confirm}
                 {remove_confirm}
@@ -1102,6 +1137,9 @@ impl Component for Library {
                 }
 
                 self.global.clear_recording_problem(id);
+                if !response.issues.is_empty() {
+                    self.expanded_history.insert(id);
+                }
                 self.checks.insert(id, response);
                 true
             }
@@ -1128,6 +1166,7 @@ impl Component for Library {
             Msg::Repaired(id, response) => {
                 self.repairing.remove(&id);
                 self.checks.remove(&id);
+                self.ask_history(ctx, id);
 
                 let refusal = match (response.file, response.waveform) {
                     (api::FileOutcome::Refused(reason), _) => Some(reason),
