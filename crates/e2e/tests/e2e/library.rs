@@ -148,7 +148,7 @@ pub async fn library_logical_folders_can_be_managed(
         .find_one_by("[data-test='library-new-folder']")
         .await?;
     new_folder.send_keys("Session one").await?;
-    new_folder.press_key(Key::Tab).await?;
+    driver.press_key(Key::Tab).await?;
     driver
         .find_one_by("[data-test='library-create-folder']")
         .await?
@@ -160,7 +160,7 @@ pub async fn library_logical_folders_can_be_managed(
 
     let assignment = driver.find_one_by("[data-test='library-folder']").await?;
     assignment.send_keys("Session one").await?;
-    assignment.press_key(Key::Tab).await?;
+    driver.press_key(Key::Tab).await?;
     driver
         .find_one_by("[data-test='library-select-folder']")
         .await?
@@ -172,7 +172,7 @@ pub async fn library_logical_folders_can_be_managed(
         .find_one_by("[data-test='library-folder-name']")
         .await?;
     folder_name.send_keys(" renamed").await?;
-    folder_name.press_key(Key::Tab).await?;
+    driver.press_key(Key::Tab).await?;
     driver
         .wait_until("the folder rename", async || {
             Ok(driver

@@ -971,7 +971,6 @@ impl Component for Library {
                 }
                 self.created_folders.push(folder.clone());
                 self.new_folder.clear();
-                self.filter = folder;
                 true
             }
             Msg::RenameFolder(old, new) => {
@@ -1393,7 +1392,7 @@ impl Component for Library {
 
                     <button
                         type="button"
-                        class="btn"
+                        class={classes!("btn", self.new_folder.trim().is_empty().then_some("disabled"))}
                         data-test="library-import"
                         title={self.l10n.text("library-import")}
                         onclick={link.callback(|_: MouseEvent| Msg::Import)}
