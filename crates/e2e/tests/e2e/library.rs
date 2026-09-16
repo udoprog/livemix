@@ -57,6 +57,13 @@ pub async fn a_library_recording_shows_check_history(
         .send_keys(&wav.display().to_string())
         .await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
+    driver.wait_count("[data-test='library-recording-details']", 1).await?;
+    driver
+        .find_one_by("[data-test='library-recording-details'] summary")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count("[data-test='library-recording-details'][open]", 1).await?;
 
     let row = driver.find_nth("[data-test='library-row']", 0).await?;
     row.context_click().await?;
@@ -146,6 +153,11 @@ pub async fn library_logical_folders_can_be_managed(
         .await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
 
+    driver
+        .find_one_by("[data-test='library-new-folder-action']")
+        .await?
+        .click()
+        .await?;
     let new_folder = driver
         .find_one_by("[data-test='library-new-folder']")
         .await?;
@@ -193,7 +205,7 @@ pub async fn library_logical_folders_can_be_managed(
         .click()
         .await?;
     driver
-        .wait_count("[data-test='library-folder-item']", 1)
+        .wait_count("[data-test='library-folder-item']", 2)
         .await?;
 
     let assignment = driver.find_one_by("[data-test='library-folder']").await?;

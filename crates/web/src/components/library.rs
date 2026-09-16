@@ -17,7 +17,7 @@ use web_sys::{DragEvent, HtmlElement, HtmlInputElement, KeyboardEvent, MouseEven
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Choice, Confirm, Select, TextInput, track_name, when};
+use crate::components::{Confirm, TextInput, track_name, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{L10n, args};
@@ -48,6 +48,8 @@ pub(crate) enum Msg {
     SetFolder(RecordingId, String),
     SetFilter(String),
     SetNewFolder(String),
+    BeginCreateFolder,
+    CancelCreateFolder,
     CreateFolder,
     RenameFolder(String, String),
     RemoveFolder(String),
@@ -107,6 +109,7 @@ pub(crate) struct Library {
     filter: String,
     created_folders: Vec<String>,
     new_folder: String,
+    creating_folder: bool,
     root: NodeRef,
     size: SizeWatch,
     narrow: bool,
@@ -555,6 +558,8 @@ impl Library {
 
                 <span class="library-card-meta" data-test="library-detail">{self.detail(recording)}</span>
 
+                <details class="library-recording-details" data-test="library-recording-details">
+                    <summary>{self.l10n.text("library-recording-details")}</summary>
                 <span class="library-card-folder">
                     <TextInput
                         value={recording.folder.clone()}
@@ -633,6 +638,7 @@ impl Library {
                         })}
                     </details>
                 }
+                </details>
             </article>
         }
     }
@@ -725,9 +731,10 @@ impl Library {
                 let old = folder.clone();
                 let remove = folder.clone();
                 let selected = self.filter == folder;
+                let choose = folder.clone();
                 Some(html! {
                     <details class={classes!("library-folder-browser", selected.then_some("selected"))} data-test="library-folder-item" open={selected || self.filter.is_empty()}>
-                        <summary>
+                        <summary data-test={if folder.is_empty() { "library-select-unfiled" } else { "library-select-folder" }} onclick={link.callback(move |_: MouseEvent| Msg::SetFilter(choose.clone()))}>
                             <span class="library-folder-label"><icon name="folder-open" /><strong>{&label}</strong></span>
                             <span class="library-folder-count">{self.l10n.msg("library-folder-count", &args([("count", count.to_string())]))}</span>
                             if !folder.is_empty() {
@@ -969,6 +976,7 @@ impl Component for Library {
             filter: String::new(),
             created_folders: Vec::new(),
             new_folder: String::new(),
+            creating_folder: false,
             root: NodeRef::default(),
             size: SizeWatch::new(),
             narrow: false,
@@ -1037,6 +1045,15 @@ impl Component for Library {
                 self.new_folder = folder;
                 true
             }
+            Msg::BeginCreateFolder => {
+                self.creating_folder = true;
+                true
+            }
+            Msg::CancelCreateFolder => {
+                self.creating_folder = false;
+                self.new_folder.clear();
+                true
+            }
             Msg::CreateFolder => {
                 let folder = self.new_folder.trim().to_string();
                 if folder.is_empty() || self.folders().iter().any(|existing| existing == &folder) {
@@ -1044,6 +1061,7 @@ impl Component for Library {
                 }
                 self.created_folders.push(folder.clone());
                 self.new_folder.clear();
+                self.creating_folder = false;
                 true
             }
             Msg::RenameFolder(old, new) => {
@@ -1429,30 +1447,11 @@ impl Component for Library {
             .filter(|pending| matches!(pending.stage, ImportStage::Importing))
             .count();
 
-        let onfilter = link.callback(Msg::SetFilter);
         let onnewfolder = link.callback(Msg::SetNewFolder);
-
-        let mut options = vec![Choice::new(
-            String::new(),
-            self.l10n.text("library-all-folders"),
-        )];
-        options.extend(
-            self.folders()
-                .into_iter()
-                .map(|folder| Choice::new(folder.clone(), folder)),
-        );
 
         html! {
             <column class={classes!("library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
                 <row class="library-filter">
-                    <Select<String>
-                        current={self.filter.clone()}
-                        {options}
-                        prompt={self.l10n.text("library-folder-filter")}
-                        test="library-filter"
-                        onchange={onfilter}
-                    />
-
                     <input
                         ref={self.import_input.clone()}
                         type="file"
@@ -1494,11 +1493,19 @@ impl Component for Library {
                                 <strong>{self.l10n.text("library-folders-title")}</strong>
                                 <span class="form-hint">{self.l10n.text("library-folders-hint")}</span>
                             </div>
-                            <TextInput value={self.new_folder.clone()} placeholder={self.l10n.text("library-new-folder-placeholder")} title={self.l10n.text("library-new-folder")} test="library-new-folder" onchange={onnewfolder} />
-                            <button type="button" class={classes!("btn", self.new_folder.trim().is_empty().then_some("disabled"))} data-test="library-create-folder" title={self.l10n.text("library-create-folder")} disabled={self.new_folder.trim().is_empty()} onclick={link.callback(|_: MouseEvent| Msg::CreateFolder)}>
-                                <icon name="plus" />
-                                <span>{self.l10n.text("library-create-folder-label")}</span>
-                            </button>
+                            if self.creating_folder {
+                                <TextInput value={self.new_folder.clone()} placeholder={self.l10n.text("library-new-folder-placeholder")} title={self.l10n.text("library-new-folder")} test="library-new-folder" onchange={onnewfolder} />
+                                <button type="button" class={classes!("btn", self.new_folder.trim().is_empty().then_some("disabled"))} data-test="library-create-folder" title={self.l10n.text("library-create-folder")} disabled={self.new_folder.trim().is_empty()} onclick={link.callback(|_: MouseEvent| Msg::CreateFolder)}>
+                                    <icon name="plus" />
+                                    <span>{self.l10n.text("library-create-folder-label")}</span>
+                                </button>
+                                <button type="button" class="btn" data-test="library-cancel-folder" onclick={link.callback(|_: MouseEvent| Msg::CancelCreateFolder)}>{self.l10n.text("cancel")}</button>
+                            } else {
+                                <button type="button" class="btn" data-test="library-new-folder-action" title={self.l10n.text("library-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>
+                                    <icon name="plus" />
+                                    <span>{self.l10n.text("library-new-folder")}</span>
+                                </button>
+                            }
                         </section>
                         if shown.is_empty() && shown_pending.is_empty() && self.folders().is_empty() {
                             <div class="entity-empty" data-test="library-none">

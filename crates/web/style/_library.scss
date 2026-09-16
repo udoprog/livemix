@@ -26,15 +26,7 @@
 .library-folder-label { display: inline-flex; align-items: center; gap: $padding-sm; min-width: 0; flex: 1 1 auto; }
 .library-folder-count { color: $hint-color; font-size: $text-sm; }
 .library-folder-controls { display: inline-flex; align-items: center; gap: $padding-sm; margin-inline-start: auto; }
-.library-folder-recordings { display: grid; gap: $padding; padding: $padding; }
-
-.library-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
-    align-items: start;
-    gap: $padding;
-    padding: $padding-sm;
-}
+.library-folder-recordings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); align-items: start; gap: $padding; padding: $padding; }
 
 .library-card {
     display: grid;
@@ -72,6 +64,9 @@
 .library-card-meta { color: $hint-color; font-size: $text-sm; font-variant-numeric: tabular-nums; }
 .library-card-folder, .library-card-usage, .library-card-maintenance { color: $hint-color; font-size: $text-sm; }
 .library-card-maintenance { display: flex; justify-content: end; }
+.library-recording-details { grid-column: 1 / -1; min-width: 0; }
+.library-recording-details > summary { color: $heading-color; font-size: $text-sm; font-weight: 600; cursor: pointer; }
+.library-recording-details[open] > summary { margin-bottom: $padding-sm; }
 
 .library-card-actions {
     display: flex;

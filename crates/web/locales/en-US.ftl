@@ -2324,13 +2324,13 @@ retired-remove-all-prompt = Remove all { $count } set-aside takes from disk?
 
 library-name = Name
 library-recording = Recording
+library-recording-details = Details
+cancel = Cancel
 library-folder = Folder
 library-used-by = Used by
 library-unfiled = Unfiled
 library-unused = Not used
 library-channels-value = { $count } ch
-library-folder-filter = Folder
-library-all-folders = All folders
 library-none = No recordings yet.
 library-folder-empty = No recordings in "{ $folder }".
 library-folders-title = Logical folders
