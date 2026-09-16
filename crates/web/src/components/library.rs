@@ -30,6 +30,22 @@ use crate::ui::{
 /// of the workspace.
 const NARROW_BELOW: f64 = 30.0 * 16.0;
 
+/// **What an explicit, loss-accepting repair would discard, and the token
+/// that binds accepting it to this exact check** -- `Some` only when the
+/// last check found a header worth rewriting but blocked on something an
+/// ordinary repair cannot carry through. `check.needs_rewrite` and this are
+/// never both true at once: whichever the file needs, only one is offered.
+fn loss_preview(check: &api::CheckRecordingResponse) -> Option<(&[api::RepairLossItem], u64, u64)> {
+    check.issues.iter().find_map(|issue| match issue {
+        api::FileIssue::UnsupportedForRewrite {
+            items,
+            discarded_bytes,
+            token,
+        } => Some((items.as_slice(), *discarded_bytes, *token)),
+        _ => None,
+    })
+}
+
 fn history_target_changed(
     previous: Option<(RecordingId, u64)>,
     current: Option<(RecordingId, u64)>,
@@ -75,6 +91,8 @@ pub(crate) enum Msg {
     Checked(RecordingId, api::CheckRecordingResponse),
     ArmRepair(Option<RecordingId>),
     Repair(RecordingId),
+    ArmRepairLoss(Option<RecordingId>),
+    RepairWithLoss(RecordingId),
     Repaired(RecordingId, api::RepairRecordingResponse),
     ArmRemove(Option<RecordingId>),
     RemoveRecording(RecordingId),
@@ -200,7 +218,8 @@ pub(crate) struct Library {
     checks: HashMap<RecordingId, api::CheckRecordingResponse>,
     repairing: HashSet<RecordingId>,
     confirm_repair: Option<RecordingId>,
-    anchors: HashMap<RecordingId, (NodeRef, NodeRef)>,
+    confirm_repair_loss: Option<RecordingId>,
+    anchors: HashMap<RecordingId, (NodeRef, NodeRef, NodeRef)>,
     removing: HashSet<RecordingId>,
     revealing: HashSet<RecordingId>,
     confirm_remove: Option<RecordingId>,
@@ -361,6 +380,9 @@ impl Library {
             api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Failed) => {
                 "library-history-failed"
             }
+            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Stale) => {
+                "library-history-stale"
+            }
         })
     }
 
@@ -471,10 +493,12 @@ impl Library {
                     ]),
                 ),
                 api::FileIssue::Peaks => self.l10n.text("library-check-issue-peaks").to_string(),
-                api::FileIssue::UnsupportedForRewrite => self
-                    .l10n
-                    .text("library-check-issue-unsupported")
-                    .to_string(),
+                api::FileIssue::UnsupportedForRewrite {
+                    discarded_bytes, ..
+                } => self.l10n.msg(
+                    "library-check-issue-unsupported",
+                    &args([("bytes", crate::components::settings::size(*discarded_bytes))]),
+                ),
             })
             .collect::<Vec<_>>()
             .join(" ");
@@ -491,6 +515,41 @@ impl Library {
         summary
     }
 
+    /// One item an explicit, loss-accepting repair would discard, in plain
+    /// language -- the "details on demand" a concise loss summary expands
+    /// into.
+    fn loss_item_text(&self, item: &api::RepairLossItem) -> String {
+        match item {
+            api::RepairLossItem::Chunk { id, kind, bytes } => {
+                let meaning = self.l10n.text(match kind {
+                    api::ChunkKind::Info => "library-repair-loss-kind-info",
+                    api::ChunkKind::Broadcast => "library-repair-loss-kind-broadcast",
+                    api::ChunkKind::Cue => "library-repair-loss-kind-cue",
+                    api::ChunkKind::Sampler => "library-repair-loss-kind-sampler",
+                    api::ChunkKind::Fact => "library-repair-loss-kind-fact",
+                    api::ChunkKind::Id3 => "library-repair-loss-kind-id3",
+                    api::ChunkKind::Other => "library-repair-loss-kind-other",
+                });
+                self.l10n.msg(
+                    "library-repair-loss-item-chunk",
+                    &args([
+                        ("meaning", meaning.to_string()),
+                        ("id", id.clone()),
+                        ("bytes", crate::components::settings::size(*bytes)),
+                    ]),
+                )
+            }
+            api::RepairLossItem::UnrecognizedTrailingBytes { bytes } => self.l10n.msg(
+                "library-repair-loss-item-unrecognized",
+                &args([("bytes", crate::components::settings::size(*bytes))]),
+            ),
+            api::RepairLossItem::ChannelMask { .. } => self
+                .l10n
+                .text("library-repair-loss-item-channel-mask")
+                .to_string(),
+        }
+    }
+
     /// Why a rebuild did not run, in plain words -- shown on the row's
     /// problem mark and in the log entry it wrote.
     fn rebuild_refusal_text(&self, refusal: Option<api::ActionRefusal>) -> AttrValue {
@@ -500,7 +559,9 @@ impl Library {
             Some(api::ActionRefusal::Removed) => "library-rebuild-refused-removed",
             Some(api::ActionRefusal::Unreadable) => "library-rebuild-refused-unreadable",
             Some(api::ActionRefusal::Busy) => "library-rebuild-refused-busy",
-            Some(api::ActionRefusal::Failed) | None => "library-rebuild-refused-failed",
+            Some(api::ActionRefusal::Stale) | Some(api::ActionRefusal::Failed) | None => {
+                "library-rebuild-refused-failed"
+            }
         })
     }
 
@@ -513,12 +574,16 @@ impl Library {
             Some(api::ActionRefusal::Removed) => "library-check-refused-removed",
             Some(api::ActionRefusal::Unreadable) => "library-check-refused-unreadable",
             Some(api::ActionRefusal::Busy) => "library-check-refused-busy",
-            Some(api::ActionRefusal::Failed) | None => "library-check-refused-failed",
+            Some(api::ActionRefusal::Stale) | Some(api::ActionRefusal::Failed) | None => {
+                "library-check-refused-failed"
+            }
         })
     }
 
     /// Why a repair did not do part of its job, in plain words -- read from
-    /// the toast a failed repair leaves.
+    /// the toast a failed repair leaves. [`api::ActionRefusal::Stale`] is the
+    /// explicit, loss-accepting path's own refusal: the file changed since it
+    /// was last previewed, and a fresh check is needed before trying again.
     fn repair_refusal_text(&self, reason: api::ActionRefusal) -> AttrValue {
         self.l10n.text(match reason {
             api::ActionRefusal::Recording => "library-repair-refused-recording",
@@ -526,6 +591,7 @@ impl Library {
             api::ActionRefusal::Removed => "library-repair-refused-removed",
             api::ActionRefusal::Unreadable => "library-repair-refused-unreadable",
             api::ActionRefusal::Busy => "library-repair-refused-busy",
+            api::ActionRefusal::Stale => "library-repair-refused-stale",
             api::ActionRefusal::Failed => "library-repair-refused-failed",
         })
     }
@@ -539,14 +605,17 @@ impl Library {
             Some(api::ActionRefusal::Removed) => "library-remove-refused-removed",
             Some(api::ActionRefusal::Unreadable) => "library-remove-refused-unreadable",
             Some(api::ActionRefusal::Busy) => "library-remove-refused-busy",
-            Some(api::ActionRefusal::Failed) | None => "library-remove-refused-failed",
+            Some(api::ActionRefusal::Stale) | Some(api::ActionRefusal::Failed) | None => {
+                "library-remove-refused-failed"
+            }
         })
     }
 
     fn row(&self, ctx: &Context<Self>, recording: &api::LibraryRecording) -> Html {
         let link = ctx.link();
         let id = recording.recording_id;
-        let (repair_anchor, remove_anchor) = self.anchors.get(&id).cloned().unwrap_or_default();
+        let (repair_anchor, remove_anchor, repair_loss_anchor) =
+            self.anchors.get(&id).cloned().unwrap_or_default();
         let uses = self.uses(&recording.uses);
 
         let playable =
@@ -592,6 +661,38 @@ impl Library {
                     onconfirm={link.callback(move |()| Msg::Repair(id))}
                     oncancel={link.callback(|()| Msg::ArmRepair(None))}
                     test="library-repair-confirm"
+                />
+            }
+        });
+
+        let armed_repair_loss = self.confirm_repair_loss == Some(id);
+
+        let repair_loss_confirm = armed_repair_loss.then(|| {
+            let name = if recording.name.is_empty() {
+                recording.file.clone()
+            } else {
+                recording.name.clone()
+            };
+
+            let cost = check
+                .and_then(loss_preview)
+                .map(|(_, discarded_bytes, _)| {
+                    self.l10n.msg(
+                        "library-repair-loss-cost",
+                        &args([("bytes", crate::components::settings::size(discarded_bytes))]),
+                    )
+                })
+                .unwrap_or_else(|| self.l10n.text("library-repair-cost").to_string());
+
+            html! {
+                <Confirm
+                    prompt={self.l10n.msg("library-repair-loss-prompt", &args([("name", name)]))}
+                    {cost}
+                    action={self.l10n.text("library-repair-loss-action")}
+                    anchor={repair_loss_anchor.clone()}
+                    onconfirm={link.callback(move |()| Msg::RepairWithLoss(id))}
+                    oncancel={link.callback(|()| Msg::ArmRepairLoss(None))}
+                    test="library-repair-loss-confirm"
                 />
             }
         });
@@ -783,6 +884,25 @@ impl Library {
                                         <span>{self.l10n.text("library-fix-action")}</span>
                                     </button>
                                 }
+                                if let Some((items, discarded_bytes, _)) = loss_preview(check) {
+                                    <div class="library-repair-loss" data-test="library-repair-loss">
+                                        <span class="library-repair-loss-summary" data-test="library-repair-loss-summary">
+                                            {self.l10n.msg("library-repair-loss-summary", &args([("bytes", crate::components::settings::size(discarded_bytes))]))}
+                                        </span>
+                                        <details class="library-repair-loss-details" data-test="library-repair-loss-details">
+                                            <summary tabindex="0" onkeydown={press()}>{self.l10n.text("library-repair-loss-details-toggle")}</summary>
+                                            <ul>
+                                                {for items.iter().map(|item| html! {
+                                                    <li>{self.loss_item_text(item)}</li>
+                                                })}
+                                            </ul>
+                                        </details>
+                                        <button ref={repair_loss_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} data-test="library-repair-loss" title={self.l10n.text("library-repair-loss-hint")} disabled={busy} aria-busy={repairing.to_string()} onkeydown={press()} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepairLoss(Some(id)))}>
+                                            {operation_icon("exclamation-triangle", repairing)}
+                                            <span>{self.l10n.text("library-repair-loss-action")}</span>
+                                        </button>
+                                    </div>
+                                }
                             </section>
                         }
                         if history_open {
@@ -807,7 +927,13 @@ impl Library {
                                             if let Some(detail) = &entry.detail {
                                                 <span class="library-history-detail" data-test="library-history-detail">{match detail {
                                                     api::RecordingHistoryDetail::Check { issues } => issues.iter().map(|issue| self.check_summary(recording, &api::CheckRecordingResponse { operation_id: None, checked: true, refusal: None, repairable: false, needs_rewrite: false, issues: vec![issue.clone()] })).collect::<Vec<_>>().join(" "),
-                                                    api::RecordingHistoryDetail::Repair { file, waveform } => format!("{}; {}", self.history_file_outcome(*file), self.history_waveform_outcome(*waveform)),
+                                                    api::RecordingHistoryDetail::Repair { file, waveform, accepted_loss_bytes } => {
+                                                        let outcome = format!("{}; {}", self.history_file_outcome(*file), self.history_waveform_outcome(*waveform));
+                                                        match accepted_loss_bytes {
+                                                            Some(bytes) => format!("{outcome} {}", self.l10n.msg("library-history-accepted-loss", &args([("bytes", crate::components::settings::size(*bytes))]))),
+                                                            None => outcome,
+                                                        }
+                                                    }
                                                 }}</span>
                                             }
                                         </div>
@@ -825,6 +951,7 @@ impl Library {
                     </section>
                 }
                 {confirm}
+                {repair_loss_confirm}
                 {remove_confirm}
             </article>
         }
@@ -837,7 +964,8 @@ impl Library {
         let Some(recording) = self.recordings.iter().find(|r| r.recording_id == id) else {
             return html! {};
         };
-        let (repair_anchor, remove_anchor) = self.anchors.get(&id).cloned().unwrap_or_default();
+        let (repair_anchor, remove_anchor, repair_loss_anchor) =
+            self.anchors.get(&id).cloned().unwrap_or_default();
         let link = ctx.link();
         let busy = self.busy(id);
         let rebuilding = self.rebuilding(id);
@@ -872,6 +1000,9 @@ impl Library {
                             <MenuItem node_ref={repair_anchor.clone()} danger=true test="library-menu-repair" disabled={busy} busy={repairing} onclick={link.callback(move |_| Msg::ArmRepair(Some(id)))}>{operation_icon("exclamation-triangle", repairing)}{self.l10n.text("library-repair")}</MenuItem>
                         } else if check.repairable {
                             <MenuItem test="library-menu-fix" disabled={busy} busy={repairing} onclick={link.callback(move |_| Msg::Repair(id))}>{operation_icon("check", repairing)}{self.l10n.text("library-fix-action")}</MenuItem>
+                        }
+                        if loss_preview(check).is_some() {
+                            <MenuItem node_ref={repair_loss_anchor.clone()} danger=true test="library-menu-repair-loss" disabled={busy} busy={repairing} title={self.l10n.text("library-repair-loss-hint")} onclick={link.callback(move |_| Msg::ArmRepairLoss(Some(id)))}>{operation_icon("exclamation-triangle", repairing)}{self.l10n.text("library-repair-loss-action")}</MenuItem>
                         }
                     }
                     <MenuItem node_ref={remove_anchor.clone()} danger=true test="library-remove" disabled={busy} busy={removing} title={self.l10n.text("library-remove-hint")} onclick={link.callback(move |_| Msg::ArmRemove(Some(id)))}>{operation_icon("trash", removing)}{self.l10n.text("library-remove")}</MenuItem>
@@ -1294,6 +1425,7 @@ impl Component for Library {
             checks: HashMap::new(),
             repairing: HashSet::new(),
             confirm_repair: None,
+            confirm_repair_loss: None,
             anchors: HashMap::new(),
             removing: HashSet::new(),
             revealing: HashSet::new(),
@@ -1772,6 +1904,38 @@ impl Component for Library {
                 let link = ctx.link().clone();
                 self.global.repair_recording(
                     id,
+                    None,
+                    link.callback(move |response| Msg::Repaired(id, response)),
+                );
+
+                true
+            }
+            Msg::ArmRepairLoss(id) => {
+                self.menu = None;
+                if let Some(id) = id {
+                    self.reveal_recording(id);
+                }
+                self.confirm_repair_loss = id;
+                true
+            }
+            Msg::RepairWithLoss(id) => {
+                self.confirm_repair_loss = None;
+
+                if self.busy(id) {
+                    return false;
+                }
+
+                let Some((_, _, token)) = self.checks.get(&id).and_then(loss_preview) else {
+                    return false;
+                };
+
+                self.repairing.insert(id);
+                self.reveal_recording(id);
+
+                let link = ctx.link().clone();
+                self.global.repair_recording(
+                    id,
+                    Some(token),
                     link.callback(move |response| Msg::Repaired(id, response)),
                 );
 

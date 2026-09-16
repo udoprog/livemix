@@ -319,6 +319,7 @@ impl App {
             | api::ActionRefusal::Missing
             | api::ActionRefusal::Unreadable
             | api::ActionRefusal::Busy
+            | api::ActionRefusal::Stale
             | api::ActionRefusal::Failed => "tracks-take-file-missing",
         })
     }
@@ -1567,7 +1568,7 @@ impl Component for App {
                                             "library-rebuild-refused-unreadable"
                                         }
                                         api::ActionRefusal::Busy => "library-rebuild-refused-busy",
-                                        api::ActionRefusal::Failed => {
+                                        api::ActionRefusal::Stale | api::ActionRefusal::Failed => {
                                             "library-rebuild-refused-failed"
                                         }
                                     })

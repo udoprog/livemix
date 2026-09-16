@@ -4036,7 +4036,7 @@ fn peer_state_key(state: api::PeerState) -> &'static str {
 
 /// How much disk a set-aside take is holding, which is what somebody deciding
 /// whether to keep it is weighing.
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["B", "kB", "MB", "GB"];
 
     let mut value = bytes as f64;

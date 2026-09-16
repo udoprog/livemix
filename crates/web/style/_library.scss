@@ -102,6 +102,11 @@
 .library-folder-editor input { min-width: 0; flex: 1; }
 .library-check-result { display: flex; align-items: center; flex-wrap: wrap; gap: $padding-lg; }
 .library-check-summary { flex-basis: 100%; font-size: $text-sm; line-height: $line-height-prose; }
+.library-repair-loss { flex-basis: 100%; display: grid; gap: $padding-sm; justify-items: start; }
+.library-repair-loss-summary { font-size: $text-sm; line-height: $line-height-prose; }
+.library-repair-loss-details { font-size: $text-sm; color: $hint-color; }
+.library-repair-loss-details summary { cursor: pointer; color: $primary-color; }
+.library-repair-loss-details ul { margin: $padding-sm 0 0; padding-inline-start: 1.25rem; }
 .recording-progress { display: flex; align-items: center; gap: $padding-lg; padding: $padding-sm $padding-lg; font-size: $text-sm; min-width: 0; flex-wrap: wrap; }
 .recording-progress progress { flex: 1 1 5rem; min-width: 3rem; height: 0.4rem; }
 .recording-progress > icon, .library-history-entry .status-label > icon { width: 0.9rem; height: 0.9rem; margin-inline-end: $padding-sm; }

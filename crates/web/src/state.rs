@@ -5909,9 +5909,16 @@ impl Global {
     /// in it, and rebuild its waveform. Destructive on the server's side: the
     /// caller is the one that has to have asked for that knowingly, this is
     /// only the request/reply.
+    ///
+    /// `accept_loss` is `None` for an ordinary, data-preserving repair, or
+    /// the [`api::FileIssue::UnsupportedForRewrite`] token a caller is
+    /// explicitly accepting the loss of -- named back exactly as a check
+    /// last previewed it, since the server revalidates it against the file
+    /// right before replacing it and refuses a stale one.
     pub(crate) fn repair_recording(
         &self,
         recording_id: api::RecordingId,
+        accept_loss: Option<u64>,
         on_done: Callback<api::RepairRecordingResponse>,
     ) {
         self.when_open(move |state| {
@@ -5924,7 +5931,10 @@ impl Global {
                 .channel
                 .borrow()
                 .request()
-                .body(api::RepairRecordingRequest { recording_id })
+                .body(api::RepairRecordingRequest {
+                    recording_id,
+                    accept_loss,
+                })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else {
