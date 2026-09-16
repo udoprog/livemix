@@ -1617,16 +1617,21 @@ pub async fn a_library_recording_plays_in_the_take_player(
         })
         .await?;
 
-    // No delay_websocket_sends around this load: it reproduces the same
-    // "Encoding error when decoding incoming message" connection corruption
-    // 2bd4040b tracks, even applied here before the player -- and its poll
-    // ticker -- exist at all, which is a narrower precondition than that
-    // card's own "already polling" finding. So this does not also assert the
-    // library-play/take-player-play busy spinners the way the corruption
-    // note describes elsewhere; that coverage is why 2bd4040b exists, and
-    // belongs back on this scenario once its fix lands.
+    driver.delay_websocket_sends(1_500).await?;
     driver.press_nth(LIBRARY_PLAY, 0).await?;
     driver.wait_count(PLAYER_WINDOW, 1).await?;
+    driver
+        .wait_count(
+            "[data-test='library-play'][disabled][aria-busy='true'] .library-spinner",
+            1,
+        )
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='take-player-play'][disabled][aria-busy='true'] .action-spinner",
+            1,
+        )
+        .await?;
     driver.snapshot("library-player-loading").await?;
 
     driver
