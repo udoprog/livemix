@@ -156,6 +156,7 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
             .body(api::LoadTakePlayerRequest {
                 target: api::TrackTarget::Bus { id: bus_id },
                 path: source_file.clone(),
+                insertion: api::Insertion::PostFaderEffects,
             })
             .send()
             .await
@@ -174,6 +175,7 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
             .body(api::ControlTakePlayerRequest {
                 target: api::TrackTarget::Bus { id: bus_id },
                 command: api::TakePlayerCommand::Play,
+                revision: 0,
             })
             .send()
             .await
