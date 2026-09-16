@@ -1366,7 +1366,7 @@ pub async fn the_take_player_is_moved_resized_and_docked_like_any_window(
     const EDIT_IN_RIGHT_DOCK: &str = ".window-dock-right [data-window='config']";
     const LEFT_DROP: &str = ".window-dock-left .window-dock-drop-region";
     const PLAYER_IN_LEFT_DOCK: &str = ".window-dock-left [data-window='player']";
-    const PLAYER_EMPTY: &str = "[data-window='player'] .config-empty";
+    const PLAYER_EMPTY: &str = "[data-window='player'] .player-empty";
 
     const TAKE_RATE: u32 = 48_000;
     ensure_take_plays(TAKE_RATE)?;
@@ -1450,6 +1450,7 @@ pub async fn the_take_player_is_moved_resized_and_docked_like_any_window(
     driver.wait_count(PLAYER_IN_LEFT_DOCK, 1).await?;
     driver.wait_count(PLAYER_EMPTY, 1).await?;
     driver.wait_count(TAKE_PLAYER_POSITION, 0).await?;
+    driver.snapshot("take-player-empty").await?;
 
     ensure!(driver.error_seen().await?.is_none());
 
