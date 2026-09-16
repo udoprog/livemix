@@ -2,8 +2,36 @@
 @use 'mixins' as *;
 
 .player-page {
-    align-content: start;
-    gap: $padding $padding-lg;
+    display: flex;
+    flex-direction: column;
+    gap: $padding-xl;
+    padding: $padding-xl;
+    min-width: 0;
+    overflow: auto;
+}
+
+.player-identity { display: flex; align-items: center; gap: $padding-sm; }
+.player-title { display: grid; gap: $padding-sm; flex: 1; min-width: 0; }
+.player-empty { display: grid; justify-items: center; text-align: center; gap: $padding-lg; padding: 2rem $padding; color: $hint-color; }
+.player-empty > icon { width: 2rem; height: 2rem; color: $primary-color; }
+.player-empty p { margin: 0; }
+.player-file.primary { color: $heading-color; font: inherit; font-weight: 600; }
+.player-output { display: flex; align-items: center; gap: $padding-lg; font-size: $text-sm; }
+.player-output > span { color: $hint-color; }
+.player-output > button { min-width: 0; }
+.player-output > icon { width: 1rem; height: 1rem; }
+.player-playlist { border-top: 1px solid $border-color; padding-top: $padding-xl; }
+.player-playlist-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: $padding-lg; margin-bottom: $padding-lg; }
+.player-playlist-heading label { display: inline-flex; align-items: center; gap: $padding; color: $hint-color; font-size: $text-sm; }
+.player-clock { margin-inline-start: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.player-clock > span { color: $hint-color; font-size: $text-sm; }
+.player-page .player-transport .btn.player-toggle { border-radius: 50%; width: 2.75rem; height: 2.75rem; }
+.action-spinner { animation: workspace-spin 1s linear infinite; }
+.player-seeking { position: absolute; inset-inline-end: $padding; top: $padding; color: $primary-color; }
+.player-page .tracks-take-player-waveform { border-radius: $border-radius-lg; }
+.player-page .tracks-take-player-waveform:focus-visible { outline: 2px solid $primary-color; }
+@media (prefers-reduced-motion: reduce) {
+    .action-spinner { animation-duration: 2.5s; }
 }
 
 .player-track {
@@ -23,11 +51,10 @@
     @include truncate;
 }
 
-.player-transport > block-row > block {
-    @include control-min-width;
-}
-
 .player-transport {
+    display: flex;
+    align-items: center;
+    gap: $padding-lg;
     flex-wrap: wrap;
 
     > .transport-clock {
@@ -45,6 +72,26 @@
     &.gone {
         cursor: default;
     }
+
+    &[aria-busy='true'] { opacity: 0.55; cursor: wait; }
+}
+
+.take-playlist-load {
+    display: grid;
+    grid-column: 1 / 3;
+    grid-template-columns: subgrid;
+    align-items: center;
+    min-width: 0;
+    padding: $padding;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+
+    &:disabled { cursor: wait; }
+    &:focus-visible { outline: 2px solid $primary-color; }
 }
 
 .take-playlist-name {
@@ -52,13 +99,8 @@
     align-items: center;
     gap: $text-gap-sm;
     max-width: 100%;
-}
 
-.take-playlist-glyph {
-    flex: none;
-    height: 1em;
-
-    --icon-color: #{$primary-color};
+    > icon { height: 1em; width: 1em; flex: none; --icon-color: #{$primary-color}; }
 }
 
 .take-playlist-track {

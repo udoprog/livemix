@@ -40,6 +40,22 @@ A take whose format differs from its destination is marked:
   **Spread across** for a wider one. **Don't play** keeps it silent.
 - **Sample rate:** the take stays silent. livemix does not resample recordings.
 
+## Library and Player
+
+The **Library** groups recordings in folders. Click a folder to expand it;
+the Import button names the folder new audio will enter. Use **New folder**
+to add a folder, and its menu to rename or remove it. Folders organize the
+library without moving audio files. Empty folders last until the window closes.
+
+Click a recording's name to show its details, change its name or folder, check
+its file, rebuild its waveform, or view its history. Drag a recording onto a
+track to place a take. Importing alone does not add anything to the timeline.
+
+**Player** previews recordings independently of the transport. Use Play/Pause
+and Restart, click its waveform to seek, or use the arrow keys to skip five
+seconds. Choose **Output** to change where you hear it. **Play through** advances
+through the playlist; closing Player stops and unloads its audio.
+
 ## Edit takes
 
 | Tool or action | Result |

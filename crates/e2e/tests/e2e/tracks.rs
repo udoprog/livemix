@@ -1397,7 +1397,7 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
     driver.find_one_by(TAKE_PROBLEM_LOG).await?.click().await?;
     driver.wait_count("[data-window='library']", 1).await?;
     driver
-        .wait_count("[data-test='library-history'][open]", 1)
+        .wait_count("[data-test='library-history']", 1)
         .await?;
     driver.open_window("toolbar-logs").await?;
     driver.wait_count("[data-window='logs']", 1).await?;
@@ -1506,7 +1506,7 @@ pub async fn a_takes_recording_missing_from_disk_is_marked_broken_without_trying
 /// The take menu's own Play, and the small player it opens.
 const TAKE_PLAY: &str = "[data-test='take-play']";
 const TAKE_PLAYER_PLAY: &str = "[data-test='take-player-play']";
-const TAKE_PLAYER_STOP: &str = "[data-test='take-player-stop']";
+const TAKE_PLAYER_STOP: &str = "[data-test='take-player-play'][aria-pressed='true']";
 const TAKE_PLAYER_RESTART: &str = "[data-test='take-player-restart']";
 const TAKE_PLAYER_POSITION: &str = "[data-test='take-player-position']";
 const TAKE_PLAYER_ERROR: &str = "[data-test='take-player-error']";
@@ -1587,8 +1587,8 @@ pub async fn a_takes_menu_play_opens_a_player_that_plays_the_take(
 
     driver
         .wait_until("the player to pause", async || {
-            Ok(driver
-                .find_one_by(TAKE_PLAYER_STOP)
+            Ok(!driver
+                .find_one_by(TAKE_PLAYER_PLAY)
                 .await?
                 .pressed()
                 .await?)
@@ -9202,6 +9202,7 @@ pub async fn the_library_lists_an_imported_recording(
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver.expand_library_recordings().await?;
 
     let name = driver.find_one_by(LIBRARY_NAME).await?;
     ensure!(
@@ -9226,17 +9227,27 @@ pub async fn the_library_lists_an_imported_recording(
         })
         .await?;
 
+    driver
+        .press_nth("[data-test='library-new-folder-action']", 0)
+        .await?;
+    driver
+        .find_one_by("[data-test='library-new-folder']")
+        .await?
+        .send_keys("Session one")
+        .await?;
+    driver.press_key(Key::Enter).await?;
     let folder = driver.find_one_by(LIBRARY_FOLDER).await?;
     folder.send_keys("Session one\u{e007}").await?;
     driver
         .wait_until("the folder to take", async || {
-            Ok(folder.value().await? == "Session one")
+            Ok(driver.find_one_by(LIBRARY_FOLDER).await?.value().await? == "Session one")
         })
         .await?;
 
     driver.reload().await?;
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver.expand_library_recordings().await?;
 
     let name = driver.find_one_by(LIBRARY_NAME).await?;
     ensure!(
@@ -9295,6 +9306,7 @@ pub async fn the_librarys_import_creates_no_take(
         .await?;
 
     driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver.expand_library_recordings().await?;
 
     let name = driver.find_one_by(LIBRARY_NAME).await?;
     ensure!(
@@ -9427,6 +9439,9 @@ pub async fn import_failures_mark_both_upload_surfaces(
         .find_one_by("[data-test='library-import-problem']")
         .await?;
     ensure!(library_mark.attr("title").await?.contains(INVALID_REASON));
+    driver
+        .wait_count("[data-test='library-import']:not([disabled])", 1)
+        .await?;
     driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
     driver
         .find_one_by(LIBRARY_FILE)
@@ -9436,11 +9451,27 @@ pub async fn import_failures_mark_both_upload_surfaces(
     driver
         .wait_count("[data-test='library-import-problem']", 1)
         .await?;
+    driver
+        .wait_count("[data-test='library-pending-import']", 2)
+        .await?;
+    driver
+        .wait_count("[data-test='library-import']:not([disabled])", 1)
+        .await?;
     driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
     driver
         .find_one_by(LIBRARY_FILE)
         .await?
         .send_keys(&valid_library.display().to_string())
+        .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+    driver
+        .wait_count("[data-test='library-pending-import']", 2)
+        .await?;
+    driver
+        .press_nth("[data-test='library-import-dismiss']", 0)
+        .await?;
+    driver
+        .press_nth("[data-test='library-import-dismiss']", 0)
         .await?;
     driver
         .wait_count("[data-test='library-import-problem']", 0)
@@ -9468,7 +9499,7 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
     const LIBRARY_IMPORT: &str = "[data-test='library-import']";
     const LIBRARY_IMPORT_FILE: &str = "[data-test='library-import-file']";
     const LIBRARY_REBUILD: &str = "[data-test='library-rebuild']";
-    const LIBRARY_CHECK: &str = "[data-test='library-check']";
+    const LIBRARY_CHECK: &str = "[data-test='library-menu-check']";
     const LIBRARY_PROBLEM: &str = "[data-test='library-problem']";
 
     let wav = session.write_wav("library-broken.wav", 44_100, 44_100)?;
@@ -9484,6 +9515,7 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
         .await?;
 
     driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver.expand_library_recordings().await?;
     driver.wait_count(LIBRARY_PROBLEM, 0).await?;
 
     let file = driver
@@ -9550,7 +9582,7 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
     driver.find_one_by(LIBRARY_PROBLEM).await?.click().await?;
     driver.wait_count("[data-window='library']", 1).await?;
     driver
-        .wait_count("[data-test='library-history'][open]", 1)
+        .wait_count("[data-test='library-history']", 1)
         .await?;
 
     Ok(())
@@ -9620,6 +9652,8 @@ pub async fn a_rebuild_failure_mark_survives_a_rename(
     driver
         .in_new_tab("tracks", async || {
             driver.open_window(LIBRARY_ENTRY).await?;
+            driver.wait_count("[data-test='library-row']", 1).await?;
+            driver.expand_library_recordings().await?;
 
             let name = driver.find_one_by(LIBRARY_NAME).await?;
             name.send_keys("Renamed while broken\u{e007}").await?;
@@ -9689,6 +9723,7 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver.expand_library_recordings().await?;
 
     let uses = driver.find_one_by(LIBRARY_USES).await?.text().await?;
     ensure!(

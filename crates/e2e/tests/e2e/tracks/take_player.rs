@@ -1030,6 +1030,7 @@ pub async fn a_library_recording_plays_in_the_take_player(
 
     driver.open_window("toolbar-library").await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver.expand_library_recordings().await?;
 
     let uses = driver.find_one_by(LIBRARY_USES).await?.text().await?;
     ensure!(
@@ -1048,8 +1049,22 @@ pub async fn a_library_recording_plays_in_the_take_player(
         })
         .await?;
 
+    driver.delay_websocket_sends(1_500).await?;
     driver.press_nth(LIBRARY_PLAY, 0).await?;
     driver.wait_count(PLAYER_WINDOW, 1).await?;
+    driver
+        .wait_count(
+            "[data-test='library-play'][disabled][aria-busy='true'] .library-spinner",
+            1,
+        )
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='take-player-play'][disabled][aria-busy='true'] .action-spinner",
+            1,
+        )
+        .await?;
+    driver.snapshot("library-player-loading").await?;
 
     driver
         .wait_until("the recording to be loaded and playing", async || {
@@ -1183,6 +1198,8 @@ pub async fn the_take_players_playlist_plays_through_only_when_switched_on(
     let first = driver.find_one_by(ROW).await?.attr("data-file").await?;
 
     driver.open_window("toolbar-library").await?;
+    driver.wait_count("[data-test='library-row']", 2).await?;
+    driver.expand_library_recordings().await?;
     driver.wait_count(LIBRARY_NAME, 2).await?;
 
     let mut library = None;

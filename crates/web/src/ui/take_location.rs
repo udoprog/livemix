@@ -40,6 +40,7 @@ pub(crate) struct Props {
 pub(crate) fn take_location(props: &Props) -> Html {
     let l10n = use_ctx::<L10n>();
     let global = use_ctx::<Global>();
+    let revealing = use_state_eq(|| false);
 
     let onclick_copy = {
         let path = props.path.to_string();
@@ -48,9 +49,22 @@ pub(crate) fn take_location(props: &Props) -> Html {
 
     let onclick_reveal = {
         let folder = props.folder;
-        Callback::from(move |_: MouseEvent| match folder {
-            TakeFolder::Recording(recording_id) => global.reveal_take(recording_id),
-            TakeFolder::Retired => global.reveal_retired_takes(),
+        let revealing = revealing.clone();
+        Callback::from(move |_: MouseEvent| {
+            if *revealing {
+                return;
+            }
+            revealing.set(true);
+            let done = {
+                let revealing = revealing.clone();
+                Callback::from(move |()| revealing.set(false))
+            };
+            match folder {
+                TakeFolder::Recording(recording_id) => {
+                    global.reveal_take_with_callback(recording_id, done)
+                }
+                TakeFolder::Retired => global.reveal_retired_with_callback(done),
+            }
         })
     };
 
@@ -67,12 +81,14 @@ pub(crate) fn take_location(props: &Props) -> Html {
             </button>
             <button
                 type="button"
-                class={props.button_class.clone()}
+                class={classes!(props.button_class.clone(), (*revealing).then_some("disabled"))}
                 data-test={props.reveal_test.clone()}
+                disabled={*revealing}
+                aria-busy={revealing.to_string()}
                 title={l10n.text("tracks-take-reveal")}
                 onclick={onclick_reveal}
             >
-                <icon name="folder-open" class={props.icon_class.clone()} />
+                <icon name={if *revealing { "arrow-path" } else { "folder-open" }} class={classes!(props.icon_class.clone(), (*revealing).then_some("action-spinner"))} />
             </button>
         </>
     }

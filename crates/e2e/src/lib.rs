@@ -1095,6 +1095,19 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Open recording details without relying on the previous disclosure state.
+    pub async fn expand_library_recordings(&self) -> Result<()> {
+        for toggle in self
+            .find_all(By::Css(
+                "[data-test='library-recording-toggle'][aria-expanded='false']",
+            ))
+            .await?
+        {
+            toggle.click().await?;
+        }
+        Ok(())
+    }
+
     /// Hold completion of library-import XHRs after the server has answered.
     /// The browser still uploads normally; only the page's response callback is
     /// delayed, which leaves its optimistic state observable without changing
@@ -1112,9 +1125,9 @@ impl TestDriver {
                  }}; \
                  prototype.send = function(body) {{ \
                      if (this.__delayLibraryImport) {{ \
-                         const load = this.onload; \
-                         this.onload = null; \
-                         this.addEventListener('load', event => \
+                         const load = this.onloadend; \
+                         this.onloadend = null; \
+                         this.addEventListener('loadend', event => \
                              setTimeout(() => load.call(this, event), {millis}), \
                              {{ once: true }}); \
                      }} \
@@ -1124,6 +1137,21 @@ impl TestDriver {
              document.documentElement.appendChild(inject); inject.remove();"
         );
         self.inner.execute(script, Vec::new()).await?;
+        Ok(())
+    }
+
+    /// Delay requests on the existing socket so dispatch feedback is observable.
+    pub async fn delay_websocket_sends(&self, millis: u64) -> Result<()> {
+        self.inner.execute(format!(
+            "const inject = document.createElement('script'); \
+             inject.textContent = `(() => {{ \
+                 const send = WebSocket.prototype.send; \
+                 WebSocket.prototype.send = function(data) {{ \
+                     setTimeout(() => {{ if (this.readyState === 1) send.call(this, data); }}, {millis}); \
+                 }}; \
+             }})();`; \
+             document.documentElement.appendChild(inject); inject.remove();"
+        ), Vec::new()).await?;
         Ok(())
     }
 

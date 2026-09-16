@@ -259,6 +259,9 @@ impl WindowManager {
         }
 
         let played = (state.position.min(frames) as f64 / frames as f64) * 100.0;
+        let seeking = matches!(player.pending, Some(api::TakePlayerCommand::Seek(_)));
+        let position = state.position;
+        let step = u64::from(state.rate).saturating_mul(5);
 
         let bar = player.waveform.bar.clone();
 
@@ -297,6 +300,26 @@ impl WindowManager {
                 ref={player.waveform.bar.clone()}
                 class="tracks-take-player-waveform"
                 data-test="take-player-waveform"
+                role="slider"
+                tabindex="0"
+                aria-label={self.l10n.text("tracks-take-player-position")}
+                aria-valuemin="0"
+                aria-valuemax={frames.to_string()}
+                aria-valuenow={position.to_string()}
+                aria-valuetext={super::timecode(position as f64 / f64::from(state.rate.max(1)))}
+                aria-busy={seeking.to_string()}
+                onkeydown={ctx.link().batch_callback(move |event: web_sys::KeyboardEvent| {
+                    let frame = match event.key().as_str() {
+                        "ArrowRight" => position.saturating_add(step).min(frames),
+                        "ArrowLeft" => position.saturating_sub(step),
+                        "Home" => 0,
+                        "End" => frames,
+                        _ => return None,
+                    };
+                    event.prevent_default();
+                    event.stop_propagation();
+                    Some(Msg::PlayerControl(api::TakePlayerCommand::Seek(frame)))
+                })}
                 {onpointerdown}
                 {onpointermove}
             >
@@ -311,6 +334,9 @@ impl WindowManager {
                     data-test="take-player-head"
                     style={format!("left: {played:.4}%")}
                 />
+                if seeking {
+                    <span class="player-seeking" role="status" aria-label={self.l10n.text("loading")}><icon name="arrow-path" class="action-spinner" /></span>
+                }
             </span>
         }
     }
@@ -324,7 +350,7 @@ impl WindowManager {
         let Some(error) = &player.error else {
             return html! {
                 <span class="tracks-take-player-waveform" data-test="take-player-waveform">
-                    <span class="tracks-take-player-status" data-test="take-player-loading">
+                    <span class="tracks-take-player-status" data-test="take-player-loading" role="status">
                         <icon name="arrow-path" aria-hidden="true" />
                         {self.l10n.text("loading")}
                     </span>

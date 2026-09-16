@@ -1752,6 +1752,8 @@ struct GlobalState {
     /// agrees on which recordings have a problem, and none of them logs the
     /// same failure twice -- see `Global::recording_problems`.
     recording_problems: RefCell<HashMap<RecordingId, RecordingProblem>>,
+    player_loading: Cell<Option<RecordingId>>,
+    player_loading_changed: Rc<Topic<()>>,
     transport: RefCell<GlobalTransport>,
     timings: RefCell<GlobalTimings>,
     device_health: RefCell<Vec<api::DeviceHealth>>,
@@ -1896,6 +1898,8 @@ impl GlobalState {
             tracks: RefCell::new(ById::new()),
             recordings: RefCell::new(HashMap::new()),
             recording_problems: RefCell::new(HashMap::new()),
+            player_loading: Cell::new(None),
+            player_loading_changed: Topic::new(),
             transport: RefCell::new(GlobalTransport::default()),
             timings: RefCell::new(GlobalTimings::default()),
             device_health: RefCell::new(Vec::new()),
@@ -2032,6 +2036,20 @@ impl Global {
     #[inline]
     pub(crate) fn on_recording_problems(&self, callback: Callback<()>) -> Listener<()> {
         self.state.recording_problems_changed.listen(callback)
+    }
+
+    pub(crate) fn on_player_loading(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.player_loading_changed.listen(callback)
+    }
+
+    pub(crate) fn player_loading(&self) -> Option<RecordingId> {
+        self.state.player_loading.get()
+    }
+
+    pub(crate) fn set_player_loading(&self, recording: Option<RecordingId>) {
+        if self.state.player_loading.replace(recording) != recording {
+            self.state.player_loading_changed.emit(());
+        }
     }
 
     /// Watch one host's plugin chain changing.
@@ -5644,22 +5662,20 @@ impl Global {
         self.send(Message::UpdatingConfig, api::OpenLogsRequest);
     }
 
-    /// Ask the server to show one take's recording on its own machine, naming
-    /// the take rather than a path so the server is the one that resolves
-    /// where it lives.
-    #[inline]
-    pub(crate) fn reveal_take(&self, recording_id: api::RecordingId) {
-        self.reveal_request(api::RevealTakeRequest { recording_id });
+    /// Resolve the recording's folder on the server and report launch completion.
+    pub(crate) fn reveal_take_with_callback(
+        &self,
+        recording_id: api::RecordingId,
+        on_done: Callback<()>,
+    ) {
+        self.reveal_request(api::RevealTakeRequest { recording_id }, on_done);
     }
 
-    /// Ask the server to show where set-aside takes are kept on its own
-    /// machine.
-    #[inline]
-    pub(crate) fn reveal_retired_takes(&self) {
-        self.reveal_request(api::RevealRetiredTakesRequest);
+    pub(crate) fn reveal_retired_with_callback(&self, on_done: Callback<()>) {
+        self.reveal_request(api::RevealRetiredTakesRequest, on_done);
     }
 
-    fn reveal_request<T>(&self, body: T)
+    fn reveal_request<T>(&self, body: T, on_done: Callback<()>)
     where
         T: musli_web::api::Request + 'static,
     {
@@ -5687,6 +5703,7 @@ impl Global {
                                 .errors
                                 .emit(Error::new(Message::RevealLaunchFailed, error)),
                         }
+                        on_done.emit(());
                     },
                 ))
                 .send();
@@ -6687,7 +6704,7 @@ impl Global {
     /// still plays it.
     pub(crate) fn library_recordings(
         &self,
-        on_recordings: Callback<api::LibraryRecordingsResponse>,
+        on_recordings: Callback<Option<api::LibraryRecordingsResponse>>,
     ) {
         self.when_open(move |state| {
             let key = state.next_request.get();
@@ -6711,10 +6728,13 @@ impl Global {
                         match result
                             .and_then(|packet| packet.decode::<api::LibraryRecordingsResponse>())
                         {
-                            Ok(response) => on_recordings.emit(response),
-                            Err(error) => state
-                                .errors
-                                .emit(Error::new(Message::ReadingLibrary, error)),
+                            Ok(response) => on_recordings.emit(Some(response)),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::ReadingLibrary, error));
+                                on_recordings.emit(None);
+                            }
                         }
                     },
                 ))
@@ -6729,7 +6749,7 @@ impl Global {
     pub(crate) fn recording_history(
         &self,
         recording_id: api::RecordingId,
-        on_history: Callback<api::RecordingHistoryResponse>,
+        on_history: Callback<Option<api::RecordingHistoryResponse>>,
     ) {
         self.when_open(move |state| {
             let key = state.next_request.get();
@@ -6749,10 +6769,13 @@ impl Global {
                         match result
                             .and_then(|packet| packet.decode::<api::RecordingHistoryResponse>())
                         {
-                            Ok(response) => on_history.emit(response),
-                            Err(error) => state
-                                .errors
-                                .emit(Error::new(Message::ReadingLibrary, error)),
+                            Ok(response) => on_history.emit(Some(response)),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::ReadingLibrary, error));
+                                on_history.emit(None);
+                            }
                         }
                     },
                 ))

@@ -26,7 +26,7 @@ use super::{
     TakeLocation, Ticker, WindowManager, args, classes, html, player_choices, player_target,
     timecode,
 };
-use crate::components::{Block, EntityTable, Swatch, Switch, block_row, form};
+use crate::components::{EntityTable, Swatch, Switch};
 use crate::error::{Error, Message};
 use crate::state::recording_player_target;
 
@@ -84,11 +84,35 @@ pub(super) struct PlayerOpen {
     pub(super) state: Option<api::TakePlayerState>,
     pub(super) error: Option<api::TakePlayerError>,
     pub(super) waveform: PlayerWaveform,
+    pub(super) loading: bool,
+    pub(super) retrying: bool,
+    pub(super) pending: Option<api::TakePlayerCommand>,
+    revision: u64,
+    queued_seek: Option<u64>,
 }
 
 impl PlayerOpen {
     pub(super) fn target(&self) -> api::TrackTarget {
         self.target
+    }
+
+    fn begin_command(&mut self, command: api::TakePlayerCommand) -> Option<u64> {
+        if self.loading {
+            return None;
+        }
+        if self.pending.is_some() {
+            if let api::TakePlayerCommand::Seek(frame) = command {
+                self.queued_seek = Some(frame);
+            }
+            return None;
+        }
+        self.pending = Some(command);
+        self.revision = self.revision.wrapping_add(1);
+        Some(self.revision)
+    }
+
+    fn accepts_poll(&self, token: u64, revision: u64) -> bool {
+        self.token == token && self.revision == revision && !self.loading && self.pending.is_none()
     }
 }
 
@@ -142,6 +166,9 @@ impl WindowManager {
         if player.target == target {
             return false;
         }
+        if player.loading || player.pending.is_some() {
+            return false;
+        }
 
         let item = player.item;
         let old_target = player.target;
@@ -161,6 +188,8 @@ impl WindowManager {
         );
 
         self.player_target_choice = Some(target);
+        self.global
+            .set_player_loading(self.item_recording(item).map(|(id, _)| id));
 
         self.player_token = self.player_token.wrapping_add(1);
         let token = self.player_token;
@@ -172,6 +201,11 @@ impl WindowManager {
             state: None,
             error: None,
             waveform: previous.waveform,
+            loading: true,
+            retrying: false,
+            pending: None,
+            revision: 0,
+            queued_seek: None,
         });
 
         self.player_ticker = Some(Ticker::every(ctx, POLL_MS, || Msg::PlayerPoll));
@@ -180,7 +214,7 @@ impl WindowManager {
             target,
             path,
             ctx.link()
-                .callback(move |response| Msg::PlayerState(token, response)),
+                .callback(move |response| Msg::PlayerLoaded(token, response)),
         );
 
         true
@@ -273,7 +307,15 @@ impl WindowManager {
             state: None,
             error: None,
             waveform: PlayerWaveform::default(),
+            loading: true,
+            retrying: false,
+            pending: None,
+            revision: 0,
+            queued_seek: None,
         });
+
+        self.global
+            .set_player_loading(self.item_recording(item).map(|(id, _)| id));
 
         self.player_ticker = Some(Ticker::every(ctx, POLL_MS, || Msg::PlayerPoll));
 
@@ -281,7 +323,7 @@ impl WindowManager {
             target,
             path,
             ctx.link()
-                .callback(move |response| Msg::PlayerState(token, response)),
+                .callback(move |response| Msg::PlayerLoaded(token, response)),
         );
 
         true
@@ -296,6 +338,7 @@ impl WindowManager {
         };
 
         self.player_ticker = None;
+        self.global.set_player_loading(None);
 
         self.global.control_take_player(
             player.target,
@@ -311,6 +354,9 @@ impl WindowManager {
         let Some(player) = &self.player else {
             return false;
         };
+        if player.loading || player.pending.is_some() {
+            return false;
+        }
 
         let Some(ticker) = &mut self.player_ticker else {
             return false;
@@ -322,11 +368,12 @@ impl WindowManager {
 
         let target = player.target;
         let token = player.token;
+        let revision = player.revision;
 
         self.global.take_player(
             target,
             ctx.link()
-                .callback(move |response| Msg::PlayerState(token, response)),
+                .callback(move |response| Msg::PlayerState(token, revision, response)),
         );
 
         false
@@ -338,7 +385,11 @@ impl WindowManager {
         ctx: &Context<Self>,
         command: api::TakePlayerCommand,
     ) -> bool {
-        let Some(player) = &self.player else {
+        let Some(player) = &mut self.player else {
+            return false;
+        };
+
+        let Some(revision) = player.begin_command(command) else {
             return false;
         };
 
@@ -349,10 +400,87 @@ impl WindowManager {
             target,
             command,
             ctx.link()
-                .callback(move |response| Msg::PlayerState(token, response)),
+                .callback(move |response| Msg::PlayerControlled(token, revision, response)),
         );
 
-        false
+        true
+    }
+
+    pub(super) fn player_loaded(
+        &mut self,
+        ctx: &Context<Self>,
+        token: u64,
+        response: api::TakePlayerResponse,
+    ) -> bool {
+        let Some(player) = &mut self.player else {
+            return false;
+        };
+        if player.token != token {
+            return false;
+        }
+        player.loading = false;
+        let ready = response.error.is_none() && response.player.is_some();
+        self.apply_player_state(ctx, token, response);
+        if ready {
+            self.control_player(ctx, api::TakePlayerCommand::Play);
+        } else {
+            if let Some(player) = &mut self.player {
+                player.retrying = false;
+            }
+            self.global.set_player_loading(None);
+        }
+        true
+    }
+
+    pub(super) fn player_controlled(
+        &mut self,
+        ctx: &Context<Self>,
+        token: u64,
+        revision: u64,
+        response: api::TakePlayerResponse,
+    ) -> bool {
+        let Some(player) = &mut self.player else {
+            return false;
+        };
+        if player.token != token || player.revision != revision {
+            return false;
+        }
+        player.pending = None;
+        player.retrying = false;
+        let queued = player.queued_seek.take();
+        self.global.set_player_loading(None);
+        self.apply_player_state(ctx, token, response);
+        if let Some(frame) = queued
+            && self
+                .player
+                .as_ref()
+                .is_some_and(|player| player.token == token)
+        {
+            self.control_player(ctx, api::TakePlayerCommand::Seek(frame));
+        }
+        true
+    }
+
+    pub(super) fn player_polled(
+        &mut self,
+        ctx: &Context<Self>,
+        token: u64,
+        revision: u64,
+        response: api::TakePlayerResponse,
+    ) -> bool {
+        let Some(player) = &self.player else {
+            return false;
+        };
+        if player.token != token {
+            return false;
+        }
+        if let Some(ticker) = &mut self.player_ticker {
+            ticker.release();
+        }
+        if !player.accepts_poll(token, revision) {
+            return false;
+        }
+        self.apply_player_state(ctx, token, response)
     }
 
     /// Take one answer about the open player, unless it is a late one from a
@@ -367,10 +495,6 @@ impl WindowManager {
         token: u64,
         response: api::TakePlayerResponse,
     ) -> bool {
-        if let Some(ticker) = &mut self.player_ticker {
-            ticker.release();
-        }
-
         let Some(player) = &mut self.player else {
             return false;
         };
@@ -379,10 +503,7 @@ impl WindowManager {
             return false;
         }
 
-        let starting =
-            player.state.is_none() && response.error.is_none() && response.player.is_some();
         let finished = ended(player.state.as_ref(), response.player.as_ref());
-        let target = player.target;
         let item = player.item;
 
         // A poll answers (None, None) for as long as nothing is attached --
@@ -399,15 +520,6 @@ impl WindowManager {
         }
 
         let problem = answered.then(|| player.error.clone()).flatten();
-
-        if starting {
-            self.global.control_take_player(
-                target,
-                api::TakePlayerCommand::Play,
-                ctx.link()
-                    .callback(move |response| Msg::PlayerState(token, response)),
-            );
-        }
 
         if finished
             && self.play_through()
@@ -508,8 +620,8 @@ impl WindowManager {
     pub(super) fn player_body(&self, ctx: &Context<Self>) -> Html {
         let Some(player) = &self.player else {
             return html! {
-                <div class="form player-page">
-                    <p class="form-wide config-empty">{self.l10n.text("tracks-take-player-empty")}</p>
+                <div class="player-page">
+                    <div class="player-empty"><icon name="play" /><p>{self.l10n.text("tracks-take-player-empty")}</p></div>
                     {self.playlist_view(ctx)}
                 </div>
             };
@@ -566,97 +678,71 @@ impl WindowManager {
             })
             .unwrap_or((0.0, 0.0));
 
-        let restart = Block::new(
-            "rewind",
-            "take-player-restart",
-            self.l10n.text("tracks-take-player-restart"),
-        )
-        .icon("backward")
-        .unavailable(not_ready)
-        .onclick(
-            link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart)),
-        );
-
-        let play = Block::new(
-            "play",
-            "take-player-play",
-            self.l10n.text("tracks-take-play"),
-        )
-        .icon("play")
-        .pressed(playing)
-        .unavailable(not_ready)
-        .onclick(link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Play)));
-
-        let stop = Block::new(
-            "stop",
-            "take-player-stop",
-            self.l10n.text("tracks-take-player-stop"),
-        )
-        .icon("pause")
-        .pressed(!playing)
-        .unavailable(not_ready)
-        .onclick(link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Stop)));
-
-        let target_select = html! {
-            <Select<api::TrackTarget>
-                current={player.target}
-                options={player_choices(&self.global, &self.l10n)}
-                prompt={self.l10n.text("tracks-take-player-target")}
-                test="take-player-bus"
-                onchange={link.callback(Msg::SetPlayerTarget)} />
+        let loading = player.loading;
+        let pending = player.pending.is_some();
+        let play_busy = loading
+            || matches!(
+                player.pending,
+                Some(api::TakePlayerCommand::Play | api::TakePlayerCommand::Stop)
+            );
+        let restart_busy = matches!(player.pending, Some(api::TakePlayerCommand::Restart));
+        let command = if playing {
+            api::TakePlayerCommand::Stop
+        } else {
+            api::TakePlayerCommand::Play
         };
-
+        let play_label = self.l10n.text(if playing {
+            "tracks-take-player-stop"
+        } else {
+            "player-play"
+        });
+        let named = label.as_ref().is_some_and(|(name, _)| !name.is_empty());
         html! {
-            <div class="form player-page">
-                <row class="form-wide center gap-sm player-transport">
-                    {block_row([restart, play, stop])}
-
-                    <readout
-                        class="transport-clock"
-                        data-test="take-player-position"
-                        title={self.l10n.text("tracks-take-player-position")}
-                    >
-                        {format!("{} / {}", timecode(elapsed), timecode(duration))}
-                    </readout>
-                </row>
-
-                <div class="form-wide">
-                    {self.player_waveform_view(ctx)}
-                </div>
-
-                <row class="form-wide center gap-sm">
-                    if let Some((name, color)) = label.filter(|(name, _)| !name.is_empty()) {
-                        <span class="player-track" data-test="take-player-name">
-                            if color != api::Color::EMPTY {
-                                <Swatch {color} label={name.clone()} />
-                            }
-                            {name}
-                        </span>
-                    }
-
-                    <data
-                        class="player-file fill"
-                        data-test="take-player-recording"
-                        value={title.clone()}
-                        title={recording.map(|r| self.take_path(r))}
-                    >
-                        {title}
-                    </data>
-
+            <div class="player-page">
+                <div class="player-identity">
+                    <div class="player-title">
+                        if let Some((name, color)) = label.filter(|(name, _)| !name.is_empty()) {
+                            <strong class="player-track" data-test="take-player-name">
+                                if color != api::Color::EMPTY { <Swatch {color} label={name.clone()} /> }
+                                {name}
+                            </strong>
+                        }
+                        <data class={classes!("player-file", (!named).then_some("primary"))} data-test="take-player-recording" value={title.clone()} title={recording.map(|r| self.take_path(r))}>{title}</data>
+                    </div>
                     if let Some(recording) = recording {
-                        <TakeLocation
-                            path={self.take_path(recording)}
-                            folder={TakeFolder::Recording(recording.id)}
-                            copy_test="take-player-copy-path"
-                            reveal_test="take-player-reveal"
-                        />
+                        <TakeLocation path={self.take_path(recording)} folder={TakeFolder::Recording(recording.id)} copy_test="take-player-copy-path" reveal_test="take-player-reveal" />
                     }
-                </row>
-
+                </div>
+                {self.player_waveform_view(ctx)}
+                <div class="player-transport">
+                    <button type="button" class={classes!("btn", (not_ready || pending).then_some("disabled"))} disabled={not_ready || pending} aria-busy={restart_busy.to_string()} data-test="take-player-restart" title={self.l10n.text("tracks-take-player-restart")} aria-label={self.l10n.text("tracks-take-player-restart")} onclick={link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart))}>
+                        {player_icon("backward", restart_busy)}
+                    </button>
+                    <button type="button" class={classes!("btn", "btn-primary", "player-toggle", (not_ready || pending).then_some("disabled"))} disabled={not_ready || pending} aria-busy={play_busy.to_string()} aria-pressed={playing.to_string()} aria-label={play_label.clone()} title={play_label} data-test="take-player-play" onclick={link.callback(move |_: MouseEvent| Msg::PlayerControl(command))}>
+                        {player_icon(if playing { "pause" } else { "play" }, play_busy)}
+                    </button>
+                    <readout class="player-clock" data-test="take-player-position" title={self.l10n.text("tracks-take-player-position")}>
+                        {timecode(elapsed)}<span>{" / "}{timecode(duration)}</span>
+                    </readout>
+                    if player.error.is_some() || player.retrying {
+                        <button type="button" class={classes!("btn", player.retrying.then_some("disabled"))} disabled={player.retrying} aria-busy={player.retrying.to_string()} data-test="player-retry" onclick={link.callback(|_: MouseEvent| Msg::PlayerRetry)}>
+                            if player.retrying { {player_icon("arrow-path", true)} }
+                            <span>{self.l10n.text("player-retry")}</span>
+                        </button>
+                    }
+                </div>
                 {rate_note}
-
-                {form::unmarked(&self.l10n, "tracks-take-player-target", target_select)}
-
+                <div class="player-output" aria-busy={loading.to_string()}>
+                    <span>{self.l10n.text("tracks-take-player-target")}</span>
+                    <Select<api::TrackTarget>
+                        current={player.target}
+                        options={player_choices(&self.global, &self.l10n)}
+                        prompt={self.l10n.text("tracks-take-player-target")}
+                        disabled={loading || pending}
+                        test="take-player-bus"
+                        onchange={link.callback(Msg::SetPlayerTarget)} />
+                    if loading { {player_icon("arrow-path", true)} }
+                </div>
                 {self.playlist_view(ctx)}
             </div>
         }
@@ -748,17 +834,12 @@ impl WindowManager {
         };
 
         html! {
-            <>
-                {form::heading(&self.l10n, "take-playlist", None)}
-                {form::setting(
-                    &self.l10n,
-                    "take-playlist-play-through",
-                    "take-playlist-play-through-hint",
-                    toggle,
-                    None,
-                )}
+            <section class="player-playlist">
+                <div class="player-playlist-heading">
+                    <strong>{self.l10n.text("take-playlist")}</strong>
+                    <label title={self.l10n.text("take-playlist-play-through-hint")}><span>{self.l10n.text("take-playlist-play-through")}</span>{toggle}</label>
+                </div>
                 <EntityTable
-                    class="form-wide"
                     test="take-playlist"
                     columns={PLAYLIST_COLUMNS}
                     empty={playlist.is_empty().then(|| self.l10n.text("take-playlist-empty"))}
@@ -769,7 +850,7 @@ impl WindowManager {
                 >
                     {for rows}
                 </EntityTable>
-            </>
+            </section>
         }
     }
 
@@ -778,6 +859,11 @@ impl WindowManager {
     /// library name, or its file when it has none, and how long it is.
     fn playlist_row(&self, ctx: &Context<Self>, item: PlayerItem, current: bool) -> Html {
         let link = ctx.link();
+        let loading = current
+            && self
+                .player
+                .as_ref()
+                .is_some_and(|player| player.loading || self.global.player_loading().is_some());
 
         let rate = match self.samples.samples().borrow().sample_rate() {
             0 => 48_000.0,
@@ -904,20 +990,19 @@ impl WindowManager {
                 data-test="take-playlist-row"
                 data-file={file.clone()}
                 aria-current={current.then_some("true")}
+                aria-busy={loading.to_string()}
                 key={item.to_string()}
-                role="button"
-                tabindex="0"
                 title={file}
-                onclick={link.callback(move |_: MouseEvent| Msg::PlaylistLoad(item))}
-                onkeydown={crate::ui::press()}
             >
+                <button type="button" class="take-playlist-load" data-test="take-playlist-load" disabled={loading} aria-busy={loading.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::PlaylistLoad(item))}>
                 <span class="entity-name take-playlist-name">
                     if current {
-                        <icon name="play" class="take-playlist-glyph" />
+                        {player_icon("play", loading)}
                     }
                     {name}
                 </span>
                 {span}
+                </button>
                 {remove}
             </div>
         }
@@ -940,6 +1025,10 @@ fn ended(before: Option<&api::TakePlayerState>, now: Option<&api::TakePlayerStat
         && !now.playing
         && now.frames > 0
         && now.position >= now.frames
+}
+
+fn player_icon(name: &'static str, busy: bool) -> Html {
+    html! { <icon name={if busy { "arrow-path" } else { name }} class={classes!(busy.then_some("action-spinner"))} aria-hidden="true" /> }
 }
 
 /// The dot in a track's own colour, or nothing for a track with none.
@@ -986,7 +1075,63 @@ pub(super) fn target_exists(global: &super::Global, target: api::TrackTarget) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{WindowManager, ended};
+    use super::{PlayerItem, PlayerOpen, PlayerWaveform, WindowManager, ended};
+
+    fn open() -> PlayerOpen {
+        PlayerOpen {
+            item: PlayerItem::Recording(api::RecordingId::new(1)),
+            target: api::TrackTarget::Bus {
+                id: api::BusId::new(2),
+            },
+            token: 7,
+            state: None,
+            error: None,
+            waveform: PlayerWaveform::default(),
+            loading: true,
+            retrying: false,
+            pending: None,
+            revision: 0,
+            queued_seek: None,
+        }
+    }
+
+    #[test]
+    fn a_poll_cannot_finish_a_load_or_overwrite_a_newer_command() {
+        let mut player = open();
+        assert!(!player.accepts_poll(7, 0));
+        assert!(player.begin_command(api::TakePlayerCommand::Play).is_none());
+        player.loading = false;
+        assert_eq!(player.begin_command(api::TakePlayerCommand::Play), Some(1));
+        assert!(!player.accepts_poll(7, 1));
+        player.pending = None;
+        assert!(!player.accepts_poll(7, 0));
+        assert!(!player.accepts_poll(6, 1));
+        assert!(player.accepts_poll(7, 1));
+    }
+
+    #[test]
+    fn seeking_keeps_the_last_pointer_position_while_a_command_is_pending() {
+        let mut player = open();
+        player.loading = false;
+        assert_eq!(
+            player.begin_command(api::TakePlayerCommand::Seek(10)),
+            Some(1)
+        );
+        assert!(
+            player
+                .begin_command(api::TakePlayerCommand::Seek(20))
+                .is_none()
+        );
+        assert!(
+            player
+                .begin_command(api::TakePlayerCommand::Seek(30))
+                .is_none()
+        );
+        assert_eq!(player.queued_seek, Some(30));
+        assert!(player.begin_command(api::TakePlayerCommand::Play).is_none());
+        assert_eq!(player.revision, 1);
+        assert_eq!(player.queued_seek, Some(30));
+    }
 
     #[test]
     fn every_take_player_error_has_a_fluent_key() {

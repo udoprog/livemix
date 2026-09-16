@@ -25,8 +25,7 @@ pub async fn the_library_reads_like_its_siblings(
 
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
-    driver.wait_count("[data-test='library-table'] .library-browser", 1).await?;
-    driver.wait_count("[data-test='library-folders']", 1).await?;
+    driver.wait_count("[data-test='library-table']", 1).await?;
     driver.snapshot("library-docked").await?;
 
     driver.press_nth(LIBRARY_FLOAT, 0).await?;
@@ -57,32 +56,48 @@ pub async fn a_library_recording_shows_check_history(
         .send_keys(&wav.display().to_string())
         .await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
-    driver.wait_count("[data-test='library-recording-details']", 1).await?;
     driver
-        .find_one_by("[data-test='library-recording-details'] summary")
+        .wait_count("[data-test='library-recording-details']", 0)
+        .await?;
+    driver
+        .find_one_by("[data-test='library-recording-toggle']")
         .await?
         .click()
         .await?;
-    driver.wait_count("[data-test='library-recording-details'][open]", 1).await?;
+    driver
+        .wait_count("[data-test='library-recording-details']", 1)
+        .await?;
 
     let row = driver.find_nth("[data-test='library-row']", 0).await?;
+    driver.delay_websocket_sends(1_500).await?;
     row.context_click().await?;
     driver.wait_count("menu", 1).await?;
     driver
-        .find_one_by("[data-test='library-check']")
+        .find_one_by("[data-test='library-menu-check']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count("[data-test='library-menu-check'][aria-disabled='true'][aria-busy='true'] .library-spinner", 1).await?;
+    driver
+        .wait_count(
+            "[data-test='library-check'][disabled][aria-busy='true'] .library-spinner",
+            1,
+        )
+        .await?;
+    driver.snapshot("library-check-pending").await?;
+    driver
+        .wait_count("[data-test='library-check-result']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-toggle']:not([disabled])", 1)
+        .await?;
+    driver
+        .find_one_by("[data-test='library-history-toggle']")
         .await?
         .click()
         .await?;
     driver
         .wait_count("[data-test='library-history']", 1)
-        .await?;
-    driver
-        .find_one_by("[data-test='library-history'] summary")
-        .await?
-        .click()
-        .await?;
-    driver
-        .wait_count("[data-test='library-history'][open]", 1)
         .await?;
     driver
         .wait_count("[data-test='library-history-entry']", 1)
@@ -208,90 +223,83 @@ pub async fn library_logical_folders_can_be_managed(
         .wait_count("[data-test='library-folder-item']", 2)
         .await?;
 
+    driver
+        .press_nth("[data-test='library-recording-toggle']", 0)
+        .await?;
     let assignment = driver.find_one_by("[data-test='library-folder']").await?;
     assignment.send_keys("Session one").await?;
     driver.press_key(Key::Tab).await?;
     driver
-        .find_one_by("[data-test='library-select-folder']")
-        .await?
-        .click()
+        .wait_count("[data-folder='Session one'] [data-test='library-row']", 1)
         .await?;
-    driver.wait_count("[data-test='library-row']", 1).await?;
-    driver.wait_count("[data-test='library-folder-item']", 2).await?;
+    driver
+        .wait_texts("[data-test='library-import-target']", ["Session one"])
+        .await?;
+    driver
+        .press_nth("[data-test='library-select-folder']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-folder-item']", 2)
+        .await?;
+    driver.wait_count("[data-test='library-row']", 0).await?;
     ensure!(
         driver
-            .find_one_by("[data-test='library-import-target']")
+            .find_one_by("[data-test='library-select-folder']")
             .await?
-            .text()
+            .attr("aria-expanded")
             .await?
-            .contains("Session one"),
-        "selecting a folder did not update the active import target"
+            == "false",
+        "folder did not collapse"
     );
     driver
-        .find_one_by("[data-test='library-all-folders']")
-        .await?
-        .click()
+        .press_nth("[data-test='library-select-folder']", 0)
         .await?;
-    driver.wait_count("[data-test='library-folder-item']", 2).await?;
-    ensure!(
-        driver
-            .find_one_by("[data-test='library-import-target']")
-            .await?
-            .text()
-            .await?
-            .contains("Unfiled"),
-        "All folders did not restore the unfiled import target"
-    );
-
+    driver.wait_count("[data-test='library-row']", 1).await?;
+    driver
+        .press_nth("[data-test='library-folder-menu']", 0)
+        .await?;
+    driver
+        .press_nth("[data-test='library-rename-folder']", 0)
+        .await?;
     let folder_name = driver
         .find_one_by("[data-test='library-folder-name']")
         .await?;
-    folder_name.send_keys(" renamed").await?;
-    driver.press_key(Key::Tab).await?;
+    folder_name.send_keys("Session one renamed").await?;
+    driver.press_key(Key::Enter).await?;
     driver
-        .wait_until("the folder rename", async || {
-            Ok(driver
-                .find_one_by("[data-test='library-folder-name']")
-                .await?
-                .value()
-                .await?
-                == "Session one renamed")
-        })
+        .wait_count("[data-folder='Session one renamed']", 1)
         .await?;
-
+    driver
+        .wait_count("[data-test='library-folder-editor']", 0)
+        .await?;
     let window = driver.find_one_by(LIBRARY_WINDOW).await?.rect().await?;
-    let right = window.x + window.width;
     for selector in [
         "[data-test='library-folder-item']",
-        "[data-test='library-folder-name']",
         "[data-test='library-select-folder']",
-        "[data-test='library-remove-folder']",
+        "[data-test='library-recording-toggle']",
     ] {
         let rect = driver.find_one_by(selector).await?.rect().await?;
         ensure!(
-            rect.x >= window.x && rect.x + rect.width <= right,
-            "{selector} overflows the library window horizontally"
+            rect.x >= window.x && rect.x + rect.width <= window.x + window.width + 1.0,
+            "{selector} overflows the library"
         );
     }
-
-    // Capture the useful managed state before removal: the renamed label,
-    // its count, and its assignment are what the visual review is meant to see.
     driver.snapshot("library-folders-docked").await?;
     driver
-        .find_one_by("[data-window='library'] [data-test='window-float']")
-        .await?
-        .click()
+        .press_nth("[data-window='library'] [data-test='window-maximize']", 0)
         .await?;
-    driver.wait_count(".window-floating", 1).await?;
     driver.snapshot("library-folders-wide").await?;
-
     driver
-        .find_one_by("[data-test='library-remove-folder']")
-        .await?
-        .click()
+        .press_nth("[data-test='library-folder-menu']", 0)
         .await?;
     driver
-        .wait_count("[data-test='library-folder-item']", 0)
+        .press_nth("[data-test='library-remove-folder']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-folder-item']", 1)
+        .await?;
+    driver
+        .wait_count("[data-folder=''] [data-test='library-row']", 1)
         .await?;
     ensure!(
         driver
@@ -300,8 +308,9 @@ pub async fn library_logical_folders_can_be_managed(
             .value()
             .await?
             .is_empty(),
-        "removing a logical folder did not clear the recording assignment"
+        "removing the folder did not clear the assignment"
     );
+
     Ok(())
 }
 
@@ -322,18 +331,29 @@ pub async fn library_imports_are_visible_while_responses_are_delayed(
     let second = session.write_wav("pending-two.wav", 44_100, 32)?;
     let failed = session.write_wav("pending-broken.wav", 44_100, 32)?;
     std::fs::write(&failed, b"not a wav")?;
-    for wav in [&first, &second, &failed] {
-        driver
-            .find_one_by("[data-test='library-import']")
-            .await?
-            .click()
-            .await?;
-        driver
-            .find_one_by("[data-test='library-import-file']")
-            .await?
-            .send_keys(&wav.display().to_string())
-            .await?;
-    }
+    driver.press_nth("[data-test='library-import']", 0).await?;
+    driver
+        .find_one_by("[data-test='library-import-file']")
+        .await?
+        .send_keys(&format!(
+            "{}\n{}\n{}",
+            first.display(),
+            second.display(),
+            failed.display()
+        ))
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='library-import'][disabled][aria-busy='true'] .library-spinner",
+            1,
+        )
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='library-import-retry'][disabled][aria-busy='true']",
+            3,
+        )
+        .await?;
 
     driver
         .wait_texts(
@@ -396,48 +416,47 @@ pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
     }
     driver.wait_count("[data-test='library-row']", 2).await?;
     driver.set_window_size(420, 700).await?;
-    let grid = driver.find_one_by("[data-test='library-table']").await?;
-    let narrow = grid.css("grid-template-columns").await?;
-    let narrow_card = driver
-        .find_nth("[data-test='library-row']", 0)
-        .await?
-        .rect()
+    driver
+        .wait_count("[data-test='library-recording-details']", 0)
         .await?;
-    let narrow_card_2 = driver
-        .find_nth("[data-test='library-row']", 1)
-        .await?
-        .rect()
+    for (width, height, shot) in [
+        (420, 700, "library-rows-docked"),
+        (1600, 900, "library-rows-wide"),
+    ] {
+        driver.set_window_size(width, height).await?;
+        let first = driver
+            .find_nth("[data-test='library-row']", 0)
+            .await?
+            .rect()
+            .await?;
+        let second = driver
+            .find_nth("[data-test='library-row']", 1)
+            .await?
+            .rect()
+            .await?;
+        ensure!(
+            (first.x - second.x).abs() < 1.0 && second.y >= first.y + first.height - 1.0,
+            "recordings are not a stable vertical list"
+        );
+        ensure!(first.height < 80.0, "collapsed recording is not compact");
+        driver.snapshot(shot).await?;
+    }
+    driver
+        .press_key_on("[data-test='library-recording-toggle']", "Enter")
         .await?;
-    driver.snapshot("library-cards-docked").await?;
-    driver.set_window_size(1600, 900).await?;
-    let wide = grid.css("grid-template-columns").await?;
-    let wide_card = driver
-        .find_nth("[data-test='library-row']", 0)
-        .await?
-        .rect()
-        .await?;
-    let wide_card_2 = driver
-        .find_nth("[data-test='library-row']", 1)
-        .await?
-        .rect()
+    driver
+        .wait_count("[data-test='library-recording-details']", 1)
         .await?;
     ensure!(
-        narrow != wide,
-        "the card grid did not gain columns at a wider window"
+        driver
+            .find_nth("[data-test='library-recording-toggle']", 0)
+            .await?
+            .attr("aria-expanded")
+            .await?
+            == "true",
+        "recording disclosure is not accessible"
     );
-    ensure!(
-        (narrow_card.x - narrow_card_2.x).abs() < 1.0,
-        "docked cards are not stacked in one column"
-    );
-    ensure!(
-        (wide_card.x - wide_card_2.x).abs() > 1.0,
-        "wide layout did not add a card column"
-    );
-    ensure!(
-        wide_card.width < 1600.0,
-        "wide cards stretched across the full window"
-    );
-    driver.snapshot("library-cards-wide").await?;
+    driver.snapshot("library-recording-expanded").await?;
 
     let row = driver.find_nth("[data-test='library-row']", 0).await?;
     row.context_click().await?;
@@ -497,6 +516,9 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
         .await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
 
+    driver
+        .press_nth("[data-test='library-recording-toggle']", 0)
+        .await?;
     let file = driver
         .find_one_by("[data-test='library-name']")
         .await?
@@ -509,7 +531,7 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
         .await?;
     driver.wait_count("menu", 1).await?;
     driver
-        .find_one_by("[data-test='library-check']")
+        .find_one_by("[data-test='library-menu-check']")
         .await?
         .click()
         .await?;
@@ -518,7 +540,7 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
         .wait_count("[data-test='library-check-result']", 1)
         .await?;
     driver
-        .wait_count("[data-test='library-history'][open]", 1)
+        .wait_count("[data-test='library-history']", 1)
         .await?;
     let repair = driver
         .find_one_by("button[data-test='library-repair']")

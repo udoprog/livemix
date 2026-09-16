@@ -964,7 +964,10 @@ pub(crate) enum Msg {
     SetPlayerTarget(api::TrackTarget),
     PlayerControl(api::TakePlayerCommand),
     PlayerPoll,
-    PlayerState(u64, api::TakePlayerResponse),
+    PlayerState(u64, u64, api::TakePlayerResponse),
+    PlayerLoaded(u64, api::TakePlayerResponse),
+    PlayerControlled(u64, u64, api::TakePlayerResponse),
+    PlayerRetry,
     PlayerPeaks(u64, Option<PeaksTail>),
     PlaylistLoad(PlayerItem),
     PlaylistAddLoaded,
@@ -2882,7 +2885,27 @@ impl Component for WindowManager {
             Msg::SetPlayerTarget(target) => self.set_player_target(ctx, target),
             Msg::PlayerControl(command) => self.control_player(ctx, command),
             Msg::PlayerPoll => self.poll_player(ctx),
-            Msg::PlayerState(token, response) => self.apply_player_state(ctx, token, response),
+            Msg::PlayerState(token, revision, response) => {
+                self.player_polled(ctx, token, revision, response)
+            }
+            Msg::PlayerLoaded(token, response) => self.player_loaded(ctx, token, response),
+            Msg::PlayerControlled(token, revision, response) => {
+                self.player_controlled(ctx, token, revision, response)
+            }
+            Msg::PlayerRetry => {
+                if let Some(player) = &self.player {
+                    if player.loading || player.pending.is_some() {
+                        return false;
+                    }
+                    let changed = self.open_player(ctx, player.item, player.target());
+                    if changed && let Some(player) = &mut self.player {
+                        player.retrying = true;
+                    }
+                    changed
+                } else {
+                    false
+                }
+            }
             Msg::PlayerPeaks(token, tail) => self.apply_player_peaks(ctx, token, tail),
             Msg::PlaylistLoad(item) => self.load_from_playlist(ctx, item),
             Msg::PlaylistAddLoaded => {

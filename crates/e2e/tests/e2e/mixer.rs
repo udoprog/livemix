@@ -2049,7 +2049,7 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
                 "Mixer",
                 "Surface",
                 "Tracks",
-                "Take player",
+                "Player",
                 "Library",
                 "Routing",
                 "Rules",
@@ -2086,7 +2086,7 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
 
     driver.press_nth("[data-test='toolbar-windows']", 0).await?;
     driver
-        .wait_texts("menu menu-item.active", ["Take player", "Routing"])
+        .wait_texts("menu menu-item.active", ["Player", "Routing"])
         .await?;
 
     driver.press_nth("[data-test='toolbar-library']", 0).await?;
@@ -2096,10 +2096,7 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
 
     driver.press_nth("[data-test='toolbar-windows']", 0).await?;
     driver
-        .wait_texts(
-            "menu menu-item.active",
-            ["Take player", "Library", "Routing"],
-        )
+        .wait_texts("menu menu-item.active", ["Player", "Library", "Routing"])
         .await?;
 
     Ok(())

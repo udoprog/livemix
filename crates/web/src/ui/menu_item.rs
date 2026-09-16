@@ -19,6 +19,8 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) disabled: bool,
     #[prop_or_default]
+    pub(crate) busy: bool,
+    #[prop_or_default]
     pub(crate) lead: bool,
     #[prop_or_default]
     pub(crate) opens: bool,
@@ -73,6 +75,7 @@ pub(crate) fn menu_item(props: &Props) -> Html {
             style={props.style.clone()}
             aria-pressed={props.pressed.map(said)}
             aria-disabled={props.disabled.then_some(AttrValue::from("true"))}
+            aria-busy={props.busy.then_some(AttrValue::from("true"))}
             aria-haspopup={props.opens.then_some(AttrValue::from("menu"))}
             onclick={live.then(|| props.onclick.clone())}
             onkeydown={live.then(press)}
