@@ -527,7 +527,23 @@ impl Library {
 
         html! {
             <article class="library-card" data-test="library-row" data-recording-id={id.to_string()} tabindex="0" draggable={placeable.then_some(AttrValue::from("true"))} key={id.to_string()} {oncontextmenu} onkeydown={onmenukey} ondragstart={ondragstart}>
-                <span class="entity-name">
+                <div class="library-card-heading">
+                    <span class="library-card-kind">
+                        <icon name={if recording.signal.is_midi() { "musical-note" } else { "speaker-wave" }} />
+                        <span>{self.l10n.text("library-recording")}</span>
+                    </span>
+                    <span class="library-card-actions">
+                        if playable {
+                            <button type="button" class="btn btn-primary" data-test="library-play" title={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
+                                <icon name="play" />
+                            </button>
+                        }
+                        if let Some(problem) = problem.clone() {
+                            <ProblemMark message={AttrValue::from(problem)} test="library-problem" history=true onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
+                        }
+                    </span>
+                </div>
+                <div class="library-card-title">
                     <TextInput
                         value={recording.name.clone()}
                         test="library-name"
@@ -535,11 +551,11 @@ impl Library {
                         placeholder={AttrValue::from(recording.file.clone())}
                         onchange={onname}
                     />
-                </span>
+                </div>
 
-                <span class="entity-cell" data-test="library-detail"><span class="offscreen">{self.l10n.text("library-recording")}</span>{self.detail(recording)}</span>
+                <span class="library-card-meta" data-test="library-detail">{self.detail(recording)}</span>
 
-                <span class="entity-cell">
+                <span class="library-card-folder">
                     <TextInput
                         value={recording.folder.clone()}
                         test="library-folder"
@@ -549,7 +565,7 @@ impl Library {
                     />
                 </span>
 
-                <span class="entity-cell" data-test="library-uses">
+                <span class="library-card-usage" data-test="library-uses">
                     <span class="offscreen">{self.l10n.text("library-used-by")}</span>
                     if recording.uses.is_empty() {
                         {self.l10n.text("library-unused")}
@@ -558,19 +574,11 @@ impl Library {
                     }
                 </span>
 
-                <span class="library-card-actions">
-                    if playable {
-                        <button type="button" class="btn" data-test="library-play" title={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
-                            <icon name="play" />
-                        </button>
-                    }
+                <span class="library-card-maintenance">
                     if !recording.signal.is_midi() {
                         <button type="button" class="btn" data-test="library-rebuild" title={self.l10n.text("library-rebuild")} onclick={link.callback(move |_: MouseEvent| Msg::RebuildPeaks(id))}>
                             <icon name="arrow-path" />
                         </button>
-                    }
-                    if let Some(problem) = problem {
-                        <ProblemMark message={AttrValue::from(problem)} test="library-problem" history=true onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
                     }
                 </span>
 
@@ -677,6 +685,71 @@ impl Library {
         }
     }
 
+    /// Render the flat logical labels as an accessible filesystem-like browser.
+    /// Labels are still only one level deep; the browser must not imply disk
+    /// directories or change the recording's storage location.
+    fn browser_folders(
+        &self,
+        ctx: &Context<Self>,
+        shown: &[&api::LibraryRecording],
+        shown_pending: &[&PendingImport],
+    ) -> Vec<Html> {
+        let link = ctx.link();
+        let mut folders = self.folders();
+        folders.push(String::new());
+        folders.sort_unstable();
+        folders.dedup();
+
+        folders
+            .into_iter()
+            .filter_map(|folder| {
+                let recordings = shown
+                    .iter()
+                    .copied()
+                    .filter(|recording| recording.folder == folder)
+                    .collect::<Vec<_>>();
+                let pending = shown_pending
+                    .iter()
+                    .copied()
+                    .filter(|pending| pending.folder == folder)
+                    .collect::<Vec<_>>();
+                let count = recordings.len() + pending.len();
+                if count == 0 && !self.filter.is_empty() && self.filter != folder {
+                    return None;
+                }
+                let label = if folder.is_empty() {
+                    self.l10n.text("library-unfiled")
+                } else {
+                    AttrValue::from(folder.clone())
+                };
+                let old = folder.clone();
+                let remove = folder.clone();
+                let selected = self.filter == folder;
+                Some(html! {
+                    <details class={classes!("library-folder-browser", selected.then_some("selected"))} data-test="library-folder-item" open={selected || self.filter.is_empty()}>
+                        <summary>
+                            <span class="library-folder-label"><icon name="folder-open" /><strong>{&label}</strong></span>
+                            <span class="library-folder-count">{self.l10n.msg("library-folder-count", &args([("count", count.to_string())]))}</span>
+                            if !folder.is_empty() {
+                                <span class="library-folder-controls">
+                                    <TextInput value={folder.clone()} title={self.l10n.text("library-rename-folder")} test="library-folder-name" onchange={link.callback(move |name| Msg::RenameFolder(old.clone(), name))} />
+                                    <button type="button" class="btn btn-danger" data-test="library-remove-folder" title={self.l10n.text("library-remove-folder")} onclick={link.callback(move |_: MouseEvent| Msg::RemoveFolder(remove.clone()))}><icon name="trash" /></button>
+                                </span>
+                            }
+                        </summary>
+                        <div class="library-folder-recordings">
+                            {for pending.into_iter().map(|pending| self.pending_row(ctx, pending))}
+                            {for recordings.into_iter().map(|recording| self.row(ctx, recording))}
+                            if count == 0 {
+                                <span class="form-hint">{self.l10n.msg("library-folder-empty", &args([("folder", label.to_string())]))}</span>
+                            }
+                        </div>
+                    </details>
+                })
+            })
+            .collect()
+    }
+
     /// Send one file to the server to become a recording in the library
     /// alone -- stored, listed, playable, organized, but placed on no lane.
     /// The current folder filter, if any, is where it lands.
@@ -764,9 +837,9 @@ impl Library {
 
         html! {
             <article class="library-card library-import-pending" data-test="library-pending-import" data-import-token={token.to_string()}>
-                <strong class="entity-name" data-test="library-pending-name">{&pending.name}</strong>
-                <span class="entity-cell" data-test="library-pending-status">{status}</span>
-                <span class="entity-cell" data-test="library-pending-folder">
+                <strong class="library-card-title" data-test="library-pending-name">{&pending.name}</strong>
+                <span class="library-card-meta" data-test="library-pending-status">{status}</span>
+                <span class="library-card-folder" data-test="library-pending-folder">
                     if pending.folder.is_empty() {
                         {self.l10n.text("library-unfiled")}
                     } else {
@@ -1401,25 +1474,6 @@ impl Component for Library {
                         <span>{self.l10n.text("library-import-label")}</span>
                     </button>
 
-                    <TextInput
-                        value={self.new_folder.clone()}
-                        placeholder={self.l10n.text("library-new-folder-placeholder")}
-                        title={self.l10n.text("library-new-folder")}
-                        test="library-new-folder"
-                        onchange={onnewfolder}
-                    />
-                    <button
-                        type="button"
-                        class={classes!("btn", self.new_folder.trim().is_empty().then_some("disabled"))}
-                        data-test="library-create-folder"
-                        title={self.l10n.text("library-create-folder")}
-                        disabled={self.new_folder.trim().is_empty()}
-                        onclick={link.callback(|_: MouseEvent| Msg::CreateFolder)}
-                    >
-                        <icon name="plus" />
-                        <span>{self.l10n.text("library-create-folder-label")}</span>
-                    </button>
-
                     if importing > 0 {
                         <span class="form-hint" data-test="library-importing">
                             {self.l10n.msg(
@@ -1433,36 +1487,25 @@ impl Component for Library {
                     })}
                 </row>
 
-                <section class="library-folders" data-test="library-folders">
-                    <strong>{self.l10n.text("library-folders-title")}</strong>
-                    <span class="form-hint">{self.l10n.text("library-folders-hint")}</span>
-                    {for self.folders().into_iter().map(|folder| {
-                        let count = self.recordings.iter().filter(|recording| recording.folder == folder).count();
-                        let old = folder.clone();
-                        let remove = folder.clone();
-                        html! {
-                            <div class="library-folder" data-test="library-folder-item">
-                                <TextInput value={folder.clone()} title={self.l10n.text("library-rename-folder")} test="library-folder-name" onchange={link.callback(move |name| Msg::RenameFolder(old.clone(), name))} />
-                                <button type="button" class="btn" data-test="library-select-folder" onclick={link.callback({ let folder = folder.clone(); move |_: MouseEvent| Msg::SetFilter(folder.clone()) })}>
-                                    {self.l10n.msg("library-folder-count", &args([ ("count", count.to_string()) ]))}
-                                </button>
-                                <button type="button" class="btn btn-danger" data-test="library-remove-folder" title={self.l10n.text("library-remove-folder")} onclick={link.callback(move |_: MouseEvent| Msg::RemoveFolder(remove.clone()))}>
-                                    <icon name="trash" />
-                                </button>
-                            </div>
-                        }
-                    })}
-                </section>
-
                 <div class="library-list">
-                    <div class="library-grid" data-test="library-table">
-                        if shown.is_empty() && shown_pending.is_empty() {
+                    <div class="library-browser" data-test="library-table">
+                        <section class="library-folder-create" data-test="library-folders">
+                            <div>
+                                <strong>{self.l10n.text("library-folders-title")}</strong>
+                                <span class="form-hint">{self.l10n.text("library-folders-hint")}</span>
+                            </div>
+                            <TextInput value={self.new_folder.clone()} placeholder={self.l10n.text("library-new-folder-placeholder")} title={self.l10n.text("library-new-folder")} test="library-new-folder" onchange={onnewfolder} />
+                            <button type="button" class={classes!("btn", self.new_folder.trim().is_empty().then_some("disabled"))} data-test="library-create-folder" title={self.l10n.text("library-create-folder")} disabled={self.new_folder.trim().is_empty()} onclick={link.callback(|_: MouseEvent| Msg::CreateFolder)}>
+                                <icon name="plus" />
+                                <span>{self.l10n.text("library-create-folder-label")}</span>
+                            </button>
+                        </section>
+                        if shown.is_empty() && shown_pending.is_empty() && self.folders().is_empty() {
                             <div class="entity-empty" data-test="library-none">
                                 {if self.filter.is_empty() { self.l10n.text("library-none").to_string() } else { self.l10n.msg("library-folder-empty", &args([("folder", self.filter.clone())]))}}
                             </div>
                         } else {
-                            {for shown_pending.iter().map(|pending| self.pending_row(ctx, pending))}
-                            {for shown.iter().map(|recording| self.row(ctx, recording))}
+                            {for self.browser_folders(ctx, &shown, &shown_pending)}
                         }
                     </div>
                 </div>

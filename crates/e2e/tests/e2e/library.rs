@@ -25,6 +25,8 @@ pub async fn the_library_reads_like_its_siblings(
 
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver.wait_count("[data-test='library-table'] .library-browser", 1).await?;
+    driver.wait_count("[data-test='library-folders']", 1).await?;
     driver.snapshot("library-docked").await?;
 
     driver.press_nth(LIBRARY_FLOAT, 0).await?;
