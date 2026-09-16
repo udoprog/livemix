@@ -79,6 +79,19 @@ const VIEW_COLUMNS: f64 = 2048.0;
 /// view.
 const VIEW_MARGIN: f64 = 0.25;
 
+/// The padding kept around the playhead while following, as a share of the
+/// timeline surface width on each side.
+const FOLLOW_PADDING: f64 = 0.10;
+
+/// The widest the padding share is allowed to grow to, so widening it for a
+/// narrow pane never eats the travel room between the two padded edges.
+const FOLLOW_PADDING_MAX: f64 = 0.4;
+
+/// The narrowest a follow padding may be, in pixels, before the share is
+/// widened to reach it. A padded edge a handful of pixels wide is not
+/// something a moving playhead can meaningfully be said to be kept clear of.
+const FOLLOW_PADDING_MIN_PX: f64 = 32.0;
+
 /// How tall a lane is before anybody has resized one, in pixels.
 const LANE_HEIGHT: u32 = 108;
 
@@ -963,6 +976,7 @@ pub(crate) enum Msg {
     SetZoomFocus(api::ZoomFocus),
     SnapMenu(bool),
     ToggleSnap,
+    ToggleFollow,
     PressEdge {
         snippet: SnippetId,
         right: bool,
@@ -1112,6 +1126,11 @@ pub(crate) struct Tracks {
     _connection: Listener<()>,
     span: f64,
     start: f64,
+    /// Whether the view pages itself to keep the playhead in sight, padded,
+    /// rather than sitting where manual pan and zoom last left it. A local
+    /// viewer preference alongside `span`/`start` themselves -- never synced,
+    /// never touching transport, audio, recording or take positions.
+    follow: bool,
     tool: Tool,
     roll_tool: RollTool,
     /// What quantize moves. Two answers rather than one, because where a note
@@ -1276,6 +1295,7 @@ impl Component for Tracks {
             _connection,
             span: view.span,
             start: view.start,
+            follow: view::load_follow(),
             tool: Tool::default(),
             roll_tool: RollTool::default(),
             quantize_starts: true,
@@ -1486,6 +1506,13 @@ impl Component for Tracks {
                     self.release_audition();
                 }
 
+                // Ahead of `want_peaks`: a page here moves `self.start`, and
+                // waveform requests and canvas rendering are both driven off
+                // that for the same frame rather than a stale one.
+                if self.follow {
+                    self.follow_playhead();
+                }
+
                 self.want_peaks(ctx);
                 self.want_notes(ctx);
                 self.refit_pitch();
@@ -1515,6 +1542,11 @@ impl Component for Tracks {
                 self.span = next;
                 self.focus_view(focus, held);
                 self.store_view();
+
+                if self.follow {
+                    self.follow_playhead();
+                }
+
                 true
             }
             Msg::ZoomMenu(at) => {
@@ -1545,6 +1577,11 @@ impl Component for Tracks {
                 self.span = (end * FIT_MARGIN).clamp(MIN_SPAN, MAX_SPAN);
                 self.start = 0.0;
                 self.store_view();
+
+                if self.follow {
+                    self.follow_playhead();
+                }
+
                 true
             }
             Msg::SetZoomFocus(focus) => {
@@ -2038,6 +2075,16 @@ impl Component for Tracks {
                 self.store_tracks(next);
                 true
             }
+            Msg::ToggleFollow => {
+                self.follow = !self.follow;
+                view::store_follow(self.follow);
+
+                if self.follow {
+                    self.follow_playhead();
+                }
+
+                true
+            }
             Msg::PressEdge {
                 snippet,
                 right,
@@ -2224,7 +2271,10 @@ impl Component for Tracks {
             Msg::RulerWidth(width) => {
                 let was = ruler_ticks(self.ruler_width);
                 self.ruler_width = width;
-                ruler_ticks(width) != was
+
+                let followed = self.follow && self.follow_playhead();
+
+                ruler_ticks(width) != was || followed
             }
             Msg::PanAcross(fraction) => {
                 Component::update(self, ctx, Msg::PanBy(fraction * self.span))
@@ -2237,6 +2287,7 @@ impl Component for Tracks {
                 }
 
                 self.start = start;
+                self.stop_following();
                 self.store_view();
                 true
             }
@@ -2414,6 +2465,7 @@ impl Component for Tracks {
                         }
 
                         self.start = start;
+                        self.stop_following();
                         self.store_view();
                         true
                     }

@@ -145,6 +145,39 @@ impl Tracks {
         self.start = (focus - at.clamp(0.0, 1.0) * self.span).max(0.0);
     }
 
+    /// Explicit manual horizontal panning is inspection, not following, so it
+    /// turns follow off rather than fighting the next pan with a page of its
+    /// own. A no-op, including no extra write, once follow is already off.
+    pub(crate) fn stop_following(&mut self) {
+        if !self.follow {
+            return;
+        }
+
+        self.follow = false;
+        view::store_follow(false);
+    }
+
+    /// Page the view to keep the playhead inside its padded edges: still
+    /// until the playhead reaches a padded edge, then moved as far as that
+    /// direction allows, landing the playhead just inside the padding on the
+    /// side it crossed from -- never merely nudged along an edge, and never
+    /// continuously recentred. A jump larger than one viewport, a loop wrap,
+    /// or a seek across the left edge are all just the playhead landing
+    /// outside the padded band by the time this runs, so the same rule
+    /// places it the same way regardless of how far or which way it moved to
+    /// get there. Returns whether the view moved.
+    pub(crate) fn follow_playhead(&mut self) -> bool {
+        let padding = follow_padding_fraction(self.ruler_width) * self.span;
+
+        let Some(start) = follow_target(self.start, self.span, padding, self.playhead()) else {
+            return false;
+        };
+
+        self.start = start;
+        self.store_view();
+        true
+    }
+
     /// The transport bar: what the playhead is doing, and the zoom.
     pub(crate) fn transport(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
@@ -244,6 +277,11 @@ impl Tracks {
                 .onclick(link.callback(|_: MouseEvent| Msg::Undo(true))),
         ]);
 
+        let follow = Block::new("follow", "follow", self.l10n.text("tracks-follow"))
+            .icon("viewfinder-circle")
+            .pressed(self.follow)
+            .onclick(link.callback(|_: MouseEvent| Msg::ToggleFollow));
+
         let zoom = html! {
             <readout
                 class="tracks-span clickable"
@@ -274,6 +312,7 @@ impl Tracks {
                     />
                 }
                 {self.snap_menu(ctx)}
+                {block_row([follow])}
                 <section class="tracks-zoom">{zoom}</section>
                 {self.zoom_menu(ctx)}
                 {self.seam_menu(ctx)}
@@ -677,5 +716,118 @@ impl Tracks {
         self.span = next;
         self.focus_view(playhead, held);
         self.store_view();
+
+        if self.follow {
+            self.follow_playhead();
+        }
+    }
+}
+
+/// How wide the padding kept around the playhead while following is, as a
+/// share of `span`: [`FOLLOW_PADDING`] of the timeline surface width, widened
+/// on a narrow pane so the padded band stays at least [`FOLLOW_PADDING_MIN_PX`]
+/// wide, and capped at [`FOLLOW_PADDING_MAX`] so widening it never closes the
+/// travel room between the two padded edges. `ruler_width` of `0.0` -- before
+/// the ruler has ever reported its measured width -- falls back to the plain
+/// default.
+fn follow_padding_fraction(ruler_width: f64) -> f64 {
+    if ruler_width <= 0.0 {
+        return FOLLOW_PADDING;
+    }
+
+    (FOLLOW_PADDING_MIN_PX / ruler_width).clamp(FOLLOW_PADDING, FOLLOW_PADDING_MAX)
+}
+
+/// Where a padded playhead-follow view would page to, if anywhere. `padding`
+/// is in the same time units as `start`, `span` and `playhead`, and is
+/// expected to already be held below half of `span` so the two padded edges
+/// never invert.
+///
+/// `None` means the playhead is already inside its padded edges and the view
+/// stays exactly where it is -- not nudged, not recentred. Otherwise the
+/// playhead crossed a padded edge -- forward past the right one, or backward
+/// (a seek or a loop wrap) past the left one -- by however much, and the view
+/// pages as far as it can in that direction: the playhead lands just inside
+/// the padding on the edge it came from, clamped so the view never starts
+/// before timeline zero.
+fn follow_target(start: f64, span: f64, padding: f64, playhead: f64) -> Option<f64> {
+    let next = if playhead > start + span - padding {
+        playhead - padding
+    } else if playhead < start + padding {
+        playhead - (span - padding)
+    } else {
+        return None;
+    };
+
+    let next = next.max(0.0);
+
+    (next != start).then_some(next)
+}
+
+#[cfg(test)]
+mod follow_tests {
+    use super::*;
+
+    /// Well inside the padded band, on either side of the playhead's own
+    /// position, the view holds still.
+    #[test]
+    fn inside_the_padded_area_the_view_does_not_move() {
+        assert_eq!(follow_target(0.0, 100.0, 10.0, 50.0), None);
+        assert_eq!(follow_target(0.0, 100.0, 10.0, 11.0), None);
+        assert_eq!(follow_target(0.0, 100.0, 10.0, 89.0), None);
+    }
+
+    /// The instant the playhead reaches the right padded edge, the view pages
+    /// forward as far as it can: the playhead lands just inside the left
+    /// padding, exposing almost a full viewport of what is coming, not nudged
+    /// along the edge it crossed.
+    #[test]
+    fn crossing_the_right_edge_pages_the_view_maximally_forward() {
+        assert_eq!(follow_target(0.0, 100.0, 10.0, 95.0), Some(85.0));
+        assert_eq!(follow_target(200.0, 100.0, 10.0, 295.0), Some(285.0));
+    }
+
+    /// A backward jump or a loop wrap across the left padded edge pages the
+    /// other way: the playhead lands just inside the right padding instead.
+    #[test]
+    fn crossing_the_left_edge_pages_the_view_maximally_backward() {
+        assert_eq!(follow_target(200.0, 100.0, 10.0, 205.0), Some(115.0));
+    }
+
+    /// However the playhead reached zero, the view never starts negative.
+    #[test]
+    fn the_view_clamps_at_timeline_zero() {
+        assert_eq!(follow_target(200.0, 100.0, 10.0, 5.0), Some(0.0));
+        assert_eq!(follow_target(0.0, 100.0, 10.0, 0.0), None);
+    }
+
+    /// A seek (or a loop back to a mid-timeline start point) can land the
+    /// playhead well past a single viewport away in either direction; the
+    /// same rule still places it the same way, because it only ever looks at
+    /// where the playhead ended up relative to the current padded band.
+    #[test]
+    fn a_jump_larger_than_one_viewport_still_lands_correctly() {
+        assert_eq!(follow_target(0.0, 100.0, 10.0, 10_000.0), Some(9_990.0));
+        assert_eq!(follow_target(10_000.0, 100.0, 10.0, 40.0), Some(0.0));
+    }
+
+    /// The padding share defaults to plain 10%, before it is ever widened for
+    /// a narrow pane or before the ruler has reported a width at all.
+    #[test]
+    fn padding_defaults_to_a_plain_share() {
+        assert_eq!(follow_padding_fraction(0.0), FOLLOW_PADDING);
+        assert_eq!(follow_padding_fraction(2000.0), FOLLOW_PADDING);
+    }
+
+    /// A pane too narrow for a plain 10% to mean anything in pixels widens
+    /// the share instead, up to the cap that keeps a travel zone between the
+    /// two padded edges.
+    #[test]
+    fn narrow_panes_widen_the_padding_share_up_to_the_cap() {
+        assert_eq!(
+            follow_padding_fraction(100.0),
+            FOLLOW_PADDING_MIN_PX / 100.0
+        );
+        assert_eq!(follow_padding_fraction(10.0), FOLLOW_PADDING_MAX);
     }
 }

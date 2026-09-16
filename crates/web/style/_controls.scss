@@ -107,7 +107,8 @@ block.source-tap {
     @include block-variant($bus-color, $hover: true);
 }
 
-block.snap {
+block.snap,
+block.follow {
     @include block-variant($primary-color, $hover: true);
 }
 

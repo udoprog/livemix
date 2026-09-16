@@ -2173,6 +2173,7 @@ err-renaming-recording = Could not rename the recording: it may no longer exist 
 err-moving-recording = Could not move the recording: it may no longer exist or the folder was rejected
 err-reaping-recordings = Could not set aside an unreferenced recording; check the recordings folder permissions and try again
 tracks-snap = Snap to grid lines, take edges and the playhead
+tracks-follow = Follow the playhead, paging the view to keep it in sight
 tracks-grid = Grid
 tracks-grid-none-hint = Snap to take edges and the playhead only
 tracks-grid-off = No grid

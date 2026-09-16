@@ -22,6 +22,7 @@ use crate::components::Pitch;
 const STORAGE_KEY: &str = "tracks-view";
 const SCROLL_KEY: &str = "tracks-lane-scroll";
 const PITCH_KEY: &str = "tracks-pitch-view";
+const FOLLOW_KEY: &str = "tracks-follow-playhead";
 
 pub(super) fn load_scroll() -> i32 {
     read(SCROLL_KEY)
@@ -123,6 +124,18 @@ pub(super) fn store(span: f64, start: f64) {
     if let Some(storage) = storage() {
         let _ = storage.set_item(STORAGE_KEY, &format!("{span} {start}"));
     }
+}
+
+/// Whether the view was following the playhead last time this browser closed
+/// it. Off when nothing is stored -- same as every other viewer preference
+/// here, and it is one: this never leaves the browser or reaches another
+/// client.
+pub(super) fn load_follow() -> bool {
+    read(FOLLOW_KEY).as_deref() == Some("1")
+}
+
+pub(super) fn store_follow(follow: bool) {
+    write(FOLLOW_KEY, if follow { "1" } else { "0" });
 }
 
 fn storage() -> Option<Storage> {

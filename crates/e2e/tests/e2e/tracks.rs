@@ -3359,6 +3359,120 @@ pub async fn restored_tracks_view_keeps_lane_reordering(
     Ok(())
 }
 
+const FOLLOW: &str = "[data-test='follow']";
+
+/// **Following pages the view instead of nudging it, only while switched on,
+/// keeps working through a zoom, gives way to manual panning, and its own
+/// on/off state is the one thing about it that is remembered.**
+#[tracing::instrument(skip_all)]
+pub async fn follow_pages_the_view_and_yields_to_manual_panning(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const STOP: &str = "[data-test='zoom-stop']";
+
+    import_take_of(driver, session, 44_100 * 30).await?;
+
+    driver.find_one_by(SPAN).await?.context_click().await?;
+    driver.wait_count(STOP, 9).await?;
+    driver.find_all(By::Css(STOP)).await?[0].click().await?;
+    driver.wait_texts(SPAN, ["5.0s"]).await?;
+
+    ensure!(
+        !driver.find_one_by(FOLLOW).await?.pressed().await?,
+        "follow is on by default"
+    );
+    ensure!(
+        driver
+            .local_storage("tracks-follow-playhead")
+            .await?
+            .is_none(),
+        "a follow preference is stored before the toggle is ever touched"
+    );
+
+    let before = view_reading(driver).await?;
+    let clocks = driver.find_all_texts(CLOCK).await?;
+    driver.find_one_by("body").await?.send_keys(END).await?;
+    driver
+        .wait_until("the playhead to reach the take's end", async || {
+            Ok(driver.find_all_texts(CLOCK).await? != clocks)
+        })
+        .await?;
+    ensure!(
+        view_reading(driver).await? == before,
+        "the view moved on a seek with follow off"
+    );
+    tracing::info!("PASS a seek past the padded edge does not move the view while follow is off");
+
+    driver.find_one_by(FOLLOW).await?.click().await?;
+    ensure!(
+        driver.find_one_by(FOLLOW).await?.pressed().await?,
+        "the toggle did not read as pressed once follow was switched on"
+    );
+    ensure!(
+        driver
+            .local_storage("tracks-follow-playhead")
+            .await?
+            .as_deref()
+            == Some("1"),
+        "switching follow on did not store the preference"
+    );
+    driver
+        .wait_until(
+            "switching follow on to page the offscreen playhead into view",
+            async || Ok(view_reading(driver).await? != before),
+        )
+        .await?;
+    tracing::info!("PASS enabling follow immediately pages an offscreen playhead into view");
+
+    let followed = view_reading(driver).await?;
+    driver.find_one_by(SPAN).await?.context_click().await?;
+    driver.wait_count(STOP, 9).await?;
+    driver.find_all(By::Css(STOP)).await?[1].click().await?;
+    driver.wait_texts(SPAN, ["15.0s"]).await?;
+    ensure!(
+        driver.find_one_by(FOLLOW).await?.pressed().await?,
+        "zooming while following turned follow off"
+    );
+    tracing::info!("PASS zooming keeps follow switched on");
+
+    let timeline = driver.find_one_by(".tracks-timeline").await?;
+    driver.wheel_across(&timeline, 60.0).await?;
+    driver
+        .wait_until("a manual pan to switch follow off", async || {
+            Ok(!driver.find_one_by(FOLLOW).await?.pressed().await?)
+        })
+        .await?;
+    ensure!(
+        driver
+            .local_storage("tracks-follow-playhead")
+            .await?
+            .as_deref()
+            == Some("0"),
+        "a manual pan turning follow off did not store the preference"
+    );
+    ensure!(
+        view_reading(driver).await? != followed,
+        "the manual pan itself did not move the view"
+    );
+    tracing::info!("PASS explicit manual panning switches follow off, stored immediately");
+
+    driver
+        .set_local_storage("tracks-follow-playhead", "1")
+        .await?;
+    close_tracks(driver).await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_window("tracks").await?;
+    ensure!(
+        driver.find_one_by(FOLLOW).await?.pressed().await?,
+        "a stored follow preference was not restored on reopening the window"
+    );
+    tracing::info!("PASS a stored follow preference is restored, local to this browser");
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// The mark that says where a cut would land, which is the playhead's own ghost.
 const GHOST: &str = ".tracks-ghost";
 

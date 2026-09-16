@@ -449,6 +449,7 @@ e2e::harness! {
         restored_tracks_view_keeps_editing_usable,
         tracks_view_defaults_when_storage_is_obsolete_or_blocked,
         restored_tracks_view_keeps_lane_reordering(desk),
+        follow_pages_the_view_and_yields_to_manual_panning,
         a_grid_can_be_any_interval_in_seconds,
         the_first_track_is_added_from_an_empty_list,
         the_readout_says_bars_and_opens_the_grid,
