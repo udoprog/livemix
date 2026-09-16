@@ -1903,3 +1903,841 @@ pub async fn the_take_players_playlist_plays_through_only_when_switched_on(
 
     Ok(())
 }
+
+/// **Both of the player's pickers answer the keyboard, not just the
+/// pointer.** Their own button is a native `<button>`, so Enter opens it
+/// without any handler of this page's own; once open, the arrows walk its
+/// rows through `ContextMenu`'s own document-level listener -- already
+/// proven at `a_menu_answers_the_keyboard` -- and Enter chooses the focused
+/// row through `crate::ui::press()`, the same wiring every `<menu-item>` in
+/// the app answers to.
+#[tracing::instrument(skip_all)]
+pub async fn a_players_destination_and_feed_pickers_are_reached_by_keyboard(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const PLAYER_BUS: &str = "[data-test='take-player-bus']";
+    const PLAYER_FEED: &str = "[data-test='take-player-feed']";
+    const BUS_STRIPS: &str = "strip[data-target-type='bus']";
+    const OPTION: &str = "menu [data-test='select-option']";
+
+    import_take_of(driver, session, 5 * 44_100).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.raise_tab("Mixer").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_BUS).await?.click().await?;
+    driver.wait_count(BUS_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.raise_tab("Tracks").await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PLAY, 1).await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(PLAYER_BUS, 1).await?;
+    driver
+        .wait_until("the take player to start playing", async || {
+            Ok(driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
+        })
+        .await?;
+
+    // The destination: focus the button and open it with Enter, its own
+    // default action as a native <button> rather than a handler this page
+    // wires up; walk to the other bus with the arrows, then choose it.
+    let before_bus = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    let bus_picker = driver.find_one_by(PLAYER_BUS).await?;
+    bus_picker.focus().await?;
+    bus_picker.send_keys("\u{e007}").await?;
+    driver.wait_count(OPTION, 2).await?;
+
+    driver.press_key(Key::Down).await?;
+    ensure!(
+        driver.focused_test().await?.as_deref() == Some("select-option"),
+        "Enter on the destination picker did not open a menu the arrows could walk"
+    );
+    driver.press_key(Key::Enter).await?;
+
+    driver
+        .wait_until("the destination reading to change", async || {
+            Ok(driver.find_one_by(PLAYER_BUS).await?.text().await? != before_bus)
+        })
+        .await?;
+    driver.wait_count(OPTION, 0).await?;
+    ensure!(
+        driver
+            .find_one_by(TAKE_PLAYER_PLAY)
+            .await?
+            .pressed()
+            .await?,
+        "choosing a destination by keyboard stopped playback"
+    );
+
+    // The feed: the same shape, on the tap-point picker.
+    let before_feed = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+    let feed_picker = driver.find_one_by(PLAYER_FEED).await?;
+    feed_picker.focus().await?;
+    feed_picker.send_keys("\u{e007}").await?;
+    driver.wait_count(OPTION, 4).await?;
+
+    driver.press_key(Key::Down).await?;
+    ensure!(
+        driver.focused_test().await?.as_deref() == Some("select-option"),
+        "Enter on the feed picker did not open a menu the arrows could walk"
+    );
+    driver.press_key(Key::Enter).await?;
+
+    driver
+        .wait_until("the feed reading to change", async || {
+            Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != before_feed)
+        })
+        .await?;
+    driver.wait_count(OPTION, 0).await?;
+    ensure!(
+        driver
+            .find_one_by(TAKE_PLAYER_PLAY)
+            .await?
+            .pressed()
+            .await?,
+        "choosing a feed by keyboard stopped playback"
+    );
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
+/// **The destination and feed pickers still open and choose by pointer once
+/// the player is docked**, at the roughly 320px a docked window actually
+/// gets rather than the width a floating one starts with --
+/// `the_take_player_is_moved_resized_and_docked_like_any_window` already
+/// proves the window itself docks; this is what the two pickers do once it
+/// has.
+#[tracing::instrument(skip_all)]
+pub async fn a_docked_players_destination_and_feed_pickers_still_work(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TITLE: &str = "[data-window='player'] .window-title";
+    const LEFT_DROP: &str = ".window-dock-left .window-dock-drop-region";
+    const PLAYER_IN_LEFT_DOCK: &str = ".window-dock-left [data-window='player']";
+    const PLAYER_BUS: &str = "[data-test='take-player-bus']";
+    const PLAYER_FEED: &str = "[data-test='take-player-feed']";
+    const BUS_STRIPS: &str = "strip[data-target-type='bus']";
+    const OPTION: &str = "menu [data-test='select-option']";
+    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.active)";
+    let feed_option = |choice: &str| format!("[data-test='select-option'][data-choice='{choice}']");
+
+    driver.set_window_size(1600, 900).await?;
+    import_take_of(driver, session, 5 * 44_100).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.raise_tab("Mixer").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_BUS).await?.click().await?;
+    driver.wait_count(BUS_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.raise_tab("Tracks").await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PLAY, 1).await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(PLAYER_BUS, 1).await?;
+
+    // Dock it against the workspace's left edge -- the same choreography
+    // `the_take_player_is_moved_resized_and_docked_like_any_window` proves
+    // works for the window itself; this test is about the pickers, not
+    // about docking.
+    let row = driver.find_one_by(".workspace-row").await?.rect().await?;
+    let title = driver.find_one_by(TITLE).await?;
+    let from = title.rect().await?.icenter();
+    let middle = (
+        (row.x + row.width / 2.0) as i64,
+        (row.y + row.height / 2.0) as i64,
+    );
+    let edge = ((row.x + 12.0) as i64, middle.1);
+
+    title.drag_by(middle.0 - from.0, middle.1 - from.1).await?;
+    driver
+        .move_held(edge.0 - middle.0, edge.1 - middle.1)
+        .await?;
+    driver.wait_count(LEFT_DROP, 1).await?;
+    driver.drop_held().await?;
+    driver.wait_count(PLAYER_IN_LEFT_DOCK, 1).await?;
+
+    driver
+        .wait_until("the take player to start playing", async || {
+            Ok(driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
+        })
+        .await?;
+    driver.snapshot("take-player-docked-pickers").await?;
+
+    let before_bus = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    driver.find_one_by(PLAYER_BUS).await?.click().await?;
+    driver.wait_count(OPTION, 2).await?;
+    driver.find_one_by(OTHER_OPTION).await?.click().await?;
+    driver
+        .wait_until("the destination reading to change", async || {
+            Ok(driver.find_one_by(PLAYER_BUS).await?.text().await? != before_bus)
+        })
+        .await?;
+
+    let before_feed = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+    driver.find_one_by(PLAYER_FEED).await?.click().await?;
+    driver.wait_count(OPTION, 4).await?;
+    driver
+        .find_one_by(&feed_option("pre"))
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_until("the feed reading to change", async || {
+            Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != before_feed)
+        })
+        .await?;
+
+    ensure!(
+        driver
+            .find_one_by(TAKE_PLAYER_PLAY)
+            .await?
+            .pressed()
+            .await?,
+        "the docked pickers stopped playback"
+    );
+    ensure!(driver.error_seen().await?.is_none());
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
+/// **Moving the destination shows its own busy feedback at the very control
+/// that was clicked, refuses a second click while the first move is still
+/// in flight, and comes back genuinely usable -- not just re-enabled -- when
+/// the move turns out to be headed nowhere.** A second, protocol-level
+/// connection removes the very bus the picker is headed for while the
+/// browser's own request is deliberately delayed, which is deterministic in
+/// a way racing a second tab's own page load against the same window would
+/// not be. `04a44f78` is the regression this is built to catch: before it,
+/// the picker's `onclick` closed over `disabled` once at the player's
+/// first, still-loading render and never again, so the button looked
+/// enabled once loading finished but silently ignored every click after
+/// that -- reverting it locally makes this fail at the very first move
+/// below, not only at the recovery.
+#[tracing::instrument(skip_all)]
+pub async fn moving_the_players_destination_shows_busy_feedback_blocks_a_second_move_and_recovers_from_a_removed_target(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const PLAYER_BUS: &str = "[data-test='take-player-bus']";
+    const BUS_STRIPS: &str = "strip[data-target-type='bus']";
+    const OPTION: &str = "menu [data-test='select-option']";
+    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.active)";
+
+    import_take_of(driver, session, 5 * 44_100).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    let mut service = ws::connect(format!("ws://127.0.0.1:{}/ws", session.port()))
+        .format(Format::Descriptive)
+        .reconnect(false)
+        .build();
+    let handle = service.handle().clone();
+    let mut states = handle.on_broadcast::<api::State>();
+    let running = tokio::spawn(async move {
+        let _ = service.run().await;
+    });
+
+    let result = async {
+        handle
+            .wait_until_open()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+        driver.raise_tab("Mixer").await?;
+        driver.find_one_by(EDIT).await?.click().await?;
+        driver.find_one_by(ADD_BUS).await?.click().await?;
+        driver.wait_count(BUS_STRIPS, 2).await?;
+        driver.find_one_by(EDIT).await?.click().await?;
+
+        driver.raise_tab("Tracks").await?;
+        driver.find_one_by(TAKE).await?.context_click().await?;
+        driver.wait_count(TAKE_PLAY, 1).await?;
+        driver.find_one_by(TAKE_PLAY).await?.click().await?;
+        driver.wait_count(PLAYER_BUS, 1).await?;
+        driver
+            .wait_until("the take player to start playing", async || {
+                Ok(driver
+                    .find_one_by(TAKE_PLAYER_PLAY)
+                    .await?
+                    .pressed()
+                    .await?)
+            })
+            .await?;
+
+        // Read the desk's two bus ids off the wire, in the order they
+        // actually arrived: the one the player is already on, and the one
+        // the picker's other option was just built from.
+        let mut origin = None;
+        let mut target = None;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while target.is_none() {
+                let packet = states
+                    .recv()
+                    .await
+                    .context("state stream closed")?
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                if let api::StateEvent::BusUpdated(event) =
+                    packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?
+                {
+                    match origin {
+                        None => origin = Some(event.bus_id),
+                        Some(seen) if seen != event.bus_id => target = Some(event.bus_id),
+                        Some(_) => {}
+                    }
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .context("waiting for the desk's two buses to resync")??;
+        let target = target.context("second bus id")?;
+
+        let before = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+
+        driver.delay_websocket_sends(4_000).await?;
+
+        driver.find_one_by(PLAYER_BUS).await?.click().await?;
+        driver.wait_count(OPTION, 2).await?;
+        driver.find_one_by(OTHER_OPTION).await?.click().await?;
+
+        // Set synchronously in the client's own message handler, so this is
+        // already true before the (now delayed) request has even reached
+        // the wire -- the busy feedback is not waiting on a round trip.
+        ensure!(
+            !driver.find_one_by(PLAYER_BUS).await?.enabled().await?,
+            "the destination picker did not go busy the moment it was clicked"
+        );
+        driver
+            .wait_count(".player-output[aria-busy='true']", 1)
+            .await?;
+
+        ensure!(
+            driver.find_one_by(PLAYER_BUS).await?.click().await.is_err(),
+            "a busy destination picker still took a second click"
+        );
+
+        // Remove the very bus the move is headed for while the request is
+        // still delayed in flight -- through the second connection, so the
+        // removal itself is not subject to the same delay.
+        handle
+            .request()
+            .body(api::RemoveBusRequest { bus_id: target })
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+        driver
+            .wait_until(
+                "the busy feedback to clear once the move answers",
+                async || Ok(driver.find_one_by(PLAYER_BUS).await?.enabled().await?),
+            )
+            .await?;
+
+        let after = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+        ensure!(
+            after == before,
+            "a move to a bus that turned out to be gone left the picker reading \
+             something other than the bus still standing: was {before:?}, now \
+             {after:?}"
+        );
+        driver.wait_count(TAKE_PLAYER_ERROR, 1).await?;
+
+        // Genuinely usable, not just re-enabled: the regression `04a44f78`
+        // fixed left the button looking enabled while its own onclick
+        // handler still ran against the disabled flag it had at its very
+        // first render, so a click here did nothing at all under it.
+        driver.find_one_by(PLAYER_BUS).await?.click().await?;
+        driver.wait_count(OPTION, 1).await?;
+        driver.close_menu().await?;
+
+        ensure!(
+            driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?,
+            "the failed move stopped playback"
+        );
+
+        Ok(())
+    }
+    .await;
+
+    handle.close();
+    let _ = running.await;
+    result?;
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
+/// **Changing the feed shows the same busy feedback at its own control and
+/// refuses a second click while the first change is still in flight.** The
+/// destination case above also proves recovery from a target that turns out
+/// to be gone; a tap point has no equivalent of that, since every
+/// `Insertion` the picker offers is always valid -- there is nothing here
+/// for a second choice to land on but another success.
+#[tracing::instrument(skip_all)]
+pub async fn changing_the_players_feed_shows_busy_feedback_and_blocks_a_second_change(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const PLAYER_FEED: &str = "[data-test='take-player-feed']";
+    const FEED_OPTIONS: &str = "menu [data-test='select-option']";
+    let feed_option = |choice: &str| format!("[data-test='select-option'][data-choice='{choice}']");
+
+    import_take_of(driver, session, 5 * 44_100).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.raise_tab("Tracks").await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PLAY, 1).await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(PLAYER_FEED, 1).await?;
+    driver
+        .wait_until("the take player to start playing", async || {
+            Ok(driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
+        })
+        .await?;
+
+    let before = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+
+    driver.delay_websocket_sends(2_500).await?;
+
+    driver.find_one_by(PLAYER_FEED).await?.click().await?;
+    driver.wait_count(FEED_OPTIONS, 4).await?;
+    driver
+        .find_one_by(&feed_option("pre"))
+        .await?
+        .click()
+        .await?;
+
+    ensure!(
+        !driver.find_one_by(PLAYER_FEED).await?.enabled().await?,
+        "the feed picker did not go busy the moment it was clicked"
+    );
+    driver
+        .wait_count(".player-output[aria-busy='true']", 1)
+        .await?;
+
+    ensure!(
+        driver
+            .find_one_by(PLAYER_FEED)
+            .await?
+            .click()
+            .await
+            .is_err(),
+        "a busy feed picker still took a second click while its first change \
+         was still in flight"
+    );
+
+    driver
+        .wait_until("the feed picker to become usable again", async || {
+            Ok(driver.find_one_by(PLAYER_FEED).await?.enabled().await?)
+        })
+        .await?;
+
+    let after = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+    ensure!(after != before, "the delayed feed change never landed");
+
+    // Genuinely usable, not just re-enabled: a second choice lands too.
+    driver.find_one_by(PLAYER_FEED).await?.click().await?;
+    driver.wait_count(FEED_OPTIONS, 4).await?;
+    driver
+        .find_one_by(&feed_option("post"))
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_until("the second feed change to land", async || {
+            Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != after)
+        })
+        .await?;
+
+    ensure!(
+        driver
+            .find_one_by(TAKE_PLAYER_PLAY)
+            .await?
+            .pressed()
+            .await?,
+        "changing the feed while busy stopped playback"
+    );
+    ensure!(driver.error_seen().await?.is_none());
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
+/// **A recording opened from the library, while a track still uses it,
+/// lands on that track's own destination -- the same one opening it from
+/// the take's own menu would -- and its pickers work exactly the same way
+/// from there.** `a_library_recording_plays_in_the_take_player` already
+/// covers the other half of `recording_player_target`: a recording no track
+/// uses any more, which falls back to the desk's first bus instead. This is
+/// the case where a track still feeds it, which is where the two entry
+/// paths could diverge and, going by `recording_player_target` and
+/// `player_target`, should not.
+#[tracing::instrument(skip_all)]
+pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pickers_still_work(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const PLAYER_BUS: &str = "[data-test='take-player-bus']";
+    const PLAYER_FEED: &str = "[data-test='take-player-feed']";
+    const LIBRARY_ROW: &str = "[data-test='library-row']";
+    const LIBRARY_PLAY: &str = "[data-test='library-play']";
+    const BUS_STRIPS: &str = "strip[data-target-type='bus']";
+    const OPTION: &str = "menu [data-test='select-option']";
+    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.active)";
+    let feed_option = |choice: &str| format!("[data-test='select-option'][data-choice='{choice}']");
+
+    import_take_of(driver, session, 5 * 44_100).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.raise_tab("Mixer").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_BUS).await?.click().await?;
+    driver.wait_count(BUS_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // The take entry path's own destination, read once and closed, while
+    // the lane still stands -- this is what the library entry below ought
+    // to agree with.
+    driver.raise_tab("Tracks").await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PLAY, 1).await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(PLAYER_BUS, 1).await?;
+    let take_default = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    close_player(driver).await?;
+
+    // The same recording, played from the library instead -- the lane is
+    // left standing, unlike `a_library_recording_plays_in_the_take_player`,
+    // which removes it first to reach the "no track uses it" fallback.
+    driver.open_window("toolbar-library").await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver.expand_library_recordings().await?;
+    driver.press_nth(LIBRARY_PLAY, 0).await?;
+    driver.wait_count(PLAYER_BUS, 1).await?;
+    driver
+        .wait_until("the library entry to start playing", async || {
+            Ok(driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
+        })
+        .await?;
+
+    let library_default = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    ensure!(
+        library_default == take_default,
+        "opening the same recording from the library landed on a different \
+         destination than opening it from its own take: take entry read \
+         {take_default:?}, library entry read {library_default:?}"
+    );
+
+    let before_bus = library_default;
+    driver.find_one_by(PLAYER_BUS).await?.click().await?;
+    driver.wait_count(OPTION, 2).await?;
+    driver.find_one_by(OTHER_OPTION).await?.click().await?;
+    driver
+        .wait_until("the destination reading to change", async || {
+            Ok(driver.find_one_by(PLAYER_BUS).await?.text().await? != before_bus)
+        })
+        .await?;
+
+    let before_feed = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+    driver.find_one_by(PLAYER_FEED).await?.click().await?;
+    driver.wait_count(OPTION, 4).await?;
+    driver
+        .find_one_by(&feed_option("pre"))
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_until("the feed reading to change", async || {
+            Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != before_feed)
+        })
+        .await?;
+
+    ensure!(
+        driver
+            .find_one_by(TAKE_PLAYER_PLAY)
+            .await?
+            .pressed()
+            .await?,
+        "moving a library-opened player's destination or feed stopped playback"
+    );
+    ensure!(driver.error_seen().await?.is_none());
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
+/// **A load that fails leaves nothing usable behind in a second tab
+/// either, agreeing with what the first shows for why.** Deferred here from
+/// `24fad50f` rather than left homeless, per the note on this card: the
+/// load is failed the same deterministic way
+/// `moving_the_players_destination_shows_busy_feedback_blocks_a_second_move_and_recovers_from_a_removed_target`
+/// fails a move -- a second, protocol-level connection removes the one bus
+/// on the desk while the browser's own request is delayed -- except here it
+/// is the very first load that answers to a target already gone, not a
+/// move away from one still standing, so there is no earlier destination
+/// for either tab to fall back to. The stale-response race that same card
+/// deferred does not need an in-browser demonstration: the server-side
+/// guard is `crates/livemix/src/tracks/player.rs`'s revision check, already
+/// covered by a livemix unit test.
+#[tracing::instrument(skip_all)]
+pub async fn a_failed_load_reads_the_same_empty_player_in_a_second_tab(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const PLAYER_BUS: &str = "[data-test='take-player-bus']";
+    const PLAYER_EMPTY: &str = "[data-window='player'] .player-empty";
+
+    import_take_of(driver, session, 5 * 44_100).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    let mut service = ws::connect(format!("ws://127.0.0.1:{}/ws", session.port()))
+        .format(Format::Descriptive)
+        .reconnect(false)
+        .build();
+    let handle = service.handle().clone();
+    let mut states = handle.on_broadcast::<api::State>();
+    let running = tokio::spawn(async move {
+        let _ = service.run().await;
+    });
+
+    let result = async {
+        handle
+            .wait_until_open()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+        let bus_id = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let packet = states
+                    .recv()
+                    .await
+                    .context("state stream closed")?
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                if let api::StateEvent::BusUpdated(event) =
+                    packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?
+                {
+                    return Ok::<_, anyhow::Error>(event.bus_id);
+                }
+            }
+        })
+        .await
+        .context("waiting for the desk's one bus to resync")??;
+
+        driver.delay_websocket_sends(3_000).await?;
+
+        driver.raise_tab("Tracks").await?;
+        driver.find_one_by(TAKE).await?.context_click().await?;
+        driver.wait_count(TAKE_PLAY, 1).await?;
+        driver.find_one_by(TAKE_PLAY).await?.click().await?;
+
+        driver
+            .wait_count(
+                "[data-test='take-player-play'][disabled][aria-busy='true'] .action-spinner",
+                1,
+            )
+            .await?;
+
+        handle
+            .request()
+            .body(api::RemoveBusRequest { bus_id })
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+        driver.wait_count(TAKE_PLAYER_ERROR, 1).await?;
+        ensure!(
+            !driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?,
+            "a failed load still read as playing"
+        );
+        ensure!(
+            driver
+                .find_one_by(PLAYER_BUS)
+                .await?
+                .text()
+                .await?
+                .is_empty(),
+            "a failed load still named a destination that is gone"
+        );
+
+        driver
+            .in_new_tab("tracks", async || {
+                driver.wait_count(PLAYER_EMPTY, 1).await?;
+                ensure!(
+                    driver.find_all(By::Css(PLAYER_BUS)).await?.is_empty(),
+                    "a second tab still offered a destination for a player \
+                     that never loaded"
+                );
+                Ok(())
+            })
+            .await?;
+
+        ensure!(driver.error_seen().await?.is_none());
+
+        Ok(())
+    }
+    .await;
+
+    handle.close();
+    let _ = running.await;
+    result?;
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
+/// **A take that simply runs out reads the same way in a second tab as the
+/// first: stopped at its own last frame, not as an error.** Deferred here
+/// from `24fad50f` alongside the failed-load case above --
+/// `a_live_take_player_follows_recording_and_stops_at_its_final_frame`
+/// already proves this for a take still being recorded; this is the same
+/// invariant for a finished one, watched from two tabs rather than one.
+#[tracing::instrument(skip_all)]
+pub async fn two_tabs_agree_when_a_take_reaches_its_end(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const RECORDING: &str = "[data-test='take-player-recording']";
+    const TAKE_RATE: u32 = 48_000;
+
+    ensure_take_plays(TAKE_RATE)?;
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 2).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.raise_tab("Tracks").await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PLAY, 1).await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(TAKE_PLAYER_PLAY, 1).await?;
+    driver
+        .wait_until("the take player to start playing", async || {
+            Ok(driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
+        })
+        .await?;
+
+    let loaded_file = driver.find_one_by(RECORDING).await?.attr("value").await?;
+
+    driver
+        .in_new_tab("player", async || {
+            ensure!(
+                driver.find_one_by(RECORDING).await?.attr("value").await? == loaded_file,
+                "the second tab loaded a different recording than the first"
+            );
+            ensure!(
+                driver
+                    .find_one_by(TAKE_PLAYER_PLAY)
+                    .await?
+                    .pressed()
+                    .await?,
+                "the second tab did not see playback running"
+            );
+
+            driver
+                .wait_until_within(
+                    std::time::Duration::from_secs(8),
+                    "the second tab to see the take stop at its own end",
+                    async || {
+                        Ok(!driver
+                            .find_one_by(TAKE_PLAYER_PLAY)
+                            .await?
+                            .pressed()
+                            .await?)
+                    },
+                )
+                .await?;
+
+            let text = driver
+                .find_one_by(TAKE_PLAYER_POSITION)
+                .await?
+                .text()
+                .await?;
+            let (elapsed, duration) = parse_position(&text)?;
+            ensure!(
+                (elapsed - duration).abs() < 0.05,
+                "the second tab's clock did not settle at the take's own end: \
+                 {elapsed} of {duration}"
+            );
+            ensure!(
+                driver
+                    .find_all(By::Css(TAKE_PLAYER_ERROR))
+                    .await?
+                    .is_empty(),
+                "a take that simply ran out read as an error"
+            );
+
+            Ok(())
+        })
+        .await?;
+
+    driver
+        .wait_until(
+            "the first tab to see the take stop at its own end",
+            async || {
+                Ok(!driver
+                    .find_one_by(TAKE_PLAYER_PLAY)
+                    .await?
+                    .pressed()
+                    .await?)
+            },
+        )
+        .await?;
+    let text = driver
+        .find_one_by(TAKE_PLAYER_POSITION)
+        .await?
+        .text()
+        .await?;
+    let (elapsed, duration) = parse_position(&text)?;
+    ensure!(
+        (elapsed - duration).abs() < 0.05,
+        "the first tab's clock did not settle at the take's own end: {elapsed} of {duration}"
+    );
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    close_player(driver).await?;
+
+    Ok(())
+}
