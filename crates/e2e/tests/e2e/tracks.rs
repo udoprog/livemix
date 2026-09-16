@@ -7100,37 +7100,20 @@ pub async fn a_key_keeps_its_name_in_the_pane_a_person_usually_has(
     driver.set_window_size(760, 688).await?;
     open_editor(driver, session).await?;
 
-    // The rows exist as soon as `open_editor` returns, but their settled
-    // height is a layout pass behind that -- a resize and a fresh mount both
-    // still on the way. Poll for it rather than reading once, so a slow
-    // reflow reads as this test's own window, not as the geometry having
-    // moved.
-    let mut row = 0.0;
+    let key = driver
+        .find_all(By::Css("[data-test='note-key']"))
+        .await?
+        .into_iter()
+        .next()
+        .context("the pane drew no keys")?;
 
-    driver
-        .wait_until(
-            "the pane's key rows to settle into the 8px to 9px band this test is about",
-            async || {
-                row = driver
-                    .find_all(By::Css("[data-test='note-key']"))
-                    .await?
-                    .into_iter()
-                    .next()
-                    .context("the pane drew no keys")?
-                    .rect()
-                    .await?
-                    .height;
-                Ok((8.0..9.0).contains(&row))
-            },
-        )
-        .await
-        .with_context(|| {
-            format!(
-                "the pane draws its rows {row:.3}px here, outside the 8px to 9px band \
-                 this test is about - the geometry moved, so re-measure before reading \
-                 the rest"
-            )
-        })?;
+    let row = key.rect().await?.height;
+
+    ensure!(
+        (8.0..9.0).contains(&row),
+        "the pane draws its rows {row:.3}px here, outside the 8px to 9px band this \
+         test is about - the geometry moved, so re-measure before reading the rest"
+    );
 
     let name = driver
         .find_all(By::Css("[data-test='note-key-name']"))
