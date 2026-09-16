@@ -254,11 +254,19 @@ impl BusData {
         // run by now -- see `Taps::deliver_bus`.
         taps.deliver_bus(self.id, &mut scratch.channels, bus_channels);
 
+        let take_at = |player: &Option<crate::tracks::player::Playback>, at| {
+            player
+                .as_ref()
+                .is_some_and(|player| player.player.insertion() == at)
+        };
+
         tap(analysis, scratch, Insertion::PreFader);
         cue(solo, scratch, Insertion::PreFader);
         captures.capture_scratch(track, scratch, duration, Insertion::PreFader);
         playbacks.play_at(track, scratch, Insertion::PreFader);
-        if let Some(player) = &mut self.take_player {
+        if take_at(&self.take_player, Insertion::PreFader)
+            && let Some(player) = &mut self.take_player
+        {
             player.inject_scratch(scratch, spectrum.rate, duration);
         }
 
@@ -279,6 +287,11 @@ impl BusData {
         cue(solo, scratch, Insertion::PreFaderEffects);
         captures.capture_scratch(track, scratch, duration, Insertion::PreFaderEffects);
         playbacks.play_at(track, scratch, Insertion::PreFaderEffects);
+        if take_at(&self.take_player, Insertion::PreFaderEffects)
+            && let Some(player) = &mut self.take_player
+        {
+            player.inject_scratch(scratch, spectrum.rate, duration);
+        }
 
         let (bus_start, bus_end) = dynamics.ramp();
 
@@ -292,6 +305,11 @@ impl BusData {
         cue(solo, scratch, Insertion::PostFader);
         captures.capture_scratch(track, scratch, duration, Insertion::PostFader);
         playbacks.play_at(track, scratch, Insertion::PostFader);
+        if take_at(&self.take_player, Insertion::PostFader)
+            && let Some(player) = &mut self.take_player
+        {
+            player.inject_scratch(scratch, spectrum.rate, duration);
+        }
 
         if inserts.post.is_active() {
             inserts.post.process(
@@ -310,6 +328,11 @@ impl BusData {
         cue(solo, scratch, Insertion::PostFaderEffects);
         captures.capture_scratch(track, scratch, duration, Insertion::PostFaderEffects);
         playbacks.play_at(track, scratch, Insertion::PostFaderEffects);
+        if take_at(&self.take_player, Insertion::PostFaderEffects)
+            && let Some(player) = &mut self.take_player
+        {
+            player.inject_scratch(scratch, spectrum.rate, duration);
+        }
 
         if dynamics.is_muted() {
             for c in scratch.channels.iter_mut().take(scratch.len) {

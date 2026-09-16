@@ -36,6 +36,7 @@ impl Fixture {
             48_000,
             2,
             0,
+            api::Insertion::PostFaderEffects,
         )
         .unwrap();
         Self {
@@ -88,7 +89,7 @@ fn live_take_player_follows_flushes_and_stalls_then_drains_the_final_partial_blo
             rig.cycle().unwrap();
             assert_eq!(rig.published(0, 0), [0.0; 4]);
             assert!(
-                f.player.state(48_000).playing,
+                f.player.state(48_000, 0).playing,
                 "A stalled writer is not EOF"
             );
         }
@@ -97,7 +98,7 @@ fn live_take_player_follows_flushes_and_stalls_then_drains_the_final_partial_blo
             f.memory.read(&f.path).unwrap(),
             "Reader changed the file"
         );
-        assert_eq!(f.player.state(48_000).position, n * 4);
+        assert_eq!(f.player.state(48_000, 0).position, n * 4);
         assert!(!rig.mixer.transport.playing);
     }
     f.append(3, 0.75);
@@ -107,7 +108,7 @@ fn live_take_player_follows_flushes_and_stalls_then_drains_the_final_partial_blo
     f.player.source.poll(&f.active);
     rig.cycle().unwrap();
     assert_eq!(rig.published(0, 0), [0.75, 0.75, 0.75, 0.0]);
-    let state = f.player.state(48_000);
+    let state = f.player.state(48_000, 0);
     assert_eq!(
         (state.position, state.frames, state.playing),
         (23, 23, false)
@@ -197,9 +198,10 @@ fn live_take_player_starts_near_the_recording_head_and_resumes_a_backend_cursor(
         48_000,
         2,
         48_000,
+        api::Insertion::PostFaderEffects,
     )
     .unwrap();
-    assert_eq!(player.state(48_000).position, 36_000);
+    assert_eq!(player.state(48_000, 0).position, 36_000);
     let mut playback = player.attach();
     player.source.poll(&f.active);
     player.command(api::TakePlayerCommand::Play);
@@ -207,14 +209,14 @@ fn live_take_player_starts_near_the_recording_head_and_resumes_a_backend_cursor(
     scratch.begin(2, 4);
     playback.inject_scratch(&mut scratch, 48_000, 4);
     assert_eq!(scratch.channels[0], [0.5; 4]);
-    assert_eq!(player.state(48_000).position, 36_004);
+    assert_eq!(player.state(48_000, 0).position, 36_004);
     drop(playback);
     let mut playback = player.attach();
     player.source.poll(&f.active);
     scratch.begin(2, 4);
     playback.inject_scratch(&mut scratch, 48_000, 4);
     assert_eq!(scratch.channels[0], [0.5; 4]);
-    assert_eq!(player.state(48_000).position, 36_008);
+    assert_eq!(player.state(48_000, 0).position, 36_008);
 }
 
 #[test]

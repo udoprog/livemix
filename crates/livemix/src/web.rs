@@ -264,11 +264,16 @@ async fn load_take_player(
                 )
             })
     };
+    // A never-written choice resolves the same way an unset direct out does,
+    // rather than being trusted verbatim from the wire.
+    let insertion = request.insertion.direct_out();
     let player = blocking::spawn("take-player-load", move || {
         if let Some((id, rate, channels, frames)) = recording {
-            return crate::tracks::player::Buffered::load(files, path, id, rate, channels, frames);
+            return crate::tracks::player::Buffered::load(
+                files, path, id, rate, channels, frames, insertion,
+            );
         }
-        crate::tracks::player::Player::load(files.storage(), &path)
+        crate::tracks::player::Player::load(files.storage(), &path, insertion)
     })
     .await??;
     shared.attach_take_player(request.target, revision, player)
@@ -3552,8 +3557,20 @@ impl ws::Handler for MyHandler {
                 let Some(request) = incoming.read::<api::ControlTakePlayerRequest>() else {
                     return Ok(());
                 };
-                let result = shared.control_take_player(request.target, request.command);
+                let result =
+                    shared.control_take_player(request.target, request.command, request.revision);
                 let mut response = shared.take_player(request.target);
+                if let Err(error) = result {
+                    response.error = Some(take_player_error(&error));
+                }
+                outgoing.write(response);
+            }
+            api::Request::MoveTakePlayer => {
+                let Some(request) = incoming.read::<api::MoveTakePlayerRequest>() else {
+                    return Ok(());
+                };
+                let result = shared.move_take_player(request.from, request.to, request.revision);
+                let mut response = shared.take_player(request.to);
                 if let Err(error) = result {
                     response.error = Some(take_player_error(&error));
                 }
@@ -4785,6 +4802,7 @@ mod tests {
         let request = api::LoadTakePlayerRequest {
             target,
             path: "one.wav".into(),
+            insertion: api::Insertion::PostFaderEffects,
         };
         super::load_take_player(&state, &request).await.unwrap();
         let loaded = state.take_player(target).player.unwrap();
@@ -4792,11 +4810,12 @@ mod tests {
         assert_eq!(loaded.frames, 8);
         assert!(!loaded.playing);
         state
-            .control_take_player(target, api::TakePlayerCommand::Play)
+            .control_take_player(target, api::TakePlayerCommand::Play, 0)
             .unwrap();
         let missing = api::LoadTakePlayerRequest {
             target,
             path: "missing.wav".into(),
+            insertion: api::Insertion::PostFaderEffects,
         };
         assert!(super::load_take_player(&state, &missing).await.is_err());
         assert!(state.take_player(target).player.unwrap().playing);
@@ -4824,7 +4843,10 @@ mod tests {
         scratch.begin(1, 8);
         playback.inject_scratch(&mut scratch, 48_000, 8);
         assert_eq!(scratch.channels[0], [0.25; 8]);
-        assert!(player.state(48_000).playing, "A flushed header is not EOF");
+        assert!(
+            player.state(48_000, 0).playing,
+            "A flushed header is not EOF"
+        );
     }
 
     /// **A finished take whose file has no audio data loads like any other
@@ -4860,6 +4882,7 @@ mod tests {
         let request = api::LoadTakePlayerRequest {
             target,
             path: "empty.wav".into(),
+            insertion: api::Insertion::PostFaderEffects,
         };
         super::load_take_player(&state, &request)
             .await
@@ -4897,6 +4920,7 @@ mod tests {
         let request = api::LoadTakePlayerRequest {
             target,
             path: "broken.wav".into(),
+            insertion: api::Insertion::PostFaderEffects,
         };
         let first = super::load_take_player(&state, &request)
             .await

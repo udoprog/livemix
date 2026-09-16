@@ -679,6 +679,12 @@ api::define! {
         type Response<'de> = TakePlayerResponse;
     }
 
+    pub type MoveTakePlayer;
+    impl Endpoint for MoveTakePlayer {
+        impl Request for MoveTakePlayerRequest;
+        type Response<'de> = TakePlayerResponse;
+    }
+
     pub type SnippetPeaks;
     impl Endpoint for SnippetPeaks {
         impl Request for SnippetPeaksRequest;

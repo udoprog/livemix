@@ -281,7 +281,10 @@ impl<'a> SharedState<'a> {
             };
         };
         api::TakePlayerResponse {
-            player: bus.take_player.as_ref().map(|p| p.state(self.graph_rate())),
+            player: bus
+                .take_player
+                .as_ref()
+                .map(|p| p.state(self.graph_rate(), bus.player_revision)),
             error: None,
         }
     }
@@ -290,9 +293,12 @@ impl<'a> SharedState<'a> {
         &self,
         target: TrackTarget,
         command: api::TakePlayerCommand,
+        revision: u64,
     ) -> Result<()> {
         let id = match target {
-            TrackTarget::Port { id } => return self.control_port_take_player(id, command),
+            TrackTarget::Port { id } => {
+                return self.control_port_take_player(id, command, revision);
+            }
             TrackTarget::Bus { id } => id,
         };
 
@@ -301,6 +307,10 @@ impl<'a> SharedState<'a> {
             let bus = buses
                 .get_mut(&id)
                 .ok_or_else(|| anyhow::anyhow!("No such bus"))?;
+            anyhow::ensure!(
+                revision == 0 || revision == bus.player_revision,
+                "Player load was superseded"
+            );
             if matches!(command, api::TakePlayerCommand::Unload) {
                 bus.player_revision = bus.player_revision.wrapping_add(1);
                 if let Some(player) = bus.take_player.take() {
@@ -315,6 +325,103 @@ impl<'a> SharedState<'a> {
             }
         }
         self.notify(ClientEvent::BusPlayerChanged(id));
+        Ok(())
+    }
+
+    /// Move a still-loaded player to a different destination without
+    /// unloading it, so position and playing/paused state ride along instead
+    /// of restarting -- the audio-thread mirror re-attaches to whichever host
+    /// now carries the `Arc`, on the same rebuild that already follows a load
+    /// or an unload. See [`SharedState::control_take_player`] for what
+    /// `revision` guards against.
+    pub(crate) fn move_take_player(
+        &self,
+        from: TrackTarget,
+        to: TrackTarget,
+        revision: u64,
+    ) -> Result<()> {
+        anyhow::ensure!(from != to, "Player is already at this destination");
+
+        let mut buses = self.buses().lock();
+        let mut ports = self.ports().lock();
+
+        // Validate the destination before taking anything out of the source,
+        // so a rejected move leaves the running player exactly where it was.
+        match to {
+            TrackTarget::Bus { id } => {
+                let bus = buses
+                    .get(&id)
+                    .ok_or_else(|| anyhow::anyhow!("No such bus"))?;
+                anyhow::ensure!(bus.kind.channels() != 0, "Bus has no audio channels");
+            }
+            TrackTarget::Port { id } => {
+                let port = ports
+                    .get(&id)
+                    .ok_or_else(|| anyhow::anyhow!("No such port"))?;
+                anyhow::ensure!(
+                    port.direction == Direction::Output,
+                    "Only an output port can host a take player"
+                );
+                anyhow::ensure!(port.kind.channels() != 0, "Port has no audio channels");
+            }
+        }
+
+        let player = match from {
+            TrackTarget::Bus { id } => {
+                let bus = buses
+                    .get_mut(&id)
+                    .ok_or_else(|| anyhow::anyhow!("No such bus"))?;
+                anyhow::ensure!(
+                    revision == 0 || revision == bus.player_revision,
+                    "Player load was superseded"
+                );
+                bus.player_revision = bus.player_revision.wrapping_add(1);
+                bus.take_player
+                    .take()
+                    .ok_or_else(|| anyhow::anyhow!("No take is loaded"))?
+            }
+            TrackTarget::Port { id } => {
+                let port = ports
+                    .get_mut(&id)
+                    .ok_or_else(|| anyhow::anyhow!("No such port"))?;
+                anyhow::ensure!(
+                    revision == 0 || revision == port.player_revision,
+                    "Player load was superseded"
+                );
+                port.player_revision = port.player_revision.wrapping_add(1);
+                port.take_player
+                    .take()
+                    .ok_or_else(|| anyhow::anyhow!("No take is loaded"))?
+            }
+        };
+
+        match to {
+            TrackTarget::Bus { id } => {
+                let bus = buses
+                    .get_mut(&id)
+                    .ok_or_else(|| anyhow::anyhow!("Bus was removed while moving"))?;
+                bus.player_revision = bus.player_revision.wrapping_add(1);
+                bus.take_player = Some(player);
+            }
+            TrackTarget::Port { id } => {
+                let port = ports
+                    .get_mut(&id)
+                    .ok_or_else(|| anyhow::anyhow!("Port was removed while moving"))?;
+                port.player_revision = port.player_revision.wrapping_add(1);
+                port.take_player = Some(player);
+            }
+        }
+
+        drop(ports);
+        drop(buses);
+
+        for target in [from, to] {
+            match target {
+                TrackTarget::Bus { id } => self.notify(ClientEvent::BusPlayerChanged(id)),
+                TrackTarget::Port { id } => self.notify(ClientEvent::PortPlayerChanged(id)),
+            }
+        }
+
         Ok(())
     }
 

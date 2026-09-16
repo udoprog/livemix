@@ -34,6 +34,7 @@ impl Buffered {
         rate: u32,
         channels: u8,
         frames: u64,
+        insertion: api::Insertion,
     ) -> Result<Arc<Player>> {
         let mut reader = Reader::open(files.storage(), &path)?;
         reader.read_available(&mut [], true)?;
@@ -52,7 +53,14 @@ impl Buffered {
             frames: AtomicU64::new(frames),
             workers: Mutex::new(Vec::new()),
         });
-        let player = Player::new(path.display().to_string(), rate, channels, frames, source)?;
+        let player = Player::new(
+            path.display().to_string(),
+            rate,
+            channels,
+            frames,
+            source,
+            insertion,
+        )?;
         // Monitoring starts just behind the last published recording head.
         // Restart remains an explicit request to hear the take from zero.
         player.position.store(

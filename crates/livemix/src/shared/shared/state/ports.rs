@@ -352,7 +352,7 @@ impl<'a> SharedState<'a> {
             player: port
                 .take_player
                 .as_ref()
-                .map(|p| p.state(self.graph_rate())),
+                .map(|p| p.state(self.graph_rate(), port.player_revision)),
             error: None,
         }
     }
@@ -362,12 +362,17 @@ impl<'a> SharedState<'a> {
         &self,
         id: PortId,
         command: api::TakePlayerCommand,
+        revision: u64,
     ) -> Result<()> {
         {
             let mut ports = self.ports().lock();
             let port = ports
                 .get_mut(&id)
                 .ok_or_else(|| anyhow::anyhow!("No such port"))?;
+            anyhow::ensure!(
+                revision == 0 || revision == port.player_revision,
+                "Player load was superseded"
+            );
             if matches!(command, api::TakePlayerCommand::Unload) {
                 port.player_revision = port.player_revision.wrapping_add(1);
                 if let Some(player) = port.take_player.take() {

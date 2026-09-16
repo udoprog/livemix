@@ -5,7 +5,7 @@
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use anyhow::{Context, Result, ensure};
 
@@ -127,6 +127,12 @@ pub(crate) struct Player {
     /// a seek changes neither the playing bit nor the restart count.
     seek_target: AtomicU64,
     seek_revision: AtomicU64,
+    /// Where on the destination's own chain this player sums in, as
+    /// [`api::Insertion::to_stored`]. Read by the mixer each cycle to decide
+    /// which of the four tap points delivers this player's audio, and
+    /// changeable in place through [`Player::command`] without disturbing
+    /// position or the playing/paused state.
+    insertion: AtomicU8,
 }
 
 impl fmt::Debug for Player {
@@ -147,6 +153,7 @@ impl Player {
         channels: u8,
         frames: u64,
         source: Arc<dyn Source>,
+        insertion: api::Insertion,
     ) -> Result<Arc<Self>> {
         ensure!(rate != 0, "WAV sample rate is zero");
         ensure!(
@@ -165,12 +172,17 @@ impl Player {
             finished: AtomicBool::new(false),
             seek_target: AtomicU64::new(0),
             seek_revision: AtomicU64::new(0),
+            insertion: AtomicU8::new(insertion.direct_out().to_stored() as u8),
         }))
     }
 
     /// Read a completed take in full. Never called from the processing callback
     /// or while holding a shared-model lock.
-    pub(crate) fn load(storage: &dyn Storage, path: &Path) -> Result<Arc<Self>> {
+    pub(crate) fn load(
+        storage: &dyn Storage,
+        path: &Path,
+        insertion: api::Insertion,
+    ) -> Result<Arc<Self>> {
         let mut reader = super::file::incremental::Reader::open(storage, path)?;
         let mut block = vec![0.0; crate::MAX_BLOCK_FRAMES * api::MAX_CHANNELS];
         // The first poll parses the header and, for a completed take, latches
@@ -230,6 +242,7 @@ impl Player {
                 data: samples,
                 channels,
             }),
+            insertion,
         )
     }
 
@@ -247,6 +260,15 @@ impl Player {
             return;
         }
 
+        // Where playback sums in in-place: independent of the packed command
+        // word, so it takes effect without touching position or the
+        // playing/paused state.
+        if let SetInsertion(insertion) = command {
+            self.insertion
+                .store(insertion.direct_out().to_stored() as u8, Ordering::Release);
+            return;
+        }
+
         let _ = self
             .command
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
@@ -256,12 +278,18 @@ impl Player {
                     Play => (restart << 32) | u64::from(revision) | 1,
                     Stop | Unload => (restart << 32) | u64::from(revision),
                     Restart => (restart.wrapping_add(1) << 32) | u64::from(revision) | 1,
-                    Seek(_) => old,
+                    Seek(_) | SetInsertion(_) => old,
                 })
             });
     }
 
-    pub(crate) fn state(&self, rate: u32) -> api::TakePlayerState {
+    /// Where on the destination's own chain this player currently sums in.
+    #[inline]
+    pub(crate) fn insertion(&self) -> api::Insertion {
+        api::Insertion::from_stored(i64::from(self.insertion.load(Ordering::Acquire)))
+    }
+
+    pub(crate) fn state(&self, rate: u32, revision: u64) -> api::TakePlayerState {
         api::TakePlayerState {
             path: self.path.clone(),
             rate: self.rate,
@@ -270,6 +298,8 @@ impl Player {
             position: self.position.load(Ordering::Acquire),
             playing: self.command.load(Ordering::Acquire) & 1 != 0,
             rate_mismatch: rate != 0 && rate != self.rate,
+            insertion: self.insertion(),
+            revision,
         }
     }
 

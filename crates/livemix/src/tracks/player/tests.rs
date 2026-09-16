@@ -22,10 +22,14 @@ fn wav(memory: &Memory, path: &Path, channels: u16, samples: &[f32]) {
 }
 
 fn loaded(samples: &[f32], channels: u16) -> Arc<Player> {
+    loaded_at(samples, channels, api::Insertion::PostFaderEffects)
+}
+
+fn loaded_at(samples: &[f32], channels: u16, insertion: api::Insertion) -> Arc<Player> {
     let memory = Memory::new();
     let path = Path::new("/takes/player.wav");
     wav(&memory, path, channels, samples);
-    Player::load(&memory, path).unwrap()
+    Player::load(&memory, path, insertion).unwrap()
 }
 
 fn render(playback: &mut Playback, rate: u32) -> Vec<f32> {
@@ -45,7 +49,7 @@ fn completed_take_player_stops_resumes_restarts_and_finishes_partial_blocks() {
     assert_eq!(render(&mut playback, 48_000), samples[..4]);
     player.command(Command::Stop);
     assert_eq!(render(&mut playback, 48_000), [0.0; 4]);
-    assert_eq!(player.state(48_000).position, 4);
+    assert_eq!(player.state(48_000, 0).position, 4);
     player.command(Command::Play);
     assert_eq!(render(&mut playback, 48_000), samples[4..8]);
     player.command(Command::Restart);
@@ -55,8 +59,8 @@ fn completed_take_player_stops_resumes_restarts_and_finishes_partial_blocks() {
         render(&mut playback, 48_000),
         [samples[8], samples[9], 0.0, 0.0]
     );
-    assert!(!player.state(48_000).playing);
-    assert_eq!(player.state(48_000).position, 10);
+    assert!(!player.state(48_000, 0).playing);
+    assert_eq!(player.state(48_000, 0).position, 10);
     assert_eq!(render(&mut playback, 48_000), [0.0; 4]);
     // A fresh backend must retain the EOF and Play must start the take again.
     let mut playback = player.attach();
@@ -65,7 +69,7 @@ fn completed_take_player_stops_resumes_restarts_and_finishes_partial_blocks() {
     player.command(Command::Restart);
     player.command(Command::Stop);
     assert_eq!(render(&mut playback, 48_000), [0.0; 4]);
-    assert_eq!(player.state(48_000).position, 0);
+    assert_eq!(player.state(48_000, 0).position, 0);
     player.command(Command::Play);
     assert_eq!(render(&mut playback, 48_000), samples[..4]);
 }
@@ -80,13 +84,13 @@ fn seek_moves_the_cursor_on_the_next_inject_without_touching_play_state() {
 
     player.command(Command::Seek(8));
     // Not applied until the next inject, exactly like Restart's reset above.
-    assert_eq!(player.state(48_000).position, 4);
+    assert_eq!(player.state(48_000, 0).position, 4);
     assert_eq!(
         render(&mut playback, 48_000),
         [samples[8], samples[9], 0.0, 0.0]
     );
     assert!(
-        !player.state(48_000).playing,
+        !player.state(48_000, 0).playing,
         "reading onto the take's true end still finishes it"
     );
 
@@ -99,7 +103,7 @@ fn seek_moves_the_cursor_on_the_next_inject_without_touching_play_state() {
         [0.0; 4],
         "seeking a stopped take must not itself start playing it"
     );
-    assert_eq!(player.state(48_000).position, 2);
+    assert_eq!(player.state(48_000, 0).position, 2);
 
     player.command(Command::Play);
     assert_eq!(render(&mut playback, 48_000), samples[2..6]);
@@ -114,7 +118,7 @@ fn seek_clamps_to_what_has_actually_been_recorded() {
     player.command(Command::Seek(1_000));
     assert_eq!(render(&mut playback, 48_000), [0.0; 4]);
     assert_eq!(
-        player.state(48_000).position,
+        player.state(48_000, 0).position,
         10,
         "a seek past the end clamps to the take's known length"
     );
@@ -183,7 +187,11 @@ fn take_player_reaches_an_output_port_through_its_own_chain() {
 
 #[test]
 fn take_player_uses_bus_gain_mute_and_natural_channel_mapping() {
-    let player = loaded(&vec![0.5; 48_000], 1);
+    // Fed pre-fader on purpose: this exercises a feed choice that does sit
+    // in front of the bus's own gain and mute, unlike the post-fader-plus-fx
+    // default -- see `a_players_feed_choice_decides_whether_the_fader_reaches_it`
+    // below for the point of choosing one over the other.
+    let player = loaded_at(&vec![0.5; 48_000], 1, api::Insertion::PreFader);
     let mut rig = Rig::builder()
         .rate(48_000)
         .duration(256)
@@ -212,9 +220,62 @@ fn take_player_uses_bus_gain_mute_and_natural_channel_mapping() {
     }
     assert!(rig.published(0, 0).iter().all(|&v| v.abs() < 0.001));
     assert_eq!(
-        player.state(48_000).position,
+        player.state(48_000, 0).position,
         40 * 256,
         "mute must not pause the player"
+    );
+}
+
+/// **The chosen feed decides whether the bus's own fader reaches the
+/// player**, not just what a readout says -- a pre-fader feed is scaled by
+/// the bus gain the same way any other pre-fader source is, and a
+/// post-fader-plus-fx feed (the default, `93dd7ee4`'s Post-FX) reaches the
+/// output at the take's own level regardless of where the fader sits.
+#[test]
+fn a_players_feed_choice_decides_whether_the_fader_reaches_it() {
+    let settle = |rig: &mut Rig| {
+        for _ in 0..20 {
+            rig.cycle().unwrap();
+        }
+    };
+
+    let pre = loaded_at(&vec![0.5; 48_000], 1, api::Insertion::PreFader);
+    let mut rig = Rig::builder()
+        .rate(48_000)
+        .duration(256)
+        .output(Kind::Stereo)
+        .bus(Kind::Stereo)
+        .send(0, 0)
+        .build();
+    rig.mixer.buses[0].take_player = Some(pre.attach());
+    rig.mixer.refresh_feeds();
+    pre.command(Command::Play);
+    rig.set_gain(Target::Bus(0), 0.5);
+    settle(&mut rig);
+    assert!(
+        rig.published(0, 0)
+            .iter()
+            .all(|&v| (v - 0.25).abs() < 0.001),
+        "a pre-fader feed is halved by a bus gain of 0.5"
+    );
+
+    let post = loaded_at(&vec![0.5; 48_000], 1, api::Insertion::PostFaderEffects);
+    let mut rig = Rig::builder()
+        .rate(48_000)
+        .duration(256)
+        .output(Kind::Stereo)
+        .bus(Kind::Stereo)
+        .send(0, 0)
+        .build();
+    rig.mixer.buses[0].take_player = Some(post.attach());
+    rig.mixer.refresh_feeds();
+    post.command(Command::Play);
+    rig.set_gain(Target::Bus(0), 0.5);
+    settle(&mut rig);
+    assert!(
+        rig.published(0, 0).iter().all(|&v| (v - 0.5).abs() < 0.001),
+        "a post-fader-plus-fx feed reaches the output at its own level, \
+         unaffected by the same bus gain"
     );
 }
 
@@ -224,8 +285,8 @@ fn take_player_rate_changes_wait_without_advancing() {
     let mut playback = player.attach();
     player.command(Command::Play);
     assert_eq!(render(&mut playback, 44_100), [0.0; 4]);
-    assert!(player.state(44_100).rate_mismatch);
-    assert_eq!(player.state(44_100).position, 0);
+    assert!(player.state(44_100, 0).rate_mismatch);
+    assert_eq!(player.state(44_100, 0).position, 0);
     assert_eq!(render(&mut playback, 48_000), [0.5; 4]);
 }
 
@@ -261,6 +322,7 @@ fn take_player_source_can_wait_for_frames_without_signalling_eof() {
         1,
         1,
         Arc::new(Pending(ready.clone())),
+        api::Insertion::PostFaderEffects,
     )
     .unwrap();
     let mut playback = player.attach();
@@ -268,10 +330,10 @@ fn take_player_source_can_wait_for_frames_without_signalling_eof() {
     for _ in 0..3 {
         assert_eq!(render(&mut playback, 48_000), [0.0; 4]);
     }
-    assert!(player.state(48_000).playing);
+    assert!(player.state(48_000, 0).playing);
     ready.store(true, Ordering::Release);
     assert_eq!(render(&mut playback, 48_000), [0.75, 0.0, 0.0, 0.0]);
-    assert!(!player.state(48_000).playing);
+    assert!(!player.state(48_000, 0).playing);
 }
 
 struct RestartAtEof(Arc<std::sync::OnceLock<std::sync::Weak<Player>>>, bool);
@@ -309,6 +371,7 @@ fn take_player_eof_cannot_cancel_a_restart_requested_during_the_read() {
         1,
         1,
         Arc::new(RestartAtEof(target.clone(), false)),
+        api::Insertion::PostFaderEffects,
     )
     .unwrap();
     assert!(target.set(Arc::downgrade(&player)).is_ok());
@@ -316,21 +379,35 @@ fn take_player_eof_cannot_cancel_a_restart_requested_during_the_read() {
     player.command(Command::Play);
     assert_eq!(render(&mut playback, 48_000), [0.5, 0.0, 0.0, 0.0]);
     assert!(
-        player.state(48_000).playing,
+        player.state(48_000, 0).playing,
         "old EOF cancelled the new restart"
     );
     assert_eq!(render(&mut playback, 48_000), [0.5, 0.0, 0.0, 0.0]);
-    assert!(!player.state(48_000).playing);
+    assert!(!player.state(48_000, 0).playing);
 }
 
 #[test]
 fn take_player_load_errors_and_nonfinite_samples_do_not_reach_the_mix() {
     let memory = Memory::new();
-    assert!(Player::load(&memory, Path::new("/missing.wav")).is_err());
+    assert!(
+        Player::load(
+            &memory,
+            Path::new("/missing.wav"),
+            api::Insertion::PostFaderEffects
+        )
+        .is_err()
+    );
     memory
         .write(Path::new("/broken.wav"), b"not a wav")
         .unwrap();
-    assert!(Player::load(&memory, Path::new("/broken.wav")).is_err());
+    assert!(
+        Player::load(
+            &memory,
+            Path::new("/broken.wav"),
+            api::Insertion::PostFaderEffects
+        )
+        .is_err()
+    );
     let player = loaded(&[f32::NAN, f32::INFINITY, 0.5], 1);
     player.command(Command::Play);
     assert_eq!(render(&mut player.attach(), 48_000), [0.0, 0.0, 0.5, 0.0]);
@@ -355,9 +432,9 @@ fn take_player_load_recovers_a_wrapped_declared_size() {
     bytes[data_at + 4..data_at + 8].copy_from_slice(&8u32.to_le_bytes());
     memory.write(path, &bytes).unwrap();
 
-    let player = Player::load(&memory, path).unwrap();
+    let player = Player::load(&memory, path, api::Insertion::PostFaderEffects).unwrap();
     assert_eq!(
-        player.state(48_000).frames,
+        player.state(48_000, 0).frames,
         samples.len() as u64,
         "wrapped size should not have been trusted"
     );
@@ -392,10 +469,12 @@ async fn take_player_load_and_control_preserve_bus_identity_and_reject_stale_loa
     state
         .attach_take_player(target, newer, loaded(&[0.5; 8], 1))
         .unwrap();
-    state.control_take_player(target, Command::Play).unwrap();
+    state.control_take_player(target, Command::Play, 0).unwrap();
     assert!(state.take_player(target).player.unwrap().playing);
     let count = state.buses().lock().len();
-    state.control_take_player(target, Command::Unload).unwrap();
+    state
+        .control_take_player(target, Command::Unload, 0)
+        .unwrap();
     assert!(state.take_player(target).player.is_none());
     assert_eq!(state.buses().lock().len(), count);
     assert!(
@@ -405,7 +484,83 @@ async fn take_player_load_and_control_preserve_bus_identity_and_reject_stale_loa
     );
     state.remove_bus(id);
     assert!(state.take_player(target).error.is_some());
-    assert!(state.control_take_player(target, Command::Play).is_err());
+    assert!(state.control_take_player(target, Command::Play, 0).is_err());
+}
+
+/// **Moving a player to a different destination relocates the same running
+/// `Player` rather than reloading it** -- position, the playing bit and the
+/// chosen feed all ride along, which is what lets a destination change while
+/// playing avoid an unintended restart or duplicate playback.
+#[tokio::test]
+async fn moving_a_take_player_relocates_it_without_reloading() {
+    let config = crate::config::Config::new();
+    let shared = crate::shared::Shared::from_config(
+        &config,
+        std::sync::Arc::new(crate::storage::Memory::new()),
+    )
+    .unwrap();
+    let state = shared.shared();
+    state.add_bus(Kind::Stereo, false);
+    state.add_bus(Kind::Stereo, false);
+    let ids: Vec<_> = state.buses().lock().keys().copied().collect();
+    let from_id = ids[0];
+    let to_id = ids[1];
+    let from = api::TrackTarget::Bus { id: from_id };
+    let to = api::TrackTarget::Bus { id: to_id };
+
+    let revision = state.begin_take_player_load(from).unwrap();
+    let player = loaded(&[0.5; 8], 1);
+    state
+        .attach_take_player(from, revision, player.clone())
+        .unwrap();
+    state.control_take_player(from, Command::Play, 0).unwrap();
+    state
+        .control_take_player(from, Command::SetInsertion(api::Insertion::PreFader), 0)
+        .unwrap();
+    // Advance position the way the audio thread does, by actually reading a
+    // cycle from the attached `Playback` -- a plain `Seek` command only takes
+    // effect on the next such read, so it cannot stand in for one here.
+    let mut playback = player.attach();
+    let mut scratch = Scratch::preallocated();
+    scratch.begin(1, 3);
+    playback.inject_scratch(&mut scratch, 48_000, 3);
+
+    let before = state.take_player(from).player.unwrap();
+    assert_eq!(before.position, 3);
+    assert!(before.playing);
+    assert_eq!(before.insertion, api::Insertion::PreFader);
+
+    // A move answering a superseded load is rejected, and leaves the running
+    // player exactly where it was.
+    assert!(
+        state
+            .move_take_player(from, to, revision.wrapping_add(1))
+            .is_err()
+    );
+    assert!(state.take_player(from).player.is_some());
+    assert!(state.take_player(to).player.is_none());
+
+    state.move_take_player(from, to, before.revision).unwrap();
+    assert!(
+        state.take_player(from).player.is_none(),
+        "the source destination no longer hosts it"
+    );
+    let after = state.take_player(to).player.unwrap();
+    assert_eq!(after.position, 3, "position rode along, not restarted");
+    assert!(after.playing, "still playing, not stopped by the move");
+    assert_eq!(
+        after.insertion,
+        api::Insertion::PreFader,
+        "the chosen feed rode along too"
+    );
+
+    // A stale command against the old target's superseded revision is now a
+    // no-op rather than reaching whatever the destination is doing next.
+    assert!(
+        state
+            .control_take_player(from, Command::Stop, revision)
+            .is_err()
+    );
 }
 
 #[test]
@@ -534,7 +689,7 @@ fn measuring_take_player_load_time_on_a_long_take() -> Result<()> {
 
         // The actual call `load_take_player` awaits, end to end.
         let load_start = Instant::now();
-        Player::load(&Disk, path)?;
+        Player::load(&Disk, path, api::Insertion::PostFaderEffects)?;
         eprintln!("{label}: Player::load wall time {:?}", load_start.elapsed());
     }
 

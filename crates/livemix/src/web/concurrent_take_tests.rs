@@ -107,6 +107,7 @@ async fn record(mode: Monitor) -> Result<Recorded> {
             &api::LoadTakePlayerRequest {
                 target: api::TrackTarget::Bus { id: monitor },
                 path: path.display().to_string(),
+                insertion: api::Insertion::PostFaderEffects,
             },
         )
         .await?;
@@ -114,12 +115,13 @@ async fn record(mode: Monitor) -> Result<Recorded> {
             .take_player
             .clone()
             .expect("player");
-        assert_eq!(player.state(RATE).position, 0, "hear the entire take");
+        assert_eq!(player.state(RATE, 0).position, 0, "hear the entire take");
         rig.mixer.buses[1].take_player = Some(player.attach());
         rig.mixer.refresh_feeds();
         state.control_take_player(
             api::TrackTarget::Bus { id: monitor },
             TakePlayerCommand::Play,
+            0,
         )?;
         Some(player)
     };
@@ -136,12 +138,14 @@ async fn record(mode: Monitor) -> Result<Recorded> {
                     state.control_take_player(
                         api::TrackTarget::Bus { id: monitor },
                         TakePlayerCommand::Stop,
+                        0,
                     )?;
                     pauses += 1;
                 }
                 23 => state.control_take_player(
                     api::TrackTarget::Bus { id: monitor },
                     TakePlayerCommand::Play,
+                    0,
                 )?,
                 _ => {}
             }
@@ -152,12 +156,12 @@ async fn record(mode: Monitor) -> Result<Recorded> {
                 .collect();
             rig.transport.feed(rig.input_port(0, channel), 0, &input);
         }
-        let before = player.as_ref().map(|p| p.state(RATE));
+        let before = player.as_ref().map(|p| p.state(RATE, 0));
         rig.cycle()?;
         if let (Some(player), Some(before)) = (&player, before) {
             let should_play = mode != Monitor::Paused || !(20..23).contains(&(cycle % BATCH));
             assert_eq!(before.playing, should_play, "playback command was ignored");
-            let after = player.state(RATE);
+            let after = player.state(RATE, 0);
             assert_eq!(after.playing, before.playing, "active recording is not EOF");
             collect(&rig, before.position, &after, &mut heard);
             if !before.playing {
@@ -210,15 +214,15 @@ async fn record(mode: Monitor) -> Result<Recorded> {
 
     if let Some(player) = player {
         for _ in 0..CYCLES + BATCH {
-            let before = player.state(RATE);
+            let before = player.state(RATE, 0);
             if !before.playing {
                 break;
             }
             rig.cycle()?;
-            collect(&rig, before.position, &player.state(RATE), &mut heard);
+            collect(&rig, before.position, &player.state(RATE, 0), &mut heard);
             store.work().await?;
         }
-        let final_state = player.state(RATE);
+        let final_state = player.state(RATE, 0);
         assert!(!final_state.playing, "player never reached finalized EOF");
         assert_eq!((final_state.position, final_state.frames), (frames, frames));
         assert_eq!(

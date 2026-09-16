@@ -844,10 +844,16 @@ pub struct SetTransportRequest {
 /// Load a WAV into a channel's transient player, initially stopped. An active
 /// recording starts near its published head and follows until finalized.
 /// Relative paths resolve beneath the configured recordings directory.
+///
+/// `insertion` is where on `target`'s own chain playback is summed in --
+/// [`Insertion::Unknown`] resolves to [`DIRECT_OUT_INSERTION`] the same way an
+/// unset direct out does, so a load with no explicit feed choice lands
+/// post-fader-plus-effects.
 #[derive(Debug, Encode, Decode)]
 pub struct LoadTakePlayerRequest {
     pub target: TrackTarget,
     pub path: String,
+    pub insertion: Insertion,
 }
 
 #[derive(Debug, Encode, Decode)]
@@ -867,12 +873,33 @@ pub enum TakePlayerCommand {
     /// playing/paused as it was, except that it un-finishes a take that had
     /// played to its end.
     Seek(u64),
+    /// Move where on the destination's own chain playback sums in, without
+    /// touching position or the playing/paused state.
+    SetInsertion(Insertion),
 }
 
+/// `revision` is the load this command answers to, echoed back from the
+/// [`TakePlayerState`] a load or a previous command last read. A target whose
+/// player has since been reloaded, moved or unloaded carries a different
+/// revision, so a command for an older one is a stale no-op rather than
+/// acting on a replaced player. Zero accepts whatever is there, for a client
+/// that has not yet read a revision back.
 #[derive(Debug, Encode, Decode)]
 pub struct ControlTakePlayerRequest {
     pub target: TrackTarget,
     pub command: TakePlayerCommand,
+    pub revision: u64,
+}
+
+/// Relocate an already-loaded player to a different destination without
+/// unloading it, so its position and playing/paused state ride along instead
+/// of restarting. See [`ControlTakePlayerRequest::revision`] for what
+/// `revision` guards against.
+#[derive(Debug, Encode, Decode)]
+pub struct MoveTakePlayerRequest {
+    pub from: TrackTarget,
+    pub to: TrackTarget,
+    pub revision: u64,
 }
 
 #[derive(Debug, Encode, Decode)]
@@ -885,6 +912,11 @@ pub struct TakePlayerState {
     pub playing: bool,
     /// Playback waits while the graph runs at a different sample rate.
     pub rate_mismatch: bool,
+    /// Where on the destination's own chain playback is currently summed in.
+    pub insertion: Insertion,
+    /// The load this state answers to; echo it back on
+    /// [`ControlTakePlayerRequest::revision`] or [`MoveTakePlayerRequest::revision`].
+    pub revision: u64,
 }
 
 #[derive(Debug, Encode, Decode)]

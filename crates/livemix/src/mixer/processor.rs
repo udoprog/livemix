@@ -203,11 +203,19 @@ fn finish_output(
         }
     };
 
+    let take_at = |player: &Option<crate::tracks::player::Playback>, at| {
+        player
+            .as_ref()
+            .is_some_and(|player| player.player.insertion() == at)
+    };
+
     tap(analysis, channels, Insertion::PreFader);
     cue(solo, channels, Insertion::PreFader);
     captures.capture_channels(track, channels, duration, Insertion::PreFader);
     playbacks.play_channels(track, channels, Insertion::PreFader, 1.0);
-    if let Some(player) = take_player {
+    if take_at(take_player, Insertion::PreFader)
+        && let Some(player) = take_player
+    {
         player.inject_channels(channels, spectrum.rate, duration);
     }
 
@@ -229,6 +237,11 @@ fn finish_output(
     cue(solo, channels, Insertion::PreFaderEffects);
     captures.capture_channels(track, channels, duration, Insertion::PreFaderEffects);
     playbacks.play_channels(track, channels, Insertion::PreFaderEffects, 1.0);
+    if take_at(take_player, Insertion::PreFaderEffects)
+        && let Some(player) = take_player
+    {
+        player.inject_channels(channels, spectrum.rate, duration);
+    }
 
     let (fader_start, fader_end) = dynamics.ramp();
 
@@ -244,6 +257,11 @@ fn finish_output(
     cue(solo, channels, Insertion::PostFader);
     captures.capture_channels(track, channels, duration, Insertion::PostFader);
     playbacks.play_channels(track, channels, Insertion::PostFader, 1.0);
+    if take_at(take_player, Insertion::PostFader)
+        && let Some(player) = take_player
+    {
+        player.inject_channels(channels, spectrum.rate, duration);
+    }
 
     if inserts.post.is_active() {
         let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
@@ -263,6 +281,11 @@ fn finish_output(
     cue(solo, channels, Insertion::PostFaderEffects);
     captures.capture_channels(track, channels, duration, Insertion::PostFaderEffects);
     playbacks.play_channels(track, channels, Insertion::PostFaderEffects, 1.0);
+    if take_at(take_player, Insertion::PostFaderEffects)
+        && let Some(player) = take_player
+    {
+        player.inject_channels(channels, spectrum.rate, duration);
+    }
 
     if dynamics.is_muted() {
         for c in channels.iter_mut() {
