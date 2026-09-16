@@ -486,7 +486,7 @@ impl WindowManager {
                             {close}
                         </span>
                     </row>
-                    <div class="window-body" ref={self.body_ref(id)} />
+                    {Html::VRef(self.body_host(id).into())}
                     {resize_handles}
                 </column>
             </column>
