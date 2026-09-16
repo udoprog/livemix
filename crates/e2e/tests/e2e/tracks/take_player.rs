@@ -941,6 +941,349 @@ pub async fn a_players_state_survives_a_page_reload(
     Ok(())
 }
 
+/// **Two tabs on the same session agree on what the player is doing, and each
+/// one's own reload continues rather than restarts it.** One tab picks the
+/// item, moves it off its default bus and default feed, and seeks into it;
+/// a second tab opened after all of that must come up already agreeing,
+/// not catching up after its own poll. From there each tab is reloaded once
+/// paused (the position must not move by a millisecond) and once playing
+/// (the position must move on, past where it stood, never back to zero) --
+/// and the playlist and its current row survive every one of those reloads,
+/// on both tabs, along with the route and feed chosen at the very start.
+#[tracing::instrument(skip_all)]
+pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const PLAYER_BUS: &str = "[data-test='take-player-bus']";
+    const PLAYER_FEED: &str = "[data-test='take-player-feed']";
+    const POSITION: &str = "[data-test='take-player-position']";
+    const RECORDING: &str = "[data-test='take-player-recording']";
+    const BUS_STRIPS: &str = "strip[data-target-type='bus']";
+    const ROW: &str = "[data-test='take-playlist-row']";
+    const CURRENT_ROW: &str = "[data-test='take-playlist-row'][aria-current='true']";
+    const TAKE_ADD: &str = "[data-test='take-add-to-playlist']";
+    const OPTION: &str = "menu [data-test='select-option']";
+    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.active)";
+    let feed_option = |choice: &str| format!("[data-test='select-option'][data-choice='{choice}']");
+
+    const TAKE_RATE: u32 = 48_000;
+    ensure_take_plays(TAKE_RATE)?;
+
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 5).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    let second = session.write_wav("second.wav", TAKE_RATE, TAKE_RATE * 2)?;
+    export_import(driver, &second, 2).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.raise_tab("Mixer").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_BUS).await?.click().await?;
+    driver.wait_count(BUS_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.raise_tab("Tracks").await?;
+
+    // A two-entry playlist, built before anything is loaded: the point of
+    // this test is what a second view sees once something is playing, not
+    // how the playlist itself is assembled -- that is the other tests' job.
+    for take in driver.find_all(By::Css(TAKE)).await? {
+        take.context_click().await?;
+        driver.find_one_by(TAKE_ADD).await?.click().await?;
+    }
+    driver.wait_count(ROW, 2).await?;
+
+    driver.press_nth(ROW, 0).await?;
+    driver
+        .wait_until("the first row to load and play", async || {
+            Ok(driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
+        })
+        .await?;
+    driver.wait_count(TAKE_PLAYER_WAVE_DRAWN, 1).await?;
+
+    let loaded_file = driver.find_one_by(RECORDING).await?.attr("value").await?;
+
+    // Move it off its default bus and default feed -- a fresh load coming
+    // back on the defaults instead of what was actually chosen is exactly
+    // what these checks below are for.
+    let default_bus = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    driver.find_one_by(PLAYER_BUS).await?.click().await?;
+    driver.wait_count(OPTION, 2).await?;
+    driver.find_one_by(OTHER_OPTION).await?.click().await?;
+    driver
+        .wait_until("the route reading to change", async || {
+            Ok(driver.find_one_by(PLAYER_BUS).await?.text().await? != default_bus)
+        })
+        .await?;
+    let chosen_bus = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+
+    let default_feed = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+    driver.find_one_by(PLAYER_FEED).await?.click().await?;
+    driver.wait_count(OPTION, 4).await?;
+    driver
+        .find_one_by(&feed_option("pre"))
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_until("the feed reading to change", async || {
+            Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != default_feed)
+        })
+        .await?;
+    let chosen_feed = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+
+    // Seek near the start, then let it play on a little: a reload that
+    // silently restarted from zero would otherwise read no differently from
+    // one that genuinely continued.
+    let waveform = driver.find_one_by(TAKE_PLAYER_WAVEFORM).await?;
+    let width = waveform.rect().await?.width;
+    waveform
+        .click_by(-((width / 2.0 - 8.0).max(0.0)) as i64, 0)
+        .await?;
+    driver
+        .wait_until("the seek to land near the take's start", async || {
+            let text = driver.find_one_by(POSITION).await?.text().await?;
+            Ok(parse_position(&text)?.0 < 1.0)
+        })
+        .await?;
+    driver
+        .wait_until("the clock to move on past the seek", async || {
+            let text = driver.find_one_by(POSITION).await?.text().await?;
+            Ok(parse_position(&text)?.0 > 0.5)
+        })
+        .await?;
+
+    driver
+        .in_new_tab("player", async || {
+            ensure!(
+                driver.find_one_by(RECORDING).await?.attr("value").await? == loaded_file,
+                "the second tab loaded a different recording than the first"
+            );
+            ensure!(
+                driver.find_one_by(PLAYER_BUS).await?.text().await? == chosen_bus,
+                "the second tab did not see the route chosen in the first"
+            );
+            ensure!(
+                driver.find_one_by(PLAYER_FEED).await?.text().await? == chosen_feed,
+                "the second tab did not see the feed chosen in the first"
+            );
+            ensure!(
+                driver
+                    .find_one_by(TAKE_PLAYER_PLAY)
+                    .await?
+                    .pressed()
+                    .await?,
+                "the second tab did not see playback running"
+            );
+            let (elapsed, duration) =
+                parse_position(&driver.find_one_by(POSITION).await?.text().await?)?;
+            ensure!(
+                elapsed > 0.0 && elapsed < duration,
+                "the second tab did not pick up the ongoing position rather than its own zero"
+            );
+            driver.wait_count(ROW, 2).await?;
+            driver.wait_count(CURRENT_ROW, 1).await?;
+
+            // Pause from the second tab, then reload it while paused: the
+            // position must not move by a millisecond.
+            driver.find_one_by(TAKE_PLAYER_PLAY).await?.click().await?;
+            driver
+                .wait_until("the second tab's player to pause", async || {
+                    Ok(!driver
+                        .find_one_by(TAKE_PLAYER_PLAY)
+                        .await?
+                        .pressed()
+                        .await?)
+                })
+                .await?;
+            let paused = driver.find_one_by(POSITION).await?.text().await?;
+
+            driver.reload().await?;
+            driver.wait_count(PLAYER_FEED, 1).await?;
+            ensure!(
+                !driver
+                    .find_one_by(TAKE_PLAYER_PLAY)
+                    .await?
+                    .pressed()
+                    .await?,
+                "reloading the second tab while paused resumed playback"
+            );
+            ensure!(
+                driver.find_one_by(RECORDING).await?.attr("value").await? == loaded_file,
+                "reloading the second tab while paused lost which recording was loaded"
+            );
+            ensure!(
+                driver.find_one_by(PLAYER_BUS).await?.text().await? == chosen_bus
+                    && driver.find_one_by(PLAYER_FEED).await?.text().await? == chosen_feed,
+                "reloading the second tab while paused lost its route or feed"
+            );
+            ensure!(
+                driver.find_one_by(POSITION).await?.text().await? == paused,
+                "reloading the second tab while paused moved its position"
+            );
+            driver.wait_count(ROW, 2).await?;
+            driver.wait_count(CURRENT_ROW, 1).await?;
+
+            // Resume, then reload again while playing: this reload must move
+            // forward from where the paused reload left it, never back to zero.
+            driver.find_one_by(TAKE_PLAYER_PLAY).await?.click().await?;
+            driver
+                .wait_until("the second tab's player to resume", async || {
+                    Ok(driver
+                        .find_one_by(TAKE_PLAYER_PLAY)
+                        .await?
+                        .pressed()
+                        .await?)
+                })
+                .await?;
+            driver
+                .wait_until("the clock to move on from its paused reading", async || {
+                    Ok(driver.find_one_by(POSITION).await?.text().await? != paused)
+                })
+                .await?;
+            let (before_reload, _) =
+                parse_position(&driver.find_one_by(POSITION).await?.text().await?)?;
+
+            driver.reload().await?;
+            driver.wait_count(PLAYER_FEED, 1).await?;
+            ensure!(
+                driver
+                    .find_one_by(TAKE_PLAYER_PLAY)
+                    .await?
+                    .pressed()
+                    .await?,
+                "reloading the second tab while playing did not restore the playing state"
+            );
+            let (after_reload, duration) =
+                parse_position(&driver.find_one_by(POSITION).await?.text().await?)?;
+            ensure!(
+                after_reload > before_reload && after_reload < duration,
+                "reloading the second tab while playing restarted the take instead of \
+                 continuing it: was {before_reload}, now {after_reload}"
+            );
+            ensure!(
+                driver.find_one_by(PLAYER_BUS).await?.text().await? == chosen_bus
+                    && driver.find_one_by(PLAYER_FEED).await?.text().await? == chosen_feed,
+                "reloading the second tab while playing lost its route or feed"
+            );
+            driver.wait_count(ROW, 2).await?;
+            driver.wait_count(CURRENT_ROW, 1).await?;
+
+            Ok(())
+        })
+        .await?;
+
+    // Back in the first tab: it must show what the second tab actually left
+    // behind -- playing again, on the same recording, route and feed -- not
+    // whatever it last knew locally before the second tab was opened.
+    driver
+        .wait_until(
+            "the first tab to agree with what the second tab left behind",
+            async || {
+                Ok(driver
+                    .find_one_by(TAKE_PLAYER_PLAY)
+                    .await?
+                    .pressed()
+                    .await?)
+            },
+        )
+        .await?;
+    ensure!(
+        driver.find_one_by(RECORDING).await?.attr("value").await? == loaded_file,
+        "the first tab does not agree on which recording is loaded"
+    );
+    ensure!(
+        driver.find_one_by(PLAYER_BUS).await?.text().await? == chosen_bus
+            && driver.find_one_by(PLAYER_FEED).await?.text().await? == chosen_feed,
+        "the first tab does not agree on the route or feed the second tab left it on"
+    );
+    driver.wait_count(ROW, 2).await?;
+    driver.wait_count(CURRENT_ROW, 1).await?;
+
+    // Now put the first tab itself through the same two reloads.
+    driver
+        .wait_until(
+            "the clock to move on a little before reloading",
+            async || {
+                let text = driver.find_one_by(POSITION).await?.text().await?;
+                Ok(parse_position(&text)?.0 > 2.0)
+            },
+        )
+        .await?;
+    let (before_first_reload, _) =
+        parse_position(&driver.find_one_by(POSITION).await?.text().await?)?;
+
+    driver.reload().await?;
+    driver.wait_count(PLAYER_FEED, 1).await?;
+    ensure!(
+        driver
+            .find_one_by(TAKE_PLAYER_PLAY)
+            .await?
+            .pressed()
+            .await?,
+        "reloading the first tab while playing did not restore the playing state"
+    );
+    let (after_first_reload, duration) =
+        parse_position(&driver.find_one_by(POSITION).await?.text().await?)?;
+    ensure!(
+        after_first_reload > before_first_reload && after_first_reload < duration,
+        "reloading the first tab while playing restarted the take instead of continuing it: \
+         was {before_first_reload}, now {after_first_reload}"
+    );
+    ensure!(driver.find_one_by(RECORDING).await?.attr("value").await? == loaded_file);
+    ensure!(
+        driver.find_one_by(PLAYER_BUS).await?.text().await? == chosen_bus
+            && driver.find_one_by(PLAYER_FEED).await?.text().await? == chosen_feed
+    );
+    driver.wait_count(ROW, 2).await?;
+    driver.wait_count(CURRENT_ROW, 1).await?;
+
+    driver.find_one_by(TAKE_PLAYER_PLAY).await?.click().await?;
+    driver
+        .wait_until("the first tab's player to pause", async || {
+            Ok(!driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
+        })
+        .await?;
+    let paused_first = driver.find_one_by(POSITION).await?.text().await?;
+
+    driver.reload().await?;
+    driver.wait_count(PLAYER_FEED, 1).await?;
+    ensure!(
+        !driver
+            .find_one_by(TAKE_PLAYER_PLAY)
+            .await?
+            .pressed()
+            .await?,
+        "reloading the first tab while paused resumed playback"
+    );
+    ensure!(
+        driver.find_one_by(POSITION).await?.text().await? == paused_first,
+        "reloading the first tab while paused moved its position"
+    );
+    ensure!(driver.find_one_by(RECORDING).await?.attr("value").await? == loaded_file);
+    ensure!(
+        driver.find_one_by(PLAYER_BUS).await?.text().await? == chosen_bus
+            && driver.find_one_by(PLAYER_FEED).await?.text().await? == chosen_feed
+    );
+    driver.wait_count(ROW, 2).await?;
+    driver.wait_count(CURRENT_ROW, 1).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
 /// **A menu opened inside another comes down with it.** This used to be the
 /// take player's own bus picker: a `Select` renders a modal `ContextMenu` of
 /// its own, and the take player's popover was itself a non-modal `ContextMenu`
