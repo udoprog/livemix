@@ -2095,6 +2095,33 @@ impl Component for WindowManager {
         manager.load_layout();
         manager.restore_player(ctx);
 
+        // The toolbar mounts long before `ready` does, so a press can reach
+        // `OpenWindows` before this component exists to react to it: that
+        // press is sitting in the context value `link_ctx` just captured
+        // above, as ordinary starting state, rather than arriving as its own
+        // `Msg::SetOpenWindows` the way every later press does. Nothing else
+        // ever turns `asked_for` into a raise, so without this a window
+        // pressed during that gap opens wherever the restored layout put it
+        // and silently never comes to the front. Bring it forward once, here,
+        // so a deliberate activation always beats whatever the layout restore
+        // put in front of it.
+        if let Some(kind) = manager.open_windows.asked_for() {
+            let id = manager.find_or_create(kind);
+
+            if let Some(window) = manager.windows.get_mut(&id) {
+                window.open = true;
+            }
+
+            manager.dirty.borrow_mut().insert(id);
+
+            if !manager.ui(id).arranged {
+                manager.place_unarranged(id, kind);
+            }
+
+            manager.raise(id);
+            manager.persist_dirty();
+        }
+
         manager.publish_open();
         manager
     }
