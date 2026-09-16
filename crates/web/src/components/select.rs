@@ -128,10 +128,9 @@ where
 
     let onclick = {
         let open = open.clone();
-        let disabled = props.disabled;
 
-        use_callback((), move |_: MouseEvent, ()| {
-            if !disabled {
+        use_callback(props.disabled, move |_: MouseEvent, disabled| {
+            if !*disabled {
                 open.set(true);
             }
         })
