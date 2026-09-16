@@ -116,6 +116,25 @@ fn forced_motion() -> Result<Option<bool>> {
     }
 }
 
+/// The device pixel ratio `E2E_SCALE` asks the browser to report, or `None`
+/// where it says nothing and a session runs at the platform's own ratio --
+/// ordinarily 1, so a high-DPI-specific path is never actually exercised
+/// without this. Unlike `E2E_THEME`/`E2E_MOTION`, both engines answer it:
+/// Firefox through a preference, Chrome through a launch flag.
+fn forced_scale() -> Result<Option<f64>> {
+    match std::env::var("E2E_SCALE") {
+        Ok(value) => {
+            let scale: f64 = value
+                .parse()
+                .with_context(|| format!("E2E_SCALE must be a number, got {value:?}"))?;
+            ensure!(scale > 0.0, "E2E_SCALE must be positive, got {scale}");
+            Ok(Some(scale))
+        }
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(error).context("reading E2E_SCALE"),
+    }
+}
+
 impl Engine {
     /// Every engine, in the order a run with no preference tries them.
     pub const ALL: [Engine; 2] = [Engine::Firefox, Engine::Chrome];
@@ -139,7 +158,7 @@ impl Engine {
     /// The capabilities a session is opened with, headless unless asked
     /// otherwise.
     pub fn capabilities(self, headed: bool) -> Result<Capabilities> {
-        self.with_preferences(headed, forced_dark(), forced_motion()?)
+        self.with_preferences(headed, forced_dark(), forced_motion()?, forced_scale()?)
     }
 
     fn with_preferences(
@@ -147,6 +166,7 @@ impl Engine {
         headed: bool,
         dark: Option<bool>,
         reduced_motion: Option<bool>,
+        scale: Option<f64>,
     ) -> Result<Capabilities> {
         match self {
             Engine::Firefox => {
@@ -156,13 +176,16 @@ impl Engine {
                     caps.add_arg("--headless")?;
                 }
 
-                if dark.is_some() || reduced_motion.is_some() {
+                if dark.is_some() || reduced_motion.is_some() || scale.is_some() {
                     let mut prefs = FirefoxPreferences::new();
                     if let Some(dark) = dark {
                         prefs.set("ui.systemUsesDarkTheme", i64::from(dark))?;
                     }
                     if let Some(reduced) = reduced_motion {
                         prefs.set("ui.prefersReducedMotion", i64::from(reduced))?;
+                    }
+                    if let Some(scale) = scale {
+                        prefs.set("layout.css.devPixelsPerPx", scale.to_string())?;
                     }
                     caps.set_preferences(prefs)?;
                 }
@@ -181,6 +204,11 @@ impl Engine {
                 }
                 if reduced_motion.is_some() {
                     bail!("E2E_MOTION is a Firefox preference and chrome has no answer for it");
+                }
+
+                if let Some(scale) = scale {
+                    caps.add_arg(&format!("--force-device-scale-factor={scale}"))?;
+                    caps.add_arg("--high-dpi-support=1")?;
                 }
 
                 Ok(caps.into())
@@ -532,24 +560,49 @@ mod tests {
         }
         for reduced in [false, true] {
             let caps = Engine::Firefox
-                .with_preferences(false, Some(true), Some(reduced))
+                .with_preferences(false, Some(true), Some(reduced), None)
                 .unwrap();
             let prefs = &caps.get("moz:firefoxOptions").unwrap()["prefs"];
             assert_eq!(prefs["ui.systemUsesDarkTheme"], 1);
             assert_eq!(prefs["ui.prefersReducedMotion"], i64::from(reduced));
             let error = Engine::Chrome
-                .with_preferences(false, None, Some(reduced))
+                .with_preferences(false, None, Some(reduced), None)
                 .unwrap_err();
             assert!(error.to_string().contains("E2E_MOTION"));
         }
-        let caps = Engine::Firefox.with_preferences(false, None, None).unwrap();
+        let caps = Engine::Firefox
+            .with_preferences(false, None, None, None)
+            .unwrap();
         assert!(
             caps.get("moz:firefoxOptions")
                 .unwrap()
                 .get("prefs")
                 .is_none()
         );
-        assert!(Engine::Chrome.with_preferences(false, None, None).is_ok());
+        assert!(
+            Engine::Chrome
+                .with_preferences(false, None, None, None)
+                .is_ok()
+        );
+    }
+
+    /// **A forced device pixel ratio reaches both engines**, unlike theme and
+    /// motion, which are Firefox-only preferences.
+    #[test]
+    fn a_forced_scale_reaches_both_engines() {
+        let caps = Engine::Firefox
+            .with_preferences(false, None, None, Some(2.0))
+            .unwrap();
+        let prefs = &caps.get("moz:firefoxOptions").unwrap()["prefs"];
+        assert_eq!(prefs["layout.css.devPixelsPerPx"], "2");
+
+        let caps = Engine::Chrome
+            .with_preferences(false, None, None, Some(2.0))
+            .unwrap();
+        let args = caps.get("goog:chromeOptions").unwrap()["args"]
+            .as_array()
+            .unwrap();
+        assert!(args.iter().any(|a| a == "--force-device-scale-factor=2"));
     }
 
     /// **Every engine is named, parses back, and has a driver of its own.** The

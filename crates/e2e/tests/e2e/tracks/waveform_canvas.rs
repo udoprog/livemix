@@ -332,6 +332,19 @@ pub async fn a_waveform_canvas_matches_its_box_and_device_pixel_ratio(
         let canvas = driver.find_one_by(".tracks-wave").await?;
         let size = driver.canvas_size(&canvas).await?;
 
+        // Run with E2E_SCALE=2 (or any other ratio) to exercise this on an
+        // actually non-1 device pixel ratio, the same way `TestDriver::
+        // reduced_motion` reads back E2E_MOTION -- a headless run otherwise
+        // only ever proves the formula at the platform's own default of 1.
+        if let Ok(requested) = std::env::var("E2E_SCALE") {
+            let requested: f64 = requested.parse().context("E2E_SCALE")?;
+            ensure!(
+                (size.device_pixel_ratio - requested).abs() < 0.01,
+                "browser reported devicePixelRatio {}, not the requested E2E_SCALE={requested}",
+                size.device_pixel_ratio
+            );
+        }
+
         let expected_width = (size.css_width * size.device_pixel_ratio).round();
         let expected_height = (size.css_height * size.device_pixel_ratio).round();
 
