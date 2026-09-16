@@ -231,16 +231,27 @@ async fn synchronized_rebuild(
                 .await?;
             driver.press_nth(LIBRARY_FLOAT, 0).await?;
             driver.wait_count(".window-floating", 1).await?;
-            // Floating remounts the window's own content, so the disclosure
-            // opened above is gone; the running job itself is server-owned
-            // and unaffected, and reopening reveals it again without
-            // restarting it.
-            driver
-                .press_nth("[data-test='library-recording-toggle']", 0)
-                .await?;
-            driver
-                .press_nth("[data-test='library-history-toggle']", 0)
-                .await?;
+            // Floating keeps the window's own content mounted, so the
+            // disclosures opened above are still open, and the running job --
+            // server-owned either way -- stays visible through them.
+            ensure!(
+                driver
+                    .find_one_by("[data-test='library-recording-toggle']")
+                    .await?
+                    .attr("aria-expanded")
+                    .await?
+                    == "true",
+                "floating closed the recording disclosure"
+            );
+            ensure!(
+                driver
+                    .find_one_by("[data-test='library-history-toggle']")
+                    .await?
+                    .attr("aria-expanded")
+                    .await?
+                    == "true",
+                "floating closed the history disclosure"
+            );
             driver
                 .wait_count("[data-test='library-history-pending']", 1)
                 .await?;
@@ -299,24 +310,30 @@ async fn synchronized_rebuild(
         .await?;
 
     driver.wait_count(bar, 0).await?;
-    // The other client floated the shared window layout, which remounted
-    // this client's own content the same way it remounted the second tab's;
-    // reopen the disclosure before reading the settled history through it.
-    let toggle = driver
-        .find_one_by("[data-test='library-recording-toggle']")
-        .await?;
-    if toggle.attr("aria-expanded").await? != "true" {
-        toggle.click().await?;
-    }
+    // The other client floated the shared window layout, which this client
+    // also applies to its own copy of the same window; its disclosures stay
+    // open through that, the same as the tab that floated it.
+    ensure!(
+        driver
+            .find_one_by("[data-test='library-recording-toggle']")
+            .await?
+            .attr("aria-expanded")
+            .await?
+            == "true",
+        "the other client's float closed the recording disclosure here too"
+    );
     driver
         .wait_count("[data-test='library-recording-details']", 1)
         .await?;
-    let history_toggle = driver
-        .find_one_by("[data-test='library-history-toggle']")
-        .await?;
-    if history_toggle.attr("aria-expanded").await? != "true" {
-        history_toggle.click().await?;
-    }
+    ensure!(
+        driver
+            .find_one_by("[data-test='library-history-toggle']")
+            .await?
+            .attr("aria-expanded")
+            .await?
+            == "true",
+        "the other client's float closed the history disclosure here too"
+    );
     driver
         .wait_count("[data-test='library-history-pending']", 0)
         .await?;
@@ -328,6 +345,92 @@ async fn synchronized_rebuild(
             .wait_count("[data-test='library-problem']", 1)
             .await?;
     }
+    Ok(())
+}
+
+/// Floating or maximizing a window used to remount its content, dropping
+/// whatever the user had open; docked, floating and maximized rendered in
+/// structurally separate places Yew's keyed diff could never match across.
+/// The window layout a float or dock changes is shared by every client on
+/// the session, so the bug crossed clients too: one tab floating a window
+/// could remount another tab's own, independently-opened disclosure.
+pub async fn floating_a_window_keeps_what_it_had_open(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    let wav = session.write_wav("keeps-open.wav", 44_100, 4_096)?;
+    driver.press_nth("[data-test='library-import']", 0).await?;
+    driver
+        .find_one_by("[data-test='library-import-file']")
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+    driver.expand_library_recordings().await?;
+    driver
+        .wait_count("[data-test='library-recording-details']", 1)
+        .await?;
+
+    driver.press_nth(LIBRARY_FLOAT, 0).await?;
+    driver.wait_count(".window-floating", 1).await?;
+    ensure!(
+        driver
+            .find_one_by("[data-test='library-recording-toggle']")
+            .await?
+            .attr("aria-expanded")
+            .await?
+            == "true",
+        "floating closed a disclosure the user had open"
+    );
+    driver
+        .wait_count("[data-test='library-recording-details']", 1)
+        .await?;
+
+    // A second client docks the same window back. The window layout is
+    // shared, so this client also goes from floating to docked -- but the
+    // disclosure it has open was never the second client's to touch.
+    driver
+        .in_new_tab("library", async || {
+            driver.wait_count(".window-floating", 1).await?;
+            driver.press_nth(LIBRARY_FLOAT, 0).await?;
+            driver.wait_count(".window-floating", 0).await?;
+            Ok(())
+        })
+        .await?;
+
+    driver.wait_count(".window-floating", 0).await?;
+    ensure!(
+        driver
+            .find_one_by("[data-test='library-recording-toggle']")
+            .await?
+            .attr("aria-expanded")
+            .await?
+            == "true",
+        "a second client docking the window closed this client's own disclosure"
+    );
+    driver
+        .wait_count("[data-test='library-recording-details']", 1)
+        .await?;
+
+    driver
+        .press_nth("[data-window='library'] [data-test='window-maximize']", 0)
+        .await?;
+    driver.wait_count(".window-maximized", 1).await?;
+    ensure!(
+        driver
+            .find_one_by("[data-test='library-recording-toggle']")
+            .await?
+            .attr("aria-expanded")
+            .await?
+            == "true",
+        "maximizing closed a disclosure the user had open"
+    );
+    driver
+        .wait_count("[data-test='library-recording-details']", 1)
+        .await?;
+
     Ok(())
 }
 
@@ -466,20 +569,32 @@ pub async fn a_library_recording_shows_check_history(
     driver.snapshot("library-history-docked").await?;
     for wide in [false, true] {
         if wide {
-            // Floating remounts the window's own content, so the disclosure
-            // state opened for the docked pass is gone; open it again before
-            // reading the same history entry at the wider size.
+            // Floating keeps the window's own content mounted, so the
+            // disclosure opened for the docked pass is still open; the same
+            // history entry is still visible at the wider size.
             driver.press_nth(LIBRARY_FLOAT, 0).await?;
             driver.wait_count(".window-floating", 1).await?;
-            driver
-                .press_nth("[data-test='library-recording-toggle']", 0)
-                .await?;
+            ensure!(
+                driver
+                    .find_one_by("[data-test='library-recording-toggle']")
+                    .await?
+                    .attr("aria-expanded")
+                    .await?
+                    == "true",
+                "floating closed the recording disclosure"
+            );
             driver
                 .wait_count("[data-test='library-recording-details']", 1)
                 .await?;
-            driver
-                .press_nth("[data-test='library-history-toggle']", 0)
-                .await?;
+            ensure!(
+                driver
+                    .find_one_by("[data-test='library-history-toggle']")
+                    .await?
+                    .attr("aria-expanded")
+                    .await?
+                    == "true",
+                "floating closed the history disclosure"
+            );
             driver
                 .wait_count("[data-test='library-history-entry']", 1)
                 .await?;
@@ -669,11 +784,18 @@ pub async fn library_logical_folders_can_be_managed(
         .press_nth("[data-window='library'] [data-test='window-maximize']", 0)
         .await?;
     driver.snapshot("library-folders-wide").await?;
-    // Maximizing remounts the window's own content, so the disclosure opened
-    // above is gone; reopen it before checking the assignment it exposes.
-    driver
-        .press_nth("[data-test='library-recording-toggle']", 0)
-        .await?;
+    // Maximizing keeps the window's own content mounted, so the disclosure
+    // opened above is still open; the assignment it exposes is still there
+    // to check.
+    ensure!(
+        driver
+            .find_one_by("[data-test='library-recording-toggle']")
+            .await?
+            .attr("aria-expanded")
+            .await?
+            == "true",
+        "maximizing closed the recording disclosure"
+    );
     driver
         .wait_count("[data-test='library-recording-details']", 1)
         .await?;
