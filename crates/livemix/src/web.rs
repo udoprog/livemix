@@ -3831,6 +3831,15 @@ async fn take_window(
 }
 
 /// **One take's waveform, over the stretch the lane asked about.**
+///
+/// The Library's Player has no take in hand for a bare recording, so it asks
+/// with [`api::SnippetId::EMPTY`] and `request.recording_id` alone. Resolved
+/// here to the recording's own still-writing snippet, if it has one, before
+/// the placement lookup below -- otherwise that ask would miss
+/// [`crate::shared::SharedState::snippet_placement`] and fall to the disk
+/// branch meant for a finished recording, reading a stale file the writer has
+/// not caught up to yet and, once, building a `.peaks` summary for audio that
+/// has not finished being recorded.
 async fn snippet_peaks(
     shared: &crate::shared::SharedState<'_>,
     cache: &crate::tracks::peaks::Cache,
@@ -3846,9 +3855,17 @@ async fn snippet_peaks(
 
     let want = request.bucket;
 
-    let answer = match shared.snippet_placement(request.snippet_id, request.part as usize) {
+    let snippet_id = if request.snippet_id == api::SnippetId::EMPTY {
+        shared
+            .active_recording_snippet(request.recording_id)
+            .unwrap_or(request.snippet_id)
+    } else {
+        request.snippet_id
+    };
+
+    let answer = match shared.snippet_placement(snippet_id, request.part as usize) {
         Some(placement) if placement.recording => shared
-            .live_peaks(request.snippet_id, want, from, to)
+            .live_peaks(snippet_id, want, from, to)
             .map(|(bucket, channels, start, min, max)| {
                 first = start as u32;
                 let origin = start as u64 * u64::from(bucket.max(1));
@@ -7128,6 +7145,139 @@ mod tests {
         assert_eq!(
             answer.bucket, BUCKET,
             "the answer still names the bucket it was asked at"
+        );
+    }
+
+    /// **The Library's Player, opening the active recording by identity, reads
+    /// the same growing memory peaks a take of it does -- not a snapshot off
+    /// disk.** `PlayerItem::Recording` in `crates/web` has no snippet id in
+    /// hand and asks with `SnippetId::EMPTY` (see `player_waveform.rs`); this
+    /// pins that the desk resolves that ask back to the still-writing snippet
+    /// by `recording_id` rather than falling to [`super::snippet_peaks`]'s
+    /// disk branch, which would answer with whatever the file holds so far
+    /// and would build a `.peaks` sidecar for audio that has not finished
+    /// being recorded.
+    #[tokio::test]
+    async fn the_library_player_reads_live_peaks_for_a_recording_still_being_written() {
+        use crate::shared::Shared;
+        use crate::storage::{Memory, Storage};
+        use crate::tracks::peaks::Cache;
+        use crate::tracks::{file, wav};
+
+        const DIRECTORY: &str = "/takes";
+        const BUCKET: u32 = 64;
+
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(Memory::new());
+        let shared = Shared::from_config(&config, memory.clone()).expect("a desk");
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let track = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+        state.name_recording(recording_id, "take.wav".to_string());
+
+        // The Library can open this item while it is still being recorded:
+        // it is not withheld until the recording finishes.
+        let recording = state
+            .recording(recording_id)
+            .expect("the Library can open the active item");
+        assert!(!recording.file.is_empty());
+        assert!(!recording.removed);
+
+        // What has actually reached the disk so far: a short, quiet fragment
+        // -- standing in for the sliver a live WAV writer has flushed by the
+        // time somebody opens the Library while the take is still running.
+        let spec = wav::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: wav::SampleFormat::Float,
+        };
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = wav::Writer::new(&mut cursor, spec).unwrap();
+            for _ in 0..256 {
+                writer.write_sample(0.01f32).unwrap();
+            }
+            writer.finalize().unwrap();
+        }
+        memory
+            .write(
+                &file::wav_path(std::path::Path::new(DIRECTORY), "take"),
+                &cursor.into_inner(),
+            )
+            .unwrap();
+
+        // What the audio pass has actually captured, well past that sliver,
+        // and at a loud, distinctive amplitude no quiet disk fragment could
+        // be mistaken for.
+        let min = [-0.9f32; 8];
+        let max = [0.9f32; 8];
+        state.extend_peaks(snippet_id, BUCKET, 1, &min, &max);
+
+        let sidecar = file::peaks_path(std::path::Path::new(DIRECTORY), "take");
+        assert!(
+            !memory.exists(&sidecar),
+            "no summary has been asked for yet, so none should exist"
+        );
+
+        let cache = Cache::default();
+        let frames = 512u64;
+
+        let by_snippet = super::snippet_peaks(
+            &state,
+            &cache,
+            &api::SnippetPeaksRequest {
+                snippet_id,
+                recording_id,
+                part: 0,
+                offset: 0,
+                len: frames,
+                bucket: BUCKET,
+                from: 0,
+                to: 8,
+            },
+        )
+        .await;
+
+        assert_eq!(
+            by_snippet.max, max,
+            "a take of the active recording reads the live memory peaks"
+        );
+
+        // The same recording, asked the way `PlayerItem::Recording` asks it:
+        // no snippet id, the recording id alone.
+        let by_recording = super::snippet_peaks(
+            &state,
+            &cache,
+            &api::SnippetPeaksRequest {
+                snippet_id: api::SnippetId::EMPTY,
+                recording_id,
+                part: 0,
+                offset: 0,
+                len: frames,
+                bucket: BUCKET,
+                from: 0,
+                to: 8,
+            },
+        )
+        .await;
+
+        assert_eq!(
+            by_recording.max, max,
+            "the Library's Player, opening the same active recording by identity \
+             alone, answered with something other than the live peaks a take of \
+             it sees -- it read the quiet fragment on disk instead of the loud \
+             audio the pass has actually captured"
+        );
+
+        assert!(
+            !memory.exists(&sidecar),
+            "answering a live request built a .peaks sidecar for a recording \
+             that has not finished being written"
         );
     }
 

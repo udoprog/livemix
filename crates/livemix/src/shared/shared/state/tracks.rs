@@ -3302,6 +3302,28 @@ impl<'a> SharedState<'a> {
         self.inner.live_peaks.lock().remove(&snippet_id);
     }
 
+    /// The still-writing snippet that names this recording, if the recording
+    /// is being written right now. The Library's Player opens a recording by
+    /// identity alone, with no snippet id in hand -- this is how that lookup
+    /// finds the live snippet behind an active recording, so a request for it
+    /// can read [`Self::live_peaks`] the same way a take's own player does,
+    /// rather than falling to [`Self::recording_placement`] and the disk.
+    pub(crate) fn active_recording_snippet(&self, recording_id: RecordingId) -> Option<SnippetId> {
+        self.inner
+            .tracks
+            .lock()
+            .values()
+            .flat_map(|track| track.snippets.values())
+            .find(|snippet| {
+                snippet.recording
+                    && snippet
+                        .parts
+                        .iter()
+                        .any(|part| part.recording_id == recording_id)
+            })
+            .map(|snippet| snippet.id)
+    }
+
     /// Where a take sits in the recording it names, and whether it is still
     /// being written.
     /// **Where one recording's audio is, without asking any take about it.**
