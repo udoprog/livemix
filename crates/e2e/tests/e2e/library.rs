@@ -239,8 +239,8 @@ pub async fn library_logical_folders_can_be_managed(
             .await?
             .text()
             .await?
-            .contains("All folders"),
-        "All folders did not restore the import target"
+            .contains("Unfiled"),
+        "All folders did not restore the unfiled import target"
     );
 
     let folder_name = driver

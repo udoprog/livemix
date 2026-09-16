@@ -1489,7 +1489,7 @@ impl Component for Library {
                             <span class="library-import-target" data-test="library-import-target">
                                 {self.l10n.msg("library-import-target", &args([(
                                     "folder",
-                                    if self.filter.is_empty() { self.l10n.text("library-all-folders").to_string() } else { self.filter.clone() },
+                                    if self.filter.is_empty() { self.l10n.text("library-unfiled").to_string() } else { self.filter.clone() },
                                 )]))}
                             </span>
                             if self.creating_folder {
