@@ -3159,7 +3159,7 @@ mod tests {
         );
 
         let late = shared.notify_client();
-        late.initialize();
+        late.initialize(false);
         assert!(
             !std::iter::from_fn(|| late.next()).any(|(_, event)| matches!(
                 event,

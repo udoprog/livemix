@@ -251,6 +251,38 @@ impl Drop for Inner {
     }
 }
 
+/// Every port and bus, as the events that state them from nothing -- what a
+/// newly-connecting client is told to build its own copy, and what a client
+/// whose copy was deliberately left out of that first pass (see
+/// [`SharedClient::initialize`]) is told again, later, to catch it up.
+fn channel_events(shared: &SharedState<'_>) -> Vec<ClientEvent> {
+    let mut events = Vec::new();
+
+    for port in shared.ports().lock().values() {
+        events.push(ClientEvent::PortUpdated(port.id));
+    }
+
+    for port in shared.ports().lock().values() {
+        for &to in port.outputs.keys() {
+            events.push(ClientEvent::PortOutputUpdated(port.id, to));
+        }
+    }
+
+    for bus in shared.buses().lock().values() {
+        events.push(ClientEvent::BusUpdated(bus.id));
+
+        for &port in bus.inputs.keys() {
+            events.push(ClientEvent::BusInputUpdated(bus.id, port));
+        }
+
+        for &port in bus.outputs.keys() {
+            events.push(ClientEvent::BusOutputUpdated(bus.id, port));
+        }
+    }
+
+    events
+}
+
 /// A shared client.
 #[derive(Clone)]
 pub struct SharedClient {
@@ -309,7 +341,14 @@ impl SharedClient {
     }
 
     /// Initialize client with events.
-    pub(crate) fn initialize(&self) {
+    ///
+    /// `defer_channels` leaves the ports and buses out of this pass -- a
+    /// test's way of holding back this one connection's own initial sync of
+    /// them, so a browser scenario can mount against a world that is
+    /// otherwise fully stated but bare of channels, and prove what happens
+    /// once [`Self::replay_channels`] delivers them later. Production never
+    /// sets it: every real connection is stated whole, the same as before.
+    pub(crate) fn initialize(&self, defer_channels: bool) {
         let shared = self.shared();
 
         let mut queue = self.inner.queue.lock();
@@ -342,25 +381,9 @@ impl SharedClient {
             }
         }
 
-        for port in shared.ports().lock().values() {
-            push(ClientEvent::PortUpdated(port.id));
-        }
-
-        for port in shared.ports().lock().values() {
-            for &to in port.outputs.keys() {
-                push(ClientEvent::PortOutputUpdated(port.id, to));
-            }
-        }
-
-        for bus in shared.buses().lock().values() {
-            push(ClientEvent::BusUpdated(bus.id));
-
-            for &port in bus.inputs.keys() {
-                push(ClientEvent::BusInputUpdated(bus.id, port));
-            }
-
-            for &port in bus.outputs.keys() {
-                push(ClientEvent::BusOutputUpdated(bus.id, port));
+        if !defer_channels {
+            for event in channel_events(&shared) {
+                push(event);
             }
         }
 
@@ -449,6 +472,20 @@ impl SharedClient {
     #[inline]
     pub(crate) fn next(&self) -> Option<(ChannelId, ClientEvent)> {
         self.inner.queue.lock().pop_front()
+    }
+
+    /// **Deliver this client's own ports and buses now**, as if they had only
+    /// just changed -- what a connection started with `defer_channels` set on
+    /// [`Self::initialize`] asks for once a test is done observing the world
+    /// they were left out of. Queued and woken exactly like a live change to
+    /// either would be, so this client learns of them no differently than a
+    /// slow sync actually landing after the fact would have looked.
+    pub(crate) fn replay_channels(&self) {
+        let shared = self.shared();
+
+        for event in channel_events(&shared) {
+            self.send(event);
+        }
     }
 
     /// Clear the control-state (gain/mute/solo) dirty flag, signalling the
@@ -638,7 +675,7 @@ mod tests {
             Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
                 .unwrap();
         let client = shared.notify_client();
-        client.initialize();
+        client.initialize(false);
 
         let events = std::iter::from_fn(|| client.next())
             .map(|(_, event)| event)
@@ -664,7 +701,7 @@ mod tests {
         shared.shared().set_reap_problem("orphan.wav", true);
 
         let client = shared.notify_client();
-        client.initialize();
+        client.initialize(false);
 
         assert!(
             std::iter::from_fn(|| client.next()).any(|(_, event)| matches!(
@@ -676,7 +713,7 @@ mod tests {
 
         shared.shared().set_reap_problem("orphan.wav", false);
         let late = shared.notify_client();
-        late.initialize();
+        late.initialize(false);
         assert!(
             !std::iter::from_fn(|| late.next()).any(|(_, event)| matches!(
                 event,
@@ -807,7 +844,7 @@ mod tests {
         );
 
         let observer = shared.notify_client();
-        observer.initialize();
+        observer.initialize(false);
 
         assert!(std::iter::from_fn(|| observer.next()).any(|(_, event)| {
             matches!(

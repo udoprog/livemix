@@ -295,6 +295,7 @@ pub(crate) struct WebState {
     closed: tokio::sync::watch::Receiver<bool>,
     engine: Arc<crate::network::Engine>,
     taking: crate::network::Offer,
+    deferrable_channels: crate::application::DeferrableChannels,
 }
 
 /// What a peer socket is served from. The mixer's state and the one signal that
@@ -874,6 +875,7 @@ pub async fn serve(
     stopping: crate::application::Stopping,
     serve_dir: Option<PathBuf>,
     listener: TcpListener,
+    deferrable_channels: crate::application::DeferrableChannels,
 ) -> Result<()> {
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::any())
@@ -907,6 +909,7 @@ pub async fn serve(
             stopping,
             peaks: Arc::default(),
             channels: ws::Channels::default(),
+            deferrable_channels,
         },
     );
 
@@ -982,6 +985,7 @@ async fn handler(
         stopping,
         peaks,
         channels,
+        deferrable_channels,
     }): State<WebState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Response {
@@ -1547,6 +1551,16 @@ async fn handler(
         Ok(())
     }
 
+    /// Wait for a held-back connection's ports and buses to be released, or
+    /// never resolve at all where nothing was held back -- so a `select!`
+    /// arm built on this only ever fires for the one connection a test armed.
+    async fn wait_for_release(held: Option<&tokio::sync::Notify>) {
+        match held {
+            Some(notify) => notify.notified().await,
+            None => std::future::pending().await,
+        }
+    }
+
     /// The wire form of a port's columns. Its configuration travels separately,
     /// one event per key.
     fn port_event(port_id: api::PortId, p: &shared::Port) -> api::StateEvent {
@@ -1949,6 +1963,7 @@ async fn handler(
         stopping: crate::application::Stopping,
         peaks: Arc<crate::tracks::peaks::Cache>,
         channels: ws::Channels,
+        deferrable_channels: crate::application::DeferrableChannels,
     ) -> Result<()> {
         let ending = stopping.clone();
 
@@ -1965,7 +1980,8 @@ async fn handler(
         .connect()
         .await?;
 
-        client.initialize();
+        let held_channels = deferrable_channels.take();
+        client.initialize(held_channels.is_some());
         server.broadcast(api::StateEvent::Connected)?;
         server_updates(&mut server, &client)?;
 
@@ -2008,6 +2024,7 @@ async fn handler(
         let mut plugin_levels = Vec::new();
         let mut spectra = SpectraFrame::default();
         let mut timings = time::interval(Duration::from_secs(1));
+        let mut channels_held = held_channels.is_some();
 
         loop {
             tokio::select! {
@@ -2019,6 +2036,10 @@ async fn handler(
                 }
                 () = client.notified() => {
                     server_updates(&mut server, &client)?;
+                }
+                () = wait_for_release(held_channels.as_deref()), if channels_held => {
+                    client.replay_channels();
+                    channels_held = false;
                 }
                 _ = timings.tick() => {
                     let t = client.shared().get_timings();
@@ -2151,7 +2172,15 @@ async fn handler(
             tracing::trace!("Connection open");
 
             if let Err(error) = run(
-                socket, client, autostart, bound, taking, stopping, peaks, channels,
+                socket,
+                client,
+                autostart,
+                bound,
+                taking,
+                stopping,
+                peaks,
+                channels,
+                deferrable_channels,
             )
             .await
             {

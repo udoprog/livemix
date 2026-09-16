@@ -334,7 +334,7 @@ impl<'a> AudioBackend<'a> {
                         }
 
                         self.current_node = Some(node_id);
-                        self.client.initialize();
+                        self.client.initialize(false);
                         self.bridge.update_from_client(
                             &mut self.inner,
                             self.client,

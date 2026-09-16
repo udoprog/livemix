@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use async_fuse::Fuse;
 use tokio::net::TcpListener;
 use tokio::signal::ctrl_c;
+use tokio::sync::Notify;
 use tokio::sync::oneshot;
 use tokio::time;
 
@@ -30,6 +31,48 @@ const AUDIO_THREAD: &str = "audio-backend";
 
 /// How long the audio thread gets to notice that it has been asked to stop.
 const AUDIO_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// **Lets a test hold back one connection's own ports and buses**, so a
+/// browser scenario can mount against a world that is otherwise fully stated
+/// but bare of channels, and prove what happens once the slower sync that
+/// fills them in actually lands -- the shape a reconnect over a slow link
+/// has, and that nothing else can be made to wait for.
+///
+/// [`Self::arm`] holds back only the *next* connection this application
+/// accepts; every connection before or after it is stated whole, same as
+/// ever. A production run never arms this, so it costs nothing there beyond
+/// the one always-`None` check at connect.
+#[derive(Clone, Default)]
+pub struct DeferrableChannels(Arc<parking_lot::Mutex<Option<Arc<Notify>>>>);
+
+impl DeferrableChannels {
+    /// Hold back the next connection's ports and buses until
+    /// [`ArmedChannels::release`] asks for them.
+    pub fn arm(&self) -> ArmedChannels {
+        let notify = Arc::new(Notify::new());
+        *self.0.lock() = Some(notify.clone());
+        ArmedChannels(notify)
+    }
+
+    /// Take whatever the next connection was armed with, consuming it -- the
+    /// connection after that one is not held back by the same arming.
+    pub(crate) fn take(&self) -> Option<Arc<Notify>> {
+        self.0.lock().take()
+    }
+}
+
+/// One connection's held-back ports and buses, until this is asked to let
+/// them go.
+#[derive(Clone)]
+pub struct ArmedChannels(Arc<Notify>);
+
+impl ArmedChannels {
+    /// Let the connection's ports and buses land now, exactly as if they had
+    /// only just been told to the client for the first time.
+    pub fn release(&self) {
+        self.0.notify_one();
+    }
+}
 
 /// **A daemon going away is not livemix going away.**
 struct AudioRestart {
@@ -168,6 +211,7 @@ pub struct Application<F = Pending<Exit>> {
     serve_dir: Option<PathBuf>,
     tracks_dir: Option<PathBuf>,
     storage: Arc<dyn crate::Storage>,
+    deferrable_channels: DeferrableChannels,
     shutdown: F,
 }
 
@@ -199,8 +243,19 @@ impl Application {
             serve_dir: None,
             tracks_dir: None,
             storage: Arc::new(storage),
+            deferrable_channels: DeferrableChannels::default(),
             shutdown: std::future::pending(),
         }
+    }
+
+    /// Hold back the *next* connection's own ports and buses, for a browser
+    /// scenario to have mount against an otherwise-fully-stated world with no
+    /// channels in it, and prove what happens once
+    /// [`ArmedChannels::release`] lets the slower sync that fills them in
+    /// land. See [`DeferrableChannels`].
+    #[inline]
+    pub fn deferrable_channels(&self) -> DeferrableChannels {
+        self.deferrable_channels.clone()
     }
 
     /// Report what the DSP is doing to a system tray icon.
@@ -377,6 +432,7 @@ where
             serve_dir: self.serve_dir,
             tracks_dir: self.tracks_dir,
             storage: self.storage,
+            deferrable_channels: self.deferrable_channels,
             shutdown,
         }
     }
@@ -541,7 +597,8 @@ where
             },
             stopping.clone(),
             self.serve_dir,
-            self.listener
+            self.listener,
+            self.deferrable_channels,
         ));
 
         let audio_notify = Arc::new(Wake::new()?);

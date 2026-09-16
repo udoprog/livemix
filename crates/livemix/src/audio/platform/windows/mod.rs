@@ -99,7 +99,7 @@ impl<'a> AudioBackend<'a> {
         let mut control = control::Control::default();
         let mut alloc = bumpalo::Bump::with_capacity(PROCESS_ARENA_BYTES);
 
-        self.client.initialize();
+        self.client.initialize(false);
 
         control.update(self.client, &mut self.inner)?;
 

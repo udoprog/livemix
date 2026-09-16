@@ -2276,6 +2276,9 @@ pub struct Session {
     fixtures: std::sync::OnceLock<tempfile::TempDir>,
     peer: Option<Box<Session>>,
     stopped_peer: Option<(u16, livemix::Db, bool)>,
+    /// Lets a scenario hold back the *next* connection's own ports and buses
+    /// -- see [`Self::defer_next_channels`].
+    channels: livemix::DeferrableChannels,
 }
 
 impl Session {
@@ -2309,7 +2312,7 @@ impl Session {
                 .context("seeding a timing history")?;
         }
 
-        let (tx, app, midi, storage) = Self::spawn(listener, db.clone(), setup);
+        let (tx, app, midi, storage, channels) = Self::spawn(listener, db.clone(), setup);
 
         Ok(Self {
             tx,
@@ -2322,6 +2325,7 @@ impl Session {
             fixtures: std::sync::OnceLock::new(),
             peer: peer.map(Box::new),
             stopped_peer: None,
+            channels,
         })
     }
 
@@ -2336,6 +2340,7 @@ impl Session {
         JoinHandle<Result<livemix::Exit>>,
         tokio::sync::mpsc::Sender<(api::PortId, Vec<u8>)>,
         std::sync::Arc<livemix::storage::Memory>,
+        livemix::DeferrableChannels,
     ) {
         let (tx, rx) = oneshot::channel::<()>();
 
@@ -2390,17 +2395,21 @@ impl Session {
                 },
             )
             .with_live_midi(midi_rx)
-            .with_serve_dir(dist::dist().expect("the frontend was built once for this run"))
-            .with_shutdown(async move {
-                let _ = rx.await;
-                livemix::Exit::Quit
-            });
+            .with_serve_dir(dist::dist().expect("the frontend was built once for this run"));
+
+        let channels = app.deferrable_channels();
+
+        let app = app.with_shutdown(async move {
+            let _ = rx.await;
+            livemix::Exit::Quit
+        });
 
         (
             tx,
             tokio::spawn(async move { app.run().await }),
             midi_tx,
             storage,
+            channels,
         )
     }
 
@@ -2761,7 +2770,7 @@ impl Session {
 
         // Only the runtime mode survives; one-shot graph/device fixtures must
         // not be replayed over the state this session has since changed.
-        let (tx, app, midi, storage) = Self::spawn(
+        let (tx, app, midi, storage, channels) = Self::spawn(
             listener,
             self.db.clone(),
             crate::harness::Setup {
@@ -2774,6 +2783,7 @@ impl Session {
         self.app = app;
         self.midi = midi;
         self.storage = storage;
+        self.channels = channels;
 
         Ok(())
     }
@@ -2789,7 +2799,7 @@ impl Session {
             .await
             .context("binding the peer's own address again")?;
 
-        let (tx, app, midi, storage) = Self::spawn(
+        let (tx, app, midi, storage, channels) = Self::spawn(
             listener,
             db.clone(),
             crate::harness::Setup {
@@ -2809,6 +2819,7 @@ impl Session {
             fixtures: std::sync::OnceLock::new(),
             peer: None,
             stopped_peer: None,
+            channels,
         }));
 
         Ok(())
@@ -2827,6 +2838,22 @@ impl Session {
     /// refuses to let onto a lane in the first place.
     pub fn storage(&self) -> &livemix::storage::Memory {
         &self.storage
+    }
+
+    /// **Hold back the next connection's own ports and buses**, so a page
+    /// that has not yet been navigated to -- or a [`TestDriver::reload`] that
+    /// has not yet been asked for -- mounts against a world that is otherwise
+    /// fully stated but bare of channels, exactly as a slow reconnect would
+    /// leave it. Call [`livemix::ArmedChannels::release`] on the handle once
+    /// whatever was asked to mount against that empty world has been
+    /// observed, to let its slower sync land the way it eventually would on
+    /// its own.
+    ///
+    /// Holds only the very next connection: an unrelated navigation made
+    /// beforehand syncs immediately, and nothing later is held back unless
+    /// this is called again.
+    pub fn defer_next_channels(&self) -> livemix::ArmedChannels {
+        self.channels.arm()
     }
 
     /// Write a 16-bit mono WAV of `frames` frames somewhere the *browser* can

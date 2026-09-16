@@ -52,7 +52,7 @@ impl<'a> AudioBackend<'a> {
     }
 
     pub(crate) fn run(&mut self) -> Result<()> {
-        self.client.initialize();
+        self.client.initialize(false);
         self.reconcile()?;
         self.client.shared().set_graph_rate(RATE);
         self.client.shared().set_graph_quantum(DURATION as u32);
@@ -224,7 +224,7 @@ mod tests {
             (input, output)
         });
         let client = shared.notify_client();
-        client.initialize();
+        client.initialize(false);
         let shutdown = crate::Wake::new().unwrap();
         let notify = crate::Wake::new().unwrap();
         let mut backend = super::AudioBackend::new(&shutdown, &notify, &client, None).unwrap();

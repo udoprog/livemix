@@ -75,7 +75,7 @@ pub mod storage;
 pub use self::storage::Storage;
 
 mod application;
-pub use self::application::{Application, Exit};
+pub use self::application::{Application, ArmedChannels, DeferrableChannels, Exit};
 
 /// How a test starts one of these without recording into, and reaping, the
 /// tracks directory of whoever ran the suite.

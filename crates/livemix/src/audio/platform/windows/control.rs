@@ -714,7 +714,7 @@ mod initialize_tests {
         );
 
         let warm = shared.notify_client();
-        warm.initialize();
+        warm.initialize(false);
         let mut control = Control::default();
         control
             .update(&warm, &mut Processor::new())
@@ -773,7 +773,7 @@ mod dca_tests {
             Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
                 .expect("a desk");
         let client = shared.notify_client();
-        client.initialize();
+        client.initialize(false);
 
         let mut control = Control::default();
         let mut mixer = Processor::new();
