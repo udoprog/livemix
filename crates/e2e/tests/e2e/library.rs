@@ -992,3 +992,167 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
     );
     Ok(())
 }
+
+/// **A file whose ordinary repair would lose data instead offers a
+/// quantified preview, and an explicit, separately confirmed action carries
+/// it out.** The fixture is the same wrapped header as
+/// [`a_library_check_surfaces_and_repairs_a_wav_header`], with a `LIST`
+/// chunk spliced in ahead of it -- standing in for an imported file's own
+/// metadata, which this crate's own writer has nowhere to carry through a
+/// rewrite.
+pub async fn a_library_check_offers_a_quantified_loss_preview_before_repairing(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    let wav = session.write_wav("repair-loss.wav", 44_100, 32)?;
+    let mut source = std::fs::read(&wav).context("reading the WAV fixture")?;
+
+    let data_at = source
+        .windows(4)
+        .position(|bytes| bytes == b"data")
+        .context("the WAV fixture has no data chunk")?;
+    source[data_at + 4..data_at + 8].copy_from_slice(&8u32.to_le_bytes());
+
+    let fmt_at = source
+        .windows(4)
+        .position(|bytes| bytes == b"fmt ")
+        .context("the WAV fixture has no fmt chunk")?;
+    let mut extra = b"LIST".to_vec();
+    extra.extend_from_slice(&4u32.to_le_bytes());
+    extra.extend_from_slice(b"INFO");
+    source.splice(fmt_at..fmt_at, extra);
+
+    std::fs::write(&wav, source)
+        .context("breaking the WAV fixture's data length and adding a LIST chunk")?;
+
+    driver
+        .find_one_by("[data-test='library-import']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='library-import-file']")
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+
+    driver
+        .press_nth("[data-test='library-recording-toggle']", 0)
+        .await?;
+    let file = driver
+        .find_one_by("[data-test='library-name']")
+        .await?
+        .attr("placeholder")
+        .await?;
+
+    driver.press_nth("[data-test='library-check']", 0).await?;
+    driver
+        .wait_count("[data-test='library-check-result']", 1)
+        .await?;
+
+    let summary = driver
+        .find_one_by("[data-test='library-repair-loss-summary']")
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        summary.contains("12 B"),
+        "the loss summary should name the actual discarded byte count: {summary}"
+    );
+
+    driver
+        .find_one_by("[data-test='library-repair-loss-details'] summary")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count("[data-test='library-repair-loss-details'] li", 1)
+        .await?;
+    let detail = driver
+        .find_one_by("[data-test='library-repair-loss-details'] li")
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        detail.contains("LIST") && detail.contains("12 B"),
+        "the itemized detail should name the chunk and its byte count, not just a total: {detail}"
+    );
+
+    let repair = driver
+        .find_one_by("[data-test='library-repair-loss']")
+        .await?;
+    ensure!(
+        repair
+            .attr("class")
+            .await?
+            .split_whitespace()
+            .any(|class| class == "btn-danger"),
+        "the loss-accepting repair should use the danger button variant"
+    );
+    repair.click().await?;
+
+    driver
+        .wait_count("[data-test='library-repair-loss-confirm']", 1)
+        .await?;
+    driver
+        .snapshot("library-repair-loss-confirm-docked")
+        .await?;
+    driver
+        .find_one_by("[data-test='library-repair-loss-confirm']")
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count("[data-test='library-check-result']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-entry']", 2)
+        .await?;
+    driver
+        .find_one_by_xpath("//*[@data-test='library-history-action'][.='Repaired']")
+        .await?;
+
+    let outcome = driver
+        .find_one_by_xpath(
+            "//*[@data-test='library-history-entry']\
+             [.//*[@data-test='library-history-action'][.='Repaired']]\
+             //*[@data-test='library-history-detail']",
+        )
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        outcome.contains("12 B"),
+        "file history should quantify the loss somewhere it can be read back: {outcome}"
+    );
+
+    let stored = session
+        .storage()
+        .read(&std::path::Path::new(livemix::testing::TRACKS).join(&file))
+        .context("reading the repaired library WAV")?;
+    ensure!(
+        !stored.windows(4).any(|bytes| bytes == b"LIST"),
+        "the accepted rewrite should have actually dropped the LIST chunk it previewed"
+    );
+
+    let data_at = stored
+        .windows(4)
+        .position(|bytes| bytes == b"data")
+        .context("the repaired WAV has no data chunk")?;
+    let declared = u32::from_le_bytes(stored[data_at + 4..data_at + 8].try_into()?);
+    let actual = u32::try_from(stored.len() - data_at - 8)?;
+    assert_eq!(
+        declared, actual,
+        "the explicit repair did not rewrite the WAV data length"
+    );
+
+    Ok(())
+}

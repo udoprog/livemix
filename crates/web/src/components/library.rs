@@ -885,7 +885,7 @@ impl Library {
                                     </button>
                                 }
                                 if let Some((items, discarded_bytes, _)) = loss_preview(check) {
-                                    <div class="library-repair-loss" data-test="library-repair-loss">
+                                    <div class="library-repair-loss" data-test="library-repair-loss-preview">
                                         <span class="library-repair-loss-summary" data-test="library-repair-loss-summary">
                                             {self.l10n.msg("library-repair-loss-summary", &args([("bytes", crate::components::settings::size(discarded_bytes))]))}
                                         </span>
