@@ -394,37 +394,53 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
             )
             .await?;
 
-        // The destination bus is stereo, so its waveform draws one polygon per
-        // channel -- both are read, since which of them carries the mono
-        // source's burst depends on panning this test does not control. Each
-        // channel's own band sits at a different vertical middle (see
-        // `Waveform::view`'s `band`/`middle`), so the neutral y for a given
-        // polygon is computed from its position among the rest rather than
-        // assumed to be the whole view's own midline.
+        // The destination bus is stereo, so its waveform draws two bands
+        // stacked in one canvas -- both are read, since which of them carries
+        // the mono source's burst depends on panning this test does not
+        // control. Each channel's own band sits at a different vertical
+        // middle (see `Waveform::view`'s `band`/`middle`), so the neutral
+        // fraction for a given sampled row is computed from which band it
+        // falls in rather than assumed to be the whole canvas's own midline.
+        // `data-visible-start`/`data-visible-end` give the recording-frame
+        // range the canvas's x axis spans, converting a sampled column's x
+        // fraction back to the frame it was drawn at.
         let destination = driver.find_one_by(&destination_selector).await?;
-        let polygons = destination
-            .find_all(By::Css(".tracks-wave polygon"))
-            .await?;
-        let channels = polygons.len().max(1) as f64;
+        let canvas = destination.find_one_by(".tracks-wave").await?;
+        let start: u64 = canvas.attr("data-visible-start").await?.parse()?;
+        let end: u64 = canvas.attr("data-visible-end").await?.parse()?;
+        ensure!(end > start, "invalid waveform visible range {start}..{end}");
+        let span = (end - start) as f64;
+        let channels: f64 = canvas
+            .attr("data-peak-channels")
+            .await?
+            .parse::<f64>()
+            .unwrap_or(1.0)
+            .max(1.0);
+
+        let columns = driver.canvas_columns(&canvas, 512).await?;
         let mut peak_frame = None;
         let mut peak_deviation = 0.0f64;
-        for (channel, polygon) in polygons.iter().enumerate() {
-            let middle = 100.0 / channels * (channel as f64 + 0.5);
-            let points = polygon.attr("points").await?;
-            for point in points.split_whitespace() {
-                let (frame, y) = point.split_once(',').context("a waveform vertex")?;
-                let frame: u64 = frame.parse()?;
-                let y: f64 = y.parse()?;
-                let deviation = (y - middle).abs();
+        for (x, top, bottom) in columns {
+            if top < 0.0 {
+                continue;
+            }
+            let frame = start + (x * span) as u64;
+            // Which channel band a drawn row falls in, and that band's own
+            // neutral (silent) fraction -- both derived the same way
+            // `Waveform::view` derives `band`/`middle` when it draws.
+            for edge in [top, bottom] {
+                let channel = (edge * channels).floor().min(channels - 1.0);
+                let middle = (channel + 0.5) / channels;
+                let deviation = (edge - middle).abs();
                 if deviation > peak_deviation {
                     peak_deviation = deviation;
                     peak_frame = Some(frame);
                 }
             }
         }
-        let peak_frame = peak_frame.context("no waveform vertices drawn")?;
+        let peak_frame = peak_frame.context("no waveform columns drawn")?;
         ensure!(
-            peak_deviation > 10.0,
+            peak_deviation > 0.10,
             "the drawn lane never rose above its near-silent baseline: \
              largest deviation from silence was {peak_deviation}"
         );

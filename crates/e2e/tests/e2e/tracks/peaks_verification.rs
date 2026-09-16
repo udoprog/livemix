@@ -38,21 +38,32 @@ async fn resize(session: &Session, snippet_id: api::SnippetId, len: u64) -> Resu
     result
 }
 
-async fn prefix(driver: &TestDriver) -> Result<Vec<(u64, f64)>> {
-    let points = driver
-        .find_one_by(".tracks-wave polygon")
-        .await?
-        .attr("points")
-        .await?;
+/// The earlier stretch of a take's waveform canvas -- everything drawn before
+/// frame 200*1024 -- read from its own pixels rather than any SVG geometry.
+/// Each entry is `(frame, top, bottom)`, `top`/`bottom` fractions (0.0..=1.0)
+/// of the canvas's own height. `data-visible-start`/`data-visible-end` (see
+/// `crate::components::waveform::Waveform::view`) give the recording-frame
+/// range the canvas's own x axis spans, so a sampled column's x fraction
+/// converts back to the frame it was drawn at.
+async fn prefix(driver: &TestDriver) -> Result<Vec<(u64, f64, f64)>> {
+    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let start: u64 = canvas.attr("data-visible-start").await?.parse()?;
+    let end: u64 = canvas.attr("data-visible-end").await?.parse()?;
+    ensure!(end > start, "invalid waveform visible range {start}..{end}");
+    let span = end - start;
+
+    let columns = driver.canvas_columns(&canvas, 512).await?;
     let mut prefix = Vec::new();
-    for point in points.split_whitespace() {
-        let (frame, amplitude) = point.split_once(',').context("a waveform vertex")?;
-        let frame = frame.parse()?;
+    for (x, top, bottom) in columns {
+        if top < 0.0 {
+            continue;
+        }
+        let frame = start + (x * span as f64) as u64;
         if frame < 200 * 1024 {
-            prefix.push((frame, amplitude.parse()?));
+            prefix.push((frame, top, bottom));
         }
     }
-    ensure!(!prefix.is_empty(), "no earlier waveform vertices");
+    ensure!(!prefix.is_empty(), "no earlier waveform columns drawn");
     Ok(prefix)
 }
 
@@ -126,13 +137,20 @@ pub async fn a_quiet_bucket_append_preserves_the_earlier_transient(
         )
         .await?;
     let before = prefix(driver).await?;
+    let transient = before
+        .iter()
+        .find(|&&(frame, ..)| frame.abs_diff(101 * 1024) < 1024)
+        .copied();
+    let Some((frame, top, bottom)) = transient else {
+        anyhow::bail!("no drawn column near the transient's frame: {before:?}");
+    };
     ensure!(
-        before.contains(&(101 * 1024, 0.0)),
-        "the positive transient was not at its frame"
+        top < 0.05,
+        "the positive transient was not at the top of its column ({frame}, top={top})"
     );
     ensure!(
-        before.contains(&(101 * 1024, 87.5)),
-        "the negative transient was not at its frame"
+        bottom > 0.80,
+        "the negative transient was not near the bottom of its column ({frame}, bottom={bottom})"
     );
 
     resize(session, snippet_id, 4097 * 1024).await?;

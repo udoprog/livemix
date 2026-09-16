@@ -1513,7 +1513,8 @@ const TAKE_PLAYER_RESTART: &str = "[data-test='take-player-restart']";
 const TAKE_PLAYER_POSITION: &str = "[data-test='take-player-position']";
 const TAKE_PLAYER_ERROR: &str = "[data-test='take-player-error']";
 const TAKE_PLAYER_WAVEFORM: &str = "[data-test='take-player-waveform']";
-const TAKE_PLAYER_WAVE_DRAWN: &str = "[data-test='take-player-waveform'] svg.tracks-wave polygon";
+const TAKE_PLAYER_WAVE_DRAWN: &str =
+    "[data-test='take-player-waveform'] canvas.tracks-wave[data-peak-count]";
 
 /// `internal_audio`'s own backend ("null") runs its graph at this fixed rate
 /// -- crates/livemix/src/audio/platform/null.rs's `RATE`. See [`import_take`]'s
@@ -2587,9 +2588,18 @@ pub async fn the_remove_take_press_carries_the_danger_class(
     Ok(())
 }
 
-/// **A take's waveform, and the bar drawn in its place while there is none.**
-const WAVE_DRAWN: &str = "[data-test='take'] svg.tracks-wave polygon";
-const WAVE_WAITING: &str = "[data-test='take'] svg.tracks-wave rect";
+/// **A take's waveform canvas, and the bar drawn in its place while there is
+/// none.** The shared `Waveform` component (`crate::components::waveform`)
+/// always renders a `<canvas>`; `data-peak-count` is only present once real
+/// peaks have arrived, which is what tells the two apart -- there is no
+/// SVG `polygon`/`rect` split to read anymore.
+const WAVE_DRAWN: &str = "[data-test='take'] canvas.tracks-wave[data-peak-count]";
+const WAVE_WAITING: &str = "[data-test='take'] canvas.tracks-wave:not([data-peak-count])";
+
+/// How many evenly spaced points a waveform canvas is sampled at when checking
+/// it drew all the way across itself. Coarse enough to be cheap, fine enough
+/// that a real gap of missing data cannot hide between two samples.
+const WAVE_SAMPLE_COLUMNS: usize = 64;
 
 /// The two edges of a take, pulled to play more or less of the recording.
 const TAKE_START: &str = "[data-test='take-start']";
@@ -2600,7 +2610,9 @@ const TAKE_END: &str = "[data-test='take-end']";
 const CUT: &str = "[data-test='cut']";
 
 /// **Wait for every take on screen to be drawing a summary across the whole of
-/// itself**, rather than the bar that stands in for one.
+/// itself**, rather than the bar that stands in for one. Reads the canvas's
+/// own drawn pixels (see [`e2e::TestDriver::canvas_columns`]) rather than any
+/// SVG geometry.
 async fn waves_drawn(driver: &e2e::TestDriver, takes: usize, after: &str) -> Result<()> {
     if let Ok(()) = driver
         .wait_until(
@@ -2613,11 +2625,10 @@ async fn waves_drawn(driver: &e2e::TestDriver, takes: usize, after: &str) -> Res
                     return Ok(false);
                 }
 
-                for polygon in &drawn {
-                    let points = waveform_points(polygon).await?;
-                    let (columns, silent) = silent_columns(&points);
+                for canvas in &drawn {
+                    let columns = driver.canvas_columns(canvas, WAVE_SAMPLE_COLUMNS).await?;
 
-                    if columns == 0 || !silent.is_empty() || bare_tail(&points) {
+                    if columns.is_empty() || waveform_has_a_gap(&columns) {
                         return Ok(false);
                     }
                 }
@@ -2630,21 +2641,24 @@ async fn waves_drawn(driver: &e2e::TestDriver, takes: usize, after: &str) -> Res
         return Ok(());
     }
 
-    let mut drawn = Vec::new();
+    let mut drawn_report = Vec::new();
 
-    for polygon in driver.find_all(By::Css(WAVE_DRAWN)).await? {
-        let points = waveform_points(&polygon).await?;
-        let (columns, silent) = silent_columns(&points);
-        drawn.push((columns, silent, reach(&points)));
+    for canvas in driver.find_all(By::Css(WAVE_DRAWN)).await? {
+        let columns = driver.canvas_columns(&canvas, WAVE_SAMPLE_COLUMNS).await?;
+        drawn_report.push((
+            columns.len(),
+            silent_columns(&columns),
+            waveform_reach(&columns),
+        ));
     }
 
     let waiting = driver.find_all(By::Css(WAVE_WAITING)).await?.len();
 
     anyhow::bail!(
         "{takes} takes should draw audio in every column of the whole of themselves \
-         once one {after}, and they drew (columns, silent, first x, last x) \
-         {drawn:?} against a box running 0 to 100, with {waiting} takes drawing no \
-         summary at all"
+         once one {after}, and they drew (sampled columns, silent columns, first x, \
+         last x) {drawn_report:?} against a box running 0.0 to 1.0, with {waiting} \
+         takes drawing no summary at all"
     );
 }
 
@@ -2715,91 +2729,63 @@ pub async fn a_takes_waveform_is_drawn_after_either_edge_is_pulled(
 }
 
 /// Waveform vertices now use recording frames to avoid growth-dependent rounding.
-/// Convert through the actual viewBox so the coverage checks still measure the
-/// fraction of the take drawn, including nonzero offsets after cuts and trims.
-async fn waveform_points(polygon: &e2e::TestElement) -> Result<String> {
-    let view_box = polygon
-        .find_one_by_xpath("..")
-        .await?
-        .attr("viewBox")
-        .await?;
-    let bounds = view_box
-        .split_whitespace()
-        .map(str::parse::<f64>)
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    ensure!(
-        bounds.len() == 4 && bounds[2] > 0.0,
-        "invalid waveform viewBox {view_box:?}"
-    );
-    let points = polygon.attr("points").await?;
-    let mut normalized = String::new();
-    for point in points.split_whitespace() {
-        let (x, y) = point
-            .split_once(',')
-            .context("waveform point has no comma")?;
-        let x = (x.parse::<f64>()? - bounds[0]) / bounds[2] * 100.0;
-        use std::fmt::Write;
-        write!(normalized, "{x},{y} ")?;
-    }
-    Ok(normalized)
-}
+/// How much of a sampled canvas column's own height its drawn envelope must
+/// span before it counts as carrying real amplitude rather than a silent,
+/// pixel-thin line at its channel's neutral middle.
+const SILENT_SPAN: f64 = 0.04;
 
-/// How far across the take a drawing reaches, in normalized percentages.
-fn reach(points: &str) -> (f64, f64) {
-    let xs = points
-        .split_whitespace()
-        .filter_map(|point| point.split_once(',')?.0.parse::<f64>().ok())
-        .collect::<Vec<_>>();
+/// How far across a waveform canvas a drawing reaches, as (first, last) x
+/// fractions among the sampled columns that have anything drawn at all.
+fn waveform_reach(columns: &[(f64, f64, f64)]) -> (f64, f64) {
+    let xs = columns
+        .iter()
+        .filter(|&&(_, top, _)| top >= 0.0)
+        .map(|&(x, ..)| x);
 
-    let first = xs.iter().copied().fold(f64::INFINITY, f64::min);
-    let last = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let first = xs.clone().fold(f64::INFINITY, f64::min);
+    let last = xs.fold(f64::NEG_INFINITY, f64::max);
 
     (first, last)
 }
 
-/// **Whether a take is bare at either end**, which is the fault this file could
-/// not see: the columns that are drawn are all loud, and they stop before the
-/// take does.
-fn bare_tail(points: &str) -> bool {
-    let (columns, _) = silent_columns(points);
-
-    if columns == 0 {
+/// **Whether a waveform canvas has a gap**: a sampled column with nothing
+/// painted in it at all, one painted too flat to be carrying real amplitude,
+/// or a drawing that is bare at either end -- stopping before the canvas's
+/// own box does, which is the fault a page-scale screenshot could not see.
+fn waveform_has_a_gap(columns: &[(f64, f64, f64)]) -> bool {
+    if columns.is_empty() {
         return true;
     }
 
-    let (first, last) = reach(points);
+    if columns
+        .iter()
+        .any(|&(_, top, bottom)| top < 0.0 || bottom - top < SILENT_SPAN)
+    {
+        return true;
+    }
 
-    let width = match columns > 1 {
-        true => (last - first) / (columns - 1) as f64,
-        false => 100.0,
+    let (first, last) = waveform_reach(columns);
+
+    let width = match columns.len() > 1 {
+        true => 1.0 / (columns.len() - 1) as f64,
+        false => 1.0,
     };
 
     let slack = width * 1.05;
 
-    first > slack || last < 100.0 - slack
+    first > slack || last < 1.0 - slack
 }
 
-/// **Which columns of a drawing carry nothing**, as `(columns, silent)`.
-fn silent_columns(points: &str) -> (usize, Vec<usize>) {
-    let read = points
-        .split_whitespace()
-        .filter_map(|point| {
-            let (x, y) = point.split_once(',')?;
-            Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?))
-        })
-        .collect::<Vec<_>>();
-
-    let columns = read.len() / 2;
-
-    let silent = (0..columns)
-        .filter(|&at| {
-            let top = read[at].1;
-            let bottom = read[read.len() - 1 - at].1;
-            (bottom - top).abs() < 0.05
-        })
-        .collect();
-
-    (columns, silent)
+/// Sampled columns too flat to be carrying real amplitude, once painted --
+/// for the failure report only; [`waveform_has_a_gap`] is what a wait loop
+/// actually acts on.
+fn silent_columns(columns: &[(f64, f64, f64)]) -> Vec<usize> {
+    columns
+        .iter()
+        .enumerate()
+        .filter(|&(_, &(_, top, bottom))| top < 0.0 || bottom - top < SILENT_SPAN)
+        .map(|(at, _)| at)
+        .collect()
 }
 
 /// **The take furthest along the tape**, chosen by where it is drawn.
@@ -3887,7 +3873,7 @@ pub async fn a_midi_take_draws_its_notes(
     import_midi(driver, session).await?;
 
     driver
-        .wait_count("[data-test='take-part'] svg.tracks-wave", 0)
+        .wait_count("[data-test='take-part'] canvas.tracks-wave", 0)
         .await?;
 
     let drawn = pitches(driver).await?;

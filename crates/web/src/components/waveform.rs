@@ -264,6 +264,7 @@ impl Component for Waveform {
 
         let peak_count = drawn.map(|p| AttrValue::from(p.len().to_string()));
         let peak_bucket = drawn.map(|p| AttrValue::from(p.bucket.to_string()));
+        let peak_channels = drawn.map(|p| AttrValue::from(p.channels().to_string()));
 
         html! {
             <canvas
@@ -272,6 +273,7 @@ impl Component for Waveform {
                 style={format!("position: absolute; top: 0; bottom: 0; left: {left:.6}%; width: {width:.6}%")}
                 data-peak-count={peak_count}
                 data-peak-bucket={peak_bucket}
+                data-peak-channels={peak_channels}
                 data-visible-start={clip.start.to_string()}
                 data-visible-end={clip.end.to_string()}
             />
