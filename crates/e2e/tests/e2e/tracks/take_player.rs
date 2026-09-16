@@ -748,6 +748,192 @@ pub async fn a_take_player_can_play_into_an_output_port(
     Ok(())
 }
 
+/// **The player defaults to Post-FX, and the feed can be changed to any of
+/// the four choices while playing or paused without an unintended restart or
+/// duplicate playback.** Which point in the chain each choice actually lands
+/// the signal at is proven server-side, not here -- see
+/// `a_players_feed_choice_decides_whether_the_fader_reaches_it` in
+/// `crates/livemix/src/tracks/player/tests.rs`, which shows a pre-fader feed
+/// is scaled by the bus fader and a post-fader-plus-fx one is not. This shows
+/// the picker offers and drives all four choices on the same running player
+/// instead of reloading the file.
+#[tracing::instrument(skip_all)]
+pub async fn a_players_feed_defaults_to_post_fx_and_moves_through_every_choice(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const PLAYER_FEED: &str = "[data-test='take-player-feed']";
+    const FEED_OPTIONS: &str = "menu [data-test='select-option']";
+    let feed_option = |choice: &str| format!("[data-test='select-option'][data-choice='{choice}']");
+
+    import_take_of(driver, session, 5 * 44_100).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.raise_tab("Tracks").await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PLAY, 1).await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(PLAYER_FEED, 1).await?;
+
+    driver
+        .wait_until("the take player to start playing", async || {
+            Ok(driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
+        })
+        .await?;
+
+    driver.find_one_by(PLAYER_FEED).await?.click().await?;
+    driver.wait_count(FEED_OPTIONS, 4).await?;
+    ensure!(
+        driver
+            .find_one_by(&feed_option("post-fx"))
+            .await?
+            .pressed()
+            .await?,
+        "a fresh player did not default to Post-FX"
+    );
+    driver.close_menu().await?;
+
+    // Every choice, in turn, while playing: the transport keeps running and
+    // the reading changes each time, which a reload -- rather than a re-feed
+    // in place -- would not do without a visible stall.
+    for choice in ["pre", "pre-fx", "post", "post-fx"] {
+        let before = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+
+        driver.find_one_by(PLAYER_FEED).await?.click().await?;
+        driver.wait_count(FEED_OPTIONS, 4).await?;
+        driver
+            .find_one_by(&feed_option(choice))
+            .await?
+            .click()
+            .await?;
+
+        driver
+            .wait_until("the feed reading to change", async || {
+                Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != before)
+            })
+            .await?;
+
+        ensure!(
+            driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?,
+            "changing the feed to {choice} stopped playback rather than re-feeding in place"
+        );
+        ensure!(driver.error_seen().await?.is_none());
+    }
+
+    // Pausing, then changing the feed, must not resume playback on its own.
+    driver.find_one_by(TAKE_PLAYER_PLAY).await?.click().await?;
+    driver
+        .wait_until("the take player to pause", async || {
+            Ok(!driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
+        })
+        .await?;
+
+    let before = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+    driver.find_one_by(PLAYER_FEED).await?.click().await?;
+    driver.wait_count(FEED_OPTIONS, 4).await?;
+    driver
+        .find_one_by(&feed_option("pre"))
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_until("the feed reading to change while paused", async || {
+            Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != before)
+        })
+        .await?;
+
+    ensure!(
+        !driver
+            .find_one_by(TAKE_PLAYER_PLAY)
+            .await?
+            .pressed()
+            .await?,
+        "changing the feed while paused resumed playback on its own"
+    );
+    ensure!(driver.error_seen().await?.is_none());
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
+/// **The player survives a page reload.** What is loaded, its destination and
+/// feed, and its playing state and position all come back from a poll
+/// against the still-running server-side player rather than a fresh load,
+/// which would restart the take at frame zero and could duplicate playback.
+/// See `WindowManager::restore_player`.
+#[tracing::instrument(skip_all)]
+pub async fn a_players_state_survives_a_page_reload(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const PLAYER_FEED: &str = "[data-test='take-player-feed']";
+    const POSITION: &str = "[data-test='take-player-position']";
+
+    import_take_of(driver, session, 5 * 44_100).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.raise_tab("Tracks").await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PLAY, 1).await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(PLAYER_FEED, 1).await?;
+
+    driver
+        .wait_until("the take player to start playing", async || {
+            Ok(driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
+        })
+        .await?;
+
+    let position_before = driver.find_one_by(POSITION).await?.text().await?;
+    driver
+        .wait_until("the clock to move past its opening reading", async || {
+            Ok(driver.find_one_by(POSITION).await?.text().await? != position_before)
+        })
+        .await?;
+
+    let (recording, _) = player_loaded(driver).await?;
+
+    driver.reload().await?;
+    driver.wait_count(PLAYER_FEED, 1).await?;
+
+    let (restored_recording, restored_playing) = player_loaded(driver).await?;
+    ensure!(
+        restored_recording == recording,
+        "reload lost which recording was loaded: was {recording:?}, now {restored_recording:?}"
+    );
+    ensure!(restored_playing, "reload did not restore the playing state");
+
+    let restored_position = driver.find_one_by(POSITION).await?.text().await?;
+    ensure!(
+        !restored_position.starts_with("0:00"),
+        "reload restarted the take from zero instead of continuing it: {restored_position:?}"
+    );
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
 /// **A menu opened inside another comes down with it.** This used to be the
 /// take player's own bus picker: a `Select` renders a modal `ContextMenu` of
 /// its own, and the take player's popover was itself a non-modal `ContextMenu`

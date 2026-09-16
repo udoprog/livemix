@@ -428,6 +428,8 @@ e2e::harness! {
         a_take_player_feeds_a_bus_without_starting_transport(internal_audio),
         a_take_players_bus_is_switched_and_remembered_for_the_session,
         a_take_player_can_play_into_an_output_port,
+        a_players_feed_defaults_to_post_fx_and_moves_through_every_choice,
+        a_players_state_survives_a_page_reload(internal_audio),
         a_menu_opened_inside_a_menu_is_closed_with_it,
         a_live_take_player_follows_recording_and_stops_at_its_final_frame(internal_audio),
         a_takes_menu_play_follows_a_take_that_is_still_recording(internal_audio),
