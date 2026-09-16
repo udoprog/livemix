@@ -882,8 +882,10 @@ pub async fn a_players_state_survives_a_page_reload(
 ) -> Result<()> {
     const PLAYER_FEED: &str = "[data-test='take-player-feed']";
     const POSITION: &str = "[data-test='take-player-position']";
+    const TAKE_RATE: u32 = 48_000;
 
-    import_take_of(driver, session, 5 * 44_100).await?;
+    ensure_take_plays(TAKE_RATE)?;
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 5).await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
 
     driver.raise_tab("Tracks").await?;
