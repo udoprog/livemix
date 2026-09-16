@@ -9,6 +9,16 @@ use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use web_sys::{Element, ResizeObserver, ResizeObserverEntry, ResizeObserverSize};
 use yew::prelude::*;
 
+/// Device pixels per CSS pixel, read fresh each call since it can change --
+/// a window dragged to another display -- without any resize of the element
+/// being measured.
+pub(crate) fn device_pixel_ratio() -> f64 {
+    web_sys::window()
+        .map(|window| window.device_pixel_ratio())
+        .filter(|dpr| dpr.is_finite() && *dpr > 0.0)
+        .unwrap_or(1.0)
+}
+
 /// A [`ResizeObserver`] on one element, reporting what it measures.
 pub(crate) struct SizeWatch {
     observer: Option<ResizeObserver>,
