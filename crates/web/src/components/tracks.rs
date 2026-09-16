@@ -70,7 +70,9 @@ const ZOOM_STOPS: [f64; 9] = [
 /// How much more than the material a fit shows.
 const FIT_MARGIN: f64 = 1.05;
 
-/// The most columns a waveform is worth drawing across the whole view.
+/// The column budget a waveform is fetched at before the ruler has reported
+/// its own measured width -- see [`Tracks::want_bucket`], which otherwise
+/// derives it from that width and the device pixel ratio.
 const VIEW_COLUMNS: f64 = 2048.0;
 
 /// How much either side of the view a waveform is fetched for, as a share of the

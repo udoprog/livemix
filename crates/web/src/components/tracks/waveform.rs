@@ -1099,9 +1099,18 @@ impl Tracks {
         }
     }
 
-    /// How many frames one drawn column of a waveform is worth at this zoom.
+    /// How many frames one drawn column of a waveform is worth at this zoom --
+    /// from the lane's own measured, device-pixel-ratio-aware width where that
+    /// has been measured, so a docked lane a few hundred pixels wide is not
+    /// fetched (or drawn) at the same resolution as one filling a wide
+    /// high-DPI monitor. `VIEW_COLUMNS` is only the fallback before the ruler
+    /// has ever reported its width.
     fn want_bucket(&self) -> u32 {
-        let frames = self.span * self.rate() / VIEW_COLUMNS;
+        let columns = match self.ruler_width {
+            width if width > 0.0 => width * crate::ui::device_pixel_ratio(),
+            _ => VIEW_COLUMNS,
+        };
+        let frames = self.span * self.rate() / columns.max(1.0);
         frames.max(1.0).min(f64::from(u32::MAX)) as u32
     }
 

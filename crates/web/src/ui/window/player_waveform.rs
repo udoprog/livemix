@@ -20,9 +20,9 @@ use super::{
     Waveform, WindowManager, continuation_from, continues, fraction_of, html, resolved, ws,
 };
 
-/// How many columns the player's fixed-width waveform is drawn at. Small next
-/// to the lane's `VIEW_COLUMNS`: the window is a utility box, never a whole
-/// zoomable timeline.
+/// The column budget the player's waveform is fetched at before its bar has
+/// ever been measured. Small next to the lane's `VIEW_COLUMNS`: the window is
+/// a utility box, never a whole zoomable timeline.
 const PLAYER_VIEW_COLUMNS: f64 = 512.0;
 
 /// What the open player's waveform has asked for and been given, kept apart
@@ -53,13 +53,24 @@ impl fmt::Debug for PlayerWaveform {
     }
 }
 
-/// The bucket size that fits this take's current length into
-/// `PLAYER_VIEW_COLUMNS` columns.
-fn player_bucket(frames: u64) -> u32 {
-    let per_column = (frames as f64 / PLAYER_VIEW_COLUMNS)
+/// The bucket size that fits this take's current length into `columns`
+/// drawn columns -- the bar's own measured, device-pixel-ratio-aware width
+/// where that is known, `PLAYER_VIEW_COLUMNS` otherwise.
+fn player_bucket(frames: u64, columns: f64) -> u32 {
+    let per_column = (frames as f64 / columns.max(1.0))
         .max(1.0)
         .min(f64::from(u32::MAX));
     api::peak_bucket(per_column as u32)
+}
+
+/// The player waveform bar's own on-screen width, in device pixels -- the
+/// column budget its peak request is chosen at.
+fn player_columns(bar: &NodeRef) -> f64 {
+    bar.cast::<web_sys::Element>()
+        .map(|element| element.get_bounding_client_rect().width())
+        .filter(|&width| width > 0.0)
+        .map(|width| width * crate::ui::device_pixel_ratio())
+        .unwrap_or(PLAYER_VIEW_COLUMNS)
 }
 
 impl WindowManager {
@@ -96,7 +107,7 @@ impl WindowManager {
             PlayerItem::Recording(_) => SnippetId::EMPTY,
         };
 
-        let bucket = player_bucket(frames);
+        let bucket = player_bucket(frames, player_columns(&player.waveform.bar));
         let ask = Ask {
             recording_id,
             offset: 0,
