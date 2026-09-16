@@ -620,7 +620,7 @@ e2e::harness! {
         a_waveform_rebuild_progress_survives_reload_and_reaches_other_clients,
         a_failed_waveform_rebuild_settles_in_every_client,
         floating_a_window_keeps_what_it_had_open,
-        a_library_check_surfaces_and_repairs_a_wav_header, a_library_check_offers_a_quantified_loss_preview_before_repairing, a_library_recording_shows_check_history, library_cards_are_responsive_and_have_an_accessible_menu, library_imports_are_visible_while_responses_are_delayed, library_logical_folders_can_be_managed, the_library_reads_like_its_siblings,
+        a_library_check_surfaces_and_repairs_a_wav_header, a_library_check_offers_a_quantified_loss_preview_before_repairing, a_library_recording_shows_check_history, library_cards_are_responsive_and_have_an_accessible_menu, library_imports_are_visible_while_responses_are_delayed, library_logical_folders_can_be_managed, the_library_reads_like_its_siblings, library_history_pages_a_long_log_and_keeps_it_readable,
     },
     logs::{
         a_line_logged_while_the_window_is_open_arrives_in_it,

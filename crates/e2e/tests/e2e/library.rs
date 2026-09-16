@@ -1278,3 +1278,204 @@ pub async fn a_library_check_offers_a_quantified_loss_preview_before_repairing(
 
     Ok(())
 }
+
+/// **A long file history stays a bounded, readable page rather than an
+/// unbounded scroll.** Completed entries page ten at a time, newest first;
+/// a still-running operation pins above the pages regardless of which one is
+/// open, so it is never a page navigation away, and finishing it reconciles
+/// into whichever page it belongs on instead of resetting the reader to the
+/// newest. Long diagnostic text wraps and is height-capped rather than
+/// growing the row, and stays selectable the way d211728c's own history text
+/// does, at docked and floating widths.
+pub async fn library_history_pages_a_long_log_and_keeps_it_readable(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const PAGE_SIZE: usize = 10;
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    let wav = session.write_wav("paginated-history.wav", 44_100, 32)?;
+    driver
+        .find_one_by("[data-test='library-import']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='library-import-file']")
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+    driver.expand_library_recordings().await?;
+    let file = driver
+        .find_one_by("[data-test='library-name']")
+        .await?
+        .attr("placeholder")
+        .await?;
+    let path = std::path::Path::new(livemix::testing::TRACKS).join(&file);
+
+    driver
+        .press_nth("[data-test='library-history-toggle']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-empty']", 1)
+        .await?;
+
+    for shown in 1..=PAGE_SIZE + 1 {
+        driver.press_nth("[data-test='library-check']", 0).await?;
+        driver
+            .wait_count("[data-test='library-history-entry']", shown.min(PAGE_SIZE))
+            .await?;
+        driver
+            .wait_count("[data-test='library-check']:not([disabled])", 1)
+            .await?;
+    }
+
+    // 11 completed entries make two pages; the range names them and the
+    // reader starts on the newest.
+    driver
+        .wait_count("[data-test='library-history-pagination']", 1)
+        .await?;
+    let range = driver
+        .find_one_by("[data-test='library-history-range']")
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        range == "1-10 of 11",
+        "unexpected initial page range: {range}"
+    );
+    driver
+        .wait_count("[data-test='library-history-prev'][disabled]", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-next']:not([disabled])", 1)
+        .await?;
+
+    // Page to the oldest entry.
+    driver
+        .press_nth("[data-test='library-history-next']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-entry']", 1)
+        .await?;
+    let range = driver
+        .find_one_by("[data-test='library-history-range']")
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        range == "11-11 of 11",
+        "unexpected range after paging: {range}"
+    );
+    driver
+        .wait_count("[data-test='library-history-next'][disabled]", 1)
+        .await?;
+
+    // Start a 12th check with its file read held open, so the operation
+    // stays visibly pending while the reader is on the older page.
+    let gate = session.storage().hold_reads(&path, 0);
+    driver.press_nth("[data-test='library-check']", 0).await?;
+    driver
+        .wait_count("[data-test='library-history-pending']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-entry']", 2)
+        .await?;
+    let range_while_pending = driver
+        .find_one_by("[data-test='library-history-range']")
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        range_while_pending == "11-11 of 11",
+        "an unreconciled pending row should not move the page the reader is \
+         on: {range_while_pending}"
+    );
+    driver
+        .snapshot("library-history-pending-while-paged-docked")
+        .await?;
+
+    gate.allow_through(u64::MAX);
+    driver
+        .wait_count("[data-test='library-history-pending']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-entry']", 2)
+        .await?;
+    let range_after = driver
+        .find_one_by("[data-test='library-history-range']")
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        range_after == "11-12 of 12",
+        "the finished operation should reconcile onto the page it belongs \
+         on, not reset the reader to page one: {range_after}"
+    );
+
+    for wide in [false, true] {
+        if wide {
+            driver.press_nth(LIBRARY_FLOAT, 0).await?;
+            driver.wait_count(".window-floating", 1).await?;
+            driver
+                .wait_count("[data-test='library-history-entry']", 2)
+                .await?;
+        }
+
+        let detail = driver
+            .find_one_by("[data-test='library-history-detail']")
+            .await?;
+        ensure!(
+            driver.computed(&detail, "", "overflow-wrap").await? == "anywhere",
+            "long history detail text should wrap rather than overflow the row"
+        );
+
+        let bounds = detail.rect().await?;
+        driver.watch_text_selection().await?;
+        detail
+            .drag_from_by(
+                -(bounds.width as i64 / 2) + 2,
+                -(bounds.height as i64 / 2) + 4,
+                60,
+                0,
+            )
+            .await?;
+        driver.drop_held().await?;
+        let (selected, drags) = driver.text_selection().await?;
+        ensure!(
+            !selected.trim().is_empty(),
+            "paginated history text could not be selected"
+        );
+        ensure!(drags == 0, "selecting history started a recording drag");
+
+        // A size no real check outcome produces on its own: force the cap
+        // well below the entry's natural height and confirm it actually
+        // clips instead of growing the row.
+        driver.set_style(&detail, "max-height", "20px").await?;
+        let capped = detail.rect().await?;
+        ensure!(
+            capped.height <= 24.0,
+            "a detail forced past its cap should stay clipped rather than \
+             grow the row: {}",
+            capped.height
+        );
+        driver.set_style(&detail, "max-height", "").await?;
+
+        driver
+            .snapshot(if wide {
+                "library-history-pagination-floating"
+            } else {
+                "library-history-pagination-docked"
+            })
+            .await?;
+    }
+
+    Ok(())
+}
