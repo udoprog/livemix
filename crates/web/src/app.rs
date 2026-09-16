@@ -50,6 +50,7 @@ pub(crate) enum Msg {
     SetDrag(Option<Drag>),
     JoinSession(SessionId),
     ChannelOpen(Result<ws::Channel, ws::Error>),
+    ChannelRetry,
 }
 
 impl From<ws::Error> for Msg {
@@ -58,6 +59,24 @@ impl From<ws::Error> for Msg {
         Msg::WebSocketError(error)
     }
 }
+
+/// **How often to retry opening the request channel while the socket stays
+/// `Open` but no channel has come back, in milliseconds.** A CONNECT that
+/// fails outright reaches `Msg::ChannelOpen(Err(_))`, but one whose response
+/// never arrives -- dropped on the way, or a server that never answers --
+/// invokes nothing at all; `Msg::ChannelRetry`'s ticker is what notices
+/// either case, since it does not wait for a callback that might not come.
+///
+/// See `channel_retry_tests` for the state-machine coverage this and
+/// `MAX_CHANNEL_ATTEMPTS` are held to.
+const CHANNEL_RETRY_MS: i32 = 2_000;
+
+/// **How many attempts one connection gets, the immediate one included,
+/// before recovery gives up until the next real reconnect.** Bounded so a
+/// channel that never opens goes quiet instead of retrying forever; a fresh
+/// `ws::State::Open` -- an actual reconnect, not a retry of this one -- resets
+/// the budget in `Msg::ConnectionUpdate`.
+const MAX_CHANNEL_ATTEMPTS: u32 = 5;
 
 /// Which part of the model an event touches.
 enum Changed {
@@ -222,6 +241,13 @@ impl Changed {
 pub(crate) struct App {
     service: ws::Service,
     open_channel: ws::Request,
+    /// Ticks `Msg::ChannelRetry` while the current connection has no open
+    /// channel yet. `None` once the channel opens or the attempt budget below
+    /// is spent, so a permanently failing channel stops on its own.
+    channel_retry: Option<Ticker>,
+    /// Attempts spent on the current connection, the immediate one on
+    /// `ws::State::Open` included. Reset to `0` on every fresh `Open`.
+    channel_attempts: u32,
     #[expect(dead_code, reason = "held so the connection state keeps arriving")]
     state_listener: ws::StateListener,
     #[expect(dead_code, reason = "held so the state broadcast keeps arriving")]
@@ -322,6 +348,21 @@ impl App {
             | api::ActionRefusal::Stale
             | api::ActionRefusal::Failed => "tracks-take-file-missing",
         })
+    }
+
+    /// Send one channel-open attempt over the socket, which must already be
+    /// `Open`. Replacing `open_channel` drops whatever attempt was pending --
+    /// `ws::Request` cancels on drop -- so a stale callback from an earlier
+    /// attempt can never land after a newer one has gone out, and at most one
+    /// channel is ever being opened at a time.
+    fn request_channel(&mut self, ctx: &Context<Self>) {
+        self.channel_attempts += 1;
+        self.open_channel = self
+            .service
+            .handle()
+            .channel()
+            .on_open(ctx.link().callback(Msg::ChannelOpen))
+            .send();
     }
 
     /// Put an error up as the toolbar's mark, and tell the server so it
@@ -535,6 +576,8 @@ impl Component for App {
         Self {
             service,
             open_channel: ws::Request::default(),
+            channel_retry: None,
+            channel_attempts: 0,
             state_listener,
             state_update,
             output_samples,
@@ -612,13 +655,17 @@ impl Component for App {
                 }
 
                 if self.open {
-                    self.open_channel = self
-                        .service
-                        .handle()
-                        .channel()
-                        .on_open(ctx.link().callback(Msg::ChannelOpen))
-                        .send();
+                    // A fresh `Open` is a new connection generation: whatever
+                    // budget and pending attempt an earlier one spent do not
+                    // carry over.
+                    self.channel_attempts = 0;
+                    self.request_channel(ctx);
+                    self.channel_retry =
+                        Some(Ticker::every(ctx, CHANNEL_RETRY_MS, || Msg::ChannelRetry));
                 } else {
+                    self.open_channel = ws::Request::default();
+                    self.channel_retry = None;
+                    self.channel_attempts = 0;
                     self.global.set_channel(ws::Channel::default());
                 }
 
@@ -627,7 +674,27 @@ impl Component for App {
             Msg::ChannelOpen(Err(error)) => self.raise_error(Error::from(error)),
             Msg::ChannelOpen(Ok(channel)) => {
                 self.global.set_channel(channel);
+                self.channel_retry = None;
+                self.channel_attempts = 0;
                 true
+            }
+            Msg::ChannelRetry => {
+                // The channel opened, or the socket moved on since this tick
+                // was scheduled -- either way there is nothing left to retry.
+                if !self.open || self.global.channel() != ws::ChannelId::NONE {
+                    self.channel_retry = None;
+                    return false;
+                }
+
+                if self.channel_attempts >= MAX_CHANNEL_ATTEMPTS {
+                    // Bounded: stop spinning on a channel that never opens.
+                    // Only a fresh `ws::State::Open` starts a new budget.
+                    self.channel_retry = None;
+                    return false;
+                }
+
+                self.request_channel(ctx);
+                false
             }
             Msg::StateUpdate(Err(error)) => self.raise_error(Error::from(error)),
             Msg::StateUpdate(Ok(packet)) => {
@@ -2174,5 +2241,258 @@ mod tests {
     fn an_active_learn_lapse_is_reported_but_manual_cancel_is_silent() {
         assert_eq!(midi_learn_lapse(true), Some(Message::MidiLearnTimedOut));
         assert_eq!(midi_learn_lapse(false), None);
+    }
+}
+
+/// A state-machine model of `Msg::ConnectionUpdate`/`Msg::ChannelOpen`/
+/// `Msg::ChannelRetry`'s bounded channel-open recovery, standing in for
+/// `App` and for `Global::when_open`/`Global::set_channel`'s queue the way
+/// `components::tracks::waveform`'s `Lane` stands in for `Tracks` --
+/// `App` needs a real `wasm_bindgen`/`web_sys` page (a live `ws::Service`, a
+/// `Context`, a real `Ticker`) and cannot be driven from a plain `#[test]`,
+/// so this reproduces its policy over plain values instead: a socket that
+/// stays `Open` throughout, a fixture standing in for the channel transport
+/// whose Nth attempt can go silent (lost, no callback ever fires -- the case
+/// a bare `Err` cannot represent), fail outright, or open, and a queue
+/// standing in for `Global`'s `pending`.
+///
+/// This is not a browser reproduction of the Firefox incident or of any
+/// other observed stall -- see the card (`54133097`) for what was actually
+/// checked before writing this: the source at `app.rs:604-631` (pre-fix)
+/// sent CONNECT exactly once per `Open` and never retried a failed or lost
+/// attempt, which these tests exercise directly against the fixed policy
+/// above rather than inheriting numbers from an unrelated model.
+#[cfg(test)]
+mod channel_retry_tests {
+    /// One simulated attempt's outcome. `Lost` is the case a real
+    /// `ws::Request` cannot signal on its own -- its callback simply never
+    /// fires -- which is exactly why recovery cannot wait for `Err` and has
+    /// to retry on a clock instead.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Outcome {
+        Lost,
+        Failed,
+        Opened,
+    }
+
+    /// Mirrors `App::channel_attempts`/`channel_retry` (`retrying`, here)
+    /// plus `Global`'s `channel`/`pending` (`queue`/`drained`), driven by
+    /// explicit calls standing in for `Msg::ConnectionUpdate(Open)`,
+    /// `Msg::ChannelRetry` ticks and broadcasts arriving independently of
+    /// either.
+    #[derive(Default)]
+    struct Model {
+        open: bool,
+        attempts: u32,
+        channel_open: bool,
+        retrying: bool,
+        queue: Vec<&'static str>,
+        drained: Vec<&'static str>,
+        broadcasts: u32,
+    }
+
+    impl Model {
+        fn new() -> Self {
+            Self::default()
+        }
+
+        /// `Msg::ConnectionUpdate(ws::State::Open)`: a new connection
+        /// generation, with its own attempt budget, and the immediate first
+        /// attempt `App::create`'s wiring sends right away.
+        fn connection_open(&mut self, outcomes: &[Outcome]) {
+            self.open = true;
+            self.attempts = 0;
+            self.channel_open = false;
+            self.retrying = true;
+            self.attempt(outcomes);
+        }
+
+        /// `App::request_channel`, resolved synchronously against the
+        /// fixture rather than asynchronously over `Msg::ChannelOpen` -- the
+        /// two ticks apart in these tests, since the model has no real
+        /// callback to wait on.
+        fn attempt(&mut self, outcomes: &[Outcome]) {
+            self.attempts += 1;
+
+            let outcome = outcomes
+                .get((self.attempts - 1) as usize)
+                .copied()
+                .unwrap_or(Outcome::Lost);
+
+            if outcome == Outcome::Opened {
+                self.channel_open = true;
+                self.retrying = false;
+                self.drained.extend(self.queue.drain(..));
+            }
+        }
+
+        /// One `Msg::ChannelRetry` tick from the retry `Ticker`.
+        fn retry_tick(&mut self, outcomes: &[Outcome]) {
+            if !self.retrying {
+                return;
+            }
+
+            if !self.open || self.channel_open {
+                self.retrying = false;
+                return;
+            }
+
+            if self.attempts >= super::MAX_CHANNEL_ATTEMPTS {
+                self.retrying = false;
+                return;
+            }
+
+            self.attempt(outcomes);
+        }
+
+        /// A global-state broadcast (`Msg::StateUpdate`), which keeps
+        /// arriving and advancing the desk whether or not the channel is
+        /// open -- it is not gated on `retry_tick` at all.
+        fn broadcast(&mut self) {
+            self.broadcasts += 1;
+        }
+
+        /// A controls send, a session join or a waveform ask
+        /// (`Global::when_open`): goes straight through once the channel is
+        /// open, or waits in `queue` until it is.
+        fn queue_action(&mut self, action: &'static str) {
+            if self.channel_open {
+                self.drained.push(action);
+            } else {
+                self.queue.push(action);
+            }
+        }
+    }
+
+    /// The first attempt is lost -- not merely `Err`, its callback never
+    /// fires at all -- while broadcasts keep advancing the desk and actions
+    /// keep queuing. A later bounded retry opens the channel and drains
+    /// everything that queued, exactly once: a second queued action goes
+    /// straight through afterward instead of joining a second drain.
+    #[test]
+    fn a_lost_first_attempt_is_retried_and_queued_work_resumes_exactly_once() {
+        let outcomes = [Outcome::Lost, Outcome::Opened];
+        let mut model = Model::new();
+
+        model.connection_open(&outcomes);
+        assert_eq!(model.attempts, 1);
+        assert!(
+            !model.channel_open,
+            "the first attempt was lost, not opened"
+        );
+
+        model.queue_action("controls");
+        model.queue_action("join_session");
+        model.queue_action("report_error");
+
+        for _ in 0..20 {
+            model.broadcast();
+        }
+        assert_eq!(
+            model.broadcasts, 20,
+            "broadcasts must keep arriving while the channel stays closed"
+        );
+        assert!(
+            model.drained.is_empty(),
+            "nothing queued may send before the channel opens"
+        );
+
+        model.retry_tick(&outcomes);
+        assert!(model.channel_open);
+        assert_eq!(model.attempts, 2);
+        assert_eq!(
+            model.drained,
+            vec!["controls", "join_session", "report_error"],
+            "the queue must drain in order, exactly once, the moment the channel opens"
+        );
+        assert!(model.queue.is_empty());
+
+        model.queue_action("second_waveform_ask");
+        assert_eq!(
+            model.drained,
+            vec![
+                "controls",
+                "join_session",
+                "report_error",
+                "second_waveform_ask"
+            ],
+            "an action queued after the channel is open must go straight through"
+        );
+
+        model.retry_tick(&outcomes);
+        assert_eq!(
+            model.attempts, 2,
+            "the ticker must have stopped retrying once the channel opened"
+        );
+    }
+
+    /// A channel that never opens -- every attempt lost -- must stop
+    /// retrying once the attempt budget is spent, however many ticks keep
+    /// arriving after that, rather than spinning forever.
+    #[test]
+    fn a_permanently_lost_channel_gives_up_without_spinning() {
+        // A mix of explicit failures and lost callbacks, neither of which
+        // ever opens the channel.
+        let outcomes = [
+            Outcome::Failed,
+            Outcome::Lost,
+            Outcome::Failed,
+            Outcome::Lost,
+            Outcome::Failed,
+        ];
+        let mut model = Model::new();
+
+        model.connection_open(&outcomes);
+        assert_eq!(model.attempts, 1);
+
+        for _ in 0..50 {
+            model.retry_tick(&outcomes);
+        }
+
+        assert_eq!(
+            model.attempts,
+            super::MAX_CHANNEL_ATTEMPTS,
+            "bounded: never more attempts than the budget, however many ticks arrive"
+        );
+        assert!(!model.channel_open);
+        assert!(
+            !model.retrying,
+            "give-up must stop the ticker outright, not just skip further attempts"
+        );
+        assert!(model.drained.is_empty());
+        assert_eq!(model.queue.len(), 0);
+    }
+
+    /// A permanently failing connection does not poison the next one: a real
+    /// reconnect (a fresh `Open`, not a retry of the same connection) starts
+    /// a new attempt budget and can still recover, draining whatever queued
+    /// across the whole failed connection exactly once.
+    #[test]
+    fn a_fresh_reconnect_resets_the_attempt_budget() {
+        let lost: [Outcome; 0] = [];
+        let mut model = Model::new();
+
+        model.connection_open(&lost);
+        for _ in 0..10 {
+            model.retry_tick(&lost);
+        }
+        assert_eq!(model.attempts, super::MAX_CHANNEL_ATTEMPTS);
+        assert!(!model.retrying);
+
+        model.queue_action("waveform_ask");
+
+        // The socket actually drops and a new one opens -- a new generation.
+        model.open = false;
+        model.channel_open = false;
+
+        let recovers = [Outcome::Opened];
+        model.connection_open(&recovers);
+
+        assert_eq!(
+            model.attempts, 1,
+            "a fresh Open must start a new budget rather than continuing the spent one"
+        );
+        assert!(model.channel_open);
+        assert_eq!(model.drained, vec!["waveform_ask"]);
     }
 }
