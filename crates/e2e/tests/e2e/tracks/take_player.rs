@@ -924,9 +924,14 @@ pub async fn a_players_state_survives_a_page_reload(
     ensure!(restored_playing, "reload did not restore the playing state");
 
     let restored_position = driver.find_one_by(POSITION).await?.text().await?;
+    let (elapsed, duration) = parse_position(&restored_position)?;
     ensure!(
-        !restored_position.starts_with("0:00"),
+        elapsed > 0.0,
         "reload restarted the take from zero instead of continuing it: {restored_position:?}"
+    );
+    ensure!(
+        elapsed < duration,
+        "reload reported a position past the take's own end: {restored_position:?}"
     );
 
     ensure!(driver.error_seen().await?.is_none());
@@ -1344,6 +1349,39 @@ async fn player_loaded(driver: &TestDriver) -> Result<(String, bool)> {
         .pressed()
         .await?;
     Ok((recording, playing))
+}
+
+/// Seconds out of one `h:mm:ss.mmm` reading, the same shape
+/// `crate::components::transport::timecode` renders. `h` and `mm` stay `"0"`
+/// and `"00"` for anything under an hour, so a take a few seconds long can
+/// never be told apart from its own start by matching against those digits
+/// -- this reads the number instead.
+fn parse_timecode(text: &str) -> Result<f64> {
+    let mut parts = text.trim().splitn(3, ':');
+    let hours: f64 = parts
+        .next()
+        .context("timecode has no hours field")?
+        .parse()
+        .context("timecode hours did not parse")?;
+    let minutes: f64 = parts
+        .next()
+        .context("timecode has no minutes field")?
+        .parse()
+        .context("timecode minutes did not parse")?;
+    let seconds: f64 = parts
+        .next()
+        .context("timecode has no seconds field")?
+        .parse()
+        .context("timecode seconds did not parse")?;
+    Ok(hours * 3600.0 + minutes * 60.0 + seconds)
+}
+
+/// The take player's `elapsed / duration` position readout, in seconds.
+fn parse_position(text: &str) -> Result<(f64, f64)> {
+    let (elapsed, duration) = text
+        .split_once('/')
+        .with_context(|| format!("position reading has no '/': {text:?}"))?;
+    Ok((parse_timecode(elapsed)?, parse_timecode(duration)?))
 }
 
 /// **The playlist plays through only once it is switched to.** Off, which is
