@@ -22,6 +22,11 @@ use super::format::{
 };
 use super::graph::Endpoint;
 
+#[inline]
+fn input_chunk_is_mismatch(samples: usize, duration: usize) -> bool {
+    samples != duration
+}
+
 /// One livemix port standing in the graph as a node of its own.
 pub(super) struct Device {
     pub(super) port: ApiPortId,
@@ -871,7 +876,7 @@ pub(super) fn cross_channel(
 
                 if samples.is_empty() {
                     health.input_inactive += 1;
-                } else if samples.len() != *len {
+                } else if input_chunk_is_mismatch(samples.len(), duration) {
                     health.input_size_mismatch += 1;
                 }
 
@@ -900,6 +905,23 @@ pub(super) fn cross_channel(
     }
 
     peers
+}
+
+#[cfg(test)]
+mod size_tests {
+    /// The input side is negotiated against the graph quantum, not against
+    /// the output buffer capacity. A device buffer may be shorter while the
+    /// input still delivered exactly one graph cycle; that is an output-size
+    /// fault, not a second input-size fault.
+    #[test]
+    fn input_size_is_compared_with_graph_duration() {
+        let duration = 64;
+        let output_capacity = 32;
+        let input_samples = 64;
+
+        assert!(!super::input_chunk_is_mismatch(input_samples, duration));
+        assert!(super::input_chunk_is_mismatch(output_capacity, duration));
+    }
 }
 
 #[cfg(test)]
