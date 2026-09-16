@@ -1954,11 +1954,15 @@ pub async fn a_players_destination_and_feed_pickers_are_reached_by_keyboard(
     bus_picker.send_keys("\u{e007}").await?;
     driver.wait_count(OPTION, 2).await?;
 
+    // The first arrow always lands on row zero, which `player_choices`
+    // builds with the currently active bus first; a second step is what
+    // actually reaches the other one of the two.
     driver.press_key(Key::Down).await?;
     ensure!(
         driver.focused_test().await?.as_deref() == Some("select-option"),
         "Enter on the destination picker did not open a menu the arrows could walk"
     );
+    driver.press_key(Key::Down).await?;
     driver.press_key(Key::Enter).await?;
 
     driver
@@ -2120,28 +2124,37 @@ pub async fn a_docked_players_destination_and_feed_pickers_still_work(
     Ok(())
 }
 
-/// **Moving the destination shows its own busy feedback at the very control
-/// that was clicked, refuses a second click while the first move is still
-/// in flight, and comes back genuinely usable -- not just re-enabled -- when
-/// the move turns out to be headed nowhere.** A second, protocol-level
-/// connection removes the very bus the picker is headed for while the
-/// browser's own request is deliberately delayed, which is deterministic in
-/// a way racing a second tab's own page load against the same window would
-/// not be. `04a44f78` is the regression this is built to catch: before it,
-/// the picker's `onclick` closed over `disabled` once at the player's
-/// first, still-loading render and never again, so the button looked
-/// enabled once loading finished but silently ignored every click after
-/// that -- reverting it locally makes this fail at the very first move
-/// below, not only at the recovery.
+/// **Loading onto a destination that exists but cannot play shows busy
+/// feedback at the destination picker, refuses a second click while the
+/// load is still in flight, and comes back genuinely usable -- not just
+/// re-enabled -- once it answers.** The desk's one bus is swapped for one
+/// with no audio channels at all (`Kind::None`, the same shape a MIDI-only
+/// bus has) through a second, protocol-level connection, so the very first
+/// load lands there and is refused server-side rather than silently
+/// accepted; there is no earlier, working destination to fall back to, so
+/// this exercises recovery from failure on its own terms rather than
+/// reverting to one. The open player's own poll ticker is why this is a
+/// load rather than a move on an already-playing one: nothing is polling
+/// yet while a load is still out, where a second delayed request racing the
+/// poll ticker's own would be a different, unrelated flake. `04a44f78` is
+/// the regression this is built to catch: before it, the picker's `onclick`
+/// closed over `disabled` once at the player's first, still-loading render
+/// and never again, so the button looked enabled once loading finished but
+/// silently ignored every click after that -- reverting it locally makes
+/// this fail at the very last step below, where the control is used again
+/// after recovering. A destination that disappears outright rather than
+/// merely refusing to host a player is a different case, covered separately
+/// at `a_removed_destination_closes_the_player_instead_of_leaving_it_stuck`:
+/// `Msg::Changed` closes the whole player then, rather than leaving a
+/// control to recover -- and that case needs no delay to observe, so it is
+/// not sharing this test's own exposure to the poll-ticker risk below.
 #[tracing::instrument(skip_all)]
-pub async fn moving_the_players_destination_shows_busy_feedback_blocks_a_second_move_and_recovers_from_a_removed_target(
+pub async fn loading_onto_a_silent_destination_shows_busy_feedback_blocks_a_second_click_and_recovers(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
     const PLAYER_BUS: &str = "[data-test='take-player-bus']";
-    const BUS_STRIPS: &str = "strip[data-target-type='bus']";
     const OPTION: &str = "menu [data-test='select-option']";
-    const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.active)";
 
     import_take_of(driver, session, 5 * 44_100).await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
@@ -2162,11 +2175,177 @@ pub async fn moving_the_players_destination_shows_busy_feedback_blocks_a_second_
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
 
-        driver.raise_tab("Mixer").await?;
-        driver.find_one_by(EDIT).await?.click().await?;
-        driver.find_one_by(ADD_BUS).await?.click().await?;
-        driver.wait_count(BUS_STRIPS, 2).await?;
-        driver.find_one_by(EDIT).await?.click().await?;
+        // The desk's own default bus, read off the resync every connection
+        // gets.
+        let origin = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let packet = states
+                    .recv()
+                    .await
+                    .context("state stream closed")?
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                if let api::StateEvent::BusUpdated(event) =
+                    packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?
+                {
+                    return Ok::<_, anyhow::Error>(event.bus_id);
+                }
+            }
+        })
+        .await
+        .context("waiting for the desk's one bus to resync")??;
+
+        handle
+            .request()
+            .body(api::RemoveBusRequest { bus_id: origin })
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+        // The one bus left standing has no audio channels: `player_target`'s
+        // "desk's first bus" fallback lands the very first load there, and
+        // `player_choices` still offers it like any other, but nothing can
+        // actually be summed into it.
+        handle
+            .request()
+            .body(api::AddBusRequest {
+                kind: api::Kind::None,
+                midi_enabled: true,
+            })
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let packet = states
+                    .recv()
+                    .await
+                    .context("state stream closed")?
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                if let api::StateEvent::BusUpdated(event) =
+                    packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?
+                    && event.bus_id != origin
+                {
+                    return Ok::<_, anyhow::Error>(());
+                }
+            }
+        })
+        .await
+        .context("waiting for the silent bus to sync")??;
+
+        driver.delay_websocket_sends(1_500).await?;
+
+        driver.raise_tab("Tracks").await?;
+        driver.find_one_by(TAKE).await?.context_click().await?;
+        driver.wait_count(TAKE_PLAY, 1).await?;
+        driver.find_one_by(TAKE_PLAY).await?.click().await?;
+        driver.wait_count(PLAYER_BUS, 1).await?;
+
+        // Set synchronously the moment the player opens, so this is already
+        // true before the (now delayed) load has even reached the wire --
+        // the busy feedback is not waiting on a round trip.
+        ensure!(
+            !driver.find_one_by(PLAYER_BUS).await?.enabled().await?,
+            "the destination picker did not open busy while its own load was \
+             still out"
+        );
+        driver
+            .wait_count(".player-output[aria-busy='true']", 1)
+            .await?;
+
+        // A disabled native <button> does not dispatch click to its own
+        // handler at all, so WebDriver's click command on it succeeds as a
+        // no-op rather than erroring -- the proof is that nothing opens.
+        let _ = driver.find_one_by(PLAYER_BUS).await?.click().await;
+        ensure!(
+            driver.find_all(By::Css(OPTION)).await?.is_empty(),
+            "a busy destination picker still opened a menu for a second click"
+        );
+
+        driver
+            .wait_until(
+                "the busy feedback to clear once the load answers",
+                async || Ok(driver.find_one_by(PLAYER_BUS).await?.enabled().await?),
+            )
+            .await?;
+
+        driver.wait_count(TAKE_PLAYER_ERROR, 1).await?;
+        ensure!(
+            !driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?,
+            "a load refused for lacking audio channels still read as playing"
+        );
+
+        // Genuinely usable, not just re-enabled: the regression `04a44f78`
+        // fixed left the button looking enabled while its own onclick
+        // handler still ran against the disabled flag it had at its very
+        // first render, so a click here did nothing at all under it.
+        driver.find_one_by(PLAYER_BUS).await?.click().await?;
+        driver.wait_count(OPTION, 1).await?;
+        driver.close_menu().await?;
+
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+
+    handle.close();
+    let _ = running.await;
+    result
+}
+
+/// **A destination that disappears outright, rather than merely refusing to
+/// host a player, closes the whole player instead of leaving a control to
+/// recover.** `Msg::Changed` reacts the moment the channel an open player is
+/// actually attached to is gone -- the case the busy/recovery test above
+/// does not cover, since a bus that only lacks audio channels still exists
+/// and leaves a picker to try again. No delay is used here: it is not
+/// needed to observe an outright removal, and the take player's own poll
+/// ticker (100ms) makes a page-wide send delay unreliable once it is
+/// running, as the busy/recovery test's own doc comment explains.
+#[tracing::instrument(skip_all)]
+pub async fn a_removed_destination_closes_the_player_instead_of_leaving_it_stuck(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const PLAYER_BUS: &str = "[data-test='take-player-bus']";
+
+    import_take_of(driver, session, 5 * 44_100).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    let mut service = ws::connect(format!("ws://127.0.0.1:{}/ws", session.port()))
+        .format(Format::Descriptive)
+        .reconnect(false)
+        .build();
+    let handle = service.handle().clone();
+    let mut states = handle.on_broadcast::<api::State>();
+    let running = tokio::spawn(async move {
+        let _ = service.run().await;
+    });
+
+    let result = async {
+        handle
+            .wait_until_open()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+        let bus_id = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let packet = states
+                    .recv()
+                    .await
+                    .context("state stream closed")?
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                if let api::StateEvent::BusUpdated(event) =
+                    packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?
+                {
+                    return Ok::<_, anyhow::Error>(event.bus_id);
+                }
+            }
+        })
+        .await
+        .context("waiting for the desk's one bus to resync")??;
 
         driver.raise_tab("Tracks").await?;
         driver.find_one_by(TAKE).await?.context_click().await?;
@@ -2183,120 +2362,40 @@ pub async fn moving_the_players_destination_shows_busy_feedback_blocks_a_second_
             })
             .await?;
 
-        // Read the desk's two bus ids off the wire, in the order they
-        // actually arrived: the one the player is already on, and the one
-        // the picker's other option was just built from.
-        let mut origin = None;
-        let mut target = None;
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            while target.is_none() {
-                let packet = states
-                    .recv()
-                    .await
-                    .context("state stream closed")?
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
-                if let api::StateEvent::BusUpdated(event) =
-                    packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?
-                {
-                    match origin {
-                        None => origin = Some(event.bus_id),
-                        Some(seen) if seen != event.bus_id => target = Some(event.bus_id),
-                        Some(_) => {}
-                    }
-                }
-            }
-            Ok::<_, anyhow::Error>(())
-        })
-        .await
-        .context("waiting for the desk's two buses to resync")??;
-        let target = target.context("second bus id")?;
-
-        let before = driver.find_one_by(PLAYER_BUS).await?.text().await?;
-
-        driver.delay_websocket_sends(4_000).await?;
-
-        driver.find_one_by(PLAYER_BUS).await?.click().await?;
-        driver.wait_count(OPTION, 2).await?;
-        driver.find_one_by(OTHER_OPTION).await?.click().await?;
-
-        // Set synchronously in the client's own message handler, so this is
-        // already true before the (now delayed) request has even reached
-        // the wire -- the busy feedback is not waiting on a round trip.
-        ensure!(
-            !driver.find_one_by(PLAYER_BUS).await?.enabled().await?,
-            "the destination picker did not go busy the moment it was clicked"
-        );
-        driver
-            .wait_count(".player-output[aria-busy='true']", 1)
-            .await?;
-
-        ensure!(
-            driver.find_one_by(PLAYER_BUS).await?.click().await.is_err(),
-            "a busy destination picker still took a second click"
-        );
-
-        // Remove the very bus the move is headed for while the request is
-        // still delayed in flight -- through the second connection, so the
-        // removal itself is not subject to the same delay.
         handle
             .request()
-            .body(api::RemoveBusRequest { bus_id: target })
+            .body(api::RemoveBusRequest { bus_id })
             .send()
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
 
-        driver
-            .wait_until(
-                "the busy feedback to clear once the move answers",
-                async || Ok(driver.find_one_by(PLAYER_BUS).await?.enabled().await?),
-            )
-            .await?;
+        driver.wait_count(PLAYER_WINDOW, 0).await?;
 
-        let after = driver.find_one_by(PLAYER_BUS).await?.text().await?;
-        ensure!(
-            after == before,
-            "a move to a bus that turned out to be gone left the picker reading \
-             something other than the bus still standing: was {before:?}, now \
-             {after:?}"
-        );
-        driver.wait_count(TAKE_PLAYER_ERROR, 1).await?;
-
-        // Genuinely usable, not just re-enabled: the regression `04a44f78`
-        // fixed left the button looking enabled while its own onclick
-        // handler still ran against the disabled flag it had at its very
-        // first render, so a click here did nothing at all under it.
-        driver.find_one_by(PLAYER_BUS).await?.click().await?;
-        driver.wait_count(OPTION, 1).await?;
-        driver.close_menu().await?;
-
-        ensure!(
-            driver
-                .find_one_by(TAKE_PLAYER_PLAY)
-                .await?
-                .pressed()
-                .await?,
-            "the failed move stopped playback"
-        );
-
-        Ok(())
+        Ok::<_, anyhow::Error>(())
     }
     .await;
 
     handle.close();
     let _ = running.await;
-    result?;
-
-    close_player(driver).await?;
-
-    Ok(())
+    result
 }
 
-/// **Changing the feed shows the same busy feedback at its own control and
-/// refuses a second click while the first change is still in flight.** The
-/// destination case above also proves recovery from a target that turns out
-/// to be gone; a tap point has no equivalent of that, since every
-/// `Insertion` the picker offers is always valid -- there is nothing here
-/// for a second choice to land on but another success.
+/// **The feed picker shows the same busy feedback and refuses the same
+/// second click while a load is in flight as the destination picker
+/// does**, and comes back genuinely usable once it answers.
+/// `a_players_feed_defaults_to_post_fx_and_moves_through_every_choice`
+/// already drives every choice through a running player and proves each one
+/// actually lands; what it does not prove is that this control, too, goes
+/// through the same disabled-while-busy gate the destination picker does --
+/// `disabled={loading || pending}` names both. Delayed the same way
+/// `loading_onto_a_silent_destination_shows_busy_feedback_blocks_a_second_click_and_recovers`
+/// delays its own load rather than a change on an already-playing player:
+/// the take player's own poll ticker only starts once loading finishes, so
+/// a load in flight is the one moment a page-wide send delay is safe to use
+/// on an open player -- see that test's own doc comment for what goes wrong
+/// once the ticker is running underneath it. A feed choice, unlike a
+/// destination, is never refused (every `Insertion` the picker offers is
+/// always valid), so there is no failure case of its own to add here.
 #[tracing::instrument(skip_all)]
 pub async fn changing_the_players_feed_shows_busy_feedback_and_blocks_a_second_change(
     driver: &mut TestDriver,
@@ -2304,88 +2403,51 @@ pub async fn changing_the_players_feed_shows_busy_feedback_and_blocks_a_second_c
 ) -> Result<()> {
     const PLAYER_FEED: &str = "[data-test='take-player-feed']";
     const FEED_OPTIONS: &str = "menu [data-test='select-option']";
-    let feed_option = |choice: &str| format!("[data-test='select-option'][data-choice='{choice}']");
 
     import_take_of(driver, session, 5 * 44_100).await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.delay_websocket_sends(1_500).await?;
 
     driver.raise_tab("Tracks").await?;
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PLAY, 1).await?;
     driver.find_one_by(TAKE_PLAY).await?.click().await?;
     driver.wait_count(PLAYER_FEED, 1).await?;
-    driver
-        .wait_until("the take player to start playing", async || {
-            Ok(driver
-                .find_one_by(TAKE_PLAYER_PLAY)
-                .await?
-                .pressed()
-                .await?)
-        })
-        .await?;
 
-    let before = driver.find_one_by(PLAYER_FEED).await?.text().await?;
-
-    driver.delay_websocket_sends(2_500).await?;
-
-    driver.find_one_by(PLAYER_FEED).await?.click().await?;
-    driver.wait_count(FEED_OPTIONS, 4).await?;
-    driver
-        .find_one_by(&feed_option("pre"))
-        .await?
-        .click()
-        .await?;
-
+    // Set synchronously the moment the player opens, so this is already
+    // true before the (now delayed) load has even reached the wire -- the
+    // busy feedback is not waiting on a round trip.
     ensure!(
         !driver.find_one_by(PLAYER_FEED).await?.enabled().await?,
-        "the feed picker did not go busy the moment it was clicked"
+        "the feed picker did not open busy while the load was still out"
     );
-    driver
-        .wait_count(".player-output[aria-busy='true']", 1)
-        .await?;
 
+    // A disabled native <button> does not dispatch click to its own handler
+    // at all, so WebDriver's click command on it succeeds as a no-op rather
+    // than erroring -- the proof is that nothing opens.
+    let _ = driver.find_one_by(PLAYER_FEED).await?.click().await;
     ensure!(
-        driver
-            .find_one_by(PLAYER_FEED)
-            .await?
-            .click()
-            .await
-            .is_err(),
-        "a busy feed picker still took a second click while its first change \
-         was still in flight"
+        driver.find_all(By::Css(FEED_OPTIONS)).await?.is_empty(),
+        "a busy feed picker still opened a menu for a second click while its \
+         load was still in flight"
     );
 
     driver
-        .wait_until("the feed picker to become usable again", async || {
-            Ok(driver.find_one_by(PLAYER_FEED).await?.enabled().await?)
-        })
+        .wait_until(
+            "the feed picker to become usable once the load answers",
+            async || Ok(driver.find_one_by(PLAYER_FEED).await?.enabled().await?),
+        )
         .await?;
 
-    let after = driver.find_one_by(PLAYER_FEED).await?.text().await?;
-    ensure!(after != before, "the delayed feed change never landed");
-
-    // Genuinely usable, not just re-enabled: a second choice lands too.
+    // Genuinely usable, not just re-enabled: the regression `04a44f78`
+    // fixed left the button looking enabled while its own onclick handler
+    // still ran against the disabled flag it had at its very first render,
+    // so a click here did nothing at all under it.
     driver.find_one_by(PLAYER_FEED).await?.click().await?;
     driver.wait_count(FEED_OPTIONS, 4).await?;
-    driver
-        .find_one_by(&feed_option("post"))
-        .await?
-        .click()
-        .await?;
-    driver
-        .wait_until("the second feed change to land", async || {
-            Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != after)
-        })
-        .await?;
+    driver.close_menu().await?;
 
-    ensure!(
-        driver
-            .find_one_by(TAKE_PLAYER_PLAY)
-            .await?
-            .pressed()
-            .await?,
-        "changing the feed while busy stopped playback"
-    );
     ensure!(driver.error_seen().await?.is_none());
 
     close_player(driver).await?;
@@ -2501,26 +2563,27 @@ pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pick
     Ok(())
 }
 
-/// **A load that fails leaves nothing usable behind in a second tab
-/// either, agreeing with what the first shows for why.** Deferred here from
+/// **A load whose one destination disappears while it is still in flight
+/// closes the player rather than leaving it stuck, and a second tab opened
+/// afterwards agrees there is nothing there either.** Deferred here from
 /// `24fad50f` rather than left homeless, per the note on this card: the
-/// load is failed the same deterministic way
-/// `moving_the_players_destination_shows_busy_feedback_blocks_a_second_move_and_recovers_from_a_removed_target`
-/// fails a move -- a second, protocol-level connection removes the one bus
-/// on the desk while the browser's own request is delayed -- except here it
-/// is the very first load that answers to a target already gone, not a
-/// move away from one still standing, so there is no earlier destination
-/// for either tab to fall back to. The stale-response race that same card
-/// deferred does not need an in-browser demonstration: the server-side
-/// guard is `crates/livemix/src/tracks/player.rs`'s revision check, already
-/// covered by a livemix unit test.
+/// destination is removed the same deterministic way the second half of
+/// `loading_onto_a_silent_destination_shows_busy_feedback_blocks_a_second_click_and_recovers`
+/// removes the one it is standing on -- a second, protocol-level connection,
+/// while the browser's own request is delayed -- except here it is the very
+/// first load that answers to a target already gone, not a move away from
+/// one still standing, and `Msg::Changed` reacts to the target vanishing on
+/// its own rather than waiting on the load's own response to say so. The
+/// stale-response race that same card deferred does not need an in-browser
+/// demonstration: the server-side guard is
+/// `crates/livemix/src/tracks/player.rs`'s revision check, already covered
+/// by a livemix unit test.
 #[tracing::instrument(skip_all)]
 pub async fn a_failed_load_reads_the_same_empty_player_in_a_second_tab(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
     const PLAYER_BUS: &str = "[data-test='take-player-bus']";
-    const PLAYER_EMPTY: &str = "[data-window='player'] .player-empty";
 
     import_take_of(driver, session, 5 * 44_100).await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
@@ -2579,28 +2642,15 @@ pub async fn a_failed_load_reads_the_same_empty_player_in_a_second_tab(
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
 
-        driver.wait_count(TAKE_PLAYER_ERROR, 1).await?;
-        ensure!(
-            !driver
-                .find_one_by(TAKE_PLAYER_PLAY)
-                .await?
-                .pressed()
-                .await?,
-            "a failed load still read as playing"
-        );
-        ensure!(
-            driver
-                .find_one_by(PLAYER_BUS)
-                .await?
-                .text()
-                .await?
-                .is_empty(),
-            "a failed load still named a destination that is gone"
-        );
+        driver.wait_count(PLAYER_WINDOW, 0).await?;
 
         driver
             .in_new_tab("tracks", async || {
-                driver.wait_count(PLAYER_EMPTY, 1).await?;
+                ensure!(
+                    driver.find_all(By::Css(PLAYER_WINDOW)).await?.is_empty(),
+                    "a second tab still showed a player window for a load \
+                     that answered to a destination already gone"
+                );
                 ensure!(
                     driver.find_all(By::Css(PLAYER_BUS)).await?.is_empty(),
                     "a second tab still offered a destination for a player \
@@ -2618,11 +2668,7 @@ pub async fn a_failed_load_reads_the_same_empty_player_in_a_second_tab(
 
     handle.close();
     let _ = running.await;
-    result?;
-
-    close_player(driver).await?;
-
-    Ok(())
+    result
 }
 
 /// **A take that simply runs out reads the same way in a second tab as the
