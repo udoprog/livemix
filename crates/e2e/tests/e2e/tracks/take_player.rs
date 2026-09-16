@@ -1640,6 +1640,11 @@ pub async fn a_library_recording_plays_in_the_take_player(
             Ok(recording == file && playing)
         })
         .await?;
+    // The busy spinners above are what this delay exists to prove; nothing
+    // past this point is about the load any more, and leaving every later
+    // send on this connection taxed by it is what timed out the playlist add
+    // below before this call existed.
+    driver.stop_delaying_websocket_sends().await?;
 
     driver.wait_count(TAKE_PLAYER_WAVE_DRAWN, 1).await?;
 

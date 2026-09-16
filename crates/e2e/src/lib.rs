@@ -1157,32 +1157,58 @@ impl TestDriver {
 
     /// Delay requests on the existing socket so dispatch feedback is observable.
     ///
-    /// This defers the call into the real `WebSocket.send`, not the delivery
-    /// of bytes a real send has already copied out -- a browser's own `send`
-    /// makes that copy synchronously, before a slow network ever gets a say,
-    /// so nothing on a real connection can rewrite what was already handed
-    /// off. This shim can, because until its deferred call actually runs it
-    /// is holding a live view over the caller's own memory rather than a
-    /// copy: musli-web's client reuses one scratch buffer for every request
-    /// and clears it the moment `send` returns, so delaying a send on a
-    /// connection something else keeps sending on -- the take player's poll
-    /// ticker, for one -- hands the deferred call bytes a later request has
-    /// since overwritten. The server sees that as a corrupt envelope and
-    /// tears the connection down, which is what a delayed poll surfaces as a
-    /// spurious failure toast rather than a slow one. Delay only a
-    /// connection that will not be asked to send again before `millis`
-    /// elapses.
+    /// This defers the call into the real `WebSocket.send`, which means it
+    /// must not defer with the caller's own bytes: `send_with_u8_array` hands
+    /// JS a raw view over wasm linear memory, not a copy, and musli-web's
+    /// client reuses one scratch buffer for every request, clearing it the
+    /// moment `send` returns. A connection something else keeps sending on
+    /// (the take player's poll ticker, for one) would otherwise overwrite
+    /// that memory before a long enough delay's deferred call ever reads it,
+    /// corrupting the frame it finally sends. `data.slice()` copies the
+    /// bytes out synchronously, before this function returns control to the
+    /// caller -- the same moment a real, un-shimmed `send()` would -- so the
+    /// delay only ever holds a snapshot, the way a slow network holds bytes
+    /// already handed off, never a live alias into memory the caller is free
+    /// to keep mutating.
     pub async fn delay_websocket_sends(&self, millis: u64) -> Result<()> {
         self.inner.execute(format!(
             "const inject = document.createElement('script'); \
              inject.textContent = `(() => {{ \
-                 const send = WebSocket.prototype.send; \
+                 WebSocket.__e2eOriginalSend = WebSocket.__e2eOriginalSend \
+                     || WebSocket.prototype.send; \
+                 const send = WebSocket.__e2eOriginalSend; \
                  WebSocket.prototype.send = function(data) {{ \
-                     setTimeout(() => {{ if (this.readyState === 1) send.call(this, data); }}, {millis}); \
+                     const copy = data && typeof data.slice === 'function' \
+                         ? data.slice() : data; \
+                     setTimeout(() => {{ if (this.readyState === 1) send.call(this, copy); }}, {millis}); \
                  }}; \
              }})();`; \
              document.documentElement.appendChild(inject); inject.remove();"
         ), Vec::new()).await?;
+        Ok(())
+    }
+
+    /// Undo [`Self::delay_websocket_sends`], now that whatever it was
+    /// installed to slow down has been observed. The patched `send` stays in
+    /// effect for the rest of the page's life otherwise, taxing every later
+    /// request on the same connection by the same delay -- fine for a test
+    /// that stops looking right after, a trap for one that keeps going and
+    /// pays it on every send from here to the next page load.
+    pub async fn stop_delaying_websocket_sends(&self) -> Result<()> {
+        self.inner
+            .execute(
+                "const inject = document.createElement('script'); \
+                 inject.textContent = `(() => { \
+                     if (WebSocket.__e2eOriginalSend) { \
+                         WebSocket.prototype.send = WebSocket.__e2eOriginalSend; \
+                         delete WebSocket.__e2eOriginalSend; \
+                     } \
+                 })();`; \
+                 document.documentElement.appendChild(inject); inject.remove();"
+                    .to_owned(),
+                Vec::new(),
+            )
+            .await?;
         Ok(())
     }
 
