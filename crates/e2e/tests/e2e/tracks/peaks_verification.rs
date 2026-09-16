@@ -67,6 +67,36 @@ async fn prefix(driver: &TestDriver) -> Result<Vec<(u64, f64, f64)>> {
     Ok(prefix)
 }
 
+/// Wait for the take's waveform canvas to have drawn at least `frames` of the
+/// recording, at whatever bucket resolution the browser actually measured.
+/// Zoom-aware peak resolution now depends on the lane's own on-screen width
+/// and device pixel ratio (see `Tracks::want_bucket`), so the exact bucket
+/// size an e2e run settles on is not something a test can hardcode the way a
+/// fixed column count once let it. Returns the bucket size actually drawn at,
+/// for the caller to check it did not change later.
+async fn wait_for_coverage(driver: &TestDriver, frames: u64) -> Result<u32> {
+    driver
+        .wait_until("the waveform canvas to cover the take", async || {
+            let Ok(canvas) = driver.find_one_by(".tracks-wave").await else {
+                return Ok(false);
+            };
+            let (Ok(bucket), Ok(count)) = (
+                canvas.attr("data-peak-bucket").await,
+                canvas.attr("data-peak-count").await,
+            ) else {
+                return Ok(false);
+            };
+            let (Ok(bucket), Ok(count)) = (bucket.parse::<u64>(), count.parse::<u64>()) else {
+                return Ok(false);
+            };
+            Ok(bucket > 0 && count.saturating_mul(bucket) >= frames)
+        })
+        .await?;
+
+    let canvas = driver.find_one_by(".tracks-wave").await?;
+    Ok(canvas.attr("data-peak-bucket").await?.parse()?)
+}
+
 /// A mono, 16-bit WAV of `frames` frames, one sample at a time from `sample_at`
 /// -- built the same way `Session::wav` builds its own fixtures, since this
 /// test needs a specific transient pattern that helper does not.
@@ -130,16 +160,11 @@ pub async fn a_quiet_bucket_append_preserves_the_earlier_transient(
         .parse()?;
 
     resize(session, snippet_id, 4096 * 1024).await?;
-    driver
-        .wait_count(
-            ".tracks-wave[data-peak-count='4096'][data-peak-bucket='1024']",
-            1,
-        )
-        .await?;
+    let bucket_before = wait_for_coverage(driver, 4096 * 1024).await?;
     let before = prefix(driver).await?;
     let transient = before
         .iter()
-        .find(|&&(frame, ..)| frame.abs_diff(101 * 1024) < 1024)
+        .find(|&&(frame, ..)| frame.abs_diff(101 * 1024) < u64::from(bucket_before))
         .copied();
     let Some((frame, top, bottom)) = transient else {
         anyhow::bail!("no drawn column near the transient's frame: {before:?}");
@@ -154,15 +179,15 @@ pub async fn a_quiet_bucket_append_preserves_the_earlier_transient(
     );
 
     resize(session, snippet_id, 4097 * 1024).await?;
-    driver
-        .wait_count(
-            ".tracks-wave[data-peak-count='4097'][data-peak-bucket='1024']",
-            1,
-        )
-        .await?;
+    let bucket_after = wait_for_coverage(driver, 4097 * 1024).await?;
+    ensure!(
+        bucket_after == bucket_before,
+        "the append changed the drawn resolution from {bucket_before} to {bucket_after} \
+         frames/bucket, so this run is not testing a same-resolution quiet append"
+    );
     ensure!(
         prefix(driver).await? == before,
-        "a quiet appended bucket changed the earlier polygon"
+        "a quiet appended bucket changed the earlier waveform"
     );
     ensure!(driver.error_seen().await?.is_none());
     Ok(())
