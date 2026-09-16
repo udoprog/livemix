@@ -951,7 +951,7 @@ impl<R: Read + Seek, S: Sample> Iterator for Samples<'_, R, S> {
 mod tests {
     use std::io::Cursor;
 
-    use super::{Reader, SampleFormat, WavSpec, Writer};
+    use super::{ChunkKind, LossItem, Reader, SampleFormat, WavSpec, Writer};
 
     fn spec(channels: u16, bits: u16, format: SampleFormat) -> WavSpec {
         WavSpec {
@@ -1098,6 +1098,37 @@ mod tests {
         );
     }
 
+    /// **Bytes that are neither a whole extra frame nor a valid chunk are
+    /// reported exactly as what they honestly are: an unidentified byte
+    /// count** -- never guessed at as a fabricated number of lost frames, and
+    /// never silently ignored either. The same fixture as
+    /// [`a_short_leftover_that_is_not_a_whole_frame_is_not_recovered`], this
+    /// time read for what it leaves behind rather than what it recovers.
+    #[test]
+    fn ambiguous_trailing_bytes_are_reported_honestly_rather_than_guessed_at() {
+        let spec = spec(2, 32, SampleFormat::Float);
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = Writer::new(&mut cursor, spec).unwrap();
+            for n in 0..10 {
+                writer.write_sample(n as f32).unwrap();
+            }
+            writer.finalize().unwrap();
+        }
+        let mut bytes = cursor.into_inner();
+        bytes.extend_from_slice(&[0, 1, 2]);
+        let reader = Reader::new(Cursor::new(bytes)).unwrap();
+
+        assert!(reader.unsupported_layout());
+        assert_eq!(
+            reader.repair_loss().items,
+            vec![LossItem::UnrecognizedTrailingBytes { bytes: 3 }],
+            "three stray bytes are neither a frame nor a chunk, and must be named as exactly \
+             that -- not a fabricated 'lost frame' count"
+        );
+        assert_eq!(reader.repair_loss().discarded_bytes(), 3);
+    }
+
     /// **A file whose header agrees with its own audio reports no
     /// mismatch** -- the ordinary case, and what every take this crate itself
     /// writes should always look like.
@@ -1191,8 +1222,9 @@ mod tests {
     }
 
     /// **A chunk this writer never places, ahead of the audio, marks the
-    /// layout unsupported** -- an imported file's `LIST` or `bext` chunk, for
-    /// instance, which a rewrite would silently drop.
+    /// layout unsupported and is itemized by id, kind and byte count** -- an
+    /// imported file's `LIST` or `bext` chunk, for instance, which a rewrite
+    /// would silently drop.
     #[test]
     fn an_extra_chunk_before_the_audio_is_unsupported() {
         let spec = spec(1, 32, SampleFormat::Float);
@@ -1210,10 +1242,20 @@ mod tests {
 
         let reader = Reader::new(Cursor::new(bytes)).unwrap();
         assert!(reader.unsupported_layout());
+        assert_eq!(
+            reader.repair_loss().items,
+            vec![LossItem::Chunk {
+                id: *b"LIST",
+                kind: ChunkKind::Info,
+                bytes: 12,
+            }]
+        );
+        assert_eq!(reader.repair_loss().discarded_bytes(), 12);
     }
 
     /// **A well-formed trailing chunk after the audio marks the layout
-    /// unsupported too** -- the same loss, just on the other side of `data`.
+    /// unsupported too** -- the same loss, just on the other side of `data`,
+    /// itemized the same way.
     #[test]
     fn a_trailing_chunk_after_the_audio_is_unsupported() {
         let spec = spec(1, 32, SampleFormat::Float);
@@ -1229,11 +1271,22 @@ mod tests {
 
         let reader = Reader::new(Cursor::new(bytes)).unwrap();
         assert!(reader.unsupported_layout());
+        assert_eq!(
+            reader.repair_loss().items,
+            vec![LossItem::Chunk {
+                id: *b"LIST",
+                kind: ChunkKind::Info,
+                bytes: 12,
+            }]
+        );
     }
 
     /// **A genuine, non-zero channel mask marks the layout unsupported** --
     /// this writer only ever produces a zeroed one, so a real mask can only
     /// have come from elsewhere, and a rewrite has nowhere to put it back.
+    /// Quantified as the mask field's own four bytes, never a fabricated
+    /// estimate -- semantic loss is explained by *what* it is, not inflated
+    /// in size to seem more important.
     #[test]
     fn a_real_channel_mask_is_unsupported() {
         let spec = spec(8, 32, SampleFormat::Float);
@@ -1251,5 +1304,49 @@ mod tests {
 
         let reader = Reader::new(Cursor::new(bytes)).unwrap();
         assert!(reader.unsupported_layout());
+        assert_eq!(
+            reader.repair_loss().items,
+            vec![LossItem::ChannelMask { mask: 0x3 }]
+        );
+        assert_eq!(reader.repair_loss().discarded_bytes(), 4);
+    }
+
+    /// **The same file, read twice, always yields the same token** -- and a
+    /// file whose loss plan differs (a second, different extra chunk) never
+    /// collides with the first's, which is what lets [`super::file::repair`]
+    /// tell "the file I previewed" from "some other file" apart.
+    #[test]
+    fn the_loss_token_is_stable_for_the_same_file_and_differs_for_a_different_one() {
+        let spec = spec(1, 32, SampleFormat::Float);
+
+        let fixture = |extra_id: &[u8; 4]| {
+            let mut cursor = Cursor::new(Vec::new());
+            let mut writer = Writer::new(&mut cursor, spec).unwrap();
+            writer.write_sample(0.5f32).unwrap();
+            writer.finalize().unwrap();
+            let mut bytes = cursor.into_inner();
+
+            let fmt_at = bytes.windows(4).position(|w| w == b"fmt ").unwrap();
+            let mut extra = extra_id.to_vec();
+            extra.extend_from_slice(&4u32.to_le_bytes());
+            extra.extend_from_slice(b"INFO");
+            bytes.splice(fmt_at..fmt_at, extra);
+            bytes
+        };
+
+        let a1 = Reader::new(Cursor::new(fixture(b"LIST"))).unwrap();
+        let a2 = Reader::new(Cursor::new(fixture(b"LIST"))).unwrap();
+        let b = Reader::new(Cursor::new(fixture(b"bext"))).unwrap();
+
+        assert_eq!(
+            a1.loss_token(),
+            a2.loss_token(),
+            "two reads of the same plan should agree"
+        );
+        assert_ne!(
+            a1.loss_token(),
+            b.loss_token(),
+            "a different chunk id is a different loss plan, and should not share a token"
+        );
     }
 }

@@ -1697,6 +1697,69 @@ mod tests {
             storage.write(&Path::new(DIR).join(name), &bytes).unwrap();
         }
 
+        /// The same wrapped fixture, with a *different* extra chunk than
+        /// [`write_wrapped_fixture_with_extra_chunk`] -- a `bext` alongside
+        /// the `LIST` rather than the `LIST` alone, standing in for the file
+        /// having changed (a second import, an edit from outside livemix)
+        /// since an earlier preview named its own loss.
+        fn write_wrapped_fixture_with_two_extra_chunks(storage: &Memory, name: &str, frames: u32) {
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            {
+                let mut writer = wav::Writer::new(&mut cursor, wav_spec()).unwrap();
+                for n in 0..frames * 2 {
+                    writer.write_sample(n as f32 / 100.0).unwrap();
+                }
+                writer.finalize().unwrap();
+            }
+
+            let mut bytes = cursor.into_inner();
+            let data_at = bytes.windows(4).position(|w| w == b"data").unwrap();
+            bytes[data_at + 4..data_at + 8].copy_from_slice(&8u32.to_le_bytes());
+
+            let fmt_at = bytes.windows(4).position(|w| w == b"fmt ").unwrap();
+            let mut extra = b"LIST".to_vec();
+            extra.extend_from_slice(&4u32.to_le_bytes());
+            extra.extend_from_slice(b"INFO");
+            extra.extend_from_slice(b"bext");
+            extra.extend_from_slice(&4u32.to_le_bytes());
+            extra.extend_from_slice(b"DESC");
+            bytes.splice(fmt_at..fmt_at, extra);
+
+            storage.write(&Path::new(DIR).join(name), &bytes).unwrap();
+        }
+
+        /// The same wrapped fixture, but for a four-channel take with a
+        /// genuine `WAVEFORMATEXTENSIBLE` channel mask -- standing in for an
+        /// imported multichannel file whose header also wrapped or went
+        /// stale.
+        fn write_wrapped_fixture_with_channel_mask(storage: &Memory, name: &str, frames: u32) {
+            let spec = wav::WavSpec {
+                channels: 4,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: wav::SampleFormat::Float,
+            };
+
+            let mut cursor = std::io::Cursor::new(Vec::new());
+            {
+                let mut writer = wav::Writer::new(&mut cursor, spec).unwrap();
+                for n in 0..frames * 4 {
+                    writer.write_sample(n as f32 / 100.0).unwrap();
+                }
+                writer.finalize().unwrap();
+            }
+
+            let mut bytes = cursor.into_inner();
+            let data_at = bytes.windows(4).position(|w| w == b"data").unwrap();
+            bytes[data_at + 4..data_at + 8].copy_from_slice(&8u32.to_le_bytes());
+
+            let fmt_at = bytes.windows(4).position(|w| w == b"fmt ").unwrap();
+            let mask_at = fmt_at + 8 + 20;
+            bytes[mask_at..mask_at + 4].copy_from_slice(&0x3u32.to_le_bytes());
+
+            storage.write(&Path::new(DIR).join(name), &bytes).unwrap();
+        }
+
         /// Write an ordinary, healthy take of `frames` stereo frames.
         fn write_healthy_fixture(storage: &Memory, name: &str, frames: u32) {
             let path = Path::new(DIR).join(name);
@@ -1993,6 +2056,98 @@ mod tests {
             .unwrap();
             store_peaks(&storage, Path::new(DIR), "take", &peaks).unwrap();
             assert!(storage.read(&peaks_path(Path::new(DIR), "take")).is_ok());
+        }
+
+        /// **A genuine channel mask combines with a header mismatch just
+        /// like an extra chunk does** -- quantified honestly (four bytes,
+        /// the mask field alone) and explicitly repairable by naming the
+        /// token back.
+        #[test]
+        fn a_channel_mask_is_previewed_and_explicitly_repairable() {
+            let storage = Memory::new();
+            write_wrapped_fixture_with_channel_mask(&storage, "masked.wav", 50);
+
+            let result = check(&storage, Path::new(DIR), "masked.wav", 50).unwrap();
+            assert!(!result.needs_rewrite());
+
+            let (loss, token) = result.loss_preview().expect("a loss preview");
+            assert_eq!(loss.items, vec![wav::LossItem::ChannelMask { mask: 0x3 }]);
+            assert_eq!(
+                loss.discarded_bytes(),
+                4,
+                "a channel mask is quantified as the mask field's own width, never a fabricated \
+                 estimate: {loss:?}"
+            );
+
+            assert!(
+                repair(&storage, Path::new(DIR), "masked.wav", None).is_err(),
+                "an ordinary repair must not touch a file with a real channel mask"
+            );
+
+            let frames = repair(&storage, Path::new(DIR), "masked.wav", Some(token))
+                .expect("the exact accepted token should be honored");
+            assert_eq!(frames, 50);
+
+            let reader = open(&storage, &Path::new(DIR).join("masked.wav")).unwrap();
+            assert!(
+                !reader.unsupported_layout(),
+                "the rewrite should have replaced the mask with the writer's own zeroed one"
+            );
+        }
+
+        /// **Declining leaves the file untouched, and a file that changes
+        /// after a preview invalidates it** -- an approval is bound to the
+        /// exact file it was taken from, not to the recording in general.
+        #[test]
+        fn declining_leaves_the_file_untouched_and_a_changed_file_invalidates_approval() {
+            let storage = Memory::new();
+            write_wrapped_fixture_with_extra_chunk(&storage, "extra.wav", 50);
+            let original = storage.read(&Path::new(DIR).join("extra.wav")).unwrap();
+
+            let first = check(&storage, Path::new(DIR), "extra.wav", 50).unwrap();
+            let (_, first_token) = first.loss_preview().expect("a loss preview");
+
+            // Declining -- an ordinary repair, or simply doing nothing --
+            // leaves the file exactly as it was.
+            assert!(repair(&storage, Path::new(DIR), "extra.wav", None).is_err());
+            assert_eq!(
+                storage.read(&Path::new(DIR).join("extra.wav")).unwrap(),
+                original,
+                "declining must not change a single byte of the file"
+            );
+
+            // The file changes underneath that approval -- a second,
+            // different extra chunk, standing in for a second import or an
+            // edit made from outside livemix.
+            write_wrapped_fixture_with_two_extra_chunks(&storage, "extra.wav", 50);
+            let changed = storage.read(&Path::new(DIR).join("extra.wav")).unwrap();
+            assert_ne!(
+                changed, original,
+                "the fixture should have actually changed"
+            );
+
+            let stale = repair(&storage, Path::new(DIR), "extra.wav", Some(first_token));
+            assert!(
+                stale
+                    .as_ref()
+                    .err()
+                    .is_some_and(super::super::is_stale_loss_preview),
+                "an approval taken before the file changed must not carry over: {stale:?}"
+            );
+            assert_eq!(
+                storage.read(&Path::new(DIR).join("extra.wav")).unwrap(),
+                changed,
+                "a refused repair must leave the (changed) file exactly as it was"
+            );
+
+            // The fresh preview's own token still works.
+            let second = check(&storage, Path::new(DIR), "extra.wav", 50).unwrap();
+            let (_, second_token) = second.loss_preview().expect("a loss preview");
+            assert_ne!(
+                first_token, second_token,
+                "a different loss plan should not share the earlier token"
+            );
+            assert!(repair(&storage, Path::new(DIR), "extra.wav", Some(second_token)).is_ok());
         }
     }
 }
