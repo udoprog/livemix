@@ -26,7 +26,7 @@ use super::{
     TakeLocation, Ticker, WindowManager, args, classes, html, player_choices, player_target,
     timecode,
 };
-use crate::components::{EntityTable, Swatch, Switch};
+use crate::components::{EntityTable, Swatch, Switch, TapSelect};
 use crate::error::{Error, Message};
 use crate::state::recording_player_target;
 
@@ -89,11 +89,27 @@ pub(super) struct PlayerOpen {
     pub(super) pending: Option<api::TakePlayerCommand>,
     revision: u64,
     queued_seek: Option<u64>,
+    /// The load this open answers to, echoed back from the server on every
+    /// [`api::TakePlayerState`] -- carried on `Control`/`Move` requests so a
+    /// stale one from before a reload or a move cannot reach whatever is
+    /// running now. Zero until a first answer names one, which is also the
+    /// sentinel a request reads as "no expectation yet".
+    load_revision: u64,
 }
 
 impl PlayerOpen {
     pub(super) fn target(&self) -> api::TrackTarget {
         self.target
+    }
+
+    /// Where playback currently sums in, as last answered -- the default
+    /// while nothing has answered yet, same as an unloaded player resolves to
+    /// server-side.
+    pub(super) fn feed(&self) -> api::Insertion {
+        self.state
+            .as_ref()
+            .map(|state| state.insertion)
+            .unwrap_or_default()
     }
 
     fn begin_command(&mut self, command: api::TakePlayerCommand) -> Option<u64> {
@@ -125,7 +141,7 @@ impl WindowManager {
     /// nothing to fall further back to but the same derived answer a fresh
     /// player would have used.
     pub(super) fn effective_player_target(&self, item: PlayerItem) -> Option<api::TrackTarget> {
-        if let Some(target) = self.player_target_choice
+        if let Some(target) = self.aim_of(WindowKind::Player, |ui| ui.player_target)
             && target_exists(&self.global, target)
         {
             return Some(target);
@@ -147,13 +163,24 @@ impl WindowManager {
         player_target(&self.global, track)
     }
 
+    /// Where a fresh load sums in when nobody has chosen a feed yet this
+    /// session: the feed chosen by hand earlier, remembered the same way
+    /// [`WindowManager::effective_player_target`] remembers a destination, or
+    /// [`api::Insertion::Unknown`] for the server to resolve to its own
+    /// default.
+    fn effective_player_feed(&self) -> api::Insertion {
+        self.aim_of(WindowKind::Player, |ui| Some(ui.player_feed))
+            .unwrap_or_default()
+    }
+
     /// Move the open player onto a different channel, in place: it stays on
-    /// the same take, only what it plays into changes. Remembered for the
-    /// rest of the session, so the next take played opens on this channel
-    /// rather than back on whatever it would have been derived to. The
-    /// waveform comes across with it, since it is the same take's peaks;
-    /// starting a fresh one would blank the bar and ask again for what is
-    /// already drawn.
+    /// the same take, at the same position and playing/paused state, only
+    /// what it plays into changes -- the server relocates the same running
+    /// player rather than reloading it, so this is never an unintended
+    /// restart or a moment of duplicate playback. Remembered for the rest of
+    /// the session (and across a reload, see [`WindowManager::restore_player`]),
+    /// so the next take played opens on this channel rather than back on
+    /// whatever it would have been derived to.
     pub(super) fn set_player_target(
         &mut self,
         ctx: &Context<Self>,
@@ -170,52 +197,56 @@ impl WindowManager {
             return false;
         }
 
-        let item = player.item;
         let old_target = player.target;
+        let load_revision = player.load_revision;
 
-        let Some(path) = self.item_file(item) else {
-            return false;
-        };
-
-        let Some(previous) = self.player.take() else {
-            return false;
-        };
-
-        self.global.control_take_player(
-            old_target,
-            api::TakePlayerCommand::Unload,
-            Callback::noop(),
-        );
-
-        self.player_target_choice = Some(target);
-        self.global
-            .set_player_loading(self.item_recording(item).map(|(id, _)| id));
+        let id = self.find_or_create(WindowKind::Player);
+        if let Some(ui) = self.ui_mut(id) {
+            ui.player_target = Some(target);
+        }
+        self.persist_dirty();
 
         self.player_token = self.player_token.wrapping_add(1);
         let token = self.player_token;
 
-        self.player = Some(PlayerOpen {
-            item,
-            target,
-            token,
-            state: None,
-            error: None,
-            waveform: previous.waveform,
-            loading: true,
-            retrying: false,
-            pending: None,
-            revision: 0,
-            queued_seek: None,
-        });
+        let Some(player) = &mut self.player else {
+            return false;
+        };
+        player.target = target;
+        player.loading = true;
+        player.token = token;
 
         self.player_ticker = Some(Ticker::every(ctx, POLL_MS, || Msg::PlayerPoll));
 
-        self.global.load_take_player(
+        self.global.move_take_player(
+            old_target,
             target,
-            path,
+            load_revision,
             ctx.link()
-                .callback(move |response| Msg::PlayerLoaded(token, response)),
+                .callback(move |response| Msg::PlayerMoved(token, response)),
         );
+
+        true
+    }
+
+    /// Change where on the destination's own chain playback sums in, without
+    /// touching position or the playing/paused state -- a re-feed in place
+    /// through the same command path Play/Stop/Seek use, not a reload.
+    /// Remembered the same way a destination choice is.
+    pub(super) fn set_player_feed(&mut self, ctx: &Context<Self>, feed: api::Insertion) -> bool {
+        let id = self.find_or_create(WindowKind::Player);
+        let Some(ui) = self.ui_mut(id) else {
+            return false;
+        };
+        if ui.player_feed == feed {
+            return false;
+        }
+        ui.player_feed = feed;
+        self.persist_dirty();
+
+        if self.player.is_some() {
+            self.control_player(ctx, api::TakePlayerCommand::SetInsertion(feed));
+        }
 
         true
     }
@@ -283,8 +314,9 @@ impl WindowManager {
     }
 
     /// Open a player on one take or recording, loaded onto `target` and set
-    /// playing. Replaces whatever player was already open, on this channel or
-    /// another.
+    /// playing, at the feed remembered from earlier this session (see
+    /// [`WindowManager::effective_player_feed`]). Replaces whatever player
+    /// was already open, on this channel or another.
     pub(super) fn open_player(
         &mut self,
         ctx: &Context<Self>,
@@ -295,7 +327,16 @@ impl WindowManager {
             return false;
         };
 
+        let feed = self.effective_player_feed();
+
         self.close_player();
+
+        let id = self.find_or_create(WindowKind::Player);
+        if let Some(ui) = self.ui_mut(id) {
+            ui.player_item = Some(item);
+            ui.player_target = Some(target);
+        }
+        self.persist_dirty();
 
         self.player_token = self.player_token.wrapping_add(1);
         let token = self.player_token;
@@ -312,6 +353,7 @@ impl WindowManager {
             pending: None,
             revision: 0,
             queued_seek: None,
+            load_revision: 0,
         });
 
         self.global
@@ -322,11 +364,89 @@ impl WindowManager {
         self.global.load_take_player(
             target,
             path,
+            feed,
             ctx.link()
                 .callback(move |response| Msg::PlayerLoaded(token, response)),
         );
 
         true
+    }
+
+    /// Re-attach the player window to whatever its channel's transient
+    /// player is already doing, after a reload or a reconnect -- a poll,
+    /// never a fresh load, so restoring a view never itself unloads,
+    /// restarts or duplicates playback and never invents playback after a
+    /// server restart. If nothing answers back as still running there (the
+    /// server was restarted, or somebody unloaded it from another view since)
+    /// the window opens empty rather than reloading the file on its own.
+    pub(super) fn restore_player(&mut self, ctx: &Context<Self>) -> bool {
+        if self.player.is_some() {
+            return false;
+        }
+
+        let Some((item, target)) = self.aim_of(WindowKind::Player, |ui| {
+            Some((ui.player_item?, ui.player_target?))
+        }) else {
+            return false;
+        };
+
+        if !target_exists(&self.global, target) {
+            return false;
+        }
+
+        self.player_token = self.player_token.wrapping_add(1);
+        let token = self.player_token;
+
+        self.player = Some(PlayerOpen {
+            item,
+            target,
+            token,
+            state: None,
+            error: None,
+            waveform: PlayerWaveform::default(),
+            loading: true,
+            retrying: false,
+            pending: None,
+            revision: 0,
+            queued_seek: None,
+            load_revision: 0,
+        });
+
+        self.player_ticker = Some(Ticker::every(ctx, POLL_MS, || Msg::PlayerPoll));
+
+        self.global.take_player(
+            target,
+            ctx.link()
+                .callback(move |response| Msg::PlayerRestored(token, response)),
+        );
+
+        true
+    }
+
+    /// Take the answer restoring a player asked for. Nothing running there
+    /// any more reads as a clean, empty player rather than a reason to load
+    /// the file itself back onto it.
+    pub(super) fn player_restored(
+        &mut self,
+        ctx: &Context<Self>,
+        token: u64,
+        response: api::TakePlayerResponse,
+    ) -> bool {
+        let Some(player) = &mut self.player else {
+            return false;
+        };
+        if player.token != token {
+            return false;
+        }
+        player.loading = false;
+
+        if response.player.is_none() {
+            self.player = None;
+            self.player_ticker = None;
+            return true;
+        }
+
+        self.apply_player_state(ctx, token, response)
     }
 
     /// Shut the player and unload its channel, so a channel never keeps a
@@ -343,6 +463,7 @@ impl WindowManager {
         self.global.control_take_player(
             player.target,
             api::TakePlayerCommand::Unload,
+            player.load_revision,
             Callback::noop(),
         );
 
@@ -395,15 +516,34 @@ impl WindowManager {
 
         let target = player.target;
         let token = player.token;
+        let load_revision = player.load_revision;
 
         self.global.control_take_player(
             target,
             command,
+            load_revision,
             ctx.link()
                 .callback(move |response| Msg::PlayerControlled(token, revision, response)),
         );
 
         true
+    }
+
+    pub(super) fn player_moved(
+        &mut self,
+        ctx: &Context<Self>,
+        token: u64,
+        response: api::TakePlayerResponse,
+    ) -> bool {
+        let Some(player) = &mut self.player else {
+            return false;
+        };
+        if player.token != token {
+            return false;
+        }
+        player.loading = false;
+        self.global.set_player_loading(None);
+        self.apply_player_state(ctx, token, response)
     }
 
     pub(super) fn player_loaded(
@@ -495,7 +635,7 @@ impl WindowManager {
         token: u64,
         response: api::TakePlayerResponse,
     ) -> bool {
-        let Some(player) = &mut self.player else {
+        let Some(player) = &self.player else {
             return false;
         };
 
@@ -512,6 +652,34 @@ impl WindowManager {
         // or the other, gets to say what the error is; otherwise the next
         // poll after a load failure would silently clear it again.
         let answered = response.player.is_some() || response.error.is_some();
+
+        // Adopt the feed the load actually answers with -- an explicit
+        // choice made from another view, or the server's own default when
+        // nobody had chosen one -- so every view sharing this session agrees
+        // on it rather than one silently overwriting what another just set.
+        if let Some(state) = &response.player {
+            let differs = self
+                .aim_of(WindowKind::Player, |ui| {
+                    Some(ui.player_feed != state.insertion)
+                })
+                .unwrap_or(false);
+
+            if differs {
+                let id = self.find_or_create(WindowKind::Player);
+                if let Some(ui) = self.ui_mut(id) {
+                    ui.player_feed = state.insertion;
+                }
+                self.persist_dirty();
+            }
+        }
+
+        let Some(player) = &mut self.player else {
+            return false;
+        };
+
+        if let Some(state) = &response.player {
+            player.load_revision = state.revision;
+        }
 
         player.state = response.player;
 
@@ -745,6 +913,16 @@ impl WindowManager {
                         test="take-player-bus"
                         onchange={link.callback(Msg::SetPlayerTarget)} />
                     if loading { {player_icon("arrow-path", true)} }
+                </div>
+                <div class="player-output" aria-busy={pending.to_string()}>
+                    <span>{self.l10n.text("tracks-take-player-feed")}</span>
+                    <TapSelect
+                        current={player.feed()}
+                        prompt={self.l10n.text("tracks-take-player-feed")}
+                        disabled={loading || pending}
+                        test="take-player-feed"
+                        onchange={link.callback(Msg::SetPlayerFeed)} />
+                    if pending { {player_icon("arrow-path", true)} }
                 </div>
                 {self.playlist_view(ctx)}
             </div>
@@ -1095,6 +1273,7 @@ mod tests {
             pending: None,
             revision: 0,
             queued_seek: None,
+            load_revision: 0,
         }
     }
 
@@ -1179,6 +1358,8 @@ mod tests {
             position,
             playing,
             rate_mismatch: false,
+            insertion: api::Insertion::PostFaderEffects,
+            revision: 1,
         }
     }
 

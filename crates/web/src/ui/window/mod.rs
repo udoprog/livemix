@@ -778,6 +778,26 @@ struct WinUi {
     /// loaded plays to its end, rather than stopping there. Off unless
     /// somebody switches it on.
     play_through: bool,
+    /// **What the player has open, for the rest of the session and across a
+    /// reload.** Persisted and synchronized the same way `playlist` and
+    /// `play_through` already are, so every view sharing this desk session
+    /// agrees on the current recording/take, its destination and its feed
+    /// rather than each tab holding its own. Restoring a view from this reads
+    /// the still-running server-side player back (a poll, not a fresh load),
+    /// so mounting or reloading a view never itself unloads or restarts
+    /// playback; see [`WindowManager::restore_player`].
+    player_item: Option<PlayerItem>,
+    /// The channel the take player is pointed at, or was last pointed at by
+    /// hand. Not the track's own config -- a track already has
+    /// `playback_insertion` and `feed`, and this is neither: it is a property
+    /// of the player window itself. Left in place (never cleared) once its
+    /// channel is gone -- a lookup against it just falls through to whatever
+    /// the player would have opened on anyway.
+    player_target: Option<api::TrackTarget>,
+    /// The insertion point playback is fed into `player_target`'s chain at.
+    /// Defaults to [`api::Insertion::PostFaderEffects`] the same way a
+    /// never-written [`api::Insertion`] does everywhere else.
+    player_feed: api::Insertion,
     routing_kinds: RoutingKinds,
     routing_open: BTreeSet<Opened>,
     dsp_view: DspView,
@@ -812,6 +832,9 @@ impl Default for WinUi {
             session_target: None,
             playlist: Vec::new(),
             play_through: false,
+            player_item: None,
+            player_target: None,
+            player_feed: api::Insertion::default(),
             routing_kinds: RoutingKinds::default(),
             routing_open: BTreeSet::new(),
             dsp_view: DspView::default(),
@@ -962,10 +985,13 @@ pub(crate) enum Msg {
     Close(WindowKind),
     WebSocketError(ws::Error),
     SetPlayerTarget(api::TrackTarget),
+    SetPlayerFeed(api::Insertion),
     PlayerControl(api::TakePlayerCommand),
     PlayerPoll,
     PlayerState(u64, u64, api::TakePlayerResponse),
     PlayerLoaded(u64, api::TakePlayerResponse),
+    PlayerMoved(u64, api::TakePlayerResponse),
+    PlayerRestored(u64, api::TakePlayerResponse),
     PlayerControlled(u64, u64, api::TakePlayerResponse),
     PlayerRetry,
     PlayerPeaks(u64, Option<PeaksTail>),
@@ -1069,14 +1095,6 @@ pub(crate) struct WindowManager {
     player_asked: u64,
     /// The same for a press adding a take to the playlist.
     playlist_asked: u64,
-    /// **The channel the take player was last pointed at by hand, for the
-    /// rest of this session.** Not the track's own config -- a track already
-    /// has `playback_insertion` and `feed`, and this is neither: it is a
-    /// property of the player window itself, for as long as the app stays
-    /// open. It outlives any one player closing, and is left in place (never
-    /// cleared) once its channel is gone -- a lookup against it just falls
-    /// through to whatever the player would have opened on anyway.
-    player_target_choice: Option<api::TrackTarget>,
 }
 
 impl WindowManager {
@@ -1973,7 +1991,6 @@ impl Component for WindowManager {
             player_token: 0,
             player_asked,
             playlist_asked,
-            player_target_choice: None,
         };
         manager.load_layout();
 
@@ -2029,6 +2046,7 @@ impl Component for WindowManager {
         }
 
         self.load_layout();
+        self.restore_player(ctx);
         true
     }
 
@@ -2883,12 +2901,15 @@ impl Component for WindowManager {
                 false
             }
             Msg::SetPlayerTarget(target) => self.set_player_target(ctx, target),
+            Msg::SetPlayerFeed(feed) => self.set_player_feed(ctx, feed),
             Msg::PlayerControl(command) => self.control_player(ctx, command),
             Msg::PlayerPoll => self.poll_player(ctx),
             Msg::PlayerState(token, revision, response) => {
                 self.player_polled(ctx, token, revision, response)
             }
             Msg::PlayerLoaded(token, response) => self.player_loaded(ctx, token, response),
+            Msg::PlayerMoved(token, response) => self.player_moved(ctx, token, response),
+            Msg::PlayerRestored(token, response) => self.player_restored(ctx, token, response),
             Msg::PlayerControlled(token, revision, response) => {
                 self.player_controlled(ctx, token, revision, response)
             }

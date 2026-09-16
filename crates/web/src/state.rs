@@ -6246,11 +6246,15 @@ impl Global {
         );
     }
 
-    /// Load a take's WAV onto a channel's transient player, initially stopped.
+    /// Load a take's WAV onto a channel's transient player, initially stopped,
+    /// summed in at `insertion` -- [`api::Insertion::Unknown`] for no explicit
+    /// choice, which the desk resolves to Post-FX the same way an unset direct
+    /// out does.
     pub(crate) fn load_take_player(
         &self,
         target: TrackTarget,
         path: String,
+        insertion: api::Insertion,
         on_state: Callback<api::TakePlayerResponse>,
     ) {
         self.when_open(move |state| {
@@ -6263,7 +6267,11 @@ impl Global {
                 .channel
                 .borrow()
                 .request()
-                .body(api::LoadTakePlayerRequest { target, path })
+                .body(api::LoadTakePlayerRequest {
+                    target,
+                    path,
+                    insertion,
+                })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else {
@@ -6350,11 +6358,15 @@ impl Global {
         });
     }
 
-    /// Play, pause, restart or unload a channel's transient player.
+    /// Play, pause, restart, unload or re-feed a channel's transient player.
+    /// `revision` is the load this command answers to -- see
+    /// [`api::ControlTakePlayerRequest::revision`] -- and 0 accepts whatever is
+    /// currently there, for a caller that has not read one back yet.
     pub(crate) fn control_take_player(
         &self,
         target: TrackTarget,
         command: api::TakePlayerCommand,
+        revision: u64,
         on_state: Callback<api::TakePlayerResponse>,
     ) {
         self.when_open(move |state| {
@@ -6367,7 +6379,11 @@ impl Global {
                 .channel
                 .borrow()
                 .request()
-                .body(api::ControlTakePlayerRequest { target, command })
+                .body(api::ControlTakePlayerRequest {
+                    target,
+                    command,
+                    revision,
+                })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else {
@@ -6384,6 +6400,55 @@ impl Global {
                                 // not a log entry of its own, so a retry that
                                 // keeps hitting this is not a fresh row every
                                 // time.
+                                on_state.emit(api::TakePlayerResponse {
+                                    player: None,
+                                    error: Some(api::TakePlayerError::Failed),
+                                });
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// Relocate an already-loaded player to a different destination without
+    /// unloading it, so its position and playing/paused state ride along
+    /// instead of restarting.
+    pub(crate) fn move_take_player(
+        &self,
+        from: TrackTarget,
+        to: TrackTarget,
+        revision: u64,
+        on_state: Callback<api::TakePlayerResponse>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::MoveTakePlayerRequest { from, to, revision })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::TakePlayerResponse>()) {
+                            Ok(response) => on_state.emit(response),
+                            Err(_error) => {
+                                // Same reasoning as the sibling requests above.
                                 on_state.emit(api::TakePlayerResponse {
                                     player: None,
                                     error: Some(api::TakePlayerError::Failed),

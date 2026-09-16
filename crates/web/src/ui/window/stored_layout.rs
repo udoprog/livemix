@@ -306,6 +306,12 @@ pub(super) struct StoredWindow {
     #[musli(default, skip_encoding_if = is_default)]
     play_through: bool,
     #[musli(default, skip_encoding_if = is_default)]
+    player_item: Option<String>,
+    #[musli(default, skip_encoding_if = is_default)]
+    player_target: Option<api::TrackTarget>,
+    #[musli(default, skip_encoding_if = is_default)]
+    player_feed: api::Insertion,
+    #[musli(default, skip_encoding_if = is_default)]
     routing_kinds: RoutingKinds,
     #[musli(default, skip_encoding_if = is_default)]
     routing_open: BTreeSet<Opened>,
@@ -467,6 +473,9 @@ impl StoredWindow {
             session_target: ui.session_target.map(|id| id.to_string()),
             playlist: ui.playlist.iter().map(|id| id.to_string()).collect(),
             play_through: ui.play_through,
+            player_item: ui.player_item.map(|item| item.to_string()),
+            player_target: ui.player_target,
+            player_feed: ui.player_feed,
             routing_kinds: ui.routing_kinds,
             routing_open: ui.routing_open,
             dsp_view: ui.dsp_view,
@@ -590,6 +599,9 @@ impl StoredWindow {
                     .filter_map(|id| id.parse().ok())
                     .collect(),
                 play_through: self.play_through,
+                player_item: self.player_item.and_then(|id| id.parse().ok()),
+                player_target: self.player_target,
+                player_feed: self.player_feed,
                 routing_kinds: self.routing_kinds,
                 routing_open: self.routing_open,
                 dsp_view: self.dsp_view,
