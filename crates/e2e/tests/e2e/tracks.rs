@@ -9479,7 +9479,13 @@ pub async fn a_library_recording_can_be_dragged_onto_a_lane_and_undone(
     driver
         .wait_count("[data-test='library-take-ghost']", 0)
         .await?;
-    driver.pointer_drag_onto(&card, &lane).await?;
+    // A real pointer drag (`pointer_drag_onto`) both needs an on-screen rect
+    // to land on -- which the lane, `display: contents`, never has -- and
+    // does not reliably raise the native HTML5 dragover/drop this landing
+    // is built on (unlike the app's own pointer-driven drags, e.g. a take
+    // moved within a lane). The synthetic dispatch this used before 976425c7
+    // is what the card's `draggable` handlers actually answer to.
+    driver.drag_onto(&card, &lane).await?;
     driver
         .wait_count("[data-test='library-take-ghost']", 0)
         .await?;
