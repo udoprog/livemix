@@ -958,6 +958,11 @@ pub(crate) enum Msg {
     RestoreLayout(api::WindowId),
     Focus(api::WindowId),
     ToggleMaximize(api::WindowId),
+    /// A window's chrome moved to a shell whose body placeholder had not
+    /// bound its ref yet when the portal that keeps that window's content
+    /// alive across the move was built. Forces the one extra render that
+    /// picks up the fresh ref; see [`WindowManager::refresh_stale_portals`].
+    RefreshPortals,
     SetRtaAttack(Attack),
     SetRtaRelease(Release),
     FilterRtaSource(SampleTarget),
@@ -1056,6 +1061,15 @@ pub(crate) struct WindowManager {
     window_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
     tab_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
     title_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
+    /// The empty `.window-body` each shell leaves behind instead of holding
+    /// the window's real content, so that content can live somewhere a
+    /// docked/floating/maximized transition never rebuilds. See
+    /// [`WindowManager::window_portals`].
+    body_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
+    /// Which element each window's content was last portaled into, so
+    /// [`WindowManager::refresh_stale_portals`] can tell a fresh ref from one
+    /// a render already acted on.
+    portal_hosts: RefCell<HashMap<api::WindowId, web_sys::Element>>,
     plugin_sections: RefCell<HashMap<WindowKind, Callback<Option<Section>>>>,
     window_toggled: RefCell<HashMap<api::WindowId, Callback<Rc<BTreeSet<GlobalId>>>>>,
     window_routing_open: RefCell<HashMap<api::WindowId, Callback<Rc<BTreeSet<Opened>>>>>,
@@ -1216,6 +1230,12 @@ impl WindowManager {
         self.title_refs.borrow_mut().entry(id).or_default().clone()
     }
 
+    /// A window's empty `.window-body`, portaled into by
+    /// [`WindowManager::window_portals`] rather than holding the body inline.
+    fn body_ref(&self, id: api::WindowId) -> NodeRef {
+        self.body_refs.borrow_mut().entry(id).or_default().clone()
+    }
+
     /// What a window is drawn under, made once per window. See
     /// [`WindowManager::window_keys`].
     fn window_key(&self, kind: WindowKind) -> AttrValue {
@@ -1331,6 +1351,105 @@ impl WindowManager {
             .iter()
             .max_by_key(|id| (self.ui(**id).z, **id))
             .copied()
+    }
+
+    /// Every floating or maximized window, grouped into the boxes they share.
+    /// The docked equivalent is [`WindowManager::docked_stacks`], one side at
+    /// a time; this is the one grouping pass both `view()` and
+    /// [`WindowManager::visible_front_windows`] need for the loose windows.
+    fn loose_groups(&self) -> Vec<(Group, Vec<api::WindowId>)> {
+        let mut loose: Vec<(Group, Vec<api::WindowId>)> = Vec::new();
+
+        for (id, window) in self.present_windows() {
+            if !(window.ui.maximized || window.ui.floating) {
+                continue;
+            }
+
+            let group = Group::of(id, &window.ui);
+
+            match loose.iter_mut().find(|(other, _)| *other == group) {
+                Some((_, stack)) => stack.push(id),
+                None => loose.push((group, vec![id])),
+            }
+        }
+
+        loose
+    }
+
+    /// Every window whose content is actually shown right now: the front of
+    /// each docked stack, plus the front of each floating or maximized group.
+    /// This is exactly the set `view()` calls `render_window` for, kept in
+    /// one place so [`WindowManager::window_portals`] never drifts from the
+    /// shells it targets.
+    fn visible_front_windows(&self) -> Vec<api::WindowId> {
+        let mut ids = Vec::new();
+
+        for side in DockSide::ALL {
+            for stack in self.docked_stacks(side, None) {
+                ids.extend(self.front_of(&stack));
+            }
+        }
+
+        for (_, stack) in self.loose_groups() {
+            ids.extend(self.front_of(&stack));
+        }
+
+        ids
+    }
+
+    /// The real, stateful body of every visible window, portaled into the
+    /// empty `.window-body` its shell left behind. Docked, floating and
+    /// maximized shells are three structurally different places in the tree
+    /// (nested inside a dock side column, or a flat sibling of it), so Yew's
+    /// keyed diff cannot match a window across a move between them -- moving
+    /// it is a real unmount, and every piece of local state in its body goes
+    /// with it. Rendering the body here instead, in one list that never
+    /// changes shape across that move, keeps it alive: only the target
+    /// element the portal points at changes, which Yew moves the body's DOM
+    /// subtree onto directly rather than tearing it down.
+    fn window_portals(&self, ctx: &Context<Self>) -> Html {
+        let mut hosts = self.portal_hosts.borrow_mut();
+        hosts.clear();
+
+        self.visible_front_windows()
+            .into_iter()
+            .filter_map(|id| {
+                let window = self.windows.get(&id)?;
+                let host = self.body_ref(id).cast::<web_sys::Element>()?;
+                hosts.insert(id, host.clone());
+
+                let content = self.window_body(ctx, id, window);
+
+                Some(create_portal(
+                    html! { <div key={id.get()} style="display: contents;">{content}</div> },
+                    host,
+                ))
+            })
+            .collect::<Html>()
+    }
+
+    /// A window's chrome can relocate to a brand new shell (dock -> float,
+    /// float -> maximize, ...) in the very render that decides to; that
+    /// shell's `.window-body` placeholder has no bound `NodeRef` yet, because
+    /// Yew only binds one once this render's patch lands, after `view()` has
+    /// already returned. [`WindowManager::window_portals`] built this render
+    /// pointed at whatever the ref last resolved to (the old shell, if the
+    /// window just moved), so check here, once the patch has actually landed,
+    /// whether a fresher target is now available and force the one extra
+    /// render that picks it up.
+    fn refresh_stale_portals(&self, ctx: &Context<Self>) {
+        let hosts = self.portal_hosts.borrow();
+
+        let stale = self
+            .visible_front_windows()
+            .into_iter()
+            .any(|id| self.body_ref(id).cast::<web_sys::Element>() != hosts.get(&id).cloned());
+
+        drop(hosts);
+
+        if stale {
+            ctx.link().send_message(Msg::RefreshPortals);
+        }
     }
 
     /// How a side dock is divided between the stacks it is holding.
@@ -1960,6 +2079,8 @@ impl Component for WindowManager {
             window_refs: RefCell::new(HashMap::new()),
             tab_refs: RefCell::new(HashMap::new()),
             title_refs: RefCell::new(HashMap::new()),
+            body_refs: RefCell::new(HashMap::new()),
+            portal_hosts: RefCell::new(HashMap::new()),
             plugin_sections: RefCell::new(HashMap::new()),
             window_toggled: RefCell::new(HashMap::new()),
             window_routing_open: RefCell::new(HashMap::new()),
@@ -2000,21 +2121,20 @@ impl Component for WindowManager {
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
-        if !first_render {
-            return;
+        if first_render {
+            if let Some(window) = web_sys::window() {
+                let link = ctx.link().clone();
+                let resize = Closure::<dyn FnMut()>::new(move || {
+                    link.send_message(Msg::ViewportResized);
+                });
+
+                _ = window
+                    .add_event_listener_with_callback("resize", resize.as_ref().unchecked_ref());
+                self.viewport_listener = Some(ViewportListener { resize });
+            }
         }
 
-        let Some(window) = web_sys::window() else {
-            return;
-        };
-
-        let link = ctx.link().clone();
-        let resize = Closure::<dyn FnMut()>::new(move || {
-            link.send_message(Msg::ViewportResized);
-        });
-
-        _ = window.add_event_listener_with_callback("resize", resize.as_ref().unchecked_ref());
-        self.viewport_listener = Some(ViewportListener { resize });
+        self.refresh_stale_portals(ctx);
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
@@ -2258,6 +2378,7 @@ impl Component for WindowManager {
                 true
             }
             Msg::Nothing => false,
+            Msg::RefreshPortals => true,
             Msg::Press(id, press) => {
                 self.open_windows.press(id, press);
                 false
@@ -2948,25 +3069,10 @@ impl Component for WindowManager {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let mut loose: Vec<(Group, Vec<api::WindowId>)> = Vec::new();
-
-        for (id, window) in self.present_windows() {
-            if !(window.ui.maximized || window.ui.floating) {
-                continue;
-            }
-
-            let group = Group::of(id, &window.ui);
-
-            match loose.iter_mut().find(|(other, _)| *other == group) {
-                Some((_, stack)) => stack.push(id),
-                None => loose.push((group, vec![id])),
-            }
-        }
-
         let mut floating = Vec::new();
         let mut maximized = Vec::new();
 
-        for (group, stack) in loose {
+        for (group, stack) in self.loose_groups() {
             let Some(front) = self.front_of(&stack) else {
                 continue;
             };
@@ -3242,6 +3348,7 @@ impl Component for WindowManager {
                 { ghost }
                 { catcher }
                 { self.window_menu(ctx) }
+                { self.window_portals(ctx) }
             </row>
         }
     }

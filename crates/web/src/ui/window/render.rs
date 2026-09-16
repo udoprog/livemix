@@ -121,52 +121,23 @@ impl WindowManager {
         })
     }
 
-    /// Render one window (docked or floating) with its chrome and body.
-    pub(super) fn render_window(
+    /// A window's actual, stateful content: the same match on `kind` that
+    /// used to sit inline in [`WindowManager::render_window`], pulled out so
+    /// [`WindowManager::window_portals`] can render it into a stable list
+    /// instead of into whichever shell happens to hold the window this
+    /// render. The shell is rebuilt freely across docked/floating/maximized;
+    /// this is the part that must not be.
+    pub(super) fn window_body(
         &self,
         ctx: &Context<Self>,
         id: api::WindowId,
         window: &Window,
-        tabs: Option<Html>,
-        share: Option<f64>,
     ) -> Html {
         let link = ctx.link();
         let Window { kind, ui, .. } = window;
         let (kind, ui) = (*kind, ui.clone());
 
-        let on_toggle_float = link.callback(move |_| Msg::ToggleFloat(id));
-        let on_focus = link.callback(move |_: MouseEvent| Msg::Focus(id));
-        let on_maximize = link.callback(move |_| Msg::ToggleMaximize(id));
-        let on_restore = link.callback(move |_| Msg::RestoreLayout(id));
-        let on_close = link.callback(move |_| Msg::Close(kind));
-        let on_release = link.callback(|_: MouseEvent| Msg::DragEnd(true));
-
-        let on_drag_start = link.callback(move |e: MouseEvent| {
-            if e.button() == MIDDLE_BUTTON {
-                e.prevent_default();
-                return Msg::Nothing;
-            }
-
-            if e.button() == SECONDARY_BUTTON {
-                return Msg::Nothing;
-            }
-
-            if e.detail() >= 2 {
-                e.prevent_default();
-                return Msg::ToggleMaximize(id);
-            }
-
-            Msg::DragStart(id, DragFrom::Titlebar, e)
-        });
-
-        let on_aux_close = link.batch_callback(move |e: MouseEvent| {
-            (e.button() == MIDDLE_BUTTON && kind.closable()).then(|| {
-                e.prevent_default();
-                Msg::Close(kind)
-            })
-        });
-
-        let body = match kind {
+        match kind {
             WindowKind::Mix(view) => html! {
                 <Mix
                     {view}
@@ -300,7 +271,55 @@ impl WindowManager {
                     <p class="config-empty">{self.l10n.text("session-empty")}</p>
                 },
             },
-        };
+        }
+    }
+
+    /// Render one window (docked or floating) with its chrome; its body is
+    /// rendered separately by [`WindowManager::window_body`] and portaled
+    /// into the placeholder this leaves at `.window-body`.
+    pub(super) fn render_window(
+        &self,
+        ctx: &Context<Self>,
+        id: api::WindowId,
+        window: &Window,
+        tabs: Option<Html>,
+        share: Option<f64>,
+    ) -> Html {
+        let link = ctx.link();
+        let Window { kind, ui, .. } = window;
+        let (kind, ui) = (*kind, ui.clone());
+
+        let on_toggle_float = link.callback(move |_| Msg::ToggleFloat(id));
+        let on_focus = link.callback(move |_: MouseEvent| Msg::Focus(id));
+        let on_maximize = link.callback(move |_| Msg::ToggleMaximize(id));
+        let on_restore = link.callback(move |_| Msg::RestoreLayout(id));
+        let on_close = link.callback(move |_| Msg::Close(kind));
+        let on_release = link.callback(|_: MouseEvent| Msg::DragEnd(true));
+
+        let on_drag_start = link.callback(move |e: MouseEvent| {
+            if e.button() == MIDDLE_BUTTON {
+                e.prevent_default();
+                return Msg::Nothing;
+            }
+
+            if e.button() == SECONDARY_BUTTON {
+                return Msg::Nothing;
+            }
+
+            if e.detail() >= 2 {
+                e.prevent_default();
+                return Msg::ToggleMaximize(id);
+            }
+
+            Msg::DragStart(id, DragFrom::Titlebar, e)
+        });
+
+        let on_aux_close = link.batch_callback(move |e: MouseEvent| {
+            (e.button() == MIDDLE_BUTTON && kind.closable()).then(|| {
+                e.prevent_default();
+                Msg::Close(kind)
+            })
+        });
 
         let resize_handles = ui.floating.then(|| {
             ResizeEdges::ALL
@@ -467,7 +486,7 @@ impl WindowManager {
                             {close}
                         </span>
                     </row>
-                    <div class="window-body">{body}</div>
+                    <div class="window-body" ref={self.body_ref(id)} />
                     {resize_handles}
                 </column>
             </column>
