@@ -2669,6 +2669,7 @@ pub struct RecordingOperation {
     pub started: u64,
     pub progress: Option<RecordingOperationProgress>,
     pub outcome: Option<RecordingHistoryOutcome>,
+    pub detail: Option<RecordingHistoryDetail>,
 }
 
 /// An ordered snapshot, sent on connection and whenever file work changes.
@@ -3010,6 +3011,7 @@ pub enum FileIssue {
 /// meaningful, and `refusal` says which.
 #[derive(Debug, Encode, Decode)]
 pub struct CheckRecordingResponse {
+    pub operation_id: Option<u64>,
     pub checked: bool,
     pub refusal: Option<ActionRefusal>,
     pub issues: Vec<FileIssue>,
@@ -3024,6 +3026,7 @@ pub struct CheckRecordingResponse {
 impl Default for CheckRecordingResponse {
     fn default() -> Self {
         Self {
+            operation_id: None,
             checked: false,
             refusal: Some(ActionRefusal::Failed),
             issues: Vec::new(),
@@ -3074,6 +3077,7 @@ pub enum WaveformOutcome {
 /// happened rather than a single `false` covering both.
 #[derive(Debug, Encode, Decode)]
 pub struct RepairRecordingResponse {
+    pub operation_id: Option<u64>,
     pub file: FileOutcome,
     pub waveform: WaveformOutcome,
 }
@@ -3081,6 +3085,7 @@ pub struct RepairRecordingResponse {
 impl Default for RepairRecordingResponse {
     fn default() -> Self {
         Self {
+            operation_id: None,
             file: FileOutcome::Refused(ActionRefusal::Unreadable),
             waveform: WaveformOutcome::Refused(ActionRefusal::Unreadable),
         }

@@ -50,6 +50,7 @@ library without moving audio files. Empty folders last until the window closes.
 Click a recording's name to show its details, change its name or folder, check
 its file, rebuild its waveform, or view its history. Rebuild progress stays
 visible across views and page reloads; playback can continue while it runs.
+File history shows work in progress and updates each entry when it finishes.
 Drag a recording's name onto a
 track to place a take. Importing alone does not add anything to the timeline.
 

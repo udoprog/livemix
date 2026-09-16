@@ -269,17 +269,6 @@ impl Cache {
         directory: PathBuf,
         file: String,
         format: api::SampleFormat,
-    ) -> anyhow::Result<bool> {
-        self.rebuild_with_progress(storage, directory, file, format, |_, _| {})
-            .await
-    }
-
-    pub(crate) async fn rebuild_with_progress(
-        &self,
-        storage: Arc<dyn Storage>,
-        directory: PathBuf,
-        file: String,
-        format: api::SampleFormat,
         progress: impl FnMut(u64, u64) + Send + 'static,
     ) -> anyhow::Result<bool> {
         if !self.rebuilding.lock().insert(file.clone()) {

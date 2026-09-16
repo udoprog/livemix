@@ -108,6 +108,10 @@ pub struct Shared {
 }
 
 impl Shared {
+    pub(super) fn from_inner(inner: Arc<Inner>) -> Self {
+        Self { inner }
+    }
+
     /// Construct new shared. `storage` is required: there is no default, so no
     /// service can exist without an explicit answer to where takes are kept.
     #[inline]
@@ -278,6 +282,11 @@ impl Shared {
     #[inline]
     pub(crate) fn shared(&self) -> SharedState<'_> {
         SharedState::new(&self.inner, ChannelId::NONE)
+    }
+
+    /// Attribute background work to its original request without owning a client.
+    pub(crate) fn shared_from(&self, origin: ChannelId) -> SharedState<'_> {
+        SharedState::new(&self.inner, origin)
     }
 
     /// Where the audio thread and the disk side hand each other ring buffers.

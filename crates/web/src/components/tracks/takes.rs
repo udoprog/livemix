@@ -594,7 +594,9 @@ impl Tracks {
                     }),
                     link.callback(move |_: MouseEvent| Msg::RebuildPeaks(recording_id)),
                 )
-                .disabled(snippet.recording || rebuilding)
+                .disabled(
+                    snippet.recording || rebuilding || self.global.recording_busy(recording_id),
+                )
                 .busy(rebuilding)
                 .render(),
             );

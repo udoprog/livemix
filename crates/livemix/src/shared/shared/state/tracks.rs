@@ -3848,20 +3848,43 @@ impl<'a> SharedState<'a> {
         outcome: api::RecordingHistoryOutcome,
         detail: Option<api::RecordingHistoryDetail>,
     ) {
+        self.add_recording_history_at(recording_id, 0, action, outcome, detail);
+    }
+
+    pub(crate) fn add_recording_history_at(
+        &self,
+        recording_id: api::RecordingId,
+        at: u64,
+        action: api::RecordingHistoryAction,
+        outcome: api::RecordingHistoryOutcome,
+        detail: Option<api::RecordingHistoryDetail>,
+    ) {
         let changed = {
             let mut recordings = self.inner.recordings.lock();
             let Some(recording) = recordings.get_mut(&recording_id) else {
                 return;
             };
+            let at = if at == 0 {
+                recording
+                    .history
+                    .first()
+                    .map_or(0, |entry| entry.at.saturating_add(1))
+                    .max(crate::tracks::file::now_millis())
+            } else {
+                at
+            };
             recording.history.insert(
                 0,
                 api::RecordingHistoryEntry {
-                    at: crate::tracks::file::now_millis(),
+                    at,
                     action,
                     outcome,
                     detail,
                 },
             );
+            recording
+                .history
+                .sort_by_key(|entry| std::cmp::Reverse(entry.at));
             true
         };
         if changed {

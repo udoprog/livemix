@@ -23,6 +23,73 @@ pub async fn a_failed_waveform_rebuild_settles_in_every_client(
     synchronized_rebuild(driver, session, true).await
 }
 
+pub async fn file_history_tracks_check_and_repair_while_they_run(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    let wav = session.write_wav("pending-maintenance.wav", 44_100, 131_072)?;
+    driver.press_nth("[data-test='library-import']", 0).await?;
+    driver
+        .find_one_by("[data-test='library-import-file']")
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+    driver.expand_library_recordings().await?;
+    let file = driver
+        .find_one_by("[data-test='library-name']")
+        .await?
+        .attr("placeholder")
+        .await?;
+    let path = std::path::Path::new(livemix::testing::TRACKS).join(file);
+    driver
+        .press_nth("[data-test='library-history-toggle']", 0)
+        .await?;
+
+    for (button, completed) in [("library-check", 1), ("library-fix", 2)] {
+        let gate = session.storage().hold_reads(&path, 0);
+        driver
+            .press_nth(&format!("[data-test='{button}']"), 0)
+            .await?;
+        driver
+            .wait_count("[data-test='library-history-pending'] .library-spinner", 1)
+            .await?;
+        driver
+            .wait_count("[data-test='library-history-entry']", completed)
+            .await?;
+        let key = driver
+            .find_one_by("[data-test='library-history-entry'][aria-busy='true']")
+            .await?
+            .attr("data-history-key")
+            .await?;
+        driver.in_new_tab("library", async || {
+            driver.expand_library_recordings().await?;
+            driver.press_nth("[data-test='library-history-toggle']", 0).await?;
+            driver.wait_count("[data-test='library-history-pending']", 1).await?;
+            assert_eq!(driver.find_one_by("[data-test='library-history-entry'][aria-busy='true']").await?.attr("data-history-key").await?, key);
+            gate.allow_through(u64::MAX);
+            driver.wait_count("[data-test='library-history-pending']", 0).await?;
+            driver.wait_count("[data-test='library-history-entry']", completed).await?;
+            driver.wait_count(&format!("[data-history-key='{key}'] [data-test='library-history-outcome'].success"), 1).await?;
+            Ok(())
+        }).await?;
+        driver
+            .wait_count("[data-test='library-history-pending']", 0)
+            .await?;
+        driver
+            .wait_count("[data-test='library-history-entry']", completed)
+            .await?;
+        if button == "library-check" {
+            driver
+                .wait_count("[data-test='library-fix']:not([disabled])", 1)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 async fn synchronized_rebuild(
     driver: &mut TestDriver,
     session: &mut Session,
@@ -53,7 +120,7 @@ async fn synchronized_rebuild(
     let gate = session.storage().hold_reads(&path, length / 3);
 
     driver.press_nth("[data-test='library-rebuild']", 0).await?;
-    let bar = "[data-window='library'] [data-test='recording-progress'] progress";
+    let bar = "[data-window='library'] .library-card > [data-test='recording-progress'] progress";
     driver.wait_count(bar, 1).await?;
     driver
         .wait_until("measured rebuild progress", async || {
@@ -81,10 +148,36 @@ async fn synchronized_rebuild(
         .await?
         .parse::<f64>()?;
     driver.snapshot("library-rebuild-progress-docked").await?;
+    driver
+        .press_nth("[data-test='library-history-toggle']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-pending']", 1)
+        .await?;
+    let history_key = driver
+        .find_one_by("[data-test='library-history-entry'][aria-busy='true']")
+        .await?
+        .attr("data-history-key")
+        .await?;
 
     driver.reload().await?;
     driver.wait_window("library").await?;
     driver.wait_count(bar, 1).await?;
+    driver.expand_library_recordings().await?;
+    driver
+        .press_nth("[data-test='library-history-toggle']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-pending']", 1)
+        .await?;
+    assert_eq!(
+        driver
+            .find_one_by("[data-test='library-history-entry'][aria-busy='true']")
+            .await?
+            .attr("data-history-key")
+            .await?,
+        history_key
+    );
     let restored = driver
         .find_one_by(bar)
         .await?
@@ -102,6 +195,20 @@ async fn synchronized_rebuild(
             driver
                 .press_nth("[data-test='library-recording-toggle']", 0)
                 .await?;
+            driver
+                .press_nth("[data-test='library-history-toggle']", 0)
+                .await?;
+            driver
+                .wait_count("[data-test='library-history-pending']", 1)
+                .await?;
+            assert_eq!(
+                driver
+                    .find_one_by("[data-test='library-history-entry'][aria-busy='true']")
+                    .await?
+                    .attr("data-history-key")
+                    .await?,
+                history_key
+            );
             assert!(
                 !driver
                     .find_one_by("[data-test='library-rebuild']")
@@ -131,6 +238,26 @@ async fn synchronized_rebuild(
             }
             driver.wait_count(bar, 0).await?;
             driver
+                .wait_count("[data-test='library-history-pending']", 0)
+                .await?;
+            driver
+                .wait_count("[data-test='library-history-entry']", 1)
+                .await?;
+            assert_eq!(
+                driver
+                    .find_one_by("[data-test='library-history-entry']")
+                    .await?
+                    .attr("data-history-key")
+                    .await?,
+                history_key
+            );
+            driver
+                .wait_texts(
+                    "[data-test='library-history-outcome']",
+                    [if fail { "Failed" } else { "Succeeded" }],
+                )
+                .await?;
+            driver
                 .wait_until("rebuild control settles", async || {
                     Ok(driver
                         .find_one_by("[data-test='library-rebuild']")
@@ -150,6 +277,12 @@ async fn synchronized_rebuild(
         .await?;
 
     driver.wait_count(bar, 0).await?;
+    driver
+        .wait_count("[data-test='library-history-pending']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-entry']", 1)
+        .await?;
     if fail {
         driver
             .wait_count("[data-test='library-problem']", 1)
@@ -240,11 +373,12 @@ pub async fn a_library_recording_shows_check_history(
     driver
         .wait_count("[data-test='library-history-toggle']:not([disabled])", 1)
         .await?;
-    driver
+    let history_toggle = driver
         .find_one_by("[data-test='library-history-toggle']")
-        .await?
-        .click()
         .await?;
+    if history_toggle.attr("aria-expanded").await? != "true" {
+        history_toggle.click().await?;
+    }
     driver
         .wait_count("[data-test='library-history']", 1)
         .await?;

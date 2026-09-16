@@ -31,10 +31,20 @@ impl Operations {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn begin(
         self: &Arc<Self>,
         recording_id: api::RecordingId,
         action: api::RecordingHistoryAction,
+    ) -> Option<Operation> {
+        self.begin_after(recording_id, action, 0)
+    }
+
+    pub(crate) fn begin_after(
+        self: &Arc<Self>,
+        recording_id: api::RecordingId,
+        action: api::RecordingHistoryAction,
+        after: u64,
     ) -> Option<Operation> {
         let mut state = self.state.lock();
         if state
@@ -46,15 +56,22 @@ impl Operations {
         }
         state.revision += 1;
         let id = state.revision;
+        let started = super::file::now_millis().max(after.saturating_add(1)).max(
+            state
+                .operations
+                .get(&recording_id)
+                .map_or(0, |op| op.started.saturating_add(1)),
+        );
         state.operations.insert(
             recording_id,
             api::RecordingOperation {
                 id,
                 recording_id,
                 action,
-                started: super::file::now_millis(),
+                started,
                 progress: None,
                 outcome: None,
+                detail: None,
             },
         );
         Some(Operation {
@@ -108,9 +125,24 @@ impl Operation {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn finish(self, outcome: api::RecordingHistoryOutcome) {
-        self.operations
-            .update(self.recording_id, self.id, |op| op.outcome = Some(outcome));
+        self.finish_with_detail(outcome, None);
+    }
+
+    pub(crate) fn finish_with_detail(
+        self,
+        outcome: api::RecordingHistoryOutcome,
+        detail: Option<api::RecordingHistoryDetail>,
+    ) {
+        self.operations.update(self.recording_id, self.id, |op| {
+            op.outcome = Some(outcome);
+            op.detail = detail;
+        });
+    }
+
+    pub(crate) fn entry(&self) -> api::RecordingOperation {
+        self.operations.state.lock().operations[&self.recording_id].clone()
     }
 }
 
@@ -125,6 +157,22 @@ impl Drop for Operation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operation_start_times_follow_durable_history_even_if_the_clock_moves_back() {
+        let operations = Arc::new(Operations::default());
+        let recording = api::RecordingId::random();
+        let after = super::super::file::now_millis() + 60_000;
+        let first = operations
+            .begin_after(recording, api::RecordingHistoryAction::Checked, after)
+            .expect("admitted");
+        assert_eq!(first.entry().started, after + 1);
+        first.finish(api::RecordingHistoryOutcome::Succeeded);
+        let second = operations
+            .begin_after(recording, api::RecordingHistoryAction::Repaired, 0)
+            .expect("admitted");
+        assert_eq!(second.entry().started, after + 2);
+    }
 
     #[test]
     fn concurrent_requests_share_one_job_and_snapshots_include_progress() {

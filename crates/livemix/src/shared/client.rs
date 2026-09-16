@@ -471,6 +471,11 @@ impl SharedClient {
         SharedState::new(&self.inner.shared, origin)
     }
 
+    /// Keep server state alive without retaining this connection's presence or keys.
+    pub(crate) fn server(&self) -> super::Shared {
+        super::Shared::from_inner(self.inner.shared.clone())
+    }
+
     /// Get the index of the client.
     pub(crate) fn index(&self) -> usize {
         self.inner.index
@@ -525,6 +530,24 @@ mod tests {
     use super::ClientEvent;
     use crate::config::{Config, Plugin};
     use crate::shared::Shared;
+
+    #[test]
+    fn background_server_handle_does_not_retain_the_connection() {
+        let shared =
+            Shared::from_config(&Config::new(), Arc::new(crate::storage::Memory::new())).unwrap();
+        let observer = shared.notify_client();
+        let client = shared.notify_client();
+        let weak = client.downgrade();
+        let server = client.server();
+        drop(client);
+
+        assert!(weak.upgrade().is_none());
+        assert!(
+            std::iter::from_fn(|| observer.next())
+                .any(|(_, event)| { matches!(event, ClientEvent::AuditionReady) })
+        );
+        assert!(server.shared().session_presence().is_empty());
+    }
 
     /// A knob-rate change is reported like every other change: attributed to
     /// whoever asked for it, so the surface that moved the control drops the

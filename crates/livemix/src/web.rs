@@ -37,6 +37,157 @@ fn history_outcome(refusal: Option<api::ActionRefusal>) -> api::RecordingHistory
     }
 }
 
+fn begin_recording_operation(
+    shared: &shared::SharedState<'_>,
+    cache: &crate::tracks::peaks::Cache,
+    id: api::RecordingId,
+    action: api::RecordingHistoryAction,
+) -> Option<crate::tracks::operations::Operation> {
+    let after = shared
+        .recordings()
+        .lock()
+        .get(&id)
+        .and_then(|recording| recording.history.first())
+        .map_or(0, |entry| entry.at);
+    cache.operations.begin_after(id, action, after)
+}
+
+fn finish_recording_operation(
+    shared: &shared::SharedState<'_>,
+    operation: crate::tracks::operations::Operation,
+    outcome: api::RecordingHistoryOutcome,
+    detail: Option<api::RecordingHistoryDetail>,
+) {
+    let entry = operation.entry();
+    shared.add_recording_history_at(
+        entry.recording_id,
+        entry.started,
+        entry.action,
+        outcome.clone(),
+        detail.clone(),
+    );
+    operation.finish_with_detail(outcome, detail);
+}
+
+async fn check_with_history(
+    shared: &shared::SharedState<'_>,
+    cache: &crate::tracks::peaks::Cache,
+    id: api::RecordingId,
+) -> api::CheckRecordingResponse {
+    let Some(operation) =
+        begin_recording_operation(shared, cache, id, api::RecordingHistoryAction::Checked)
+    else {
+        return api::CheckRecordingResponse {
+            refusal: Some(api::ActionRefusal::Busy),
+            ..Default::default()
+        };
+    };
+    let mut response = check_recording(shared, id).await;
+    response.operation_id = Some(operation.id());
+    finish_recording_operation(
+        shared,
+        operation,
+        history_outcome(response.refusal),
+        Some(api::RecordingHistoryDetail::Check {
+            issues: response.issues.clone(),
+        }),
+    );
+    response
+}
+
+async fn repair_with_history(
+    shared: &shared::SharedState<'_>,
+    cache: &crate::tracks::peaks::Cache,
+    id: api::RecordingId,
+) -> api::RepairRecordingResponse {
+    let Some(operation) =
+        begin_recording_operation(shared, cache, id, api::RecordingHistoryAction::Repaired)
+    else {
+        return api::RepairRecordingResponse {
+            operation_id: None,
+            file: api::FileOutcome::Refused(api::ActionRefusal::Busy),
+            waveform: api::WaveformOutcome::Refused(api::ActionRefusal::Busy),
+        };
+    };
+    let mut response =
+        repair_recording_with_progress(shared, cache, id, operation.reporter()).await;
+    response.operation_id = Some(operation.id());
+    let refusal = match (&response.file, &response.waveform) {
+        (api::FileOutcome::Refused(reason), _) | (_, api::WaveformOutcome::Refused(reason)) => {
+            Some(*reason)
+        }
+        _ => None,
+    };
+    finish_recording_operation(
+        shared,
+        operation,
+        history_outcome(refusal),
+        Some(api::RecordingHistoryDetail::Repair {
+            file: response.file,
+            waveform: response.waveform,
+        }),
+    );
+    response
+}
+
+async fn remove_with_history(
+    shared: &shared::SharedState<'_>,
+    cache: &crate::tracks::peaks::Cache,
+    id: api::RecordingId,
+) -> api::RemoveRecordingResponse {
+    let Some(operation) =
+        begin_recording_operation(shared, cache, id, api::RecordingHistoryAction::Retired)
+    else {
+        return api::RemoveRecordingResponse {
+            removed: false,
+            refusal: Some(api::ActionRefusal::Busy),
+        };
+    };
+    let response = remove_recording(shared, id).await;
+    finish_recording_operation(shared, operation, history_outcome(response.refusal), None);
+    response
+}
+
+async fn restore_with_history(
+    shared: &shared::SharedState<'_>,
+    cache: &crate::tracks::peaks::Cache,
+    file: String,
+) -> api::RetiredTakeResponse {
+    let old_id = crate::tracks::file::stem_recording_id(retired_file_stem(&file));
+    let operation = if let Some(id) = old_id {
+        let Some(operation) =
+            begin_recording_operation(shared, cache, id, api::RecordingHistoryAction::Restored)
+        else {
+            return api::RetiredTakeResponse {
+                refusal: Some(api::ActionRefusal::Busy),
+            };
+        };
+        Some(operation)
+    } else {
+        None
+    };
+    let (restored_id, refusal) = if shared.track_files().is_unset() {
+        (old_id, Some(api::ActionRefusal::Missing))
+    } else {
+        restored_history_target(restore_retired_take(shared, file).await, old_id, |error| {
+            tracing::warn!(?error, "Restoring retired take");
+            api::ActionRefusal::Failed
+        })
+    };
+    if let Some(operation) = operation {
+        finish_recording_operation(shared, operation, history_outcome(refusal), None);
+    }
+    if let Some(id) = restored_id.filter(|id| Some(*id) != old_id) {
+        shared.add_recording_history(
+            id,
+            api::RecordingHistoryAction::Restored,
+            history_outcome(refusal),
+            None,
+        );
+    }
+    api::RetiredTakeResponse { refusal }
+}
+
 fn take_player_error(error: &anyhow::Error) -> api::TakePlayerError {
     match error.to_string().as_str() {
         "Player load was superseded" => api::TakePlayerError::Busy,
@@ -2853,39 +3004,17 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                if shared.track_files().is_unset() {
-                    if let Some(id) =
-                        crate::tracks::file::stem_recording_id(retired_file_stem(&request.file))
-                    {
-                        shared.add_recording_history(
-                            id,
-                            api::RecordingHistoryAction::Restored,
-                            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Missing),
-                            None,
-                        );
-                    }
-                    outgoing.write(api::RetiredTakeResponse {
-                        refusal: Some(api::ActionRefusal::Missing),
-                    });
-                    return Ok(());
-                }
-
-                let old_id =
-                    crate::tracks::file::stem_recording_id(retired_file_stem(&request.file));
-                let restored = restore_retired_take(&shared, request.file.to_owned()).await;
-                let (restored_id, refusal) = restored_history_target(restored, old_id, |error| {
-                    tracing::warn!(?error, "Restoring retired take");
-                    api::ActionRefusal::Failed
+                let server = self.client.server();
+                let peaks = self.peaks.clone();
+                let origin = incoming.channel();
+                let response = tokio::spawn(async move {
+                    restore_with_history(&server.shared_from(origin), &peaks, request.file).await
+                })
+                .await
+                .unwrap_or(api::RetiredTakeResponse {
+                    refusal: Some(api::ActionRefusal::Failed),
                 });
-                if let Some(id) = restored_id {
-                    shared.add_recording_history(
-                        id,
-                        api::RecordingHistoryAction::Restored,
-                        history_outcome(refusal),
-                        None,
-                    );
-                }
-                outgoing.write(api::RetiredTakeResponse { refusal });
+                outgoing.write(response);
             }
             api::Request::RemoveRetiredTake => {
                 let Some(request) = incoming.read::<api::RemoveRetiredTakeRequest>() else {
@@ -2973,21 +3102,23 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let client = self.client.clone();
+                let server = self.client.server();
                 let peaks = self.peaks.clone();
                 let origin = incoming.channel();
                 let response = tokio::spawn(async move {
-                    let shared = client.shared_from(origin);
+                    let shared = server.shared_from(origin);
                     let response = rebuild_peaks(&shared, &peaks, request.recording_id).await;
-                    shared.add_recording_history(
-                        request.recording_id,
-                        api::RecordingHistoryAction::Rebuilt,
-                        response
-                            .refusal
-                            .map(|reason| history_outcome(Some(reason)))
-                            .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
-                        None,
-                    );
+                    if response.operation_id.is_none() {
+                        shared.add_recording_history(
+                            request.recording_id,
+                            api::RecordingHistoryAction::Rebuilt,
+                            response
+                                .refusal
+                                .map(|reason| history_outcome(Some(reason)))
+                                .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
+                            None,
+                        );
+                    }
                     response
                 })
                 .await
@@ -2999,18 +3130,15 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let response = check_recording(&shared, request.recording_id).await;
-                shared.add_recording_history(
-                    request.recording_id,
-                    api::RecordingHistoryAction::Checked,
-                    response
-                        .refusal
-                        .map(|reason| history_outcome(Some(reason)))
-                        .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
-                    Some(api::RecordingHistoryDetail::Check {
-                        issues: response.issues.clone(),
-                    }),
-                );
+                let server = self.client.server();
+                let peaks = self.peaks.clone();
+                let origin = incoming.channel();
+                let response = tokio::spawn(async move {
+                    check_with_history(&server.shared_from(origin), &peaks, request.recording_id)
+                        .await
+                })
+                .await
+                .unwrap_or_default();
                 outgoing.write(response);
             }
             api::Request::RepairRecording => {
@@ -3018,23 +3146,15 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let response = repair_recording(&shared, &self.peaks, request.recording_id).await;
-                let refusal = match (&response.file, &response.waveform) {
-                    (api::FileOutcome::Refused(reason), _)
-                    | (_, api::WaveformOutcome::Refused(reason)) => Some(*reason),
-                    _ => None,
-                };
-                shared.add_recording_history(
-                    request.recording_id,
-                    api::RecordingHistoryAction::Repaired,
-                    refusal
-                        .map(|reason| history_outcome(Some(reason)))
-                        .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
-                    Some(api::RecordingHistoryDetail::Repair {
-                        file: response.file.clone(),
-                        waveform: response.waveform.clone(),
-                    }),
-                );
+                let server = self.client.server();
+                let peaks = self.peaks.clone();
+                let origin = incoming.channel();
+                let response = tokio::spawn(async move {
+                    repair_with_history(&server.shared_from(origin), &peaks, request.recording_id)
+                        .await
+                })
+                .await
+                .unwrap_or_default();
                 outgoing.write(response);
             }
             api::Request::RemoveRecording => {
@@ -3042,16 +3162,15 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let response = remove_recording(&shared, request.recording_id).await;
-                shared.add_recording_history(
-                    request.recording_id,
-                    api::RecordingHistoryAction::Retired,
-                    response
-                        .refusal
-                        .map(|reason| history_outcome(Some(reason)))
-                        .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
-                    None,
-                );
+                let server = self.client.server();
+                let peaks = self.peaks.clone();
+                let origin = incoming.channel();
+                let response = tokio::spawn(async move {
+                    remove_with_history(&server.shared_from(origin), &peaks, request.recording_id)
+                        .await
+                })
+                .await
+                .unwrap_or_default();
                 outgoing.write(response);
             }
             api::Request::RevealRetiredTakes => {
@@ -3964,15 +4083,17 @@ async fn rebuild_peaks(
 
     let files = shared.track_files();
 
-    let Some(operation) = cache
-        .operations
-        .begin(recording_id, api::RecordingHistoryAction::Rebuilt)
-    else {
+    let Some(operation) = begin_recording_operation(
+        shared,
+        cache,
+        recording_id,
+        api::RecordingHistoryAction::Rebuilt,
+    ) else {
         return refused(api::ActionRefusal::Busy);
     };
 
     let mut response = match cache
-        .rebuild_with_progress(
+        .rebuild(
             files.storage.clone(),
             files.directory().to_owned(),
             recording.file,
@@ -3998,7 +4119,7 @@ async fn rebuild_peaks(
         }
     };
     response.operation_id = Some(operation.id());
-    operation.finish(history_outcome(response.refusal));
+    finish_recording_operation(shared, operation, history_outcome(response.refusal), None);
     response
 }
 
@@ -4039,6 +4160,7 @@ async fn check_recording(
 ) -> api::CheckRecordingResponse {
     fn refused(reason: api::ActionRefusal) -> api::CheckRecordingResponse {
         api::CheckRecordingResponse {
+            operation_id: None,
             checked: false,
             refusal: Some(reason),
             issues: Vec::new(),
@@ -4061,6 +4183,7 @@ async fn check_recording(
 
     if recording.signal.is_midi() {
         return api::CheckRecordingResponse {
+            operation_id: None,
             checked: true,
             refusal: None,
             issues: Vec::new(),
@@ -4080,6 +4203,7 @@ async fn check_recording(
 
     match checked {
         Ok(Ok(check)) => api::CheckRecordingResponse {
+            operation_id: None,
             checked: true,
             refusal: None,
             needs_rewrite: check.needs_rewrite(),
@@ -4118,13 +4242,24 @@ async fn check_recording(
 /// was just rewritten or [`api::FileIssue::Peaks`] was found on its own. A
 /// [`api::FileIssue::FrameCount`] found on its own is fixed by storing the
 /// file's own count back, never by touching the file or rebuilding anything.
+#[cfg(test)]
 async fn repair_recording(
     shared: &shared::SharedState<'_>,
     cache: &crate::tracks::peaks::Cache,
     recording_id: api::RecordingId,
 ) -> api::RepairRecordingResponse {
+    repair_recording_with_progress(shared, cache, recording_id, |_, _| {}).await
+}
+
+async fn repair_recording_with_progress(
+    shared: &shared::SharedState<'_>,
+    cache: &crate::tracks::peaks::Cache,
+    recording_id: api::RecordingId,
+    progress: impl FnMut(u64, u64) + Send + 'static,
+) -> api::RepairRecordingResponse {
     fn refused(reason: api::ActionRefusal) -> api::RepairRecordingResponse {
         api::RepairRecordingResponse {
+            operation_id: None,
             file: api::FileOutcome::Refused(reason),
             waveform: api::WaveformOutcome::Refused(reason),
         }
@@ -4144,6 +4279,7 @@ async fn repair_recording(
 
     if recording.signal.is_midi() {
         return api::RepairRecordingResponse {
+            operation_id: None,
             file: api::FileOutcome::Unchanged,
             waveform: api::WaveformOutcome::Unchanged,
         };
@@ -4234,6 +4370,7 @@ async fn repair_recording(
                 files.directory().to_owned(),
                 file,
                 recording.format,
+                progress,
             )
             .await
         {
@@ -4258,6 +4395,7 @@ async fn repair_recording(
     };
 
     api::RepairRecordingResponse {
+        operation_id: None,
         file: file_outcome,
         waveform: waveform_outcome,
     }
@@ -4458,6 +4596,53 @@ async fn restore_retired_take(
 #[cfg(test)]
 mod tests {
     use super::{restored_history_target, take_player_error};
+
+    #[tokio::test]
+    async fn completing_a_file_operation_records_one_durable_entry_with_its_start_time() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let state = shared.shared();
+        let track = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (id, _) = state
+            .begin_recording(track, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+        let cache = crate::tracks::peaks::Cache::default();
+        let operation = super::begin_recording_operation(
+            &state,
+            &cache,
+            id,
+            api::RecordingHistoryAction::Checked,
+        )
+        .unwrap();
+        let started = operation.entry().started;
+        assert!(state.recording_history(id).unwrap().is_empty());
+        assert!(cache.operations.snapshot().operations[0].outcome.is_none());
+        super::finish_recording_operation(
+            &state,
+            operation,
+            api::RecordingHistoryOutcome::Failed,
+            None,
+        );
+        let history = state.recording_history(id).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].at, started);
+        assert_eq!(history[0].outcome, api::RecordingHistoryOutcome::Failed);
+        assert_eq!(
+            cache.operations.snapshot().operations[0].outcome,
+            Some(api::RecordingHistoryOutcome::Failed)
+        );
+        assert!(
+            crate::tracks::peaks::Cache::default()
+                .operations
+                .snapshot()
+                .operations
+                .is_empty()
+        );
+    }
 
     #[test]
     fn restart_launch_rejects_missing_executable() {

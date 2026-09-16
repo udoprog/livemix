@@ -97,6 +97,50 @@ struct PendingImport {
     stage: ImportStage,
 }
 
+#[derive(Clone)]
+struct HistoryRow {
+    key: String,
+    at: u64,
+    action: api::RecordingHistoryAction,
+    outcome: Option<api::RecordingHistoryOutcome>,
+    detail: Option<api::RecordingHistoryDetail>,
+}
+
+fn history_rows(
+    entries: &[api::RecordingHistoryEntry],
+    operation: Option<api::RecordingOperation>,
+) -> Vec<HistoryRow> {
+    let mut rows: Vec<_> = entries
+        .iter()
+        .map(|entry| HistoryRow {
+            key: String::new(),
+            at: entry.at,
+            action: entry.action.clone(),
+            outcome: Some(entry.outcome.clone()),
+            detail: entry.detail.clone(),
+        })
+        .collect();
+    if let Some(op) = operation {
+        rows.retain(|entry| entry.at != op.started || entry.action != op.action);
+        rows.push(HistoryRow {
+            key: String::new(),
+            at: op.started,
+            action: op.action,
+            outcome: op.outcome,
+            detail: op.detail,
+        });
+    }
+    rows.sort_by_key(|row| std::cmp::Reverse(row.at));
+    let mut counts = HashMap::<(u64, String), usize>::new();
+    for row in &mut rows {
+        let action = format!("{:?}", row.action);
+        let count = counts.entry((row.at, action.clone())).or_default();
+        row.key = format!("{}:{}:{}", row.at, action, count);
+        *count += 1;
+    }
+    rows
+}
+
 struct ImportTransfer {
     request: web_sys::XmlHttpRequest,
     _on_end: Closure<dyn FnMut()>,
@@ -128,6 +172,7 @@ pub(crate) struct Library {
     load_failed: bool,
     history: HashMap<RecordingId, Rc<Vec<api::RecordingHistoryEntry>>>,
     loading_history: HashSet<RecordingId>,
+    dirty_history: HashSet<RecordingId>,
     completed_operations: HashMap<RecordingId, u64>,
     expanded_recordings: HashSet<RecordingId>,
     expanded_history: HashSet<RecordingId>,
@@ -170,6 +215,7 @@ impl Library {
 
     fn ask_history(&mut self, ctx: &Context<Self>, id: RecordingId) {
         if !self.loading_history.insert(id) {
+            self.dirty_history.insert(id);
             return;
         }
         let callback = ctx
@@ -183,6 +229,10 @@ impl Library {
             || self.checking.contains(&id)
             || self.repairing.contains(&id)
             || self.removing.contains(&id)
+            || self
+                .global
+                .recording_operation(id)
+                .is_some_and(|op| op.outcome.is_none())
     }
 
     fn rebuilding(&self, id: RecordingId) -> bool {
@@ -266,7 +316,17 @@ impl Library {
         names.join(", ")
     }
 
-    fn history_action(&self, action: &api::RecordingHistoryAction) -> AttrValue {
+    fn history_action(&self, action: &api::RecordingHistoryAction, running: bool) -> AttrValue {
+        if running {
+            return self.l10n.text(match action {
+                api::RecordingHistoryAction::Checked => "recording-operation-checking",
+                api::RecordingHistoryAction::Repaired => "recording-operation-repairing",
+                api::RecordingHistoryAction::Rebuilt => "recording-operation-rebuilding",
+                api::RecordingHistoryAction::Renamed => "recording-operation-renaming",
+                api::RecordingHistoryAction::Retired => "recording-operation-removing",
+                api::RecordingHistoryAction::Restored => "recording-operation-restoring",
+            });
+        }
         self.l10n.text(match action {
             api::RecordingHistoryAction::Checked => "library-history-checked",
             api::RecordingHistoryAction::Repaired => "library-history-repaired",
@@ -501,8 +561,14 @@ impl Library {
 
         let armed = self.confirm_repair == Some(id);
         let check = self.checks.get(&id);
-        let repairing = self.repairing.contains(&id);
-        let removing = self.removing.contains(&id);
+        let repairing = self.repairing.contains(&id)
+            || self
+                .global
+                .recording_running(id, api::RecordingHistoryAction::Repaired);
+        let removing = self.removing.contains(&id)
+            || self
+                .global
+                .recording_running(id, api::RecordingHistoryAction::Retired);
 
         let confirm = armed.then(|| {
             html! {
@@ -611,7 +677,10 @@ impl Library {
         });
         let expanded = self.expanded_recordings.contains(&id);
         let rebuilding = self.rebuilding(id);
-        let checking = self.checking.contains(&id);
+        let checking = self.checking.contains(&id)
+            || self
+                .global
+                .recording_running(id, api::RecordingHistoryAction::Checked);
         let busy = self.busy(id);
         let playing = self.global.player_loading() == Some(id);
         let name = if recording.name.is_empty() {
@@ -623,6 +692,16 @@ impl Library {
             crate::components::timecode(recording.frames as f64 / f64::from(recording.rate.max(1)));
         let history_open = self.expanded_history.contains(&id);
         let history_loading = self.loading_history.contains(&id);
+        let history = if history_open {
+            history_rows(
+                self.history
+                    .get(&id)
+                    .map_or(&[][..], |entries| entries.as_slice()),
+                self.global.recording_operation(id),
+            )
+        } else {
+            Vec::new()
+        };
 
         html! {
             <article class={classes!("library-card", expanded.then_some("expanded"))} data-test="library-row" data-recording-id={id.to_string()} tabindex="0" key={id.to_string()} {oncontextmenu} onkeydown={onmenukey}>
@@ -706,18 +785,26 @@ impl Library {
                         }
                         if history_open {
                             <section class="library-history" data-test="library-history">
-                                if let Some(entries) = self.history.get(&id) {
-                                    if entries.is_empty() {
+                                if self.history.contains_key(&id) || !history.is_empty() {
+                                    if history.is_empty() {
                                         <p class="library-empty">{self.l10n.text("library-history-empty")}</p>
                                     }
-                                    {for entries.iter().map(|entry| html! {
-                                        <div class="library-history-entry" data-test="library-history-entry">
+                                    {for history.iter().map(|entry| html! {
+                                        <div key={entry.key.clone()} class="library-history-entry" data-test="library-history-entry" data-history-key={entry.key.clone()} aria-busy={entry.outcome.is_none().to_string()}>
                                             <time class="library-history-time">{when(entry.at, self.l10n.text("retired-when-unknown"))}</time>
-                                            <strong class="library-history-action" data-test="library-history-action">{self.history_action(&entry.action)}</strong>
-                                            <span class={classes!("status-label", Self::history_status(&entry.outcome))} data-test="library-history-outcome">{self.history_outcome(&entry.outcome)}</span>
+                                            <strong class="library-history-action" data-test="library-history-action">{self.history_action(&entry.action, entry.outcome.is_none())}</strong>
+                                            if let Some(outcome) = &entry.outcome {
+                                                <span class={classes!("status-label", Self::history_status(outcome))} data-test="library-history-outcome">{self.history_outcome(outcome)}</span>
+                                            } else {
+                                                <span class="status-label" data-test="library-history-pending">
+                                                    {operation_icon("arrow-path", true)}
+                                                    {self.l10n.text("library-history-running")}
+                                                </span>
+                                                <div class="library-history-detail"><RecordingProgress recording_id={id} compact=true /></div>
+                                            }
                                             if let Some(detail) = &entry.detail {
                                                 <span class="library-history-detail" data-test="library-history-detail">{match detail {
-                                                    api::RecordingHistoryDetail::Check { issues } => issues.iter().map(|issue| self.check_summary(recording, &api::CheckRecordingResponse { checked: true, refusal: None, repairable: false, needs_rewrite: false, issues: vec![issue.clone()] })).collect::<Vec<_>>().join(" "),
+                                                    api::RecordingHistoryDetail::Check { issues } => issues.iter().map(|issue| self.check_summary(recording, &api::CheckRecordingResponse { operation_id: None, checked: true, refusal: None, repairable: false, needs_rewrite: false, issues: vec![issue.clone()] })).collect::<Vec<_>>().join(" "),
                                                     api::RecordingHistoryDetail::Repair { file, waveform } => format!("{}; {}", self.history_file_outcome(*file), self.history_waveform_outcome(*waveform)),
                                                 }}</span>
                                             }
@@ -752,9 +839,18 @@ impl Library {
         let link = ctx.link();
         let busy = self.busy(id);
         let rebuilding = self.rebuilding(id);
-        let checking = self.checking.contains(&id);
-        let repairing = self.repairing.contains(&id);
-        let removing = self.removing.contains(&id);
+        let checking = self.checking.contains(&id)
+            || self
+                .global
+                .recording_running(id, api::RecordingHistoryAction::Checked);
+        let repairing = self.repairing.contains(&id)
+            || self
+                .global
+                .recording_running(id, api::RecordingHistoryAction::Repaired);
+        let removing = self.removing.contains(&id)
+            || self
+                .global
+                .recording_running(id, api::RecordingHistoryAction::Retired);
         let revealing = self.revealing.contains(&id);
         html! {
             <ContextMenu at={Some(at)} on_close={link.callback(|()| Msg::Menu(None))} prompt={self.l10n.text("library-menu")}>
@@ -1023,6 +1119,62 @@ mod import_feedback_tests {
     use super::*;
 
     #[test]
+    fn a_pending_history_row_keeps_its_identity_through_completion_and_fetch() {
+        let mut operation = api::RecordingOperation {
+            id: 1,
+            recording_id: RecordingId::new(7),
+            action: api::RecordingHistoryAction::Rebuilt,
+            started: 100,
+            progress: None,
+            outcome: None,
+            detail: None,
+        };
+        let pending = history_rows(&[], Some(operation.clone()));
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].outcome.is_none());
+        operation.outcome = Some(api::RecordingHistoryOutcome::Failed);
+        let finished = history_rows(&[], Some(operation.clone()));
+        assert_eq!(finished[0].key, pending[0].key);
+        let stored = api::RecordingHistoryEntry {
+            at: 100,
+            action: operation.action.clone(),
+            outcome: api::RecordingHistoryOutcome::Failed,
+            detail: None,
+        };
+        let fetched = history_rows(&[stored], Some(operation));
+        assert_eq!(fetched.len(), 1);
+        assert_eq!(fetched[0].key, pending[0].key);
+        assert_eq!(
+            fetched[0].outcome,
+            Some(api::RecordingHistoryOutcome::Failed)
+        );
+    }
+
+    #[test]
+    fn starting_an_operation_does_not_rekey_older_history_rows() {
+        let stored = api::RecordingHistoryEntry {
+            at: 100,
+            action: api::RecordingHistoryAction::Checked,
+            outcome: api::RecordingHistoryOutcome::Succeeded,
+            detail: None,
+        };
+        let old = history_rows(&[stored.clone(), stored.clone()], None);
+        assert_ne!(old[0].key, old[1].key);
+        let operation = api::RecordingOperation {
+            id: 2,
+            recording_id: RecordingId::new(7),
+            action: api::RecordingHistoryAction::Repaired,
+            started: 101,
+            progress: None,
+            outcome: None,
+            detail: None,
+        };
+        let current = history_rows(&[stored.clone(), stored], Some(operation));
+        assert_eq!(current[1].key, old[0].key);
+        assert_eq!(current[2].key, old[1].key);
+    }
+
+    #[test]
     fn library_import_failure_is_visible_and_success_clears_it() {
         let mut problem = None;
         assert!(set_import_problem(
@@ -1114,6 +1266,7 @@ impl Component for Library {
             load_failed: false,
             history: HashMap::new(),
             loading_history: HashSet::new(),
+            dirty_history: HashSet::new(),
             completed_operations: HashMap::new(),
             expanded_recordings: HashSet::new(),
             expanded_history: HashSet::new(),
@@ -1209,6 +1362,9 @@ impl Component for Library {
                 self.loading_history.remove(&id);
                 if let Some(response) = response {
                     self.history.insert(id, Rc::new(response.entries));
+                }
+                if self.dirty_history.remove(&id) {
+                    self.ask_history(ctx, id);
                 }
                 true
             }
@@ -1566,6 +1722,12 @@ impl Component for Library {
             }
             Msg::Checked(id, response) => {
                 self.checking.remove(&id);
+                if !self
+                    .global
+                    .recording_response_is_current(id, response.operation_id)
+                {
+                    return true;
+                }
                 self.reveal_recording(id);
                 self.menu = None;
                 self.ask_history(ctx, id);
@@ -1615,6 +1777,12 @@ impl Component for Library {
             }
             Msg::Repaired(id, response) => {
                 self.repairing.remove(&id);
+                if !self
+                    .global
+                    .recording_response_is_current(id, response.operation_id)
+                {
+                    return true;
+                }
                 self.checks.remove(&id);
                 self.ask_history(ctx, id);
 

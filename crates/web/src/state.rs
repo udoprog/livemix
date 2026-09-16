@@ -2096,13 +2096,35 @@ impl Global {
         })
     }
 
+    pub(crate) fn recording_running(
+        &self,
+        id: RecordingId,
+        action: api::RecordingHistoryAction,
+    ) -> bool {
+        self.recording_operation(id)
+            .is_some_and(|op| op.outcome.is_none() && op.action == action)
+    }
+
+    pub(crate) fn recording_busy(&self, id: RecordingId) -> bool {
+        self.recording_operation(id)
+            .is_some_and(|op| op.outcome.is_none())
+    }
+
     pub(crate) fn rebuild_response_is_current(
         &self,
         id: RecordingId,
         response: &api::RebuildPeaksResponse,
     ) -> bool {
+        self.recording_response_is_current(id, response.operation_id)
+    }
+
+    pub(crate) fn recording_response_is_current(
+        &self,
+        id: RecordingId,
+        operation_id: Option<u64>,
+    ) -> bool {
         self.recording_operation(id)
-            .is_none_or(|op| match response.operation_id {
+            .is_none_or(|op| match operation_id {
                 Some(id) => id >= op.id,
                 None => op.outcome.is_some(),
             })

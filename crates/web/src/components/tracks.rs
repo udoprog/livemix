@@ -2590,7 +2590,7 @@ impl Component for Tracks {
                 true
             }
             Msg::RebuildPeaks(recording_id) => {
-                if self.global.recording_rebuilding(recording_id)
+                if self.global.recording_busy(recording_id)
                     || !self.rebuilding_peaks.insert(recording_id)
                 {
                     return false;
