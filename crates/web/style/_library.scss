@@ -17,16 +17,83 @@
     overflow: auto;
 }
 
-.library-browser { display: grid; gap: $padding-sm; padding: $padding-sm; }
-.library-folder-create { display: flex; flex-wrap: wrap; align-items: center; gap: $padding-sm; padding: $padding-sm; border: $ring-width solid $border-color; border-radius: $border-radius; background: $sunken-color; }
-.library-folder-create > div { display: grid; flex: 1 1 12rem; gap: 0.15rem; }
-.library-folder-browser { min-width: 0; border: $ring-width solid $border-color; border-radius: $border-radius; background: $raised-color; }
-.library-folder-browser summary { display: flex; align-items: center; gap: $padding-sm; min-height: 2.5rem; padding: $padding-sm $padding; color: $heading-color; cursor: pointer; list-style-position: inside; }
-.library-folder-browser[open] summary { border-bottom: $ring-width solid $border-color; }
-.library-folder-label { display: inline-flex; align-items: center; gap: $padding-sm; min-width: 0; flex: 1 1 auto; }
-.library-folder-count { color: $hint-color; font-size: $text-sm; }
-.library-folder-controls { display: inline-flex; align-items: center; gap: $padding-sm; margin-inline-start: auto; }
-.library-folder-recordings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); align-items: start; gap: $padding; padding: $padding; }
+.library-browser {
+    display: grid;
+    gap: $padding-sm;
+    padding: $padding-sm;
+}
+
+.library-folder-create {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $padding-sm;
+    padding: $padding-sm;
+    border: $ring-width solid $border-color;
+    border-radius: $border-radius;
+    background: $sunken-color;
+}
+
+.library-folder-create > div {
+    display: grid;
+    flex: 1 1 12rem;
+    gap: 0.15rem;
+}
+
+.library-import-target {
+    color: $hint-color;
+    font-size: $text-sm;
+}
+
+.library-folder-browser {
+    min-width: 0;
+    border: $ring-width solid $border-color;
+    border-radius: $border-radius;
+    background: $raised-color;
+}
+
+.library-folder-browser summary {
+    display: flex;
+    align-items: center;
+    gap: $padding-sm;
+    min-height: 2.5rem;
+    padding: $padding-sm $padding;
+    color: $heading-color;
+    cursor: pointer;
+    list-style-position: inside;
+}
+
+.library-folder-browser[open] summary {
+    border-bottom: $ring-width solid $border-color;
+}
+
+.library-folder-label {
+    display: inline-flex;
+    align-items: center;
+    gap: $padding-sm;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.library-folder-count {
+    color: $hint-color;
+    font-size: $text-sm;
+}
+
+.library-folder-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: $padding-sm;
+    margin-inline-start: auto;
+}
+
+.library-folder-recordings {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    align-items: start;
+    gap: $padding;
+    padding: $padding;
+}
 
 .library-card {
     display: grid;

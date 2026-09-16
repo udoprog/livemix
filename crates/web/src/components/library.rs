@@ -720,9 +720,6 @@ impl Library {
                     .filter(|pending| pending.folder == folder)
                     .collect::<Vec<_>>();
                 let count = recordings.len() + pending.len();
-                if count == 0 && !self.filter.is_empty() && self.filter != folder {
-                    return None;
-                }
                 let label = if folder.is_empty() {
                     self.l10n.text("library-unfiled")
                 } else {
@@ -738,7 +735,7 @@ impl Library {
                             <span class="library-folder-label"><icon name="folder-open" /><strong>{&label}</strong></span>
                             <span class="library-folder-count">{self.l10n.msg("library-folder-count", &args([("count", count.to_string())]))}</span>
                             if !folder.is_empty() {
-                                <span class="library-folder-controls">
+                                <span class="library-folder-controls" onclick={Callback::from(|event: MouseEvent| event.stop_propagation())}>
                                     <TextInput value={folder.clone()} title={self.l10n.text("library-rename-folder")} test="library-folder-name" onchange={link.callback(move |name| Msg::RenameFolder(old.clone(), name))} />
                                     <button type="button" class="btn btn-danger" data-test="library-remove-folder" title={self.l10n.text("library-remove-folder")} onclick={link.callback(move |_: MouseEvent| Msg::RemoveFolder(remove.clone()))}><icon name="trash" /></button>
                                 </span>
@@ -1431,16 +1428,8 @@ impl Component for Library {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
-        let shown = self
-            .recordings
-            .iter()
-            .filter(|r| self.filter.is_empty() || r.folder == self.filter)
-            .collect::<Vec<_>>();
-        let shown_pending = self
-            .pending_imports
-            .iter()
-            .filter(|pending| self.filter.is_empty() || pending.folder == self.filter)
-            .collect::<Vec<_>>();
+        let shown = self.recordings.iter().collect::<Vec<_>>();
+        let shown_pending = self.pending_imports.iter().collect::<Vec<_>>();
         let importing = self
             .pending_imports
             .iter()
@@ -1493,6 +1482,16 @@ impl Component for Library {
                                 <strong>{self.l10n.text("library-folders-title")}</strong>
                                 <span class="form-hint">{self.l10n.text("library-folders-hint")}</span>
                             </div>
+                            <button type="button" class={classes!("btn", self.filter.is_empty().then_some("active"))} data-test="library-all-folders" onclick={link.callback(|_: MouseEvent| Msg::SetFilter(String::new()))}>
+                                <icon name="rectangle-stack" />
+                                <span>{self.l10n.text("library-all-folders")}</span>
+                            </button>
+                            <span class="library-import-target" data-test="library-import-target">
+                                {self.l10n.msg("library-import-target", &args([(
+                                    "folder",
+                                    if self.filter.is_empty() { self.l10n.text("library-all-folders").to_string() } else { self.filter.clone() },
+                                )]))}
+                            </span>
                             if self.creating_folder {
                                 <TextInput value={self.new_folder.clone()} placeholder={self.l10n.text("library-new-folder-placeholder")} title={self.l10n.text("library-new-folder")} test="library-new-folder" onchange={onnewfolder} />
                                 <button type="button" class={classes!("btn", self.new_folder.trim().is_empty().then_some("disabled"))} data-test="library-create-folder" title={self.l10n.text("library-create-folder")} disabled={self.new_folder.trim().is_empty()} onclick={link.callback(|_: MouseEvent| Msg::CreateFolder)}>

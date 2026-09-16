@@ -217,6 +217,31 @@ pub async fn library_logical_folders_can_be_managed(
         .click()
         .await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
+    driver.wait_count("[data-test='library-folder-item']", 2).await?;
+    ensure!(
+        driver
+            .find_one_by("[data-test='library-import-target']")
+            .await?
+            .text()
+            .await?
+            .contains("Session one"),
+        "selecting a folder did not update the active import target"
+    );
+    driver
+        .find_one_by("[data-test='library-all-folders']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count("[data-test='library-folder-item']", 2).await?;
+    ensure!(
+        driver
+            .find_one_by("[data-test='library-import-target']")
+            .await?
+            .text()
+            .await?
+            .contains("All folders"),
+        "All folders did not restore the import target"
+    );
 
     let folder_name = driver
         .find_one_by("[data-test='library-folder-name']")
