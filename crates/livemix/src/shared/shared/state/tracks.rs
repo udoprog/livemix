@@ -3189,13 +3189,22 @@ impl<'a> SharedState<'a> {
         &self,
         snippets: &[SnippetId],
     ) -> (u32, Vec<api::TrackActionRefusal>) {
-        let mut applied = 0;
+        let mut removed = vec![];
+        let mut steps = vec![];
         let mut refusals = vec![];
         for &snippet_id in snippets {
-            match self.remove_snippet_outcome(snippet_id) {
-                Ok(()) => applied += 1,
+            match self.remove_snippet_step_result(snippet_id) {
+                Ok((track_id, step)) => {
+                    removed.push((track_id, snippet_id));
+                    steps.push(step);
+                }
                 Err(refusal) => refusals.push(refusal),
             }
+        }
+        let applied = steps.len() as u32;
+        self.remember_batch(steps);
+        for (track_id, snippet_id) in removed {
+            self.notify(ClientEvent::SnippetRemoved(track_id, snippet_id));
         }
         (applied, refusals)
     }
