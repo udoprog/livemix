@@ -990,7 +990,7 @@ pub(crate) enum Msg {
     PlayerPoll,
     PlayerState(u64, u64, api::TakePlayerResponse),
     PlayerLoaded(u64, api::TakePlayerResponse),
-    PlayerMoved(u64, api::TakePlayerResponse),
+    PlayerMoved(u64, api::TrackTarget, api::TakePlayerResponse),
     PlayerRestored(u64, api::TakePlayerResponse),
     PlayerControlled(u64, u64, api::TakePlayerResponse),
     PlayerRetry,
@@ -2908,7 +2908,9 @@ impl Component for WindowManager {
                 self.player_polled(ctx, token, revision, response)
             }
             Msg::PlayerLoaded(token, response) => self.player_loaded(ctx, token, response),
-            Msg::PlayerMoved(token, response) => self.player_moved(ctx, token, response),
+            Msg::PlayerMoved(token, from, response) => {
+                self.player_moved(ctx, token, from, response)
+            }
             Msg::PlayerRestored(token, response) => self.player_restored(ctx, token, response),
             Msg::PlayerControlled(token, revision, response) => {
                 self.player_controlled(ctx, token, revision, response)

@@ -223,7 +223,7 @@ impl WindowManager {
             target,
             load_revision,
             ctx.link()
-                .callback(move |response| Msg::PlayerMoved(token, response)),
+                .callback(move |response| Msg::PlayerMoved(token, old_target, response)),
         );
 
         true
@@ -529,10 +529,18 @@ impl WindowManager {
         true
     }
 
+    /// Take the answer a destination move asked for. A refused move (the
+    /// destination has gone, or the load it answered to was superseded)
+    /// leaves the running player exactly where it actually is: `from`, not
+    /// wherever it was optimistically pointed while the move was in flight.
+    /// The response describes `to`, which a refusal never touched, so it is
+    /// not applied as this player's state here -- the next regular poll,
+    /// now aimed back at `from`, settles on the truth instead.
     pub(super) fn player_moved(
         &mut self,
         ctx: &Context<Self>,
         token: u64,
+        from: api::TrackTarget,
         response: api::TakePlayerResponse,
     ) -> bool {
         let Some(player) = &mut self.player else {
@@ -543,6 +551,25 @@ impl WindowManager {
         }
         player.loading = false;
         self.global.set_player_loading(None);
+
+        if let Some(error) = response.error {
+            let Some(player) = &mut self.player else {
+                return false;
+            };
+            player.target = from;
+            player.error = Some(error);
+            let item = player.item;
+
+            let id = self.find_or_create(WindowKind::Player);
+            if let Some(ui) = self.ui_mut(id) {
+                ui.player_target = Some(from);
+            }
+            self.persist_dirty();
+            self.mark_take_problem(item, Some(error));
+
+            return true;
+        }
+
         self.apply_player_state(ctx, token, response)
     }
 
