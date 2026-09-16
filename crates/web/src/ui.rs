@@ -48,7 +48,7 @@ mod size;
 pub(crate) use self::size::{SizeWatch, device_pixel_ratio, use_width};
 
 mod ticker;
-pub(crate) use self::ticker::Ticker;
+pub(crate) use self::ticker::{Ticker, now_ms};
 
 mod relocate;
 pub(crate) use self::relocate::{current_host, current_scheme, follow};

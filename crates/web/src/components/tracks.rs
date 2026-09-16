@@ -29,7 +29,7 @@ use crate::components::{Confirm, Format, MidiFormat};
 use crate::error::{Error, ErrorSink, Message};
 use crate::ui::{
     ContextMenu, MenuItem, MenuRow, OpenWindows, SizeWatch, TakeFolder, TakeLocation, Ticker,
-    is_typing, press,
+    is_typing, now_ms, press,
 };
 
 mod editor;
@@ -42,7 +42,7 @@ mod waveform;
 
 use self::editor::Editing;
 use self::notes::{NoteBand, NoteDrag, Roll, RollBox, VELOCITY_STEP};
-pub(crate) use self::waveform::{MAX_ASKING_PASSES, continuation_from};
+pub(crate) use self::waveform::{ASKING_TIMEOUT_MS, continuation_from};
 
 /// How much of the timeline is on screen, in seconds, before anything is
 /// zoomed.
@@ -1209,14 +1209,18 @@ pub(crate) struct Tracks {
     editor_ruler: NodeRef,
     peaks: HashMap<(SnippetId, usize), Rc<Peaks>>,
     asking: HashMap<(SnippetId, usize), ws::Request>,
-    /// **How many `want_peaks` passes an outstanding request has survived.**
-    /// A key leaves `asking` only when its response arrives; a response whose
-    /// callback never fires at all -- a dropped or replaced
+    /// **When an outstanding request went out, on the browser's monotonic
+    /// clock.** A key leaves `asking` only when its response arrives; a
+    /// response whose callback never fires at all -- a dropped or replaced
     /// [`musli_web::web03::Request`] handle invokes nothing -- would
     /// otherwise wedge that take's waveform for the rest of the session, with
     /// nothing to notice and nothing to retry. This is what `want_peaks`
-    /// counts to give up on a request and ask again.
-    asking_since: HashMap<(SnippetId, usize), u32>,
+    /// compares against the current time to give up on a request and ask
+    /// again, rather than counting how many unrelated passes went by --
+    /// counting made give-up race however busy the desk's other traffic
+    /// happened to be, rather than how long this one request had actually
+    /// been waiting.
+    asking_since: HashMap<(SnippetId, usize), f64>,
     drawn: HashMap<(SnippetId, usize), Ask>,
     retried: HashMap<(SnippetId, usize), u32>,
     notes: HashMap<(SnippetId, usize), Rc<Vec<api::Note>>>,

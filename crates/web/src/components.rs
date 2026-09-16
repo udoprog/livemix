@@ -295,7 +295,7 @@ pub(crate) use self::session_config::SessionConfig;
 
 mod tracks;
 pub(crate) use self::tracks::{
-    Ask, MAX_ASKING_PASSES, Point, Stretch, Tracks, capture_offers, continuation_from, continues,
+    ASKING_TIMEOUT_MS, Ask, Point, Stretch, Tracks, capture_offers, continuation_from, continues,
     fraction_of, point_has_audio, resolved, strip_source_name, tap_width, track_name,
 };
 

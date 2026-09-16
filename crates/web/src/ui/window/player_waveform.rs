@@ -16,8 +16,8 @@ use web_sys::PointerEvent;
 
 use super::player::PlayerOpen;
 use super::{
-    Ask, Context, Html, MAX_ASKING_PASSES, Msg, NodeRef, Peaks, PeaksTail, PlayerItem, SnippetId,
-    Waveform, WindowManager, continuation_from, continues, fraction_of, html, resolved, ws,
+    ASKING_TIMEOUT_MS, Ask, Context, Html, Msg, NodeRef, Peaks, PeaksTail, PlayerItem, SnippetId,
+    Waveform, WindowManager, continuation_from, continues, fraction_of, html, now_ms, resolved, ws,
 };
 
 /// The column budget the player's waveform is fetched at before its bar has
@@ -34,7 +34,7 @@ const PLAYER_VIEW_COLUMNS: f64 = 512.0;
 pub(super) struct PlayerWaveform {
     peaks: Option<Rc<Peaks>>,
     asking: Option<ws::Request>,
-    asking_since: u32,
+    asking_since: f64,
     drawn: Option<Ask>,
     retried: u32,
     bar: NodeRef,
@@ -77,7 +77,7 @@ impl WindowManager {
     /// Ask for the part of the open player's waveform this copy has not got.
     /// Drives through `Global::snippet_peaks` -- the same request, the same
     /// `continues`/`continuation_from` cadence, and the same
-    /// `MAX_ASKING_PASSES` give-up as a lane's own `want_peaks` -- so a lost
+    /// `ASKING_TIMEOUT_MS` give-up as a lane's own `want_peaks` -- so a lost
     /// response here cannot wedge the player the way it once could a lane.
     /// A recording from the library asks with no take at all, which the desk
     /// answers from the recording's own file.
@@ -125,14 +125,12 @@ impl WindowManager {
         let waveform = &mut player.waveform;
 
         if waveform.asking.is_some() {
-            waveform.asking_since += 1;
-
-            if waveform.asking_since < MAX_ASKING_PASSES {
+            if now_ms() - waveform.asking_since < ASKING_TIMEOUT_MS {
                 return;
             }
 
             waveform.asking = None;
-            waveform.asking_since = 0;
+            waveform.asking_since = 0.0;
             waveform.drawn = None;
         }
 
@@ -179,7 +177,7 @@ impl WindowManager {
             return;
         };
         player.waveform.asking = Some(request);
-        player.waveform.asking_since = 0;
+        player.waveform.asking_since = now_ms();
         player.waveform.drawn = Some(ask);
     }
 
@@ -201,7 +199,7 @@ impl WindowManager {
 
         let waveform = &mut player.waveform;
         waveform.asking = None;
-        waveform.asking_since = 0;
+        waveform.asking_since = 0.0;
 
         let Some(tail) = tail else {
             waveform.drawn = None;

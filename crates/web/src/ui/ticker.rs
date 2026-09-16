@@ -68,3 +68,14 @@ impl Drop for Ticker {
         self.stop();
     }
 }
+
+/// Milliseconds on the browser's monotonic clock, for measuring how long
+/// something has been waiting rather than how many unrelated messages have
+/// gone by meanwhile. Zero outside a real page -- there is no clock to read
+/// in a unit test, and nothing there measures elapsed time against it either.
+pub(crate) fn now_ms() -> f64 {
+    web_sys::window()
+        .and_then(|window| window.performance())
+        .map(|performance| performance.now())
+        .unwrap_or(0.0)
+}

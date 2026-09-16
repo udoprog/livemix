@@ -1,18 +1,23 @@
 use super::*;
 
-/// **How many `want_peaks` passes to wait on one request before giving up on
-/// it.** `Msg::Changed` drives most passes, one per model update from the
-/// desk, so this is generous on purpose: it only has to be well past any
-/// request that is merely slow, never so tight it fires on a healthy one. A
-/// request whose callback never fires at all -- a dropped or replaced
-/// `ws::Request` handle invokes nothing -- has no other way back into
-/// `want_peaks`'s reach; see `a_lost_response_wedges_a_live_lane_for_good`
-/// below.
+/// **How long to wait on one outstanding request before giving up on it, in
+/// milliseconds of real time.** `want_peaks` runs on every `Msg::Changed` --
+/// one per model update from the desk, and not only ones about the take
+/// asking -- plus every other lane's own `Msg::Peaks` reply, so a count of
+/// *passes* conflates "this request is slow" with "the desk is busy" and
+/// gives up sooner the busier things get, exactly backwards from what a
+/// give-up policy should do. Measuring wall time instead makes the two
+/// independent: this is generous on purpose, well past any request that is
+/// merely slow, never so tight it fires on a healthy one, and it does not
+/// shrink just because other lanes are chatty. A request whose callback
+/// never fires at all -- a dropped or replaced `ws::Request` handle invokes
+/// nothing -- has no other way back into `want_peaks`'s reach; see
+/// `a_lost_response_wedges_a_live_lane_for_good` below.
 ///
 /// `pub(crate)` rather than `pub(super)`: the take player window
 /// (`ui::window::player_waveform`) reuses this and `continuation_from` for its
 /// own single-take ask, rather than growing its own give-up-and-retry cadence.
-pub(crate) const MAX_ASKING_PASSES: u32 = 50;
+pub(crate) const ASKING_TIMEOUT_MS: f64 = 8_000.0;
 
 /// Continue in the request's units, provided the held window still covers its
 /// beginning. A decimated tail alone must first be replaced by the full window.
@@ -409,28 +414,32 @@ mod tests {
         );
     }
 
-    /// **`MAX_ASKING_PASSES` is what turns the wedge above into a stall
+    /// **`ASKING_TIMEOUT_MS` is what turns the wedge above into a stall
     /// instead of a dead end.** Same setup as
     /// `a_lost_response_wedges_a_live_lane_for_good` -- one response lost,
-    /// nothing else changed -- but this time the loop also counts
-    /// `want_peaks` passes the way the fixed one does, and gives the request
-    /// up once that count passes `MAX_ASKING_PASSES`. The lane goes quiet for
-    /// that many passes and then keeps drawing, converging on the take's
-    /// current length rather than staying frozen at the point of loss.
+    /// nothing else changed -- but this time the loop also tracks simulated
+    /// wall time the way the fixed one does, and gives the request up once
+    /// that clock has advanced `ASKING_TIMEOUT_MS` past when it went out. The
+    /// lane goes quiet for that long and then keeps drawing, converging on
+    /// the take's current length rather than staying frozen at the point of
+    /// loss.
     #[test]
     fn a_stale_request_is_abandoned_and_asked_again() {
         const STEP: u64 = 48_000;
+        const DT_MS: f64 = 10.0;
         const LOSE_AT_TICK: u32 = 5;
-        const TOTAL_TICKS: u32 = LOSE_AT_TICK + MAX_ASKING_PASSES + 50;
+        const TOTAL_TICKS: u32 = 5_000;
 
         let mut asking = false;
-        let mut asking_since: Option<u32> = None;
+        let mut asking_since: Option<f64> = None;
         let mut drawn: Option<Ask> = None;
         let mut retried = 0u32;
         let mut held = Peaks::default();
         let mut frames: u64 = 0;
+        let mut now = 0.0;
 
         for tick in 0..TOTAL_TICKS {
+            now += DT_MS;
             frames += STEP;
 
             let ask = Ask {
@@ -443,10 +452,9 @@ mod tests {
             };
 
             if asking {
-                let passes = asking_since.get_or_insert(0);
-                *passes += 1;
+                let since = asking_since.unwrap_or(now);
 
-                if *passes < MAX_ASKING_PASSES {
+                if now - since < ASKING_TIMEOUT_MS {
                     continue;
                 }
 
@@ -473,7 +481,7 @@ mod tests {
             }
 
             asking = true;
-            asking_since = Some(0);
+            asking_since = Some(now);
             let to = ask.to;
             drawn = Some(ask);
 
@@ -537,7 +545,8 @@ mod tests {
     /// give-up, or a finished take whose one request is lost never draws.
     #[test]
     fn a_stale_request_on_an_unchanging_ask_is_asked_again() {
-        const TOTAL_TICKS: u32 = MAX_ASKING_PASSES + 20;
+        const DT_MS: f64 = 10.0;
+        const TOTAL_TICKS: u32 = 5_000;
 
         let ask = Ask {
             recording_id: api::RecordingId::new(1),
@@ -549,17 +558,19 @@ mod tests {
         };
 
         let mut asking = false;
-        let mut asking_since: Option<u32> = None;
+        let mut asking_since: Option<f64> = None;
         let mut drawn: Option<Ask> = None;
         let mut held = Peaks::default();
         let mut answered = false;
+        let mut now = 0.0;
 
         for tick in 0..TOTAL_TICKS {
-            if asking {
-                let passes = asking_since.get_or_insert(0);
-                *passes += 1;
+            now += DT_MS;
 
-                if *passes < MAX_ASKING_PASSES {
+            if asking {
+                let since = asking_since.unwrap_or(now);
+
+                if now - since < ASKING_TIMEOUT_MS {
                     continue;
                 }
 
@@ -586,7 +597,7 @@ mod tests {
             }
 
             asking = true;
-            asking_since = Some(0);
+            asking_since = Some(now);
             drawn = Some(ask);
 
             if tick == 0 {
@@ -634,6 +645,217 @@ mod tests {
             held.len(),
             (ask.to - ask.from) as usize,
             "the recovered request did not cover the take's full requested window"
+        );
+    }
+
+    /// One lane's outstanding-request bookkeeping, standing in for the
+    /// per-key fields `want_peaks` keeps in `Tracks` -- `asking`,
+    /// `asking_since`, `drawn`, `peaks` and `retried` -- so a test can drive
+    /// several lanes through the give-up policy side by side.
+    #[derive(Default)]
+    struct Lane {
+        asking: bool,
+        since: Option<f64>,
+        drawn: Option<Ask>,
+        retried: u32,
+        held: Peaks,
+        requests_sent: u32,
+    }
+
+    impl Lane {
+        /// One `want_peaks`-shaped pass over this lane's single key, at
+        /// simulated time `now`. Every call models one invocation of the
+        /// real `want_peaks` -- whatever triggered it, a `Changed` event
+        /// about this take or an entirely unrelated one, another lane's own
+        /// `Msg::Peaks`, a drag -- since the real per-key check has no way to
+        /// tell those apart either. Returns whether this pass just sent a
+        /// fresh request, so a caller can script that request's answer to
+        /// land later, or never.
+        fn pass(&mut self, now: f64, ask: &Ask) -> bool {
+            if self.asking {
+                let since = self.since.unwrap_or(now);
+
+                if now - since < ASKING_TIMEOUT_MS {
+                    return false;
+                }
+
+                self.asking = false;
+                self.since = None;
+                self.drawn = None;
+            }
+
+            if self.drawn.as_ref() == Some(ask) {
+                return false;
+            }
+
+            let carries_on = self.drawn.as_ref().is_some_and(|was| continues(was, ask));
+
+            let from = if carries_on {
+                continuation_from(&self.held, ask).unwrap_or(ask.from)
+            } else {
+                ask.from
+            };
+
+            if from >= ask.to {
+                self.drawn = Some(*ask);
+                return false;
+            }
+
+            self.asking = true;
+            self.since = Some(now);
+            self.drawn = Some(*ask);
+            self.requests_sent += 1;
+            true
+        }
+
+        /// Apply an answer landing asynchronously -- some passes after the
+        /// request still marked `asking` went out, mirroring `Msg::Peaks`
+        /// arriving later rather than inside the call that sent it.
+        fn resolve(&mut self, from: u32, to: u32) {
+            self.asking = false;
+            self.since = None;
+
+            let min: Vec<f32> = (u64::from(from)..u64::from(to)).map(|i| i as f32).collect();
+            let max = min.clone();
+            let tail = PeaksTail {
+                first: from as usize,
+                bucket: 64,
+                channels: 1,
+                origin: u64::from(from) * 64,
+                min,
+                max,
+                answered: true,
+            };
+
+            if !resolved(&tail, self.retried) {
+                self.drawn = None;
+                self.retried += 1;
+                return;
+            }
+            self.retried = 0;
+
+            self.held.absorb(
+                tail.first,
+                tail.bucket,
+                tail.channels,
+                tail.origin,
+                &tail.min,
+                &tail.max,
+            );
+        }
+
+        fn covered(&self) -> u64 {
+            self.held.origin + self.held.len() as u64 * u64::from(self.held.bucket.max(1))
+        }
+    }
+
+    /// **A response that is merely slow survives any number of unrelated
+    /// `want_peaks` passes, as long as real time has not run out -- and a
+    /// response that never arrives at all is still recovered once it has.**
+    /// `want_peaks` runs once for every model update from the desk and every
+    /// other lane's own reply, not only ones bearing on the key being
+    /// checked, so counting those passes -- the old policy this replaces --
+    /// made give-up race however busy the desk's other traffic happened to
+    /// be, rather than how long any one request had actually been waiting: a
+    /// take with a chatty neighbour could have its own healthy request
+    /// cancelled in a fraction of the time a quiet one would tolerate. This
+    /// drives two lanes through several hundred passes each -- far more than
+    /// the old `MAX_ASKING_PASSES` of 50 ever tolerated -- standing in for
+    /// continuous `Changed` events and each lane's own replies, but
+    /// compressed into a few seconds of simulated wall time. Lane A's answer
+    /// is merely slow: it lands with time to spare before
+    /// `ASKING_TIMEOUT_MS`, and must be accepted without ever being abandoned
+    /// or re-sent. Lane B's answer never arrives at all, and must still be
+    /// abandoned and asked again once `ASKING_TIMEOUT_MS` has actually
+    /// elapsed -- no sooner, and no later just because of how many passes
+    /// went by -- with its retry then resolving normally.
+    #[test]
+    fn a_slow_reply_survives_traffic_and_a_lost_one_still_recovers() {
+        const DT_MS: f64 = 5.0;
+        const A_ANSWERS_AT_MS: f64 = 3_000.0;
+        const B_RETRY_ANSWERS_AFTER_MS: f64 = 200.0;
+        const TOTAL_MS: f64 = ASKING_TIMEOUT_MS + 2_000.0;
+
+        let ask_a = Ask {
+            recording_id: api::RecordingId::new(1),
+            offset: 0,
+            len: 100_000,
+            bucket: 64,
+            from: 0,
+            to: 1_000,
+        };
+        let ask_b = Ask {
+            recording_id: api::RecordingId::new(2),
+            offset: 0,
+            len: 200_000,
+            bucket: 64,
+            from: 0,
+            to: 2_000,
+        };
+
+        let mut a = Lane::default();
+        let mut b = Lane::default();
+
+        let mut a_answered = false;
+        let mut b_retry_due = None;
+        let mut b_retry_answered = false;
+
+        let mut now = 0.0;
+        let mut passes = 0u32;
+
+        while now < TOTAL_MS {
+            now += DT_MS;
+            passes += 1;
+
+            a.pass(now, &ask_a);
+            let b_sent = b.pass(now, &ask_b);
+
+            if !a_answered && a.asking && now >= A_ANSWERS_AT_MS {
+                a.resolve(ask_a.from, ask_a.to);
+                a_answered = true;
+            }
+
+            if b_sent && b.requests_sent == 2 {
+                b_retry_due = Some(now + B_RETRY_ANSWERS_AFTER_MS);
+            }
+
+            if !b_retry_answered && b.asking && b_retry_due.is_some_and(|due| now >= due) {
+                b.resolve(ask_b.from, ask_b.to);
+                b_retry_answered = true;
+            }
+        }
+
+        assert!(
+            passes > 1_000,
+            "test setup drove only {passes} passes, not enough to exercise a policy \
+             that used to give up after 50"
+        );
+
+        assert_eq!(
+            a.requests_sent, 1,
+            "lane A's merely-slow reply was abandoned or re-sent before it had a \
+             chance to arrive, though only {A_ANSWERS_AT_MS}ms of the \
+             {ASKING_TIMEOUT_MS}ms it is owed had elapsed when it landed"
+        );
+        assert!(a_answered, "test setup never resolved lane A's request");
+        assert_eq!(
+            a.covered(),
+            u64::from(ask_a.to) * u64::from(a.held.bucket.max(1)),
+            "lane A's slow-but-eventually-successful reply was not absorbed"
+        );
+
+        assert_eq!(
+            b.requests_sent, 2,
+            "lane B's permanently unanswered request was never abandoned and asked \
+             again, though {TOTAL_MS}ms passed -- well past ASKING_TIMEOUT_MS"
+        );
+        assert!(
+            b_retry_answered,
+            "test setup never resolved lane B's retried request"
+        );
+        assert!(
+            b.covered() > 0,
+            "lane B never recovered a waveform after its first request was lost"
         );
     }
 }
@@ -1008,10 +1230,9 @@ impl Tracks {
                         }
 
                         if self.asking.contains_key(&key) {
-                            let passes = self.asking_since.entry(key).or_insert(0);
-                            *passes += 1;
+                            let since = self.asking_since.get(&key).copied().unwrap_or_else(now_ms);
 
-                            if *passes < MAX_ASKING_PASSES {
+                            if now_ms() - since < ASKING_TIMEOUT_MS {
                                 continue;
                             }
 
@@ -1093,7 +1314,7 @@ impl Tracks {
             };
 
             self.asking.insert(key, request);
-            self.asking_since.insert(key, 0);
+            self.asking_since.insert(key, now_ms());
 
             self.drawn.insert(key, ask);
         }

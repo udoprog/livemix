@@ -18,8 +18,8 @@ use yew::prelude::*;
 use crate::components::FIRST_VIEW;
 use crate::components::controllers;
 use crate::components::{
-    AnalyzerConfig, Ask, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, Feeding,
-    Flow, InlineToggle, Inspector, Keyboard, Library, Logs, MAX_ASKING_PASSES, MeterConfig,
+    ASKING_TIMEOUT_MS, AnalyzerConfig, Ask, Attack, Config, ConfigTarget, Confirm, Controllers,
+    Dsp, DspView, Feeding, Flow, InlineToggle, Inspector, Keyboard, Library, Logs, MeterConfig,
     MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings, MixView, MixViewId, Plugins,
     Raw, RelatedItem, Release, Routing, Rta, RtaView, Rules, Section, Select, SessionConfig,
     Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings, SurfaceView, Tracks,
@@ -33,7 +33,7 @@ use crate::state::{
 };
 use crate::theme::ThemeConfig;
 use crate::toolbar::ToolbarConfig;
-use crate::ui::{ContextMenu, MenuItem, TakeFolder, TakeLocation, Ticker};
+use crate::ui::{ContextMenu, MenuItem, TakeFolder, TakeLocation, Ticker, now_ms};
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
 /// content in [`WindowManager::view`]) to host another panel.
