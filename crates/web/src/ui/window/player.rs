@@ -379,6 +379,23 @@ impl WindowManager {
     /// server restart. If nothing answers back as still running there (the
     /// server was restarted, or somebody unloaded it from another view since)
     /// the window opens empty rather than reloading the file on its own.
+    ///
+    /// Called from three places, none of them redundant. [`Component::create`]
+    /// covers a reload: `App::view` only mounts this window once `ready` is
+    /// true, so by the time this component exists the desk and session sync
+    /// that `target_exists` depends on has already landed, but `create` is
+    /// also the *only* time this component sees that first-ever state --
+    /// nothing else runs before it, so skipping the call here (as it used to)
+    /// meant a reload never restored anything. [`Component::changed`] covers
+    /// the window staying mounted across a session switch. The `Msg::Changed`
+    /// arm covers a slower sync landing after either of those already ran and
+    /// found nothing to attach to (a bare desk with the session still joining,
+    /// for instance): it is the one driven by the buses/ports/sessions
+    /// listeners themselves rather than by a prop update, so it is what
+    /// actually retries rather than running once and giving up. All three
+    /// share this one function because it already guards every case that
+    /// makes it a no-op: nothing persisted to restore, no such channel, or a
+    /// player already open.
     pub(super) fn restore_player(&mut self, ctx: &Context<Self>) -> bool {
         if self.player.is_some() {
             return false;

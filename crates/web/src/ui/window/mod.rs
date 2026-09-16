@@ -1993,6 +1993,7 @@ impl Component for WindowManager {
             playlist_asked,
         };
         manager.load_layout();
+        manager.restore_player(ctx);
 
         manager.publish_open();
         manager
@@ -2101,6 +2102,7 @@ impl Component for WindowManager {
                 }
 
                 self.load_layout();
+                self.restore_player(ctx);
 
                 self.prune();
                 true
