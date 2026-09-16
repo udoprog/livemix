@@ -20,7 +20,9 @@ use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{L10n, args};
 use crate::state::recording_player_target;
-use crate::ui::{ContextMenu, MenuItem, OpenWindows, ProblemMark, RecordingProgress, SizeWatch};
+use crate::ui::{
+    ContextMenu, MenuItem, OpenWindows, ProblemMark, RecordingProgress, SizeWatch, press,
+};
 
 /// Below this, the entity table's columns cannot hold what they are asked to
 /// any more, and read a row down instead of across. A docked library is
@@ -709,7 +711,7 @@ impl Library {
                     <button type="button" class={classes!("btn", "library-play", (!playable || busy || playing).then_some("disabled"))} disabled={!playable || busy || playing} aria-busy={playing.to_string()} data-test="library-play" title={self.l10n.text("library-play")} aria-label={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
                         {operation_icon(if recording.signal.is_midi() { "musical-note" } else { "play" }, playing)}
                     </button>
-                    <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-description={placeable.then(|| self.l10n.text("library-drag-hint"))} draggable={placeable.then_some(AttrValue::from("true"))} ondragstart={ondragstart} aria-expanded={expanded.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleRecording(id))}>
+                    <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-description={placeable.then(|| self.l10n.text("library-drag-hint"))} draggable={placeable.then_some(AttrValue::from("true"))} ondragstart={ondragstart} aria-expanded={expanded.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleRecording(id))} onkeydown={press()}>
                         <span class="library-recording-name" data-test="library-recording-title">{name}</span>
                         <span class="library-duration">{duration}</span>
                         <icon name={if expanded { "chevron-down" } else { "chevron-right" }} />

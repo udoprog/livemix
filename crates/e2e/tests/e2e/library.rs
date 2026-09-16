@@ -230,6 +230,28 @@ async fn synchronized_rebuild(
                 })
                 .await?;
             driver.press_nth(LIBRARY_FLOAT, 0).await?;
+            driver.wait_count(".window-floating", 1).await?;
+            // Floating remounts the window's own content, so the disclosure
+            // opened above is gone; the running job itself is server-owned
+            // and unaffected, and reopening reveals it again without
+            // restarting it.
+            driver
+                .press_nth("[data-test='library-recording-toggle']", 0)
+                .await?;
+            driver
+                .press_nth("[data-test='library-history-toggle']", 0)
+                .await?;
+            driver
+                .wait_count("[data-test='library-history-pending']", 1)
+                .await?;
+            assert_eq!(
+                driver
+                    .find_one_by("[data-test='library-history-entry'][aria-busy='true']")
+                    .await?
+                    .attr("data-history-key")
+                    .await?,
+                history_key
+            );
             driver.snapshot("library-rebuild-progress-floating").await?;
             if fail {
                 gate.fail();
@@ -277,6 +299,24 @@ async fn synchronized_rebuild(
         .await?;
 
     driver.wait_count(bar, 0).await?;
+    // The other client floated the shared window layout, which remounted
+    // this client's own content the same way it remounted the second tab's;
+    // reopen the disclosure before reading the settled history through it.
+    let toggle = driver
+        .find_one_by("[data-test='library-recording-toggle']")
+        .await?;
+    if toggle.attr("aria-expanded").await? != "true" {
+        toggle.click().await?;
+    }
+    driver
+        .wait_count("[data-test='library-recording-details']", 1)
+        .await?;
+    let history_toggle = driver
+        .find_one_by("[data-test='library-history-toggle']")
+        .await?;
+    if history_toggle.attr("aria-expanded").await? != "true" {
+        history_toggle.click().await?;
+    }
     driver
         .wait_count("[data-test='library-history-pending']", 0)
         .await?;
@@ -426,7 +466,23 @@ pub async fn a_library_recording_shows_check_history(
     driver.snapshot("library-history-docked").await?;
     for wide in [false, true] {
         if wide {
+            // Floating remounts the window's own content, so the disclosure
+            // state opened for the docked pass is gone; open it again before
+            // reading the same history entry at the wider size.
             driver.press_nth(LIBRARY_FLOAT, 0).await?;
+            driver.wait_count(".window-floating", 1).await?;
+            driver
+                .press_nth("[data-test='library-recording-toggle']", 0)
+                .await?;
+            driver
+                .wait_count("[data-test='library-recording-details']", 1)
+                .await?;
+            driver
+                .press_nth("[data-test='library-history-toggle']", 0)
+                .await?;
+            driver
+                .wait_count("[data-test='library-history-entry']", 1)
+                .await?;
         }
         for selector in [
             ".library-history-time",
@@ -600,17 +656,27 @@ pub async fn library_logical_folders_can_be_managed(
         "[data-test='library-select-folder']",
         "[data-test='library-recording-toggle']",
     ] {
-        let rect = driver.find_one_by(selector).await?.rect().await?;
-        ensure!(
-            rect.x >= window.x && rect.x + rect.width <= window.x + window.width + 1.0,
-            "{selector} overflows the library"
-        );
+        for element in driver.find_all(By::Css(selector)).await? {
+            let rect = element.rect().await?;
+            ensure!(
+                rect.x >= window.x && rect.x + rect.width <= window.x + window.width + 1.0,
+                "{selector} overflows the library"
+            );
+        }
     }
     driver.snapshot("library-folders-docked").await?;
     driver
         .press_nth("[data-window='library'] [data-test='window-maximize']", 0)
         .await?;
     driver.snapshot("library-folders-wide").await?;
+    // Maximizing remounts the window's own content, so the disclosure opened
+    // above is gone; reopen it before checking the assignment it exposes.
+    driver
+        .press_nth("[data-test='library-recording-toggle']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-recording-details']", 1)
+        .await?;
     driver
         .press_nth("[data-test='library-folder-menu']", 0)
         .await?;
