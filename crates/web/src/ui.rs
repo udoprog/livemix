@@ -15,6 +15,9 @@ pub(crate) use self::take_location::{TakeFolder, TakeLocation};
 mod problem_mark;
 pub(crate) use self::problem_mark::ProblemMark;
 
+mod recording_progress;
+pub(crate) use self::recording_progress::RecordingProgress;
+
 mod portal;
 pub(crate) use self::portal::PortalHost;
 

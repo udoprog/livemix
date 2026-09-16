@@ -32,6 +32,7 @@ struct Held {
 
 /// The disk side of a waveform, and what has been read from it lately.
 pub(crate) struct Cache {
+    pub(crate) operations: Arc<super::operations::Operations>,
     held: Mutex<Held>,
     capacity: usize,
     /// Files a forced rebuild is already reading, so a second request for the
@@ -53,6 +54,7 @@ impl Default for Cache {
     #[inline]
     fn default() -> Self {
         Self {
+            operations: Arc::default(),
             held: Mutex::new(Held::default()),
             capacity: CAPACITY,
             rebuilding: Mutex::new(HashSet::new()),
@@ -268,6 +270,18 @@ impl Cache {
         file: String,
         format: api::SampleFormat,
     ) -> anyhow::Result<bool> {
+        self.rebuild_with_progress(storage, directory, file, format, |_, _| {})
+            .await
+    }
+
+    pub(crate) async fn rebuild_with_progress(
+        &self,
+        storage: Arc<dyn Storage>,
+        directory: PathBuf,
+        file: String,
+        format: api::SampleFormat,
+        progress: impl FnMut(u64, u64) + Send + 'static,
+    ) -> anyhow::Result<bool> {
         if !self.rebuilding.lock().insert(file.clone()) {
             return Ok(false);
         }
@@ -282,13 +296,14 @@ impl Cache {
             let directory = directory.clone();
 
             blocking::spawn("track-peaks-rebuild", move || {
-                let peaks = file::rebuild_peaks(
+                let peaks = file::rebuild_peaks_with_progress(
                     &*storage,
                     &directory.join(&file),
                     format,
                     move |bucket, channels, min, max| {
                         let _ = tx.send((bucket, channels, min.to_vec(), max.to_vec()));
                     },
+                    progress,
                 )?;
 
                 let stem = Path::new(&file)
@@ -682,6 +697,7 @@ mod tests {
     /// rule rather than about allocating tens of megabytes to watch it work.
     fn cache(bytes: usize) -> Cache {
         Cache {
+            operations: Arc::default(),
             held: Mutex::new(Held::default()),
             capacity: bytes,
             rebuilding: Mutex::new(HashSet::new()),

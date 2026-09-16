@@ -1072,6 +1072,7 @@ pub(crate) enum Msg {
     PlayTake(SnippetId),
     AddTakeToPlaylist(SnippetId),
     RebuildPeaks(api::RecordingId),
+    OperationsChanged,
     PeaksRebuilt(api::RecordingId, api::RebuildPeaksResponse),
     RebuildTick,
     ViewTakeProblem(api::RecordingId),
@@ -1103,6 +1104,7 @@ pub(crate) struct Tracks {
     _tracks: Listener<Change<TrackId>>,
     _transport: Listener<()>,
     _recording_problems: Listener<()>,
+    _operations: Listener<()>,
     _ports: Listener<Change<api::PortId>>,
     _buses: Listener<Change<api::BusId>>,
     _connection: Listener<()>,
@@ -1232,6 +1234,10 @@ impl Component for Tracks {
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
 
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Reconnected));
+        let _operations =
+            global.on_recording_operations(ctx.link().callback(|()| Msg::OperationsChanged));
+        let rebuild_ticker = (!global.rebuilding_recordings().is_empty())
+            .then(|| Ticker::every(ctx, REBUILD_POLL_MS, || Msg::RebuildTick));
 
         let (samples, _samples_handle) = link_ctx(ctx.link(), ctx.link().callback(|_| Msg::Frame));
 
@@ -1262,6 +1268,7 @@ impl Component for Tracks {
             _tracks,
             _transport,
             _recording_problems,
+            _operations,
             _ports,
             _buses,
             _connection,
@@ -1278,7 +1285,7 @@ impl Component for Tracks {
             key_note: None,
             selected: HashSet::new(),
             rebuilding_peaks: HashSet::new(),
-            rebuild_ticker: None,
+            rebuild_ticker,
             drag: None,
             library_drag: None,
             picking: None,
@@ -2583,9 +2590,9 @@ impl Component for Tracks {
                 true
             }
             Msg::RebuildPeaks(recording_id) => {
-                self.menu = None;
-
-                if !self.rebuilding_peaks.insert(recording_id) {
+                if self.global.recording_rebuilding(recording_id)
+                    || !self.rebuilding_peaks.insert(recording_id)
+                {
                     return false;
                 }
 
@@ -2603,17 +2610,38 @@ impl Component for Tracks {
                 true
             }
             Msg::RebuildTick => {
-                if self.rebuilding_peaks.is_empty() {
+                if self.rebuilding_peaks.is_empty()
+                    && self.global.rebuilding_recordings().is_empty()
+                {
+                    self.rebuild_ticker = None;
                     return false;
                 }
 
                 self.want_peaks(ctx);
                 false
             }
+            Msg::OperationsChanged => {
+                if !self.global.rebuilding_recordings().is_empty() && self.rebuild_ticker.is_none()
+                {
+                    self.rebuild_ticker =
+                        Some(Ticker::every(ctx, REBUILD_POLL_MS, || Msg::RebuildTick));
+                }
+                self.drawn.clear();
+                self.want_peaks(ctx);
+                true
+            }
             Msg::PeaksRebuilt(recording_id, response) => {
                 self.rebuilding_peaks.remove(&recording_id);
+                if !self
+                    .global
+                    .rebuild_response_is_current(recording_id, &response)
+                {
+                    return true;
+                }
 
-                if self.rebuilding_peaks.is_empty() {
+                if self.rebuilding_peaks.is_empty()
+                    && self.global.rebuilding_recordings().is_empty()
+                {
                     self.rebuild_ticker = None;
                 }
 
@@ -2860,16 +2888,16 @@ impl Component for Tracks {
                 // trip allows, rather than at `RebuildTick`'s pace. Leave it
                 // to the next tick; every other key still gets its usual
                 // immediate follow-up.
-                let rebuilding = !self.rebuilding_peaks.is_empty()
-                    && self
-                        .global
-                        .tracks()
-                        .borrow()
-                        .values()
-                        .find_map(|t| t.snippets.get(&key.0))
-                        .is_some_and(|snippet| {
-                            self.rebuilding_peaks.contains(&snippet.recording_id())
-                        });
+                let rebuilding = self
+                    .global
+                    .tracks()
+                    .borrow()
+                    .values()
+                    .find_map(|t| t.snippets.get(&key.0))
+                    .is_some_and(|snippet| {
+                        self.rebuilding_peaks.contains(&snippet.recording_id())
+                            || self.global.recording_rebuilding(snippet.recording_id())
+                    });
 
                 if !rebuilding {
                     self.want_peaks(ctx);

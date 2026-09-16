@@ -20,7 +20,7 @@ use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{L10n, args};
 use crate::state::recording_player_target;
-use crate::ui::{ContextMenu, MenuItem, OpenWindows, ProblemMark, SizeWatch};
+use crate::ui::{ContextMenu, MenuItem, OpenWindows, ProblemMark, RecordingProgress, SizeWatch};
 
 /// Below this, the entity table's columns cannot hold what they are asked to
 /// any more, and read a row down instead of across. A docked library is
@@ -39,6 +39,7 @@ fn history_target_changed(
 
 pub(crate) enum Msg {
     Changed,
+    OperationsChanged,
     SetL10n(L10n),
     Refresh,
     Recordings(Option<api::LibraryRecordingsResponse>),
@@ -111,6 +112,7 @@ impl Drop for ImportTransfer {
 pub(crate) struct Props {}
 
 pub(crate) struct Library {
+    _operations: crate::state::Listener<()>,
     _player_loading: crate::state::Listener<()>,
     _recording_problems: crate::state::Listener<()>,
     global: Global,
@@ -126,6 +128,7 @@ pub(crate) struct Library {
     load_failed: bool,
     history: HashMap<RecordingId, Rc<Vec<api::RecordingHistoryEntry>>>,
     loading_history: HashSet<RecordingId>,
+    completed_operations: HashMap<RecordingId, u64>,
     expanded_recordings: HashSet<RecordingId>,
     expanded_history: HashSet<RecordingId>,
     selected_history: Option<RecordingId>,
@@ -176,10 +179,14 @@ impl Library {
     }
 
     fn busy(&self, id: RecordingId) -> bool {
-        self.rebuilding_peaks.contains(&id)
+        self.rebuilding(id)
             || self.checking.contains(&id)
             || self.repairing.contains(&id)
             || self.removing.contains(&id)
+    }
+
+    fn rebuilding(&self, id: RecordingId) -> bool {
+        self.rebuilding_peaks.contains(&id) || self.global.recording_rebuilding(id)
     }
 
     fn reveal_recording(&mut self, id: RecordingId) {
@@ -573,7 +580,7 @@ impl Library {
             }
         });
         let expanded = self.expanded_recordings.contains(&id);
-        let rebuilding = self.rebuilding_peaks.contains(&id);
+        let rebuilding = self.rebuilding(id);
         let checking = self.checking.contains(&id);
         let busy = self.busy(id);
         let playing = self.global.player_loading() == Some(id);
@@ -605,6 +612,7 @@ impl Library {
                         <icon name="ellipsis-horizontal" />
                     </button>
                 </div>
+                <RecordingProgress recording_id={id} />
                 if expanded {
                     <section class="library-recording-details" data-test="library-recording-details">
                         <div class="library-properties">
@@ -713,13 +721,14 @@ impl Library {
         let (repair_anchor, remove_anchor) = self.anchors.get(&id).cloned().unwrap_or_default();
         let link = ctx.link();
         let busy = self.busy(id);
-        let rebuilding = self.rebuilding_peaks.contains(&id);
+        let rebuilding = self.rebuilding(id);
         let checking = self.checking.contains(&id);
         let repairing = self.repairing.contains(&id);
         let removing = self.removing.contains(&id);
         let revealing = self.revealing.contains(&id);
         html! {
             <ContextMenu at={Some(at)} on_close={link.callback(|()| Msg::Menu(None))} prompt={self.l10n.text("library-menu")}>
+                <RecordingProgress recording_id={id} />
                 <menu-group>
                     <MenuItem test="library-menu-details" onclick={link.callback(move |_| Msg::ToggleRecording(id))}><icon name="adjustments-horizontal" />{self.l10n.text("library-recording-details")}</MenuItem>
                     if !recording.signal.is_midi() {
@@ -1057,6 +1066,8 @@ impl Component for Library {
         let (errors, _errors_handle) = link_ctx::<Self, ErrorSink>(ctx.link(), Callback::noop());
 
         let mut library = Self {
+            _operations: global
+                .on_recording_operations(ctx.link().callback(|()| Msg::OperationsChanged)),
             _player_loading: global.on_player_loading(ctx.link().callback(|()| Msg::Changed)),
             _recording_problems: global
                 .on_recording_problems(ctx.link().callback(|()| Msg::Changed)),
@@ -1073,6 +1084,7 @@ impl Component for Library {
             load_failed: false,
             history: HashMap::new(),
             loading_history: HashSet::new(),
+            completed_operations: HashMap::new(),
             expanded_recordings: HashSet::new(),
             expanded_history: HashSet::new(),
             selected_history: None,
@@ -1117,6 +1129,23 @@ impl Component for Library {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::Changed => true,
+            Msg::OperationsChanged => {
+                let ids: Vec<_> = self
+                    .expanded_history
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        self.global.recording_operation(*id).is_some_and(|op| {
+                            op.outcome.is_some()
+                                && self.completed_operations.insert(*id, op.id) != Some(op.id)
+                        })
+                    })
+                    .collect();
+                for id in ids {
+                    self.ask_history(ctx, id);
+                }
+                true
+            }
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
@@ -1472,6 +1501,9 @@ impl Component for Library {
             }
             Msg::PeaksRebuilt(id, response) => {
                 self.rebuilding_peaks.remove(&id);
+                if !self.global.rebuild_response_is_current(id, &response) {
+                    return true;
+                }
                 self.ask_history(ctx, id);
 
                 if !response.rebuilt {

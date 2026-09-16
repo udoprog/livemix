@@ -1042,7 +1042,8 @@ impl Tracks {
                         // rebuild has reached; `RebuildTick` is what drives a
                         // pass to happen at all while nothing else about the
                         // take is changing.
-                        let rebuilding = self.rebuilding_peaks.contains(&snippet.recording_id());
+                        let rebuilding = self.rebuilding_peaks.contains(&snippet.recording_id())
+                            || self.global.recording_rebuilding(snippet.recording_id());
 
                         if !rebuilding && self.drawn.get(&key) == Some(&ask) {
                             continue;

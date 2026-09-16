@@ -1799,7 +1799,7 @@ async fn handler(
                 client: client.clone(),
                 autostart: autostart.clone(),
                 stopping,
-                peaks,
+                peaks: peaks.clone(),
             },
         )
         .with_channel_allocator(channels)
@@ -1841,6 +1841,10 @@ async fn handler(
 
         server.broadcast(api::StateEvent::Started)?;
 
+        let mut operations = peaks.operations.snapshot();
+        server.broadcast(api::StateEvent::RecordingOperations(operations.clone()))?;
+        let mut operation_updates = time::interval(Duration::from_millis(100));
+
         let mut samples = Vec::new();
         let mut plugin_levels = Vec::new();
         let mut spectra = SpectraFrame::default();
@@ -1848,6 +1852,12 @@ async fn handler(
 
         loop {
             tokio::select! {
+                _ = operation_updates.tick() => {
+                    if peaks.operations.revision() != operations.revision {
+                        operations = peaks.operations.snapshot();
+                        server.broadcast(api::StateEvent::RecordingOperations(operations.clone()))?;
+                    }
+                }
                 () = client.notified() => {
                     server_updates(&mut server, &client)?;
                 }
@@ -2963,16 +2973,25 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let response = rebuild_peaks(&shared, &self.peaks, request.recording_id).await;
-                shared.add_recording_history(
-                    request.recording_id,
-                    api::RecordingHistoryAction::Rebuilt,
+                let client = self.client.clone();
+                let peaks = self.peaks.clone();
+                let origin = incoming.channel();
+                let response = tokio::spawn(async move {
+                    let shared = client.shared_from(origin);
+                    let response = rebuild_peaks(&shared, &peaks, request.recording_id).await;
+                    shared.add_recording_history(
+                        request.recording_id,
+                        api::RecordingHistoryAction::Rebuilt,
+                        response
+                            .refusal
+                            .map(|reason| history_outcome(Some(reason)))
+                            .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
+                        None,
+                    );
                     response
-                        .refusal
-                        .map(|reason| history_outcome(Some(reason)))
-                        .unwrap_or(api::RecordingHistoryOutcome::Succeeded),
-                    None,
-                );
+                })
+                .await
+                .unwrap_or_default();
                 outgoing.write(response);
             }
             api::Request::CheckRecording => {
@@ -3925,6 +3944,7 @@ async fn rebuild_peaks(
 ) -> api::RebuildPeaksResponse {
     fn refused(reason: api::ActionRefusal) -> api::RebuildPeaksResponse {
         api::RebuildPeaksResponse {
+            operation_id: None,
             rebuilt: false,
             refusal: Some(reason),
         }
@@ -3944,16 +3964,25 @@ async fn rebuild_peaks(
 
     let files = shared.track_files();
 
-    match cache
-        .rebuild(
+    let Some(operation) = cache
+        .operations
+        .begin(recording_id, api::RecordingHistoryAction::Rebuilt)
+    else {
+        return refused(api::ActionRefusal::Busy);
+    };
+
+    let mut response = match cache
+        .rebuild_with_progress(
             files.storage.clone(),
             files.directory().to_owned(),
             recording.file,
             recording.format,
+            operation.reporter(),
         )
         .await
     {
         Ok(true) => api::RebuildPeaksResponse {
+            operation_id: None,
             rebuilt: true,
             refusal: None,
         },
@@ -3967,7 +3996,10 @@ async fn rebuild_peaks(
                 refused(api::ActionRefusal::Failed)
             }
         }
-    }
+    };
+    response.operation_id = Some(operation.id());
+    operation.finish(history_outcome(response.refusal));
+    response
 }
 
 /// The wire's own telling of one [`crate::tracks::file::FileIssue`].

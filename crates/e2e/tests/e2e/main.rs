@@ -609,6 +609,8 @@ e2e::harness! {
         the_language_picker_lists_the_locales_livemix_ships,
     },
     library::{
+        a_waveform_rebuild_progress_survives_reload_and_reaches_other_clients,
+        a_failed_waveform_rebuild_settles_in_every_client,
         a_library_check_surfaces_and_repairs_a_wav_header, a_library_recording_shows_check_history, library_cards_are_responsive_and_have_an_accessible_menu, library_imports_are_visible_while_responses_are_delayed, library_logical_folders_can_be_managed, the_library_reads_like_its_siblings,
     },
     logs::{

@@ -9,6 +9,155 @@ const LIBRARY_FLOAT: &str = "[data-window='library'] [data-test='window-float']"
 const MIDI_ENTRY: &str = "toolbar-midi";
 const MIDI_WINDOW: &str = "[data-window='midi']";
 
+pub async fn a_waveform_rebuild_progress_survives_reload_and_reaches_other_clients(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    synchronized_rebuild(driver, session, false).await
+}
+
+pub async fn a_failed_waveform_rebuild_settles_in_every_client(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    synchronized_rebuild(driver, session, true).await
+}
+
+async fn synchronized_rebuild(
+    driver: &mut TestDriver,
+    session: &mut Session,
+    fail: bool,
+) -> Result<()> {
+    use livemix::Storage;
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    let wav = session.write_wav("rebuild-progress.wav", 44_100, 131_072)?;
+    driver.press_nth("[data-test='library-import']", 0).await?;
+    driver
+        .find_one_by("[data-test='library-import-file']")
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+    driver
+        .press_nth("[data-test='library-recording-toggle']", 0)
+        .await?;
+    let file = driver
+        .find_one_by("[data-test='library-name']")
+        .await?
+        .attr("placeholder")
+        .await?;
+    let path = std::path::Path::new(livemix::testing::TRACKS).join(file);
+    let length = session.storage().read(&path)?.len() as u64;
+    let gate = session.storage().hold_reads(&path, length / 3);
+
+    driver.press_nth("[data-test='library-rebuild']", 0).await?;
+    let bar = "[data-window='library'] [data-test='recording-progress'] progress";
+    driver.wait_count(bar, 1).await?;
+    driver
+        .wait_until("measured rebuild progress", async || {
+            let value = driver
+                .find_one_by(bar)
+                .await?
+                .attr("value")
+                .await?
+                .parse::<f64>()?;
+            Ok(value > 0.0 && value < 100.0)
+        })
+        .await?;
+    assert!(
+        !driver
+            .find_one_by("[data-test='library-rebuild']")
+            .await?
+            .attr("disabled")
+            .await?
+            .is_empty()
+    );
+    let first = driver
+        .find_one_by(bar)
+        .await?
+        .attr("value")
+        .await?
+        .parse::<f64>()?;
+    driver.snapshot("library-rebuild-progress-docked").await?;
+
+    driver.reload().await?;
+    driver.wait_window("library").await?;
+    driver.wait_count(bar, 1).await?;
+    let restored = driver
+        .find_one_by(bar)
+        .await?
+        .attr("value")
+        .await?
+        .parse::<f64>()?;
+    assert!(
+        restored >= first && restored < 100.0,
+        "reload lost the running rebuild"
+    );
+
+    driver
+        .in_new_tab("library", async || {
+            driver.wait_count(bar, 1).await?;
+            driver
+                .press_nth("[data-test='library-recording-toggle']", 0)
+                .await?;
+            assert!(
+                !driver
+                    .find_one_by("[data-test='library-rebuild']")
+                    .await?
+                    .attr("disabled")
+                    .await?
+                    .is_empty()
+            );
+            gate.allow_through(length * 2 / 3);
+            driver
+                .wait_until("rebuild advances in another client", async || {
+                    let value = driver
+                        .find_one_by(bar)
+                        .await?
+                        .attr("value")
+                        .await?
+                        .parse::<f64>()?;
+                    Ok(value > restored && value < 100.0)
+                })
+                .await?;
+            driver.press_nth(LIBRARY_FLOAT, 0).await?;
+            driver.snapshot("library-rebuild-progress-floating").await?;
+            if fail {
+                gate.fail();
+            } else {
+                gate.allow_through(u64::MAX);
+            }
+            driver.wait_count(bar, 0).await?;
+            driver
+                .wait_until("rebuild control settles", async || {
+                    Ok(driver
+                        .find_one_by("[data-test='library-rebuild']")
+                        .await?
+                        .attr("disabled")
+                        .await?
+                        .is_empty())
+                })
+                .await?;
+            if fail {
+                driver
+                    .wait_count("[data-test='library-problem']", 1)
+                    .await?;
+            }
+            Ok(())
+        })
+        .await?;
+
+    driver.wait_count(bar, 0).await?;
+    if fail {
+        driver
+            .wait_count("[data-test='library-problem']", 1)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Not an assertion -- a way to look. Opens the library docked, next to the
 /// MIDI mappings window it is meant to read like, then floats it. See
 /// `E2E_SHOTS`.

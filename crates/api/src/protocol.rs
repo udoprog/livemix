@@ -2434,6 +2434,7 @@ pub enum StateEvent {
     SnippetRemoved(SnippetRemovedEvent),
     RecordingUpdated(RecordingUpdatedEvent),
     RecordingRemoved(RecordingRemovedEvent),
+    RecordingOperations(RecordingOperationsEvent),
     #[musli(Text, name = "recording-reap-updated")]
     RecordingReapUpdated(RecordingReapEvent),
     #[musli(Text, name = "transport-updated")]
@@ -2446,6 +2447,7 @@ impl StateEvent {
     pub fn kind(&self) -> &'static str {
         match self {
             StateEvent::Connected => "connected",
+            StateEvent::RecordingOperations(_) => "recording-operations",
             StateEvent::Started => "started",
             StateEvent::PortUpdated(_) => "port-updated",
             StateEvent::PortConfigUpdated(_) => "port-config-updated",
@@ -2649,6 +2651,31 @@ pub enum RecordingHistoryOutcome {
     Succeeded,
     Refused(ActionRefusal),
     Failed,
+}
+
+/// Measured audio frames read, using the file's actual length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct RecordingOperationProgress {
+    pub frames: u64,
+    pub total_frames: u64,
+}
+
+/// The latest file operation for a recording. No outcome means it is running.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub struct RecordingOperation {
+    pub id: u64,
+    pub recording_id: RecordingId,
+    pub action: RecordingHistoryAction,
+    pub started: u64,
+    pub progress: Option<RecordingOperationProgress>,
+    pub outcome: Option<RecordingHistoryOutcome>,
+}
+
+/// An ordered snapshot, sent on connection and whenever file work changes.
+#[derive(Debug, Clone, Default, PartialEq, Encode, Decode)]
+pub struct RecordingOperationsEvent {
+    pub revision: u64,
+    pub operations: Vec<RecordingOperation>,
 }
 
 /// A durable operation record for one recording's file.
@@ -2920,6 +2947,7 @@ pub enum ActionRefusal {
 /// `false`.
 #[derive(Debug, Encode, Decode)]
 pub struct RebuildPeaksResponse {
+    pub operation_id: Option<u64>,
     pub rebuilt: bool,
     pub refusal: Option<ActionRefusal>,
 }
@@ -2927,6 +2955,7 @@ pub struct RebuildPeaksResponse {
 impl Default for RebuildPeaksResponse {
     fn default() -> Self {
         Self {
+            operation_id: None,
             rebuilt: false,
             refusal: Some(ActionRefusal::Failed),
         }

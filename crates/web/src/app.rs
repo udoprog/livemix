@@ -61,6 +61,7 @@ impl From<ws::Error> for Msg {
 
 /// Which part of the model an event touches.
 enum Changed {
+    Operations,
     Everything,
     Port(Change<PortId>),
     Order,
@@ -110,6 +111,7 @@ fn update_reap_problems(
 impl Changed {
     fn of(event: &api::StateEvent) -> Self {
         match event {
+            api::StateEvent::RecordingOperations(_) => Changed::Operations,
             api::StateEvent::Connected
             | api::StateEvent::Started
             | api::StateEvent::SessionStated => Changed::Everything,
@@ -173,6 +175,7 @@ impl Changed {
     /// Wake whoever is watching the part that moved.
     fn emit(self, global: &Global) {
         match self {
+            Changed::Operations => {}
             Changed::Everything => {
                 global.port_changed(Change::All);
                 global.order_changed();
@@ -646,6 +649,7 @@ impl Component for App {
 
                 match event {
                     api::StateEvent::Connected => {
+                        self.global.reset_recording_operations();
                         self.global.configs().borrow_mut().clear();
                         self.global.session_configs().borrow_mut().clear();
                         self.global.sessions().borrow_mut().clear();
@@ -1532,6 +1536,54 @@ impl Component for App {
                         {
                             return false;
                         }
+                    }
+                    api::StateEvent::RecordingOperations(snapshot) => {
+                        if snapshot.revision < self.global.recording_operations_revision() {
+                            return false;
+                        }
+                        for op in &snapshot.operations {
+                            if op.action != api::RecordingHistoryAction::Rebuilt
+                                || self.global.recording_operation(op.recording_id).as_ref()
+                                    == Some(op)
+                            {
+                                continue;
+                            }
+                            let key = match op.outcome {
+                                Some(api::RecordingHistoryOutcome::Failed) => {
+                                    Some("library-rebuild-refused-failed")
+                                }
+                                Some(api::RecordingHistoryOutcome::Refused(reason)) => {
+                                    Some(match reason {
+                                        api::ActionRefusal::Recording => {
+                                            "library-rebuild-refused-recording"
+                                        }
+                                        api::ActionRefusal::Missing => {
+                                            "library-rebuild-refused-missing"
+                                        }
+                                        api::ActionRefusal::Removed => {
+                                            "library-rebuild-refused-removed"
+                                        }
+                                        api::ActionRefusal::Unreadable => {
+                                            "library-rebuild-refused-unreadable"
+                                        }
+                                        api::ActionRefusal::Busy => "library-rebuild-refused-busy",
+                                        api::ActionRefusal::Failed => {
+                                            "library-rebuild-refused-failed"
+                                        }
+                                    })
+                                }
+                                _ => None,
+                            };
+                            if let Some(key) = key {
+                                self.global.report_recording_problem(
+                                    op.recording_id,
+                                    self.l10n.text(key).to_string(),
+                                );
+                            } else {
+                                self.global.clear_recording_problem(op.recording_id);
+                            }
+                        }
+                        self.global.set_recording_operations(snapshot);
                     }
                     api::StateEvent::RecordingReapUpdated(api::RecordingReapEvent {
                         file,

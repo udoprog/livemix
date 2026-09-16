@@ -136,12 +136,53 @@ impl Storage for Disk {
 #[derive(Debug, Default)]
 pub struct Memory {
     files: Mutex<BTreeMap<PathBuf, Arc<Mutex<Vec<u8>>>>>,
+    read_gates: Mutex<BTreeMap<PathBuf, std::sync::Weak<ReadGateState>>>,
 }
 
 impl Memory {
     #[inline]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Hold reads at a byte boundary so tests can observe work in flight.
+    pub fn hold_reads(&self, path: &Path, limit: u64) -> ReadGate {
+        let state = Arc::new(ReadGateState {
+            state: Mutex::new((limit, false)),
+            changed: std::sync::Condvar::new(),
+        });
+        self.read_gates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path.to_owned(), Arc::downgrade(&state));
+        ReadGate(state)
+    }
+}
+
+#[derive(Debug)]
+struct ReadGateState {
+    state: Mutex<(u64, bool)>,
+    changed: std::sync::Condvar,
+}
+
+/// A test's read barrier. Dropping it releases every waiting file handle.
+pub struct ReadGate(Arc<ReadGateState>);
+
+impl ReadGate {
+    pub fn allow_through(&self, limit: u64) {
+        self.0.state.lock().unwrap_or_else(|e| e.into_inner()).0 = limit;
+        self.0.changed.notify_all();
+    }
+
+    pub fn fail(&self) {
+        self.0.state.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
+        self.0.changed.notify_all();
+    }
+}
+
+impl Drop for ReadGate {
+    fn drop(&mut self) {
+        self.allow_through(u64::MAX);
     }
 }
 
@@ -156,7 +197,15 @@ impl Storage for Memory {
             ));
         };
 
-        Ok(Box::new(MemoryFile::new(bytes.clone())))
+        let gate = self
+            .read_gates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(path)
+            .and_then(std::sync::Weak::upgrade);
+        let mut file = MemoryFile::new(bytes.clone());
+        file.gate = gate;
+        Ok(Box::new(file))
     }
 
     fn create(&self, path: &Path) -> io::Result<Box<dyn Handle>> {
@@ -211,16 +260,36 @@ impl Storage for Memory {
 struct MemoryFile {
     bytes: Arc<Mutex<Vec<u8>>>,
     at: u64,
+    gate: Option<Arc<ReadGateState>>,
 }
 
 impl MemoryFile {
     fn new(bytes: Arc<Mutex<Vec<u8>>>) -> Self {
-        Self { bytes, at: 0 }
+        Self {
+            bytes,
+            at: 0,
+            gate: None,
+        }
     }
 }
 
 impl Read for MemoryFile {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        let allowed = if let Some(gate) = &self.gate {
+            let mut state = gate.state.lock().unwrap_or_else(|e| e.into_inner());
+            while self.at >= state.0 && !state.1 {
+                state = gate.changed.wait(state).unwrap_or_else(|e| e.into_inner());
+            }
+            if state.1 {
+                return Err(io::Error::other("Read failed at the test barrier"));
+            }
+            usize::try_from(state.0 - self.at).unwrap_or(usize::MAX)
+        } else {
+            usize::MAX
+        };
         let bytes = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
 
         let Ok(at) = usize::try_from(self.at) else {
@@ -231,7 +300,7 @@ impl Read for MemoryFile {
             return Ok(0);
         };
 
-        let n = rest.len().min(out.len());
+        let n = rest.len().min(out.len()).min(allowed);
         out[..n].copy_from_slice(&rest[..n]);
         self.at += n as u64;
         Ok(n)

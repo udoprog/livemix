@@ -578,7 +578,8 @@ impl Tracks {
 
         if recording.is_some_and(|r| !r.signal.is_midi()) {
             let recording_id = snippet.recording_id();
-            let rebuilding = self.rebuilding_peaks.contains(&recording_id);
+            let rebuilding = self.rebuilding_peaks.contains(&recording_id)
+                || self.global.recording_rebuilding(recording_id);
 
             heard.push(
                 MenuRow::glyph(
@@ -594,6 +595,7 @@ impl Tracks {
                     link.callback(move |_: MouseEvent| Msg::RebuildPeaks(recording_id)),
                 )
                 .disabled(snippet.recording || rebuilding)
+                .busy(rebuilding)
                 .render(),
             );
         }
@@ -606,6 +608,7 @@ impl Tracks {
                 on_close={link.callback(|()| Msg::MenuFor(None))}
             >
                 if let Some(recording) = recording {
+                    <crate::ui::RecordingProgress recording_id={recording.id} />
                     <menu-identity>
                         <data
                             class="fill"

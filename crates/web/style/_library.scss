@@ -100,6 +100,8 @@
 .library-folder-editor input { min-width: 0; flex: 1; }
 .library-check-result { display: flex; align-items: center; flex-wrap: wrap; gap: $padding-lg; }
 .library-check-summary { flex-basis: 100%; font-size: $text-sm; line-height: $line-height-prose; }
+.recording-progress { display: flex; align-items: center; gap: $padding-lg; padding: $padding-sm $padding-lg; font-size: $text-sm; min-width: 0; flex-wrap: wrap; }
+.recording-progress progress { flex: 1 1 5rem; min-width: 3rem; height: 0.4rem; }
 .library-history { border-top: 1px solid $border-color; }
 .library-history-entry { display: grid; grid-template-columns: minmax(7rem, auto) 1fr auto; align-items: center; gap: $padding-sm $padding-lg; padding-block: $padding-lg; font-size: $text-sm; }
 .library-history-entry + .library-history-entry { border-top: 1px solid $border-color; }

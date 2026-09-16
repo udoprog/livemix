@@ -647,11 +647,24 @@ pub(crate) fn rebuild_peaks(
     storage: &dyn Storage,
     path: &Path,
     format: api::SampleFormat,
+    progress: impl FnMut(u32, u8, &[f32], &[f32]),
+) -> Result<Peaks> {
+    rebuild_peaks_with_progress(storage, path, format, progress, |_, _| {})
+}
+
+pub(crate) fn rebuild_peaks_with_progress(
+    storage: &dyn Storage,
+    path: &Path,
+    format: api::SampleFormat,
     mut progress: impl FnMut(u32, u8, &[f32], &[f32]),
+    mut measured: impl FnMut(u64, u64),
 ) -> Result<Peaks> {
     let mut reader = open(storage, path)?;
 
     let channels = reader.spec().channels.min(u16::from(u8::MAX)) as u8;
+    let total = reader.duration();
+    let mut samples = 0u64;
+    measured(0, total);
     let mut peaks = PeakWriter::new(channels);
     let mut block = [0.0f32; 4096];
     let mut n = 0;
@@ -668,11 +681,13 @@ pub(crate) fn rebuild_peaks(
      -> Result<()> {
         block[*n] = sample?;
         *n += 1;
+        samples += 1;
 
         if *n == block.len() {
             peaks.push(&block);
             *n = 0;
             publish_progress(peaks, published, bucket_seen, &mut progress);
+            measured(samples / u64::from(channels.max(1)), total);
         }
 
         Ok(())
@@ -698,6 +713,7 @@ pub(crate) fn rebuild_peaks(
     let whole = n - (n % usize::from(channels.max(1)));
     peaks.push(&block[..whole]);
     publish_progress(&peaks, &mut published, &mut bucket_seen, &mut progress);
+    measured(samples / u64::from(channels.max(1)), total);
 
     Ok(peaks.finish())
 }
@@ -1651,6 +1667,34 @@ mod tests {
             let result = check(&storage, Path::new(DIR), "take.wav", 64).unwrap();
             assert!(result.ok(), "{:?}", result.issues);
             assert!(!result.repairable());
+        }
+
+        #[test]
+        fn rebuild_progress_measures_recovered_audio_in_frames() {
+            let storage = Memory::new();
+            write_wrapped_fixture(&storage, "progress.wav", 10_003);
+            let mut progress = Vec::new();
+            super::super::rebuild_peaks_with_progress(
+                &storage,
+                &Path::new(DIR).join("progress.wav"),
+                api::SampleFormat::Float32,
+                |_, _, _, _| {},
+                |frames, total| progress.push((frames, total)),
+            )
+            .unwrap();
+            assert_eq!(progress.first(), Some(&(0, 10_003)));
+            assert_eq!(progress.last(), Some(&(10_003, 10_003)));
+            assert!(
+                progress
+                    .iter()
+                    .any(|(frames, _)| *frames > 0 && *frames < 10_003)
+            );
+            assert!(progress.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+            assert!(
+                progress
+                    .iter()
+                    .all(|(frames, total)| *total == 10_003 && frames <= total)
+            );
         }
 
         /// **A wrapped header is found**, against the file's own recovered

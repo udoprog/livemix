@@ -14,6 +14,7 @@ pub(crate) struct MenuRow {
     label: Option<AttrValue>,
     onclick: Callback<MouseEvent>,
     disabled: bool,
+    busy: bool,
     active: bool,
     danger: bool,
     anchor: Option<NodeRef>,
@@ -46,6 +47,7 @@ impl MenuRow {
             label: None,
             onclick,
             disabled: false,
+            busy: false,
             active: false,
             danger: false,
             anchor: None,
@@ -62,6 +64,11 @@ impl MenuRow {
     /// menu is the same shape from one strip to the next.
     pub(crate) fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub(crate) fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
         self
     }
 
@@ -93,6 +100,7 @@ impl MenuRow {
             label,
             onclick,
             disabled,
+            busy,
             active,
             danger,
             anchor,
@@ -104,12 +112,13 @@ impl MenuRow {
                 {active}
                 {danger}
                 {disabled}
+                {busy}
                 {test}
                 {title}
                 {onclick}
             >
                 <icon
-                    name={icon} class={classes!("menu-glyph", danger.then_some("danger"))}
+                    name={icon} class={classes!("menu-glyph", danger.then_some("danger"), busy.then_some("library-spinner"))}
                     aria-hidden="true"
                 />
                 if let Some(label) = label {

@@ -732,6 +732,9 @@ impl WindowManager {
                     }
                 </div>
                 {rate_note}
+                if let Some((recording_id, _)) = self.item_recording(player.item) {
+                    <crate::ui::RecordingProgress {recording_id} />
+                }
                 <div class="player-output" aria-busy={loading.to_string()}>
                     <span>{self.l10n.text("tracks-take-player-target")}</span>
                     <Select<api::TrackTarget>

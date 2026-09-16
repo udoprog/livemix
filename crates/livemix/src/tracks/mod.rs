@@ -21,6 +21,7 @@ pub(crate) mod export;
 
 pub(crate) mod import;
 
+pub(crate) mod operations;
 pub(crate) mod peaks;
 
 pub(crate) mod retired;

@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::rc::{Rc, Weak};
 
@@ -1753,6 +1753,8 @@ struct GlobalState {
     /// same failure twice -- see `Global::recording_problems`.
     recording_problems: RefCell<HashMap<RecordingId, RecordingProblem>>,
     player_loading: Cell<Option<RecordingId>>,
+    recording_operations: RefCell<api::RecordingOperationsEvent>,
+    recording_operations_changed: Rc<Topic<()>>,
     player_loading_changed: Rc<Topic<()>>,
     transport: RefCell<GlobalTransport>,
     timings: RefCell<GlobalTimings>,
@@ -1899,6 +1901,8 @@ impl GlobalState {
             recordings: RefCell::new(HashMap::new()),
             recording_problems: RefCell::new(HashMap::new()),
             player_loading: Cell::new(None),
+            recording_operations: RefCell::default(),
+            recording_operations_changed: Topic::new(),
             player_loading_changed: Topic::new(),
             transport: RefCell::new(GlobalTransport::default()),
             timings: RefCell::new(GlobalTimings::default()),
@@ -2040,6 +2044,68 @@ impl Global {
 
     pub(crate) fn on_player_loading(&self, callback: Callback<()>) -> Listener<()> {
         self.state.player_loading_changed.listen(callback)
+    }
+
+    pub(crate) fn on_recording_operations(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.recording_operations_changed.listen(callback)
+    }
+
+    pub(crate) fn set_recording_operations(&self, snapshot: api::RecordingOperationsEvent) {
+        let mut held = self.state.recording_operations.borrow_mut();
+        if snapshot.revision < held.revision {
+            return;
+        }
+        *held = snapshot;
+        drop(held);
+        self.state.recording_operations_changed.emit(());
+    }
+
+    pub(crate) fn recording_operations_revision(&self) -> u64 {
+        self.state.recording_operations.borrow().revision
+    }
+
+    pub(crate) fn reset_recording_operations(&self) {
+        *self.state.recording_operations.borrow_mut() = api::RecordingOperationsEvent::default();
+        self.state.recording_operations_changed.emit(());
+    }
+
+    pub(crate) fn recording_operation(&self, id: RecordingId) -> Option<api::RecordingOperation> {
+        self.state
+            .recording_operations
+            .borrow()
+            .operations
+            .iter()
+            .find(|operation| operation.recording_id == id)
+            .cloned()
+    }
+
+    pub(crate) fn rebuilding_recordings(&self) -> HashSet<RecordingId> {
+        self.state
+            .recording_operations
+            .borrow()
+            .operations
+            .iter()
+            .filter(|op| op.outcome.is_none() && op.action == api::RecordingHistoryAction::Rebuilt)
+            .map(|op| op.recording_id)
+            .collect()
+    }
+
+    pub(crate) fn recording_rebuilding(&self, id: RecordingId) -> bool {
+        self.recording_operation(id).is_some_and(|op| {
+            op.outcome.is_none() && op.action == api::RecordingHistoryAction::Rebuilt
+        })
+    }
+
+    pub(crate) fn rebuild_response_is_current(
+        &self,
+        id: RecordingId,
+        response: &api::RebuildPeaksResponse,
+    ) -> bool {
+        self.recording_operation(id)
+            .is_none_or(|op| match response.operation_id {
+                Some(id) => id >= op.id,
+                None => op.outcome.is_some(),
+            })
     }
 
     pub(crate) fn player_loading(&self) -> Option<RecordingId> {
