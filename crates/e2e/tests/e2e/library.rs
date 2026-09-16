@@ -1430,7 +1430,7 @@ pub async fn library_history_pages_a_long_log_and_keeps_it_readable(
         }
 
         let detail = driver
-            .find_one_by("[data-test='library-history-detail']")
+            .find_first("[data-test='library-history-detail']")
             .await?;
         ensure!(
             driver.computed(&detail, "", "overflow-wrap").await? == "anywhere",
