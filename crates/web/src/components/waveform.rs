@@ -242,6 +242,24 @@ impl Component for Waveform {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let props = ctx.props();
+
+        // A take's own box is sized as a percentage of the *visible* span, so
+        // a long take at a fine zoom can be many times wider than the lane
+        // itself -- most of it off-screen. Filling that whole (unclipped) box
+        // would measure a canvas proportional to it too, so the canvas is
+        // instead clipped in CSS to just the part of the take's own box that
+        // overlaps the lane's current viewport, which is always bounded by
+        // the viewport's own width however long the take is.
+        let clip = clip_range(props);
+
+        if clip.is_empty() {
+            return Html::default();
+        }
+
+        let len = props.len.max(1) as f64;
+        let left = (clip.start.saturating_sub(props.offset)) as f64 / len * 100.0;
+        let width = (clip.end.saturating_sub(clip.start)) as f64 / len * 100.0;
+
         let drawn = props.peaks.as_deref().filter(|p| !p.is_empty());
 
         let peak_count = drawn.map(|p| AttrValue::from(p.len().to_string()));
@@ -251,11 +269,26 @@ impl Component for Waveform {
             <canvas
                 ref={self.canvas.clone()}
                 class="tracks-wave"
+                style={format!("position: absolute; top: 0; bottom: 0; left: {left:.6}%; width: {width:.6}%")}
                 data-peak-count={peak_count}
                 data-peak-bucket={peak_bucket}
+                data-visible-start={clip.start.to_string()}
+                data-visible-end={clip.end.to_string()}
             />
         }
     }
+}
+
+/// The stretch of the recording this take's canvas is actually drawn over --
+/// the lane's current visible window intersected with the take's own span,
+/// both in the recording-relative frame units [`WaveformProps::offset`] and
+/// [`WaveformProps::visible`] already share. Empty when the take is entirely
+/// off-screen.
+fn clip_range(props: &WaveformProps) -> Range<u64> {
+    let end = props.offset.saturating_add(props.len);
+    let start = props.visible.start.max(props.offset).min(end);
+    let stop = props.visible.end.min(end).max(start);
+    start..stop
 }
 
 impl Waveform {
@@ -302,7 +335,16 @@ impl Waveform {
             return;
         };
 
-        let visible_span = props.visible.end.saturating_sub(props.visible.start).max(1);
+        // The same clip the canvas was actually sized and positioned to in
+        // `view()` -- the take's own span intersected with the lane's visible
+        // window -- so drawing always lands inside the box that box measured.
+        let clip = clip_range(props);
+
+        if clip.is_empty() {
+            return;
+        }
+
+        let visible_span = clip.end.saturating_sub(clip.start).max(1);
 
         // Before the size watch has ever reported back -- the very first
         // paint after mount -- fall back to the same column budget the old
@@ -314,20 +356,13 @@ impl Waveform {
             DEFAULT_COLUMNS
         };
 
-        let grid = Grid::new(
-            peaks,
-            props.offset,
-            props.len,
-            &props.visible,
-            props.span,
-            columns,
-        );
+        let grid = Grid::new(peaks, props.offset, props.len, &clip, props.span, columns);
 
         let frames_per_column = grid.frames;
         let stepped = sample_level(frames_per_column, visible_span, css_width);
 
         let x_of = |frame: u64| -> f64 {
-            (frame.saturating_sub(props.visible.start)) as f64 / visible_span as f64 * css_width
+            (frame.saturating_sub(clip.start)) as f64 / visible_span as f64 * css_width
         };
 
         let band = css_height / peaks.channels() as f64;
@@ -729,5 +764,69 @@ mod tests {
         // Degenerate inputs never divide by zero or panic.
         assert!(!sample_level(64, 0, 1000.0));
         assert!(!sample_level(64, 480_000, 0.0));
+    }
+
+    fn props(offset: u64, len: u64, visible: Range<u64>) -> WaveformProps {
+        WaveformProps {
+            peaks: None,
+            offset,
+            len,
+            span: visible.end.saturating_sub(visible.start),
+            visible,
+        }
+    }
+
+    /// **A clip is bounded by the viewport, never by how long the take is.**
+    /// A take's own box is a percentage of the *visible* span, so an hour-long
+    /// take at a fine zoom is a DOM box many times the viewport's own width --
+    /// and unclipped, a canvas filling that box would be sized proportional to
+    /// the whole take, exactly what a bounded renderer must never do. However
+    /// long the take, the clip can never exceed the lane's own visible window.
+    #[test]
+    fn a_clip_is_bounded_by_the_viewport_regardless_of_take_length() {
+        const HOUR: u64 = 48_000 * 3600;
+        let visible = 10 * 48_000..15 * 48_000;
+        let viewport_width = visible.end - visible.start;
+
+        let clip = clip_range(&props(0, HOUR, visible));
+        assert!(
+            clip.end - clip.start <= viewport_width,
+            "a hour-long take's clip ({:?}) exceeded the {viewport_width}-frame viewport",
+            clip.end - clip.start
+        );
+    }
+
+    #[test]
+    fn a_clip_is_the_intersection_of_the_take_and_the_viewport() {
+        // The take starts after the viewport and runs past its end: the clip
+        // is exactly the overlap.
+        let clip = clip_range(&props(1_000, 10_000, 0..5_000));
+        assert_eq!(clip, 1_000..5_000);
+
+        // The viewport is entirely inside a longer take.
+        let clip = clip_range(&props(0, 100_000, 40_000..60_000));
+        assert_eq!(clip, 40_000..60_000);
+
+        // The take is entirely inside the viewport.
+        let clip = clip_range(&props(1_000, 500, 0..5_000));
+        assert_eq!(clip, 1_000..1_500);
+    }
+
+    #[test]
+    fn a_clip_is_empty_when_the_take_is_entirely_off_screen() {
+        let clip = clip_range(&props(0, 1_000, 5_000..6_000));
+        assert!(clip.is_empty());
+
+        let clip = clip_range(&props(10_000, 1_000, 0..5_000));
+        assert!(clip.is_empty());
+    }
+
+    /// **The player's own waveform asks for its whole take at once** -- no
+    /// scroll, no zoom -- so its clip must be the take's own full span
+    /// unchanged, never narrowed the way a lane's viewport would narrow it.
+    #[test]
+    fn a_clip_spanning_the_whole_take_is_unclipped() {
+        let clip = clip_range(&props(0, 4_000_000, 0..4_000_000));
+        assert_eq!(clip, 0..4_000_000);
     }
 }
