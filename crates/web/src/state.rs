@@ -6603,6 +6603,24 @@ impl Global {
         &self.state.recordings
     }
 
+    /// Whether `recording_id` backs at least one snippet on some track --
+    /// i.e. plays as a take -- rather than sitting only in the library.
+    /// [`Self::report_recording_problem`]'s dedup is on message text, so a
+    /// cross-client sync of a rebuild's outcome must word the identical
+    /// failure the way *this* recording's own surface would: the tracks
+    /// lane's wording if it is a take, the library row's otherwise. This is
+    /// what tells the two apart.
+    pub(crate) fn recording_is_a_take(&self, recording_id: RecordingId) -> bool {
+        self.tracks().borrow().values().any(|track| {
+            track.snippets.values().any(|snippet| {
+                snippet
+                    .parts
+                    .iter()
+                    .any(|part| part.recording_id == recording_id)
+            })
+        })
+    }
+
     /// The last known reason each recording could not be played, rebuilt,
     /// checked, or repaired. Shared between the take player, the tracks lane
     /// and the library row, all of which write here on a failure and clear
