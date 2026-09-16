@@ -2351,6 +2351,7 @@ library-history-load-failed = Could not load history. Close and reopen it to try
 library-when-unknown = Unknown
 library-play = Play in the Player
 library-rebuild-action = Rebuild waveform
+library-drag-hint = Drag this name to a track to add the recording.
 library-check-action = Check file
 recording-operation-rebuilding = Rebuilding waveform
 recording-operation-saving = Saving waveform

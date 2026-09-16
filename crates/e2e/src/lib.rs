@@ -1228,6 +1228,41 @@ impl TestDriver {
     }
 
     /// Carry one element onto another and let go.
+    pub async fn pointer_drag_onto(&self, from: &TestElement, to: &TestElement) -> Result<()> {
+        from.inner.scroll_into_view().await?;
+        self.inner
+            .action_chain()
+            .move_to_element_center(&from.inner)
+            .click_and_hold()
+            .move_by_offset(8, 0)
+            .release_on_element(&to.inner)
+            .perform()
+            .await?;
+        Ok(())
+    }
+
+    /// Observe native selection and recording drags without manufacturing either.
+    pub async fn watch_text_selection(&self) -> Result<()> {
+        self.inner.execute(
+            "window.getSelection().removeAllRanges(); document.body.dataset.recordingDrags = '0'; \
+             if (!document.body.hasAttribute('data-watch-recording-drags')) { \
+               document.body.setAttribute('data-watch-recording-drags', ''); \
+               window.addEventListener('dragstart', event => { \
+                 if (event.dataTransfer.types.includes('application/x-livemix-recording')) \
+                   document.body.dataset.recordingDrags = String(Number(document.body.dataset.recordingDrags) + 1); \
+               }); \
+             }", Vec::new()).await?;
+        Ok(())
+    }
+
+    pub async fn text_selection(&self) -> Result<(String, u64)> {
+        let value = self.inner.execute(
+            "return [window.getSelection().toString(), Number(document.body.dataset.recordingDrags || 0)];",
+            Vec::new()).await?;
+        Ok(serde_json::from_value(value.json().clone())?)
+    }
+
+    /// Carry one element onto another through its HTML drag handlers.
     pub async fn drag_onto(&self, from: &TestElement, to: &TestElement) -> Result<()> {
         tracing::trace!("Carrying one element onto another");
 

@@ -74,6 +74,8 @@
 .library-recording-name { flex: 1; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-duration { font-variant-numeric: tabular-nums; color: $hint-color; font-size: $text-sm; }
 .library-recording-toggle > icon { color: $hint-color; width: 0.8rem; height: 0.8rem; }
+.library-recording-toggle[draggable=true] { cursor: grab; }
+.library-recording-details { user-select: text; }
 .library-more { color: $hint-color; }
 .library-recording-details {
     display: grid;

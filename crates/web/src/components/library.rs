@@ -559,15 +559,41 @@ impl Library {
             }
         });
 
-        let oncontextmenu = link.callback(move |event: MouseEvent| {
+        let oncontextmenu = link.batch_callback(move |event: MouseEvent| {
+            if event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                .is_some_and(|target| {
+                    target
+                        .closest(".library-recording-details")
+                        .ok()
+                        .flatten()
+                        .is_some()
+                })
+            {
+                return None;
+            }
             event.prevent_default();
-            Msg::Menu(Some((
+            Some(Msg::Menu(Some((
                 id,
                 (event.client_x() as f64, event.client_y() as f64),
-            )))
+            ))))
         });
         let onmenukey = link.batch_callback(move |event: KeyboardEvent| {
             if event.key() == "ContextMenu" || (event.shift_key() && event.key() == "F10") {
+                if event
+                    .target()
+                    .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                    .is_some_and(|target| {
+                        target
+                            .closest(".library-recording-details")
+                            .ok()
+                            .flatten()
+                            .is_some()
+                    })
+                {
+                    return None;
+                }
                 event.prevent_default();
                 Some(Msg::Menu(Some((id, (0.0, 0.0)))))
             } else {
@@ -575,6 +601,10 @@ impl Library {
             }
         });
         let ondragstart = Callback::from(move |event: DragEvent| {
+            if !placeable {
+                event.prevent_default();
+                return;
+            }
             if let Some(data) = event.data_transfer() {
                 _ = data.set_data("application/x-livemix-recording", &id.to_string());
             }
@@ -595,12 +625,12 @@ impl Library {
         let history_loading = self.loading_history.contains(&id);
 
         html! {
-            <article class={classes!("library-card", expanded.then_some("expanded"))} data-test="library-row" data-recording-id={id.to_string()} tabindex="0" draggable={placeable.then_some(AttrValue::from("true"))} key={id.to_string()} {oncontextmenu} onkeydown={onmenukey} ondragstart={ondragstart}>
+            <article class={classes!("library-card", expanded.then_some("expanded"))} data-test="library-row" data-recording-id={id.to_string()} tabindex="0" key={id.to_string()} {oncontextmenu} onkeydown={onmenukey}>
                 <div class="library-card-heading">
                     <button type="button" class={classes!("btn", "library-play", (!playable || busy || playing).then_some("disabled"))} disabled={!playable || busy || playing} aria-busy={playing.to_string()} data-test="library-play" title={self.l10n.text("library-play")} aria-label={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
                         {operation_icon(if recording.signal.is_midi() { "musical-note" } else { "play" }, playing)}
                     </button>
-                    <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-expanded={expanded.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleRecording(id))}>
+                    <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-description={placeable.then(|| self.l10n.text("library-drag-hint"))} draggable={placeable.then_some(AttrValue::from("true"))} ondragstart={ondragstart} aria-expanded={expanded.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleRecording(id))}>
                         <span class="library-recording-name" data-test="library-recording-title">{name}</span>
                         <span class="library-duration">{duration}</span>
                         <icon name={if expanded { "chevron-down" } else { "chevron-right" }} />

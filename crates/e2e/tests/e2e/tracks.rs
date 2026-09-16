@@ -9345,7 +9345,9 @@ pub async fn a_library_recording_can_be_dragged_onto_a_lane_and_undone(
         .await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
 
-    let card = driver.find_one_by("[data-test='library-row']").await?;
+    let card = driver
+        .find_one_by("[data-test='library-recording-toggle']")
+        .await?;
     let lane = driver.find_one_by("[data-test='lane']").await?;
     driver.drag_over(&card, &lane).await?;
     driver
@@ -9360,7 +9362,7 @@ pub async fn a_library_recording_can_be_dragged_onto_a_lane_and_undone(
     driver
         .wait_count("[data-test='library-take-ghost']", 0)
         .await?;
-    driver.drag_onto(&card, &lane).await?;
+    driver.pointer_drag_onto(&card, &lane).await?;
     driver
         .wait_count("[data-test='library-take-ghost']", 0)
         .await?;
@@ -9562,7 +9564,7 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
     // same shared store: the library's check button used to leave nothing
     // but a tooltip on the check button itself.
     driver
-        .find_one_by(LIBRARY_ROW)
+        .find_one_by(".library-card-heading")
         .await?
         .context_click()
         .await?;
@@ -9732,7 +9734,7 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
     );
 
     driver
-        .find_one_by(LIBRARY_ROW)
+        .find_one_by(".library-card-heading")
         .await?
         .context_click()
         .await?;

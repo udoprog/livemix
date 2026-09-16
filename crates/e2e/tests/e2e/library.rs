@@ -217,7 +217,7 @@ pub async fn a_library_recording_shows_check_history(
         .wait_count("[data-test='library-recording-details']", 1)
         .await?;
 
-    let row = driver.find_nth("[data-test='library-row']", 0).await?;
+    let row = driver.find_nth(".library-card-heading", 0).await?;
     driver.delay_websocket_sends(1_500).await?;
     row.context_click().await?;
     driver.wait_count("menu", 1).await?;
@@ -290,6 +290,45 @@ pub async fn a_library_recording_shows_check_history(
         "The waveform preview for this recording is missing or incomplete."
     );
     driver.snapshot("library-history-docked").await?;
+    for wide in [false, true] {
+        if wide {
+            driver.press_nth(LIBRARY_FLOAT, 0).await?;
+        }
+        for selector in [
+            ".library-history-time",
+            "[data-test='library-history-action']",
+            "[data-test='library-history-outcome']",
+            "[data-test='library-history-detail']",
+        ] {
+            let text = driver.find_one_by(selector).await?;
+            let bounds = text.rect().await?;
+            driver.watch_text_selection().await?;
+            text.drag_from_by(
+                -(bounds.width as i64 / 2) + 2,
+                -(bounds.height as i64 / 2) + 8,
+                70,
+                0,
+            )
+            .await?;
+            driver.drop_held().await?;
+            let (selected, drags) = driver.text_selection().await?;
+            ensure!(
+                !selected.trim().is_empty(),
+                "history text could not be selected: {selector}"
+            );
+            ensure!(drags == 0, "selecting history started a recording drag");
+            driver
+                .wait_count("[data-test='library-recording-details']", 1)
+                .await?;
+        }
+        driver
+            .snapshot(if wide {
+                "library-history-selection-floating"
+            } else {
+                "library-history-selection-docked"
+            })
+            .await?;
+    }
     Ok(())
 }
 
@@ -607,7 +646,7 @@ pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
     );
     driver.snapshot("library-recording-expanded").await?;
 
-    let row = driver.find_nth("[data-test='library-row']", 0).await?;
+    let row = driver.find_nth(".library-card-heading", 0).await?;
     row.context_click().await?;
     driver.wait_count("menu", 1).await?;
     let copy = driver
@@ -674,7 +713,7 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
         .attr("placeholder")
         .await?;
     driver
-        .find_one_by("[data-test='library-row']")
+        .find_one_by(".library-card-heading")
         .await?
         .context_click()
         .await?;
