@@ -1441,8 +1441,14 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
         .send_keys("Could not rebuild this take's waveform")
         .await?;
 
+    // The Logs pane only learns of a fresh line on its own 1-second poll
+    // (`crates/web/src/components/logs.rs`'s `POLL_MS`), not the moment this
+    // page opens it, so the default wait budget leaves only a handful of
+    // ticks of margin once round trips are subtracted -- too tight next to a
+    // machine also busy compiling. Sized off that known cadence instead.
     driver
-        .wait_until(
+        .wait_until_within(
+            std::time::Duration::from_secs(12),
             "the log to hold exactly one client-reported line about this \
              take's rebuild, not one per attempt",
             async || Ok(driver.find_all(By::Css(".log-line")).await?.len() == 1),
@@ -7094,20 +7100,37 @@ pub async fn a_key_keeps_its_name_in_the_pane_a_person_usually_has(
     driver.set_window_size(760, 688).await?;
     open_editor(driver, session).await?;
 
-    let key = driver
-        .find_all(By::Css("[data-test='note-key']"))
-        .await?
-        .into_iter()
-        .next()
-        .context("the pane drew no keys")?;
+    // The rows exist as soon as `open_editor` returns, but their settled
+    // height is a layout pass behind that -- a resize and a fresh mount both
+    // still on the way. Poll for it rather than reading once, so a slow
+    // reflow reads as this test's own window, not as the geometry having
+    // moved.
+    let mut row = 0.0;
 
-    let row = key.rect().await?.height;
-
-    ensure!(
-        (8.0..9.0).contains(&row),
-        "the pane draws its rows {row:.3}px here, outside the 8px to 9px band this \
-         test is about - the geometry moved, so re-measure before reading the rest"
-    );
+    driver
+        .wait_until(
+            "the pane's key rows to settle into the 8px to 9px band this test is about",
+            async || {
+                row = driver
+                    .find_all(By::Css("[data-test='note-key']"))
+                    .await?
+                    .into_iter()
+                    .next()
+                    .context("the pane drew no keys")?
+                    .rect()
+                    .await?
+                    .height;
+                Ok((8.0..9.0).contains(&row))
+            },
+        )
+        .await
+        .with_context(|| {
+            format!(
+                "the pane draws its rows {row:.3}px here, outside the 8px to 9px band \
+                 this test is about - the geometry moved, so re-measure before reading \
+                 the rest"
+            )
+        })?;
 
     let name = driver
         .find_all(By::Css("[data-test='note-key-name']"))

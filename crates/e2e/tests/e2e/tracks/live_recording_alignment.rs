@@ -131,7 +131,15 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
         let mut bus = None;
         let mut source_file = None;
         let mut imported_track = None;
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        // A near-instant control-plane round trip on an idle box, but this
+        // second connection and the desk it is talking to both still need a
+        // CPU timeslice to get it -- and the e2e lock only serialises
+        // browser runs against each other, not against the `cargo build`s a
+        // few other worktrees may be doing at the same time. 15s matches
+        // this harness's own `LOAD_TIMEOUT` for "the first look at a page",
+        // the other place a fixed budget has to survive that same
+        // contention rather than genuine, bounded audio-pipeline work.
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
             while bus.is_none() || source_file.is_none() || imported_track.is_none() {
                 let packet = states
                     .recv()

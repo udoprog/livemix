@@ -1067,6 +1067,31 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
             .any(|class| class == "btn-danger"),
         "the surfaced destructive repair does not use the danger button variant"
     );
+
+    // `busy` folds in a recording-operation snapshot the desk only refreshes
+    // on its own 100ms broadcast tick (`crates/livemix/src/web.rs`'s
+    // `operation_updates`), which can still read "running" for a moment
+    // after the check's own direct response already drew the result read
+    // above. Poll past that settling window rather than reading the
+    // disabled state once.
+    driver
+        .wait_until(
+            "the repair control to leave its busy state now the check has answered",
+            async || {
+                Ok(driver
+                    .find_one_by("button[data-test='library-repair']")
+                    .await?
+                    .attr("disabled")
+                    .await?
+                    .is_empty())
+            },
+        )
+        .await
+        .context("the idle repair is disabled")?;
+
+    let repair = driver
+        .find_one_by("button[data-test='library-repair']")
+        .await?;
     let native_disabled = !repair.attr("disabled").await?.is_empty();
     let visual_disabled = repair
         .attr("class")
@@ -1077,7 +1102,6 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
         native_disabled == visual_disabled,
         "the repair's native and visual disabled states disagree"
     );
-    ensure!(!native_disabled, "the idle repair is disabled");
     repair.click().await?;
     driver
         .wait_count("[data-test='library-repair-confirm']", 1)
