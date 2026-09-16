@@ -6,6 +6,22 @@
 //! what is asserted. That rule is the suite's; this file is only about *running*
 //! it.
 //!
+//! # What only a browser can prove
+//!
+//! `crates/web` has no `wasm-bindgen-test` dependency, so `cargo test -p web`
+//! is plain native tests with no DOM: nothing there can construct a
+//! `yew::Context`, so no `Component` lifecycle method that takes one --
+//! `create`, `changed`, `rendered`, `update` -- can be driven from a native
+//! test. Every test in that crate against `Context`-taking code tests a pure
+//! helper extracted alongside it instead. That is a deliberate shape, not an
+//! oversight: it is what keeps `cargo test -p web` at a few seconds for
+//! hundreds of tests. But it also means component *mount ordering* -- what a
+//! component sees the moment it is first created, and whether a slower sync
+//! landing afterward is ever retried -- can only be proven here, in a real
+//! browser. `e2e::Session::defer_next_channels` holds a connection's own
+//! initial sync of its ports and buses back past mount for exactly that: see
+//! `tracks::a_players_bus_arrives_after_the_window_has_already_mounted`.
+//!
 //! # One binary, one list
 //!
 //! Every test is a plain `pub async fn` and is named once, here. Cargo would
