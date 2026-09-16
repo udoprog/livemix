@@ -392,7 +392,8 @@ pub(crate) struct Reader<R> {
     data_start: u64,
     data_len: u64,
     declared_len: u64,
-    unsupported_layout: bool,
+    file_len: u64,
+    repair_loss: RepairLoss,
 }
 
 struct Header {
@@ -404,10 +405,202 @@ struct Header {
     /// looked past it -- kept apart from `data_len` so a caller can tell
     /// whether that happened at all. See [`Reader::header_mismatch`].
     declared_len: u64,
-    /// Whether this file carries something a header rewrite (see
-    /// [`super::file::repair`]) would silently drop -- see
-    /// [`Reader::unsupported_layout`].
-    unsupported_layout: bool,
+    file_len: u64,
+    /// What a header rewrite (see [`super::file::repair`]) would silently
+    /// discard or alter about this file -- see [`Reader::repair_loss`].
+    repair_loss: RepairLoss,
+}
+
+/// What kind of content an ancillary chunk a header rewrite would discard is
+/// generally understood to hold -- enough to explain the loss in plain
+/// language without pretending to know more than a four-byte id really
+/// says. [`ChunkKind::Other`] covers anything this crate does not recognize
+/// by id; nothing here is ever guessed at from a chunk's content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChunkKind {
+    /// `LIST`: descriptive metadata such as a title, artist or note.
+    Info,
+    /// `bext`: broadcast-wave origination metadata.
+    Broadcast,
+    /// `cue `: cue points.
+    Cue,
+    /// `smpl`: sampler/loop metadata.
+    Sampler,
+    /// `fact`: a sample-count field some encoders add alongside compressed
+    /// data.
+    Fact,
+    /// `id3 `/`ID3 `: an embedded ID3 tag.
+    Id3,
+    /// Anything this crate does not recognize by id.
+    Other,
+}
+
+fn chunk_kind(id: [u8; 4]) -> ChunkKind {
+    match &id {
+        b"LIST" => ChunkKind::Info,
+        b"bext" => ChunkKind::Broadcast,
+        b"cue " => ChunkKind::Cue,
+        b"smpl" => ChunkKind::Sampler,
+        b"fact" => ChunkKind::Fact,
+        b"id3 " | b"ID3 " => ChunkKind::Id3,
+        _ => ChunkKind::Other,
+    }
+}
+
+/// One item an explicit, loss-accepting repair (see [`super::file::repair`])
+/// would discard or alter, from the file exactly as [`Reader::new`] found
+/// it -- never a fabricated estimate: everything here is either a whole
+/// chunk this crate's own writer never places, a genuine channel mask it has
+/// nowhere to carry through, or bytes honestly reported as unidentified
+/// rather than guessed at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LossItem {
+    /// A whole chunk -- its 8-byte header plus content, evenly padded --
+    /// found before or after the audio.
+    Chunk {
+        id: [u8; 4],
+        kind: ChunkKind,
+        bytes: u64,
+    },
+    /// Bytes past the last chunk this crate recognizes that do not
+    /// themselves parse as one: not claimed to be audio, and not claimed to
+    /// be anything else either.
+    UnrecognizedTrailingBytes { bytes: u64 },
+    /// A genuine `WAVEFORMATEXTENSIBLE` channel/speaker mask, replaced by
+    /// the zeroed one every rewrite this crate writes carries -- semantic
+    /// loss regardless of how few bytes describe it.
+    ChannelMask { mask: u32 },
+}
+
+impl LossItem {
+    /// Bytes this item accounts for in [`RepairLoss::discarded_bytes`] --
+    /// the mask field's own width for [`Self::ChannelMask`], since nothing
+    /// else about the chunk that carries it is discarded.
+    pub(crate) fn bytes(&self) -> u64 {
+        match self {
+            Self::Chunk { bytes, .. } | Self::UnrecognizedTrailingBytes { bytes } => *bytes,
+            Self::ChannelMask { .. } => 4,
+        }
+    }
+}
+
+/// **Everything an explicit, loss-accepting repair would discard or
+/// alter**, found while reading a file whose layout [`super::file::repair`]
+/// cannot otherwise carry through -- see [`Reader::repair_loss`]. Audio
+/// frames themselves are never part of this: a repair always copies a
+/// take's [`Reader::data_len`] bytes through unchanged (see
+/// [`Reader::read_raw`]/[`Writer::write_raw`]), so what this describes is
+/// exclusively the ancillary chunks and format fields a header rewrite
+/// cannot keep -- never the header-length mismatch [`Reader::header_mismatch`]
+/// reports, and never a recovered-audio length or output file-size
+/// difference either.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RepairLoss {
+    pub(crate) items: Vec<LossItem>,
+}
+
+impl RepairLoss {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// The total this crate can actually account for -- see
+    /// [`LossItem::bytes`].
+    pub(crate) fn discarded_bytes(&self) -> u64 {
+        self.items.iter().map(LossItem::bytes).sum()
+    }
+}
+
+/// **A token binding an accepted repair to the exact file and loss
+/// [`RepairLoss`] describes.** Computed the same way from a file's length,
+/// its audio's position and width, and the loss items themselves, so two
+/// reads of the same, unchanged file always agree, and any change that would
+/// alter what a rewrite discards changes it too. [`super::file::repair`]
+/// recomputes this immediately before replacing the file and refuses unless
+/// it still matches what a caller accepted -- consent is bound to the file a
+/// preview actually inspected, not to the recording in general.
+pub(crate) type LossToken = u64;
+
+fn loss_token(loss: &RepairLoss, file_len: u64, data_start: u64, data_len: u64) -> LossToken {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    file_len.hash(&mut hasher);
+    data_start.hash(&mut hasher);
+    data_len.hash(&mut hasher);
+
+    for item in &loss.items {
+        match item {
+            LossItem::Chunk { id, bytes, .. } => {
+                0u8.hash(&mut hasher);
+                id.hash(&mut hasher);
+                bytes.hash(&mut hasher);
+            }
+            LossItem::UnrecognizedTrailingBytes { bytes } => {
+                1u8.hash(&mut hasher);
+                bytes.hash(&mut hasher);
+            }
+            LossItem::ChannelMask { mask } => {
+                2u8.hash(&mut hasher);
+                mask.hash(&mut hasher);
+            }
+        }
+    }
+
+    hasher.finish()
+}
+
+/// Walk the bytes from `at` to `end`, describing each item found there for
+/// [`RepairLoss`] -- a run of whole chunks when they parse cleanly all the
+/// way to `end`, or, the moment they stop making sense, one
+/// [`LossItem::UnrecognizedTrailingBytes`] for everything from there to
+/// `end` rather than guessing at a structure that is not really there.
+fn describe_trailing<R: Read + Seek + ?Sized>(
+    reader: &mut R,
+    mut at: u64,
+    end: u64,
+) -> Result<Vec<LossItem>> {
+    let mut items = Vec::new();
+
+    while at < end {
+        if end - at < 8 {
+            items.push(LossItem::UnrecognizedTrailingBytes { bytes: end - at });
+            return Ok(items);
+        }
+
+        reader.seek(SeekFrom::Start(at))?;
+        let mut chunk = [0u8; 8];
+        if reader.read_exact(&mut chunk).is_err() {
+            items.push(LossItem::UnrecognizedTrailingBytes { bytes: end - at });
+            return Ok(items);
+        }
+
+        if !chunk[..4]
+            .iter()
+            .all(|&b| b.is_ascii_graphic() || b == b' ')
+        {
+            items.push(LossItem::UnrecognizedTrailingBytes { bytes: end - at });
+            return Ok(items);
+        }
+
+        let size = u64::from(u32::from_le_bytes(chunk[4..8].try_into().unwrap()));
+        let padded = 8 + size + (size & 1);
+
+        if padded > end - at {
+            items.push(LossItem::UnrecognizedTrailingBytes { bytes: end - at });
+            return Ok(items);
+        }
+
+        let id = <[u8; 4]>::try_from(&chunk[..4]).unwrap();
+        items.push(LossItem::Chunk {
+            id,
+            kind: chunk_kind(id),
+            bytes: padded,
+        });
+        at += padded;
+    }
+
+    Ok(items)
 }
 
 /// Whether the bytes from `at` to `end` parse cleanly as zero or more WAV
@@ -417,31 +610,17 @@ struct Header {
 /// trailing chunks (a `LIST`, a `fact`, this crate's own reserved `JUNK`)
 /// apart from raw audio a wrapped 32-bit size just stopped short of
 /// describing: the latter essentially never happens to look like a valid
-/// chunk sequence all the way to the end of the file.
+/// chunk sequence all the way to the end of the file. Built on
+/// [`describe_trailing`]: true exactly when every item it finds is a whole
+/// [`LossItem::Chunk`].
 fn trailing_forms_valid_chunks<R: Read + Seek + ?Sized>(
     reader: &mut R,
-    mut at: u64,
+    at: u64,
     end: u64,
 ) -> Result<bool> {
-    while at < end {
-        if end - at < 8 {
-            return Ok(false);
-        }
-        reader.seek(SeekFrom::Start(at))?;
-        let mut chunk = [0u8; 8];
-        if reader.read_exact(&mut chunk).is_err() {
-            return Ok(false);
-        }
-        if !chunk[..4]
-            .iter()
-            .all(|&b| b.is_ascii_graphic() || b == b' ')
-        {
-            return Ok(false);
-        }
-        let size = u64::from(u32::from_le_bytes(chunk[4..8].try_into().unwrap()));
-        at += 8 + size + (size & 1);
-    }
-    Ok(at == end)
+    Ok(describe_trailing(reader, at, end)?
+        .iter()
+        .all(|item| matches!(item, LossItem::Chunk { .. })))
 }
 
 /// **The data a `RIFF` file's own declared size is wrong about**, recovered
@@ -505,13 +684,13 @@ fn parse_header<R: Read + Seek>(reader: &mut R) -> Result<Header> {
     let mut spec = None;
     let mut sample_bytes = 0u16;
     let mut ds64_data_len = None;
-    // Whether a rewrite of this file (see `super::file::repair`) would drop
-    // something: any chunk besides the ones this crate's own writer places
-    // (`fmt `, `data`, and its `JUNK`/`ds64` reservation), or a
+    // Everything a rewrite of this file (see `super::file::repair`) would
+    // drop or alter: any chunk besides the ones this crate's own writer
+    // places (`fmt `, `data`, and its `JUNK`/`ds64` reservation), a
     // WAVEFORMATEXTENSIBLE channel mask -- `write_fmt_chunk` always writes a
     // mask of zero, since `WavSpec` has nowhere to carry the real one
-    // through.
-    let mut unsupported_layout = false;
+    // through -- or trailing bytes this crate cannot itself account for.
+    let mut loss_items: Vec<LossItem> = Vec::new();
 
     loop {
         ensure!(
@@ -563,7 +742,9 @@ fn parse_header<R: Read + Seek>(reader: &mut R) -> Result<Header> {
             if content.len() >= 24 {
                 let tag = u16::from_le_bytes(content[0..2].try_into().unwrap());
                 let mask = u32::from_le_bytes(content[20..24].try_into().unwrap());
-                unsupported_layout |= tag == 0xFFFE && mask != 0;
+                if tag == 0xFFFE && mask != 0 {
+                    loss_items.push(LossItem::ChannelMask { mask });
+                }
             }
 
             spec = Some(parsed);
@@ -591,8 +772,9 @@ fn parse_header<R: Read + Seek>(reader: &mut R) -> Result<Header> {
 
             let tail_start = data_start + data_len;
 
-            unsupported_layout |= file_len > tail_start
-                && trailing_forms_valid_chunks(reader, tail_start, file_len).unwrap_or(false);
+            if file_len > tail_start {
+                loss_items.extend(describe_trailing(reader, tail_start, file_len)?);
+            }
 
             return Ok(Header {
                 spec,
@@ -600,11 +782,19 @@ fn parse_header<R: Read + Seek>(reader: &mut R) -> Result<Header> {
                 data_start,
                 data_len,
                 declared_len: declared,
-                unsupported_layout,
+                file_len,
+                repair_loss: RepairLoss { items: loss_items },
             });
         }
 
-        unsupported_layout = true;
+        // An id this crate's own writer never places -- ordinary to see in
+        // an imported file, and exactly what a header rewrite cannot carry
+        // through.
+        loss_items.push(LossItem::Chunk {
+            id,
+            kind: chunk_kind(id),
+            bytes: 8 + u64::from(declared) + (declared & 1) as u64,
+        });
         at += u64::from(declared) + (declared & 1) as u64;
     }
 }
@@ -621,7 +811,8 @@ impl<R: Read + Seek> Reader<R> {
             data_start: header.data_start,
             data_len: header.data_len,
             declared_len: header.declared_len,
-            unsupported_layout: header.unsupported_layout,
+            file_len: header.file_len,
+            repair_loss: header.repair_loss,
         })
     }
 
@@ -676,9 +867,28 @@ impl<R: Read + Seek> Reader<R> {
     /// imported file), or a genuine `WAVEFORMATEXTENSIBLE` channel mask,
     /// which `write_fmt_chunk` has nowhere to carry through (it always
     /// writes a mask of zero). `repair` refuses to rewrite a file this is
-    /// true for.
+    /// true for, unless a caller explicitly accepts what [`Self::repair_loss`]
+    /// describes.
     pub(crate) fn unsupported_layout(&self) -> bool {
-        self.unsupported_layout
+        !self.repair_loss.is_empty()
+    }
+
+    /// **Everything an explicit, loss-accepting repair would discard or
+    /// alter about this file** -- see [`RepairLoss`]. Empty exactly when
+    /// [`Self::unsupported_layout`] is `false`.
+    pub(crate) fn repair_loss(&self) -> &RepairLoss {
+        &self.repair_loss
+    }
+
+    /// The [`LossToken`] binding an accepted repair to this file exactly as
+    /// it was just read. See [`LossToken`]'s own doc comment.
+    pub(crate) fn loss_token(&self) -> LossToken {
+        loss_token(
+            &self.repair_loss,
+            self.file_len,
+            self.data_start,
+            self.data_len,
+        )
     }
 
     pub(crate) fn seek(&mut self, frame: u64) -> Result<()> {

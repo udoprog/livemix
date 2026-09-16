@@ -99,6 +99,7 @@ async fn repair_with_history(
     shared: &shared::SharedState<'_>,
     cache: &crate::tracks::peaks::Cache,
     id: api::RecordingId,
+    accept_loss: Option<u64>,
 ) -> api::RepairRecordingResponse {
     let Some(operation) =
         begin_recording_operation(shared, cache, id, api::RecordingHistoryAction::Repaired)
@@ -107,10 +108,11 @@ async fn repair_with_history(
             operation_id: None,
             file: api::FileOutcome::Refused(api::ActionRefusal::Busy),
             waveform: api::WaveformOutcome::Refused(api::ActionRefusal::Busy),
+            accepted_loss_bytes: None,
         };
     };
     let mut response =
-        repair_recording_with_progress(shared, cache, id, operation.reporter()).await;
+        repair_recording_with_progress(shared, cache, id, accept_loss, operation.reporter()).await;
     response.operation_id = Some(operation.id());
     let refusal = match (&response.file, &response.waveform) {
         (api::FileOutcome::Refused(reason), _) | (_, api::WaveformOutcome::Refused(reason)) => {
@@ -125,6 +127,7 @@ async fn repair_with_history(
         Some(api::RecordingHistoryDetail::Repair {
             file: response.file,
             waveform: response.waveform,
+            accepted_loss_bytes: response.accepted_loss_bytes,
         }),
     );
     response
@@ -3155,8 +3158,13 @@ impl ws::Handler for MyHandler {
                 let peaks = self.peaks.clone();
                 let origin = incoming.channel();
                 let response = tokio::spawn(async move {
-                    repair_with_history(&server.shared_from(origin), &peaks, request.recording_id)
-                        .await
+                    repair_with_history(
+                        &server.shared_from(origin),
+                        &peaks,
+                        request.recording_id,
+                        request.accept_loss,
+                    )
+                    .await
                 })
                 .await
                 .unwrap_or_default();
@@ -4140,6 +4148,38 @@ async fn rebuild_peaks(
     response
 }
 
+/// The wire's own telling of one [`crate::tracks::wav::ChunkKind`].
+fn chunk_kind_to_api(kind: crate::tracks::wav::ChunkKind) -> api::ChunkKind {
+    use crate::tracks::wav::ChunkKind as K;
+
+    match kind {
+        K::Info => api::ChunkKind::Info,
+        K::Broadcast => api::ChunkKind::Broadcast,
+        K::Cue => api::ChunkKind::Cue,
+        K::Sampler => api::ChunkKind::Sampler,
+        K::Fact => api::ChunkKind::Fact,
+        K::Id3 => api::ChunkKind::Id3,
+        K::Other => api::ChunkKind::Other,
+    }
+}
+
+/// The wire's own telling of one [`crate::tracks::wav::LossItem`].
+fn loss_item_to_api(item: crate::tracks::wav::LossItem) -> api::RepairLossItem {
+    use crate::tracks::wav::LossItem as L;
+
+    match item {
+        L::Chunk { id, kind, bytes } => api::RepairLossItem::Chunk {
+            id: String::from_utf8_lossy(&id).trim().to_string(),
+            kind: chunk_kind_to_api(kind),
+            bytes,
+        },
+        L::UnrecognizedTrailingBytes { bytes } => {
+            api::RepairLossItem::UnrecognizedTrailingBytes { bytes }
+        }
+        L::ChannelMask { mask } => api::RepairLossItem::ChannelMask { mask },
+    }
+}
+
 /// The wire's own telling of one [`crate::tracks::file::FileIssue`].
 fn issue_to_api(issue: crate::tracks::file::FileIssue) -> api::FileIssue {
     use crate::tracks::file::FileIssue as F;
@@ -4160,7 +4200,11 @@ fn issue_to_api(issue: crate::tracks::file::FileIssue) -> api::FileIssue {
             actual_frames,
         },
         F::Peaks => api::FileIssue::Peaks,
-        F::UnsupportedForRewrite => api::FileIssue::UnsupportedForRewrite,
+        F::UnsupportedForRewrite { loss, token } => api::FileIssue::UnsupportedForRewrite {
+            discarded_bytes: loss.discarded_bytes(),
+            items: loss.items.into_iter().map(loss_item_to_api).collect(),
+            token,
+        },
     }
 }
 
@@ -4250,28 +4294,41 @@ async fn check_recording(
 /// [`recording_is_live`]. Checks again right before doing anything -- another
 /// request may already have fixed this file since the caller's own check --
 /// and then does at most two things, reported separately: rewrites the audio
-/// file itself only for a [`api::FileIssue::HeaderLength`] that is not also
-/// marked [`api::FileIssue::UnsupportedForRewrite`] (the destructive half,
-/// guarded against a second repair of the same file by
-/// [`Cache::repair`](crate::tracks::peaks::Cache::repair)), and rebuilds the
-/// waveform -- through [`Cache::rebuild`](crate::tracks::peaks::Cache::rebuild),
-/// the same progressive path an ordinary rebuild does -- whenever the file
-/// was just rewritten or [`api::FileIssue::Peaks`] was found on its own. A
+/// file itself, and rebuilds the waveform -- through
+/// [`Cache::rebuild`](crate::tracks::peaks::Cache::rebuild), the same
+/// progressive path an ordinary rebuild does -- whenever the file was just
+/// rewritten or [`api::FileIssue::Peaks`] was found on its own. A
 /// [`api::FileIssue::FrameCount`] found on its own is fixed by storing the
 /// file's own count back, never by touching the file or rebuilding anything.
+///
+/// The rewrite itself happens two ways. Ordinarily, only for a
+/// [`api::FileIssue::HeaderLength`] that is not also marked
+/// [`api::FileIssue::UnsupportedForRewrite`] -- the destructive half, guarded
+/// against a second repair of the same file by
+/// [`Cache::repair`](crate::tracks::peaks::Cache::repair). When it *is* also
+/// marked, an ordinary repair leaves the file untouched -- unless
+/// `accept_loss` names the exact [`api::FileIssue::UnsupportedForRewrite::token`]
+/// this fresh check just computed, in which case the explicit, loss-
+/// accepting rewrite runs instead and [`Cache::repair`] revalidates that same
+/// token again, immediately before replacing the file. A token that does not
+/// match -- an older preview, or one for a file that changed since -- is
+/// refused with [`api::ActionRefusal::Stale`] rather than silently falling
+/// back to no rewrite at all, which would look like nothing was wrong with
+/// what the caller thought they accepted.
 #[cfg(test)]
 async fn repair_recording(
     shared: &shared::SharedState<'_>,
     cache: &crate::tracks::peaks::Cache,
     recording_id: api::RecordingId,
 ) -> api::RepairRecordingResponse {
-    repair_recording_with_progress(shared, cache, recording_id, |_, _| {}).await
+    repair_recording_with_progress(shared, cache, recording_id, None, |_, _| {}).await
 }
 
 async fn repair_recording_with_progress(
     shared: &shared::SharedState<'_>,
     cache: &crate::tracks::peaks::Cache,
     recording_id: api::RecordingId,
+    accept_loss: Option<u64>,
     progress: impl FnMut(u64, u64) + Send + 'static,
 ) -> api::RepairRecordingResponse {
     fn refused(reason: api::ActionRefusal) -> api::RepairRecordingResponse {
@@ -4279,6 +4336,7 @@ async fn repair_recording_with_progress(
             operation_id: None,
             file: api::FileOutcome::Refused(reason),
             waveform: api::WaveformOutcome::Refused(reason),
+            accepted_loss_bytes: None,
         }
     }
 
@@ -4299,6 +4357,7 @@ async fn repair_recording_with_progress(
             operation_id: None,
             file: api::FileOutcome::Unchanged,
             waveform: api::WaveformOutcome::Unchanged,
+            accepted_loss_bytes: None,
         };
     }
 
@@ -4342,30 +4401,56 @@ async fn repair_recording_with_progress(
     };
 
     let mut file_outcome = api::FileOutcome::Unchanged;
+    let mut accepted_loss_bytes = None;
     let rebuild_needed;
 
-    if check.needs_rewrite() {
+    // The loss-accepting rewrite is reachable only when an ordinary repair
+    // is blocked by exactly the loss this fresh check just previewed, and
+    // the caller named that same preview's own token back.
+    let loss_rewrite = check
+        .loss_preview()
+        .filter(|(_, token)| accept_loss == Some(*token))
+        .map(|(loss, token)| (loss.discarded_bytes(), token));
+
+    if check.needs_rewrite() || loss_rewrite.is_some() {
+        let repair_token = loss_rewrite.map(|(_, token)| token);
+
         match cache
             .repair(
                 files.storage.clone(),
                 files.directory().to_owned(),
                 file.clone(),
+                repair_token,
             )
             .await
         {
             Ok(Some(real_frames)) => {
                 shared.set_recording_frames(recording_id, real_frames);
                 file_outcome = api::FileOutcome::Rewritten;
+                accepted_loss_bytes = loss_rewrite.map(|(bytes, _)| bytes);
                 rebuild_needed = true;
             }
             Ok(None) => return refused(api::ActionRefusal::Busy),
             Err(error) => {
                 tracing::warn!(?error, ?recording_id, "Repairing a recording's file");
-                return refused(api::ActionRefusal::Failed);
+
+                return if crate::tracks::file::is_stale_loss_preview(&error) {
+                    refused(api::ActionRefusal::Stale)
+                } else {
+                    refused(api::ActionRefusal::Failed)
+                };
             }
         }
     } else {
         use crate::tracks::file::FileIssue;
+
+        if accept_loss.is_some() && check.loss_preview().is_some() {
+            // A token was named, but it does not match this file's current
+            // preview -- refuse outright rather than quietly falling back to
+            // the safe half only, which would look like nothing was wrong
+            // with what the caller thought they accepted.
+            return refused(api::ActionRefusal::Stale);
+        }
 
         if let Some(actual_frames) = check.issues.iter().find_map(|issue| match issue {
             FileIssue::FrameCount { actual_frames, .. } => Some(*actual_frames),
@@ -4415,6 +4500,7 @@ async fn repair_recording_with_progress(
         operation_id: None,
         file: file_outcome,
         waveform: waveform_outcome,
+        accepted_loss_bytes,
     }
 }
 
@@ -4743,7 +4829,7 @@ mod tests {
     }
     use super::{
         Export, check_recording, rebuild_peaks, recording_file_problem, remove_recording,
-        repair_recording, restore_retired_take, reveal_take_target,
+        repair_recording, repair_recording_with_progress, restore_retired_take, reveal_take_target,
     };
 
     #[test]
@@ -5774,13 +5860,17 @@ mod tests {
     }
 
     /// **A header mismatch on a file that also carries something a rewrite
-    /// would drop offers no rewrite** -- an extra chunk here stands in for an
-    /// imported file's `LIST`/`bext`/`cue`, which this crate's own writer has
-    /// nowhere to put back.
+    /// would drop offers no ordinary rewrite, but a quantified preview of
+    /// what an explicit one would discard** -- an extra chunk here stands in
+    /// for an imported file's `LIST`/`bext`/`cue`, which this crate's own
+    /// writer has nowhere to put back. Declining leaves the file untouched,
+    /// a mismatched token is refused as stale, and the exact accepted token
+    /// carries out the rewrite.
     #[tokio::test]
     async fn a_header_mismatch_with_an_unsupported_layout_offers_no_rewrite() {
         use crate::storage::Storage;
         use crate::tracks::file;
+        use crate::tracks::peaks::Cache;
 
         let config = crate::config::Config::new();
         let memory = std::sync::Arc::new(crate::storage::Memory::new());
@@ -5861,12 +5951,70 @@ mod tests {
             "{:?}",
             checked.issues
         );
+
+        let (items, discarded_bytes, token) = checked
+            .issues
+            .iter()
+            .find_map(|issue| match issue {
+                api::FileIssue::UnsupportedForRewrite {
+                    items,
+                    discarded_bytes,
+                    token,
+                } => Some((items.clone(), *discarded_bytes, *token)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no loss preview in {:?}", checked.issues));
+
+        assert_eq!(
+            items,
+            vec![api::RepairLossItem::Chunk {
+                id: "LIST".to_string(),
+                kind: api::ChunkKind::Info,
+                bytes: 12,
+            }],
+            "the quantified preview should name the spliced LIST chunk, never the header-length \
+             mismatch above dressed up as the loss"
+        );
+        assert_eq!(discarded_bytes, 12);
+
+        let cache = Cache::default();
+
+        // Declining leaves the file untouched.
+        let declined = repair_recording(&state, &cache, recording_id).await;
+        assert_eq!(
+            declined.file,
+            api::FileOutcome::Unchanged,
+            "an ordinary repair must not take the loss-accepting rewrite on its own"
+        );
+
+        // An unrelated or stale token is refused rather than silently
+        // falling back to no rewrite.
+        let stale = repair_recording_with_progress(
+            &state,
+            &cache,
+            recording_id,
+            Some(token.wrapping_add(1)),
+            |_, _| {},
+        )
+        .await;
+        assert_eq!(
+            stale.file,
+            api::FileOutcome::Refused(api::ActionRefusal::Stale),
+            "a token that does not match the current preview must be refused as stale"
+        );
+
+        // The exact token the preview named is honored.
+        let repaired =
+            repair_recording_with_progress(&state, &cache, recording_id, Some(token), |_, _| {})
+                .await;
+        assert_eq!(repaired.file, api::FileOutcome::Rewritten);
+        assert_eq!(repaired.accepted_loss_bytes, Some(12));
+
+        let after = check_recording(&state, recording_id).await;
         assert!(
-            checked
-                .issues
-                .contains(&api::FileIssue::UnsupportedForRewrite),
-            "{:?}",
-            checked.issues
+            after.issues.is_empty(),
+            "the rewrite should have dropped the LIST chunk it warned about: {:?}",
+            after.issues
         );
     }
 

@@ -10,6 +10,7 @@ use crate::shared::Placement;
 use crate::storage::Storage;
 
 use super::file::{self, Peaks};
+use super::wav;
 
 /// How much of the disk's waveforms is worth keeping in memory.
 const CAPACITY: usize = 64 * 1024 * 1024;
@@ -334,11 +335,17 @@ impl Cache {
     /// `Ok(None)` when a repair of this file is already running -- the
     /// caller's request changes nothing, the same shape [`Self::rebuild`]
     /// answers a second concurrent rebuild with.
+    ///
+    /// `accept_loss` carries through to [`file::repair`] unchanged: `None`
+    /// for an ordinary, data-preserving repair, `Some(token)` to authorize
+    /// the loss-accepting rewrite `token` was previewed for. See
+    /// [`file::repair`]'s own doc comment for how that token is revalidated.
     pub(crate) async fn repair(
         &self,
         storage: Arc<dyn Storage>,
         directory: PathBuf,
         file: String,
+        accept_loss: Option<wav::LossToken>,
     ) -> anyhow::Result<Option<u64>> {
         if !self.repairing.lock().insert(file.clone()) {
             return Ok(None);
@@ -347,7 +354,7 @@ impl Cache {
         let outcome = {
             let file = file.clone();
             blocking::spawn("track-repair", move || {
-                file::repair(&*storage, &directory, &file)
+                file::repair(&*storage, &directory, &file, accept_loss)
             })
             .await
         };
@@ -796,8 +803,18 @@ mod tests {
         let storage: Arc<dyn Storage> = Arc::new(memory);
         let cache = Cache::default();
 
-        let a = cache.repair(storage.clone(), directory.clone(), "take.wav".to_string());
-        let b = cache.repair(storage.clone(), directory.clone(), "take.wav".to_string());
+        let a = cache.repair(
+            storage.clone(),
+            directory.clone(),
+            "take.wav".to_string(),
+            None,
+        );
+        let b = cache.repair(
+            storage.clone(),
+            directory.clone(),
+            "take.wav".to_string(),
+            None,
+        );
 
         let (a, b) = tokio::join!(a, b);
         let a = a.unwrap();

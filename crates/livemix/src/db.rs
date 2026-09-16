@@ -3138,6 +3138,7 @@ mod tests {
                 detail: Some(api::RecordingHistoryDetail::Repair {
                     file: api::FileOutcome::Refused(api::ActionRefusal::Missing),
                     waveform: api::WaveformOutcome::Unchanged,
+                    accepted_loss_bytes: None,
                 }),
             },
             api::RecordingHistoryEntry {

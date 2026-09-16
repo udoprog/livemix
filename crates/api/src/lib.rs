@@ -5752,6 +5752,7 @@ mod tests {
                     detail: Some(RecordingHistoryDetail::Repair {
                         file: FileOutcome::Rewritten,
                         waveform: WaveformOutcome::Rebuilt,
+                        accepted_loss_bytes: None,
                     }),
                 },
             ],

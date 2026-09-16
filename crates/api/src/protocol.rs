@@ -2731,6 +2731,13 @@ pub enum RecordingHistoryDetail {
     Repair {
         file: FileOutcome,
         waveform: WaveformOutcome,
+        /// **What an explicit, loss-accepting repair actually discarded**,
+        /// in bytes -- `None` for an ordinary repair that preserved
+        /// everything. Repair always achieves exactly the plan a caller
+        /// accepted (see [`FileIssue::UnsupportedForRewrite`]), so accepted
+        /// and actual are always the same number; this is that number.
+        #[musli(default)]
+        accepted_loss_bytes: Option<u64>,
     },
 }
 
@@ -2972,6 +2979,11 @@ pub enum ActionRefusal {
     /// to restore this recording from the retired list, or to remove the
     /// take.
     Removed,
+    /// [`RepairRecordingRequest::accept_loss`] named a loss preview that no
+    /// longer matches this file -- it was taken from an earlier check, or
+    /// the file changed since (another repair, an edit from outside
+    /// livemix). Check it again before repairing.
+    Stale,
 }
 
 /// Whether a rebuild ran, and why not when it did not. `rebuilt: false` with
@@ -3003,8 +3015,58 @@ pub struct CheckRecordingRequest {
     pub recording_id: RecordingId,
 }
 
+/// What kind of content an ancillary chunk a rewrite would discard is
+/// generally understood to hold, for a plain-language description --
+/// [`ChunkKind::Other`] covers anything not recognized by its four-byte id.
+/// Never guessed at from a chunk's actual content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum ChunkKind {
+    /// `LIST`: descriptive metadata such as a title, artist or note.
+    Info,
+    /// `bext`: broadcast-wave origination metadata.
+    Broadcast,
+    /// `cue `: cue points.
+    Cue,
+    /// `smpl`: sampler/loop metadata.
+    Sampler,
+    /// `fact`: a sample-count field some encoders add alongside compressed
+    /// data.
+    Fact,
+    /// `id3 `/`ID3 `: an embedded ID3 tag.
+    Id3,
+    /// Anything not recognized by id.
+    Other,
+}
+
+/// One item an explicit, loss-accepting repair would discard or alter --
+/// never a fabricated estimate: everything here is either a whole chunk this
+/// crate's own writer never places, a genuine channel mask it has nowhere to
+/// carry through, or bytes honestly reported as unidentified rather than
+/// guessed at.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum RepairLossItem {
+    /// A whole chunk -- its header plus content, evenly padded -- found
+    /// before or after the audio. `id` is its four-character chunk id
+    /// exactly as the file spells it (trailing spaces trimmed).
+    Chunk {
+        id: String,
+        kind: ChunkKind,
+        bytes: u64,
+    },
+    /// Bytes past the last chunk this crate recognizes that do not
+    /// themselves parse as one: not claimed to be audio, and not claimed to
+    /// be anything else either.
+    UnrecognizedTrailingBytes { bytes: u64 },
+    /// A genuine `WAVEFORMATEXTENSIBLE` channel/speaker mask, replaced by an
+    /// unspecified default order every rewrite carries -- semantic loss
+    /// regardless of how few bytes describe it.
+    ChannelMask { mask: u32 },
+}
+
 /// One thing wrong with a recording's file, found by checking it.
-#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum FileIssue {
     /// The WAV header's own declared length disagrees with the audio really
@@ -3013,7 +3075,8 @@ pub enum FileIssue {
     /// ever patched to the real size. Fixed only by rewriting the audio file
     /// itself -- the destructive half of a repair -- unless
     /// [`FileIssue::UnsupportedForRewrite`] is also present, in which case
-    /// nothing can fix it without losing something else.
+    /// an ordinary repair cannot fix it without losing something else, and
+    /// an explicit, loss-accepting one is needed instead.
     HeaderLength {
         declared_frames: u64,
         actual_frames: u64,
@@ -3029,12 +3092,23 @@ pub enum FileIssue {
     /// covers fewer frames than the take really holds. Fixed by an ordinary
     /// rebuild, never by touching the file.
     Peaks,
-    /// The file carries something a header rewrite would silently drop -- an
-    /// extra chunk (`LIST`, `bext`, `cue`, ...) from an imported file, or a
-    /// real `WAVEFORMATEXTENSIBLE` channel mask. Only ever reported alongside
-    /// [`FileIssue::HeaderLength`]: it says why that issue cannot be fixed,
-    /// not a problem of its own.
-    UnsupportedForRewrite,
+    /// **The file carries something an ordinary header rewrite would
+    /// silently drop.** Only ever reported alongside [`FileIssue::HeaderLength`]:
+    /// it says why that issue cannot be fixed by an ordinary repair, not a
+    /// problem of its own. `items` and `discarded_bytes` are the quantified,
+    /// itemized preview of exactly what an explicit repair would discard --
+    /// never the header-length mismatch above, a recovered audio length, or
+    /// an output file-size difference dressed up as the amount lost. `token`
+    /// binds accepting this preview to this exact file; pass it back as
+    /// [`RepairRecordingRequest::accept_loss`] to authorize the rewrite. Any
+    /// audio loss from the rewrite itself is always zero: a repair always
+    /// copies a take's real audio bytes through unchanged, so what this
+    /// describes is exclusively ancillary chunks and format fields.
+    UnsupportedForRewrite {
+        items: Vec<RepairLossItem>,
+        discarded_bytes: u64,
+        token: u64,
+    },
 }
 
 /// What checking a recording's file found. `checked` is `false` for a
@@ -3079,6 +3153,16 @@ impl Default for CheckRecordingResponse {
 #[derive(Debug, Encode, Decode)]
 pub struct RepairRecordingRequest {
     pub recording_id: RecordingId,
+    /// **Explicit authorization to lose what [`FileIssue::UnsupportedForRewrite`]
+    /// last previewed for this file** -- its own `token`, echoed back. `None`
+    /// asks for an ordinary, data-preserving repair only: a `HeaderLength`
+    /// issue paired with `UnsupportedForRewrite` is then left unrewritten,
+    /// exactly as it always was. A token that does not match this file's
+    /// current preview (taken from an older check, or a file that changed
+    /// since) is refused with [`ActionRefusal::Stale`] rather than honored
+    /// against a plan that no longer describes what is really there.
+    #[musli(default)]
+    pub accept_loss: Option<u64>,
 }
 
 /// What happened to a recording's audio file.
@@ -3112,6 +3196,12 @@ pub struct RepairRecordingResponse {
     pub operation_id: Option<u64>,
     pub file: FileOutcome,
     pub waveform: WaveformOutcome,
+    /// **What an explicit, loss-accepting repair actually discarded**, in
+    /// bytes -- `Some` only when [`RepairRecordingRequest::accept_loss`] was
+    /// honored and the file was rewritten because of it; `None` for an
+    /// ordinary, data-preserving repair.
+    #[musli(default)]
+    pub accepted_loss_bytes: Option<u64>,
 }
 
 impl Default for RepairRecordingResponse {
@@ -3120,6 +3210,7 @@ impl Default for RepairRecordingResponse {
             operation_id: None,
             file: FileOutcome::Refused(ActionRefusal::Unreadable),
             waveform: WaveformOutcome::Refused(ActionRefusal::Unreadable),
+            accepted_loss_bytes: None,
         }
     }
 }

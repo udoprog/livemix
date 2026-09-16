@@ -31,7 +31,7 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use api::RecordingId;
 
 use crate::storage::{Handle, Storage};
@@ -856,7 +856,7 @@ pub(crate) fn store_peaks(
 /// here is something fixable -- a check that finds something it cannot
 /// describes it in its own way instead (an `Err` from [`check`] itself, when
 /// the file cannot even be opened as a WAV).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FileIssue {
     /// The WAV header's own declared length disagrees with the audio really
     /// in the file, in frames -- a 32-bit RIFF size a take past 4 GiB
@@ -882,17 +882,21 @@ pub(crate) enum FileIssue {
     /// covers fewer frames than the take really holds. Fixed by an ordinary
     /// rebuild, never by touching the file.
     Peaks,
-    /// **The file carries something a header rewrite would silently drop**:
-    /// an extra chunk this crate's own writer never places (a `LIST`,
-    /// `bext`, or `cue` from an imported file), or a genuine
+    /// **The file carries something an ordinary header rewrite would
+    /// silently drop**: an extra chunk this crate's own writer never places
+    /// (a `LIST`, `bext`, or `cue` from an imported file), a genuine
     /// `WAVEFORMATEXTENSIBLE` channel mask, which [`wav::WavSpec`] has
-    /// nowhere to carry through a rewrite (see
-    /// [`wav::Reader::unsupported_layout`]). Only ever reported alongside
-    /// [`Self::HeaderLength`] -- it says why that specific issue cannot be
-    /// fixed, not a problem of its own. [`repair`] refuses a `HeaderLength`
-    /// issue while this is also present, rather than lose what it cannot
-    /// carry through.
-    UnsupportedForRewrite,
+    /// nowhere to carry through a rewrite, or trailing bytes this crate
+    /// cannot itself account for (see [`wav::Reader::repair_loss`]). Only
+    /// ever reported alongside [`Self::HeaderLength`] -- it says why that
+    /// specific issue cannot be fixed by an ordinary repair, not a problem of
+    /// its own. An ordinary [`repair`] refuses a `HeaderLength` issue while
+    /// this is also present; an explicit, loss-accepting one may proceed by
+    /// naming `token` back to [`repair`] -- see [`repair`]'s own doc comment.
+    UnsupportedForRewrite {
+        loss: wav::RepairLoss,
+        token: wav::LossToken,
+    },
 }
 
 /// What checking a take's file found.
@@ -919,10 +923,7 @@ impl FileCheck {
         self.issues
             .iter()
             .any(|issue| matches!(issue, FileIssue::HeaderLength { .. }))
-            && !self
-                .issues
-                .iter()
-                .any(|issue| matches!(issue, FileIssue::UnsupportedForRewrite))
+            && self.loss_preview().is_none()
     }
 
     /// Whether there is anything at all to fix -- a rewrite, or a safe fix
@@ -934,6 +935,26 @@ impl FileCheck {
                 .issues
                 .iter()
                 .any(|issue| matches!(issue, FileIssue::FrameCount { .. } | FileIssue::Peaks))
+    }
+
+    /// **What an explicit, loss-accepting repair would discard, and the
+    /// token that binds accepting it to this exact file** -- `Some` only
+    /// when a header rewrite is otherwise possible
+    /// ([`FileIssue::HeaderLength`] is present) but blocked by
+    /// [`FileIssue::UnsupportedForRewrite`].
+    pub(crate) fn loss_preview(&self) -> Option<(&wav::RepairLoss, wav::LossToken)> {
+        if !self
+            .issues
+            .iter()
+            .any(|issue| matches!(issue, FileIssue::HeaderLength { .. }))
+        {
+            return None;
+        }
+
+        self.issues.iter().find_map(|issue| match issue {
+            FileIssue::UnsupportedForRewrite { loss, token } => Some((loss, *token)),
+            _ => None,
+        })
     }
 }
 
@@ -966,7 +987,10 @@ pub(crate) fn check(
         });
 
         if reader.unsupported_layout() {
-            issues.push(FileIssue::UnsupportedForRewrite);
+            issues.push(FileIssue::UnsupportedForRewrite {
+                loss: reader.repair_loss().clone(),
+                token: reader.loss_token(),
+            });
         }
     }
 
@@ -997,6 +1021,31 @@ pub(crate) fn check(
     Ok(FileCheck { issues })
 }
 
+/// The token a caller accepted does not match what [`repair`] would really
+/// discard from this file, right now -- either none was given, or the file
+/// changed (a second repair, an edit from outside livemix) since the preview
+/// that token came from. See [`wav::LossToken`]'s own doc comment for why
+/// this is recomputed and checked here rather than trusted from an earlier
+/// check.
+#[derive(Debug)]
+pub(crate) struct LossPreviewMismatch;
+
+impl std::fmt::Display for LossPreviewMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the accepted loss preview does not match this file")
+    }
+}
+
+impl std::error::Error for LossPreviewMismatch {}
+
+/// Whether `error` -- as [`repair`] returns it -- is a refusal over
+/// [`LossPreviewMismatch`], as opposed to failing for some other reason.
+pub(crate) fn is_stale_loss_preview(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.downcast_ref::<LossPreviewMismatch>().is_some())
+}
+
 /// **Rewrite a take's WAV from the audio really in it.** Copies the file's
 /// already-encoded audio bytes straight through -- never decodes a single
 /// sample, so nothing about how the audio itself is stored changes, only
@@ -1015,23 +1064,35 @@ pub(crate) fn check(
 /// the recording -- fixing [`FileIssue::FrameCount`] is a side effect of
 /// this, not something repaired on the file itself.
 ///
-/// Refuses outright when [`wav::Reader::unsupported_layout`] is true: the
-/// caller (`check`'s own [`FileCheck::needs_rewrite`]) is expected to have
-/// already ruled this out, but this is the one place a mistaken caller could
-/// otherwise lose an imported file's extra chunks or a real channel mask for
-/// good, so it is enforced here too rather than trusted to be checked
-/// upstream.
-pub(crate) fn repair(storage: &dyn Storage, directory: &Path, file: &str) -> Result<u64> {
+/// **`accept_loss` is the loss-accepting half of this.** When the file's
+/// layout is fully supported ([`wav::Reader::unsupported_layout`] is
+/// `false`) it is ignored. Otherwise this rewrite would drop something --
+/// see [`wav::Reader::repair_loss`] -- and proceeds only when `accept_loss`
+/// names the [`wav::LossToken`] this file, read fresh right here, computes
+/// for itself; anything else (`None`, or a token from an earlier or
+/// different preview) is refused with [`LossPreviewMismatch`]. Recomputing
+/// the token from this exact read -- immediately before the file is
+/// replaced -- is what "revalidate before replacement" means in practice: a
+/// caller's own, possibly-stale check is never trusted for the destructive
+/// half on its own.
+pub(crate) fn repair(
+    storage: &dyn Storage,
+    directory: &Path,
+    file: &str,
+    accept_loss: Option<wav::LossToken>,
+) -> Result<u64> {
     let path = directory.join(file);
 
     let mut reader = open(storage, &path)?;
 
-    ensure!(
-        !reader.unsupported_layout(),
-        "Refusing to rewrite {}: it carries something a rewrite would drop \
-         (an extra chunk, or a real channel mask)",
-        path.display()
-    );
+    if reader.unsupported_layout() && accept_loss != Some(reader.loss_token()) {
+        return Err(anyhow::Error::new(LossPreviewMismatch).context(format!(
+            "Refusing to rewrite {}: it carries something a rewrite would drop \
+             (an extra chunk, trailing bytes, or a real channel mask), and no \
+             matching loss acceptance was given",
+            path.display()
+        )));
+    }
 
     let spec = reader.spec();
     let block_align = reader.block_align().max(1);
@@ -1719,10 +1780,14 @@ mod tests {
         }
 
         /// **A header mismatch on a file that also carries something a
-        /// rewrite cannot preserve offers no rewrite, and nothing else to
-        /// fix in its place.** `check` says why
+        /// rewrite cannot preserve offers no ordinary rewrite, and nothing
+        /// else to fix in its place** -- but the loss preview quantifies
+        /// exactly what an explicit, loss-accepting repair would discard,
+        /// honestly: the spliced `LIST` chunk's own bytes, never the header
+        /// length mismatch dressed up as the amount lost. `check` says why
         /// ([`FileIssue::UnsupportedForRewrite`]), and `repair` itself
-        /// refuses outright as a second line of defense.
+        /// refuses without a matching acceptance as a second line of
+        /// defense.
         #[test]
         fn an_unsupported_layout_blocks_the_rewrite() {
             let storage = Memory::new();
@@ -1749,11 +1814,6 @@ mod tests {
                 "{:?}",
                 result.issues
             );
-            assert!(
-                result.issues.contains(&FileIssue::UnsupportedForRewrite),
-                "{:?}",
-                result.issues
-            );
             assert!(!result.needs_rewrite());
             assert!(
                 !result.repairable(),
@@ -1761,10 +1821,51 @@ mod tests {
                 result.issues
             );
 
+            let (loss, token) = result.loss_preview().expect("a loss preview");
+            assert_eq!(
+                loss.discarded_bytes(),
+                12,
+                "the spliced LIST chunk is 8 bytes of header plus 4 of content: {loss:?}"
+            );
+            assert_eq!(
+                loss.items,
+                vec![wav::LossItem::Chunk {
+                    id: *b"LIST",
+                    kind: wav::ChunkKind::Info,
+                    bytes: 12,
+                }],
+                "{loss:?}"
+            );
+
             assert!(
-                repair(&storage, Path::new(DIR), "extra.wav").is_err(),
+                repair(&storage, Path::new(DIR), "extra.wav", None).is_err(),
                 "repair itself must refuse this file even if a caller ignores the check"
             );
+
+            let stale = repair(
+                &storage,
+                Path::new(DIR),
+                "extra.wav",
+                Some(token.wrapping_add(1)),
+            );
+            assert!(
+                stale
+                    .as_ref()
+                    .err()
+                    .is_some_and(super::super::is_stale_loss_preview),
+                "a token from a different plan should be refused as stale: {stale:?}"
+            );
+
+            let frames = repair(&storage, Path::new(DIR), "extra.wav", Some(token))
+                .expect("the exact accepted token should be honored");
+            assert_eq!(frames, 50);
+
+            let reader = open(&storage, &Path::new(DIR).join("extra.wav")).unwrap();
+            assert!(
+                !reader.unsupported_layout(),
+                "the rewrite should have dropped the LIST chunk it warned about"
+            );
+            assert_eq!(reader.duration(), 50);
         }
 
         /// **A recording whose stored frame count disagrees with its file is
@@ -1830,7 +1931,7 @@ mod tests {
             let storage = Memory::new();
             write_wrapped_fixture(&storage, "wrapped.wav", 50);
 
-            let frames = repair(&storage, Path::new(DIR), "wrapped.wav").unwrap();
+            let frames = repair(&storage, Path::new(DIR), "wrapped.wav", None).unwrap();
             assert_eq!(frames, 50);
 
             let mut reader = open(&storage, &Path::new(DIR).join("wrapped.wav")).unwrap();
@@ -1862,7 +1963,7 @@ mod tests {
             let storage = Memory::new();
             write_wrapped_fixture(&storage, "wrapped.wav", 50);
 
-            let frames = repair(&storage, Path::new(DIR), "wrapped.wav").unwrap();
+            let frames = repair(&storage, Path::new(DIR), "wrapped.wav", None).unwrap();
 
             let peaks = rebuild_peaks(
                 &storage,
