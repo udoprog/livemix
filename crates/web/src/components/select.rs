@@ -76,6 +76,10 @@ impl<T> Choice<T> {
 pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     pub(crate) current: T,
     pub(crate) options: Vec<Choice<T>>,
+    /// The face label for a current value that is intentionally not an option.
+    /// This keeps transient values visible without making them selectable.
+    #[prop_or_default]
+    pub(crate) current_label: Option<AttrValue>,
     pub(crate) prompt: AttrValue,
     /// Whether the menu says what it is. False where the caller has already
     /// said it, a section heading above the button being the usual reason.
@@ -151,6 +155,7 @@ where
         .options
         .iter()
         .find(|choice| choice.value == props.current);
+    let current_label = face_label(current, props.current_label.as_ref());
 
     let rows = choices(&props.current, &props.options, on_choose.clone());
 
@@ -175,7 +180,7 @@ where
                 {onclick}
             >
                 {current.and_then(|choice| choice.glyph.clone())}
-                <span class="fill">{current.map(|choice| choice.label.clone())}</span>
+                <span class="fill">{current_label}</span>
                 <icon name="chevron-down" class="value-select-glyph" />
             </button>
         },
@@ -212,6 +217,14 @@ where
             }
         </>
     }
+}
+
+/// The button keeps an out-of-list current value readable, while an offered
+/// choice always owns its own label.
+fn face_label<T>(current: Option<&Choice<T>>, fallback: Option<&AttrValue>) -> Option<AttrValue> {
+    current
+        .map(|choice| choice.label.clone())
+        .or_else(|| fallback.cloned())
 }
 
 /// The list of answers itself, as the run of rows a menu holds.
@@ -300,7 +313,8 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{Choice, include_current};
+    use super::{Choice, face_label, include_current};
+    use yew::AttrValue;
 
     fn sizes(values: &[u32]) -> Vec<Choice<u32>> {
         values
@@ -359,5 +373,14 @@ mod tests {
 
         let values = options.iter().map(|c| c.value).collect::<Vec<_>>();
         assert_eq!(values, [None, Some(37_800), Some(44_100), Some(48_000)]);
+    }
+
+    #[test]
+    fn an_unlisted_current_value_uses_the_face_label_without_becoming_a_choice() {
+        let choice = Choice::new(60, "1m");
+        let custom = AttrValue::from("1m 30s");
+
+        assert_eq!(face_label::<u32>(None, Some(&custom)), Some(custom.clone()));
+        assert_eq!(face_label(Some(&choice), Some(&custom)), Some("1m".into()));
     }
 }

@@ -1291,6 +1291,8 @@ impl Dsp {
             <Select<u64>
                 current={ctx.props().view.span}
                 options={span_choices}
+                current_label={(!SPANS.iter().any(|&(span, _)| span == ctx.props().view.span))
+                    .then(|| yew::AttrValue::from(elapsed(ctx.props().view.span)))}
                 prompt={self.l10n.text("dsp-zoom")}
                 test="dsp-zoom"
                 onchange={ctx.link().callback(Msg::SetSpan)}
