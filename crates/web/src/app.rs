@@ -341,12 +341,13 @@ impl App {
     fn synced_recording_problem_text(&self, refusal: api::ActionRefusal) -> AttrValue {
         self.l10n.text(match refusal {
             api::ActionRefusal::Removed => "tracks-take-recording-removed",
-            api::ActionRefusal::Recording
-            | api::ActionRefusal::Missing
-            | api::ActionRefusal::Unreadable
-            | api::ActionRefusal::Busy
-            | api::ActionRefusal::Stale
-            | api::ActionRefusal::Failed => "tracks-take-file-missing",
+            api::ActionRefusal::Recording => "tracks-take-rebuild-refused-recording",
+            api::ActionRefusal::Missing => "tracks-take-rebuild-refused-missing",
+            api::ActionRefusal::Unreadable => "tracks-take-rebuild-refused-unreadable",
+            api::ActionRefusal::Busy => "tracks-take-rebuild-refused-busy",
+            api::ActionRefusal::Stale | api::ActionRefusal::Failed => {
+                "tracks-take-rebuild-refused-failed"
+            }
         })
     }
 
@@ -1616,27 +1617,37 @@ impl Component for App {
                             {
                                 continue;
                             }
+                            // Worded exactly like `Tracks::rebuild_refusal_text`
+                            // (crates/web/src/components/tracks.rs), which
+                            // this same map backs the take's own mark and menu
+                            // with: a rebuild's direct response and this
+                            // cross-client sync of it must read as one fact,
+                            // not two, or a retry that hits the identical
+                            // refusal writes a second, differently-worded row
+                            // to the log instead of only refreshing the mark.
                             let key = match op.outcome {
                                 Some(api::RecordingHistoryOutcome::Failed) => {
-                                    Some("library-rebuild-refused-failed")
+                                    Some("tracks-take-rebuild-refused-failed")
                                 }
                                 Some(api::RecordingHistoryOutcome::Refused(reason)) => {
                                     Some(match reason {
                                         api::ActionRefusal::Recording => {
-                                            "library-rebuild-refused-recording"
+                                            "tracks-take-rebuild-refused-recording"
                                         }
                                         api::ActionRefusal::Missing => {
-                                            "library-rebuild-refused-missing"
+                                            "tracks-take-rebuild-refused-missing"
                                         }
                                         api::ActionRefusal::Removed => {
-                                            "library-rebuild-refused-removed"
+                                            "tracks-take-recording-removed"
                                         }
                                         api::ActionRefusal::Unreadable => {
-                                            "library-rebuild-refused-unreadable"
+                                            "tracks-take-rebuild-refused-unreadable"
                                         }
-                                        api::ActionRefusal::Busy => "library-rebuild-refused-busy",
+                                        api::ActionRefusal::Busy => {
+                                            "tracks-take-rebuild-refused-busy"
+                                        }
                                         api::ActionRefusal::Stale | api::ActionRefusal::Failed => {
-                                            "library-rebuild-refused-failed"
+                                            "tracks-take-rebuild-refused-failed"
                                         }
                                     })
                                 }

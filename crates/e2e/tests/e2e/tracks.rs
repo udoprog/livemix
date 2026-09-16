@@ -1379,6 +1379,12 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
 
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.find_one_by(TAKE_REBUILD).await?.click().await?;
+    // The rebuild control does not close its own menu, and a second
+    // right-click on the take while that menu is still open lands on its
+    // modal catcher instead of the take underneath -- which reads the click
+    // as "outside the menu" and dismisses it rather than refreshing it. Put
+    // it down explicitly before waiting on anything that needs a fresh one.
+    driver.close_menu().await?;
 
     driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
 
@@ -1394,6 +1400,7 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
     // this checks for below.
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.find_one_by(TAKE_REBUILD).await?.click().await?;
+    driver.close_menu().await?;
     driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
@@ -9842,6 +9849,13 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
         uses != LIBRARY_UNUSED,
         "the row does not say the take on the lane still plays this recording"
     );
+    // The row's own sentence ("Used on {tracks}") and the removal warning's
+    // ("Still used by {tracks}. ...") are worded differently by design, so
+    // comparing the full sentences can never match even when both correctly
+    // name the same track. Only the track list itself has to agree.
+    let uses = uses
+        .strip_prefix("Used on ")
+        .context("the library row's usage line does not read as \"Used on <tracks>\"")?;
 
     driver
         .find_one_by(".library-card-heading")
@@ -9854,7 +9868,7 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
 
     let cost = driver.find_one_by(CONFIRM_COST).await?.text().await?;
     ensure!(
-        cost.contains(&uses),
+        cost.contains(uses),
         "the warning does not name what still plays this recording: {cost:?}"
     );
 

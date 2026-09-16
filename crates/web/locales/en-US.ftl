@@ -2242,7 +2242,6 @@ tracks-take-rebuild-refused-unreadable = Could not read this take's audio file.
 tracks-take-rebuild-refused-busy = Already rebuilding this take's waveform.
 tracks-take-rebuild-refused-failed = Could not rebuild this take's waveform.
 tracks-take-recording-missing = This take's recording is not part of this project. Remove the take.
-tracks-take-file-missing = This take's audio file is no longer in the takes folder. Put it back there, or remove the take.
 tracks-take-recording-removed = This take's recording was removed from the library. Restore it from the retired list in Settings, or remove the take.
 tracks-take-problem-log = See the full error for this take in file history
 tracks-take-problem-log-label = View file history
