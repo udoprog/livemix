@@ -970,7 +970,11 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     const TAKE_RATE: u32 = 48_000;
     ensure_take_plays(TAKE_RATE)?;
 
-    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 5).await?;
+    // Long enough that the whole two-tab dance below -- several waits, four
+    // page reloads -- cannot plausibly run the take out before the last of
+    // them, which would otherwise read as a frozen or reset clock rather
+    // than what it actually is: nothing left to advance.
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 30).await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
 
     let second = session.write_wav("second.wav", TAKE_RATE, TAKE_RATE * 2)?;
@@ -985,13 +989,30 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
 
     driver.raise_tab("Tracks").await?;
 
-    // A two-entry playlist, built before anything is loaded: the point of
-    // this test is what a second view sees once something is playing, not
-    // how the playlist itself is assembled -- that is the other tests' job.
-    for take in driver.find_all(By::Css(TAKE)).await? {
-        take.context_click().await?;
-        driver.find_one_by(TAKE_ADD).await?.click().await?;
+    // A two-entry playlist, built before anything is loaded, with the longer
+    // take added first so pressing its row is unambiguous: the point of this
+    // test is what a second view sees once something is playing, not how the
+    // playlist itself is assembled -- that is the other tests' job, and DOM
+    // order for takes on the same lane is not something to lean on. Adding
+    // the first one opens the player window and reflows the page, so the
+    // second is reached by index through `context_press_nth` rather than a
+    // handle taken before that reflow, which would otherwise go stale.
+    let mut indices = Vec::new();
+    for (index, take) in driver.find_all(By::Css(TAKE)).await?.iter().enumerate() {
+        let len: u64 = take.attr("data-len").await?.parse()?;
+        indices.push((len, index));
     }
+    indices.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, index) in &indices {
+        driver.context_press_nth(TAKE, *index).await?;
+        driver.find_one_by(TAKE_ADD).await?.click().await?;
+        // Adding to the playlist opens the player window, floating over the
+        // middle of the timeline -- exactly where the other take can sit,
+        // which swallows its right-click. Close it before reaching for the
+        // next one; the playlist entry it just added stays regardless.
+        close_player(driver).await?;
+    }
+    driver.open_window("toolbar-player").await?;
     driver.wait_count(ROW, 2).await?;
 
     driver.press_nth(ROW, 0).await?;
@@ -1007,6 +1028,11 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     driver.wait_count(TAKE_PLAYER_WAVE_DRAWN, 1).await?;
 
     let loaded_file = driver.find_one_by(RECORDING).await?.attr("value").await?;
+    let (_, loaded_duration) = parse_position(&driver.find_one_by(POSITION).await?.text().await?)?;
+    ensure!(
+        loaded_duration > 10.0,
+        "the playlist's first row loaded the shorter take, not the longer one: duration {loaded_duration}"
+    );
 
     // Move it off its default bus and default feed -- a fresh load coming
     // back on the defaults instead of what was actually chosen is exactly
