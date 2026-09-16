@@ -6,6 +6,7 @@ use e2e::prelude::*;
 mod live_recording_alignment;
 mod peaks_verification;
 mod take_player;
+mod waveform_canvas;
 pub use live_recording_alignment::a_live_recording_lane_grows_and_stays_aligned_with_its_audio;
 pub use peaks_verification::a_quiet_bucket_append_preserves_the_earlier_transient;
 use take_player::close_player;
@@ -23,6 +24,12 @@ pub use take_player::{
     the_take_player_is_moved_resized_and_docked_like_any_window,
     the_take_players_playlist_is_added_to_loaded_from_and_removed_from,
     the_take_players_playlist_plays_through_only_when_switched_on,
+};
+pub use waveform_canvas::{
+    a_growing_recordings_waveform_keeps_drawing_to_its_current_length,
+    a_long_recordings_waveform_draws_past_its_former_incomplete_prefix,
+    a_narrow_and_a_wide_waveform_both_draw_without_gaps,
+    a_waveform_canvas_matches_its_box_and_device_pixel_ratio,
 };
 
 mod vertical_view;
