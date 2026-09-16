@@ -1412,6 +1412,107 @@ mod import_feedback_tests {
     }
 
     #[test]
+    fn an_empty_history_still_has_one_page_to_clamp_against() {
+        let pages = history_page_count(0, HISTORY_PAGE_SIZE);
+        assert_eq!(pages, 1);
+        assert_eq!(history_clamp_page(0, pages), 0);
+    }
+
+    #[test]
+    fn a_full_page_does_not_start_a_second_one() {
+        assert_eq!(history_page_count(HISTORY_PAGE_SIZE, HISTORY_PAGE_SIZE), 1);
+    }
+
+    #[test]
+    fn one_entry_past_a_full_page_opens_a_second_page_of_one() {
+        let total = HISTORY_PAGE_SIZE + 1;
+        assert_eq!(history_page_count(total, HISTORY_PAGE_SIZE), 2);
+        let page = 1;
+        let start = page * HISTORY_PAGE_SIZE;
+        let end = (start + HISTORY_PAGE_SIZE).min(total);
+        assert_eq!(start, HISTORY_PAGE_SIZE);
+        assert_eq!(
+            end - start,
+            1,
+            "the final page should hold only the overflow entry"
+        );
+    }
+
+    #[test]
+    fn a_final_partial_page_holds_only_its_remainder() {
+        let total = HISTORY_PAGE_SIZE * 2 + 3;
+        let pages = history_page_count(total, HISTORY_PAGE_SIZE);
+        assert_eq!(pages, 3);
+        let last = pages - 1;
+        let start = last * HISTORY_PAGE_SIZE;
+        let end = (start + HISTORY_PAGE_SIZE).min(total);
+        assert_eq!(end - start, 3);
+    }
+
+    #[test]
+    fn a_page_index_past_the_end_reads_back_as_the_last_real_page() {
+        assert_eq!(
+            history_clamp_page(5, history_page_count(3, HISTORY_PAGE_SIZE)),
+            0,
+            "3 entries make exactly one page, so any stale index should land there"
+        );
+    }
+
+    #[test]
+    fn a_new_entry_arriving_does_not_move_a_reader_off_an_older_page() {
+        let total_before = HISTORY_PAGE_SIZE * 2 + 5;
+        let pages_before = history_page_count(total_before, HISTORY_PAGE_SIZE);
+        let page = pages_before - 1;
+        assert_eq!(history_clamp_page(page, pages_before), page);
+
+        // A live update adds one more entry at the newest end while the
+        // reader is still positioned on an older page; the page they are on
+        // must stay valid and stay put, not snap them back to page zero.
+        let total_after = total_before + 1;
+        let pages_after = history_page_count(total_after, HISTORY_PAGE_SIZE);
+        assert_eq!(history_clamp_page(page, pages_after), page);
+    }
+
+    #[test]
+    fn a_pending_row_reconciles_into_the_completed_list_once_it_finishes() {
+        let operation = api::RecordingOperation {
+            id: 9,
+            recording_id: RecordingId::new(3),
+            action: api::RecordingHistoryAction::Checked,
+            started: 500,
+            progress: None,
+            outcome: None,
+            detail: None,
+        };
+        let (pending, completed): (Vec<_>, Vec<_>) = history_rows(&[], Some(operation.clone()))
+            .into_iter()
+            .partition(|row| row.outcome.is_none());
+        assert_eq!(pending.len(), 1);
+        assert!(completed.is_empty());
+
+        let mut finished = operation;
+        finished.outcome = Some(api::RecordingHistoryOutcome::Succeeded);
+        let stored = api::RecordingHistoryEntry {
+            at: finished.started,
+            action: finished.action.clone(),
+            outcome: api::RecordingHistoryOutcome::Succeeded,
+            detail: None,
+        };
+        let (pending, completed): (Vec<_>, Vec<_>) = history_rows(&[stored], Some(finished))
+            .into_iter()
+            .partition(|row| row.outcome.is_none());
+        assert!(
+            pending.is_empty(),
+            "a finished operation stops pinning above the paginated list"
+        );
+        assert_eq!(
+            completed.len(),
+            1,
+            "and reconciles into the completed list exactly once"
+        );
+    }
+
+    #[test]
     fn folder_names_do_not_allow_empty_duplicate_or_noop_edits() {
         let folders = vec!["Session one".to_string(), "Session two".to_string()];
         assert!(!valid_folder_name("  ", None, &folders));
