@@ -30,6 +30,11 @@ use crate::ui::{
 /// of the workspace.
 const NARROW_BELOW: f64 = 30.0 * 16.0;
 
+/// Completed history entries shown per page, newest first -- small enough
+/// that a long-lived recording's file log stays a bounded read rather than
+/// an unbounded scroll.
+const HISTORY_PAGE_SIZE: usize = 10;
+
 /// **What an explicit, loss-accepting repair would discard, and the token
 /// that binds accepting it to this exact check** -- `Some` only when the
 /// last check found a header worth rewriting but blocked on something an
@@ -65,6 +70,7 @@ pub(crate) enum Msg {
     ToggleRecording(RecordingId),
     ToggleHistory(RecordingId),
     ShowHistory(RecordingId),
+    HistoryPage(RecordingId, usize),
     SetName(RecordingId, String),
     SetFolder(RecordingId, String),
     ToggleFolder(String),
@@ -161,6 +167,21 @@ fn history_rows(
     rows
 }
 
+/// How many pages a completed-history list of `total` entries makes at
+/// `page_size` per page -- always at least one, so an empty history still
+/// has a page to clamp against instead of dividing by nothing to show.
+fn history_page_count(total: usize, page_size: usize) -> usize {
+    total.div_ceil(page_size.max(1)).max(1)
+}
+
+/// The requested page, bounded to what `page_count` actually holds -- a
+/// page past the end (a stale index left over from a shorter list, or one
+/// carried over from another recording) reads back as the last real page
+/// rather than an empty one.
+fn history_clamp_page(page: usize, page_count: usize) -> usize {
+    page.min(page_count - 1)
+}
+
 struct ImportTransfer {
     request: web_sys::XmlHttpRequest,
     _on_end: Closure<dyn FnMut()>,
@@ -197,6 +218,7 @@ pub(crate) struct Library {
     expanded_recordings: HashSet<RecordingId>,
     expanded_history: HashSet<RecordingId>,
     selected_history: Option<RecordingId>,
+    history_page: HashMap<RecordingId, usize>,
     filter: String,
     collapsed_folders: HashSet<String>,
     folder_menu: Option<(String, (f64, f64))>,
@@ -409,6 +431,44 @@ impl Library {
             api::WaveformOutcome::Rebuilt => "library-history-waveform-rebuilt",
             api::WaveformOutcome::Refused(_) => "library-history-waveform-refused",
         })
+    }
+
+    /// One history row, whether it is a running operation shown ahead of
+    /// pagination or a completed entry on the current page -- shared so
+    /// paging the completed list never has to duplicate this markup.
+    fn history_entry_html(
+        &self,
+        id: RecordingId,
+        recording: &api::LibraryRecording,
+        entry: &HistoryRow,
+    ) -> Html {
+        html! {
+            <div key={entry.key.clone()} class="library-history-entry" data-test="library-history-entry" data-history-key={entry.key.clone()} aria-busy={entry.outcome.is_none().to_string()}>
+                <time class="library-history-time">{when(entry.at, self.l10n.text("retired-when-unknown"))}</time>
+                <strong class="library-history-action" data-test="library-history-action">{self.history_action(&entry.action, entry.outcome.is_none())}</strong>
+                if let Some(outcome) = &entry.outcome {
+                    <span class={classes!("status-label", Self::history_status(outcome))} data-test="library-history-outcome">{self.history_outcome(outcome)}</span>
+                } else {
+                    <span class="status-label" data-test="library-history-pending">
+                        {operation_icon("arrow-path", true)}
+                        {self.l10n.text("library-history-running")}
+                    </span>
+                    <div class="library-history-detail"><RecordingProgress recording_id={id} compact=true /></div>
+                }
+                if let Some(detail) = &entry.detail {
+                    <span class="library-history-detail" data-test="library-history-detail">{match detail {
+                        api::RecordingHistoryDetail::Check { issues } => issues.iter().map(|issue| self.check_summary(recording, &api::CheckRecordingResponse { operation_id: None, checked: true, refusal: None, repairable: false, needs_rewrite: false, issues: vec![issue.clone()] })).collect::<Vec<_>>().join(" "),
+                        api::RecordingHistoryDetail::Repair { file, waveform, accepted_loss_bytes } => {
+                            let outcome = format!("{}; {}", self.history_file_outcome(*file), self.history_waveform_outcome(*waveform));
+                            match accepted_loss_bytes {
+                                Some(bytes) => format!("{outcome} {}", self.l10n.msg("library-history-accepted-loss", &args([("bytes", crate::components::settings::size(*bytes))]))),
+                                None => outcome,
+                            }
+                        }
+                    }}</span>
+                }
+            </div>
+        }
     }
 
     /// **What the recording is**, as one short line: the format widget other
@@ -795,16 +855,28 @@ impl Library {
             crate::components::timecode(recording.frames as f64 / f64::from(recording.rate.max(1)));
         let history_open = self.expanded_history.contains(&id);
         let history_loading = self.loading_history.contains(&id);
-        let history = if history_open {
-            history_rows(
-                self.history
-                    .get(&id)
-                    .map_or(&[][..], |entries| entries.as_slice()),
-                self.global.recording_operation(id),
-            )
-        } else {
-            Vec::new()
-        };
+        let (history_pending, history_completed): (Vec<HistoryRow>, Vec<HistoryRow>) =
+            if history_open {
+                history_rows(
+                    self.history
+                        .get(&id)
+                        .map_or(&[][..], |entries| entries.as_slice()),
+                    self.global.recording_operation(id),
+                )
+                .into_iter()
+                .partition(|row| row.outcome.is_none())
+            } else {
+                (Vec::new(), Vec::new())
+            };
+        let history_pending = history_pending.into_iter().next();
+        let history_pages = history_page_count(history_completed.len(), HISTORY_PAGE_SIZE);
+        let history_page = history_clamp_page(
+            self.history_page.get(&id).copied().unwrap_or(0),
+            history_pages,
+        );
+        let history_start = history_page * HISTORY_PAGE_SIZE;
+        let history_end = (history_start + HISTORY_PAGE_SIZE).min(history_completed.len());
+        let history_page_rows = &history_completed[history_start..history_end];
 
         html! {
             <article class={classes!("library-card", expanded.then_some("expanded"))} data-test="library-row" data-recording-id={id.to_string()} tabindex="0" key={id.to_string()} {oncontextmenu} onkeydown={onmenukey}>
@@ -907,37 +979,25 @@ impl Library {
                         }
                         if history_open {
                             <section class="library-history" data-test="library-history">
-                                if self.history.contains_key(&id) || !history.is_empty() {
-                                    if history.is_empty() {
-                                        <p class="library-empty">{self.l10n.text("library-history-empty")}</p>
+                                if self.history.contains_key(&id) || history_pending.is_some() || !history_completed.is_empty() {
+                                    if history_pending.is_none() && history_completed.is_empty() {
+                                        <p class="library-empty" data-test="library-history-empty">{self.l10n.text("library-history-empty")}</p>
                                     }
-                                    {for history.iter().map(|entry| html! {
-                                        <div key={entry.key.clone()} class="library-history-entry" data-test="library-history-entry" data-history-key={entry.key.clone()} aria-busy={entry.outcome.is_none().to_string()}>
-                                            <time class="library-history-time">{when(entry.at, self.l10n.text("retired-when-unknown"))}</time>
-                                            <strong class="library-history-action" data-test="library-history-action">{self.history_action(&entry.action, entry.outcome.is_none())}</strong>
-                                            if let Some(outcome) = &entry.outcome {
-                                                <span class={classes!("status-label", Self::history_status(outcome))} data-test="library-history-outcome">{self.history_outcome(outcome)}</span>
-                                            } else {
-                                                <span class="status-label" data-test="library-history-pending">
-                                                    {operation_icon("arrow-path", true)}
-                                                    {self.l10n.text("library-history-running")}
-                                                </span>
-                                                <div class="library-history-detail"><RecordingProgress recording_id={id} compact=true /></div>
-                                            }
-                                            if let Some(detail) = &entry.detail {
-                                                <span class="library-history-detail" data-test="library-history-detail">{match detail {
-                                                    api::RecordingHistoryDetail::Check { issues } => issues.iter().map(|issue| self.check_summary(recording, &api::CheckRecordingResponse { operation_id: None, checked: true, refusal: None, repairable: false, needs_rewrite: false, issues: vec![issue.clone()] })).collect::<Vec<_>>().join(" "),
-                                                    api::RecordingHistoryDetail::Repair { file, waveform, accepted_loss_bytes } => {
-                                                        let outcome = format!("{}; {}", self.history_file_outcome(*file), self.history_waveform_outcome(*waveform));
-                                                        match accepted_loss_bytes {
-                                                            Some(bytes) => format!("{outcome} {}", self.l10n.msg("library-history-accepted-loss", &args([("bytes", crate::components::settings::size(*bytes))]))),
-                                                            None => outcome,
-                                                        }
-                                                    }
-                                                }}</span>
-                                            }
+                                    if let Some(entry) = &history_pending {
+                                        {self.history_entry_html(id, recording, entry)}
+                                    }
+                                    {for history_page_rows.iter().map(|entry| self.history_entry_html(id, recording, entry))}
+                                    if history_pages > 1 {
+                                        <div class="library-history-pagination" data-test="library-history-pagination">
+                                            <button type="button" class="btn library-history-prev" data-test="library-history-prev" disabled={history_page == 0} title={self.l10n.text("library-history-prev")} aria-label={self.l10n.text("library-history-prev")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page.saturating_sub(1)))}>
+                                                <icon name="chevron-left" aria-hidden="true" />
+                                            </button>
+                                            <span class="library-history-range" data-test="library-history-range">{self.l10n.msg("library-history-range", &args([("start", (history_start + 1).to_string()), ("end", history_end.to_string()), ("total", history_completed.len().to_string())]))}</span>
+                                            <button type="button" class="btn library-history-next" data-test="library-history-next" disabled={history_page + 1 >= history_pages} title={self.l10n.text("library-history-next")} aria-label={self.l10n.text("library-history-next")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page + 1))}>
+                                                <icon name="chevron-right" aria-hidden="true" />
+                                            </button>
                                         </div>
-                                    })}
+                                    }
                                 } else if !history_loading {
                                     <p class="library-empty">{self.l10n.text("library-history-load-failed")}</p>
                                 }
@@ -1404,6 +1464,7 @@ impl Component for Library {
             expanded_recordings: HashSet::new(),
             expanded_history: HashSet::new(),
             selected_history: None,
+            history_page: HashMap::new(),
             filter: String::new(),
             collapsed_folders: HashSet::new(),
             folder_menu: None,
@@ -1525,6 +1586,13 @@ impl Component for Library {
             Msg::ShowHistory(id) => {
                 self.open_windows.show_history(id);
                 false
+            }
+            Msg::HistoryPage(id, page) => {
+                if self.history_page.get(&id) == Some(&page) {
+                    return false;
+                }
+                self.history_page.insert(id, page);
+                true
             }
             Msg::SetName(id, name) => {
                 self.global.rename_recording(id, name.clone());

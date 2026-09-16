@@ -115,7 +115,10 @@
 .library-history-entry + .library-history-entry { border-top: 1px solid $border-color; }
 .library-history-time, .library-history-detail { color: $hint-color; }
 .library-history-action { color: $heading-color; }
-.library-history-detail { grid-column: 2 / -1; line-height: $line-height-prose; }
+.library-history-detail { grid-column: 2 / -1; line-height: $line-height-prose; overflow-wrap: anywhere; max-height: 6rem; overflow-y: auto; }
+.library-history-pagination { display: flex; align-items: center; justify-content: center; gap: $padding; padding-block: $padding-lg; }
+.library-history-prev, .library-history-next { min-height: 1.8rem; padding-inline: $padding-sm; }
+.library-history-range { color: $hint-color; font-size: $text-sm; font-variant-numeric: tabular-nums; }
 .library-import-pending { display: flex; flex-wrap: wrap; align-items: center; gap: $padding; padding: $padding-lg; }
 .library-pending-identity { min-width: 0; flex: 1; display: grid; gap: $padding-sm; }
 .library-pending-identity > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
