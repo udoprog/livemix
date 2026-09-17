@@ -249,11 +249,17 @@ impl TracksConfig {
 
     /// How much of the box the take list keeps before the seam is dragged.
     ///
-    /// Not half. The pane below spends 119.6px of its share on its bar, its
-    /// ruler and the velocity strip before the roll gets any of it, and a key
-    /// row is a flat percentage of whatever the roll is left with. An even
-    /// split draws 7.07px rows in a 688px-tall window, and the keyboard
-    /// withholds a key's name below 8px; 0.46 draws 8.43px rows there.
+    /// Not half. The pane below spends 71.6px of its share on its bar, its
+    /// ruler and its border, and the velocity strip then takes 30% of what is
+    /// left -- so the roll keeps 70% of a remainder rather than a remainder
+    /// outright, and a key row is a flat percentage of that. An even split
+    /// draws 7.74px rows in a 688px-tall window, and the keyboard withholds a
+    /// key's name below 8px; 0.46 draws 8.70px rows there.
+    ///
+    /// The strip is a share only while the roll box is under 160px, which is
+    /// where a window this size puts it. Give the pane more height and the
+    /// strip stops growing at 48px, after which the roll does keep every pixel
+    /// the seam hands it.
     pub const EDITOR_SPLIT: f64 = 0.46;
 
     /// Keep both halves reachable, even when raw settings supplied the value.
