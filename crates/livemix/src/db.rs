@@ -5902,6 +5902,7 @@ mod tests {
                 INSERT INTO bus_input_link_config VALUES
                     (2, 1, 'solo-safe', '1'), (2, 1, 'solo', '1');
                 INSERT INTO config VALUES
+                    ('solo', '{"version":2}'),
                     ('midi-binding[0x1]', '{"version":4}'),
                     ('midi-binding[0x2]', '{"version":5}'),
                     ('midi-binding[0x3]', '{}');
@@ -5935,9 +5936,100 @@ mod tests {
         }
 
         let mut q = c.prepare("SELECT value FROM config WHERE key = 'solo'")?;
-        assert_eq!(q.next::<String>()?.as_deref(), Some(r#"{"version":1}"#));
+        assert_eq!(q.next::<String>()?.as_deref(), Some(r#"{"version":2}"#));
         drop(q);
         do_migrations(&c)?;
+        Ok(())
+    }
+
+    /// **A freshly migrated database holds no solo row at all.** The seed that
+    /// used to be written named no setting, so it said nothing a missing row
+    /// does not say -- and once its envelope moved to version 2 without it,
+    /// every start read a row it could not understand and warned about it. The
+    /// graph clock beside it is still seeded, and still readable.
+    #[tokio::test]
+    async fn a_freshly_migrated_database_holds_no_solo_row() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+        drop(Db::open(&path)?);
+
+        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+
+        let mut q = c.prepare("SELECT value FROM config WHERE key = 'solo'")?;
+        assert_eq!(q.next::<String>()?, None);
+        drop(q);
+
+        let mut q = c.prepare("SELECT value FROM config WHERE key = 'graph'")?;
+        assert_eq!(q.next::<String>()?.as_deref(), Some(r#"{"version":1}"#));
+        Ok(())
+    }
+
+    /// A desk migrated before the seed was dropped still carries it, and it is
+    /// as unreadable there as it was here. Taken away rather than left to be
+    /// refused at every start, since the load discards it either way.
+    #[tokio::test]
+    async fn a_solo_row_this_build_cannot_read_is_taken_away() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+        drop(Db::open(&path)?);
+
+        {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            c.execute(
+                r#"
+                DELETE FROM migrations WHERE id = '2026-09-17-01-drop-unreadable-solo.sql';
+                INSERT INTO config VALUES ('solo', '{"version":1}');
+            "#,
+            )?;
+        }
+
+        drop(Db::open(&path)?);
+
+        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+        let mut q = c.prepare("SELECT value FROM config WHERE key = 'solo'")?;
+        assert_eq!(q.next::<String>()?, None);
+        Ok(())
+    }
+
+    /// The setting somebody actually made is not what the cleanup is about, so
+    /// a readable row survives the same migration.
+    #[tokio::test]
+    async fn a_solo_setting_this_build_can_read_survives() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+
+        {
+            let db = Db::open(&path)?.without_default_desk();
+            db.load().await?;
+        }
+
+        let kept = api::SoloConfig {
+            insertion: Insertion::PreFader,
+            exclusive: true,
+            level_db: -6.0,
+            sum: true,
+            duck_db: -6.0,
+        };
+
+        let payload = json_value(&kept.encode().expect("listening configuration"));
+
+        {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            c.execute(format!(
+                r#"
+                DELETE FROM migrations WHERE id = '2026-09-17-01-drop-unreadable-solo.sql';
+                INSERT INTO config VALUES ('solo', '{payload}');
+            "#
+            ))?;
+        }
+
+        drop(Db::open(&path)?);
+
+        let db = Db::open(&path)?.without_default_desk();
+        let config = db.load().await?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        assert_eq!(shared.shared().solo_config(), kept);
         Ok(())
     }
 

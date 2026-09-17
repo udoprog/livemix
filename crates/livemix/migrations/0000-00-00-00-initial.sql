@@ -27,14 +27,16 @@ CREATE TABLE config (
     value TEXT NOT NULL CHECK (json_valid(value))
 ) STRICT;
 
--- No opinion about the graph clock, and none about solo: both rows are a version
--- and nothing else, because every field of both envelopes reads back as
--- livemix's own behaviour when it is absent. A seed naming one would be the only
--- row in the database where a value nobody chose is written down as though
--- somebody had.
+-- No opinion about the graph clock: the row is a version and nothing else,
+-- because every field of the envelope reads back as livemix's own behaviour when
+-- it is absent. A seed naming one would be the only row in the database where a
+-- value nobody chose is written down as though somebody had.
+--
+-- Solo is not seeded at all. The same empty row was written here until its
+-- envelope moved to version 2 without it, and from then on every start read a
+-- row it could not understand and warned about a setting nobody had made. A
+-- missing row says what the empty one said and cannot fall behind.
 INSERT INTO config (key, value) VALUES ('graph', '{"version":1}');
-
-INSERT INTO config (key, value) VALUES ('solo', '{"version":1}');
 
 -- A session is a saved way of looking at the mixer. The model is shared by
 -- everyone connected; only the view is not, which is why a session owns no audio
