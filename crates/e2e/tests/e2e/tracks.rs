@@ -1246,6 +1246,7 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
 
     driver.wait_count(CONFIG_REMOVE, 0).await?;
     driver.find_one_by(CONFIG_FILE_MENU).await?.click().await?;
+    driver.snapshot("config-file-menu").await?;
     driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
 
     driver.wait_count(CONFIG_REMOVE_CONFIRM, 1).await?;
