@@ -1429,6 +1429,11 @@ const ON_A_PORT: [(&str, &str); 5] = [
 const OPENS_THE_BUS: &str = "Open this bus's own settings";
 const OPENS_THE_SOURCE: &str = "Open this port's own settings";
 
+/// The stored-settings square on that same window. It opens the send's own
+/// payload, which is a third thing again: neither the bus nor the source port
+/// either edit square opens.
+const OPENS_THE_SENDS_PAYLOAD: &str = "Inspect this send's stored settings";
+
 /// What one square in the open settings window says on hover.
 async fn hint_of(driver: &TestDriver, test: &str) -> Result<String> {
     driver
@@ -1450,6 +1455,10 @@ async fn hint_of(driver: &TestDriver, test: &str) -> Result<String> {
 /// two edit squares open a bus and a port respectively. Both once fell back to
 /// the same word, so the square opening the bus offered to open a port's
 /// settings.
+///
+/// Its stored-settings square is the same fallback one square along: it opens
+/// the send's own payload, and said "port" for as long as it took its word
+/// from the window instead.
 #[tracing::instrument(skip_all)]
 pub async fn each_related_square_names_what_its_own_press_opens(
     driver: &mut TestDriver,
@@ -1494,6 +1503,14 @@ pub async fn each_related_square_names_what_its_own_press_opens(
     ensure!(
         bus != source,
         "a send's two edit squares share one hint: both say {bus:?}"
+    );
+
+    let stored = hint_of(driver, "config-related-raw").await?;
+
+    ensure!(
+        stored == OPENS_THE_SENDS_PAYLOAD,
+        "the square opening the send's payload says {stored:?} \
+         rather than {OPENS_THE_SENDS_PAYLOAD:?}"
     );
 
     Ok(())

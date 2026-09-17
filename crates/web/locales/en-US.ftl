@@ -1190,6 +1190,10 @@ rta-now = now
 
 config-noun-port = port
 config-noun-bus = bus
+# A route from an input into a bus, which is the word the manual's glossary
+# uses for it. The session menus' "Send: <name>" is a different thing -- an
+# arrangement handed to another session -- and does not share this key.
+config-noun-send = send
 config-noun-dca = DCA
 config-noun-controller = controller
 # A device out in the graph, which this desk did not make and does not own. What

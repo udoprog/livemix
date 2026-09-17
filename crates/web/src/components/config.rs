@@ -1970,16 +1970,21 @@ impl Config {
             }
         };
 
-        let raw = |target: api::RawTarget| {
+        // The noun is whose payload the press opens, which is not always the
+        // noun of this window: a send window stands a square for the send and
+        // one for its source port, and a controller's payload is reached
+        // through the port it is read on.
+        let raw = |target: api::RawTarget, opens: &str| {
             let open_windows = self.open_windows.clone();
             let window = WindowKind::Raw(target);
+            let opens = self.l10n.text(opens);
 
             RelatedItem {
                 test: "config-related-raw",
                 icon: window.icon(),
                 tooltip: self
                     .l10n
-                    .msg("config-related-raw-hint", &args([("noun", noun.as_str())]))
+                    .msg("config-related-raw-hint", &args([("noun", opens.as_str())]))
                     .into(),
                 onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
                 ..Default::default()
@@ -2142,7 +2147,10 @@ impl Config {
                     items.push(watch(api::MidiWatchTarget::Port { id: port_id }));
                 }
 
-                items.push(raw(api::RawTarget::Port { id: port_id }));
+                items.push(raw(
+                    api::RawTarget::Port { id: port_id },
+                    "config-noun-port",
+                ));
 
                 items
             }
@@ -2187,7 +2195,7 @@ impl Config {
                     items.push(watch(api::MidiWatchTarget::Bus { id: bus_id }));
                 }
 
-                items.push(raw(api::RawTarget::Bus { id: bus_id }));
+                items.push(raw(api::RawTarget::Bus { id: bus_id }, "config-noun-bus"));
 
                 items
             }
@@ -2225,10 +2233,13 @@ impl Config {
                     items.push(watch(api::MidiWatchTarget::Port { id: port_id }));
                 }
 
-                items.push(raw(api::RawTarget::Send {
-                    bus: bus_id,
-                    port: port_id,
-                }));
+                items.push(raw(
+                    api::RawTarget::Send {
+                        bus: bus_id,
+                        port: port_id,
+                    },
+                    "config-noun-send",
+                ));
 
                 items
             }
@@ -2292,10 +2303,13 @@ impl Config {
                 items.push(mappings);
                 items.push(monitor(api::MidiSubject::Controller { id }));
 
-                // The stored payload lives on the port the controller is read
-                // through, so the square stands only where there is one.
+                // What this opens is the payload of the port the controller is
+                // read on, so the square stands only where there is one and
+                // says port rather than controller. A controller's own stored
+                // row is keyed on the controller and `api::RawTarget` has no
+                // variant naming one, so nothing here opens that.
                 if let Some(port) = controllers::side(&self.global, id, Direction::Input) {
-                    items.push(raw(api::RawTarget::Port { id: port }));
+                    items.push(raw(api::RawTarget::Port { id: port }, "config-noun-port"));
                 }
 
                 items
