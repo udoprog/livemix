@@ -5,7 +5,9 @@ use api::{ConfigField, RawTarget, SessionId, Style};
 
 use yew::prelude::*;
 
-use crate::components::{ColorSelect, Confirm, Note, RelatedItem, RelatedToolbar, TextInput, form};
+use crate::components::{
+    BarHost, ColorSelect, Confirm, Note, RelatedItem, RelatedToolbar, TextInput, form,
+};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Global;
@@ -31,6 +33,12 @@ pub(crate) struct Props {
     /// server-side against whichever session that is, not against
     /// `session_id`, so the raw square is only offered when the two agree.
     pub(crate) current_session: SessionId,
+    /// The place the window's chrome leaves for this page's menus, inside the
+    /// one band it draws above the page. Held by the window manager, which
+    /// alone owns that band. Empty where this page is not standing in a
+    /// window, and the row then draws a band of its own.
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
 }
 
 pub(crate) struct SessionConfig {
@@ -169,6 +177,7 @@ impl Component for SessionConfig {
             <div class="form">
                 <RelatedToolbar
                     label={self.l10n.text("config-related-label")}
+                    host={ctx.props().menus.clone()}
                     items={self.related(ctx)}
                 />
 
