@@ -900,8 +900,11 @@ pub async fn a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice
 
     // Every choice, in turn, while playing: the transport keeps running and
     // the reading changes each time, which a reload -- rather than a re-feed
-    // in place -- would not do without a visible stall.
-    for choice in ["pre", "pre-fx", "post", "post-fx"] {
+    // in place -- would not do without a visible stall. The order is not the
+    // picker's own: it starts away from the pre-fader default and ends away
+    // from pre-fader, so that every step here is a real change and so is the
+    // paused one below, which asks for pre-fader.
+    for choice in ["post-fx", "pre", "post", "pre-fx"] {
         let before = driver.find_one_by(PLAYER_FEED).await?.text().await?;
 
         driver.find_one_by(PLAYER_FEED).await?.click().await?;
@@ -1152,8 +1155,10 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     let default_feed = driver.find_one_by(PLAYER_FEED).await?.text().await?;
     driver.find_one_by(PLAYER_FEED).await?.click().await?;
     driver.wait_count(OPTION, 4).await?;
+    // Post-FX because the point here is a feed that is not the default one,
+    // and pre-fader is the default.
     driver
-        .find_one_by(&feed_option("pre"))
+        .find_one_by(&feed_option("post-fx"))
         .await?
         .click()
         .await?;
@@ -2099,6 +2104,11 @@ pub async fn a_players_destination_and_feed_pickers_are_reached_by_keyboard(
         driver.focused_test().await?.as_deref() == Some("select-option"),
         "Enter on the feed picker did not open a menu the arrows could walk"
     );
+    // A second step, because the first lands on the menu's first answer and
+    // that is pre-fader, which a fresh player already reads: walking onto
+    // what is already chosen would leave the reading alone and prove
+    // nothing about the arrows having moved.
+    driver.press_key(Key::Down).await?;
     driver.press_key(Key::Enter).await?;
 
     driver
@@ -2205,8 +2215,10 @@ pub async fn a_docked_players_destination_and_feed_pickers_still_work(
     let before_feed = driver.find_one_by(PLAYER_FEED).await?.text().await?;
     driver.find_one_by(PLAYER_FEED).await?.click().await?;
     driver.wait_count(OPTION, 4).await?;
+    // Post-FX, because a fresh player already reads pre-fader and this is
+    // waiting on the reading to change.
     driver
-        .find_one_by(&feed_option("pre"))
+        .find_one_by(&feed_option("post-fx"))
         .await?
         .click()
         .await?;
@@ -2644,8 +2656,10 @@ pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pick
     let before_feed = driver.find_one_by(PLAYER_FEED).await?.text().await?;
     driver.find_one_by(PLAYER_FEED).await?.click().await?;
     driver.wait_count(OPTION, 4).await?;
+    // Post-FX, because a fresh player already reads pre-fader and this is
+    // waiting on the reading to change.
     driver
-        .find_one_by(&feed_option("pre"))
+        .find_one_by(&feed_option("post-fx"))
         .await?
         .click()
         .await?;
