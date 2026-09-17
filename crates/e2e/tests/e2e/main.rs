@@ -648,6 +648,7 @@ e2e::harness! {
         the_solo_lamp_arrives_on_a_press_and_leaves_on_one(tutorial),
         a_settings_windows_toolbar_stands_in_the_manual(tutorial),
         each_related_square_names_what_its_own_press_opens(desk),
+        a_controller_windows_squares_name_the_controller_and_its_port(controllers),
     },
     keyboard::{
         the_page_marker_goes_when_the_last_mix_view_does,

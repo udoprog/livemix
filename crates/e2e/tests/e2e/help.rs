@@ -1515,3 +1515,60 @@ pub async fn each_related_square_names_what_its_own_press_opens(
 
     Ok(())
 }
+
+/// The cog on a row of the controllers window, which opens the window saying
+/// what that controller is.
+const CONTROLLER_CONFIG: &str = "[data-test='controller-config']";
+
+/// Every square a controller window stands, and what each hovers with. Three
+/// of them are about the controller; the fourth opens the stored row of the
+/// port it is read on, and says so.
+const ON_A_CONTROLLER: [(&str, &str); 4] = [
+    (
+        "config-related-wiring-in",
+        "Open a matrix of what feeds this controller",
+    ),
+    (
+        "config-related-mappings",
+        "Open the mappings of this controller",
+    ),
+    (
+        "config-related-monitor",
+        "Show this controller's MIDI messages in Traffic",
+    ),
+    ("config-related-raw", "Inspect this port's stored settings"),
+];
+
+/// **A controller window's squares call a controller a controller, and call
+/// its port a port.** Three of the four are about the controller itself. The
+/// fourth is not: what it opens is the stored row of the port the controller
+/// is heard on, listing that port's own settings, because a controller's row
+/// is keyed on the controller and nothing opens one.
+///
+/// The MIDI square is the one that read wrongly. It shares a sentence with the
+/// strip menu's watch row, whose subject is a channel, and a controller is not
+/// one.
+#[tracing::instrument(skip_all)]
+pub async fn a_controller_windows_squares_name_the_controller_and_its_port(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.open_window("toolbar-controllers").await?;
+    driver.press_nth(CONTROLLER_CONFIG, 0).await?;
+
+    driver.wait_count(CONFIG_WINDOW, 1).await?;
+    driver.wait_texts(CONFIG_TITLE, ["Edit: Keys"]).await?;
+
+    for (test, said) in ON_A_CONTROLLER {
+        let reads = hint_of(driver, test).await?;
+
+        ensure!(
+            reads == said,
+            "on a controller window {test} says {reads:?} rather than {said:?}"
+        );
+    }
+
+    Ok(())
+}

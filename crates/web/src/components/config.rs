@@ -2081,6 +2081,9 @@ impl Config {
             }
         };
 
+        // Only a controller window stands this, so it says controller. The
+        // watch toggle above shares `strip-watch-midi` with the strip menu,
+        // whose subject is a channel.
         let monitor = |subject: api::MidiSubject| {
             let open_windows = self.open_windows.clone();
             let window = WindowKind::MidiMonitor(Some(subject));
@@ -2088,7 +2091,7 @@ impl Config {
             RelatedItem {
                 test: "config-related-monitor",
                 icon: window.icon(),
-                tooltip: self.l10n.text("strip-watch-midi").into(),
+                tooltip: self.l10n.text("config-related-monitor-hint").into(),
                 onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
                 ..Default::default()
             }

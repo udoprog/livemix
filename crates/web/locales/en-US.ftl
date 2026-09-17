@@ -1235,6 +1235,9 @@ config-related-rules-hint = Open the connection rules about this { $noun }
 config-related-raw-hint = Inspect this { $noun }'s stored settings
 config-related-edit-hint = Open this { $noun }'s own settings
 config-related-mappings-hint = Open the mappings of this controller
+# The controller window's own, rather than strip-watch-midi, which says
+# "channel" for the strip menu and the port windows that share it.
+config-related-monitor-hint = Show this controller's MIDI messages in Traffic
 config-name = Name
 config-carries = Carries
 config-layout = Audio
