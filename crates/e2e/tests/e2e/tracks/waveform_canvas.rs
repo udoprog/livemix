@@ -259,11 +259,7 @@ pub async fn a_growing_recordings_waveform_keeps_drawing_to_its_current_length(
     let file = session.write_wav("growing.wav", 48_000, 1024)?;
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
-    driver
-        .find_one_by(CONFIG_TRACK_IMPORT)
-        .await?
-        .click()
-        .await?;
+    press_track_import(driver).await?;
     driver
         .find_one_by(IMPORT_FILE)
         .await?

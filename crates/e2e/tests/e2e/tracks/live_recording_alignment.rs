@@ -90,11 +90,7 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
 
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
-    driver
-        .find_one_by(CONFIG_TRACK_IMPORT)
-        .await?
-        .click()
-        .await?;
+    press_track_import(driver).await?;
     driver
         .find_one_by(IMPORT_FILE)
         .await?
