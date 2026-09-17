@@ -2266,6 +2266,13 @@ impl TestDriver {
     /// A box wears tabs only while more than one window takes turns in it, so
     /// finding none at all is an answer too, and it is also a failure: the
     /// window asked for is not sharing a box with anything.
+    ///
+    /// **Two tabs answering to one title is refused, not won by the first.**
+    /// A title is a description and several windows can share one -- every
+    /// unnamed mixer is called *Mixer*, since that is what a mix view falls
+    /// back to -- so the first match is a coin toss between windows rather
+    /// than the window that was asked for. Ask by key where two of a kind can
+    /// stand together.
     pub async fn raise_tab(&self, name: &str) -> Result<()> {
         tracing::trace!(name, "Raising a tabbed window by title");
         self.raise_tab_by("title", "titled", name).await
@@ -2359,7 +2366,26 @@ impl TestDriver {
         loop {
             let found = self.find_all_attrs(TABS, attr).await?;
 
-            if let Some(at) = found.iter().position(|one| one == want) {
+            let mut hits = found
+                .iter()
+                .enumerate()
+                .filter(|(_, one)| one.as_str() == want)
+                .map(|(at, _)| at);
+
+            if let Some(at) = hits.next() {
+                // Two tabs answering to the same string is the coin toss this
+                // helper exists to stop, so it is refused rather than won by
+                // whichever is first. Waiting would not help: nothing renames
+                // a window on its own, so a second match does not go away.
+                if let Some(other) = hits.next() {
+                    let keys = self.find_all_attrs(TABS, "data-tab").await?;
+
+                    bail!(
+                        "two tabs are {said} {want:?}, at {at} and {other}; \
+                         a tab's key is what identifies one, and these are {keys:?}"
+                    );
+                }
+
                 return self.press_nth(TABS, at).await;
             }
 

@@ -407,6 +407,7 @@ e2e::harness! {
         a_narrowed_window_offers_one_way_out,
         the_window_menu_is_reached_from_the_window_bar,
         raising_a_tab_no_window_carries_names_the_ones_it_found,
+        raising_a_tab_two_windows_answer_to_is_refused,
         a_tab_is_raised_by_its_key_and_says_which_one_it_raised,
         the_inspectors_view_menu_stands_beside_its_switch(graph),
         a_help_bubble_is_held_inside_the_window_that_raised_it,

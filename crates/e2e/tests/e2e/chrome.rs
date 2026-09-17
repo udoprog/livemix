@@ -413,6 +413,72 @@ pub async fn raising_a_tab_no_window_carries_names_the_ones_it_found(
     Ok(())
 }
 
+/// **A raise that could mean either window is refused, and says which keys
+/// would have told them apart.**
+///
+/// A title describes a window and several can share one: every unnamed mixer
+/// is called *Mixer*, that being what a mix view falls back to, so a box
+/// holding two of them answers to the name twice. Taking the first match would
+/// be the same coin toss as raising by place -- the test goes on against
+/// whichever window happens to be first and passes either way -- so the raise
+/// refuses instead, and hands over the keys, which is the thing that does
+/// identify one.
+///
+/// This is the other way `raise_tab` fails loudly; see
+/// [`raising_a_tab_no_window_carries_names_the_ones_it_found`] for the case
+/// where no tab carries the name at all.
+#[tracing::instrument(skip_all)]
+pub async fn raising_a_tab_two_windows_answer_to_is_refused(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.add_mixer().await?;
+    driver.wait_count(TABS, 2).await?;
+
+    let titles = driver.find_all_attrs(TABS, "title").await?;
+    let keys = driver.find_all_attrs(TABS, "data-tab").await?;
+
+    // The setup is only worth asserting on: two tabs reading alike is what
+    // makes the raise ambiguous, and two keys unlike is what makes it fixable.
+    ensure!(
+        titles.len() == 2 && titles[0] == titles[1],
+        "two mixers do not read alike, so nothing here is ambiguous: {titles:?}"
+    );
+
+    ensure!(
+        keys.len() == 2 && keys[0] != keys[1],
+        "two mixers share a key, which would leave nothing to tell them apart: {keys:?}"
+    );
+
+    let Err(error) = driver.raise_tab(&titles[0]).await else {
+        bail!(
+            "raising {:?} passed although two tabs answer to it: {titles:?}",
+            titles[0]
+        );
+    };
+
+    let said = error.to_string();
+
+    ensure!(
+        said.contains(titles[0].as_str()),
+        "the failure does not name the title that was asked for: {said}"
+    );
+
+    for key in &keys {
+        ensure!(
+            said.contains(key.as_str()),
+            "the failure does not hand over the key {key:?} that would tell them apart: {said}"
+        );
+    }
+
+    // Asking by one of those keys is the way through, and it still works.
+    driver.raise_tab_key(&keys[1]).await?;
+
+    Ok(())
+}
+
 /// **A raise by key says WHICH window it raised; a raise by place does not.**
 /// `render.rs` stamps every tab with `data-tab` from the window's key, and
 /// that is the only thing about a tab that identifies the window: a title
