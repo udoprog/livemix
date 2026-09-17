@@ -1392,7 +1392,6 @@ toolbar-clear-solo-hint = Clear all solo selections
 tracks-empty = No tracks. Arm a mixer strip to add one.
 # The project bar above the transport: which project this is, and the two ways
 # of saving it.
-tracks-project-label = Project
 tracks-project-hint = The project you are working in. Opens saving.
 tracks-project-none = No project
 tracks-project-unnamed = Unnamed project
@@ -1404,6 +1403,32 @@ tracks-project-copy-name = New project name
 tracks-project-copy-placeholder = New project name
 tracks-project-copy-save = Save
 tracks-project-save-failed = Could not save the project. Give it a name and try again.
+# The Edit and View menus standing beside the project in the same bar: the
+# commands that act on the whole timeline, rather than on whatever the pointer
+# is over. The short names are what the menu row reads; the sentences beside
+# them are what hovering says.
+tracks-menus-label = Project and editing
+tracks-edit = Edit
+tracks-edit-hint = Undo, cut, copy and paste
+tracks-view = View
+tracks-view-hint = Snapping, following and how much you can see
+tracks-undo-name = Undo
+tracks-redo-name = Redo
+tracks-cut-name = Cut at the playhead
+tracks-remove-name = Remove
+tracks-copy = Copy
+tracks-copy-hint = Copy the selected takes
+tracks-paste = Paste
+tracks-paste-hint = Put the copied takes at the playhead
+tracks-select-notes = Select all notes
+tracks-select-notes-hint = Select every note in the take you are editing
+tracks-clear = Clear the selection
+tracks-clear-hint = Leave nothing selected
+tracks-snap-name = Snap
+tracks-follow-name = Follow the playhead
+tracks-grid-hint = How far apart the lines takes are placed against sit
+tracks-export-hint = Write every track out as a file
+tracks-export-takes-hint = Write the selected takes out as files
 tracks-play = Play
 tracks-stop = Stop
 tracks-record = Record

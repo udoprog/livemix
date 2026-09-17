@@ -34,6 +34,7 @@ use crate::ui::{
 
 mod editor;
 mod lane;
+mod menus;
 mod notes;
 mod project;
 mod takes;
@@ -1001,6 +1002,10 @@ pub(crate) enum Msg {
     /// Which project the desk says the timeline came from, freshly asked for.
     CurrentProject(Option<api::LibraryProject>),
     ProjectMenu(bool),
+    /// Whether the editor's Edit menu is standing open.
+    EditMenu(bool),
+    /// Whether the editor's View menu is standing open.
+    ViewMenu(bool),
     SaveProject,
     /// Whether a copy is being named, and the name as it is typed.
     NameCopy(bool),
@@ -1199,15 +1204,22 @@ pub(crate) struct Tracks {
     errors: ErrorSink,
     _errors_handle: Option<ContextHandle<ErrorSink>>,
     snap_open: bool,
-    snap_anchor: NodeRef,
     removing_takes: bool,
-    remove_takes_anchor: NodeRef,
     /// **Which project the timeline came from**, so the editor can say where
     /// it is and save back over it without asking for a name.
     current_project: Option<api::LibraryProject>,
     _projects: Listener<()>,
     project_menu: bool,
     project_anchor: NodeRef,
+    /// Whether each of the editor's other two menus is open, and the button in
+    /// the bar each one stands under. The anchors are also what the prompts
+    /// those menus arm hang from -- the grid spacings under View, the remove
+    /// confirm under Edit -- because the row those buttons stand in outlives
+    /// the menu that opened the prompt.
+    edit_menu: bool,
+    edit_anchor: NodeRef,
+    view_menu: bool,
+    view_anchor: NodeRef,
     /// The name a copy is being saved under, while one is being asked for.
     /// What is typed lives on the field itself; this is kept only to say
     /// whether the prompt is open and whether its save is live.
@@ -1388,13 +1400,15 @@ impl Component for Tracks {
             fade_menu: None,
             grabbing: false,
             snap_open: false,
-            snap_anchor: NodeRef::default(),
             removing_takes: false,
-            remove_takes_anchor: NodeRef::default(),
             current_project: None,
             _projects,
             project_menu: false,
             project_anchor: NodeRef::default(),
+            edit_menu: false,
+            edit_anchor: NodeRef::default(),
+            view_menu: false,
+            view_anchor: NodeRef::default(),
             naming: None,
             naming_field: NodeRef::default(),
             naming_wants_focus: false,
@@ -1858,6 +1872,14 @@ impl Component for Tracks {
             }
             Msg::ProjectMenu(open) => {
                 self.project_menu = open;
+                true
+            }
+            Msg::EditMenu(open) => {
+                self.edit_menu = open;
+                true
+            }
+            Msg::ViewMenu(open) => {
+                self.view_menu = open;
                 true
             }
             Msg::SaveProject => {
@@ -3098,7 +3120,7 @@ impl Component for Tracks {
             // bar, which the empty state already keeps.
             return html! {
                 <column class="tracks gap-none" data-test="tracks">
-                    {self.project_bar(ctx)}
+                    {self.command_bar(ctx)}
                     {self.transport(ctx)}
                     <section
                         class="tracks-empty"
@@ -3189,7 +3211,7 @@ impl Component for Tracks {
         html! {
             <column class="tracks gap-none" data-test="tracks">
                 {self.prompts(ctx)}
-                {self.project_bar(ctx)}
+                {self.command_bar(ctx)}
                 {self.transport(ctx)}
                 <section
                     class="tracks-split"

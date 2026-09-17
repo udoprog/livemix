@@ -178,50 +178,13 @@ impl Tracks {
         true
     }
 
-    /// The transport bar: what the playhead is doing, and the zoom.
+    /// **The transport bar: what the playhead is doing, and how much of the
+    /// timeline is in front of it.** What acts on the timeline as a whole
+    /// moved up to [`Tracks::command_bar`]; what is left here either moves the
+    /// playhead, says where it is, or changes what the pointer does, which is
+    /// the one thing that has to stay a single press away.
     pub(crate) fn transport(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
-
-        let edits = (!self.selected.is_empty()).then(|| {
-            let cut = Block::new("cut", "cut", self.l10n.text("tracks-cut"))
-                .icon("scissors")
-                .onclick(link.callback(|_: MouseEvent| Msg::Cut));
-
-            let remove = Block::new(
-                "remove-snippet",
-                "remove-snippet",
-                self.l10n.text("tracks-remove"),
-            )
-            .icon("trash")
-            .active(self.removing_takes)
-            .danger(true)
-            .anchor(self.remove_takes_anchor.clone())
-            .onclick(link.callback(|_: MouseEvent| Msg::ArmRemoveTakes(true)));
-
-            html! { {block_row([cut, remove])} }
-        });
-
-        let takes = (!self.selected.is_empty()).then(|| {
-            Block::new(
-                "export",
-                "export-takes",
-                self.l10n.text("tracks-export-takes"),
-            )
-            .icon("arrow-down-on-square")
-            .onclick(link.callback(|_: MouseEvent| Msg::Export(true)))
-        });
-
-        let export = block_row(
-            [
-                Block::new("export", "export", self.l10n.text("tracks-export"))
-                    .icon("arrow-down-tray")
-                    .onclick(link.callback(|_: MouseEvent| Msg::Export(false))),
-            ]
-            .into_iter()
-            .chain(takes),
-        );
-
-        let config = self.global.tracks_config();
 
         let tools = {
             let options = vec![
@@ -257,31 +220,6 @@ impl Tracks {
             }
         };
 
-        let snap = Block::new("snap", "snap", self.l10n.text("tracks-snap"))
-            .icon("cursor-arrow-rays")
-            .pressed(config.snap)
-            .onclick(link.callback(|_: MouseEvent| Msg::ToggleSnap));
-
-        let grid = Block::new("snap", "grid", self.l10n.text("tracks-grid"))
-            .icon("view-columns")
-            .pressed(config.has_grid())
-            .anchor(self.snap_anchor.clone())
-            .onclick(link.callback(|_: MouseEvent| Msg::SnapMenu(true)));
-
-        let history = block_row([
-            Block::new("source", "undo", self.l10n.text("tracks-undo"))
-                .icon("arrow-uturn-left")
-                .onclick(link.callback(|_: MouseEvent| Msg::Undo(false))),
-            Block::new("source", "redo", self.l10n.text("tracks-redo"))
-                .icon("arrow-uturn-right")
-                .onclick(link.callback(|_: MouseEvent| Msg::Undo(true))),
-        ]);
-
-        let follow = Block::new("follow", "follow", self.l10n.text("tracks-follow"))
-            .icon("viewfinder-circle")
-            .pressed(self.follow)
-            .onclick(link.callback(|_: MouseEvent| Msg::ToggleFollow));
-
         let zoom = html! {
             <readout
                 class="tracks-span clickable"
@@ -299,11 +237,7 @@ impl Tracks {
         html! {
             <row class="tracks-bar center" data-test="tracks-transport">
                 <TransportBar ready={ctx.props().ready} />
-                {history}
-                {edits}
-                {export}
                 {tools}
-                {block_row([snap, grid])}
                 if self.shortened {
                     <Note
                         text={self.l10n.text("tracks-note-shortened")}
@@ -311,8 +245,6 @@ impl Tracks {
                         class="tracks-said"
                     />
                 }
-                {self.snap_menu(ctx)}
-                {block_row([follow])}
                 <section class="tracks-zoom">{zoom}</section>
                 {self.zoom_menu(ctx)}
                 {self.seam_menu(ctx)}
@@ -688,15 +620,16 @@ impl Tracks {
         }
     }
 
-    /// What a take is placed against, put up by the grid button in the head.
-    fn snap_menu(&self, ctx: &Context<Self>) -> Html {
+    /// What a take is placed against, put up by the Grid row of the View menu
+    /// and standing under the button that menu belongs to.
+    pub(crate) fn snap_menu(&self, ctx: &Context<Self>) -> Html {
         if !self.snap_open {
             return Html::default();
         }
 
         html! {
             <GridMenu
-                anchor={self.snap_anchor.clone()}
+                anchor={self.view_anchor.clone()}
                 onclose={ctx.link().callback(|()| Msg::SnapMenu(false))} />
         }
     }

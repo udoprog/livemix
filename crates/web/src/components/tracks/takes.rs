@@ -454,7 +454,7 @@ impl Tracks {
                         &args([("count", alone.to_string())]),
                     )}
                     action={self.l10n.text("tracks-remove")}
-                    anchor={self.remove_takes_anchor.clone()}
+                    anchor={self.edit_anchor.clone()}
                     onconfirm={link.callback(|()| Msg::RemoveSnippet)}
                     oncancel={link.callback(|()| Msg::ArmRemoveTakes(false))}
                     test="take-remove-confirm"

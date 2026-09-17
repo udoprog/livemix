@@ -90,10 +90,7 @@ icon[name="dice"] {
 block.play,
 block.stop,
 block.rewind,
-block.cut,
-block.remove,
-block.remove-snippet,
-block.export {
+block.remove {
     @include block-plain;
 }
 
@@ -108,10 +105,6 @@ block.source-tap {
 }
 
 block.snap,
-block.follow {
-    @include block-variant($primary-color, $hover: true);
-}
-
 block.source {
     @include block-plain;
 }

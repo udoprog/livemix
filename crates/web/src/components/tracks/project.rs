@@ -10,9 +10,9 @@
 use web_sys::{HtmlInputElement, MouseEvent};
 use yew::prelude::*;
 
-use crate::components::{RelatedItem, RelatedToolbar};
+use crate::components::RelatedItem;
 use crate::error::{Error, Message};
-use crate::ui::{ContextMenu, MenuItem};
+use crate::ui::{ContextMenu, MenuItem, MenuRow};
 
 use super::{Msg, Tracks};
 
@@ -38,35 +38,31 @@ impl Tracks {
         }
     }
 
-    /// **The project bar**: one control, wearing the current project's name and
-    /// opening the two saves behind it.
-    pub(crate) fn project_bar(&self, ctx: &Context<Self>) -> Html {
-        let link = ctx.link();
-
-        let items = vec![RelatedItem {
+    /// **The project's place in the bar**: one control, wearing the current
+    /// project's name and opening what can be done with the file behind it.
+    /// The row it stands in is [`Tracks::command_bar`].
+    pub(crate) fn project_item(&self, ctx: &Context<Self>) -> RelatedItem {
+        RelatedItem {
             test: "tracks-project",
             icon: "folder-open",
             tooltip: self.l10n.text("tracks-project-hint"),
             label: Some(self.project_name()),
             opens: true,
             node_ref: self.project_anchor.clone(),
-            onpress: link.callback(|_: MouseEvent| Msg::ProjectMenu(true)),
+            onpress: ctx.link().callback(|_: MouseEvent| Msg::ProjectMenu(true)),
             ..Default::default()
-        }];
-
-        html! {
-            <>
-                <RelatedToolbar label={self.l10n.text("tracks-project-label")} {items} />
-                {self.project_menu(ctx)}
-                {self.project_naming(ctx)}
-            </>
         }
     }
 
-    /// The two saves. Save says so even where it will ask for a name first:
-    /// what it means is the same either way, and a second wording for the
-    /// empty desk would only be a second thing to learn.
-    fn project_menu(&self, ctx: &Context<Self>) -> Html {
+    /// The two saves and the two exports. Save says so even where it will ask
+    /// for a name first: what it means is the same either way, and a second
+    /// wording for the empty desk would only be a second thing to learn.
+    ///
+    /// Exporting sits under the same word because it is the same question --
+    /// what leaves this desk as a file -- and Export takes is left out rather
+    /// than dimmed with nothing selected, the way Cut and Remove are under
+    /// Edit.
+    pub(crate) fn project_menu(&self, ctx: &Context<Self>) -> Html {
         if !self.project_menu {
             return Html::default();
         }
@@ -98,6 +94,29 @@ impl Tracks {
                         <span>{self.l10n.text("tracks-project-save-copy")}</span>
                     </MenuItem>
                 </menu-group>
+
+                <menu-group>
+                    {MenuRow::new(
+                        "tracks-project-export",
+                        "arrow-down-tray",
+                        self.l10n.text("tracks-export-hint"),
+                        self.l10n.text("tracks-export"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::ProjectMenu(false), Msg::Export(false)]
+                        }),
+                    ).render()}
+                    if !self.selected.is_empty() {
+                        {MenuRow::new(
+                            "tracks-project-export-takes",
+                            "arrow-down-on-square",
+                            self.l10n.text("tracks-export-takes-hint"),
+                            self.l10n.text("tracks-export-takes"),
+                            link.batch_callback(|_: MouseEvent| {
+                                vec![Msg::ProjectMenu(false), Msg::Export(true)]
+                            }),
+                        ).render()}
+                    }
+                </menu-group>
             </ContextMenu>
         }
     }
@@ -114,7 +133,7 @@ impl Tracks {
     /// the message carrying it. What is typed is read off the field itself when
     /// the save is made; the copy kept here only decides whether the button is
     /// live.
-    fn project_naming(&self, ctx: &Context<Self>) -> Html {
+    pub(crate) fn project_naming(&self, ctx: &Context<Self>) -> Html {
         let Some(name) = self.naming.clone() else {
             return Html::default();
         };

@@ -17,6 +17,7 @@ pub(crate) struct MenuRow {
     busy: bool,
     active: bool,
     danger: bool,
+    opens: bool,
     anchor: Option<NodeRef>,
 }
 
@@ -50,6 +51,7 @@ impl MenuRow {
             busy: false,
             active: false,
             danger: false,
+            opens: false,
             anchor: None,
         }
     }
@@ -86,6 +88,13 @@ impl MenuRow {
         self
     }
 
+    /// The row opens a menu of its own rather than doing the thing itself, so
+    /// a reader is told there is more behind it before pressing.
+    pub(crate) fn opens(mut self) -> Self {
+        self.opens = true;
+        self
+    }
+
     /// Where a prompt opened by this row stands.
     pub(crate) fn anchor(mut self, anchor: NodeRef) -> Self {
         self.anchor = Some(anchor);
@@ -103,6 +112,7 @@ impl MenuRow {
             busy,
             active,
             danger,
+            opens,
             anchor,
         } = self;
 
@@ -113,6 +123,7 @@ impl MenuRow {
                 {danger}
                 {disabled}
                 {busy}
+                {opens}
                 {test}
                 {title}
                 {onclick}
