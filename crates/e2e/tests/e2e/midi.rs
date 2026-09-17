@@ -380,6 +380,8 @@ pub async fn a_mapping_is_built_by_hand_from_the_ghost(
     let strips = driver.find_all(By::Css(ADDRESS_OFFER)).await?;
     ensure!(!strips.is_empty(), "the picker offered no strips");
 
+    driver.snapshot("address-field-picker").await?;
+
     strips.first().context("no strip offered")?.click().await?;
 
     let half = driver
