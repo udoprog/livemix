@@ -14,8 +14,8 @@ use crate::components::{
     Flow, Format, KindSelect, LayoutEditor, MidiFormat, MixView, NameField, Note, Number,
     NumberField, Point, ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Select,
     StripKey, StripLayoutConfig, TapSelect, TemplateView, Toggle, Wired, capture_offers,
-    channel_name, channel_short_name, controllers, feed_choices, form, nodes, point_has_audio,
-    strip_source_name, tap_width,
+    channel_name, channel_short_name, controllers, feed_choices, form, nodes, player_feed_past_tap,
+    point_has_audio, strip_source_name, tap_width,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
@@ -131,6 +131,7 @@ pub(crate) struct Config {
     _dcas: Listener<Change<DcaId>>,
     _tracks: Listener<Change<TrackId>>,
     _clock: Listener<()>,
+    _player_feed: Listener<()>,
     l10n: L10n,
     _l10n_handle: Option<ContextHandle<L10n>>,
     open_windows: OpenWindows,
@@ -163,6 +164,7 @@ impl Component for Config {
         let _dcas = global.on_dcas(ctx.link().callback(|_| Msg::Changed));
         let _tracks = global.on_tracks(ctx.link().callback(|_| Msg::Changed));
         let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
+        let _player_feed = global.on_player_feed(ctx.link().callback(|()| Msg::Changed));
 
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
@@ -187,6 +189,7 @@ impl Component for Config {
             _dcas,
             _tracks,
             _clock,
+            _player_feed,
             l10n,
             _l10n_handle,
             open_windows,
@@ -1231,9 +1234,17 @@ impl Component for Config {
             let playback_usable = point_has_audio(&self.global, &track, Point::Playback) && !fed;
             let feed_usable = point_has_audio(&self.global, &track, Point::Feed);
 
+            let tap_hint = self
+                .l10n
+                .text(if player_feed_past_tap(&self.global, &track) {
+                    "config-track-tap-deaf-hint"
+                } else {
+                    "config-track-tap-hint"
+                });
+
             let tap = self.setting(
                 "config-track-tap",
-                self.l10n.text("config-track-tap-hint"),
+                tap_hint,
                 html! {
                     <TapSelect
                         current={track.insertion}

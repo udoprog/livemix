@@ -460,6 +460,7 @@ impl WindowManager {
         if response.player.is_none() {
             self.player = None;
             self.player_ticker = None;
+            self.global.set_player_feed(None);
             return true;
         }
 
@@ -476,6 +477,7 @@ impl WindowManager {
 
         self.player_ticker = None;
         self.global.set_player_loading(None);
+        self.global.set_player_feed(None);
 
         self.global.control_take_player(
             player.target,
@@ -726,6 +728,15 @@ impl WindowManager {
         }
 
         player.state = response.player;
+
+        // Publish where this player feeds, so a lane recording the same
+        // channel can say whether it is able to hear it at all.
+        self.global.set_player_feed(
+            player
+                .state
+                .as_ref()
+                .map(|state| (player.target, state.insertion)),
+        );
 
         if answered {
             player.error = response.error;

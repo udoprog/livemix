@@ -1753,9 +1753,17 @@ struct GlobalState {
     /// same failure twice -- see `Global::recording_problems`.
     recording_problems: RefCell<HashMap<RecordingId, RecordingProblem>>,
     player_loading: Cell<Option<RecordingId>>,
+    /// Where the open take player sums into its destination, for the views
+    /// that draw a capture on that same destination. A capture at a stage runs
+    /// before the player injects at that stage, so a capture can only hear a
+    /// player fed in ahead of it, and the lane head is where that has to be
+    /// said. Polled state rather than broadcast state: only the player window
+    /// asks, so it publishes what it learns here for everybody else.
+    player_feed: Cell<Option<(TrackTarget, api::Insertion)>>,
     recording_operations: RefCell<api::RecordingOperationsEvent>,
     recording_operations_changed: Rc<Topic<()>>,
     player_loading_changed: Rc<Topic<()>>,
+    player_feed_changed: Rc<Topic<()>>,
     transport: RefCell<GlobalTransport>,
     timings: RefCell<GlobalTimings>,
     device_health: RefCell<Vec<api::DeviceHealth>>,
@@ -1906,9 +1914,11 @@ impl GlobalState {
             recordings: RefCell::new(HashMap::new()),
             recording_problems: RefCell::new(HashMap::new()),
             player_loading: Cell::new(None),
+            player_feed: Cell::new(None),
             recording_operations: RefCell::default(),
             recording_operations_changed: Topic::new(),
             player_loading_changed: Topic::new(),
+            player_feed_changed: Topic::new(),
             transport: RefCell::new(GlobalTransport::default()),
             timings: RefCell::new(GlobalTimings::default()),
             device_health: RefCell::new(Vec::new()),
@@ -2055,6 +2065,10 @@ impl Global {
         self.state.player_loading_changed.listen(callback)
     }
 
+    pub(crate) fn on_player_feed(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.player_feed_changed.listen(callback)
+    }
+
     pub(crate) fn on_recording_operations(&self, callback: Callback<()>) -> Listener<()> {
         self.state.recording_operations_changed.listen(callback)
     }
@@ -2146,6 +2160,18 @@ impl Global {
     pub(crate) fn set_player_loading(&self, recording: Option<RecordingId>) {
         if self.state.player_loading.replace(recording) != recording {
             self.state.player_loading_changed.emit(());
+        }
+    }
+
+    /// What the open take player is feeding, and where into it; see
+    /// [`GlobalState::player_feed`].
+    pub(crate) fn player_feed(&self) -> Option<(TrackTarget, api::Insertion)> {
+        self.state.player_feed.get()
+    }
+
+    pub(crate) fn set_player_feed(&self, feed: Option<(TrackTarget, api::Insertion)>) {
+        if self.state.player_feed.replace(feed) != feed {
+            self.state.player_feed_changed.emit(());
         }
     }
 

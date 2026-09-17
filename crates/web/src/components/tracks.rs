@@ -197,6 +197,26 @@ pub(crate) fn point_has_audio(global: &Global, track: &Track, point: Point) -> b
     }
 }
 
+/// **Whether the open take player feeds the channel this lane records, past
+/// the point the lane records at** -- so arming it would take a recording with
+/// none of the player in it.
+///
+/// A capture at a stage runs before the player injects at that same stage, so a
+/// capture only ever hears a player fed in ahead of it. Equal counts as past
+/// for that reason. Only audio is asked about: all four points carry the same
+/// run of messages, so a lane recording notes is never deaf to a player this
+/// way. Shared with [`crate::components::config`], whose track settings page
+/// says the same thing in words beside the recording tap.
+pub(crate) fn player_feed_past_tap(global: &Global, track: &Track) -> bool {
+    let Some((target, feed)) = global.player_feed() else {
+        return false;
+    };
+
+    track.capture.audio()
+        && track.target == Some(target)
+        && feed.tap_index() >= track.insertion.tap_index()
+}
+
 /// Whether the strip a lane taps offers audio, notes, or both. Shared with
 /// [`crate::components::config`], whose track settings page holds the
 /// capture-mode picker.
@@ -1150,6 +1170,7 @@ pub(crate) struct Tracks {
     _transport: Listener<()>,
     _recording_problems: Listener<()>,
     _operations: Listener<()>,
+    _player_feed: Listener<()>,
     _ports: Listener<Change<api::PortId>>,
     _buses: Listener<Change<api::BusId>>,
     _connection: Listener<()>,
@@ -1322,6 +1343,7 @@ impl Component for Tracks {
         let _transport = global.on_transport(ctx.link().callback(|()| Msg::Changed));
         let _recording_problems =
             global.on_recording_problems(ctx.link().callback(|()| Msg::Changed));
+        let _player_feed = global.on_player_feed(ctx.link().callback(|()| Msg::Changed));
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
 
@@ -1362,6 +1384,7 @@ impl Component for Tracks {
             _transport,
             _recording_problems,
             _operations,
+            _player_feed,
             _ports,
             _buses,
             _connection,

@@ -1205,6 +1205,7 @@ config-track-move-up = Move this track up
 config-track-move-down = Move this track down
 config-track-tap = Recording tap
 config-track-tap-hint = Where this lane's recording is picked up along the channel.
+config-track-tap-deaf-hint = Where this lane's recording is picked up along the channel. The player feeds this channel past this point, so none of it reaches the recording. Pick a point after the player's feed, or move that feed earlier.
 config-track-playback = Playback tap
 config-track-playback-hint = Where this lane plays back along the channel, when nothing else is feeding it.
 config-track-playback-fed-hint = This lane plays back through its feed instead.
@@ -1465,6 +1466,9 @@ tracks-remove-takes-cascade = { $count ->
 tracks-export = Export tracks
 tracks-export-takes = Export takes
 tracks-arm = Arm this track
+# Why arming this track would be pointless: the player is feeding the channel
+# somewhere the track's own recording point never reads.
+tracks-arm-deaf = The player feeds this channel past the point this track records from, so none of it would reach the recording. Move the player's feed earlier, or this track's recording tap later.
 # The lane's own two switches, and deliberately not the channel's: muting a
 # channel takes what is live on it away with the takes, while the desk's solo
 # selects audio for listening without changing playback. Both say "this track"

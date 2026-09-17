@@ -475,11 +475,22 @@ impl Tracks {
             .address(at(api::TrackControl::Solo), &self.global)
             .onclick(presses.solo.clone());
 
-        let arm = Block::new("record", "arm", self.l10n.text("tracks-arm"))
-            .icon("record-circle")
-            .pressed(track.armed)
-            .address(at(api::TrackControl::Arm), &self.global)
-            .onclick(presses.arm.clone());
+        let deaf = player_feed_past_tap(&self.global, track);
+
+        let arm = Block::new(
+            "record",
+            "arm",
+            self.l10n.text(if deaf {
+                "tracks-arm-deaf"
+            } else {
+                "tracks-arm"
+            }),
+        )
+        .icon("record-circle")
+        .pressed(track.armed)
+        .unavailable(deaf)
+        .address(at(api::TrackControl::Arm), &self.global)
+        .onclick(presses.arm.clone());
 
         let presses_row = block_row([mute, solo, arm]);
 
@@ -538,11 +549,22 @@ impl Tracks {
                 .onclick(link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id))),
         );
 
-        let arm = Block::new("record", "lane-menu-arm", self.l10n.text("tracks-arm"))
-            .icon("record-circle")
-            .pressed(track.armed)
-            .address(at(api::TrackControl::Arm), &self.global)
-            .onclick(link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)));
+        let deaf = player_feed_past_tap(&self.global, track);
+
+        let arm = Block::new(
+            "record",
+            "lane-menu-arm",
+            self.l10n.text(if deaf {
+                "tracks-arm-deaf"
+            } else {
+                "tracks-arm"
+            }),
+        )
+        .icon("record-circle")
+        .pressed(track.armed)
+        .unavailable(deaf)
+        .address(at(api::TrackControl::Arm), &self.global)
+        .onclick(link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)));
 
         let ongain = link.callback(move |knob: i32| {
             let gain = gain::to_gain(knob.max(0) as u32, gain::FADER_STEPS);
