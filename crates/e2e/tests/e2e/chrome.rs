@@ -45,6 +45,10 @@ const ROUTING: &str = "[data-window^='routing:']";
 /// all but inside the page beside the rail of page names.
 const SETTINGS: &str = "[data-window='settings']";
 
+/// The bubble a help mark raises, which is portaled out of the window and so
+/// is never found inside it.
+const BUBBLE: &str = ".form-help-bubble";
+
 /// A control surface, the one window whose page scrolls its own content rather
 /// than leaving that to the window body.
 const SURFACE: &str = "[data-window^='surface:']";
@@ -1014,4 +1018,53 @@ fn scope(window: &str, what: &str) -> String {
 /// The same thing, only while it says it is on or off.
 fn pressed(what: &str, on: bool) -> String {
     format!("{what}[aria-pressed='{on}']")
+}
+
+/// A help bubble is drawn through a portal into the document body, so that it
+/// outranks any window standing in front of the one that raised it. That leaves
+/// nothing holding it to that window, and a desk docks its windows edge to
+/// edge: a bubble allowed to grow past its own window is drawn over the window
+/// beside it and reads as that one's explanation rather than as its own.
+///
+/// Asked of the rectangles rather than of a point. The bubble takes no pointer
+/// events, so `document.elementFromPoint` looks straight through it and reports
+/// the window underneath -- which is why nothing caught this for as long as it
+/// stood there.
+pub async fn a_help_bubble_is_held_inside_the_window_that_raised_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.set_window_size(DOCKED.0, DOCKED.1).await?;
+
+    driver.open_window("toolbar-settings").await?;
+    driver.wait_count(SETTINGS, 1).await?;
+
+    let window = driver.find_one_by(SETTINGS).await?.rect().await?;
+    let marks = format!("{SETTINGS} .form-help");
+    let standing = driver.count(&marks).await?;
+
+    ensure!(
+        standing > 0,
+        "the settings window stands no help mark to raise a bubble from"
+    );
+
+    for index in 0..standing {
+        driver.find_nth(&marks, index).await?.hover().await?;
+        driver.wait_count(BUBBLE, 1).await?;
+
+        let bubble = driver.find_one_by(BUBBLE).await?.rect().await?;
+
+        ensure!(
+            bubble.x >= window.x && bubble.x + bubble.width <= window.x + window.width,
+            "the help bubble on mark {index} runs {}..{}, outside the window that \
+             raised it at {}..{}",
+            bubble.x,
+            bubble.x + bubble.width,
+            window.x,
+            window.x + window.width
+        );
+    }
+
+    Ok(())
 }
