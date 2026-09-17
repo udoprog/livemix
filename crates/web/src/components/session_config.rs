@@ -12,7 +12,7 @@ use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Global;
 use crate::state::Listener;
-use crate::ui::{OpenWindows, WindowKind};
+use crate::ui::{ContextMenu, MenuRow, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     Changed,
@@ -24,6 +24,7 @@ pub(crate) enum Msg {
     SetStyle(Style),
     ArmRemove(bool),
     RemoveSession,
+    FileMenu(bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -51,7 +52,8 @@ pub(crate) struct SessionConfig {
     _l10n_handle: Option<ContextHandle<L10n>>,
     name: Option<String>,
     arm_remove: bool,
-    remove_anchor: NodeRef,
+    file_menu: bool,
+    file_anchor: NodeRef,
 }
 
 impl Component for SessionConfig {
@@ -78,7 +80,8 @@ impl Component for SessionConfig {
             _l10n_handle,
             name: None,
             arm_remove: false,
-            remove_anchor: NodeRef::default(),
+            file_menu: false,
+            file_anchor: NodeRef::default(),
         }
     }
 
@@ -86,6 +89,7 @@ impl Component for SessionConfig {
         if ctx.props().session_id != old.session_id {
             self.name = None;
             self.arm_remove = false;
+            self.file_menu = false;
         }
 
         true
@@ -142,6 +146,10 @@ impl Component for SessionConfig {
                 self.open_windows.close(WindowKind::Session);
                 false
             }
+            Msg::FileMenu(open) => {
+                self.file_menu = open;
+                true
+            }
         }
     }
 
@@ -173,20 +181,24 @@ impl Component for SessionConfig {
             .copied()
             .unwrap_or(0);
 
+        let mut items = Vec::from_iter(self.file_item(ctx));
+        items.extend(self.related(ctx));
+
         html! {
             <div class="form">
                 <RelatedToolbar
                     label={self.l10n.text("config-related-label")}
                     host={ctx.props().menus.clone()}
-                    items={self.related(ctx)}
+                    items={items}
                 />
+
+                {self.file_menu(ctx)}
+                {self.remove_confirm(ctx)}
 
                 <Note
                     text={self.l10n.text("session-hint")}
                     detail={self.l10n.text("session-hint-detail")}
                 />
-
-                {self.remove_field(ctx, session_id)}
 
                 {form::unmarked(
                     &self.l10n,
@@ -270,52 +282,91 @@ impl SessionConfig {
             .map(|s| s.name.clone())
     }
 
-    /// The button that unmakes a session, and the confirmation it arms.
-    fn remove_field(&self, ctx: &Context<Self>, session_id: SessionId) -> Html {
-        if session_id.is_default() {
+    /// **Whether this session can be unmade at all.** The default session is
+    /// what every browser falls back to, so there is nothing to move its
+    /// people to and the command is withheld rather than offered dimmed.
+    fn removable(&self, ctx: &Context<Self>) -> bool {
+        !ctx.props().session_id.is_default()
+    }
+
+    /// **The one word this window's own command stands under**, in the band
+    /// its chrome leaves above the page.
+    ///
+    /// Unmaking the session used to be a form field near the top of the body,
+    /// above the name and the colour it was nothing like: those describe the
+    /// session, and this ends it. Withheld entirely where the session cannot
+    /// be unmade, which is the same absence the field had.
+    fn file_item(&self, ctx: &Context<Self>) -> Option<RelatedItem> {
+        if !self.removable(ctx) {
+            return None;
+        }
+
+        Some(RelatedItem {
+            test: "session-file",
+            icon: "document",
+            tooltip: self.l10n.text("session-file-hint"),
+            label: Some(self.l10n.text("session-file")),
+            opens: true,
+            node_ref: self.file_anchor.clone(),
+            onpress: ctx.link().callback(|_: MouseEvent| Msg::FileMenu(true)),
+            ..Default::default()
+        })
+    }
+
+    /// The command that unmakes the session, under the word the other windows
+    /// keep theirs under.
+    fn file_menu(&self, ctx: &Context<Self>) -> Html {
+        if !self.file_menu || !self.removable(ctx) {
             return Html::default();
         }
 
-        let cascade = self.l10n.text("session-remove-cascade");
+        let link = ctx.link();
 
-        let confirm = self.arm_remove.then(|| {
-            html! {
-                <Confirm
-                    prompt={self.l10n.text("session-remove-prompt")}
-                    cost={cascade.clone()}
-                    action={self.l10n.text("config-remove")}
-                    anchor={self.remove_anchor.clone()}
-                    onconfirm={ctx.link().callback(|()| Msg::RemoveSession)}
-                    oncancel={ctx.link().callback(|()| Msg::ArmRemove(false))}
-                    test="session-remove-confirm"
-                />
-            }
-        });
+        html! {
+            <ContextMenu
+                icon="document"
+                prompt={self.l10n.text("session-file")}
+                anchor={self.file_anchor.clone()}
+                on_close={link.callback(|()| Msg::FileMenu(false))}
+            >
+                <menu-group>
+                    {MenuRow::new(
+                        "session-remove",
+                        "trash",
+                        self.l10n.text("session-remove-hint"),
+                        self.l10n.text("config-remove"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::ArmRemove(true)]
+                        }),
+                    ).danger().render()}
+                </menu-group>
+            </ContextMenu>
+        }
+    }
 
-        form::setting(
-            &self.l10n,
-            "session-remove-heading",
-            "session-remove-cascade",
-            html! {
-                <>
-                    <div class="segmented">
-                        <button
-                            ref={self.remove_anchor.clone()}
-                            type="button"
-                            class={classes!("btn", "btn-danger", self.arm_remove.then_some("active"))}
-                            onclick={ctx.link().callback(|_: MouseEvent| Msg::ArmRemove(true))}
-                            title={self.l10n.text("session-remove-hint")}
-                            data-test="session-remove"
-                        >
-                            <icon name="trash" />
-                            <span>{self.l10n.text("config-remove")}</span>
-                        </button>
-                    </div>
-                    {confirm}
-                </>
-            },
-            None,
-        )
+    /// The question the remove row arms, hung from the File button rather than
+    /// from the row that armed it: the row goes away with the menu, and a
+    /// prompt anchored to it would be left pointing at nothing.
+    ///
+    /// Gated on the session still being one that can be unmade, not only on
+    /// the arming, so that an armed question cannot outlive the thing it is
+    /// asking about.
+    fn remove_confirm(&self, ctx: &Context<Self>) -> Html {
+        if !self.arm_remove || !self.removable(ctx) {
+            return Html::default();
+        }
+
+        html! {
+            <Confirm
+                prompt={self.l10n.text("session-remove-prompt")}
+                cost={self.l10n.text("session-remove-cascade")}
+                action={self.l10n.text("config-remove")}
+                anchor={self.file_anchor.clone()}
+                onconfirm={ctx.link().callback(|()| Msg::RemoveSession)}
+                oncancel={ctx.link().callback(|()| Msg::ArmRemove(false))}
+                test="session-remove-confirm"
+            />
+        }
     }
 
     /// Store one configuration value against the session. Each key travels on

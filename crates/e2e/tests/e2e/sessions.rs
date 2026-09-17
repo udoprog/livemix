@@ -25,9 +25,11 @@ const SESSION_NAME: &str = "[data-test='session-name']";
 const SESSION_NAME_RESET: &str = "[data-test='session-name-reset']";
 const SESSION_SELECT_NAME: &str = "[data-test='session-select'] .session-name";
 
-/// Removing a session: the press that arms it and the one that means it, and
-/// the line of the confirmation that says what the removal costs — which is what
-/// makes it the shared menu rather than a row of buttons grown in place.
+/// Removing a session: the window's File menu, the press inside it that arms
+/// the removal, the one that means it, and the line of the confirmation that
+/// says what the removal costs — which is what makes it the shared menu rather
+/// than a row of buttons grown in place.
+const SESSION_FILE: &str = "[data-test='session-file']";
 const SESSION_REMOVE: &str = "[data-test='session-remove']";
 const SESSION_REMOVE_CONFIRM: &str = "[data-test='session-remove-confirm']";
 const CONFIRM_COST: &str = "menu [data-test='confirm-cost']";
@@ -284,6 +286,8 @@ pub async fn a_removed_session_leaves_the_picker_that_removed_it(
 
     driver.wait_count(SESSION_WINDOW, 1).await?;
     driver.wait_count(CONFIRM_COST, 0).await?;
+    driver.wait_count(SESSION_REMOVE, 0).await?;
+    driver.find_one_by(SESSION_FILE).await?.click().await?;
     driver.find_one_by(SESSION_REMOVE).await?.click().await?;
 
     driver.wait_count(CONFIRM_COST, 1).await?;
