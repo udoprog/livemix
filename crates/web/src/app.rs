@@ -100,6 +100,7 @@ enum Changed {
     Transport,
     MidiLearn,
     Peers,
+    Projects,
     SharedDevices,
 }
 
@@ -139,6 +140,9 @@ impl Changed {
                 Changed::Track(Change::All)
             }
             api::StateEvent::RecordingReapUpdated(_) => Changed::Everything,
+            api::StateEvent::ProjectUpdated(_) | api::StateEvent::ProjectRemoved(_) => {
+                Changed::Projects
+            }
             api::StateEvent::PortRemoved(e) => Changed::Port(Change::One(e.port_id)),
             api::StateEvent::PortConfigUpdated(e) => Changed::Port(Change::One(e.port_id)),
             api::StateEvent::BusUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
@@ -233,6 +237,7 @@ impl Changed {
             Changed::Timings => global.timings_changed(),
             Changed::MidiLearn => global.midi_learn_changed(),
             Changed::Peers => global.peers_changed(),
+            Changed::Projects => global.projects_changed(),
             Changed::SharedDevices => global.shared_devices_changed(),
         }
     }
@@ -1732,6 +1737,10 @@ impl Component for App {
                     api::StateEvent::AutostartUpdated(autostart) => {
                         *self.global.autostart().borrow_mut() = autostart;
                     }
+                    // Nothing is kept here: `Changed::Projects` wakes the
+                    // library, which is the only reader, and it asks the desk
+                    // for the list rather than assembling one from events.
+                    api::StateEvent::ProjectUpdated(_) | api::StateEvent::ProjectRemoved(_) => {}
                     api::StateEvent::PersistUpdated(api::PersistEvent { problem }) => {
                         *self.global.persist_problem().borrow_mut() = problem;
                     }

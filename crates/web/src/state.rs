@@ -1787,6 +1787,10 @@ struct GlobalState {
     /// player's own box redraw on their own rather than waiting for whatever
     /// next redraws them for an unrelated reason.
     recording_problems_changed: Rc<Topic<()>>,
+    /// Fires whenever the desk says a project was saved, renamed or removed.
+    /// The list itself is never held here: the library asks for it, because
+    /// nothing else in the app has any use for it.
+    projects_changed: Rc<Topic<()>>,
     plugins_changed: Rc<Topic<Change<ChainHost>>>,
     graph_changed: Rc<Topic<()>>,
     sessions_changed: Rc<Topic<()>>,
@@ -1871,6 +1875,7 @@ impl GlobalState {
             tracks_changed: Topic::new(),
             transport_changed: Topic::new(),
             recording_problems_changed: Topic::new(),
+            projects_changed: Topic::new(),
             plugins_changed: Topic::new(),
             graph_changed: Topic::new(),
             sessions_changed: Topic::new(),
@@ -2040,6 +2045,10 @@ impl Global {
     #[inline]
     pub(crate) fn on_recording_problems(&self, callback: Callback<()>) -> Listener<()> {
         self.state.recording_problems_changed.listen(callback)
+    }
+
+    pub(crate) fn on_projects(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.projects_changed.listen(callback)
     }
 
     pub(crate) fn on_player_loading(&self, callback: Callback<()>) -> Listener<()> {
@@ -2350,6 +2359,10 @@ impl Global {
     /// [`Self::recording_problems`], so whoever draws a take's mark or the take
     /// player's own box redraws.
     #[inline]
+    pub(crate) fn projects_changed(&self) {
+        self.state.projects_changed.emit(());
+    }
+
     pub(crate) fn recording_problems_changed(&self) {
         self.state.recording_problems_changed.emit(());
     }
@@ -6000,6 +6013,224 @@ impl Global {
                                     .errors
                                     .emit(Error::new(Message::RemovingRecording, error));
                                 on_done.emit(api::RemoveRecordingResponse::default());
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// Ask for every project the desk holds.
+    pub(crate) fn projects(&self, on_projects: Callback<Option<api::ProjectsResponse>>) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::ProjectsRequest)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::ProjectsResponse>()) {
+                            Ok(response) => on_projects.emit(Some(response)),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::ReadingProjects, error));
+                                on_projects.emit(None);
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// Save what is on the timeline under `name`, replacing a project already
+    /// saved under it.
+    pub(crate) fn save_project(&self, name: String, on_done: Callback<api::SaveProjectResponse>) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::SaveProjectRequest { name })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::SaveProjectResponse>())
+                        {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::UpdatingProject, error));
+                                on_done.emit(api::SaveProjectResponse::default());
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// **Put a saved project on the timeline, replacing what is there.** The
+    /// caller is the one that has to have warned; this is only the
+    /// request/reply.
+    pub(crate) fn open_project(
+        &self,
+        project_id: api::ProjectId,
+        on_done: Callback<api::ProjectResponse>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::OpenProjectRequest { project_id })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::ProjectResponse>()) {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::UpdatingProject, error));
+                                on_done.emit(api::ProjectResponse::default());
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// Call a project something else, leaving what it holds alone.
+    pub(crate) fn rename_project(
+        &self,
+        project_id: api::ProjectId,
+        name: String,
+        on_done: Callback<api::ProjectResponse>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RenameProjectRequest { project_id, name })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::ProjectResponse>()) {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::UpdatingProject, error));
+                                on_done.emit(api::ProjectResponse::default());
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// Forget a project. Its takes' recordings are left where they are; the
+    /// desk's next reap is what notices nothing names them any more.
+    pub(crate) fn remove_project(
+        &self,
+        project_id: api::ProjectId,
+        on_done: Callback<api::ProjectResponse>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RemoveProjectRequest { project_id })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::ProjectResponse>()) {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::UpdatingProject, error));
+                                on_done.emit(api::ProjectResponse::default());
                             }
                         }
                     },

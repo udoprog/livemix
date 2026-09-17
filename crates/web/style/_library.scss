@@ -28,6 +28,26 @@
     padding-inline-start: $padding;
 }
 
+.library-projects {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    max-height: 40%;
+    border-bottom: 1px solid $border-color;
+
+    > .library-toolbar { border-bottom: none; }
+    > .library-list { padding-inline: $padding; padding-block-end: $padding; }
+}
+
+.library-projects-heading {
+    margin: 0;
+    padding: $padding-lg $padding-lg 0;
+    font-size: $font-size-sm;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    opacity: 0.75;
+}
+
 .library-list { flex: 1; min-height: 0; overflow: auto; }
 .library-browser { padding: $padding; }
 .library-folder-browser { min-width: 0; margin-bottom: $padding; }

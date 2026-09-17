@@ -2167,6 +2167,8 @@ err-checking-recording = Checking a recording's file
 err-repairing-recording = Repairing a recording's file
 err-removing-recording = Removing a recording from the library
 err-reading-library = Reading the library
+err-reading-projects = Reading the projects
+err-updating-project = Updating a project
 err-updating-library = Updating the library
 err-midi-learn-timeout = MIDI Learn timed out: check that a controller is connected and sending, then try again
 err-renaming-recording = Could not rename the recording: it may no longer exist or the name was rejected
@@ -2446,6 +2448,29 @@ library-remove-refused-removed = Already removed from the library.
 library-remove-refused-unreadable = Could not remove this recording.
 library-remove-refused-busy = Already removing this recording.
 library-remove-refused-failed = Could not remove this recording.
+
+# Projects: a saved copy of everything on the timeline, kept beside the
+# recordings rather than among them. A project names recordings; it does not
+# hold them.
+library-projects = Projects
+library-project-name = Project name
+library-project-name-placeholder = Name this project
+library-project-save = Save timeline
+library-project-unnamed = Untitled project
+library-project-summary = { $tracks } lanes, { $takes } takes, saved { $saved }
+library-projects-none = No projects yet. Name what is on the timeline and save it.
+library-projects-refresh = Refresh projects
+library-projects-load-failed = Could not read the projects.
+library-project-open = Open
+library-project-open-action = Open project
+library-project-open-prompt = Open { $name }?
+library-project-open-cost = This replaces everything on the timeline. Any changes you have not saved will be lost.
+library-project-rename = Rename project
+library-project-rename-save = Save the new name
+library-project-remove = Delete project
+library-project-remove-action = Delete
+library-project-remove-prompt = Delete { $name }?
+library-project-remove-cost = The project is gone for good. The recordings it used stay in the library.
 
 # One mapping's own window: the form the row is too narrow to hold.
 tracks-fade-in = Fade in
