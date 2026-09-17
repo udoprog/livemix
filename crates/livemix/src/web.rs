@@ -2419,7 +2419,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_port_meter_insertion(request.port_id, request.meter);
+                shared.set_port_meter_insertion(request.port_id, request.meter.to_tap());
 
                 outgoing.write(api::Empty);
             }
@@ -2552,7 +2552,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_bus_meter_insertion(request.bus_id, request.meter);
+                shared.set_bus_meter_insertion(request.bus_id, request.meter.to_tap());
 
                 outgoing.write(api::Empty);
             }

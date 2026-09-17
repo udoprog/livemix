@@ -2525,6 +2525,21 @@ impl Insertion {
         matches!(self, Insertion::PreFader)
     }
 
+    /// The equivalent insertion point restricted to the four a strip with
+    /// chains around its fader offers, which is every point but the sentinel.
+    /// The four real points answer themselves, so this narrows away the
+    /// never-written value and nothing else.
+    ///
+    /// This is the narrowing for a target that has chains to sit around, and
+    /// [`Insertion::to_chain`] is the one for a target that does not. Reaching
+    /// for the wrong one is a silent loss rather than an error, since both are
+    /// total: `to_chain` on a port would fold either FX point onto the plain
+    /// one beside it and throw away a tap the strip genuinely offers.
+    #[inline]
+    pub fn to_tap(self) -> Insertion {
+        Insertion::from_tap_index(self.tap_index())
+    }
+
     /// The equivalent insertion point restricted to the two fader-relative
     /// ones, for a target with no chains to sit around, a bus route's own
     /// meter, or a plugin's placement.
@@ -5315,6 +5330,24 @@ mod tests {
         }
 
         assert_eq!(Insertion::Unknown.to_chain(), Insertion::PostFader);
+    }
+
+    /// **The narrowing for a strip with chains around its fader keeps the tap
+    /// it is given.** It exists to take the never-written sentinel out of a
+    /// value on its way into storage, and a narrowing that also folded the two
+    /// FX points onto the plain ones would be throwing away a choice the strip
+    /// offers rather than a value it cannot mean.
+    #[test]
+    fn narrowing_to_a_tap_keeps_every_point_but_the_sentinel() {
+        for insertion in Insertion::ALL {
+            assert_eq!(insertion.to_tap(), insertion);
+        }
+
+        assert_eq!(Insertion::Unknown.to_tap(), Insertion::PostFader);
+
+        for insertion in Insertion::ALL.into_iter().chain([Insertion::Unknown]) {
+            assert!(Insertion::ALL.contains(&insertion.to_tap()));
+        }
     }
 
     /// A chain member, as the placement rules see one. `char` stands for the
