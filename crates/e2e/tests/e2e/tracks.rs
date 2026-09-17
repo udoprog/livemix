@@ -2665,6 +2665,130 @@ pub async fn the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut(
     Ok(())
 }
 
+const PROJECT_FIELD: &str = "[data-test='library-project-field']";
+const PROJECT_SAVE: &str = "[data-test='library-save-project']";
+const PROJECT_CARD: &str = "[data-test='library-project']";
+const PROJECT_NAME: &str = "[data-test='library-project-name']";
+const PROJECT_SUMMARY: &str = "[data-test='library-project-summary']";
+const PROJECT_NONE: &str = "[data-test='library-projects-none']";
+const PROJECT_OPEN: &str = "[data-test='library-project-open']";
+const PROJECT_OPEN_CONFIRM: &str = "[data-test='library-project-open-confirm']";
+const PROJECT_REMOVE: &str = "[data-test='library-project-remove']";
+const PROJECT_REMOVE_CONFIRM: &str = "[data-test='library-project-remove-confirm']";
+
+/// **A project is what was saved, not what is on the screen.**
+///
+/// The round trip that actually proves it: build a timeline, save it, take the
+/// timeline apart, then open the project and require what comes back to be the
+/// saved arrangement rather than the one that replaced it. The open is behind a
+/// warning, and this checks the warning holds the timeline where it is until
+/// somebody agrees to lose it.
+#[tracing::instrument(skip_all)]
+pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const LIBRARY_ENTRY: &str = "toolbar-library";
+    const LIBRARY_WINDOW: &str = "[data-window='library']";
+    const REMOVE_SNIPPET: &str = "[data-test='remove-snippet']";
+    const TAKE_REMOVE_CONFIRM: &str = "[data-test='take-remove-confirm']";
+    const CONFIRM_COST: &str = "[data-test='confirm-cost']";
+
+    import_take(driver, session).await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver.wait_count(PROJECT_NONE, 1).await?;
+
+    driver
+        .find_one_by(PROJECT_FIELD)
+        .await?
+        .send_keys("First set")
+        .await?;
+    driver.find_one_by(PROJECT_SAVE).await?.click().await?;
+
+    driver.wait_count(PROJECT_CARD, 1).await?;
+    driver.wait_count(PROJECT_NONE, 0).await?;
+    driver.snapshot("library-project-saved").await?;
+    let saved_name = driver.find_one_by(PROJECT_NAME).await?.text().await?;
+    ensure!(
+        saved_name == "First set",
+        "the project row is named {saved_name:?}"
+    );
+
+    let summary = driver.find_one_by(PROJECT_SUMMARY).await?.text().await?;
+    ensure!(
+        summary.contains("1 lane") && summary.contains("1 take"),
+        "the row does not say what the project holds: {summary:?}"
+    );
+
+    // Take the timeline apart: the take goes, and a second lane arrives. Both
+    // have to be undone by the open, and neither is what was saved.
+    driver.find_one_by(TAKE).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
+    driver.find_one_by(REMOVE_SNIPPET).await?.click().await?;
+    driver.wait_count(TAKE_REMOVE_CONFIRM, 1).await?;
+    driver
+        .find_one_by(TAKE_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(TAKE, 0).await?;
+    driver.find_one_by(ADD_TRACK).await?.click().await?;
+    driver.find_one_by(TRACK_PICK_NONE).await?.click().await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+
+    driver.find_one_by(PROJECT_OPEN).await?.click().await?;
+    driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
+
+    let cost = driver.find_one_by(CONFIRM_COST).await?.text().await?;
+    ensure!(
+        cost.contains("unsaved") || cost.contains("not saved"),
+        "the warning does not say unsaved changes are lost: {cost:?}"
+    );
+
+    driver.snapshot("library-project-open-confirm").await?;
+
+    // The warning alone changes nothing.
+    driver.wait_count(LANE_HEAD, 2).await?;
+    driver.wait_count(TAKE, 0).await?;
+
+    driver.close_menu().await?;
+    driver.wait_count(PROJECT_OPEN_CONFIRM, 0).await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+    driver.wait_count(TAKE, 0).await?;
+
+    driver.find_one_by(PROJECT_OPEN).await?.click().await?;
+    driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
+    driver
+        .find_one_by(PROJECT_OPEN_CONFIRM)
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.snapshot("library-project-opened").await?;
+
+    // Removing the project leaves the timeline it put there alone.
+    driver.find_one_by(PROJECT_REMOVE).await?.click().await?;
+    driver.wait_count(PROJECT_REMOVE_CONFIRM, 1).await?;
+    driver
+        .find_one_by(PROJECT_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(PROJECT_CARD, 0).await?;
+    driver.wait_count(PROJECT_NONE, 1).await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **The toolbar's one destructive press carries the app's danger cue.**
 #[tracing::instrument(skip_all)]
 pub async fn the_remove_take_press_carries_the_danger_class(

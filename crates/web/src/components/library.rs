@@ -18,7 +18,7 @@ use crate::Global;
 use crate::components::{Confirm, TextInput, track_name, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
-use crate::l10n::{L10n, args};
+use crate::l10n::{FluentValue, L10n, args};
 use crate::state::recording_player_target;
 use crate::ui::{
     ContextMenu, MenuItem, OpenWindows, ProblemMark, RecordingProgress, SizeWatch, press,
@@ -1075,17 +1075,18 @@ impl Library {
         let detail = self.l10n.msg(
             "library-project-summary",
             &args([
-                ("tracks", project.tracks.to_string()),
-                ("takes", project.takes.to_string()),
+                ("tracks", FluentValue::from(project.tracks)),
+                ("takes", FluentValue::from(project.takes)),
                 (
                     "saved",
-                    when(project.saved, self.l10n.text("library-when-unknown")),
+                    FluentValue::from(when(project.saved, self.l10n.text("library-when-unknown"))),
                 ),
             ]),
         );
 
         let open_confirm = (self.confirm_open == Some(id)).then(|| html! {
             <Confirm
+                icon="arrow-up-tray"
                 prompt={self.l10n.msg("library-project-open-prompt", &args([("name", name.clone())]))}
                 cost={self.l10n.text("library-project-open-cost")}
                 action={self.l10n.text("library-project-open-action")}
@@ -1109,8 +1110,8 @@ impl Library {
         });
 
         html! {
-            <article class="library-card" data-test="library-project" data-project-id={id.to_string()} key={id.to_string()}>
-                <div class="library-card-heading">
+            <article class="library-project-card" data-test="library-project" data-project-id={id.to_string()} key={id.to_string()}>
+                <div class="library-project-heading">
                     <icon name="rectangle-stack" aria-hidden="true" />
                     if editing {
                         <form class="library-folder-editor" data-test="library-project-editor" onsubmit={link.callback(|event: SubmitEvent| { event.prevent_default(); Msg::CommitRenameProject })}>
@@ -1121,11 +1122,12 @@ impl Library {
                             <button type="button" class="btn" data-test="library-project-rename-cancel" aria-label={self.l10n.text("cancel")} title={self.l10n.text("cancel")} onclick={link.callback(|_: MouseEvent| Msg::BeginRenameProject(None))}><icon name="x-mark" /></button>
                         </form>
                     } else {
-                        <span class="library-recording-name" data-test="library-project-name">{name.clone()}</span>
-                        <span class="library-card-meta" data-test="library-project-summary">{detail}</span>
-                        <button ref={open_anchor.clone()} type="button" class={classes!("btn", "btn-primary", busy.then_some("disabled"))} disabled={busy} data-test="library-project-open" title={self.l10n.text("library-project-open")} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpenProject(Some(id)))}>
+                        <span class="library-project-text">
+                            <span class="library-project-name" data-test="library-project-name">{name.clone()}</span>
+                            <span class="library-project-summary" data-test="library-project-summary" title={detail.clone()}>{detail}</span>
+                        </span>
+                        <button ref={open_anchor.clone()} type="button" class={classes!("btn", "btn-primary", busy.then_some("disabled"))} disabled={busy} data-test="library-project-open" title={self.l10n.text("library-project-open")} aria-label={self.l10n.text("library-project-open")} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpenProject(Some(id)))}>
                             {operation_icon("arrow-up-tray", busy)}
-                            <span>{self.l10n.text("library-project-open")}</span>
                         </button>
                         <button type="button" class={classes!("btn", busy.then_some("disabled"))} disabled={busy} data-test="library-project-rename" title={self.l10n.text("library-project-rename")} aria-label={self.l10n.text("library-project-rename")} onclick={link.callback(move |_: MouseEvent| Msg::BeginRenameProject(Some(id)))}>
                             <icon name="pencil-square" />
@@ -1153,11 +1155,10 @@ impl Library {
                 <h2 class="library-projects-heading">{self.l10n.text("library-projects")}</h2>
                 <form class="library-toolbar" data-test="library-save-project-form" onsubmit={link.callback(|event: SubmitEvent| { event.prevent_default(); Msg::SaveProject })}>
                     <input class="input-text" type="text" data-test="library-project-field" aria-label={self.l10n.text("library-project-name")} placeholder={self.l10n.text("library-project-name-placeholder")} value={self.new_project.clone()} oninput={link.callback(|event: InputEvent| Msg::SetNewProject(event.target_unchecked_into::<HtmlInputElement>().value()))} />
-                    <button type="submit" class={classes!("btn", "btn-primary", (!saveable).then_some("disabled"))} disabled={!saveable} aria-busy={self.saving_project.to_string()} data-test="library-save-project" title={self.l10n.text("library-project-save")}>
+                    <button type="submit" class={classes!("btn", "btn-primary", (!saveable).then_some("disabled"))} disabled={!saveable} aria-busy={self.saving_project.to_string()} data-test="library-save-project" title={self.l10n.text("library-project-save-hint")}>
                         {operation_icon("bookmark-square", self.saving_project)}
                         <span>{self.l10n.text("library-project-save")}</span>
                     </button>
-                    <span class="library-toolbar-spacer" />
                     <button type="button" class={classes!("btn", self.projects_loading.then_some("disabled"))} disabled={self.projects_loading} aria-busy={self.projects_loading.to_string()} data-test="library-projects-refresh" title={self.l10n.text("library-projects-refresh")} aria-label={self.l10n.text("library-projects-refresh")} onclick={link.callback(|_: MouseEvent| Msg::RefreshProjects)}>
                         {operation_icon("arrow-path", self.projects_loading)}
                     </button>

@@ -35,8 +35,56 @@
     max-height: 40%;
     border-bottom: 1px solid $border-color;
 
-    > .library-toolbar { border-bottom: none; }
+    > .library-toolbar {
+        border-bottom: none;
+
+        > input { flex: 1; min-width: 0; }
+        > .btn { flex: 0 0 auto; }
+        > .btn-primary { max-width: none; white-space: nowrap; }
+    }
+
     > .library-list { padding-inline: $padding; padding-block-end: $padding; }
+}
+
+.library-project-card {
+    min-width: 0;
+    border-radius: $border-radius-lg;
+
+    + .library-project-card { border-top: 1px solid $border-color; }
+}
+
+.library-project-heading {
+    display: flex;
+    align-items: center;
+    gap: $padding-sm;
+    min-height: 3rem;
+    padding: $padding-sm;
+
+    &:hover { background: $hover-background-color; border-radius: $border-radius-lg; }
+    > icon { --icon-color: #{$primary-color}; width: 1.1rem; height: 1.1rem; flex-shrink: 0; }
+    > .btn { min-height: 2rem; }
+    > form { flex: 1; min-width: 0; padding: 0; border-bottom: none; }
+}
+
+.library-project-text {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+}
+
+.library-project-name {
+    font-weight: 550;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.library-project-summary {
+    color: $hint-color;
+    font-size: $text-sm;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .library-projects-heading {

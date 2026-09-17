@@ -601,6 +601,7 @@ e2e::harness! {
         a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why,
         a_rebuild_failure_mark_survives_a_rename,
         removing_an_in_use_recording_warns_before_it_leaves_the_library,
+        a_saved_project_replaces_the_timeline_after_a_warning,
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),

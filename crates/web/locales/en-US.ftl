@@ -2454,10 +2454,17 @@ library-remove-refused-failed = Could not remove this recording.
 # hold them.
 library-projects = Projects
 library-project-name = Project name
-library-project-name-placeholder = Name this project
-library-project-save = Save timeline
+library-project-name-placeholder = Project name
+library-project-save = Save
+library-project-save-hint = Save what is on the timeline under this name.
 library-project-unnamed = Untitled project
-library-project-summary = { $tracks } lanes, { $takes } takes, saved { $saved }
+library-project-summary = { $tracks ->
+        [one] 1 lane
+       *[other] { $tracks } lanes
+    }, { $takes ->
+        [one] 1 take
+       *[other] { $takes } takes
+    }, saved { $saved }
 library-projects-none = No projects yet. Name what is on the timeline and save it.
 library-projects-refresh = Refresh projects
 library-projects-load-failed = Could not read the projects.

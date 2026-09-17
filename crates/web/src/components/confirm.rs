@@ -14,6 +14,12 @@ pub(crate) struct Props {
     pub(crate) oncancel: Callback<()>,
     #[prop_or_default]
     pub(crate) test: Option<AttrValue>,
+    /// The glyph that stands for what is about to happen. Most of these are a
+    /// removal, so the default is the bin; a warning that is not one says so
+    /// here rather than telling somebody their project is about to be thrown
+    /// away.
+    #[prop_or(AttrValue::Static("trash"))]
+    pub(crate) icon: AttrValue,
 }
 
 /// **Ask before something that cannot be pressed again to undo it.**
@@ -28,7 +34,7 @@ pub(crate) fn Confirm(props: &Props) -> Html {
 
     html! {
         <ContextMenu
-            icon="trash"
+            icon={props.icon.clone()}
             prompt={props.prompt.clone()}
             anchor={props.anchor.clone()}
             on_close={props.oncancel.clone()}
@@ -42,7 +48,7 @@ pub(crate) fn Confirm(props: &Props) -> Html {
                 title={l10n.text("confirm-hint")}
                 onclick={onconfirm}
             >
-                <icon name="trash" class="menu-glyph danger" />
+                <icon name={props.icon.clone()} class="menu-glyph danger" />
                 <span>{props.action.clone()}</span>
             </MenuItem>
         </ContextMenu>
