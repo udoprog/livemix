@@ -664,6 +664,7 @@ impl MidiMonitor {
                 test: "midi-monitor-raw",
                 icon: "hashtag",
                 tooltip: self.l10n.text("midi-monitor-raw-hint"),
+                label: Some(self.l10n.text("midi-monitor-raw")),
                 pressed: Some(self.raw),
                 disabled: !speaks,
                 onpress: link.callback(|_: MouseEvent| Msg::ToggleRaw),
@@ -673,6 +674,7 @@ impl MidiMonitor {
                 test: "midi-monitor-follow",
                 icon: "viewfinder-circle",
                 tooltip: self.l10n.text("midi-monitor-follow-hint"),
+                label: Some(self.l10n.text("midi-monitor-follow")),
                 pressed: Some(self.follow),
                 onpress: link.callback({
                     let follow = self.follow;

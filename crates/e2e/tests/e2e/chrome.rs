@@ -46,6 +46,11 @@ const PLUGIN: &str = "[data-window^='plugin:']";
 /// window's own bar existed.
 const CONTROLLERS: &str = "[data-window='controllers']";
 
+/// The traffic window, whose page bar carries two menus and two switches -- the
+/// only toolbar in the app that stands a labelled control next to a bare one,
+/// and so the one that says whether a switch still reads as a switch there.
+const MONITOR: &str = "[data-window='midi-monitor']";
+
 /// A page's own run of squares, as against the window's bar above it. The two
 /// are the same component wearing the same band, so what tells them apart is
 /// which side of the window body they are on.
@@ -123,6 +128,11 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
         look(driver, RULES, "rules", theme).await?;
         close(driver, RULES).await?;
 
+        driver.open_window("toolbar-midi-monitor").await?;
+        driver.wait_count(MONITOR, 1).await?;
+        look(driver, MONITOR, "monitor", theme).await?;
+        close(driver, MONITOR).await?;
+
         driver.find_one_by(SLOT).await?.click().await?;
         driver.wait_count(PLUGIN, 1).await?;
         look(driver, PLUGIN, "plugin", theme).await?;
@@ -145,6 +155,17 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
         .wait_count(&format!("{CONFIG} {PAGE_BAR}"), 1)
         .await?;
     driver.snapshot("chrome-config-wrapped").await?;
+
+    driver.open_window("toolbar-midi-monitor").await?;
+    driver.wait_count(MONITOR, 1).await?;
+    let narrow = driver.find_one_by(MONITOR).await?;
+    driver.set_style(&narrow, "width", "320px").await?;
+    driver.set_style(&narrow, "flex", "0 0 320px").await?;
+    driver
+        .wait_count(&format!("{MONITOR} {PAGE_BAR}"), 1)
+        .await?;
+    driver.snapshot("chrome-monitor-wrapped").await?;
+    close(driver, MONITOR).await?;
 
     driver.add_surface().await?;
     driver.wait_count(SURFACE, 1).await?;

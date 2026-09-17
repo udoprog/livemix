@@ -1380,7 +1380,7 @@ pub async fn the_traffic_window_stands_its_commands_in_its_bar(
     driver.wait_count(LOGGING, 1).await?;
     driver.snapshot("midi-traffic-log-menu").await?;
 
-    driver.find_one_by(LOG_MENU).await?.click().await?;
+    driver.press_key(Key::Escape).await?;
     driver.wait_count(CLEAR, 0).await?;
 
     driver.find_one_by(VIEW_MENU).await?.click().await?;
@@ -1394,7 +1394,7 @@ pub async fn the_traffic_window_stands_its_commands_in_its_bar(
     driver.wait_count(VIEW_RAW, 0).await?;
 
     ensure!(
-        driver.find_one_by(RAW).await?.attr("aria-pressed").await? == "true",
+        driver.find_one_by(RAW).await?.pressed().await?,
         "the Raw button does not say it is on after its menu row was pressed"
     );
 
