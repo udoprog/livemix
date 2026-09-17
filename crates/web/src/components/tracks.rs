@@ -1204,6 +1204,7 @@ pub(crate) struct Tracks {
     errors: ErrorSink,
     _errors_handle: Option<ContextHandle<ErrorSink>>,
     snap_open: bool,
+    snap_anchor: NodeRef,
     removing_takes: bool,
     /// **Which project the timeline came from**, so the editor can say where
     /// it is and save back over it without asking for a name.
@@ -1400,6 +1401,7 @@ impl Component for Tracks {
             fade_menu: None,
             grabbing: false,
             snap_open: false,
+            snap_anchor: NodeRef::default(),
             removing_takes: false,
             current_project: None,
             _projects,

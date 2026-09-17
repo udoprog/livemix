@@ -475,7 +475,7 @@ pub async fn export_download_single_audio_take(
     import_take_of(driver, session, 441_000).await?;
     let name = export_name(driver).await?;
     export_select(driver, 1).await?;
-    driver.press_nth("[data-test='export-takes']", 0).await?;
+    menu_command(driver, FILE_MENU, PROJECT_EXPORT_TAKES).await?;
     exported_wav(
         &export_file(driver, &format!("{name} 1.wav")).await?,
         441_000,
@@ -494,7 +494,7 @@ pub async fn export_download_selected_takes_as_zip(
         export_import(driver, &path, count).await?;
     }
     export_select(driver, 2).await?;
-    driver.press_nth("[data-test='export-takes']", 0).await?;
+    menu_command(driver, FILE_MENU, PROJECT_EXPORT_TAKES).await?;
     let bytes = export_file(driver, "tracks.zip").await?;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
     ensure!(
@@ -519,7 +519,7 @@ pub async fn export_download_midi_refusal_names_the_take(
     import_midi(driver, session).await?;
     let name = export_name(driver).await?;
     export_select(driver, 1).await?;
-    driver.press_nth("[data-test='export-takes']", 0).await?;
+    menu_command(driver, FILE_MENU, PROJECT_EXPORT_TAKES).await?;
     // window.location displays the server's plain-text 400 response in Firefox.
     // Assert the actual document, without replacing navigation with a fetch.
     driver
@@ -545,7 +545,7 @@ pub async fn export_download_mixed_selection_keeps_audio(
     let midi = session.write_midi("notes.lmid", 2)?;
     export_import(driver, &midi, 2).await?;
     export_select(driver, 2).await?;
-    driver.press_nth("[data-test='export-takes']", 0).await?;
+    menu_command(driver, FILE_MENU, PROJECT_EXPORT_TAKES).await?;
     exported_wav(
         &export_file(driver, &format!("{name} 1.wav")).await?,
         441_000,
@@ -2409,16 +2409,16 @@ pub async fn each_drawn_region_has_its_own_undo_step(
     driver.wait_count(TAKE, 2).await?;
     let both = driver.find_all_attrs(TAKE, "data-snippet").await?;
 
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(TAKE, 1).await?;
     ensure!(driver.find_one_by(TAKE).await?.attr("data-snippet").await? == first);
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(TAKE, 0).await?;
 
-    driver.find_one_by(REDO).await?.click().await?;
+    redo(driver).await?;
     driver.wait_count(TAKE, 1).await?;
     ensure!(driver.find_one_by(TAKE).await?.attr("data-snippet").await? == first);
-    driver.find_one_by(REDO).await?.click().await?;
+    redo(driver).await?;
     driver.wait_count(TAKE, 2).await?;
     ensure!(driver.find_all_attrs(TAKE, "data-snippet").await? == both);
     Ok(())
@@ -2458,7 +2458,7 @@ pub async fn a_drawn_region_keeps_its_extent_below_one_grid_step(
         driver.reload().await?;
         driver.wait_count(TAKE, 1).await?;
         ensure!(driver.find_one_by(TAKE).await?.attr("data-len").await? == len);
-        driver.find_one_by(UNDO).await?.click().await?;
+        undo(driver).await?;
         driver.wait_count(TAKE, 0).await?;
         take_up(driver, "paint").await?;
     }
@@ -2514,14 +2514,14 @@ pub async fn the_paint_tool_drags_out_a_take_to_play_notes_into(
     driver.wait_count(NOTE, 1).await?;
     driver.snapshot("tracks-painted-take").await?;
 
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(NOTE, 0).await?;
     driver.wait_count(TAKE, 1).await?;
 
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(TAKE, 0).await?;
 
-    driver.find_one_by(REDO).await?.click().await?;
+    redo(driver).await?;
     driver.wait_count(TAKE, 1).await?;
 
     Ok(())
@@ -2568,6 +2568,51 @@ pub async fn the_paint_tool_paints_over_a_take_rather_than_moving_it(
 /// The zoom reading, the fit behind it, and the ruler the playhead is placed on.
 const SPAN: &str = "[data-test='tracks-span']";
 const ZOOM_FIT: &str = "[data-test='zoom-fit']";
+
+/// **The editor's own menus**, standing in the bar above the transport beside
+/// the project. The commands that act on the whole timeline rather than on
+/// what the pointer is over are behind these three, and the transport bar
+/// keeps only the playhead, the tool palette and the switches.
+const FILE_MENU: &str = "[data-test='tracks-project']";
+const EDIT_MENU: &str = "[data-test='tracks-edit']";
+const VIEW_MENU: &str = "[data-test='tracks-view']";
+
+const PROJECT_EXPORT: &str = "[data-test='tracks-project-export']";
+const PROJECT_EXPORT_TAKES: &str = "[data-test='tracks-project-export-takes']";
+const EDIT_UNDO: &str = "[data-test='tracks-edit-undo']";
+const EDIT_REDO: &str = "[data-test='tracks-edit-redo']";
+const EDIT_CUT: &str = "[data-test='tracks-edit-cut']";
+const EDIT_REMOVE: &str = "[data-test='tracks-edit-remove']";
+const EDIT_COPY: &str = "[data-test='tracks-edit-copy']";
+const EDIT_PASTE: &str = "[data-test='tracks-edit-paste']";
+const EDIT_SELECT_NOTES: &str = "[data-test='tracks-edit-select-notes']";
+const EDIT_CLEAR: &str = "[data-test='tracks-edit-clear']";
+const VIEW_SNAP: &str = "[data-test='tracks-view-snap']";
+const VIEW_GRID: &str = "[data-test='tracks-view-grid']";
+const VIEW_FOLLOW: &str = "[data-test='tracks-view-follow']";
+const VIEW_FIT: &str = "[data-test='tracks-view-fit']";
+
+/// Press one row of one of those menus: open the menu, require the row to be
+/// there, press it, and require the menu to have closed behind the press.
+async fn menu_command(driver: &TestDriver, menu: &str, row: &str) -> Result<()> {
+    driver.find_one_by(menu).await?.click().await?;
+    driver.wait_count(row, 1).await?;
+    driver.find_one_by(row).await?.click().await?;
+    driver.wait_count(row, 0).await?;
+    Ok(())
+}
+
+/// Undo, from the Edit menu it now lives in. Ctrl-Z still does the same thing,
+/// and `shortcuts-undo` is the test that says so.
+async fn undo(driver: &TestDriver) -> Result<()> {
+    menu_command(driver, EDIT_MENU, EDIT_UNDO).await
+}
+
+/// Redo, likewise.
+async fn redo(driver: &TestDriver) -> Result<()> {
+    menu_command(driver, EDIT_MENU, EDIT_REDO).await
+}
+
 const RULER: &str = "[data-test='tracks-ruler']";
 
 /// Ten seconds of audio, which at 44.1 kHz against a graph running at 48 is
@@ -2693,7 +2738,6 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
 ) -> Result<()> {
     const LIBRARY_ENTRY: &str = "toolbar-library";
     const LIBRARY_WINDOW: &str = "[data-window='library']";
-    const REMOVE_SNIPPET: &str = "[data-test='remove-snippet']";
     const TAKE_REMOVE_CONFIRM: &str = "[data-test='take-remove-confirm']";
     const CONFIRM_COST: &str = "[data-test='confirm-cost']";
 
@@ -2731,7 +2775,7 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
     // have to be undone by the open, and neither is what was saved.
     driver.find_one_by(TAKE).await?.click().await?;
     driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
-    driver.find_one_by(REMOVE_SNIPPET).await?.click().await?;
+    menu_command(driver, EDIT_MENU, EDIT_REMOVE).await?;
     driver.wait_count(TAKE_REMOVE_CONFIRM, 1).await?;
     driver
         .find_one_by(TAKE_REMOVE_CONFIRM)
@@ -2987,19 +3031,21 @@ pub async fn a_project_refused_mid_recording_says_so_on_its_row(
     Ok(())
 }
 
-/// **The toolbar's one destructive press carries the app's danger cue.**
+/// **The Edit menu's one destructive row carries the app's danger cue.** It is
+/// said in the colour rather than as a fill, this being a row of a list.
 #[tracing::instrument(skip_all)]
 pub async fn the_remove_take_press_carries_the_danger_class(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const REMOVE: &str = "[data-test='remove-snippet']";
-
     import_take(driver, session).await?;
 
     driver.find_one_by(TAKE).await?.click().await?;
 
-    driver.wait_count(&format!("{REMOVE}.danger"), 1).await?;
+    driver.find_one_by(EDIT_MENU).await?.click().await?;
+    driver
+        .wait_count(&format!("{EDIT_REMOVE}.danger"), 1)
+        .await?;
 
     Ok(())
 }
@@ -3023,7 +3069,6 @@ const TAKE_END: &str = "[data-test='take-end']";
 
 /// The press that cuts the selected takes at the playhead, and the ruler the
 /// playhead is put somewhere by.
-const CUT: &str = "[data-test='cut']";
 
 /// **Wait for every take on screen to be drawing a summary across the whole of
 /// itself**, rather than the bar that stands in for one. Reads the canvas's
@@ -3380,8 +3425,7 @@ pub async fn both_halves_of_a_cut_take_draw_their_waveforms(
         )
         .await?;
 
-    driver.wait_count(CUT, 1).await?;
-    driver.find_one_by(CUT).await?.click().await?;
+    menu_command(driver, EDIT_MENU, EDIT_CUT).await?;
 
     driver.wait_count(TAKE, 2).await?;
     waves_drawn(driver, 2, "was cut in two").await?;
@@ -4160,9 +4204,6 @@ async fn front_is(driver: &TestDriver, loud_id: &str) -> Result<bool> {
 }
 
 const ARROW_UP: &str = "\u{e013}";
-/// The lane's own Export, which renders the whole track rather than a
-/// selected take -- see `Msg::Export(false)`.
-const EXPORT: &str = "[data-test='export']";
 
 /// The loudest sample magnitude a track's own Export renders, read back
 /// through the same WAV reader [`export_download_single_audio_take`] uses.
@@ -4245,7 +4286,7 @@ pub async fn the_take_in_front_of_a_stack_is_the_one_actually_heard(
 
     let loud_first = front_is(driver, &loud_id).await?;
 
-    driver.press_nth(EXPORT, 0).await?;
+    menu_command(driver, FILE_MENU, PROJECT_EXPORT).await?;
     let first_peak = exported_peak(driver, &format!("{name}.wav")).await?;
     std::fs::remove_file(driver.downloads().join(format!("{name}.wav")))?;
 
@@ -4264,7 +4305,7 @@ pub async fn the_take_in_front_of_a_stack_is_the_one_actually_heard(
         "ArrowUp on the take behind should have swapped who is in front"
     );
 
-    driver.press_nth(EXPORT, 0).await?;
+    menu_command(driver, FILE_MENU, PROJECT_EXPORT).await?;
     let second_peak = exported_peak(driver, &format!("{name}.wav")).await?;
 
     let (loud_peak, quiet_peak) = if loud_first {
@@ -4308,8 +4349,6 @@ const SNAP: &str = "[data-test='snap']";
 
 /// Stepping back through the desk's own history of take edits, which is where
 /// a note edit is recorded alongside a take that was moved.
-const UNDO: &str = "[data-test='undo']";
-const REDO: &str = "[data-test='redo']";
 
 /// How many notes the seeded take carries.
 const SEEDED_NOTES: usize = 5;
@@ -4519,7 +4558,7 @@ pub async fn notes_are_picked_and_deleted_and_the_step_comes_back(
     driver.wait_count(NOTE, 0).await?;
     driver.wait_count(TAKE, 1).await?;
 
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(NOTE, SEEDED_NOTES).await?;
 
     driver.press_key_with_ctrl(".tracks-lanes", "a").await?;
@@ -4741,7 +4780,7 @@ pub async fn a_stem_in_the_velocity_lane_says_how_hard_a_note_is_struck(
 
     driver.snapshot("tracks-velocity-lane").await?;
 
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
 
     driver
         .wait_until(
@@ -4924,7 +4963,7 @@ pub async fn a_selection_of_notes_moves_in_time_as_one(
         "the notes that were not picked moved too: {moved:?} against {was:?}"
     );
 
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
 
     driver
         .wait_until(
@@ -4933,7 +4972,7 @@ pub async fn a_selection_of_notes_moves_in_time_as_one(
         )
         .await?;
 
-    driver.find_one_by(REDO).await?.click().await?;
+    redo(driver).await?;
 
     driver
         .wait_until("one step forward to make the move again", async || {
@@ -5570,7 +5609,7 @@ pub async fn the_brush_draws_one_note_from_the_press_to_the_release(
         (by as f64 / across).round()
     );
 
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
 
     driver
         .wait_until(
@@ -5679,7 +5718,7 @@ async fn abandon_painted_note(
     .await?;
     driver.drop_held().await?;
     driver.wait_count(EDITOR_NOTE, was.len() + 1).await?;
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver
         .wait_until("undo to remove the next committed note", async || {
             Ok(editor_notes(driver).await? == was)
@@ -6343,9 +6382,9 @@ pub async fn capture_rejects_take_mute(driver: &mut TestDriver, _: &mut Session)
         "mute was accepted during capture and recorded a placement with unfinished lengths"
     );
     let len = driver.find_one_by(TAKE).await?.attr("data-len").await?;
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(TAKE, 0).await?;
-    driver.find_one_by(REDO).await?.click().await?;
+    redo(driver).await?;
     driver.wait_count(TAKE, 1).await?;
     ensure!(driver.find_one_by(TAKE).await?.attr("data-len").await? == len);
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
@@ -6354,7 +6393,7 @@ pub async fn capture_rejects_take_mute(driver: &mut TestDriver, _: &mut Session)
     driver.find_one_by(TAKE_MUTE).await?.click().await?;
     driver.wait_count(TAKE_MUTED, 1).await?;
     driver.close_menu().await?;
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(TAKE_MUTED, 0).await?;
     ensure!(driver.find_one_by(TAKE).await?.attr("data-len").await? == len);
     Ok(())
@@ -6409,11 +6448,11 @@ pub async fn capture_rejects_lane_removal(driver: &mut TestDriver, _: &mut Sessi
     );
     driver.close_menu().await?;
     driver.open_window(TRACKS_ENTRY).await?;
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(TAKE, 1).await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
     ensure!(driver.find_one_by(TAKE).await?.attr("data-len").await? == len);
-    driver.find_one_by(REDO).await?.click().await?;
+    redo(driver).await?;
     driver.wait_count(LANE_HEAD, 0).await?;
     Ok(())
 }
@@ -6448,10 +6487,10 @@ pub async fn a_recorded_take_undoes_whole_and_redoes_with_its_notes(
     let notes = editor_notes(driver).await?;
     ensure!(notes.len() == 1 && notes[0].1 > 0);
 
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(TAKE, 0).await?;
     driver.wait_count(EDITOR_NOTE, 0).await?;
-    driver.find_one_by(REDO).await?.click().await?;
+    redo(driver).await?;
     driver.wait_count(TAKE, 1).await?;
     driver.find_one_by(TAKE).await?.double_click().await?;
     driver.wait_count(EDITOR, 1).await?;
@@ -6465,9 +6504,9 @@ pub async fn a_recorded_take_undoes_whole_and_redoes_with_its_notes(
     ensure!(restored.attr("data-snippet").await? == id);
     ensure!(restored.attr("data-len").await? == len);
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(TAKE, 0).await?;
-    driver.find_one_by(REDO).await?.click().await?;
+    redo(driver).await?;
     driver.wait_count(TAKE, 1).await?;
     driver.find_one_by(TAKE).await?.double_click().await?;
     driver.wait_count(EDITOR_NOTE, 1).await?;
@@ -6940,7 +6979,7 @@ pub async fn editor_note_presses_use_the_roll_tool_not_the_list_tool(
             "a stem press painted a lane take with list {list}"
         );
 
-        driver.find_one_by(UNDO).await?.click().await?;
+        undo(driver).await?;
         driver
             .wait_until("undo to restore the stem", async || {
                 Ok(editor_velocities(driver).await? == velocities)
@@ -6956,7 +6995,7 @@ pub async fn editor_note_presses_use_the_roll_tool_not_the_list_tool(
                 Ok(editor_notes(driver).await? != notes)
             })
             .await?;
-        driver.find_one_by(UNDO).await?.click().await?;
+        undo(driver).await?;
         driver
             .wait_until("undo to restore the note", async || {
                 Ok(editor_notes(driver).await? == notes)
@@ -7003,7 +7042,7 @@ pub async fn the_roll_paint_tool_adds_a_note_at_the_chosen_pitch(
 
     driver.snapshot("tracks-note-drawn").await?;
 
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(NOTE, SEEDED_NOTES).await?;
 
     ensure!(
@@ -7572,7 +7611,7 @@ pub async fn the_pane_bar_is_measured_like_the_list_bar(
     }
 
     let stepped = driver.find_one_by(EDITOR_PITCH_OUT).await?.rect().await?;
-    let undone = driver.find_one_by(UNDO).await?.rect().await?;
+    let undone = driver.find_one_by(FOLLOW).await?.rect().await?;
 
     ensure!(
         (stepped.height - undone.height).abs() <= 1.0,
@@ -7713,7 +7752,7 @@ pub async fn an_empty_track_opens_an_editor_that_can_draw_its_first_note(
     driver
         .wait_count("[data-test='note-editor-empty']", 0)
         .await?;
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(EDITOR_NOTE, 0).await?;
     driver.wait_count(TAKE, 0).await?;
     driver
@@ -8510,14 +8549,14 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
         moved != before,
         "positive control: the selection moved in time"
     );
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(source.clone(), 2).await?;
     driver.wait_count(target.clone(), 0).await?;
     ensure!(
         take_placements(driver).await? == before,
         "one undo restores both exact placements"
     );
-    driver.find_one_by(REDO).await?.click().await?;
+    redo(driver).await?;
     driver.wait_count(source.clone(), 0).await?;
     driver.wait_count(target.clone(), 2).await?;
     ensure!(
@@ -8536,32 +8575,32 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
     driver.press_key_with_ctrl(".tracks-lanes", "v").await?;
     driver.wait_count(TAKE, 4).await?;
     let pasted = take_placements(driver).await?;
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(TAKE, 2).await?;
     ensure!(
         take_placements(driver).await? == moved,
         "one undo removes both pasted takes only"
     );
-    driver.find_one_by(REDO).await?.click().await?;
+    redo(driver).await?;
     driver.wait_count(TAKE, 4).await?;
     ensure!(
         take_placements(driver).await? == pasted,
         "one redo restores both pasted identities and placements"
     );
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(TAKE, 2).await?;
 
     driver.press_key_on(".tracks-lanes", "Delete").await?;
     driver.wait_count(TAKE, 0).await?;
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(TAKE, 2).await?;
     ensure!(
         take_placements(driver).await? == moved,
         "one undo restores both deleted takes"
     );
-    driver.find_one_by(REDO).await?.click().await?;
+    redo(driver).await?;
     driver.wait_count(TAKE, 0).await?;
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(TAKE, 2).await?;
     ensure!(take_placements(driver).await? == moved);
     driver.find_all(By::Css(LANE_HEAD)).await?[1]
@@ -9253,7 +9292,7 @@ pub async fn a_razor_cut_note_has_one_editable_onset_and_quantizes_once(
         owning_at == continuation_at,
         "the continuation became a second physical note: owning {owning_at}, continuation {continuation_at}"
     );
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver
         .wait_until("one undo to restore the one physical note", async || {
             Ok(editor_starts(driver).await? == before)
@@ -9383,7 +9422,7 @@ pub async fn quantize_puts_the_notes_on_the_grid_and_leaves_the_ones_on_it(
     );
 
     driver.find_one_by(EDITOR_QUANTIZE).await?.click().await?;
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
 
     driver
         .wait_until(
@@ -9458,13 +9497,13 @@ pub async fn quantize_undo_and_redo_cover_every_take(
         after == expected,
         "quantize changed data beyond the requested starts"
     );
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver
         .wait_until("one undo to restore notes in both takes", async || {
             Ok(quantize_note_data(driver).await? == before)
         })
         .await?;
-    driver.find_one_by(REDO).await?.click().await?;
+    redo(driver).await?;
     driver
         .wait_until("one redo to quantize both takes", async || {
             Ok(quantize_note_data(driver).await? == after)
@@ -9589,7 +9628,7 @@ pub async fn a_note_is_removed_from_the_editor_by_the_delete_key(
 
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES - 1).await?;
 
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
 
     Ok(())
@@ -9892,7 +9931,7 @@ pub async fn a_library_recording_can_be_dragged_onto_a_lane_and_undone(
         .await?;
     driver.wait_count(TAKE, 1).await?;
 
-    driver.find_one_by(UNDO).await?.click().await?;
+    undo(driver).await?;
     driver.wait_count(TAKE, 0).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
     Ok(())
@@ -10501,6 +10540,121 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
     wait_project_bar(driver, "No project").await?;
     driver.wait_count(LANE_HEAD, 2).await?;
     driver.wait_count(TAKE, 1).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
+/// **The whole-timeline commands, in the menus they were hoisted into.**
+///
+/// Moving them is only worth anything if the menus dispatch and if what needs
+/// a subject is not offered without one. So Edit over an empty selection
+/// offers neither Cut nor Remove and dims what would do nothing; with a take
+/// picked, both arrive. Copy and paste, which had no route but a key press
+/// nobody is told about, put a second take on the timeline through the menu
+/// alone. View's switches carry their state into the menu rather than making
+/// you press one to find out, and Fit -- whose only other route is a
+/// right-click on a readout -- moves the span.
+///
+/// File's two exports are checked for being there and for being gated, and
+/// pressed nowhere here: pressing one downloads a file, which is what
+/// `export_download_single_audio_take` is for, and that test now reaches it
+/// through this menu.
+#[tracing::instrument(skip_all)]
+pub async fn the_timeline_commands_are_reached_from_the_file_edit_and_view_menus(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.wait_texts(SPAN, ["1.0m"]).await?;
+
+    // Nothing is picked, so Edit offers nothing that needs something picked,
+    // and dims the rest rather than changing height under the hand.
+    driver.find_one_by(EDIT_MENU).await?.click().await?;
+    driver.wait_count(EDIT_UNDO, 1).await?;
+    driver.wait_count(EDIT_CUT, 0).await?;
+    driver.wait_count(EDIT_REMOVE, 0).await?;
+    driver
+        .wait_count(&format!("{EDIT_COPY}.disabled"), 1)
+        .await?;
+    driver
+        .wait_count(&format!("{EDIT_CLEAR}.disabled"), 1)
+        .await?;
+    driver
+        .wait_count(&format!("{EDIT_SELECT_NOTES}.disabled"), 1)
+        .await?;
+    driver.snapshot("tracks-edit-menu-empty").await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(EDIT_UNDO, 0).await?;
+
+    // File the same way: the whole timeline can be written out, the selected
+    // takes cannot, because there are none.
+    driver.find_one_by(FILE_MENU).await?.click().await?;
+    driver.wait_count(PROJECT_EXPORT, 1).await?;
+    driver.wait_count(PROJECT_EXPORT_TAKES, 0).await?;
+    driver.snapshot("tracks-file-menu-empty").await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(PROJECT_EXPORT, 0).await?;
+
+    // Pick the take. Escape closes a menu and clears a selection both, so the
+    // pick is made again before each menu that is about it.
+    driver.press_nth(TAKE, 0).await?;
+    driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
+
+    driver.find_one_by(FILE_MENU).await?.click().await?;
+    driver.wait_count(PROJECT_EXPORT_TAKES, 1).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(PROJECT_EXPORT_TAKES, 0).await?;
+
+    driver.press_nth(TAKE, 0).await?;
+    driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
+
+    driver.find_one_by(EDIT_MENU).await?.click().await?;
+    driver.wait_count(EDIT_CUT, 1).await?;
+    driver.wait_count(EDIT_REMOVE, 1).await?;
+    driver
+        .wait_count(&format!("{EDIT_COPY}.disabled"), 0)
+        .await?;
+    driver.snapshot("tracks-edit-menu-selected").await?;
+    driver.find_one_by(EDIT_COPY).await?.click().await?;
+    driver.wait_count(EDIT_COPY, 0).await?;
+
+    // Paste puts the copy where the playhead is, so the playhead is moved off
+    // the take first and the timeline ends up holding two.
+    driver.find_one_by(RULER).await?.click().await?;
+    menu_command(driver, EDIT_MENU, EDIT_PASTE).await?;
+    driver.wait_count(TAKE, 2).await?;
+
+    // A switch in View says which way it is set without being pressed, and
+    // pressing it sets it the other way.
+    driver.find_one_by(VIEW_MENU).await?.click().await?;
+    driver.wait_count(VIEW_SNAP, 1).await?;
+    driver.wait_count(VIEW_GRID, 1).await?;
+    driver.wait_count(VIEW_FOLLOW, 1).await?;
+    let snapping = driver.find_one_by(VIEW_SNAP).await?.pressed().await?;
+    driver.snapshot("tracks-view-menu").await?;
+    driver.find_one_by(VIEW_SNAP).await?.click().await?;
+    driver.wait_count(VIEW_SNAP, 0).await?;
+
+    driver.find_one_by(VIEW_MENU).await?.click().await?;
+    driver.wait_count(VIEW_SNAP, 1).await?;
+    let now = driver.find_one_by(VIEW_SNAP).await?.pressed().await?;
+    ensure!(
+        now != snapping,
+        "the View menu's snap switch still reads {now} after it was pressed"
+    );
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(VIEW_SNAP, 0).await?;
+
+    // Fit, which nothing but a right-click on the span readout reached before.
+    menu_command(driver, VIEW_MENU, VIEW_FIT).await?;
+    driver
+        .wait_until("the span readout to follow the fit", async || {
+            Ok(driver.find_all_texts(SPAN).await? != ["1.0m"])
+        })
+        .await?;
 
     ensure!(driver.error_seen().await?.is_none());
     Ok(())

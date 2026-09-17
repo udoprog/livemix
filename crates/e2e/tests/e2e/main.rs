@@ -610,6 +610,7 @@ e2e::harness! {
         open_greys_out_while_a_lane_is_recording(internal_audio),
         a_project_refused_mid_recording_says_so_on_its_row(internal_audio),
         the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_one,
+        the_timeline_commands_are_reached_from_the_file_edit_and_view_menus,
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),

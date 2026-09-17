@@ -2,13 +2,16 @@
 //! View hold.
 //!
 //! The transport bar used to carry the commands that act on the whole timeline
-//! next to the ones that act on the playhead, which put nine presses in a row
-//! that a docked window has no width for, and still left the most useful
-//! commands -- copy, paste, select all, clear the selection -- reachable only
-//! by a key nobody is told about. They stand here instead, in the bar the
-//! project menu already opened: the transport keeps what moves the playhead,
-//! the tool palette keeps what the pointer does, and everything about the
-//! timeline as a whole is behind one of these three words.
+//! next to the ones that act on the playhead, about fourteen presses in a row
+//! that a docked window has no width for, and it still left the most useful
+//! commands -- copy, paste, select all notes, clear the selection -- reachable
+//! only by a key nobody is told about. Those stand here instead, in the bar the
+//! project menu already opened, under three words somebody can read.
+//!
+//! What moved is what fires once and is done. The transport keeps what moves
+//! the playhead, the tool palette keeps what the pointer does, and the switches
+//! keep their buttons as well as their rows here, because a switch is read far
+//! more often than it is changed.
 //!
 //! Each press sends two messages rather than one, closing the menu it was made
 //! in before doing the thing. A row that arms a prompt instead -- the grid
@@ -61,7 +64,6 @@ impl Tracks {
                 {self.project_naming(ctx)}
                 {self.edit_menu(ctx)}
                 {self.view_menu(ctx)}
-                {self.snap_menu(ctx)}
             </>
         }
     }
@@ -179,10 +181,11 @@ impl Tracks {
         }
     }
 
-    /// **How the timeline is read and moved through.** The three switches wear
-    /// their own state, since a switch read only by opening the menu it is in
-    /// would be worse than the button it replaced; Fit is here because its only
-    /// other route is a right-click on the span readout, which is not something
+    /// **How the timeline is read and moved through.** The three switches are
+    /// on the transport bar as well and keep their state here, because a
+    /// switch is read far more often than it is changed and this is the place
+    /// it is found by name rather than by glyph. Fit is only here: its other
+    /// route is a right-click on the span readout, which is not something
     /// anybody finds.
     fn view_menu(&self, ctx: &Context<Self>) -> Html {
         if !self.view_menu {
@@ -208,7 +211,7 @@ impl Tracks {
                         link.batch_callback(|_: MouseEvent| {
                             vec![Msg::ViewMenu(false), Msg::ToggleSnap]
                         }),
-                    ).active(config.snap).render()}
+                    ).toggle(config.snap).render()}
                     {MenuRow::new(
                         "tracks-view-grid",
                         "view-columns",
@@ -226,7 +229,7 @@ impl Tracks {
                         link.batch_callback(|_: MouseEvent| {
                             vec![Msg::ViewMenu(false), Msg::ToggleFollow]
                         }),
-                    ).active(self.follow).render()}
+                    ).toggle(self.follow).render()}
                 </menu-group>
 
                 <menu-group>

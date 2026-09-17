@@ -178,11 +178,17 @@ impl Tracks {
         true
     }
 
-    /// **The transport bar: what the playhead is doing, and how much of the
-    /// timeline is in front of it.** What acts on the timeline as a whole
-    /// moved up to [`Tracks::command_bar`]; what is left here either moves the
-    /// playhead, says where it is, or changes what the pointer does, which is
-    /// the one thing that has to stay a single press away.
+    /// **The transport bar: what the playhead is doing, and how the timeline
+    /// is read.** The commands that fire once and are done -- undo, cut,
+    /// export -- moved up to [`Tracks::command_bar`], which is where somebody
+    /// looking for them by name will look.
+    ///
+    /// What stayed either moves the playhead, changes what the pointer does,
+    /// or is a switch. The switches are the reason this is not simply a
+    /// smaller bar: snapping and following are read far more often than they
+    /// are changed, and a switch you have to open a menu to read is worse than
+    /// the button it replaced. They are in View as well, so they can still be
+    /// found by somebody who does not know the glyph.
     pub(crate) fn transport(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
@@ -220,6 +226,24 @@ impl Tracks {
             }
         };
 
+        let config = self.global.tracks_config();
+
+        let snap = Block::new("snap", "snap", self.l10n.text("tracks-snap"))
+            .icon("cursor-arrow-rays")
+            .pressed(config.snap)
+            .onclick(link.callback(|_: MouseEvent| Msg::ToggleSnap));
+
+        let grid = Block::new("snap", "grid", self.l10n.text("tracks-grid"))
+            .icon("view-columns")
+            .pressed(config.has_grid())
+            .anchor(self.snap_anchor.clone())
+            .onclick(link.callback(|_: MouseEvent| Msg::SnapMenu(true)));
+
+        let follow = Block::new("follow", "follow", self.l10n.text("tracks-follow"))
+            .icon("viewfinder-circle")
+            .pressed(self.follow)
+            .onclick(link.callback(|_: MouseEvent| Msg::ToggleFollow));
+
         let zoom = html! {
             <readout
                 class="tracks-span clickable"
@@ -238,6 +262,9 @@ impl Tracks {
             <row class="tracks-bar center" data-test="tracks-transport">
                 <TransportBar ready={ctx.props().ready} />
                 {tools}
+                {block_row([snap, grid])}
+                {block_row([follow])}
+                {self.snap_menu(ctx)}
                 if self.shortened {
                     <Note
                         text={self.l10n.text("tracks-note-shortened")}
@@ -620,8 +647,10 @@ impl Tracks {
         }
     }
 
-    /// What a take is placed against, put up by the Grid row of the View menu
-    /// and standing under the button that menu belongs to.
+    /// **What a take is placed against**, put up either by the grid button on
+    /// this bar or by the Grid row of the View menu, and standing under the
+    /// bar's button in both cases: it is the one of the two that is always
+    /// there to stand under.
     pub(crate) fn snap_menu(&self, ctx: &Context<Self>) -> Html {
         if !self.snap_open {
             return Html::default();
@@ -629,7 +658,7 @@ impl Tracks {
 
         html! {
             <GridMenu
-                anchor={self.view_anchor.clone()}
+                anchor={self.snap_anchor.clone()}
                 onclose={ctx.link().callback(|()| Msg::SnapMenu(false))} />
         }
     }

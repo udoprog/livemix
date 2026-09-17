@@ -16,6 +16,7 @@ pub(crate) struct MenuRow {
     disabled: bool,
     busy: bool,
     active: bool,
+    pressed: Option<bool>,
     danger: bool,
     opens: bool,
     anchor: Option<NodeRef>,
@@ -50,6 +51,7 @@ impl MenuRow {
             disabled: false,
             busy: false,
             active: false,
+            pressed: None,
             danger: false,
             opens: false,
             anchor: None,
@@ -77,6 +79,16 @@ impl MenuRow {
     /// Lit: the state this row stands for is the one in force.
     pub(crate) fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+
+    /// **A row that is a switch rather than a press.** It wears whether it is
+    /// on in the colour, the way a lit row does, and says so to a reader who
+    /// cannot see the colour as well -- which a row standing for a state, as
+    /// against a row standing for the choice in force, has to do.
+    pub(crate) fn toggle(mut self, on: bool) -> Self {
+        self.active = on;
+        self.pressed = Some(on);
         self
     }
 
@@ -111,6 +123,7 @@ impl MenuRow {
             disabled,
             busy,
             active,
+            pressed,
             danger,
             opens,
             anchor,
@@ -123,6 +136,7 @@ impl MenuRow {
                 {danger}
                 {disabled}
                 {busy}
+                {pressed}
                 {opens}
                 {test}
                 {title}
