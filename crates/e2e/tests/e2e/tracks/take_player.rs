@@ -754,6 +754,97 @@ pub async fn a_take_player_can_play_into_an_output_port(
     Ok(())
 }
 
+/// **A lane recording the channel the player feeds greys its arm, and says
+/// why, whenever that feed is past the point the lane records from.** A
+/// capture at a stage runs before the player injects at that same stage, so a
+/// capture only ever hears a player fed in ahead of it; at Post-FX, the last
+/// stage, nothing recording the channel hears it at all and the recording
+/// comes out silent. The default moved to pre-fader so this cannot happen by
+/// itself, but choosing Post-FX by hand is still allowed, and this is what
+/// stops that being a silent trap. The lane is retapped onto the bus first,
+/// because the bus is where the player lands and a lane on the input port is
+/// not recording the player's channel at all.
+#[tracing::instrument(skip_all)]
+pub async fn a_lane_the_players_feed_is_past_greys_its_arm_and_says_why(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const ARM: &str = "[data-test='arm']";
+    const ARM_DEAF: &str = "[data-test='arm'][aria-disabled='true']";
+    const PLAYER_FEED: &str = "[data-test='take-player-feed']";
+    const FEED_NOTE: &str = "[data-test='take-player-feed-deaf']";
+
+    import_take_of(driver, session, 5 * 44_100).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.raise_tab("Tracks").await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    head.context_click().await?;
+    driver.find_one_by(MENU_SOURCE).await?.click().await?;
+    driver.press_nth("[data-test='track-pick']", 1).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count("menu", 0).await?;
+
+    // Give the lane a recording tap the default feed is ahead of. A lane
+    // records pre-fader until told otherwise, and a pre-fader capture runs
+    // before a pre-fader injection just as every other stage does -- so it is
+    // deaf even to the default, which is the ordering this whole test is
+    // about rather than an accident of the fixture.
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver.choose("config-track-tap", "post").await?;
+
+    driver.raise_tab("Tracks").await?;
+    driver.wait_count(ARM, 1).await?;
+    ensure!(
+        driver.find_all(By::Css(ARM_DEAF)).await?.is_empty(),
+        "an arm greyed with no player loaded at all"
+    );
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PLAY, 1).await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(PLAYER_FEED, 1).await?;
+
+    // The default feed is ahead of the lane's tap, so nothing greys yet.
+    ensure!(
+        driver.find_all(By::Css(ARM_DEAF)).await?.is_empty(),
+        "an arm greyed although the player's default feed is ahead of its tap"
+    );
+
+    driver.choose("take-player-feed", "post-fx").await?;
+    driver.wait_count(ARM_DEAF, 1).await?;
+    driver.wait_count(FEED_NOTE, 1).await?;
+    driver.snapshot("arm-greyed-by-a-feed-past-it").await?;
+
+    driver.raise_tab("Settings").await?;
+    driver.snapshot("tap-hint-with-a-feed-past-it").await?;
+    driver.raise_tab("Tracks").await?;
+
+    let title = driver.find_one_by(ARM_DEAF).await?.attr("title").await?;
+    ensure!(
+        !title.is_empty(),
+        "a greyed arm says nothing about why it is greyed"
+    );
+
+    // And back: the greying is a reading of the feed, not a latch.
+    driver.choose("take-player-feed", "pre").await?;
+    driver
+        .wait_until(
+            "the arm to come back once the feed moves ahead of it",
+            async || Ok(driver.find_all(By::Css(ARM_DEAF)).await?.is_empty()),
+        )
+        .await?;
+    driver.wait_count(ARM, 1).await?;
+    driver.wait_count(FEED_NOTE, 0).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
 /// **The player defaults to pre-fader, and the feed can be changed to any of
 /// the four choices while playing or paused without an unintended restart or
 /// duplicate playback.** The default is pre-fader so that a capture on the

@@ -791,8 +791,9 @@ struct WinUi {
     /// the player would have opened on anyway.
     player_target: Option<api::TrackTarget>,
     /// The insertion point playback is fed into `player_target`'s chain at.
-    /// Defaults to [`api::Insertion::PostFaderEffects`] the same way a
-    /// never-written [`api::Insertion`] does everywhere else.
+    /// [`api::Insertion::Unknown`] until somebody chooses one, so a fresh load
+    /// takes the desk's own default rather than carrying a choice nobody made
+    /// -- which `Insertion::default()` would, since that is Post-FX.
     player_feed: api::Insertion,
     routing_kinds: RoutingKinds,
     routing_open: BTreeSet<Opened>,
@@ -830,7 +831,7 @@ impl Default for WinUi {
             play_through: false,
             player_item: None,
             player_target: None,
-            player_feed: api::Insertion::default(),
+            player_feed: api::Insertion::Unknown,
             routing_kinds: RoutingKinds::default(),
             routing_open: BTreeSet::new(),
             dsp_view: DspView::default(),

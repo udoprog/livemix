@@ -170,7 +170,7 @@ impl WindowManager {
     /// default.
     fn effective_player_feed(&self) -> api::Insertion {
         self.aim_of(WindowKind::Player, |ui| Some(ui.player_feed))
-            .unwrap_or_default()
+            .unwrap_or(api::Insertion::Unknown)
     }
 
     /// Move the open player onto a different channel, in place: it stays on
@@ -261,6 +261,36 @@ impl WindowManager {
         }
 
         format!("{}/{}", directory.trim_end_matches('/'), recording.file)
+    }
+
+    /// **Why a recording taken off this channel would come out silent**: the
+    /// feed sits at or past the point every lane recording the channel picks
+    /// up from, and a capture at a stage runs before the player injects at
+    /// that same stage. Said here as well as on the lanes themselves, because
+    /// this is where the feed is chosen and the lane heads may be behind
+    /// another window. Nothing is said where no lane records the channel, or
+    /// where one of them can still hear the player.
+    fn feed_note(&self, target: api::TrackTarget, feed: api::Insertion) -> Html {
+        let tracks = self.global.tracks().borrow();
+
+        let mut recording = tracks
+            .values()
+            .filter(|track| track.capture.audio() && track.target == Some(target))
+            .peekable();
+
+        if recording.peek().is_none() {
+            return Html::default();
+        }
+
+        if !recording.all(|track| feed.tap_index() >= track.insertion.tap_index()) {
+            return Html::default();
+        }
+
+        html! {
+            <span class="form-hint" data-test="take-player-feed-deaf">
+                {self.l10n.text("tracks-take-player-feed-deaf")}
+            </span>
+        }
     }
 
     /// Why a recording cannot be played, where the reason is its rate.
@@ -979,6 +1009,7 @@ impl WindowManager {
                         onchange={link.callback(Msg::SetPlayerFeed)} />
                     if pending { {player_icon("arrow-path", true)} }
                 </div>
+                {self.feed_note(player.target, player.feed())}
                 {self.playlist_view(ctx)}
             </div>
         }

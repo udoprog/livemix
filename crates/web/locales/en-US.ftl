@@ -2321,6 +2321,10 @@ player-retry = Try again
 tracks-take-player-position = Playback position
 tracks-take-player-target = Output
 tracks-take-player-feed = Feed
+# Said under the Feed picker when every track recording this channel picks up
+# ahead of where the player is being fed in, which is a recording with no
+# player on it at all.
+tracks-take-player-feed-deaf = Nothing recording this channel can hear the player here. Move the feed earlier, or a track's recording tap later.
 tracks-take-player-no-audio = This recording contains no audio.
 tracks-take-player-error-missing = This recording is no longer available. Choose another.
 tracks-take-player-error-busy = This recording is busy. Try again shortly.

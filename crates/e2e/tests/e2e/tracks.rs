@@ -15,6 +15,7 @@ use take_player::close_player;
 pub use take_player::{
     a_docked_players_destination_and_feed_pickers_still_work,
     a_failed_load_reads_the_same_empty_player_in_a_second_tab,
+    a_lane_the_players_feed_is_past_greys_its_arm_and_says_why,
     a_library_opened_player_uses_its_takes_own_destination_and_its_pickers_still_work,
     a_library_recording_plays_in_the_take_player,
     a_live_take_player_follows_recording_and_stops_at_its_final_frame,
