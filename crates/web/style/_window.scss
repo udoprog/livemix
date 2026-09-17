@@ -288,6 +288,10 @@ $resize-cursors: (
     }
 }
 
+.window-panel > .related-toolbar {
+    margin-block-end: 0;
+}
+
 .window-body {
     --window-bleed: #{$padding};
 

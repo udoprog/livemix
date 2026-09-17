@@ -1689,6 +1689,12 @@ window-maximize = Fill the workspace
 window-restore = Restore window size
 window-restore-layout = Restore default window position
 window-close = Close
+# The bar under a window's title, and the one menu every window puts there. It
+# is named for the window itself because that is what its rows act on: the
+# window, not what the window is showing.
+window-bar-label = Window menus
+window-menu = Window
+window-menu-hint = Move, resize and close this window
 window-resize-dock = Resize dock
 # The divider between two boxes down one side of the workspace. What it moves is
 # the seam the two of them share, so it is described as dividing rather than as

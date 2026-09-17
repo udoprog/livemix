@@ -21,9 +21,10 @@ use crate::components::{
     ASKING_TIMEOUT_MS, AnalyzerConfig, Ask, Attack, Config, ConfigTarget, Confirm, Controllers,
     Dsp, DspView, Feeding, Flow, InlineToggle, Inspector, Keyboard, Library, Logs, MeterConfig,
     MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings, MixView, MixViewId, Plugins,
-    Raw, RelatedItem, Release, Routing, Rta, RtaView, Rules, Section, Select, SessionConfig,
-    Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings, SurfaceView, Tracks,
-    Waveform, continuation_from, continues, fraction_of, nodes, player_choices, resolved, timecode,
+    Raw, RelatedItem, RelatedToolbar, Release, Routing, Rta, RtaView, Rules, Section, Select,
+    SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings,
+    SurfaceView, Tracks, Waveform, continuation_from, continues, fraction_of, nodes,
+    player_choices, resolved, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
@@ -980,6 +981,7 @@ pub(crate) enum Msg {
     StackResizeMove(MouseEvent),
     StackResizeEnd,
     ShowWindowMenu(api::WindowId, MouseEvent),
+    OpenWindowMenu(api::WindowId),
     HideWindowMenu,
     CloseOthers(api::WindowId),
     Close(WindowKind),
@@ -1056,6 +1058,7 @@ pub(crate) struct WindowManager {
     window_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
     tab_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
     title_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
+    menu_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
     /// One persistent, lazily-created `.window-body` element per window,
     /// never rebuilt once made. A docked/floating/maximized shell embeds it
     /// with [`yew::virtual_dom::VNode::VRef`] rather than holding the body
@@ -1088,7 +1091,10 @@ pub(crate) struct WindowManager {
     dirty: RefCell<BTreeSet<api::WindowId>>,
     drag: Option<Drag>,
     drag_layout: Option<DragLayout>,
-    window_menu: Option<(api::WindowId, (f64, f64))>,
+    /// Which window's menu is up, and where it hangs from: a point for the
+    /// right-click that put it there, or nothing at all when it was opened
+    /// from the window's own bar and hangs under the button that opened it.
+    window_menu: Option<(api::WindowId, Option<(f64, f64)>)>,
     dock_target: Option<DockTarget>,
     rta_open: bool,
     rta_was_active: bool,
@@ -1227,6 +1233,13 @@ impl WindowManager {
     /// is measured against.
     fn title_ref(&self, id: api::WindowId) -> NodeRef {
         self.title_refs.borrow_mut().entry(id).or_default().clone()
+    }
+
+    /// The button in one window's bar that stands its menu, which is what that
+    /// menu hangs from when it is opened from the bar rather than by a
+    /// right-click somewhere on the titlebar.
+    pub(super) fn menu_ref(&self, id: api::WindowId) -> NodeRef {
+        self.menu_refs.borrow_mut().entry(id).or_default().clone()
     }
 
     /// The one persistent `.window-body` element a window's content is
@@ -2059,6 +2072,7 @@ impl Component for WindowManager {
             window_refs: RefCell::new(HashMap::new()),
             tab_refs: RefCell::new(HashMap::new()),
             title_refs: RefCell::new(HashMap::new()),
+            menu_refs: RefCell::new(HashMap::new()),
             body_hosts: RefCell::new(HashMap::new()),
             plugin_sections: RefCell::new(HashMap::new()),
             window_toggled: RefCell::new(HashMap::new()),
@@ -3021,7 +3035,11 @@ impl Component for WindowManager {
                 e.prevent_default();
                 e.stop_propagation();
 
-                self.window_menu = Some((id, (e.client_x() as f64, e.client_y() as f64)));
+                self.window_menu = Some((id, Some((e.client_x() as f64, e.client_y() as f64))));
+                true
+            }
+            Msg::OpenWindowMenu(id) => {
+                self.window_menu = Some((id, None));
                 true
             }
             Msg::HideWindowMenu => self.window_menu.take().is_some(),

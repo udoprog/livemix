@@ -7,14 +7,17 @@ use super::{
     DockTarget, DragFrom, Dsp, Feeding, Flow, Group, Html, InlineToggle, Inspector, Keyboard,
     KeyboardEvent, Library, Logs, MIDDLE_BUTTON, MenuItem, MidiMappingConfig, MidiMappings,
     MidiMonitor, Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, RelatedItem,
-    ResizeEdges, Routing, Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId, Settings,
-    StripKey, Surface, SurfaceSettings, Tracks, Window, WindowKind, WindowManager, args, classes,
-    controllers, html, nodes,
+    RelatedToolbar, ResizeEdges, Routing, Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId,
+    Settings, StripKey, Surface, SurfaceSettings, Tracks, Window, WindowKind, WindowManager, args,
+    classes, controllers, html, nodes,
 };
 
 impl WindowManager {
-    /// The window's own menu, put up by a right-click on its titlebar or on a
-    /// tab naming it.
+    /// The window's own menu, reached from the Window button in the window's
+    /// bar, or put up by a right-click on its titlebar or on a tab naming it.
+    ///
+    /// Opened from the bar it hangs under the button that opened it; opened by
+    /// a right-click it stands where the click landed. Same rows either way.
     pub(super) fn window_menu(&self, ctx: &Context<Self>) -> Option<Html> {
         let Some((id, at)) = self.window_menu else {
             return None;
@@ -105,6 +108,7 @@ impl WindowManager {
                 icon={kind.icon()}
                 prompt={self.window_title(kind)}
                 at={at}
+                anchor={self.menu_ref(id)}
                 on_close={link.callback(|()| Msg::HideWindowMenu)}
             >
                 <menu-group>
@@ -119,6 +123,39 @@ impl WindowManager {
                 </menu-group>
             </ContextMenu>
         })
+    }
+
+    /// **The window's bar**: the band under the titlebar carrying the menus
+    /// that belong to the window rather than to what it is showing. Today
+    /// that is one menu, Window, which is the same in all of them.
+    ///
+    /// Every window already had this menu and almost nobody could find it: it
+    /// answered a right-click on the titlebar and nothing else. A desktop
+    /// program puts the same commands in a named menu somebody can read, and
+    /// this is where livemix puts them.
+    ///
+    /// The bar is drawn here, with the window's chrome, rather than by the
+    /// window's page. A page is portaled into a host this function only leaves
+    /// a place for, so chrome cannot reach into it; and a page that scrolls
+    /// would carry its own bar away from the window the bar is about. Drawing
+    /// it here is also what gives a bar to the windows whose page stands none.
+    fn window_bar(&self, ctx: &Context<Self>, id: api::WindowId) -> Html {
+        let items = vec![RelatedItem {
+            test: "window-bar-menu",
+            icon: "window",
+            tooltip: self.l10n.text("window-menu-hint"),
+            label: Some(self.l10n.text("window-menu")),
+            opens: true,
+            node_ref: self.menu_ref(id),
+            onpress: ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::OpenWindowMenu(id)),
+            ..Default::default()
+        }];
+
+        html! {
+            <RelatedToolbar label={self.l10n.text("window-bar-label")} {items} />
+        }
     }
 
     /// A window's actual, stateful content: the same match on `kind` that
@@ -486,6 +523,7 @@ impl WindowManager {
                             {close}
                         </span>
                     </row>
+                    {self.window_bar(ctx, id)}
                     {Html::VRef(self.body_host(id).into())}
                     {resize_handles}
                 </column>
