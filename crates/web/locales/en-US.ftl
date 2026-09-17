@@ -2489,6 +2489,7 @@ library-projects-none = No projects yet. Name what is on the timeline and save i
 library-projects-refresh = Refresh projects
 library-projects-load-failed = Could not read the projects.
 library-project-open = Open
+library-project-open-recording = Stop recording before opening a project.
 library-project-open-action = Open project
 library-project-open-prompt = Open { $name }?
 library-project-open-cost = This replaces everything on the timeline. Any changes you have not saved will be lost.

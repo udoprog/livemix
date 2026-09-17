@@ -215,6 +215,7 @@ pub(crate) struct Library {
     _operations: crate::state::Listener<()>,
     _player_loading: crate::state::Listener<()>,
     _recording_problems: crate::state::Listener<()>,
+    _tracks: crate::state::Listener<crate::state::Change<api::TrackId>>,
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
     l10n: L10n,
@@ -1075,6 +1076,17 @@ impl Library {
         })
     }
 
+    /// **Whether any lane is still writing a take.** Read the same way the
+    /// desk reads it when it refuses an open, so the control that greys and
+    /// the refusal behind it agree about when opening is available.
+    fn lane_is_recording(&self) -> bool {
+        self.global
+            .tracks()
+            .borrow()
+            .values()
+            .any(|track| track.snippets.values().any(|snippet| snippet.recording))
+    }
+
     /// Why a rename did not happen, in plain words.
     fn rename_project_refusal_text(&self, refusal: Option<api::ProjectRefusal>) -> AttrValue {
         self.l10n.text(match refusal {
@@ -1106,12 +1118,25 @@ impl Library {
     /// **One saved project, and the three things you can do to it.** Opening is
     /// behind a warning because it replaces the timeline; removing is behind
     /// one because it cannot be taken back.
+    ///
+    /// Open greys out while any lane is writing a take, because the desk
+    /// refuses the open outright then. Saying so on the control beats letting
+    /// somebody agree to lose their unsaved timeline and only then be told no.
+    /// The refusal stays as the backstop for the press that beats the news of
+    /// a recording starting.
     fn project_row(&self, ctx: &Context<Self>, project: &api::LibraryProject) -> Html {
         let link = ctx.link();
         let id = project.project_id;
         let (open_anchor, remove_anchor) =
             self.project_anchors.get(&id).cloned().unwrap_or_default();
         let busy = self.busy_projects.contains(&id);
+        let recording = self.lane_is_recording();
+        let open_blocked = busy || recording;
+        let open_label = self.l10n.text(if recording {
+            "library-project-open-recording"
+        } else {
+            "library-project-open"
+        });
         let name = self.project_title(project);
         let editing = self.editing_project == Some(id);
         let problem = self.project_problems.get(&id).cloned();
@@ -1173,7 +1198,7 @@ impl Library {
                         if let Some(problem) = problem {
                             <ProblemMark message={problem} test="library-project-problem" />
                         }
-                        <button ref={open_anchor.clone()} type="button" class={classes!("btn", "btn-primary", busy.then_some("disabled"))} disabled={busy} data-test="library-project-open" title={self.l10n.text("library-project-open")} aria-label={self.l10n.text("library-project-open")} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpenProject(Some(id)))}>
+                        <button ref={open_anchor.clone()} type="button" class={classes!("btn", "btn-primary", open_blocked.then_some("disabled"))} disabled={open_blocked} data-test="library-project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpenProject(Some(id)))}>
                             {operation_icon("arrow-up-tray", busy)}
                         </button>
                         <button type="button" class={classes!("btn", busy.then_some("disabled"))} disabled={busy} data-test="library-project-rename" title={self.l10n.text("library-project-rename")} aria-label={self.l10n.text("library-project-rename")} onclick={link.callback(move |_: MouseEvent| Msg::BeginRenameProject(Some(id)))}>
@@ -1753,6 +1778,7 @@ impl Component for Library {
             _player_loading: global.on_player_loading(ctx.link().callback(|()| Msg::Changed)),
             _recording_problems: global
                 .on_recording_problems(ctx.link().callback(|()| Msg::Changed)),
+            _tracks: global.on_tracks(ctx.link().callback(|_| Msg::Changed)),
             _projects: global.on_projects(ctx.link().callback(|()| Msg::RefreshProjects)),
             global,
             _global_handle,
