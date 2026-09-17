@@ -407,6 +407,7 @@ e2e::harness! {
         a_narrowed_window_offers_one_way_out,
         the_window_menu_is_reached_from_the_window_bar,
         raising_a_tab_no_window_carries_names_the_ones_it_found,
+        the_inspectors_view_menu_stands_beside_its_switch,
     },
     surface::{
         a_rotary_keeps_unfilled_travel_visible_in_both_themes,

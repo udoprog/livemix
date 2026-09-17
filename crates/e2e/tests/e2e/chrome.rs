@@ -140,6 +140,20 @@ const CLEAR_SQUARE: &str = "[data-test='clear-filter']";
 /// which has to survive the clear-filter square leaving rules.
 const INSPECTOR_SQUARE: &str = "[data-test='show-inspector']";
 
+/// The inspector's own window, the last page in the app that handed the window
+/// nothing to stand in its band.
+const INSPECTOR: &str = "[data-window='inspector']";
+
+/// The inspector's View menu, the row in it that turns identifiers on, and the
+/// switch in the page that is the same state reached the other way.
+const INSPECTOR_VIEW: &str = "[data-test='inspector-view']";
+const INSPECTOR_VIEW_ROW: &str = "[data-test='inspector-view-bookkeeping']";
+const INSPECTOR_SWITCH: &str = "[data-test='inspector-bookkeeping']";
+
+/// A device's line in the inspector, and one property under an opened one.
+const INSPECTOR_OPEN: &str = "[data-test='inspector-open']";
+const PROPERTY: &str = ".data-row";
+
 /// One effect on the source axis of the matrix, the menu on its band and the
 /// row of that menu which narrows the whole matrix to it.
 const EFFECT: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from']";
@@ -562,4 +576,121 @@ pub async fn a_narrowed_window_offers_one_way_out(
 /// whether the app has one anywhere.
 async fn count(driver: &TestDriver, window: &str, what: &str, want: usize) -> Result<()> {
     driver.wait_count(&format!("{window} {what}"), want).await
+}
+
+/// **The inspector says where its missing rows went.** Identifiers are dropped
+/// out of every open device's property table by a switch, and a table that is
+/// simply shorter than it was says nothing about why. The switch keeps its row
+/// in the page and now stands in the window's band as well, under View, so the
+/// state is both readable without opening anything and findable by name.
+///
+/// The counts say the two routes are one state: pressing the menu row moves the
+/// switch, and pressing the switch moves the menu row. The frames are the
+/// actual question -- whether a reader meeting the shorter table can tell what
+/// shortened it -- and only a picture answers that.
+#[tracing::instrument(skip_all)]
+pub async fn the_inspectors_view_menu_stands_beside_its_switch(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    for theme in ["dark", "light"] {
+        driver.open_window("toolbar-settings").await?;
+        driver.choose("settings-tab", "layout").await?;
+        driver.choose("theme", theme).await?;
+        driver
+            .wait_until("the chosen theme to apply", async || {
+                Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
+            })
+            .await?;
+        close(driver, SETTINGS).await?;
+
+        driver.open_window("toolbar-inspector").await?;
+        driver.wait_count(INSPECTOR, 1).await?;
+
+        count(driver, INSPECTOR, INSPECTOR_VIEW, 1).await?;
+        count(driver, INSPECTOR, INSPECTOR_SWITCH, 1).await?;
+
+        open_first_device(driver).await?;
+
+        let plain = driver.count(&scope(INSPECTOR, PROPERTY)).await?;
+        look(driver, INSPECTOR, "inspector-plain", theme, true).await?;
+
+        driver
+            .press_nth(&scope(INSPECTOR, INSPECTOR_VIEW), 0)
+            .await?;
+        driver.wait_count(MENU, 1).await?;
+        driver
+            .snapshot(&format!("chrome-inspector-view-open-{theme}"))
+            .await?;
+
+        driver.press_nth(INSPECTOR_VIEW_ROW, 0).await?;
+        driver.wait_count(MENU, 0).await?;
+        driver
+            .wait_count(&scope(INSPECTOR, &pressed(INSPECTOR_SWITCH, true)), 1)
+            .await?;
+
+        let identified = driver.count(&scope(INSPECTOR, PROPERTY)).await?;
+
+        anyhow::ensure!(
+            identified > plain,
+            "turning identifiers on left the same {plain} property rows standing, \
+             so these frames cannot say anything about a shorter table"
+        );
+
+        look(driver, INSPECTOR, "inspector-identifiers", theme, true).await?;
+
+        driver
+            .press_nth(&scope(INSPECTOR, INSPECTOR_SWITCH), 0)
+            .await?;
+        driver
+            .wait_count_from(&scope(INSPECTOR, PROPERTY), identified, plain)
+            .await?;
+
+        driver
+            .press_nth(&scope(INSPECTOR, INSPECTOR_VIEW), 0)
+            .await?;
+        driver.wait_count(MENU, 1).await?;
+        driver
+            .wait_count(&pressed(INSPECTOR_VIEW_ROW, false), 1)
+            .await?;
+        driver
+            .press_nth(&scope(INSPECTOR, INSPECTOR_VIEW), 0)
+            .await?;
+        driver.wait_count(MENU, 0).await?;
+
+        close(driver, INSPECTOR).await?;
+    }
+
+    Ok(())
+}
+
+/// Open the first device in the list, so there is a property table to shorten.
+/// The window keeps which devices are open, but it is closed between the two
+/// theme passes, so this asks rather than assumes.
+async fn open_first_device(driver: &TestDriver) -> Result<()> {
+    if driver.count(&scope(INSPECTOR, PROPERTY)).await? > 0 {
+        return Ok(());
+    }
+
+    driver
+        .press_nth(&scope(INSPECTOR, INSPECTOR_OPEN), 0)
+        .await?;
+
+    driver
+        .wait_until("a device to stand its properties", async || {
+            Ok(driver.count(&scope(INSPECTOR, PROPERTY)).await? > 0)
+        })
+        .await
+}
+
+/// One thing inside one window.
+fn scope(window: &str, what: &str) -> String {
+    format!("{window} {what}")
+}
+
+/// The same thing, only while it says it is on or off.
+fn pressed(what: &str, on: bool) -> String {
+    format!("{what}[aria-pressed='{on}']")
 }

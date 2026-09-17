@@ -2686,12 +2686,26 @@ impl Session {
     fn graph() -> (Vec<api::GraphNode>, Vec<api::GraphPort>) {
         let node = api::GraphNode {
             id: api::GlobalId::new(51),
-            props: [("node.name", Self::BRIDGE)].into_iter().collect(),
+            props: [
+                ("node.name", Self::BRIDGE),
+                ("object.serial", "1051"),
+                ("factory.id", "18"),
+                ("client.id", "36"),
+            ]
+            .into_iter()
+            .collect(),
         };
 
         let solo = api::GraphNode {
             id: api::GlobalId::new(61),
-            props: [("node.name", Self::SYNTH)].into_iter().collect(),
+            props: [
+                ("node.name", Self::SYNTH),
+                ("object.serial", "1061"),
+                ("factory.id", "18"),
+                ("client.id", "42"),
+            ]
+            .into_iter()
+            .collect(),
         };
 
         let mut ports = Vec::new();
@@ -2707,6 +2721,8 @@ impl Session {
                         ("port.group".to_owned(), group.to_owned()),
                         ("port.name".to_owned(), name),
                         ("port.alias".to_owned(), alias),
+                        ("object.serial".to_owned(), format!("{}", 1000 + id)),
+                        ("port.id".to_owned(), format!("{}", id - 51)),
                     ]
                     .into_iter()
                     .collect(),
