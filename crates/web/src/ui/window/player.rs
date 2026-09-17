@@ -109,7 +109,7 @@ impl PlayerOpen {
         self.state
             .as_ref()
             .map(|state| state.insertion)
-            .unwrap_or_default()
+            .unwrap_or(api::TAKE_PLAYER_INSERTION)
     }
 
     fn begin_command(&mut self, command: api::TakePlayerCommand) -> Option<u64> {

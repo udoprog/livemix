@@ -20,7 +20,7 @@ pub use take_player::{
     a_live_take_player_follows_recording_and_stops_at_its_final_frame,
     a_menu_opened_inside_a_menu_is_closed_with_it,
     a_players_destination_and_feed_pickers_are_reached_by_keyboard,
-    a_players_feed_defaults_to_post_fx_and_moves_through_every_choice,
+    a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice,
     a_players_state_survives_a_page_reload,
     a_removed_destination_closes_the_player_instead_of_leaving_it_stuck,
     a_take_player_can_play_into_an_output_port,

@@ -172,7 +172,7 @@ impl Player {
             finished: AtomicBool::new(false),
             seek_target: AtomicU64::new(0),
             seek_revision: AtomicU64::new(0),
-            insertion: AtomicU8::new(insertion.direct_out().to_stored() as u8),
+            insertion: AtomicU8::new(insertion.take_player().to_stored() as u8),
         }))
     }
 
@@ -265,7 +265,7 @@ impl Player {
         // playing/paused state.
         if let SetInsertion(insertion) = command {
             self.insertion
-                .store(insertion.direct_out().to_stored() as u8, Ordering::Release);
+                .store(insertion.take_player().to_stored() as u8, Ordering::Release);
             return;
         }
 

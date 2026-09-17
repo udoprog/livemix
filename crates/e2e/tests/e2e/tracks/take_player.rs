@@ -135,10 +135,12 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
             .body(api::LoadTakePlayerRequest {
                 target: api::TrackTarget::Bus { id: bus_id },
                 path: file.clone().context("recorded file")?,
-                // Pre-fader, because this test proves that something capturing
-                // the bus hears the player: a capture at a stage runs before any
-                // injection made at that same stage, so the default Post-FX would
-                // land downstream of every capture in the chain.
+                // Pre-fader, asked for rather than left to the default even
+                // though the default is now pre-fader too: this test proves
+                // that something capturing the bus hears the player, and a
+                // capture at a stage runs before any injection made at that
+                // same stage, so saying it here keeps the test honest if the
+                // default ever moves again.
                 insertion: api::Insertion::PreFader,
             })
             .send()
@@ -752,17 +754,21 @@ pub async fn a_take_player_can_play_into_an_output_port(
     Ok(())
 }
 
-/// **The player defaults to Post-FX, and the feed can be changed to any of
+/// **The player defaults to pre-fader, and the feed can be changed to any of
 /// the four choices while playing or paused without an unintended restart or
-/// duplicate playback.** Which point in the chain each choice actually lands
-/// the signal at is proven server-side, not here -- see
+/// duplicate playback.** The default is pre-fader so that a capture on the
+/// destination hears the player: a capture at a stage runs before any
+/// injection made at that same stage, so a feed at the last stage would be
+/// heard by nobody recording or monitoring the channel. Which point in the
+/// chain each choice actually lands the signal at is proven server-side, not
+/// here -- see
 /// `a_players_feed_choice_decides_whether_the_fader_reaches_it` in
 /// `crates/livemix/src/tracks/player/tests.rs`, which shows a pre-fader feed
 /// is scaled by the bus fader and a post-fader-plus-fx one is not. This shows
 /// the picker offers and drives all four choices on the same running player
 /// instead of reloading the file.
 #[tracing::instrument(skip_all)]
-pub async fn a_players_feed_defaults_to_post_fx_and_moves_through_every_choice(
+pub async fn a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
@@ -793,11 +799,11 @@ pub async fn a_players_feed_defaults_to_post_fx_and_moves_through_every_choice(
     driver.wait_count(FEED_OPTIONS, 4).await?;
     ensure!(
         driver
-            .find_one_by(&feed_option("post-fx"))
+            .find_one_by(&feed_option("pre"))
             .await?
             .pressed()
             .await?,
-        "a fresh player did not default to Post-FX"
+        "a fresh player did not default to pre-fader"
     );
     driver.close_menu().await?;
 
@@ -2393,7 +2399,7 @@ pub async fn a_removed_destination_closes_the_player_instead_of_leaving_it_stuck
 /// **The feed picker shows the same busy feedback and refuses the same
 /// second click while a load is in flight as the destination picker
 /// does**, and comes back genuinely usable once it answers.
-/// `a_players_feed_defaults_to_post_fx_and_moves_through_every_choice`
+/// `a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice`
 /// already drives every choice through a running player and proves each one
 /// actually lands; what it does not prove is that this control, too, goes
 /// through the same disabled-while-busy gate the destination picker does --

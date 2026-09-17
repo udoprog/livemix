@@ -459,7 +459,7 @@ e2e::harness! {
         a_take_player_feeds_a_bus_without_starting_transport(internal_audio),
         a_take_players_bus_is_switched_and_remembered_for_the_session,
         a_take_player_can_play_into_an_output_port,
-        a_players_feed_defaults_to_post_fx_and_moves_through_every_choice,
+        a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice,
         a_players_state_survives_a_page_reload(internal_audio),
         a_players_bus_arrives_after_the_window_has_already_mounted,
         two_tabs_stay_in_sync_and_each_survives_its_own_reload(internal_audio),

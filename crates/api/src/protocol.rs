@@ -846,9 +846,9 @@ pub struct SetTransportRequest {
 /// Relative paths resolve beneath the configured recordings directory.
 ///
 /// `insertion` is where on `target`'s own chain playback is summed in --
-/// [`Insertion::Unknown`] resolves to [`DIRECT_OUT_INSERTION`] the same way an
-/// unset direct out does, so a load with no explicit feed choice lands
-/// post-fader-plus-effects.
+/// [`Insertion::Unknown`] resolves to [`TAKE_PLAYER_INSERTION`], so a load with
+/// no explicit feed choice lands pre-fader, ahead of everything capturing that
+/// channel.
 #[derive(Debug, Encode, Decode)]
 pub struct LoadTakePlayerRequest {
     pub target: TrackTarget,

@@ -276,9 +276,9 @@ async fn load_take_player(
                 )
             })
     };
-    // A never-written choice resolves the same way an unset direct out does,
-    // rather than being trusted verbatim from the wire.
-    let insertion = request.insertion.direct_out();
+    // A never-written choice resolves to the take player's own default rather
+    // than being trusted verbatim from the wire.
+    let insertion = request.insertion.take_player();
     let player = blocking::spawn("take-player-load", move || {
         if let Some((id, rate, channels, frames)) = recording {
             return crate::tracks::player::Buffered::load(

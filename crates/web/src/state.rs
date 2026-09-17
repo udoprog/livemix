@@ -6574,8 +6574,8 @@ impl Global {
 
     /// Load a take's WAV onto a channel's transient player, initially stopped,
     /// summed in at `insertion` -- [`api::Insertion::Unknown`] for no explicit
-    /// choice, which the desk resolves to Post-FX the same way an unset direct
-    /// out does.
+    /// choice, which the desk resolves to pre-fader, ahead of everything
+    /// capturing that channel.
     pub(crate) fn load_take_player(
         &self,
         target: TrackTarget,

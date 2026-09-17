@@ -2407,6 +2407,13 @@ impl PluginTap {
 /// finally leaves the strip.
 pub const DIRECT_OUT_INSERTION: Insertion = Insertion::PostFaderEffects;
 
+/// Where a take player sums into its destination until somebody moves it: at
+/// the head of the chain, where everything capturing that channel still hears
+/// it. A capture at a stage runs before any injection made at that same stage,
+/// so a player fed in at the last one reaches the output without reaching a
+/// single capture on the way.
+pub const TAKE_PLAYER_INSERTION: Insertion = Insertion::PreFader;
+
 impl Insertion {
     /// Where a direct out carrying this reads, resolving the never-written
     /// sentinel to [`DIRECT_OUT_INSERTION`].
@@ -2414,6 +2421,16 @@ impl Insertion {
     pub const fn direct_out(self) -> Self {
         match self {
             Insertion::Unknown => DIRECT_OUT_INSERTION,
+            other => other,
+        }
+    }
+
+    /// Where a take player carrying this feeds, resolving the never-written
+    /// sentinel to [`TAKE_PLAYER_INSERTION`].
+    #[inline]
+    pub const fn take_player(self) -> Self {
+        match self {
+            Insertion::Unknown => TAKE_PLAYER_INSERTION,
             other => other,
         }
     }

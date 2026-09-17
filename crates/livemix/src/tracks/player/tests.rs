@@ -187,10 +187,11 @@ fn take_player_reaches_an_output_port_through_its_own_chain() {
 
 #[test]
 fn take_player_uses_bus_gain_mute_and_natural_channel_mapping() {
-    // Fed pre-fader on purpose: this exercises a feed choice that does sit
-    // in front of the bus's own gain and mute, unlike the post-fader-plus-fx
-    // default -- see `a_players_feed_choice_decides_whether_the_fader_reaches_it`
-    // below for the point of choosing one over the other.
+    // Fed pre-fader, which is also the default, so this exercises the feed
+    // every fresh player gets -- one that sits in front of the bus's own gain
+    // and mute, unlike a post-fader-plus-fx feed. See
+    // `a_players_feed_choice_decides_whether_the_fader_reaches_it` below for
+    // the point of choosing one over the other.
     let player = loaded_at(&vec![0.5; 48_000], 1, api::Insertion::PreFader);
     let mut rig = Rig::builder()
         .rate(48_000)
@@ -227,10 +228,10 @@ fn take_player_uses_bus_gain_mute_and_natural_channel_mapping() {
 }
 
 /// **The chosen feed decides whether the bus's own fader reaches the
-/// player**, not just what a readout says -- a pre-fader feed is scaled by
-/// the bus gain the same way any other pre-fader source is, and a
-/// post-fader-plus-fx feed (the default, `93dd7ee4`'s Post-FX) reaches the
-/// output at the take's own level regardless of where the fader sits.
+/// player**, not just what a readout says -- a pre-fader feed (the default)
+/// is scaled by the bus gain the same way any other pre-fader source is, and
+/// a post-fader-plus-fx feed reaches the output at the take's own level
+/// regardless of where the fader sits.
 #[test]
 fn a_players_feed_choice_decides_whether_the_fader_reaches_it() {
     let settle = |rig: &mut Rig| {
@@ -277,6 +278,60 @@ fn a_players_feed_choice_decides_whether_the_fader_reaches_it() {
         "a post-fader-plus-fx feed reaches the output at its own level, \
          unaffected by the same bus gain"
     );
+}
+
+/// **A capture hears a take player on its default feed, and hears nothing at
+/// all of one fed at Post-FX** -- on an output port as well as on a bus. Both
+/// chains run the same four stages in the same order, and within a stage the
+/// capture runs before the player injects, so a feed at the last stage reaches
+/// the output without reaching a single capture on the way. The bus chain is
+/// what this was filed on; the output-port chain was changed alongside it and
+/// never measured until here.
+#[test]
+fn a_capture_hears_the_default_feed_and_never_a_post_fx_one() {
+    let captured = |on_bus: bool, feed: api::Insertion| {
+        let player = loaded_at(&vec![0.5; 4096], 1, feed);
+        let builder = Rig::builder().rate(48_000).duration(128).output(Kind::Mono);
+        let (mut rig, target) = if on_bus {
+            (builder.bus(Kind::Mono).send(0, 0).build(), Target::Bus(0))
+        } else {
+            (builder.build(), Target::Output(0))
+        };
+        // Post-fader, so a pre-fader feed is upstream of it and a
+        // post-fader-plus-fx feed is downstream: the one capture point that
+        // tells the two apart.
+        let mut taken = rig.record(target, api::Insertion::PostFader);
+        let playback = Some(player.attach());
+        if on_bus {
+            rig.mixer.buses[0].take_player = playback;
+        } else {
+            rig.mixer.outputs[0].take_player = playback;
+        }
+        rig.mixer.refresh_feeds();
+        rig.set_transport(true, true);
+        player.command(Command::Play);
+        rig.cycle().unwrap();
+        let mut out = vec![0.0f32; 128];
+        let frames = taken.drain(&mut out);
+        out[..frames].iter().fold(0.0f32, |a, &b| a.max(b.abs()))
+    };
+
+    for on_bus in [true, false] {
+        let where_ = if on_bus { "bus" } else { "output port" };
+        assert!(
+            captured(on_bus, api::Insertion::Unknown) > 0.4,
+            "a fresh player's default feed did not reach a capture on the {where_}"
+        );
+        assert!(
+            captured(on_bus, api::TAKE_PLAYER_INSERTION) > 0.4,
+            "a pre-fader feed did not reach a capture on the {where_}"
+        );
+        assert!(
+            captured(on_bus, api::Insertion::PostFaderEffects) < 0.001,
+            "a Post-FX feed reached a capture on the {where_}, which no stage \
+             ordering allows"
+        );
+    }
 }
 
 #[test]
