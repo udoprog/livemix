@@ -47,6 +47,18 @@ const SURFACE: &str = "[data-window^='surface:']";
 /// which is a third frame again for the band to sit in.
 const PLUGIN: &str = "[data-window^='plugin:']";
 
+/// The session's own settings, reached from the picker rather than the windows
+/// menu. It stands the same run of squares a strip's settings does, and is the
+/// one window of this card's five whose squares are there in a bare session
+/// rather than only when the window is narrowed, so it is the one the tour can
+/// actually look at.
+const SESSION: &str = "[data-window='session']";
+
+/// The picker the session window is reached through, and the button on the
+/// joined session's row that opens it.
+const SESSION_SELECT: &str = "[data-test='session-select']";
+const SESSION_CONFIGURE: &str = "[data-test='session-configure']";
+
 /// A controllers window, one of the four kinds whose page stands no toolbar of
 /// its own in a bare session, and so one that had no bar at all before the
 /// window's own bar existed.
@@ -138,6 +150,12 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
         driver.wait_count(RULES, 1).await?;
         look(driver, RULES, "rules", theme, true).await?;
         close(driver, RULES).await?;
+
+        driver.find_one_by(SESSION_SELECT).await?.click().await?;
+        driver.find_one_by(SESSION_CONFIGURE).await?.click().await?;
+        driver.wait_count(SESSION, 1).await?;
+        look(driver, SESSION, "session", theme, true).await?;
+        close(driver, SESSION).await?;
 
         driver.open_window("toolbar-midi-monitor").await?;
         driver.wait_count(MONITOR, 1).await?;
