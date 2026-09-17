@@ -2199,25 +2199,53 @@ impl TestDriver {
             .await
     }
 
-    /// Bring the window whose tab reads `name` to the front of the box it shares.
+    /// Bring the window whose tab reads `name` to the front of the box it
+    /// shares, failing with the titles it did find when no tab carries it.
+    ///
+    /// **A narrowed window is titled after what it is narrowed to, not after
+    /// the window.** A rules window aimed at one port reads as that port, so
+    /// `raise_tab("Rules")` names nothing the moment it is narrowed -- and a
+    /// raise that raises nothing leaves the test pressing at whatever window
+    /// was in front, to fail several presses later on something unrelated.
+    ///
+    /// A box wears tabs only while more than one window takes turns in it, so
+    /// finding none at all is an answer too, and it is also a failure: the
+    /// window asked for is not sharing a box with anything.
     pub async fn raise_tab(&self, name: &str) -> Result<()> {
         const TABS: &str = ".window-tabs .tab";
 
-        let mut at = None;
+        tracing::trace!(name, "Raising a tabbed window");
 
-        for (index, tab) in self.find_all(By::Css(TABS)).await?.iter().enumerate() {
-            if tab.attr("title").await? == name {
-                at = Some(index);
-                break;
+        let deadline = time::Instant::now() + self.wait_timeout;
+
+        loop {
+            let titles = self.find_all_attrs(TABS, "title").await?;
+
+            if let Some(at) = titles.iter().position(|title| title == name) {
+                return self.press_nth(TABS, at).await;
             }
+
+            if time::Instant::now() >= deadline {
+                let saw = match titles.is_empty() {
+                    true => "no box here wears tabs at all".to_owned(),
+                    false => format!(
+                        "saw: {}",
+                        titles
+                            .iter()
+                            .map(|title| format!("{title:?}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                };
+
+                bail!(
+                    "Timed out after {:?}: no tab titled {name:?}; {saw}",
+                    self.wait_timeout
+                );
+            }
+
+            time::sleep(POLL_INTERVAL).await;
         }
-
-        let Some(at) = at else {
-            return Ok(());
-        };
-
-        tracing::trace!(name, at, "Raising a tabbed window");
-        self.press_nth(TABS, at).await
     }
 
     /// Press a key with nothing in particular focused, the way a hand does when

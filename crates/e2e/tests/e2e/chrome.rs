@@ -9,7 +9,7 @@
 //! The window's bar is also asserted rather than only looked at, since what it
 //! carries is a menu whose rows come and go with the window they are about.
 
-use anyhow::Result;
+use anyhow::{Result, bail, ensure};
 use e2e::{Session, TestDriver};
 
 /// The size the suite opens the browser at, to go back to after a wide look.
@@ -111,6 +111,10 @@ const RESTORE: &str = "[data-test='window-menu-restore']";
 const OTHERS: &str = "[data-test='window-menu-close-others']";
 const CLOSE: &str = "[data-test='window-menu-close']";
 const TABS: &str = ".window-tabs .tab";
+
+/// A tab title no window here carries, for the raise that has to fail rather
+/// than raise nothing.
+const MISSING_TAB: &str = "Rules";
 
 const EDIT: &str = "[data-test='mix-edit']";
 const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
@@ -329,6 +333,46 @@ pub async fn the_window_menu_is_reached_from_the_window_bar(
         .await?;
     driver.wait_count(MENU, 1).await?;
     driver.snapshot("window-bar-docked-open").await?;
+
+    Ok(())
+}
+
+/// **A raise that raises nothing says so, and names the tabs it did find.**
+/// `raise_tab` used to return quietly when no tab carried the name, so the test
+/// went on pressing at whatever window happened to be in front and died several
+/// presses later on a selector that said nothing about the tab. A narrowed
+/// window is titled after what it is narrowed to, which is how a reasonable
+/// name stops matching, so the titles it saw are the whole diagnosis and this
+/// asks for them by name.
+#[tracing::instrument(skip_all)]
+pub async fn raising_a_tab_no_window_carries_names_the_ones_it_found(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.add_mixer().await?;
+    driver.wait_count(TABS, 2).await?;
+
+    let titles = driver.find_all_attrs(TABS, "title").await?;
+
+    let Err(error) = driver.raise_tab(MISSING_TAB).await else {
+        bail!("raising {MISSING_TAB:?} passed although the box wears {titles:?}");
+    };
+
+    let said = error.to_string();
+
+    ensure!(
+        said.contains(MISSING_TAB),
+        "the failure does not name the tab that was asked for: {said}"
+    );
+
+    for title in &titles {
+        ensure!(
+            said.contains(title.as_str()),
+            "the failure does not name the tab {title:?} it found: {said}"
+        );
+    }
 
     Ok(())
 }

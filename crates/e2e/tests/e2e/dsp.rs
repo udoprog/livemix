@@ -418,9 +418,9 @@ pub async fn a_narrow_panels_values_stay_inside_it(
 const AVERAGE: &str = "[data-window='dsp'] .dsp-chart-column:first-of-type .dsp-chart-average";
 const CHART: &str = "[data-window='dsp'] .dsp-chart";
 
-/// The tab titles, as `raise_tab` matches them - exactly, and it no-ops rather
-/// than failing when nothing matches, so a wrong name here would be a test that
-/// silently reads the wrong window.
+/// The tab titles, as `raise_tab` matches them - exactly, and it fails with the
+/// titles it did find when nothing matches, so a wrong name here is a named
+/// failure rather than a test that silently reads the wrong window.
 const DSP_TITLE: &str = "DSP health";
 const SETTINGS_TITLE: &str = "Settings";
 
