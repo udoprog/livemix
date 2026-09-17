@@ -311,6 +311,12 @@ surface-remove = Remove this control from the surface
 # colour at all.
 surface-color = Surface colour
 surface-name-reset = Clear the surface name
+# How wide and tall the whole surface is. It is the surface's own shape rather
+# than any one control's, so it stands with the window's menus instead of on a
+# band across the top of the grid.
+surface-view = View
+surface-view-hint = Choose the shape of the surface
+surface-grid = Grid
 surface-columns = Columns
 surface-rows = Rows
 

@@ -14,7 +14,7 @@ use crate::components::{
 };
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
-use crate::ui::press;
+use crate::ui::{ContextMenu, press};
 
 /// How far the pointer moves before a press becomes a drag. The same threshold
 /// the window manager uses, so a gesture means the same thing in both places.
@@ -50,6 +50,7 @@ pub(crate) enum Msg {
     Remove(usize),
     SetColumns(usize),
     SetRows(usize),
+    ViewMenu(bool),
 }
 
 /// The widths a surface is offered. A short list rather than a free number: the
@@ -85,6 +86,8 @@ pub(crate) struct Surface {
     grid: NodeRef,
     drag: Option<Drag>,
     stop: Callback<PointerEvent>,
+    view_menu: bool,
+    view_ref: NodeRef,
 }
 
 impl Component for Surface {
@@ -106,6 +109,8 @@ impl Component for Surface {
             grid: NodeRef::default(),
             drag: None,
             stop: Callback::from(|e: PointerEvent| e.stop_propagation()),
+            view_menu: false,
+            view_ref: NodeRef::default(),
         }
     }
 
@@ -240,6 +245,10 @@ impl Component for Surface {
                     .set_config(id, self.view.config(id).with_rows(rows));
                 false
             }
+            Msg::ViewMenu(open) => {
+                self.view_menu = open;
+                true
+            }
         }
     }
 
@@ -250,7 +259,22 @@ impl Component for Surface {
         let config = self.view.config(id);
         let editing = self.view.editing(id);
 
-        let tools = vec![
+        let mut tools = Vec::new();
+
+        if editing {
+            tools.push(RelatedItem {
+                test: "surface-view",
+                icon: "eye",
+                tooltip: self.l10n.text("surface-view-hint"),
+                label: Some(self.l10n.text("surface-view")),
+                opens: true,
+                node_ref: self.view_ref.clone(),
+                onpress: link.callback(|_: MouseEvent| Msg::ViewMenu(true)),
+                ..Default::default()
+            });
+        }
+
+        tools.extend([
             RelatedItem {
                 test: "surface-edit",
                 icon: "pencil-square",
@@ -276,7 +300,7 @@ impl Component for Surface {
                 },
                 ..Default::default()
             },
-        ];
+        ]);
 
         let why = if editing {
             Some(AttrValue::from(self.l10n.text("surface-arranging")))
@@ -392,34 +416,6 @@ impl Component for Surface {
             config.columns,
         );
 
-        let bar = editing.then(|| {
-            html! {
-                <row class="surface-bar center wrap">
-                    <NumberSelect
-                        current={config.columns}
-                        options={COLUMN_CHOICES.to_vec()}
-                        min={1}
-                        max={MAX_SPAN}
-                        prompt={self.l10n.text("surface-columns")}
-                        onchange={link.callback(Msg::SetColumns)}
-                        test="surface-columns"
-                    />
-
-                    <span class="surface-by">{"×"}</span>
-
-                    <NumberSelect
-                        current={config.rows}
-                        options={ROW_CHOICES.to_vec()}
-                        min={1}
-                        max={MAX_SPAN}
-                        prompt={self.l10n.text("surface-rows")}
-                        onchange={link.callback(Msg::SetRows)}
-                        test="surface-rows"
-                    />
-                </row>
-            }
-        });
-
         html! {
             <column
                 class={classes!("surface", editing.then_some("arranging"))}
@@ -427,7 +423,7 @@ impl Component for Surface {
                 data-surface={id.to_string()}
             >
                 <RelatedToolbar label={self.l10n.text("window-tools-label")} items={tools} />
-                {bar}
+                {self.view_menu(ctx)}
 
                 <div ref={&self.grid} class="surface-grid" style={tracks}>
                     {for empties}
@@ -446,6 +442,62 @@ impl Component for Surface {
 }
 
 impl Surface {
+    /// **How wide and tall the whole surface is**, behind the View button on
+    /// the surface's own toolbar.
+    ///
+    /// The grid's shape is the surface's own rather than any one control's, so
+    /// it belongs with the window's menus and not on a band laid across the top
+    /// of the grid it is about -- where it stood in the content and took a row
+    /// of squares' worth of height off it.
+    ///
+    /// It is still offered only while the surface is unlocked, which is the
+    /// term it was always on: rows and columns are the arrangement, and the
+    /// arrangement is what unlocking is for.
+    fn view_menu(&self, ctx: &Context<Self>) -> Html {
+        let id = ctx.props().id;
+
+        if !self.view_menu || !self.view.editing(id) {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+        let config = self.view.config(id);
+
+        html! {
+            <ContextMenu
+                icon="eye"
+                prompt={self.l10n.text("surface-view")}
+                anchor={self.view_ref.clone()}
+                on_close={link.callback(|()| Msg::ViewMenu(false))}
+            >
+                <menu-label>{self.l10n.text("surface-grid")}</menu-label>
+                <menu-item class="menu-form">
+                    <NumberSelect
+                        current={config.columns}
+                        options={COLUMN_CHOICES.to_vec()}
+                        min={1}
+                        max={MAX_SPAN}
+                        prompt={self.l10n.text("surface-columns")}
+                        onchange={link.callback(Msg::SetColumns)}
+                        test="surface-columns"
+                        headed=true
+                    />
+
+                    <NumberSelect
+                        current={config.rows}
+                        options={ROW_CHOICES.to_vec()}
+                        min={1}
+                        max={MAX_SPAN}
+                        prompt={self.l10n.text("surface-rows")}
+                        onchange={link.callback(Msg::SetRows)}
+                        test="surface-rows"
+                        headed=true
+                    />
+                </menu-item>
+            </ContextMenu>
+        }
+    }
+
     /// How wide and tall one square of the grid is right now.
     fn square(&self, config: &SurfaceConfig) -> Option<(f64, f64)> {
         let rect = self.grid.cast::<HtmlElement>()?.get_bounding_client_rect();

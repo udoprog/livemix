@@ -11,26 +11,6 @@ $surface-handle: 20px;
   overflow: auto;
 }
 
-.surface-bar {
-  flex: 0 0 auto;
-
-  .segmented:has(> .input-text) {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  > .btn.value-select {
-    flex: 0 0 auto;
-    min-width: 6rem;
-  }
-}
-
-.surface-by {
-  flex: 0 0 auto;
-  font-size: $text-sm;
-  color: $hint-color;
-}
-
 .surface-grid {
   display: grid;
   flex: 1 1 auto;
