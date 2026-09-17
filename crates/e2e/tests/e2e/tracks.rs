@@ -2916,10 +2916,30 @@ pub async fn open_greys_out_while_a_lane_is_recording(
         "the greyed press does not say why it is unavailable: {reason:?}"
     );
 
-    // The class alone is not the greying: the stylesheet fades a disabled
-    // press, and the fade has to arrive. A row redrawn on every frame of the
-    // take being written restarts it from the top each time, which leaves a
-    // control that is refused, marked and still drawn at full strength.
+    // The class alone is not the greying, and neither is a fade that has to
+    // arrive: a row redrawn on every frame of the take being written restarts
+    // an opacity transition from the top each time, which leaves a control
+    // that is refused, marked and still drawn at full strength. A greyed
+    // control therefore transitions no opacity at all, so no repaint can undo
+    // the cue, and it is already at half strength on the first frame it is
+    // refused rather than 80ms later.
+    let motion = driver.computed(&open, "", "transition-property").await?;
+    ensure!(
+        !motion
+            .split(',')
+            .any(|property| property.trim() == "opacity"),
+        "the greyed press still transitions its opacity, so a redraw can \
+         restart the fade and leave it at full strength: {motion:?}"
+    );
+
+    let strength = driver.computed(&open, "", "opacity").await?;
+    ensure!(
+        strength
+            .parse::<f64>()
+            .is_ok_and(|strength| strength <= 0.5),
+        "the greyed press is drawn at full strength: {strength:?}"
+    );
+
     driver
         .wait_until("the greyed open press to finish fading", async || {
             let now = driver

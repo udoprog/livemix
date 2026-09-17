@@ -186,6 +186,14 @@
         background-color $transition-fast ease,
         color $transition-fast ease,
         opacity $transition-fast ease;
+
+    &:disabled,
+    &.disabled,
+    &.unavailable,
+    &[disabled],
+    &[aria-disabled='true'] {
+        transition-property: background-color, color;
+    }
 }
 
 @mixin press-response {
