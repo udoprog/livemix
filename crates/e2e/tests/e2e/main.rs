@@ -58,6 +58,7 @@
 mod attention;
 mod buses;
 mod chain;
+mod chrome;
 mod defaults;
 mod dsp;
 mod dynamics;
@@ -395,6 +396,9 @@ e2e::harness! {
         a_width_of_its_own_opens_the_chain_out,
         the_chain_is_a_line_of_the_matrix,
         an_input_effect_taps_a_bus,
+    },
+    chrome::{
+        a_windows_toolbar_is_the_windows_own_chrome,
     },
     surface::{
         a_rotary_keeps_unfilled_travel_visible_in_both_themes,
