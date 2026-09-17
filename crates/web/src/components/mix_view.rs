@@ -328,8 +328,6 @@ struct StoredView {
     pages: BTreeMap<String, usize>,
     #[musli(default = shown, skip_encoding_if = is_shown)]
     show_all_routes: bool,
-    #[musli(default, skip_encoding_if = is_default)]
-    bar_hidden: bool,
 }
 
 /// Which groups of strips one mixer is showing, which of them it hides, and how
@@ -351,12 +349,6 @@ pub(crate) struct MixConfig {
     /// down is the ask; hiding by default was never it. See
     /// [`MixConfig::with_feeding`].
     pub(crate) show_all_routes: bool,
-    /// Whether this mixer's bar is hidden while the mixer is locked. Shown
-    /// by default; hiding it falls back to the bar's old behaviour, offered
-    /// only while unlocked - except while the inputs section has been given
-    /// over to something else, which the bar is the only way back from, so
-    /// that case is shown either way.
-    pub(crate) bar_hidden: bool,
 }
 
 impl Default for MixConfig {
@@ -374,7 +366,6 @@ impl Default for MixConfig {
             feeding: None,
             pages: BTreeMap::new(),
             show_all_routes: true,
-            bar_hidden: false,
         }
     }
 }
@@ -443,15 +434,6 @@ impl MixConfig {
     pub(crate) fn with_show_all_routes(&self, show_all_routes: bool) -> Self {
         Self {
             show_all_routes,
-            ..self.clone()
-        }
-    }
-
-    /// The same view with its bar hidden while the mixer is locked, or
-    /// shown.
-    pub(crate) fn with_bar_hidden(&self, bar_hidden: bool) -> Self {
-        Self {
-            bar_hidden,
             ..self.clone()
         }
     }
@@ -530,7 +512,6 @@ impl MixConfig {
                 .map(|(&group, &page)| (group.to_token().to_owned(), page))
                 .collect(),
             show_all_routes: self.show_all_routes,
-            bar_hidden: self.bar_hidden,
         }
     }
 
@@ -555,7 +536,6 @@ impl MixConfig {
                 .filter_map(|(token, page)| Some((Group::from_token(&token)?, page)))
                 .collect(),
             show_all_routes: stored.show_all_routes,
-            bar_hidden: stored.bar_hidden,
         }
     }
 }
@@ -1073,6 +1053,32 @@ mod tests {
         assert!(
             configs.encode(MixId::new(9)).is_none(),
             "a view that is not stored"
+        );
+    }
+
+    /// **A view stored while the bar could be hidden still reads.** The control
+    /// that wrote `bar-hidden` is gone and so is the field behind it, but the
+    /// rows livemix already wrote still carry the key: a session that has one
+    /// has to come back as the mixer it was set to rather than as a default
+    /// one, which is what dropping a stored field quietly risks.
+    #[test]
+    fn a_view_stored_with_the_bar_setting_still_reads() {
+        let payload = stored(&format!(
+            "{{\"version\":{},\"name\":\"Tracking\",\"page-size\":8,\"bar-hidden\":true}}",
+            super::MIX_VERSION,
+        ));
+
+        let config = MixConfigs::decode(&payload).expect("a view that still names the old setting");
+
+        assert_eq!(config.name, "Tracking");
+        assert_eq!(config.page_size, 8);
+        assert_eq!(
+            config,
+            MixConfig {
+                name: "Tracking".to_owned(),
+                page_size: 8,
+                ..MixConfig::default()
+            }
         );
     }
 

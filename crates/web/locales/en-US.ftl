@@ -207,9 +207,16 @@ mix-page-hint = Show strips { $from } to { $to }
 # Appended to the above, like strip-name-drag: a strip can be dragged into place
 # whether or not the mixer is unlocked.
 mix-page-drop = { " " }(drop a strip here to put it last on this page)
-# How many strips a group shows, on the edit bar. It was `mixer-page-size-*`,
-# named after the Mixer settings *page*, which is gone: what a mixer shows is the
-# mixer's own and is set on its bar.
+# What this mixer shows, behind the View button on its own toolbar. The switches
+# are for the whole window, so they stand with the window's other menus rather
+# than on a band across the top of the strips, where they cost every strip the
+# height they took.
+mix-view = View
+mix-view-hint = Choose what this mixer shows
+mix-view-groups = Groups
+# How many strips a group shows. It was `mixer-page-size-*`, named after the
+# Mixer settings *page*, which is gone: what a mixer shows is the mixer's own.
+mix-page-size = Strips per page
 mix-page-size-hint = Strips shown per page in each group.
 mix-page-all = All
 mix-group-inputs = Inputs
@@ -228,12 +235,6 @@ mix-showing-connects = Connections for
 # is the same question - which strips are on show - asked over a smaller run.
 mix-showing-all-name = All
 mix-showing-all-hint = Include strips without a route
-# The bar itself: shown by default, hideable while unlocked. Hiding it falls
-# back to offering it only while unlocked, same as before this control
-# existed - except while the inputs section is given over to something else,
-# which the bar is the only way back from, so that always stands.
-mix-bar-name = Toolbar
-mix-bar-hint = Show this toolbar while the mixer is locked
 mix-name-hint = Mixer name, shown on its tab
 mix-name-reset = Clear the mixer name
 mix-settings-hint = Open this mixer's settings

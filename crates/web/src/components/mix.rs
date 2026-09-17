@@ -7,13 +7,13 @@ use yew::virtual_dom::VList;
 use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
-    Feeding, FilterBar, Flow, Group, Landing, MixConfig, MixView, MixViewId, RelatedItem,
-    RelatedToolbar, Strip, StripKey, StripTarget, Toggle, chip, col_with, controllers,
+    Choice, Feeding, FilterBar, Flow, Group, Landing, MixConfig, MixView, MixViewId, RelatedItem,
+    RelatedToolbar, Select, Strip, StripKey, StripTarget, Toggle, chip, col_with, controllers,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
-use crate::ui::{ContextMenu, press};
+use crate::ui::{ContextMenu, MenuItem, press};
 use api::Style;
 
 /// What an empty slot at the end of a run of strips adds when pressed.
@@ -50,6 +50,7 @@ pub(crate) enum Msg {
     AddBus(Signal),
     AddDca,
     AddMenu(Option<(f64, f64, Add)>),
+    ViewMenu(bool),
     DragOverPage(Group, usize),
     DragLeavePage(Group, usize),
     DropOnPage(Group, usize),
@@ -79,6 +80,8 @@ pub(crate) struct Mix {
     l10n: L10n,
     _l10n_handle: Option<ContextHandle<L10n>>,
     add_at: Option<(f64, f64, Add)>,
+    view_menu: bool,
+    view_ref: NodeRef,
     showing: Option<crate::e2e::Showing>,
 }
 
@@ -111,6 +114,8 @@ impl Component for Mix {
             _buses,
             _dcas,
             add_at: None,
+            view_menu: false,
+            view_ref: NodeRef::default(),
             view,
             _view_handle,
             l10n,
@@ -171,6 +176,10 @@ impl Component for Mix {
                 self.add_at = at;
                 true
             }
+            Msg::ViewMenu(open) => {
+                self.view_menu = open;
+                true
+            }
             Msg::AddDca => {
                 self.global.add_dca();
                 false
@@ -226,6 +235,16 @@ impl Component for Mix {
         let view_id = ctx.props().view;
 
         let tools = vec![
+            RelatedItem {
+                test: "mix-view",
+                icon: "eye",
+                tooltip: self.l10n.text("mix-view-hint"),
+                label: Some(self.l10n.text("mix-view")),
+                opens: true,
+                node_ref: self.view_ref.clone(),
+                onpress: ctx.link().callback(|_: MouseEvent| Msg::ViewMenu(true)),
+                ..Default::default()
+            },
             RelatedItem {
                 test: "mix-edit",
                 icon: "pencil-square",
@@ -393,8 +412,9 @@ impl Component for Mix {
             return html! {
                 <column class="workspace">
                     <RelatedToolbar label={self.l10n.text("window-tools-label")} items={tools} />
-                    {self.edit_bar(ctx, &config)}
+                    {self.showing_bar(ctx, &config)}
                     <row class="groups">{inner}</row>
+                    {self.view_menu(ctx, &config)}
                 </column>
             };
         }
@@ -454,12 +474,13 @@ impl Component for Mix {
         html! {
             <column class="workspace">
                 <RelatedToolbar label={self.l10n.text("window-tools-label")} items={tools} />
-                {self.edit_bar(ctx, &config)}
+                {self.showing_bar(ctx, &config)}
 
                 <row class="groups">
                     {inner}
                 </row>
 
+                {self.view_menu(ctx, &config)}
                 {self.add_menu(ctx)}
             </column>
         }
@@ -874,115 +895,103 @@ impl Mix {
         out
     }
 
-    /// The mixer's bar: what its inputs section has been given over to, if
-    /// anything, and what this view shows. Shown by default; hideable while
-    /// the mixer is unlocked, in which case hiding it falls back to
-    /// offering it only while unlocked. The given-over row draws regardless
-    /// of either, since while it stands it is the only way to give the
-    /// section back.
-    fn edit_bar(&self, ctx: &Context<Self>, config: &MixConfig) -> Html {
-        let editing = self.view.editing(ctx.props().view);
+    /// **What the mixer's inputs section has been given over to, if anything.**
+    /// The one row left standing in the content: while a mixer shows another
+    /// strip's routes it is the only way back, so it cannot live behind a
+    /// press the way the rest of what this view shows now does.
+    fn showing_bar(&self, ctx: &Context<Self>, config: &MixConfig) -> Html {
         let feeding = self.view.feeding(ctx.props().view);
 
-        let showing_row = feeding.and_then(|feeding| self.showing_row(ctx, config, feeding));
-        let toggles_row = (editing || !config.bar_hidden).then(|| self.toggles_row(ctx, config));
-
-        if showing_row.is_none() && toggles_row.is_none() {
+        let Some(showing_row) = feeding.and_then(|feeding| self.showing_row(ctx, config, feeding))
+        else {
             return html!();
-        }
+        };
 
         html! {
             <div class="filter-bar" data-test="mix-bar">
                 {showing_row}
-                {toggles_row}
             </div>
         }
     }
 
-    /// What this view shows: which groups, at what page size - and, while
-    /// unlocked, whether the bar carrying all of that stays up once locked
-    /// again. The mixer's name and colour are not here: they are settings
-    /// rather than filters, and the cog opens the window that holds them.
-    fn toggles_row(&self, ctx: &Context<Self>, config: &MixConfig) -> Html {
+    /// **What this view shows: which groups, and how many strips of each at a
+    /// time.** Behind the View button on the mixer's own toolbar, rather than
+    /// on a band above the strips.
+    ///
+    /// These are switches for the whole window, and a window's switches belong
+    /// where the window's other menus are. On a band they cost every strip in
+    /// the mixer the height they stood in - which is the height a fader is read
+    /// by, and the reason somebody had asked for a control that hid the band
+    /// again. A menu is that control, and a better one: nothing to hide and
+    /// nothing to put back.
+    ///
+    /// The mixer's name and colour are still not here. They are settings rather
+    /// than what the view is narrowed to, and the cog opens the window holding
+    /// them.
+    fn view_menu(&self, ctx: &Context<Self>, config: &MixConfig) -> Html {
+        if !self.view_menu {
+            return Html::default();
+        }
+
         let link = ctx.link();
 
-        // The tabs abbreviate the way the routing matrix's filters do - the
-        // short word beside the glyph and the whole word on the title - since
-        // the run of them stands beside a run of page sizes and a squeezed
-        // `I...` is not a word. The short forms are the routing ones; none is
-        // minted.
-        let group = |label: &'static str, short: &'static str, shown: bool, next: MixConfig| {
+        let group = |label: &'static str, test: &'static str, shown: bool, next: MixConfig| {
             let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
 
             html! {
-                <Toggle
-                    class="toggle-bar"
-                    active={shown}
-                    pressed={shown}
-                    test={label}
-                    title={self.l10n.text(label)}
-                    {onclick}
-                >
-                    <icon name={if shown { "eye" } else { "eye-slash" }} class="toggle-glyph" />
-                    <span>{self.l10n.text(short)}</span>
-                </Toggle>
+                <MenuItem {test} active={shown} pressed={shown} {onclick}>
+                    <icon
+                        name={if shown { "eye" } else { "eye-slash" }}
+                        class="menu-glyph"
+                        aria-hidden="true"
+                    />
+                    <span>{self.l10n.text(label)}</span>
+                </MenuItem>
             }
         };
 
-        let sizes = PAGE_SIZES.iter().map(|&size| {
-            let label = if size == PAGE_ALL {
-                self.l10n.text("mix-page-all")
-            } else {
-                AttrValue::from(size.to_string())
-            };
+        let sizes = PAGE_SIZES
+            .iter()
+            .map(|&size| {
+                let label = if size == PAGE_ALL {
+                    self.l10n.text("mix-page-all")
+                } else {
+                    AttrValue::from(size.to_string())
+                };
 
-            let next = config.with_page_size(size);
+                let key = if size == PAGE_ALL {
+                    "all".to_owned()
+                } else {
+                    size.to_string()
+                };
 
-            let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
+                Choice::new(size, label).key(key)
+            })
+            .collect::<Vec<_>>();
 
-            html! {
-                <Toggle
-                    class="toggle-bar"
-                    test={format!("page-size-{size}")}
-                    active={config.page_size == size}
-                    pressed={config.page_size == size}
-                    {onclick}
-                >
-                    {label}
-                </Toggle>
-            }
-        });
-
-        let bar_shown = !config.bar_hidden;
-        let next = config.with_bar_hidden(bar_shown);
-        let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
-
-        let hide_toggle = html! {
-            <Toggle
-                class="toggle-bar"
-                active={bar_shown}
-                pressed={bar_shown}
-                test="mix-bar-name"
-                title={self.l10n.text("mix-bar-hint")}
-                {onclick}
-            >
-                <icon name={if bar_shown { "eye" } else { "eye-slash" }} class="toggle-glyph" />
-                <span>{self.l10n.text("mix-bar-name")}</span>
-            </Toggle>
+        let on_size = {
+            let config = config.clone();
+            link.callback(move |size: usize| Msg::SetConfig(config.with_page_size(size)))
         };
 
         html! {
-            <mix-edit-bar>
-                <span class="segmented">
-                    {group("mix-group-inputs", "routing-show-inputs-short", config.show_inputs, MixConfig {
+            <ContextMenu
+                icon="eye"
+                prompt={self.l10n.text("mix-view")}
+                anchor={self.view_ref.clone()}
+                on_close={link.callback(|()| Msg::ViewMenu(false))}
+            >
+                <menu-label>{self.l10n.text("mix-view-groups")}</menu-label>
+                <menu-group>
+                    {group("mix-group-inputs", "mix-group-inputs", config.show_inputs, MixConfig {
                         show_inputs: !config.show_inputs,
                         ..config.clone()
                     })}
-                    {group("mix-group-buses", "routing-show-buses-short", config.show_buses, MixConfig {
+                    {group("mix-group-buses", "mix-group-buses", config.show_buses, MixConfig {
                         show_buses: !config.show_buses,
                         ..config.clone()
                     })}
-                    {group("mix-group-outputs", "routing-show-outputs-short", config.show_outputs, MixConfig {
+                    {group("mix-group-outputs", "mix-group-outputs", config.show_outputs, MixConfig {
                         show_outputs: !config.show_outputs,
                         ..config.clone()
                     })}
@@ -990,16 +999,20 @@ impl Mix {
                         show_dcas: !config.show_dcas,
                         ..config.clone()
                     })}
-                </span>
+                </menu-group>
 
-                <span class="segmented" title={self.l10n.text("mix-page-size-hint")}>
-                    { for sizes }
-                </span>
-
-                <span class="segmented">
-                    {hide_toggle}
-                </span>
-            </mix-edit-bar>
+                <menu-label>{self.l10n.text("mix-page-size")}</menu-label>
+                <menu-item class="menu-form">
+                    <Select<usize>
+                        current={config.page_size}
+                        options={sizes}
+                        prompt={self.l10n.text("mix-page-size")}
+                        help={self.l10n.text("mix-page-size-hint")}
+                        onchange={on_size}
+                        test="mix-page-size"
+                    />
+                </menu-item>
+            </ContextMenu>
         }
     }
 

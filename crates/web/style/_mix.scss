@@ -593,20 +593,6 @@ chain-slot {
     }
 }
 
-mix-edit-bar {
-    @include toolbar;
-
-    .segmented:has(> .input-text) {
-        width: calc(11em + #{$input-height});
-    }
-
-    .input-text {
-        display: inline-block;
-        min-width: 0;
-        width: 11em;
-    }
-}
-
 strip.hidden {
     opacity: 0.55;
 }

@@ -11,6 +11,10 @@ const EDIT: &str = "[data-test='mix-edit']";
 const DOCKED: (u32, u32) = (1600, 1000);
 const WIDE: (u32, u32) = (2400, 1000);
 
+/// The app's own settings window, which is where the theme is chosen, as
+/// against the mixer's settings in [`SETTINGS_WINDOW`].
+const APP_SETTINGS: &str = "[data-window='settings']";
+
 /// The mixer's cog, in its titlebar, and the settings window it opens. The
 /// name and colour live there, not in the filter bar.
 const SETTINGS_COG: &str = "[data-test='mix-settings']";
@@ -5129,9 +5133,9 @@ pub async fn a_mixer_gives_its_height_to_its_strips(
             })
             .await?;
         driver
-            .press_nth(&format!("{SETTINGS_WINDOW} [data-test='window-close']"), 0)
+            .press_nth(&format!("{APP_SETTINGS} [data-test='window-close']"), 0)
             .await?;
-        driver.wait_count(SETTINGS_WINDOW, 0).await?;
+        driver.wait_count(APP_SETTINGS, 0).await?;
 
         for (width, (w, h)) in [("docked", DOCKED), ("wide", WIDE)] {
             driver.set_window_size(w, h).await?;
