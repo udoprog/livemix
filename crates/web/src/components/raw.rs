@@ -10,7 +10,7 @@ use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{EntityTable, Note, RelatedItem, RelatedToolbar};
+use crate::components::{BarHost, EntityTable, Note, RelatedItem, RelatedToolbar};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -54,6 +54,12 @@ pub(crate) struct Props {
     /// "whole" means here.
     #[prop_or_default]
     pub(crate) tools: Vec<RelatedItem>,
+    /// The place the window's chrome leaves for this page's menus, inside the
+    /// one band it draws above the page. Held by the window manager, which
+    /// alone owns that band. Empty where this page is not standing in a
+    /// window, and the row then draws a band of its own.
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
 }
 
 pub(crate) struct Raw {
@@ -124,7 +130,7 @@ impl Component for Raw {
 
     fn changed(&mut self, ctx: &Context<Self>, old: &Props) -> bool {
         if ctx.props().target == old.target {
-            return false;
+            return ctx.props().menus != old.menus || ctx.props().tools != old.tools;
         }
 
         self.drafts.clear();
@@ -247,6 +253,7 @@ impl Component for Raw {
             <div class="form">
                 <RelatedToolbar
                     label={self.l10n.text("window-tools-label")}
+                    host={ctx.props().menus.clone()}
                     items={ctx.props().tools.clone()}
                 />
 

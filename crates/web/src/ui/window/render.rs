@@ -300,14 +300,22 @@ impl WindowManager {
             WindowKind::Player => self.player_body(ctx),
             WindowKind::Library => html! { <Library /> },
             WindowKind::Midi(only) => html! {
-                <MidiMappings {only} tools={self.filter_tools(ctx, kind)} />
+                <MidiMappings
+                    {only}
+                    menus={self.page_menus(id)}
+                    tools={self.filter_tools(ctx, kind)}
+                />
             },
             WindowKind::MidiMapping(id) => html! { <MidiMappingConfig {id} /> },
             WindowKind::MidiMonitor(only) => html! {
                 <MidiMonitor {only} menus={self.page_menus(id)} />
             },
             WindowKind::Controllers(only) => html! {
-                <Controllers {only} tools={self.filter_tools(ctx, kind)} />
+                <Controllers
+                    {only}
+                    menus={self.page_menus(id)}
+                    tools={self.filter_tools(ctx, kind)}
+                />
             },
             WindowKind::Rules(rules) => html! {
                 <Rules
@@ -317,7 +325,11 @@ impl WindowManager {
                 />
             },
             WindowKind::Raw(target) => html! {
-                <Raw {target} tools={self.filter_tools(ctx, kind)} />
+                <Raw
+                    {target}
+                    menus={self.page_menus(id)}
+                    tools={self.filter_tools(ctx, kind)}
+                />
             },
             WindowKind::Inspector => {
                 let toggled = Rc::new(ui.toggled.clone());
