@@ -1111,9 +1111,27 @@ const SOURCE_CLEAR: &str = "[data-test='midi-source-clear']";
 const SOURCE_ONLY: &str = "[data-test='midi-source-only']";
 const CONTROL: &str = "[data-test='midi-control']";
 const LINE: &str = "[data-test='midi-line']";
-const ALL: &str = "[data-test='midi-monitor-all']";
+const FILTER: &str = "[data-test='midi-monitor-filter']";
+const FILTER_CLEAR: &str = "[data-test='midi-monitor-filter-clear']";
+const LOG_MENU: &str = "[data-test='midi-monitor-log']";
+const LOGGING: &str = "[data-test='midi-monitor-logging']";
+const CLEAR_FILTER_SQUARE: &str = "[data-window='midi-monitor'] [data-test='clear-filter']";
 const CLEAR: &str = "[data-test='midi-monitor-clear']";
 const RAW: &str = "[data-test='midi-monitor-raw']";
+const VIEW_MENU: &str = "[data-test='midi-monitor-view']";
+const VIEW_RAW: &str = "[data-test='midi-monitor-view-raw']";
+const VIEW_FOLLOW: &str = "[data-test='midi-monitor-view-follow']";
+
+/// Open one of the traffic window's menus and press a row of it, which is how
+/// every command that is not a switch is reached now that the window's bar
+/// stands above its content rather than in the middle of it.
+async fn monitor_command(driver: &TestDriver, menu: &str, row: &str) -> Result<()> {
+    driver.find_one_by(menu).await?.click().await?;
+    driver.wait_count(row, 1).await?;
+    driver.find_one_by(row).await?.click().await?;
+    driver.wait_count(row, 0).await?;
+    Ok(())
+}
 
 /// What a line and a folded control say they are, which is the reading in a
 /// word: a stable one, so this does not turn on what language the page is in.
@@ -1293,8 +1311,96 @@ pub async fn the_log_narrows_to_one_source_and_back(
     driver.wait_count(LINE, 5).await?;
     driver.wait_count(SOURCE, 1).await?;
 
-    driver.find_one_by(ALL).await?.click().await?;
+    driver.wait_count(FILTER, 1).await?;
+    driver.snapshot("midi-traffic-filtered").await?;
+
+    driver.find_one_by(FILTER_CLEAR).await?.click().await?;
+
     driver.wait_count(LINE, 6).await?;
+    driver.wait_count(SOURCE, 2).await?;
+    driver.wait_count(FILTER, 0).await?;
+
+    Ok(())
+}
+
+/// **The one way out of a narrowing is the line that says the window is
+/// narrowed.** There used to be three: an Everything button in the window's
+/// own bar, the clear-filter square the window chrome injects, and this. All
+/// three ended in the same retarget, and two of them stood a page away from
+/// the sentence they undid.
+///
+/// Clearing the narrowing is also not clearing the log: what the desk is
+/// holding comes back whole, which is the confusion the two neighbouring
+/// commands invited.
+#[tracing::instrument(skip_all)]
+pub async fn clearing_the_filter_gives_back_the_whole_log(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRAFFIC_ENTRY).await?;
+    driver.wait_count(LINE, 6).await?;
+
+    driver.wait_count(FILTER, 0).await?;
+    driver.wait_count(CLEAR_FILTER_SQUARE, 0).await?;
+
+    driver.press_nth(SOURCE_ONLY, 1).await?;
+    driver.wait_count(LINE, 1).await?;
+    driver.wait_count(FILTER, 1).await?;
+
+    // The chrome's clear-filter square is not offered to a window that says
+    // what it is narrowed to on a line of its own.
+    driver.wait_count(CLEAR_FILTER_SQUARE, 0).await?;
+
+    driver.find_one_by(FILTER_CLEAR).await?.click().await?;
+
+    driver.wait_count(FILTER, 0).await?;
+    driver.wait_count(LINE, 6).await?;
+    driver.wait_count(SOURCE, 2).await?;
+
+    Ok(())
+}
+
+/// **The window's commands stand in its bar, above what they act on.** Raw and
+/// Follow keep a button as well as a row, because a person has to be able to
+/// read them without opening anything; Clear log and Logging are rows only.
+#[tracing::instrument(skip_all)]
+pub async fn the_traffic_window_stands_its_commands_in_its_bar(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRAFFIC_ENTRY).await?;
+    driver.wait_count(LINE, 2).await?;
+
+    driver.snapshot("midi-traffic-bar").await?;
+
+    driver.find_one_by(LOG_MENU).await?.click().await?;
+    driver.wait_count(CLEAR, 1).await?;
+    driver.wait_count(LOGGING, 1).await?;
+    driver.snapshot("midi-traffic-log-menu").await?;
+
+    driver.find_one_by(LOG_MENU).await?.click().await?;
+    driver.wait_count(CLEAR, 0).await?;
+
+    driver.find_one_by(VIEW_MENU).await?.click().await?;
+    driver.wait_count(VIEW_RAW, 1).await?;
+    driver.wait_count(VIEW_FOLLOW, 1).await?;
+    driver.snapshot("midi-traffic-view-menu").await?;
+
+    // The row and the button are the same switch: pressing the row lights the
+    // button, which is the whole of why the button is kept.
+    driver.find_one_by(VIEW_RAW).await?.click().await?;
+    driver.wait_count(VIEW_RAW, 0).await?;
+
+    ensure!(
+        driver.find_one_by(RAW).await?.attr("aria-pressed").await? == "true",
+        "the Raw button does not say it is on after its menu row was pressed"
+    );
+
+    driver
+        .wait_texts(SAID, ["Ch 1, Note 94 = 127", "Ch 3, Bend = -1176"])
+        .await?;
 
     Ok(())
 }
@@ -1312,7 +1418,7 @@ pub async fn the_log_can_be_cleared_and_the_desk_forgets_it(
     driver.wait_count(LINE, 6).await?;
     driver.wait_count(SOURCE, 2).await?;
 
-    driver.find_one_by(CLEAR).await?.click().await?;
+    monitor_command(driver, LOG_MENU, CLEAR).await?;
 
     driver.wait_count(LINE, 0).await?;
 

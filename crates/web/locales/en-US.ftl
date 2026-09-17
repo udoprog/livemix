@@ -2097,8 +2097,11 @@ midi-monitor-source-count = { $count } messages
 midi-monitor-only-hint = Show only this one. Press again to show everything.
 midi-monitor-clear = Clear log
 midi-monitor-clear-hint = Clear all events from the log.
-midi-monitor-all = Everything
-midi-monitor-all-hint = Show all devices and channels
+midi-monitor-menus-label = Traffic menus
+midi-monitor-log = Log
+midi-monitor-log-hint = What is kept, and whether messages are recorded.
+midi-monitor-view = View
+midi-monitor-view-hint = How messages are shown.
 # On a log line, naming what the desk did with the message.
 midi-answered-hint = This message changed the control. Click to open its mapping.
 midi-answered-off-hint = This mapping is disabled. Click to edit it.

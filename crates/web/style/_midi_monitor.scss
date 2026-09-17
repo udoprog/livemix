@@ -114,16 +114,12 @@
     }
 }
 
-.midi-monitor-bar {
+.midi-monitor-status {
     @include toolbar;
 
     > .form-hint {
         flex: 0 1 auto;
         min-width: 0;
-    }
-
-    > .form-hint:last-of-type {
-        margin-right: auto;
     }
 }
 

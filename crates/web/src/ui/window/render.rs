@@ -284,9 +284,7 @@ impl WindowManager {
                 <MidiMappings {only} tools={self.filter_tools(ctx, kind)} />
             },
             WindowKind::MidiMapping(id) => html! { <MidiMappingConfig {id} /> },
-            WindowKind::MidiMonitor(only) => html! {
-                <MidiMonitor {only} tools={self.filter_tools(ctx, kind)} />
-            },
+            WindowKind::MidiMonitor(only) => html! { <MidiMonitor {only} /> },
             WindowKind::Controllers(only) => html! {
                 <Controllers {only} tools={self.filter_tools(ctx, kind)} />
             },

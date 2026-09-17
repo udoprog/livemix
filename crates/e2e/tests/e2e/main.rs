@@ -711,6 +711,8 @@ e2e::harness! {
         traffic_is_grouped_by_the_device_that_sent_it(midi),
         an_mcu_surface_is_read_in_its_own_vocabulary(mcu),
         the_log_narrows_to_one_source_and_back(midi),
+        clearing_the_filter_gives_back_the_whole_log(midi),
+        the_traffic_window_stands_its_commands_in_its_bar(mcu),
         the_log_can_be_cleared_and_the_desk_forgets_it(midi),
         a_peer_is_joined_with_an_address_and_a_key,
         two_mixers_join_and_say_when_one_goes(peer),

@@ -15,7 +15,7 @@ use crate::components::{
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{OpenWindows, Ticker, WindowKind};
+use crate::ui::{ContextMenu, MenuRow, OpenWindows, Ticker, WindowKind};
 use api::ValueExt;
 
 /// **A stable word for one source**, which is what a browser test finds a row
@@ -225,6 +225,8 @@ pub(crate) enum Msg {
     ShowMapping(api::MidiBindingId),
     ClearState(api::MidiSubject),
     Detach(api::MidiWatchTarget),
+    LogMenu(bool),
+    ViewMenu(bool),
     SetFollow(bool),
     Scrolled,
     Changed,
@@ -237,10 +239,6 @@ pub(crate) struct Props {
     /// held here, so it survives a layout the way a routing filter does.
     #[prop_or_default]
     pub(crate) only: Option<api::MidiSubject>,
-    /// The window's clear-filter square, when `only` is narrowing the events
-    /// shown. Built by the window manager.
-    #[prop_or_default]
-    pub(crate) tools: Vec<RelatedItem>,
 }
 
 pub(crate) struct MidiMonitor {
@@ -264,6 +262,10 @@ pub(crate) struct MidiMonitor {
     follow: bool,
     raw: bool,
     controller_menu: Option<(api::ControllerId, (f64, f64))>,
+    log_menu: bool,
+    view_menu: bool,
+    log_anchor: NodeRef,
+    view_anchor: NodeRef,
     list: NodeRef,
     scroll: bool,
     ticker: Ticker,
@@ -327,6 +329,10 @@ impl Component for MidiMonitor {
             follow: true,
             raw: false,
             controller_menu: None,
+            log_menu: false,
+            view_menu: false,
+            log_anchor: NodeRef::default(),
+            view_anchor: NodeRef::default(),
             list: NodeRef::default(),
             scroll: false,
             ticker,
@@ -431,6 +437,22 @@ impl Component for MidiMonitor {
             }
             Msg::ControllerMenu(at) => {
                 self.controller_menu = at;
+                true
+            }
+            Msg::LogMenu(open) => {
+                if self.log_menu == open {
+                    return false;
+                }
+
+                self.log_menu = open;
+                true
+            }
+            Msg::ViewMenu(open) => {
+                if self.view_menu == open {
+                    return false;
+                }
+
+                self.view_menu = open;
                 true
             }
             Msg::ShowMapping(id) => {
@@ -556,10 +578,7 @@ impl Component for MidiMonitor {
 
         html! {
             <column class="midi-monitor-page">
-                <RelatedToolbar
-                    label={self.l10n.text("window-tools-label")}
-                    items={ctx.props().tools.clone()}
-                />
+                {self.command_bar(ctx, !speaking.is_empty())}
 
                 if let Some(only) = self.only {
                     <FilterBar
@@ -584,70 +603,9 @@ impl Component for MidiMonitor {
                     {sources}
                 </div>
 
-                <div class="midi-monitor-bar">
+                <div class="midi-monitor-status">
                     <span class="form-hint" data-test="midi-monitor-count">{count}</span>
                     {missed}
-
-                    <Toggle
-                        class="toggle-bar"
-                        active={self.raw}
-                        pressed={self.raw}
-                        disabled={speaking.is_empty()}
-                        test="midi-monitor-raw"
-                        title={self.l10n.text("midi-monitor-raw-hint")}
-                        onclick={link.callback(|_: MouseEvent| Msg::ToggleRaw)}
-                    >
-                        {self.l10n.text("midi-monitor-raw")}
-                    </Toggle>
-
-                    <Toggle
-                        class="toggle-bar"
-                        disabled={self.only.is_none()}
-                        test="midi-monitor-all"
-                        title={self.l10n.text("midi-monitor-all-hint")}
-                        onclick={link.callback(|_: MouseEvent| Msg::Only(None))}
-                    >
-                        {self.l10n.text("midi-monitor-all")}
-                    </Toggle>
-
-                    <Toggle
-                        class="toggle-bar"
-                        disabled={self.events.is_empty()}
-                        test="midi-monitor-clear"
-                        title={self.l10n.text("midi-monitor-clear-hint")}
-                        onclick={link.callback(|_: MouseEvent| Msg::Clear)}
-                    >
-                        {self.l10n.text("midi-monitor-clear")}
-                    </Toggle>
-
-                    <Toggle
-                        class="toggle-bar"
-                        active={self.logging()}
-                        pressed={self.logging()}
-                        test="midi-monitor-logging"
-                        title={self.l10n.text("midi-monitor-logging-hint")}
-                        onclick={link.callback(|_: MouseEvent| Msg::ToggleLogging)}
-                    >
-                        {self.l10n.text("midi-monitor-logging")}
-                    </Toggle>
-
-                    <Toggle
-                        class="toggle-bar"
-                        active={self.follow}
-                        pressed={self.follow}
-                        test="midi-monitor-follow"
-                        title={self.l10n.text("midi-monitor-follow-hint")}
-                        onclick={link.callback({
-                            let follow = self.follow;
-                            move |_: MouseEvent| Msg::SetFollow(!follow)
-                        })}
-                    >
-                        <icon
-                            name={if self.follow { "pause" } else { "play" }}
-                            class="toggle-glyph"
-                        />
-                        <span>{self.l10n.text("midi-monitor-follow")}</span>
-                    </Toggle>
                 </div>
 
                 <div
@@ -671,6 +629,163 @@ impl Component for MidiMonitor {
 }
 
 impl MidiMonitor {
+    /// **The bar above the traffic.** Two menus of what this window can be
+    /// asked to do, and beside them the two switches that keep a button as
+    /// well as a row: raw because it rewrites what every line says, and follow
+    /// because the window turns it off by itself the moment somebody scrolls
+    /// off the bottom of the log. A state that changes without being asked has
+    /// to be readable without opening anything. Logging keeps no button: it
+    /// records to the desk, off screen, and changes nothing here.
+    fn command_bar(&self, ctx: &Context<Self>, speaks: bool) -> Html {
+        let link = ctx.link();
+
+        let items = vec![
+            RelatedItem {
+                test: "midi-monitor-log",
+                icon: "document-text",
+                tooltip: self.l10n.text("midi-monitor-log-hint"),
+                label: Some(self.l10n.text("midi-monitor-log")),
+                opens: true,
+                node_ref: self.log_anchor.clone(),
+                onpress: link.callback(|_: MouseEvent| Msg::LogMenu(true)),
+                ..Default::default()
+            },
+            RelatedItem {
+                test: "midi-monitor-view",
+                icon: "eye",
+                tooltip: self.l10n.text("midi-monitor-view-hint"),
+                label: Some(self.l10n.text("midi-monitor-view")),
+                opens: true,
+                node_ref: self.view_anchor.clone(),
+                onpress: link.callback(|_: MouseEvent| Msg::ViewMenu(true)),
+                ..Default::default()
+            },
+            RelatedItem {
+                test: "midi-monitor-raw",
+                icon: "hashtag",
+                tooltip: self.l10n.text("midi-monitor-raw-hint"),
+                pressed: Some(self.raw),
+                disabled: !speaks,
+                onpress: link.callback(|_: MouseEvent| Msg::ToggleRaw),
+                ..Default::default()
+            },
+            RelatedItem {
+                test: "midi-monitor-follow",
+                icon: "viewfinder-circle",
+                tooltip: self.l10n.text("midi-monitor-follow-hint"),
+                pressed: Some(self.follow),
+                onpress: link.callback({
+                    let follow = self.follow;
+                    move |_: MouseEvent| Msg::SetFollow(!follow)
+                }),
+                ..Default::default()
+            },
+        ];
+
+        html! {
+            <>
+                <RelatedToolbar label={self.l10n.text("midi-monitor-menus-label")} {items} />
+                {self.log_menu(ctx)}
+                {self.view_menu(ctx, speaks)}
+            </>
+        }
+    }
+
+    /// **What can be done to the log itself**: throwing away what the desk is
+    /// holding, and whether it records what arrives at all. Clearing is left
+    /// standing and dimmed over an empty log rather than left out, so the menu
+    /// is the same shape whether or not anything has been heard.
+    fn log_menu(&self, ctx: &Context<Self>) -> Html {
+        if !self.log_menu {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+
+        html! {
+            <ContextMenu
+                icon="document-text"
+                prompt={self.l10n.text("midi-monitor-log")}
+                anchor={self.log_anchor.clone()}
+                on_close={link.callback(|()| Msg::LogMenu(false))}
+            >
+                <menu-group>
+                    {MenuRow::new(
+                        "midi-monitor-clear",
+                        "trash",
+                        self.l10n.text("midi-monitor-clear-hint"),
+                        self.l10n.text("midi-monitor-clear"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::LogMenu(false), Msg::Clear]
+                        }),
+                    )
+                    .danger()
+                    .disabled(self.events.is_empty())
+                    .render()}
+                    {MenuRow::new(
+                        "midi-monitor-logging",
+                        "pencil",
+                        self.l10n.text("midi-monitor-logging-hint"),
+                        self.l10n.text("midi-monitor-logging"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::LogMenu(false), Msg::ToggleLogging]
+                        }),
+                    )
+                    .toggle(self.logging())
+                    .render()}
+                </menu-group>
+            </ContextMenu>
+        }
+    }
+
+    /// **How the traffic is read.** Both rows stand a button in the bar as
+    /// well; this is where they are found by name rather than by glyph.
+    fn view_menu(&self, ctx: &Context<Self>, speaks: bool) -> Html {
+        if !self.view_menu {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+
+        html! {
+            <ContextMenu
+                icon="eye"
+                prompt={self.l10n.text("midi-monitor-view")}
+                anchor={self.view_anchor.clone()}
+                on_close={link.callback(|()| Msg::ViewMenu(false))}
+            >
+                <menu-group>
+                    {MenuRow::new(
+                        "midi-monitor-view-raw",
+                        "hashtag",
+                        self.l10n.text("midi-monitor-raw-hint"),
+                        self.l10n.text("midi-monitor-raw"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::ViewMenu(false), Msg::ToggleRaw]
+                        }),
+                    )
+                    .toggle(self.raw)
+                    .disabled(!speaks)
+                    .render()}
+                    {MenuRow::new(
+                        "midi-monitor-view-follow",
+                        "viewfinder-circle",
+                        self.l10n.text("midi-monitor-follow-hint"),
+                        self.l10n.text("midi-monitor-follow"),
+                        link.batch_callback({
+                            let follow = self.follow;
+                            move |_: MouseEvent| {
+                                vec![Msg::ViewMenu(false), Msg::SetFollow(!follow)]
+                            }
+                        }),
+                    )
+                    .toggle(self.follow)
+                    .render()}
+                </menu-group>
+            </ContextMenu>
+        }
+    }
+
     /// Take what the server answered with.
     fn take(&mut self, response: api::MidiMonitorResponse) -> bool {
         let reset = self.events.begin_response(response.next, &mut self.after);
