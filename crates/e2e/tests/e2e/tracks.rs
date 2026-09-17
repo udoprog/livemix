@@ -10046,13 +10046,18 @@ pub async fn import_failures_mark_both_upload_surfaces(
     driver
         .wait_count("[data-test='library-import']:not([disabled])", 1)
         .await?;
+    // The valid config import from the first half of this test is already a
+    // library recording -- placing a take on a lane lists it in the library
+    // beside one laid on no lane -- so the row this import adds is the second,
+    // and a count of one here would be the count before it arrives.
+    driver.wait_count("[data-test='library-row']", 1).await?;
     driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
     driver
         .find_one_by(LIBRARY_FILE)
         .await?
         .send_keys(&valid_library.display().to_string())
         .await?;
-    driver.wait_count("[data-test='library-row']", 1).await?;
+    driver.wait_count("[data-test='library-row']", 2).await?;
     driver
         .wait_count("[data-test='library-pending-import']", 2)
         .await?;
