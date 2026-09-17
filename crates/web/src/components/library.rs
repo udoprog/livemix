@@ -121,6 +121,7 @@ pub(crate) enum Msg {
     ProjectOpened(ProjectId, api::ProjectResponse),
     ProjectRenamed(ProjectId, api::ProjectResponse),
     ProjectRemoved(ProjectId, api::ProjectResponse),
+    TracksChanged,
 }
 
 #[derive(Clone, PartialEq)]
@@ -275,6 +276,7 @@ pub(crate) struct Library {
     confirm_remove_project: Option<ProjectId>,
     project_anchors: HashMap<ProjectId, (NodeRef, NodeRef)>,
     project_problems: HashMap<ProjectId, AttrValue>,
+    recording: bool,
 }
 
 impl Library {
@@ -1079,6 +1081,11 @@ impl Library {
     /// **Whether any lane is still writing a take.** Read the same way the
     /// desk reads it when it refuses an open, so the control that greys and
     /// the refusal behind it agree about when opening is available.
+    ///
+    /// Asked once per lane change and kept, rather than asked while drawing: a
+    /// take being written reports itself many times a second, and a redraw on
+    /// each of those restarts the fade the greyed control is drawn with, so it
+    /// never arrives anywhere.
     fn lane_is_recording(&self) -> bool {
         self.global
             .tracks()
@@ -1130,7 +1137,7 @@ impl Library {
         let (open_anchor, remove_anchor) =
             self.project_anchors.get(&id).cloned().unwrap_or_default();
         let busy = self.busy_projects.contains(&id);
-        let recording = self.lane_is_recording();
+        let recording = self.recording;
         let open_blocked = busy || recording;
         let open_label = self.l10n.text(if recording {
             "library-project-open-recording"
@@ -1778,7 +1785,7 @@ impl Component for Library {
             _player_loading: global.on_player_loading(ctx.link().callback(|()| Msg::Changed)),
             _recording_problems: global
                 .on_recording_problems(ctx.link().callback(|()| Msg::Changed)),
-            _tracks: global.on_tracks(ctx.link().callback(|_| Msg::Changed)),
+            _tracks: global.on_tracks(ctx.link().callback(|_| Msg::TracksChanged)),
             _projects: global.on_projects(ctx.link().callback(|()| Msg::RefreshProjects)),
             global,
             _global_handle,
@@ -1838,7 +1845,10 @@ impl Component for Library {
             confirm_remove_project: None,
             project_anchors: HashMap::new(),
             project_problems: HashMap::new(),
+            recording: false,
         };
+
+        library.recording = library.lane_is_recording();
 
         if let Some((id, _)) = library.open_windows.history_of() {
             library.expanded_history.insert(id);
@@ -1854,6 +1864,12 @@ impl Component for Library {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::Changed => true,
+            Msg::TracksChanged => {
+                let recording = self.lane_is_recording();
+                let changed = self.recording != recording;
+                self.recording = recording;
+                changed
+            }
             Msg::OperationsChanged => {
                 let ids: Vec<_> = self
                     .expanded_history

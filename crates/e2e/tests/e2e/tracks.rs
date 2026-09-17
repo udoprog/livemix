@@ -2848,6 +2848,7 @@ pub async fn open_greys_out_while_a_lane_is_recording(
         .wait_count(&format!("{PROJECT_OPEN}.disabled"), 0)
         .await?;
     ensure!(driver.find_one_by(PROJECT_OPEN).await?.enabled().await?);
+    driver.snapshot("library-project-open-live").await?;
 
     driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
     driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
@@ -2856,7 +2857,6 @@ pub async fn open_greys_out_while_a_lane_is_recording(
     driver
         .wait_count(&format!("{PROJECT_OPEN}.disabled"), 1)
         .await?;
-    driver.snapshot("library-project-open-recording").await?;
 
     let open = driver.find_one_by(PROJECT_OPEN).await?;
     ensure!(
@@ -2869,6 +2869,22 @@ pub async fn open_greys_out_while_a_lane_is_recording(
         reason.contains("Stop recording"),
         "the greyed press does not say why it is unavailable: {reason:?}"
     );
+
+    // The class alone is not the greying: the stylesheet fades a disabled
+    // press, and the fade has to arrive. A row redrawn on every frame of the
+    // take being written restarts it from the top each time, which leaves a
+    // control that is refused, marked and still drawn at full strength.
+    driver
+        .wait_until("the greyed open press to finish fading", async || {
+            let now = driver
+                .computed(&driver.find_one_by(PROJECT_OPEN).await?, "", "opacity")
+                .await?;
+
+            Ok(now.parse::<f64>().is_ok_and(|now| now <= 0.5))
+        })
+        .await?;
+
+    driver.snapshot("library-project-open-recording").await?;
 
     // Stopping gives it back rather than leaving the row greyed for good.
     driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
@@ -2924,9 +2940,12 @@ pub async fn a_project_refused_mid_recording_says_so_on_its_row(
     driver.find_one_by(PROJECT_OPEN).await?.click().await?;
     driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
 
-    // The lane starts writing a take, which is what the desk refuses over.
-    driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
-    driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
+    // The lane starts writing a take, which is what the desk refuses over. The
+    // warning covers the page while it is up, so the transport is reached the
+    // way a pair of hands would reach it -- arm, then roll, from the keyboard.
+    let body = driver.find_one_by("body").await?;
+    body.send_keys("r").await?;
+    body.send_keys(" ").await?;
     driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
 
     driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
