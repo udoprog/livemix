@@ -10881,12 +10881,7 @@ pub async fn the_editor_still_names_the_open_project_after_a_restart(
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
     driver.wait_count(PROJECT_NONE, 1).await?;
 
-    driver
-        .find_one_by(PROJECT_FIELD)
-        .await?
-        .send_keys("Night set")
-        .await?;
-    driver.find_one_by(PROJECT_SAVE).await?.click().await?;
+    save_project_as(driver, "Night set").await?;
     driver.wait_count(PROJECT_CARD, 1).await?;
 
     wait_project_bar(driver, "Night set").await?;
