@@ -41,15 +41,6 @@ impl AudioBackendKind {
         }
     }
 
-    /// One line for the settings page, under the name.
-    pub const fn description(self) -> &'static str {
-        match self {
-            Self::PipeWire => "A node in the PipeWire graph, patched from the desk.",
-            Self::Wasapi => "Windows audio endpoints, opened in shared mode.",
-            Self::Null => "Run the mixer with nowhere to send the sound.",
-        }
-    }
-
     /// What this backend can do, so a client can say what it cannot.
     pub const fn capabilities(self) -> BackendCapabilities {
         match self {
