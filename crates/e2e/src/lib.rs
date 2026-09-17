@@ -498,6 +498,19 @@ macro_rules! common {
         }
 
         /// Wait until exactly `expected` nodes match `by`.
+        ///
+        /// **Exact equality, polled, starting immediately -- which is a trap
+        /// directly after an action.** A call whose `expected` is the count that
+        /// was already on screen is answered by the very first poll, before the
+        /// action it is meant to be checking can have landed, so it asserts only
+        /// that the page has not caught up yet. It stays green for months and
+        /// then turns into a hard timeout the first time anything, however
+        /// unrelated, makes the page a few milliseconds slower to lay out --
+        /// and blames that change. Where the count is supposed to have *changed*,
+        /// read it before the action and say so with [`Self::wait_count_from`],
+        /// which refuses the degenerate case instead of passing it. Plain
+        /// `wait_count` belongs where a count is being established rather than
+        /// changed: a page just loaded, a selector first asserted.
         pub async fn wait_count(&self, by: impl IntoBy, expected: usize) -> Result<()> {
             let by = by.into_by();
 
@@ -506,6 +519,53 @@ macro_rules! common {
             self.wait_until(format_args!("{by} to match {expected} nodes"), async || {
                 Ok(self.find_all(by.clone()).await?.len() == expected)
             })
+            .await
+        }
+
+        /// How many nodes match `by` right now, without waiting for any
+        /// particular number of them. The before-read [`Self::wait_count_from`]
+        /// asks for.
+        #[inline]
+        pub async fn count(&self, by: impl IntoBy) -> Result<usize> {
+            Ok(self.find_all(by.into_by()).await?.len())
+        }
+
+        /// Wait until exactly `expected` nodes match `by`, having been told the
+        /// `before` count that the action in between was supposed to change.
+        ///
+        /// **The before-read is the whole point.** [`Self::wait_count`] cannot
+        /// tell "the action landed" apart from "the action has not started",
+        /// because both of those look exactly like the number it was given; this
+        /// can, because it knows which number meant "not yet". When `before`
+        /// already equals `expected` it refuses outright rather than passing on
+        /// the first poll, so the assertion that verifies nothing fails loudly
+        /// the day it is written instead of years later on somebody else's
+        /// change. Take `before` with [`Self::count`] immediately before the
+        /// action -- at the top of the test it is a different question, and
+        /// anything landing in between makes it a lie.
+        pub async fn wait_count_from(
+            &self,
+            by: impl IntoBy,
+            before: usize,
+            expected: usize,
+        ) -> Result<()> {
+            let by = by.into_by();
+
+            ensure!(
+                before != expected,
+                "Waiting for {by} to match {expected} nodes verifies nothing: \
+                 {expected} is also the count read before the action, so the \
+                 first poll agrees whether or not the action has landed. Assert \
+                 the count this action is supposed to produce, or if it really \
+                 is meant to leave the count alone, assert what it did change.",
+            );
+
+            tracing::trace!(?by, before, expected, "Waiting for count to change");
+
+            self.wait_until(
+                format_args!("{by} to go from {before} to {expected} nodes"),
+                async || Ok(self.find_all(by.clone()).await?.len() == expected),
+            )
             .await
         }
 
