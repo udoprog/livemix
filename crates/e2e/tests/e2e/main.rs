@@ -313,6 +313,7 @@ e2e::harness! {
         a_device_narrows_the_window_and_stays_narrowed(graph),
     },
     rta::{
+        the_analyzer_gives_its_height_to_its_plot,
         the_analyzer_opens_when_a_strip_is_analyzed,
         the_analyzer_lists_its_sources_while_the_plot_waits,
         a_source_is_filtered_out_of_the_plot_without_being_turned_off,

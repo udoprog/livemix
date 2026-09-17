@@ -438,3 +438,67 @@ pub async fn the_plots_readout_is_drawn_for_its_scrim_and_not_for_the_desk(
 
     Ok(())
 }
+
+/// The plot itself, and the window's own float button. A docked analyzer holds
+/// its plot at a fixed height, so the room the bands around it take only shows
+/// once the window is floating and the plot is the part that stretches.
+const RTA_PLOT_WRAP: &str = "[data-window='rta'] .rta-plot-wrap";
+const RTA_FLOAT: &str = "[data-window='rta'] [data-test='window-float']";
+const RTA_MAXIMIZE: &str = "[data-window='rta'] [data-test='window-maximize']";
+
+/// Not an assertion -- a way to look. Puts the analyzer up, floats it and fills
+/// the screen with it, and writes a frame saying how tall the plot came out at.
+/// The question the frame answers is how much of the window the plot gets once
+/// the readings and the analyzer settings are no longer standing in bands
+/// around it, and the plot is what an analyzer is for. See `E2E_SHOTS`.
+#[tracing::instrument(skip_all)]
+pub async fn the_analyzer_gives_its_height_to_its_plot(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.find_one_by(PORT_ANALYZE).await?.click().await?;
+    driver.wait_count(RTA_WINDOW, 1).await?;
+    driver.wait_count(RTA_PANEL, 1).await?;
+
+    let docked = driver.find_one_by(RTA_PLOT_WRAP).await?.rect().await?;
+
+    tracing::info!(
+        height = docked.height,
+        "the height the plot came out at while docked"
+    );
+
+    driver.snapshot("rta-height-docked").await?;
+
+    driver.press_nth(RTA_FLOAT, 0).await?;
+    driver.press_nth(RTA_MAXIMIZE, 0).await?;
+
+    driver
+        .wait_until("the plot to have taken the floating window", async || {
+            Ok(driver
+                .find_one_by(RTA_PLOT_WRAP)
+                .await?
+                .rect()
+                .await?
+                .height
+                > docked.height)
+        })
+        .await?;
+
+    let floating = driver.find_one_by(RTA_PLOT_WRAP).await?.rect().await?;
+
+    tracing::info!(
+        height = floating.height,
+        "the height the plot came out at while floating"
+    );
+
+    driver.snapshot("rta-height-floating").await?;
+
+    Ok(())
+}
