@@ -350,6 +350,14 @@ impl Tracks {
     /// choice is what to put in it, not how wide to make it. What goes in it is
     /// what the pane is showing and the presses that are the pane's own, with
     /// the keyboard as a strip down its inner edge where it meets the roll.
+    ///
+    /// **The keyboard stops where the velocity strip starts, and both read the
+    /// same `$velocity-lane` clamp**, which is why `--editor-velocity` is named
+    /// at all. The two resolve that clamp's percentage against different boxes -
+    /// the keyboard against this head, the strip against the take's part - so
+    /// they agree only while the head and the roll column are the same height.
+    /// They are, because the grid gives both the same row; a padding added to
+    /// one of them alone would pull the keyboard off the strip.
     fn editor_head(
         &self,
         ctx: &Context<Self>,

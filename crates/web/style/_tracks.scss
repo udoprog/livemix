@@ -592,13 +592,15 @@ $take-band: $padding-lg;
     }
 }
 
+$velocity-lane: clamp(20px, 30%, 48px);
+
 .tracks-part {
     position: absolute;
     top: 0;
     bottom: 0;
     overflow: hidden;
 
-    --velocity-lane: clamp(20px, 30%, 48px);
+    --velocity-lane: #{$velocity-lane};
 }
 
 .tracks-shadow {
@@ -716,7 +718,7 @@ $take-band: $padding-lg;
 }
 
 .tracks-editor {
-    --editor-velocity: 48px;
+    --editor-velocity: #{$velocity-lane};
     --editor-keys: 3rem;
 
     flex: 1 1 auto;
@@ -793,10 +795,6 @@ $take-band: $padding-lg;
     white-space: nowrap;
     text-overflow: ellipsis;
     color: $hint-color;
-}
-
-.tracks-editor .tracks-part {
-    --velocity-lane: var(--editor-velocity);
 }
 
 .tracks-keys {
