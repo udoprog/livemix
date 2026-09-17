@@ -15,13 +15,15 @@ use web_sys::{DragEvent, HtmlElement, HtmlInputElement, KeyboardEvent, MouseEven
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Confirm, TextInput, track_name, when};
+use crate::components::{
+    BarHost, Confirm, RelatedItem, RelatedToolbar, TextInput, track_name, when,
+};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{FluentValue, L10n, args};
 use crate::state::recording_player_target;
 use crate::ui::{
-    ContextMenu, MenuItem, OpenWindows, ProblemMark, RecordingProgress, SizeWatch, press,
+    ContextMenu, MenuItem, MenuRow, OpenWindows, ProblemMark, RecordingProgress, SizeWatch, press,
 };
 
 /// Below this, the entity table's columns cannot hold what they are asked to
@@ -104,13 +106,11 @@ pub(crate) enum Msg {
     RemoveRecording(RecordingId),
     Removed(RecordingId, api::RemoveRecordingResponse),
     Menu(Option<(RecordingId, (f64, f64))>),
+    FileMenu(bool),
     Reveal(RecordingId),
     Revealed(RecordingId),
     RefreshProjects,
     Projects(Option<api::ProjectsResponse>),
-    SetNewProject(String),
-    SaveProject,
-    ProjectSaved(api::SaveProjectResponse),
     ArmOpenProject(Option<ProjectId>),
     OpenProject(ProjectId),
     BeginRenameProject(Option<ProjectId>),
@@ -210,7 +210,14 @@ impl Drop for ImportTransfer {
 }
 
 #[derive(Properties, Clone, PartialEq)]
-pub(crate) struct Props {}
+pub(crate) struct Props {
+    /// The place the window's chrome leaves for this page's menus, inside the
+    /// one band it draws above the page. Held by the window manager, which
+    /// alone owns that band. Empty where this page is not standing in a
+    /// window, and the row then draws a band of its own.
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
+}
 
 pub(crate) struct Library {
     _operations: crate::state::Listener<()>,
@@ -263,12 +270,12 @@ pub(crate) struct Library {
     revealing: HashSet<RecordingId>,
     confirm_remove: Option<RecordingId>,
     menu: Option<(RecordingId, (f64, f64))>,
+    file_menu: bool,
+    file_anchor: NodeRef,
     _projects: crate::state::Listener<()>,
     projects: Rc<Vec<api::LibraryProject>>,
     projects_loading: bool,
     projects_failed: bool,
-    new_project: String,
-    saving_project: bool,
     editing_project: Option<ProjectId>,
     project_name: String,
     busy_projects: HashSet<ProjectId>,
@@ -1226,22 +1233,9 @@ impl Library {
     /// project names recordings and does not hold them, so the two lists are
     /// separate things to browse.
     fn projects_section(&self, ctx: &Context<Self>) -> Html {
-        let link = ctx.link();
-        let saveable = !self.new_project.trim().is_empty() && !self.saving_project;
-
         html! {
             <section class="library-projects" data-test="library-projects">
                 <h2 class="library-projects-heading">{self.l10n.text("library-projects")}</h2>
-                <form class="library-toolbar" data-test="library-save-project-form" onsubmit={link.callback(|event: SubmitEvent| { event.prevent_default(); Msg::SaveProject })}>
-                    <input class="input-text" type="text" data-test="library-project-field" aria-label={self.l10n.text("library-project-name")} placeholder={self.l10n.text("library-project-name-placeholder")} value={self.new_project.clone()} oninput={link.callback(|event: InputEvent| Msg::SetNewProject(event.target_unchecked_into::<HtmlInputElement>().value()))} />
-                    <button type="submit" class={classes!("btn", "btn-primary", (!saveable).then_some("disabled"))} disabled={!saveable} aria-busy={self.saving_project.to_string()} data-test="library-save-project" title={self.l10n.text("library-project-save-hint")}>
-                        {operation_icon("bookmark-square", self.saving_project)}
-                        <span>{self.l10n.text("library-project-save")}</span>
-                    </button>
-                    <button type="button" class={classes!("btn", self.projects_loading.then_some("disabled"))} disabled={self.projects_loading} aria-busy={self.projects_loading.to_string()} data-test="library-projects-refresh" title={self.l10n.text("library-projects-refresh")} aria-label={self.l10n.text("library-projects-refresh")} onclick={link.callback(|_: MouseEvent| Msg::RefreshProjects)}>
-                        {operation_icon("arrow-path", self.projects_loading)}
-                    </button>
-                </form>
                 <div class="library-list" data-test="library-projects-list">
                     if self.projects_failed {
                         <p class="library-empty" role="alert" data-test="library-projects-failed">{self.l10n.text("library-projects-load-failed")}</p>
@@ -1252,6 +1246,142 @@ impl Library {
                     }
                 </div>
             </section>
+        }
+    }
+
+    /// Where an import lands: the folder being browsed, or the unfiled heap
+    /// when nothing narrows the list.
+    fn import_destination(&self) -> String {
+        if self.filter.is_empty() {
+            self.l10n.text("library-unfiled").to_string()
+        } else {
+            self.filter.clone()
+        }
+    }
+
+    /// Whether a file is on its way to becoming a recording. A failed one is
+    /// not: it is sitting in the list waiting to be retried or dismissed, and
+    /// it must not hold the next import back.
+    fn importing(&self) -> bool {
+        self.pending_imports
+            .iter()
+            .any(|pending| !matches!(pending.stage, ImportStage::Failed(_)))
+    }
+
+    /// **The window's one menu**, standing in the band its chrome leaves
+    /// above the page rather than in a band of the page's own.
+    ///
+    /// This window used to carry two rows of buttons, one over each list, and
+    /// not one press on either acted on the row it stood over: importing,
+    /// making a folder and rereading a list are all things the window does.
+    /// They read as list controls only because of where they sat.
+    ///
+    /// Saving a project is deliberately not here. The tracks editor owns that
+    /// now: it shows the timeline a save writes and says which project the
+    /// save lands on, and this window can do neither. What stays is the
+    /// project list itself -- opening, renaming and removing -- which is this
+    /// window's own job and is already per-row.
+    fn command_bar(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+
+        let items = vec![RelatedItem {
+            test: "library-file",
+            icon: "document",
+            tooltip: self.l10n.text("library-file-hint"),
+            label: Some(self.l10n.text("library-file")),
+            opens: true,
+            node_ref: self.file_anchor.clone(),
+            onpress: link.callback(|_: MouseEvent| Msg::FileMenu(true)),
+            ..Default::default()
+        }];
+
+        html! {
+            <>
+                <RelatedToolbar
+                    label={self.l10n.text("library-menus-label")}
+                    host={ctx.props().menus.clone()}
+                    {items}
+                />
+                {self.file_menu(ctx)}
+            </>
+        }
+    }
+
+    /// **What the window can do, under one word.**
+    ///
+    /// Import wears where it will land. The destination follows whichever
+    /// folder is being browsed, so it is a different answer from one press to
+    /// the next, and a take filed somewhere unexpected is tedious to find
+    /// again. It is read here rather than from a band because the answer is
+    /// only wanted at the moment of pressing, and because a folder somebody
+    /// named is as long as they made it -- which a band a docked window is
+    /// only a fifth of a workspace wide has no room for.
+    ///
+    /// The two rereads name their list. Both used to say only Refresh, told
+    /// apart by which row they sat in, and there are no rows to sit in now.
+    fn file_menu(&self, ctx: &Context<Self>) -> Html {
+        if !self.file_menu {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+        let importing = self.importing();
+
+        html! {
+            <ContextMenu
+                icon="document"
+                prompt={self.l10n.text("library-file")}
+                anchor={self.file_anchor.clone()}
+                on_close={link.callback(|()| Msg::FileMenu(false))}
+            >
+                <menu-group>
+                    <MenuItem
+                        test="library-import"
+                        busy={importing}
+                        disabled={importing}
+                        title={self.l10n.msg("library-import", &args([("folder", self.import_destination())]))}
+                        onclick={link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::Import]
+                        })}
+                    >
+                        <icon name="arrow-up-tray" class="menu-glyph" />
+                        <span>{self.l10n.text("library-import-label")}</span>
+                        <span class="library-import-target" data-test="library-import-target">
+                            {self.import_destination()}
+                        </span>
+                    </MenuItem>
+                    {MenuRow::new(
+                        "library-new-folder-action",
+                        "folder-plus",
+                        self.l10n.text("library-new-folder-hint"),
+                        self.l10n.text("library-new-folder"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::BeginCreateFolder]
+                        }),
+                    ).opens().render()}
+                </menu-group>
+
+                <menu-group>
+                    {MenuRow::new(
+                        "library-refresh",
+                        "arrow-path",
+                        self.l10n.text("library-refresh-hint"),
+                        self.l10n.text("library-refresh"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::Refresh]
+                        }),
+                    ).busy(self.loading).disabled(self.loading).render()}
+                    {MenuRow::new(
+                        "library-projects-refresh",
+                        "arrow-path",
+                        self.l10n.text("library-projects-refresh-hint"),
+                        self.l10n.text("library-projects-refresh"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::RefreshProjects]
+                        }),
+                    ).busy(self.projects_loading).disabled(self.projects_loading).render()}
+                </menu-group>
+            </ContextMenu>
         }
     }
 
@@ -1833,11 +1963,11 @@ impl Component for Library {
             revealing: HashSet::new(),
             confirm_remove: None,
             menu: None,
+            file_menu: false,
+            file_anchor: NodeRef::default(),
             projects: Rc::new(Vec::new()),
             projects_loading: false,
             projects_failed: false,
-            new_project: String::new(),
-            saving_project: false,
             editing_project: None,
             project_name: String::new(),
             busy_projects: HashSet::new(),
@@ -1922,32 +2052,6 @@ impl Component for Library {
                     None => self.projects_failed = true,
                 }
 
-                true
-            }
-            Msg::SetNewProject(name) => {
-                self.new_project = name;
-                true
-            }
-            Msg::SaveProject => {
-                let name = self.new_project.trim().to_owned();
-
-                if name.is_empty() || self.saving_project {
-                    return false;
-                }
-
-                self.saving_project = true;
-                self.global
-                    .save_project(name, ctx.link().callback(Msg::ProjectSaved));
-                true
-            }
-            Msg::ProjectSaved(response) => {
-                self.saving_project = false;
-
-                if !response.project_id.is_empty() {
-                    self.new_project = String::new();
-                }
-
-                self.ask_projects(ctx);
                 true
             }
             Msg::ArmOpenProject(id) => {
@@ -2276,6 +2380,10 @@ impl Component for Library {
             Msg::Menu(menu) => {
                 self.folder_menu = None;
                 self.menu = menu;
+                true
+            }
+            Msg::FileMenu(open) => {
+                self.file_menu = open;
                 true
             }
             Msg::Reveal(id) => {
@@ -2634,38 +2742,19 @@ impl Component for Library {
         let link = ctx.link();
         let shown = self.recordings.iter().collect::<Vec<_>>();
         let shown_pending = self.pending_imports.iter().collect::<Vec<_>>();
-        let importing = self
-            .pending_imports
-            .iter()
-            .any(|pending| !matches!(pending.stage, ImportStage::Failed(_)));
-        let destination = if self.filter.is_empty() {
-            self.l10n.text("library-unfiled").to_string()
-        } else {
-            self.filter.clone()
-        };
         html! {
             <column class={classes!("library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
-                <div class="library-toolbar">
-                    <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
-                    <button type="button" class={classes!("btn", "btn-primary", importing.then_some("disabled"))} disabled={importing} aria-busy={importing.to_string()} data-test="library-import" title={self.l10n.msg("library-import", &args([("folder", destination.clone())]))} onclick={link.callback(|_: MouseEvent| Msg::Import)}>
-                        {operation_icon("arrow-up-tray", importing)}
-                        <span>{self.l10n.text("library-import-label")}</span>
-                        <span class="library-import-target" data-test="library-import-target">{destination}</span>
-                    </button>
-                    if let Some(problem) = &self.import_problem {
-                        <ProblemMark message={problem.clone()} test="library-import-problem" />
-                    }
-                    <span class="library-toolbar-spacer" />
-                    <button type="button" class="btn" data-test="library-new-folder-action" title={self.l10n.text("library-new-folder")} aria-label={self.l10n.text("library-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>
-                        <icon name="folder-plus" />
-                    </button>
-                    <button type="button" class={classes!("btn", self.loading.then_some("disabled"))} disabled={self.loading} aria-busy={self.loading.to_string()} data-test="library-refresh" title={self.l10n.text("library-refresh")} aria-label={self.l10n.text("library-refresh")} onclick={link.callback(|_: MouseEvent| Msg::Refresh)}>
-                        {operation_icon("arrow-path", self.loading)}
-                    </button>
-                </div>
+                {self.command_bar(ctx)}
+                <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder { {self.folder_editor(ctx)} }
                 {self.projects_section(ctx)}
                 <div class="library-list">
+                    if let Some(problem) = &self.import_problem {
+                        <div class="library-import-alert">
+                            <ProblemMark message={problem.clone()} test="library-import-problem" />
+                            <span>{self.l10n.text("library-import-problem-summary")}</span>
+                        </div>
+                    }
                     <div class="library-browser" data-test="library-table">
                         if self.load_failed {
                             <p class="library-empty" role="alert">{self.l10n.text("library-load-failed")}</p>

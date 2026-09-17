@@ -298,7 +298,7 @@ impl WindowManager {
             WindowKind::Logs => html! { <Logs jump={self.open_windows.log_jump_of()} /> },
             WindowKind::Keyboard => html! { <Keyboard /> },
             WindowKind::Player => self.player_body(ctx),
-            WindowKind::Library => html! { <Library /> },
+            WindowKind::Library => html! { <Library menus={self.page_menus(id)} /> },
             WindowKind::Midi(only) => html! {
                 <MidiMappings
                     {only}

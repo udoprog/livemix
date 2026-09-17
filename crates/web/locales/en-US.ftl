@@ -2396,6 +2396,7 @@ library-channels-value = { $count } ch
 library-none = No recordings yet.
 library-folder-empty = Empty folder
 library-new-folder = New folder
+library-new-folder-hint = Make a folder to file recordings into.
 library-new-folder-placeholder = Folder name
 library-folder-name = Folder name
 library-folder-save = Save folder
@@ -2405,6 +2406,7 @@ library-remove-folder = Remove folder
 library-remove-folder-hint = Move recordings to Unfiled. Audio files are kept.
 library-used-on = Used on { $tracks }
 library-refresh = Refresh library
+library-refresh-hint = Read the recordings again from the desk.
 library-loading = Loading recordings...
 library-load-failed = Could not load recordings. Try refreshing.
 library-empty-hint = Import audio to get started.
@@ -2432,10 +2434,14 @@ library-copy-path-action = Copy path
 library-reveal-action = Show in folder
 library-fix-action = Fix
 library-menu = Recording actions
+library-menus-label = Library menus
+library-file = File
+library-file-hint = Import audio, make a folder, and reread what the desk holds.
 library-import = Import audio into { $folder }
 library-import-label = Import
 library-import-pending = Importing...
 library-import-failed = Import failed
+library-import-problem-summary = An import failed. The file is listed below with what went wrong.
 library-import-retry = Try this import again
 library-importing =
     { $count ->
@@ -2511,9 +2517,6 @@ library-remove-refused-failed = Could not remove this recording.
 # hold them.
 library-projects = Projects
 library-project-name = Project name
-library-project-name-placeholder = Project name
-library-project-save = Save
-library-project-save-hint = Save what is on the timeline under this name.
 library-project-unnamed = Untitled project
 library-project-summary = { $tracks ->
         [one] 1 lane
@@ -2522,8 +2525,9 @@ library-project-summary = { $tracks ->
         [one] 1 take
        *[other] { $takes } takes
     }, saved { $saved }
-library-projects-none = No projects yet. Name what is on the timeline and save it.
+library-projects-none = No projects yet. Save what is on the timeline from the tracks editor and it will be listed here.
 library-projects-refresh = Refresh projects
+library-projects-refresh-hint = Read the saved projects again from the desk.
 library-projects-load-failed = Could not read the projects.
 library-project-open = Open
 library-project-open-recording = Stop recording before opening a project.
