@@ -202,6 +202,8 @@ impl Component for ControllerMenu {
                     )}
                 </menu-group>
                 if ports {
+                    <separator />
+
                     <menu-group>
                         {control}
                         {feedback}

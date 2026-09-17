@@ -142,7 +142,11 @@ impl Tracks {
                     ).render()}
                 </menu-group>
 
+                <separator />
+
                 {selection}
+
+                <separator />
 
                 <menu-group>
                     {MenuRow::new(
@@ -160,6 +164,8 @@ impl Tracks {
                         link.batch_callback(|_: MouseEvent| vec![Msg::EditMenu(false), Msg::Paste]),
                     ).disabled(self.clipboard.is_empty()).render()}
                 </menu-group>
+
+                <separator />
 
                 <menu-group>
                     {MenuRow::new(
@@ -235,6 +241,8 @@ impl Tracks {
                         }),
                     ).toggle(self.follow).render()}
                 </menu-group>
+
+                <separator />
 
                 <menu-group>
                     {MenuRow::new(

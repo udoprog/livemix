@@ -10955,6 +10955,7 @@ pub async fn the_timeline_commands_are_reached_from_the_file_edit_and_view_menus
 
     driver.find_one_by(FILE_MENU).await?.click().await?;
     driver.wait_count(PROJECT_EXPORT_TAKES, 1).await?;
+    driver.snapshot("tracks-project-menu").await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count(PROJECT_EXPORT_TAKES, 0).await?;
 

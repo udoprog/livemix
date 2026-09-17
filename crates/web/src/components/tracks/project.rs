@@ -95,6 +95,8 @@ impl Tracks {
                     </MenuItem>
                 </menu-group>
 
+                <separator />
+
                 <menu-group>
                     {MenuRow::new(
                         "tracks-project-export",

@@ -1319,6 +1319,9 @@ impl Library {
     ///
     /// The two rereads name their list. Both used to say only Refresh, told
     /// apart by which row they sat in, and there are no rows to sit in now.
+    ///
+    /// The rule splits acting on the library from rereading it, which is the
+    /// difference between a press that changes something and one that does not.
     fn file_menu(&self, ctx: &Context<Self>) -> Html {
         if !self.file_menu {
             return Html::default();
@@ -1365,6 +1368,8 @@ impl Library {
                     ).opens().render()}
                 </menu-group>
 
+                <separator />
+
                 <menu-group>
                     {MenuRow::new(
                         "library-refresh",
@@ -1389,6 +1394,9 @@ impl Library {
         }
     }
 
+    /// **What one recording offers.** The rule fences the rows that only look
+    /// at the file off from the ones that rewrite or retire it, so a press
+    /// that cannot be taken back is never the neighbour of one that can.
     fn card_menu(&self, ctx: &Context<Self>) -> Html {
         let Some((id, at)) = self.menu else {
             return html! {};
@@ -1426,6 +1434,9 @@ impl Library {
                     <MenuItem test="library-copy-path" label={self.l10n.text("tracks-take-copy-path")} title={self.l10n.text("tracks-take-copy-path")} onclick={link.callback({ let path = self.path(&recording.file); move |_| { crate::ui::copy(&path); Msg::Menu(None) } })}><icon name="clipboard-document" />{self.l10n.text("library-copy-path-action")}</MenuItem>
                     <MenuItem test="library-reveal" disabled={revealing} busy={revealing} title={self.l10n.text("tracks-take-reveal")} onclick={link.callback(move |_| Msg::Reveal(id))}>{operation_icon("folder-open", revealing)}{self.l10n.text("library-reveal-action")}</MenuItem>
                 </menu-group>
+
+                <separator />
+
                 <menu-group>
                     if let Some(check) = self.checks.get(&id) {
                         if check.needs_rewrite {

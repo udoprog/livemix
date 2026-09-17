@@ -1924,6 +1924,8 @@ impl Config {
             html! { <menu-group>{row.render()}</menu-group> }
         });
 
+        let split = import.is_some().then(|| html! { <separator /> });
+
         html! {
             <ContextMenu
                 icon="document"
@@ -1932,6 +1934,7 @@ impl Config {
                 on_close={link.callback(|()| Msg::FileMenu(false))}
             >
                 {import}
+                {split}
                 {remove}
             </ContextMenu>
         }

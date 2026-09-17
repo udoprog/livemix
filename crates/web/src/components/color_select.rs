@@ -213,6 +213,8 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
                         }
                     </menu-group>
 
+                    <separator />
+
                     <menu-group>
                         <MenuItem
                             test="colour-roll"
