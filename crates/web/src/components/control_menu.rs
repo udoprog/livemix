@@ -434,31 +434,29 @@ impl ControlMenu {
                     at={(aim.x, aim.y)}
                     on_close={link.callback(|()| Msg::Close)}
                 >
-                    <menu-group data-test="control-menu-range">
-                        if let Some((reads, low, high)) = reads {
-                            <menu-note>{self.l10n.msg(
-                                "control-midi-range-reading",
-                                &args([
-                                    ("mapping", reads),
-                                    ("low", low.to_string()),
-                                    ("high", high.to_string()),
-                                ]),
-                            )}</menu-note>
-                        }
+                    if let Some((reads, low, high)) = reads {
+                        <menu-note>{self.l10n.msg(
+                            "control-midi-range-reading",
+                            &args([
+                                ("mapping", reads),
+                                ("low", low.to_string()),
+                                ("high", high.to_string()),
+                            ]),
+                        )}</menu-note>
+                    }
 
-                        <MenuItem
-                            test="control-midi-range-done"
-                            title={self.l10n.text("control-midi-range-done-hint")}
-                            onclick={link.callback(|_: MouseEvent| Msg::EditRange(None))}
-                        >
-                            <icon
-                                name="arrows-pointing-out"
-                                class="menu-glyph"
-                                aria-hidden="true"
-                            />
-                            <span>{self.l10n.text("control-midi-range-done")}</span>
-                        </MenuItem>
-                    </menu-group>
+                    <MenuItem
+                        test="control-midi-range-done"
+                        title={self.l10n.text("control-midi-range-done-hint")}
+                        onclick={link.callback(|_: MouseEvent| Msg::EditRange(None))}
+                    >
+                        <icon
+                            name="arrows-pointing-out"
+                            class="menu-glyph"
+                            aria-hidden="true"
+                        />
+                        <span>{self.l10n.text("control-midi-range-done")}</span>
+                    </MenuItem>
                 </ContextMenu>
             };
         }

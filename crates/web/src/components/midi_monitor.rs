@@ -721,31 +721,29 @@ impl MidiMonitor {
                 anchor={self.log_anchor.clone()}
                 on_close={link.callback(|()| Msg::LogMenu(false))}
             >
-                <menu-group>
-                    {MenuRow::new(
-                        "midi-monitor-clear",
-                        "trash",
-                        self.l10n.text("midi-monitor-clear-hint"),
-                        self.l10n.text("midi-monitor-clear"),
-                        link.batch_callback(|_: MouseEvent| {
-                            vec![Msg::LogMenu(false), Msg::Clear]
-                        }),
-                    )
-                    .danger()
-                    .disabled(self.events.is_empty())
-                    .render()}
-                    {MenuRow::new(
-                        "midi-monitor-logging",
-                        "pencil",
-                        self.l10n.text("midi-monitor-logging-hint"),
-                        self.l10n.text("midi-monitor-logging"),
-                        link.batch_callback(|_: MouseEvent| {
-                            vec![Msg::LogMenu(false), Msg::ToggleLogging]
-                        }),
-                    )
-                    .toggle(self.logging())
-                    .render()}
-                </menu-group>
+                {MenuRow::new(
+                    "midi-monitor-clear",
+                    "trash",
+                    self.l10n.text("midi-monitor-clear-hint"),
+                    self.l10n.text("midi-monitor-clear"),
+                    link.batch_callback(|_: MouseEvent| {
+                        vec![Msg::LogMenu(false), Msg::Clear]
+                    }),
+                )
+                .danger()
+                .disabled(self.events.is_empty())
+                .render()}
+                {MenuRow::new(
+                    "midi-monitor-logging",
+                    "pencil",
+                    self.l10n.text("midi-monitor-logging-hint"),
+                    self.l10n.text("midi-monitor-logging"),
+                    link.batch_callback(|_: MouseEvent| {
+                        vec![Msg::LogMenu(false), Msg::ToggleLogging]
+                    }),
+                )
+                .toggle(self.logging())
+                .render()}
             </ContextMenu>
         }
     }
@@ -766,34 +764,32 @@ impl MidiMonitor {
                 anchor={self.view_anchor.clone()}
                 on_close={link.callback(|()| Msg::ViewMenu(false))}
             >
-                <menu-group>
-                    {MenuRow::new(
-                        "midi-monitor-view-raw",
-                        "hashtag",
-                        self.l10n.text("midi-monitor-raw-hint"),
-                        self.l10n.text("midi-monitor-raw"),
-                        link.batch_callback(|_: MouseEvent| {
-                            vec![Msg::ViewMenu(false), Msg::ToggleRaw]
-                        }),
-                    )
-                    .toggle(self.raw)
-                    .disabled(!speaks)
-                    .render()}
-                    {MenuRow::new(
-                        "midi-monitor-view-follow",
-                        "viewfinder-circle",
-                        self.l10n.text("midi-monitor-follow-hint"),
-                        self.l10n.text("midi-monitor-follow"),
-                        link.batch_callback({
-                            let follow = self.follow;
-                            move |_: MouseEvent| {
-                                vec![Msg::ViewMenu(false), Msg::SetFollow(!follow)]
-                            }
-                        }),
-                    )
-                    .toggle(self.follow)
-                    .render()}
-                </menu-group>
+                {MenuRow::new(
+                    "midi-monitor-view-raw",
+                    "hashtag",
+                    self.l10n.text("midi-monitor-raw-hint"),
+                    self.l10n.text("midi-monitor-raw"),
+                    link.batch_callback(|_: MouseEvent| {
+                        vec![Msg::ViewMenu(false), Msg::ToggleRaw]
+                    }),
+                )
+                .toggle(self.raw)
+                .disabled(!speaks)
+                .render()}
+                {MenuRow::new(
+                    "midi-monitor-view-follow",
+                    "viewfinder-circle",
+                    self.l10n.text("midi-monitor-follow-hint"),
+                    self.l10n.text("midi-monitor-follow"),
+                    link.batch_callback({
+                        let follow = self.follow;
+                        move |_: MouseEvent| {
+                            vec![Msg::ViewMenu(false), Msg::SetFollow(!follow)]
+                        }
+                    }),
+                )
+                .toggle(self.follow)
+                .render()}
             </ContextMenu>
         }
     }

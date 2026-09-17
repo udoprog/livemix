@@ -69,7 +69,7 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
             anchor={props.anchor.clone()}
             on_close={props.on_close.clone()}
         >
-            <menu-group>{ for kinds }</menu-group>
+            { for kinds }
         </ContextMenu>
     }
 }

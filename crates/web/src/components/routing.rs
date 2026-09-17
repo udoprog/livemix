@@ -2993,67 +2993,65 @@ impl Routing {
                 at={(x, y)}
                 on_close={link.callback(|()| Msg::LineMenu(None))}
             >
-                <menu-group>
-                    if let Some(onclick) = only_effect {
-                        <MenuItem test="routing-only-effect" {onclick}>
-                            <icon name="funnel" class="menu-glyph" aria-hidden="true" />
-                            <span>{self.l10n.text("routing-only-effect")}</span>
-                        </MenuItem>
-                    }
-
-                    <MenuItem test="routing-line-config" onclick={settings}>
-                        <icon name="cog-6-tooth" class="menu-glyph" aria-hidden="true" />
-                        <span>{self.l10n.text("routing-line-config")}</span>
+                if let Some(onclick) = only_effect {
+                    <MenuItem test="routing-only-effect" {onclick}>
+                        <icon name="funnel" class="menu-glyph" aria-hidden="true" />
+                        <span>{self.l10n.text("routing-only-effect")}</span>
                     </MenuItem>
-                    if let Some((onclick, label, icon)) = rules {
-                        <MenuItem test="routing-line-rules" {onclick}>
-                            <icon name={icon} class="menu-glyph" aria-hidden="true" />
-                            <span>{label}</span>
-                        </MenuItem>
-                    }
-                    if let Some((onclick, watched)) = watch {
-                        <MenuItem
-                            test="routing-watch-midi"
-                            title={self.l10n.text("routing-watch-midi")}
-                            pressed={watched}
-                            {onclick}
-                        >
-                            <icon
-                                name={WindowKind::MidiMonitor(None).icon()} class="menu-glyph"
-                                aria-hidden="true"
-                            />
-                            <span>{self.l10n.text(match watched {
-                                true => "routing-watch-midi-off",
-                                false => "routing-watch-midi-on",
-                            })}</span>
-                        </MenuItem>
-                    }
-                    if let Some(onclick) = inspect {
-                        <MenuItem
-                            test="routing-inspect"
-                            title={self.l10n.text("graph-inspect")}
-                            {onclick}
-                        >
-                            <icon
-                                name={WindowKind::Inspector.icon()} class="menu-glyph"
-                                aria-hidden="true"
-                            />
-                            <span>{self.l10n.text("routing-line-inspect")}</span>
-                        </MenuItem>
-                    }
+                }
 
-                    if removable {
-                        <MenuItem
-                            danger=true
-                            test="routing-line-remove"
-                            node_ref={self.remove_anchor.clone()}
-                            onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
-                        >
-                            <icon name="trash" class="menu-glyph danger" aria-hidden="true" />
-                            <span>{self.l10n.text("routing-line-remove")}</span>
-                        </MenuItem>
-                    }
-                </menu-group>
+                <MenuItem test="routing-line-config" onclick={settings}>
+                    <icon name="cog-6-tooth" class="menu-glyph" aria-hidden="true" />
+                    <span>{self.l10n.text("routing-line-config")}</span>
+                </MenuItem>
+                if let Some((onclick, label, icon)) = rules {
+                    <MenuItem test="routing-line-rules" {onclick}>
+                        <icon name={icon} class="menu-glyph" aria-hidden="true" />
+                        <span>{label}</span>
+                    </MenuItem>
+                }
+                if let Some((onclick, watched)) = watch {
+                    <MenuItem
+                        test="routing-watch-midi"
+                        title={self.l10n.text("routing-watch-midi")}
+                        pressed={watched}
+                        {onclick}
+                    >
+                        <icon
+                            name={WindowKind::MidiMonitor(None).icon()} class="menu-glyph"
+                            aria-hidden="true"
+                        />
+                        <span>{self.l10n.text(match watched {
+                            true => "routing-watch-midi-off",
+                            false => "routing-watch-midi-on",
+                        })}</span>
+                    </MenuItem>
+                }
+                if let Some(onclick) = inspect {
+                    <MenuItem
+                        test="routing-inspect"
+                        title={self.l10n.text("graph-inspect")}
+                        {onclick}
+                    >
+                        <icon
+                            name={WindowKind::Inspector.icon()} class="menu-glyph"
+                            aria-hidden="true"
+                        />
+                        <span>{self.l10n.text("routing-line-inspect")}</span>
+                    </MenuItem>
+                }
+
+                if removable {
+                    <MenuItem
+                        danger=true
+                        test="routing-line-remove"
+                        node_ref={self.remove_anchor.clone()}
+                        onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
+                    >
+                        <icon name="trash" class="menu-glyph danger" aria-hidden="true" />
+                        <span>{self.l10n.text("routing-line-remove")}</span>
+                    </MenuItem>
+                }
                 if self.arm_remove {
                     <Confirm
                         prompt={self.l10n.msg(
@@ -3501,44 +3499,42 @@ impl Routing {
                 at={(x, y)}
                 on_close={link.callback(|()| Msg::AddMenu(None))}
             >
-                <menu-group>
-                    <MenuItem
-                        test="routing-add-port"
-                        onclick={link.callback(move |_: MouseEvent| {
-                            Msg::AddPort(direction, api::Signal::Audio)
-                        })}
-                    >
-                        <icon name="plus" class="menu-glyph" aria-hidden="true" />
-                        <span>{port}</span>
-                    </MenuItem>
-                    <MenuItem
-                        test="routing-add-midi"
-                        onclick={link.callback(move |_: MouseEvent| {
-                            Msg::AddPort(direction, api::Signal::Midi)
-                        })}
-                    >
-                        <icon name="plus" class="menu-glyph" aria-hidden="true" />
-                        <span>{self.l10n.text("routing-add-midi")}</span>
-                    </MenuItem>
-                    <MenuItem
-                        test="routing-add-bus"
-                        onclick={link.callback(move |_: MouseEvent| {
-                            Msg::AddBus(api::Signal::Audio)
-                        })}
-                    >
-                        <icon name="plus" class="menu-glyph" aria-hidden="true" />
-                        <span>{self.l10n.text("routing-add-bus")}</span>
-                    </MenuItem>
-                    <MenuItem
-                        test="routing-add-midi-bus"
-                        onclick={link.callback(move |_: MouseEvent| {
-                            Msg::AddBus(api::Signal::Midi)
-                        })}
-                    >
-                        <icon name="plus" class="menu-glyph" aria-hidden="true" />
-                        <span>{self.l10n.text("routing-add-midi-bus")}</span>
-                    </MenuItem>
-                </menu-group>
+                <MenuItem
+                    test="routing-add-port"
+                    onclick={link.callback(move |_: MouseEvent| {
+                        Msg::AddPort(direction, api::Signal::Audio)
+                    })}
+                >
+                    <icon name="plus" class="menu-glyph" aria-hidden="true" />
+                    <span>{port}</span>
+                </MenuItem>
+                <MenuItem
+                    test="routing-add-midi"
+                    onclick={link.callback(move |_: MouseEvent| {
+                        Msg::AddPort(direction, api::Signal::Midi)
+                    })}
+                >
+                    <icon name="plus" class="menu-glyph" aria-hidden="true" />
+                    <span>{self.l10n.text("routing-add-midi")}</span>
+                </MenuItem>
+                <MenuItem
+                    test="routing-add-bus"
+                    onclick={link.callback(move |_: MouseEvent| {
+                        Msg::AddBus(api::Signal::Audio)
+                    })}
+                >
+                    <icon name="plus" class="menu-glyph" aria-hidden="true" />
+                    <span>{self.l10n.text("routing-add-bus")}</span>
+                </MenuItem>
+                <MenuItem
+                    test="routing-add-midi-bus"
+                    onclick={link.callback(move |_: MouseEvent| {
+                        Msg::AddBus(api::Signal::Midi)
+                    })}
+                >
+                    <icon name="plus" class="menu-glyph" aria-hidden="true" />
+                    <span>{self.l10n.text("routing-add-midi-bus")}</span>
+                </MenuItem>
             </ContextMenu>
         }
     }

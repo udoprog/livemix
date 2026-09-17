@@ -496,7 +496,7 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                     anchor={anchor.clone()}
                     on_close={close}
                 >
-                    <menu-group data-test="address-field-offers">{rows}</menu-group>
+                    {rows}
                 </ContextMenu>
             }
         </span>

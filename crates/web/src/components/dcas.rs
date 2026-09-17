@@ -139,9 +139,7 @@ impl Component for Dcas {
                         at={(x, y)}
                         on_close={link.callback(|()| Msg::AddMenu(None))}
                     >
-                        <menu-group>
-                            {for free}
-                        </menu-group>
+                        {for free}
                     </ContextMenu>
                 }
             </>

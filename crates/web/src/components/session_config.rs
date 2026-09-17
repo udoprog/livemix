@@ -329,17 +329,15 @@ impl SessionConfig {
                 anchor={self.file_anchor.clone()}
                 on_close={link.callback(|()| Msg::FileMenu(false))}
             >
-                <menu-group>
-                    {MenuRow::new(
-                        "session-remove",
-                        "trash",
-                        self.l10n.text("session-remove-hint"),
-                        self.l10n.text("config-remove"),
-                        link.batch_callback(|_: MouseEvent| {
-                            vec![Msg::FileMenu(false), Msg::ArmRemove(true)]
-                        }),
-                    ).danger().render()}
-                </menu-group>
+                {MenuRow::new(
+                    "session-remove",
+                    "trash",
+                    self.l10n.text("session-remove-hint"),
+                    self.l10n.text("config-remove"),
+                    link.batch_callback(|_: MouseEvent| {
+                        vec![Msg::FileMenu(false), Msg::ArmRemove(true)]
+                    }),
+                ).danger().render()}
             </ContextMenu>
         }
     }

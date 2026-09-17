@@ -46,26 +46,24 @@ pub(crate) fn LanguageSelector(props: &Props) -> Html {
 
             if *open {
                 <ContextMenu anchor={anchor.clone()} {on_close}>
-                    <menu-group>
-                        { for Locale::ALL.iter().copied().map(|lang| {
-                            let onselect = props.onselect.clone();
-                            let open = open.clone();
+                    { for Locale::ALL.iter().copied().map(|lang| {
+                        let onselect = props.onselect.clone();
+                        let open = open.clone();
 
-                            let on_click = Callback::from(move |_| {
-                                open.set(false);
-                                onselect.emit(lang);
-                            });
+                        let on_click = Callback::from(move |_| {
+                            open.set(false);
+                            onselect.emit(lang);
+                        });
 
-                            let active = lang == current;
+                        let active = lang == current;
 
-                            html! {
-                                <MenuItem {active} onclick={on_click}>
-                                    <flag code={lang.flag()} class="menu-glyph" />
-                                    <span>{lang.label()}</span>
-                                </MenuItem>
-                            }
-                        }) }
-                    </menu-group>
+                        html! {
+                            <MenuItem {active} onclick={on_click}>
+                                <flag code={lang.flag()} class="menu-glyph" />
+                                <span>{lang.label()}</span>
+                            </MenuItem>
+                        }
+                    }) }
                 </ContextMenu>
             }
         </>

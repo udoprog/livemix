@@ -2778,12 +2778,10 @@ impl Component for Strip {
                     anchor={self.plugin_menu_anchor.clone()}
                     on_close={presses.close_plugin_menu.clone()}
                 >
-                    <menu-group>
-                        <MenuItem danger=true test="plugin-menu-remove" onclick={onremove}>
-                            <icon name="trash" class="menu-glyph danger" />
-                            <span>{self.l10n.text("fx-remove")}</span>
-                        </MenuItem>
-                    </menu-group>
+                    <MenuItem danger=true test="plugin-menu-remove" onclick={onremove}>
+                        <icon name="trash" class="menu-glyph danger" />
+                        <span>{self.l10n.text("fx-remove")}</span>
+                    </MenuItem>
                 </ContextMenu>
             }
         });

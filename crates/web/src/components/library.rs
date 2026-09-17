@@ -1508,14 +1508,12 @@ impl Library {
         let remove = folder.clone();
         html! {
             <ContextMenu at={Some(*at)} on_close={ctx.link().callback(|()| Msg::FolderMenu(None))} prompt={folder.clone()}>
-                <menu-group>
-                    <MenuItem test="library-rename-folder" onclick={ctx.link().callback(move |_| Msg::EditFolder(rename.clone()))}>
-                        <icon name="pencil" />{self.l10n.text("library-rename-folder")}
-                    </MenuItem>
-                    <MenuItem test="library-remove-folder" title={self.l10n.text("library-remove-folder-hint")} onclick={ctx.link().callback(move |_| Msg::RemoveFolder(remove.clone()))}>
-                        <icon name="folder-minus" />{self.l10n.text("library-remove-folder")}
-                    </MenuItem>
-                </menu-group>
+                <MenuItem test="library-rename-folder" onclick={ctx.link().callback(move |_| Msg::EditFolder(rename.clone()))}>
+                    <icon name="pencil" />{self.l10n.text("library-rename-folder")}
+                </MenuItem>
+                <MenuItem test="library-remove-folder" title={self.l10n.text("library-remove-folder-hint")} onclick={ctx.link().callback(move |_| Msg::RemoveFolder(remove.clone()))}>
+                    <icon name="folder-minus" />{self.l10n.text("library-remove-folder")}
+                </MenuItem>
             </ContextMenu>
         }
     }

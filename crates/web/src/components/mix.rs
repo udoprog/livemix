@@ -998,24 +998,22 @@ impl Mix {
                 on_close={link.callback(|()| Msg::ViewMenu(false))}
             >
                 <menu-label>{self.l10n.text("mix-view-groups")}</menu-label>
-                <menu-group>
-                    {group("mix-group-inputs", "mix-group-inputs", config.show_inputs, MixConfig {
-                        show_inputs: !config.show_inputs,
-                        ..config.clone()
-                    })}
-                    {group("mix-group-buses", "mix-group-buses", config.show_buses, MixConfig {
-                        show_buses: !config.show_buses,
-                        ..config.clone()
-                    })}
-                    {group("mix-group-outputs", "mix-group-outputs", config.show_outputs, MixConfig {
-                        show_outputs: !config.show_outputs,
-                        ..config.clone()
-                    })}
-                    {group("mix-group-dcas", "mix-group-dcas", config.show_dcas, MixConfig {
-                        show_dcas: !config.show_dcas,
-                        ..config.clone()
-                    })}
-                </menu-group>
+                {group("mix-group-inputs", "mix-group-inputs", config.show_inputs, MixConfig {
+                    show_inputs: !config.show_inputs,
+                    ..config.clone()
+                })}
+                {group("mix-group-buses", "mix-group-buses", config.show_buses, MixConfig {
+                    show_buses: !config.show_buses,
+                    ..config.clone()
+                })}
+                {group("mix-group-outputs", "mix-group-outputs", config.show_outputs, MixConfig {
+                    show_outputs: !config.show_outputs,
+                    ..config.clone()
+                })}
+                {group("mix-group-dcas", "mix-group-dcas", config.show_dcas, MixConfig {
+                    show_dcas: !config.show_dcas,
+                    ..config.clone()
+                })}
 
                 <menu-label>{self.l10n.text("mix-page-size")}</menu-label>
                 <menu-item class="menu-form">

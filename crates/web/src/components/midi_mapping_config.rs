@@ -845,17 +845,15 @@ impl MidiMappingConfig {
                 anchor={self.file_anchor.clone()}
                 on_close={link.callback(|()| Msg::FileMenu(false))}
             >
-                <menu-group>
-                    {MenuRow::new(
-                        "midi-config-clear",
-                        "trash",
-                        self.l10n.text("midi-clear-cost"),
-                        self.l10n.text("midi-clear"),
-                        link.batch_callback(|_: MouseEvent| {
-                            vec![Msg::FileMenu(false), Msg::ArmClear(true)]
-                        }),
-                    ).danger().render()}
-                </menu-group>
+                {MenuRow::new(
+                    "midi-config-clear",
+                    "trash",
+                    self.l10n.text("midi-clear-cost"),
+                    self.l10n.text("midi-clear"),
+                    link.batch_callback(|_: MouseEvent| {
+                        vec![Msg::FileMenu(false), Msg::ArmClear(true)]
+                    }),
+                ).danger().render()}
             </ContextMenu>
         }
     }

@@ -268,15 +268,13 @@ where
             let menu = self.menu_at.map(|at| {
                 html! {
                     <ContextMenu {at} on_close={link.callback(|()| Msg::Menu(None))}>
-                        <menu-group>
-                            <MenuItem
-                                test="value-field-open"
-                                onclick={link.callback(|_: MouseEvent| Msg::Open)}
-                            >
-                                <icon name="pencil-square" class="menu-glyph" />
-                                <span>{row}</span>
-                            </MenuItem>
-                        </menu-group>
+                        <MenuItem
+                            test="value-field-open"
+                            onclick={link.callback(|_: MouseEvent| Msg::Open)}
+                        >
+                            <icon name="pencil-square" class="menu-glyph" />
+                            <span>{row}</span>
+                        </MenuItem>
                     </ContextMenu>
                 }
             });

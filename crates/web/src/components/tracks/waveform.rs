@@ -1121,7 +1121,7 @@ impl Tracks {
                 on_close={link.callback(|()| Msg::SeamMenu(None))}
             >
                 <menu-label>{self.l10n.text("tracks-crossing-shape")}</menu-label>
-                <menu-group>{for shapes}</menu-group>
+                {for shapes}
             </ContextMenu>
         }
     }

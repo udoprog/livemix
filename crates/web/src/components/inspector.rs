@@ -363,19 +363,17 @@ impl Inspector {
                 anchor={self.view_anchor.clone()}
                 on_close={link.callback(|()| Msg::ViewMenu(false))}
             >
-                <menu-group>
-                    {MenuRow::new(
-                        "inspector-view-bookkeeping",
-                        "hashtag",
-                        self.l10n.text("inspector-bookkeeping-hint"),
-                        self.l10n.text("inspector-bookkeeping"),
-                        link.batch_callback(move |_: MouseEvent| {
-                            vec![Msg::ViewMenu(false), Msg::SetBookkeeping(!bookkeeping)]
-                        }),
-                    )
-                    .toggle(bookkeeping)
-                    .render()}
-                </menu-group>
+                {MenuRow::new(
+                    "inspector-view-bookkeeping",
+                    "hashtag",
+                    self.l10n.text("inspector-bookkeeping-hint"),
+                    self.l10n.text("inspector-bookkeeping"),
+                    link.batch_callback(move |_: MouseEvent| {
+                        vec![Msg::ViewMenu(false), Msg::SetBookkeeping(!bookkeeping)]
+                    }),
+                )
+                .toggle(bookkeeping)
+                .render()}
             </ContextMenu>
         }
     }
