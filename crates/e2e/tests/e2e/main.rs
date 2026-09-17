@@ -411,6 +411,7 @@ e2e::harness! {
         the_inspectors_view_menu_stands_beside_its_switch(graph),
         a_help_bubble_is_held_inside_the_window_that_raised_it,
         a_band_button_is_named_by_the_words_it_shows(desk),
+        a_help_bubble_follows_the_window_it_belongs_to,
     },
     surface::{
         a_rotary_keeps_unfilled_travel_visible_in_both_themes,

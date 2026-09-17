@@ -1198,3 +1198,95 @@ pub async fn a_band_button_is_named_by_the_words_it_shows(
 
     Ok(())
 }
+
+/// **A bubble that is already open follows the window it belongs to.**
+///
+/// Holding it inside that window when it is placed is not enough on its own,
+/// because the desk moves for reasons the reader had nothing to do with: the
+/// browser window is resized, a window opens or closes and the dock re-flows
+/// edge to edge. A bubble left at the place it was given then stands over the
+/// neighbour and reads as the neighbour's, which is the thing being held
+/// against here -- arriving a moment later than the placement it was fixed in.
+///
+/// The bubble is opened by FOCUS rather than by hovering, and that is the
+/// point of the test rather than a convenience: re-flowing the desk moves the
+/// mark out from under a resting pointer, so a hovered bubble would close on
+/// its own. That is correct behaviour and would prove nothing about whether an
+/// open bubble follows.
+#[tracing::instrument(skip_all)]
+pub async fn a_help_bubble_follows_the_window_it_belongs_to(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.set_window_size(DOCKED.0, DOCKED.1).await?;
+
+    driver.open_window("toolbar-settings").await?;
+    driver.wait_count(SETTINGS, 1).await?;
+
+    let marks = format!("{SETTINGS} .form-help");
+
+    ensure!(
+        driver.count(&marks).await? > 0,
+        "the settings window stands no help mark to raise a bubble from"
+    );
+
+    driver.find_nth(&marks, 0).await?.focus().await?;
+    driver.wait_count(BUBBLE, 1).await?;
+
+    let before = driver.find_one_by(SETTINGS).await?.rect().await?;
+    let placed = driver.find_one_by(BUBBLE).await?.rect().await?;
+
+    ensure!(
+        placed.x >= before.x && placed.x + placed.width <= before.x + before.width,
+        "the bubble was not inside its window before anything moved: {}..{} against {}..{}",
+        placed.x,
+        placed.x + placed.width,
+        before.x,
+        before.x + before.width
+    );
+
+    driver.set_window_size(WIDE.0, WIDE.1).await?;
+
+    // If the window does not move there is nothing here to hold, so the move
+    // is waited for rather than assumed.
+    driver
+        .wait_until("the window to move under the open bubble", async || {
+            let now = driver.find_one_by(SETTINGS).await?.rect().await?;
+
+            Ok((now.x - before.x).abs() > 1.0 || (now.width - before.width).abs() > 1.0)
+        })
+        .await?;
+
+    driver.wait_count(BUBBLE, 1).await?;
+
+    let after = driver.find_one_by(SETTINGS).await?.rect().await?;
+
+    // Following is a frame late by design, so it is waited for -- but the
+    // wait's own words would only name what it wanted. The edges last seen are
+    // kept so that a failure says the two runs side by side, which is the form
+    // the defect was reported in.
+    let seen = std::cell::Cell::new((f64::NAN, f64::NAN));
+
+    let followed = driver
+        .wait_until("the bubble to follow its window", async || {
+            let now = driver.find_one_by(BUBBLE).await?.rect().await?;
+
+            seen.set((now.x, now.x + now.width));
+
+            Ok(now.x >= after.x && now.x + now.width <= after.x + after.width)
+        })
+        .await;
+
+    if followed.is_err() {
+        let (left, right) = seen.get();
+
+        bail!(
+            "the bubble stayed at {left}..{right} while its window moved to {}..{}",
+            after.x,
+            after.x + after.width
+        );
+    }
+
+    Ok(())
+}

@@ -93,6 +93,43 @@ pub(crate) fn place_in_window(anchor: &HtmlElement, popover: &HtmlElement) -> Re
     place_within(anchor, popover, bounds)
 }
 
+/// Everything a placement is decided from: where the anchor stands, how big
+/// the popover came out, and the edges it is held inside.
+///
+/// A popover that is already up has to be placed again when any of these
+/// moves, and nothing else moves it. Whoever is watching an open popover
+/// therefore asks this rather than guessing at a narrower signal -- a window
+/// resize moves the edges without moving the anchor, and a reflow inside the
+/// page moves the anchor without resizing anything at all. It lives here so
+/// that a placement which starts reading something new is a placement whose
+/// answer to "has it moved" changes in the same file.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Placement {
+    anchor: (f64, f64, f64, f64),
+    popover: (f64, f64),
+    bounds: (f64, f64, f64, f64),
+}
+
+/// Read what [`place_in_window`] would be deciding from right now.
+pub(crate) fn placement_in_window(
+    anchor: &HtmlElement,
+    popover: &HtmlElement,
+) -> Option<Placement> {
+    let bounds = match window_of(anchor) {
+        Some(bounds) => bounds,
+        None => viewport().ok()?,
+    };
+
+    let trig = anchor.get_bounding_client_rect();
+    let pop = popover.get_bounding_client_rect();
+
+    Some(Placement {
+        anchor: (trig.left(), trig.top(), trig.right(), trig.bottom()),
+        popover: (pop.width(), pop.height()),
+        bounds: (bounds.left, bounds.top, bounds.right, bounds.bottom),
+    })
+}
+
 /// Place `popover` under `anchor` inside `bounds`.
 ///
 /// We measure the *actual* rendered element rather than guessing its size, so

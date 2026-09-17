@@ -6,6 +6,7 @@ use yew::prelude::*;
 
 use crate::ctx::link_ctx;
 use crate::error::ErrorSink;
+use crate::ui::ticker::Ticker;
 use crate::ui::{PortalHost, popover};
 
 #[derive(Properties, PartialEq)]
@@ -57,14 +58,25 @@ struct MarkProps {
 pub(crate) enum Msg {
     Hover(bool),
     Focus(bool),
+    Settle,
 }
+
+/// How often an open bubble asks whether the desk moved under it. A window
+/// re-flows in one step rather than gliding, so this only has to be short
+/// enough that the bubble is never *seen* behind -- but a browser window being
+/// dragged wider re-flows continuously, which is the case that wants a frame
+/// rather than a tenth of a second.
+const SETTLE_MS: i32 = 16;
 
 struct Mark {
     anchor: NodeRef,
     bubble: NodeRef,
     hover: bool,
     focus: bool,
-    placed: Option<(f64, f64)>,
+    placed: Option<popover::Placement>,
+    /// Runs only while the bubble is up: see [`Mark::settle`]. Dropping it
+    /// stops the clock, so closing the bubble and dropping the mark both do.
+    follow: Option<Ticker>,
     errors: ErrorSink,
     portal: PortalHost,
 }
@@ -105,6 +117,52 @@ impl Mark {
 
         self.portal.draw(bubble)
     }
+
+    /// **Put the bubble where it belongs, if that is not where it already is.**
+    ///
+    /// The bubble is open only while the mark is hovered or focused, and the
+    /// desk moves underneath it for reasons the reader had nothing to do with:
+    /// the browser window is resized, a window opens or closes and the dock
+    /// re-flows edge to edge, something above the mark in the page wraps. None
+    /// of those is the reader letting go, so the bubble follows rather than
+    /// closing -- and following means asking, because a moved anchor raises no
+    /// event of its own and re-rendering this mark is not what moved it.
+    ///
+    /// Asking is cheap and writing is not, so the placement is only written
+    /// when one of the things it is decided from has changed. See
+    /// [`popover::Placement`] for what those are.
+    fn settle(&mut self) {
+        if !self.open() {
+            self.placed = None;
+            return;
+        }
+
+        let Some(bubble) = self.bubble.cast::<HtmlElement>() else {
+            return;
+        };
+
+        let Some(anchor) = self.anchor.cast::<HtmlElement>() else {
+            return;
+        };
+
+        // Unreadable rather than unchanged: there is nothing to compute a place
+        // from, and placing would fail for the same reason. Saying so once a
+        // frame for as long as a bubble is up would be worse than waiting for
+        // the next tick to be able to answer.
+        let Some(placement) = popover::placement_in_window(&anchor, &bubble) else {
+            return;
+        };
+
+        if self.placed == Some(placement) {
+            return;
+        }
+
+        self.placed = Some(placement);
+
+        if let Err(e) = popover::place_in_window(&anchor, &bubble) {
+            self.errors.emit(e);
+        }
+    }
 }
 
 impl Component for Mark {
@@ -122,6 +180,7 @@ impl Component for Mark {
             hover: false,
             focus: false,
             placed: None,
+            follow: None,
             errors,
             portal,
         }
@@ -133,36 +192,30 @@ impl Component for Mark {
         match msg {
             Msg::Hover(hover) => self.hover = hover,
             Msg::Focus(focus) => self.focus = focus,
+            // Nothing to draw: the placement is written straight onto the
+            // bubble that is already standing.
+            Msg::Settle => {
+                self.settle();
+                return false;
+            }
         }
 
         was != self.open()
     }
 
-    fn rendered(&mut self, _: &Context<Self>, _: bool) {
-        if !self.open() {
-            self.placed = None;
-            return;
-        }
+    /// The first placement is made here rather than waited for, because the
+    /// bubble is revealed only once it has one -- see `popover::place_within`
+    /// on the flash in the corner that costs. The clock is only for the moves
+    /// that come after.
+    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+        self.settle();
 
-        let Some(bubble) = self.bubble.cast::<HtmlElement>() else {
-            return;
-        };
-
-        let Some(anchor) = self.anchor.cast::<HtmlElement>() else {
-            return;
-        };
-
-        let rect = bubble.get_bounding_client_rect();
-        let size = (rect.width(), rect.height());
-
-        if self.placed == Some(size) {
-            return;
-        }
-
-        self.placed = Some(size);
-
-        if let Err(e) = popover::place_in_window(&anchor, &bubble) {
-            self.errors.emit(e);
+        match (self.open(), self.follow.is_some()) {
+            (true, false) => {
+                self.follow = Some(Ticker::every(ctx, SETTLE_MS, || Msg::Settle));
+            }
+            (false, true) => self.follow = None,
+            _ => (),
         }
     }
 
