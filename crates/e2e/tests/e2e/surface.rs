@@ -25,11 +25,13 @@ const CELL: &str = "[data-test='surface-cell']";
 const CONTROL: &str = "[data-test='control']";
 
 /// Every square no cell covers, drawn only while the surface is unlocked, and
-/// the button that says how many rows there are. It is a `NumberSelect`: the
-/// offered heights are behind it and a field for one that is not on the list is
-/// under those. `ROW_CHOICES` leads with the shortest surface, so the first row
-/// of the menu is asking for two.
+/// the button that says how many rows there are. It stands in the surface's
+/// View menu, which is where the shape of the whole surface is asked for. It is
+/// a `NumberSelect`: the offered heights are behind it and a field for one that
+/// is not on the list is under those. `ROW_CHOICES` leads with the shortest
+/// surface, so the first row of the menu is asking for two.
 const EMPTY: &str = "[data-test='surface-empty']";
+const VIEW: &str = "[data-test='surface-view']";
 const ROWS: &str = "[data-test='surface-rows']";
 const ROWS_CUSTOM: &str = "[data-test='surface-rows-custom']";
 const OPTION: &str = "[data-test='select-option']";
@@ -595,6 +597,16 @@ pub async fn a_control_can_be_added_to_a_surface_that_already_exists(
     Ok(())
 }
 
+/// Put the surface's View menu up, where the shape of the whole surface is
+/// asked for, unless it is already standing.
+async fn open_view(driver: &TestDriver) -> Result<()> {
+    if driver.find_all(By::Css(ROWS)).await?.is_empty() {
+        driver.press_nth(VIEW, 0).await?;
+    }
+
+    driver.wait_count(ROWS, 1).await
+}
+
 /// How many rows a surface reads in is a choice, and it is the session's.
 #[tracing::instrument(skip_all)]
 pub async fn a_surface_reads_in_the_rows_it_is_given(
@@ -614,11 +626,13 @@ pub async fn a_surface_reads_in_the_rows_it_is_given(
 
     driver.wait_count(EMPTY, 8 * 4 - 1).await?;
 
+    open_view(driver).await?;
     driver.press_nth(ROWS, 0).await?;
     driver.snapshot("surface-grid-menu").await?;
     driver.press_nth(OPTION, 0).await?;
     driver.wait_count(EMPTY, 8 * 2 - 1).await?;
 
+    open_view(driver).await?;
     driver.press_nth(ROWS, 0).await?;
     let field = driver.find_one_by(ROWS_CUSTOM).await?;
     field.clear().await?;
@@ -627,9 +641,11 @@ pub async fn a_surface_reads_in_the_rows_it_is_given(
 
     driver.wait_count(OPTION, 0).await?;
 
+    open_view(driver).await?;
     driver.press_nth(ROWS, 0).await?;
     driver.press_nth(OPTION, 0).await?;
     driver.wait_count(EMPTY, 8 * 2 - 1).await?;
+    driver.close_menu().await?;
 
     driver.reload().await?;
     driver.wait_count(SURFACE_WINDOW, 1).await?;

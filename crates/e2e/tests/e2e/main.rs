@@ -152,8 +152,8 @@ e2e::harness! {
         an_unusable_format_leaves_the_default_standing,
     },
     mixer::{
-        hiding_the_bar_falls_back_to_showing_it_only_while_unlocked,
         a_mixer_gives_its_height_to_its_strips,
+        a_group_switched_off_stays_off_across_a_reload,
         a_strip_is_dragged_into_place_without_unlocking(desk),
         receives_give_the_inputs_section_over_and_are_wired_up_in_place,
         every_channel_shows_what_it_sends_to_and_what_feeds_it,

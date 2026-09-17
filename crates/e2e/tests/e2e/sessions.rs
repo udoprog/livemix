@@ -66,11 +66,10 @@ const SESSION_RELATED_RAW: &str = "[data-test='session-related-raw']";
 const COLOUR_SELECT: &str = "[data-window='session'] [data-test='colour-select']";
 const COLOUR_ROLL: &str = "menu [data-test='colour-roll']";
 
-/// The mixer's Edit toggle and the row it reveals. Here because the lock is the
-/// one thing about a mixer that a join has to say something about: it is not
-/// stored, so nothing puts it back.
+/// The mixer's Edit toggle and the empty slot it reveals. Here because the lock
+/// is the one thing about a mixer that a join has to say something about: it is
+/// not stored, so nothing puts it back.
 const EDIT: &str = "[data-test='mix-edit']";
-const EDIT_BAR: &str = "mix-edit-bar";
 const ADD_INPUT: &str = "[data-test='add-input']";
 
 /// What a mixer is called, and where that shows. The name is a `mix[0x…]` row,
@@ -216,7 +215,7 @@ pub async fn rejoining_the_session_already_joined_leaves_the_surface_alone(
     driver.wait_page("page-mix").await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
+    driver.wait_count(ADD_INPUT, 1).await?;
 
     driver.find_one_by(SESSION_SELECT).await?.click().await?;
     driver.wait_count(SESSION_OPTIONS, 1).await?;
@@ -231,7 +230,6 @@ pub async fn rejoining_the_session_already_joined_leaves_the_surface_alone(
         .wait_count("strip[data-target-type='port']", 1)
         .await?;
 
-    driver.wait_count(EDIT_BAR, 1).await?;
     driver.wait_count(ADD_INPUT, 1).await?;
 
     Ok(())
@@ -356,7 +354,7 @@ pub async fn the_surface_a_join_puts_up_can_still_be_worked(
     driver.wait_count(SETTINGS_WINDOW, 1).await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
+    driver.wait_count(ADD_INPUT, 1).await?;
     driver.find_one_by(ADD_INPUT).await?.click().await?;
     driver
         .wait_count("strip[data-target-type='port']", 1)

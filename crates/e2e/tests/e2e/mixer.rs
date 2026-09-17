@@ -23,8 +23,16 @@ const SETTINGS_WINDOW: &str = "[data-window^='mix-settings:']";
 /// The row that backs out of either of the windows menu's two runs.
 const WINDOWS_BACK: &str = "[data-test='toolbar-windows-back']";
 
-/// The row that says what this view shows. Only up while unlocked.
-const EDIT_BAR: &str = "mix-edit-bar";
+/// The mixer's View button and the menu it opens: what this view shows stands
+/// behind a press on the mixer's own toolbar rather than on a band above the
+/// strips, where it cost them the height it stood in.
+const VIEW: &str = "[data-test='mix-view']";
+const MENU: &str = "menu";
+
+/// One group's row in that menu, and the empty slot that says the mixer is
+/// unlocked -- which is what the bar used to be asked for.
+const GROUP_BUSES: &str = "menu [data-test='mix-group-buses']";
+const ADD_INPUT: &str = "[data-test='add-input']";
 
 /// The eye on each strip, which is the same rule: only while unlocked.
 const STRIP_SHOWN: &str = "[data-test='strip-shown']";
@@ -117,68 +125,71 @@ const PAGE_ACTIVE: &str = "[data-test='mix-page'].active";
 const PORT_TOOLS: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 const SEND_TOOLS: &str = "strip[data-target-type='bus-input'] [data-test='strip-menu']";
 
-/// The row that says what this view shows — its name, the group toggles, the
-/// page size — stands by default whether the mixer is locked or not.
-/// Hiding it is offered from inside itself, so it has to stay reachable while
-/// unlocked regardless of the setting it is about to change; only once the
-/// mixer is locked again does hiding it take visible effect, which is the
-/// fallback to the bar's old editing-only behaviour.
+/// Put the mixer's View menu up, unless it already is. Asked rather than
+/// assumed, the way [`TestDriver::choose`] asks: a press aimed at the button
+/// while the menu stands lands on the menu's own catcher and shuts it instead.
+async fn open_view(driver: &TestDriver) -> Result<()> {
+    if driver.find_all(By::Css(MENU)).await?.is_empty() {
+        driver.press_nth(VIEW, 0).await?;
+    }
+
+    driver.wait_count(MENU, 1).await
+}
+
+/// Ask, from that menu, for a page to hold `size` strips.
+async fn page_size(driver: &TestDriver, size: &str) -> Result<()> {
+    open_view(driver).await?;
+    driver.choose("mix-page-size", size).await?;
+    driver.close_menu().await
+}
+
+/// **A group switched off stays off across a reload.** What a view shows is
+/// stored against the session rather than held in the browser, so a mixer with
+/// a group switched off has to come back with it off; that is the whole reason
+/// these switches are worth a menu rather than a fresh answer every time the
+/// page is opened.
+///
+/// It also says the menu stays up while it is being used. Four groups is four
+/// answers to one question, and a menu that shut on the first of them would
+/// make the other three a menu each.
 #[tracing::instrument(skip_all)]
-pub async fn hiding_the_bar_falls_back_to_showing_it_only_while_unlocked(
+pub async fn a_group_switched_off_stays_off_across_a_reload(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const HIDE: &str = "[data-test='mix-bar-name']";
+    let off = format!("{GROUP_BUSES}[aria-pressed='false']");
+    let on = format!("{GROUP_BUSES}[aria-pressed='true']");
 
     driver.wait_page("page-mix").await?;
+    driver.wait_count(BUS_STRIPS, 1).await?;
 
-    // Shown by default, locked or not.
-    driver.wait_count(EDIT_BAR, 1).await?;
+    open_view(driver).await?;
+    driver.wait_count(&on, 1).await?;
+    driver.snapshot("mix-view-menu").await?;
 
-    // The group tabs abbreviate the way the routing matrix's filters do -
-    // short word beside the glyph, whole word on the title - rather than
-    // ellipsizing to an initial.
-    let tab = driver.find_one_by("[data-test='mix-group-inputs']").await?;
-    ensure!(
-        tab.text().await? == "In",
-        "the group tab should carry the short word, not the squeezed long one"
-    );
+    driver.press_nth(GROUP_BUSES, 0).await?;
+    driver.wait_count(BUS_STRIPS, 0).await?;
 
-    driver.context_press_nth(BUS_MENU, 0).await?;
-    driver.wait_count(STRIP_SHOWN, 1).await?;
-    driver.wait_count("[data-test='strip-remove']", 1).await?;
-    driver
-        .wait_count("menu menu-item[data-test='strip-shown']", 1)
-        .await?;
-    driver
-        .wait_count("menu menu-item[data-test='strip-remove']", 1)
-        .await?;
+    // Still up, and now saying the group is off.
+    driver.wait_count(MENU, 1).await?;
+    driver.wait_count(&off, 1).await?;
+    driver.snapshot("mix-view-menu-off").await?;
     driver.close_menu().await?;
 
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(BUS_STRIPS, 0).await?;
 
-    driver.context_press_nth(BUS_MENU, 0).await?;
-    driver.wait_count(STRIP_SHOWN, 1).await?;
-    driver.wait_count("[data-test='strip-remove']", 1).await?;
+    open_view(driver).await?;
+    driver.wait_count(&off, 1).await?;
+
+    driver.press_nth(GROUP_BUSES, 0).await?;
+    driver.wait_count(BUS_STRIPS, 1).await?;
     driver.close_menu().await?;
 
-    // Asking to hide it does not hide it yet: unlocked, the bar (and the
-    // toggle that hides it) stays up regardless of the setting.
-    driver.find_one_by(HIDE).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
-
-    // Locking is what makes it take effect.
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 0).await?;
-
-    // Unlocking again falls back to showing it - the old editing-only
-    // behaviour, now reached by asking for it rather than by default.
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
-
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 0).await?;
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(BUS_STRIPS, 1).await?;
     Ok(())
 }
 
@@ -192,17 +203,14 @@ pub async fn a_strip_is_dragged_into_place_without_unlocking(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // Shown by default, locked or not - only hiding it falls back to the
-    // editing-only behaviour this test is actually about.
-    driver.wait_count(EDIT_BAR, 1).await?;
     driver.wait_count(STRIP_BANDS, 6).await?;
     driver.wait_count(STRIP_HANDLES, 6).await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
+    driver.wait_count(ADD_INPUT, 1).await?;
     driver.wait_count(STRIP_HANDLES, 6).await?;
     driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
+    driver.wait_count(ADD_INPUT, 0).await?;
 
     driver
         .strip_menu(By::XPath(MAIN_BUS_MENU), 0, "sends")
@@ -1681,9 +1689,9 @@ pub async fn removing_a_strip_is_asked_about_from_its_menu(
 
 /// A paged group says which strips are on each page and is turned by pressing
 /// one, beside the strips rather than in the heading above them. The buttons are
-/// a way *between* pages rather than part of the arrangement, so they always
-/// stay once the mixer is locked again - unlike the edit bar, which only
-/// defaults to staying and can be hidden.
+/// a way *between* pages rather than part of the arrangement, so they stay once
+/// the mixer is locked again - unlike the size they page at, which is asked for
+/// in the View menu.
 #[tracing::instrument(skip_all)]
 pub async fn a_paged_group_names_its_pages_beside_the_strips(
     driver: &mut TestDriver,
@@ -1704,11 +1712,7 @@ pub async fn a_paged_group_names_its_pages_beside_the_strips(
 
     driver.wait_count(PAGE, 0).await?;
 
-    driver
-        .find_one_by("[data-test='page-size-4']")
-        .await?
-        .click()
-        .await?;
+    page_size(driver, "4").await?;
 
     driver.wait_texts(PAGE, ["1-4", "5"]).await?;
 
@@ -1719,7 +1723,7 @@ pub async fn a_paged_group_names_its_pages_beside_the_strips(
     driver.wait_count(INPUT_PORTS, 1).await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
+    driver.wait_count(ADD_INPUT, 0).await?;
     driver.wait_count(PAGE, 2).await?;
 
     driver.find_all(By::Css(PAGE)).await?[0].click().await?;
@@ -1749,11 +1753,7 @@ pub async fn a_turned_page_is_remembered_across_a_reload(
         driver.wait_count(INPUT_PORTS, expected).await?;
     }
 
-    driver
-        .find_one_by("[data-test='page-size-4']")
-        .await?
-        .click()
-        .await?;
+    page_size(driver, "4").await?;
 
     driver.wait_texts(PAGE, ["1-4", "5"]).await?;
     driver.find_all(By::Css(PAGE)).await?[1].click().await?;
@@ -4338,7 +4338,7 @@ pub async fn a_mixers_settings_are_behind_its_cog(
     driver.wait_count(SETTINGS_WINDOW, 0).await?;
 
     driver.press_nth(EDIT, 0).await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
+    driver.wait_count(ADD_INPUT, 1).await?;
     driver.wait_count(NAME, 0).await?;
 
     driver.press_nth(SETTINGS_COG, 0).await?;
@@ -4636,7 +4636,7 @@ pub async fn a_midi_channel_stays_configurable_and_greys_only_carrying_nothing(
     driver.wait_page("page-mix").await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(EDIT_BAR, 1).await?;
+    driver.wait_count(ADD_INPUT, 1).await?;
 
     let inputs_before = driver.find_all(By::Css(INPUT_PORTS)).await?.len();
 
