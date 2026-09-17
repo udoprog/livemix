@@ -655,10 +655,7 @@ pub async fn the_inspectors_view_menu_stands_beside_its_switch(
         driver
             .wait_count(&pressed(INSPECTOR_VIEW_ROW, false), 1)
             .await?;
-        driver
-            .press_nth(&scope(INSPECTOR, INSPECTOR_VIEW), 0)
-            .await?;
-        driver.wait_count(MENU, 0).await?;
+        driver.close_menu().await?;
 
         close(driver, INSPECTOR).await?;
     }
