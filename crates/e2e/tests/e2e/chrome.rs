@@ -1,8 +1,10 @@
-//! A way to look at a window's own chrome: the title bar, the window's bar
-//! under it, and the run of squares a page stands beneath that for the windows
-//! most nearly about what is being edited. The question these frames answer is
-//! whether those bands read as part of the window or as strips floating inside
-//! its content, and it is a question only a picture settles.
+//! A way to look at a window's own chrome: the title bar and the window's bar
+//! under it, carrying the window's own menu and, where the page has been moved
+//! across, the page's menus standing ahead of it in that same band. The windows
+//! not moved across yet still stand a second band inside the body, and the
+//! question these frames answer is the same for both: whether a band reads as
+//! part of the window or as a strip floating inside its content. Only a picture
+//! settles it.
 //!
 //! The window's bar is also asserted rather than only looked at, since what it
 //! carries is a menu whose rows come and go with the window they are about.
@@ -20,9 +22,10 @@ const WIDE: (u32, u32) = (2400, 1000);
 /// only one whose toolbar carries the danger square.
 const CONFIG: &str = "[data-window='config']";
 
-/// The mixer itself, whose toolbar stands directly above the edit bar -- the
-/// one place two bars meet, and so the one that says whether the chrome is
-/// distinguishable from a run of controls.
+/// The mixer itself, whose band stands directly above the edit bar -- the one
+/// place two bars meet, and so the one that says whether the chrome is
+/// distinguishable from a run of controls. Its page's menus were moved into
+/// the window's band, so what meets the edit bar is now the one band.
 const MIX: &str = "[data-window^='mix:']";
 
 /// The rules window, a page that pads itself on top of the window's own
@@ -51,10 +54,15 @@ const CONTROLLERS: &str = "[data-window='controllers']";
 /// and so the one that says whether a switch still reads as a switch there.
 const MONITOR: &str = "[data-window='midi-monitor']";
 
-/// A page's own run of squares, as against the window's bar above it. The two
-/// are the same component wearing the same band, so what tells them apart is
-/// which side of the window body they are on.
+/// A page's own run of squares, standing inside the window body as a second
+/// band under the window's own. A page handed the window's band portals its
+/// menus into it and stands none of these at all, so this counts what has not
+/// been moved across yet rather than naming a thing every page has.
 const PAGE_BAR: &str = ".window-body .related-toolbar";
+
+/// Every band of menus a window wears, on whichever side of the body it
+/// stands. A window whose page has been moved across wears exactly one.
+const ANY_BAR: &str = ".related-toolbar";
 
 const MENU: &str = "menu";
 const BAR_MENU: &str = "[data-test='window-bar-menu']";
@@ -104,7 +112,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
                 Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
             })
             .await?;
-        look(driver, SETTINGS, "settings", theme).await?;
+        look(driver, SETTINGS, "settings", theme, false).await?;
 
         let maximize = format!("{SETTINGS} [data-test='window-maximize']");
         driver.press_nth(&maximize, 0).await?;
@@ -116,31 +124,31 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
         driver.wait_count(".window-maximized", 0).await?;
         close(driver, SETTINGS).await?;
 
-        look(driver, MIX, "mix", theme).await?;
+        look(driver, MIX, "mix", theme, true).await?;
 
         driver.strip_menu(PORT_MENU, 0, "config").await?;
         driver.wait_count(CONFIG, 1).await?;
-        look(driver, CONFIG, "config", theme).await?;
+        look(driver, CONFIG, "config", theme, false).await?;
         close(driver, CONFIG).await?;
 
         driver.open_window("toolbar-rules").await?;
         driver.wait_count(RULES, 1).await?;
-        look(driver, RULES, "rules", theme).await?;
+        look(driver, RULES, "rules", theme, false).await?;
         close(driver, RULES).await?;
 
         driver.open_window("toolbar-midi-monitor").await?;
         driver.wait_count(MONITOR, 1).await?;
-        look(driver, MONITOR, "monitor", theme).await?;
+        look(driver, MONITOR, "monitor", theme, true).await?;
         close(driver, MONITOR).await?;
 
         driver.find_one_by(SLOT).await?.click().await?;
         driver.wait_count(PLUGIN, 1).await?;
-        look(driver, PLUGIN, "plugin", theme).await?;
+        look(driver, PLUGIN, "plugin", theme, false).await?;
         close(driver, PLUGIN).await?;
 
         driver.add_surface().await?;
         driver.wait_count(SURFACE, 1).await?;
-        look(driver, SURFACE, "surface", theme).await?;
+        look(driver, SURFACE, "surface", theme, true).await?;
         close(driver, SURFACE).await?;
     }
 
@@ -162,7 +170,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
     driver.set_style(&narrow, "width", "320px").await?;
     driver.set_style(&narrow, "flex", "0 0 320px").await?;
     driver
-        .wait_count(&format!("{MONITOR} {PAGE_BAR}"), 1)
+        .wait_count(&format!("{MONITOR} {ANY_BAR}"), 1)
         .await?;
     driver.snapshot("chrome-monitor-wrapped").await?;
     close(driver, MONITOR).await?;
@@ -253,11 +261,29 @@ pub async fn the_window_menu_is_reached_from_the_window_bar(
     Ok(())
 }
 
-/// One window, at both widths, once its page's own toolbar is actually
-/// standing. The window's bar above it is there from the moment the window is.
-async fn look(driver: &TestDriver, window: &str, name: &str, theme: &str) -> Result<()> {
+/// One window, at both widths, once its menus are actually standing. The
+/// window's bar is there from the moment the window is.
+///
+/// `merged` says whether this window's page has been handed the window's own
+/// band to portal its menus into. A merged window wears one band and stands
+/// nothing inside its body; a window not moved across yet wears the window's
+/// band and a second band of its own under it. Which is which is asked here
+/// rather than assumed, so the file keeps saying how far the move has got.
+async fn look(
+    driver: &TestDriver,
+    window: &str,
+    name: &str,
+    theme: &str,
+    merged: bool,
+) -> Result<()> {
+    let bands = if merged { 1 } else { 2 };
+    let inside = usize::from(!merged);
+
     driver
-        .wait_count(&format!("{window} {PAGE_BAR}"), 1)
+        .wait_count(&format!("{window} {ANY_BAR}"), bands)
+        .await?;
+    driver
+        .wait_count(&format!("{window} {PAGE_BAR}"), inside)
         .await?;
     driver
         .snapshot(&format!("chrome-{name}-docked-{theme}"))
@@ -265,7 +291,7 @@ async fn look(driver: &TestDriver, window: &str, name: &str, theme: &str) -> Res
 
     driver.set_window_size(WIDE.0, WIDE.1).await?;
     driver
-        .wait_count(&format!("{window} {PAGE_BAR}"), 1)
+        .wait_count(&format!("{window} {ANY_BAR}"), bands)
         .await?;
     driver
         .snapshot(&format!("chrome-{name}-wide-{theme}"))
