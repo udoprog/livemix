@@ -606,11 +606,6 @@ impl WindowKind {
         }
     }
 
-    /// Whether the window offers a close button. All of them do.
-    fn closable(self) -> bool {
-        true
-    }
-
     /// The title shown in the window's titlebar.
     fn title(self, global: &Global, l10n: &L10n) -> AttrValue {
         match self {

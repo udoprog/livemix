@@ -93,14 +93,12 @@ impl WindowManager {
             )
         });
 
-        let close = kind.closable().then(|| {
-            row(
-                "window-menu-close",
-                "x-mark",
-                self.l10n.text("window-close"),
-                |aim| Msg::Close(aim.kind),
-            )
-        });
+        let close = row(
+            "window-menu-close",
+            "x-mark",
+            self.l10n.text("window-close"),
+            |aim| Msg::Close(aim.kind),
+        );
 
         Some(html! {
             <ContextMenu
@@ -402,7 +400,7 @@ impl WindowManager {
         });
 
         let on_aux_close = link.batch_callback(move |e: MouseEvent| {
-            (e.button() == MIDDLE_BUTTON && kind.closable()).then(|| {
+            (e.button() == MIDDLE_BUTTON).then(|| {
                 e.prevent_default();
                 Msg::Close(kind)
             })
@@ -486,18 +484,16 @@ impl WindowManager {
             "window-float"
         });
 
-        let close = kind.closable().then(|| {
-            html! {
-                <InlineToggle
-                    class="window-btn"
-                    title={self.l10n.text("window-close")}
-                    test="window-close"
-                    onclick={on_close}
-                >
-                    <icon name="x-mark" />
-                </InlineToggle>
-            }
-        });
+        let close = html! {
+            <InlineToggle
+                class="window-btn"
+                title={self.l10n.text("window-close")}
+                test="window-close"
+                onclick={on_close}
+            >
+                <icon name="x-mark" />
+            </InlineToggle>
+        };
 
         let restore = self.misplaced(kind, &ui).then(|| {
             html! {
@@ -994,7 +990,7 @@ impl WindowManager {
             let onauxclick = ctx.link().batch_callback(move |e: MouseEvent| {
                 e.stop_propagation();
 
-                (e.button() == MIDDLE_BUTTON && kind.closable()).then(|| {
+                (e.button() == MIDDLE_BUTTON).then(|| {
                     e.prevent_default();
                     Msg::Close(kind)
                 })
@@ -1009,23 +1005,21 @@ impl WindowManager {
                 })
             });
 
-            let close = kind.closable().then(|| {
-                html! {
-                    <button
-                        type="button"
-                        class="tab-close"
-                        title={self.l10n.text("window-close")}
-                        data-test="tab-close"
-                        onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
-                        onclick={ctx.link().callback(move |e: MouseEvent| {
-                            e.stop_propagation();
-                            Msg::Close(kind)
-                        })}
-                    >
-                        <icon name="x-mark" aria-hidden="true" />
-                    </button>
-                }
-            });
+            let close = html! {
+                <button
+                    type="button"
+                    class="tab-close"
+                    title={self.l10n.text("window-close")}
+                    data-test="tab-close"
+                    onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
+                    onclick={ctx.link().callback(move |e: MouseEvent| {
+                        e.stop_propagation();
+                        Msg::Close(kind)
+                    })}
+                >
+                    <icon name="x-mark" aria-hidden="true" />
+                </button>
+            };
 
             tabs.push(html! {
                 <row
