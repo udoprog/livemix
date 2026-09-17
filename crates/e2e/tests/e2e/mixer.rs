@@ -4345,6 +4345,14 @@ pub async fn a_mixers_settings_are_behind_its_cog(
     driver.wait_count(SETTINGS_WINDOW, 1).await?;
     driver.wait_count(NAME, 1).await?;
 
+    // Shut it again before asking the row's cog for it. Left open, the count
+    // below is the count already on screen and the row cog -- half of what this
+    // states -- is never actually asked to open anything.
+    driver
+        .press_nth(&format!("{SETTINGS_WINDOW} [data-test='window-close']"), 0)
+        .await?;
+    driver.wait_count(SETTINGS_WINDOW, 0).await?;
+
     driver.open_windows_run("toolbar-mixers").await?;
     driver.press_nth(ROW_COG, 0).await?;
     driver.wait_count(SETTINGS_WINDOW, 1).await?;
