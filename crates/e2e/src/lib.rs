@@ -2259,39 +2259,70 @@ impl TestDriver {
     /// `raise_tab("Rules")` names nothing the moment it is narrowed -- and a
     /// raise that raises nothing leaves the test pressing at whatever window
     /// was in front, to fail several presses later on something unrelated.
+    /// A title is also renamed and translated, neither of which moves the key
+    /// underneath it, so a test that cares WHICH window it raised should ask
+    /// for it by key: [`TestDriver::raise_tab_key`].
     ///
     /// A box wears tabs only while more than one window takes turns in it, so
     /// finding none at all is an answer too, and it is also a failure: the
     /// window asked for is not sharing a box with anything.
     pub async fn raise_tab(&self, name: &str) -> Result<()> {
-        const TABS: &str = ".window-tabs .tab";
+        tracing::trace!(name, "Raising a tabbed window by title");
+        self.raise_tab_by("title", "titled", name).await
+    }
 
-        tracing::trace!(name, "Raising a tabbed window");
+    /// Bring the window whose tab is STAMPED `key` to the front of the box it
+    /// shares, failing with the keys it did find when no tab carries it.
+    ///
+    /// **The key identifies the window; the title only describes it.**
+    /// `render.rs` stamps every tab with `data-tab` from `window_key(kind)` --
+    /// `rules:port:input1`, `mix:0`, `tracks` -- and that string survives the
+    /// three things that move a title out from under a test: narrowing, which
+    /// retitles a window after what it is aimed at; renaming; and translation.
+    ///
+    /// Prefer this wherever raising the WRONG window would still leave the
+    /// test passing. Raising by position does that: `press_nth` on the tabs
+    /// bails when the tab is missing, but a tab added or reordered in the box
+    /// silently raises a different window and nothing fails.
+    pub async fn raise_tab_key(&self, key: &str) -> Result<()> {
+        tracing::trace!(key, "Raising a tabbed window by key");
+        self.raise_tab_by("data-tab", "keyed", key).await
+    }
+
+    /// The raise both of the above are: poll the box until some tab's `attr`
+    /// reads `want`, and fail naming what the tabs did read.
+    ///
+    /// **Polling rather than one scan is deliberate.** A strict failure taken
+    /// from a single scan made before the tabs had rendered would be a new
+    /// flake at every one of these call sites, so the refusal is only spent
+    /// once the wait is genuinely up.
+    async fn raise_tab_by(&self, attr: &str, said: &str, want: &str) -> Result<()> {
+        const TABS: &str = ".window-tabs .tab";
 
         let deadline = time::Instant::now() + self.wait_timeout;
 
         loop {
-            let titles = self.find_all_attrs(TABS, "title").await?;
+            let found = self.find_all_attrs(TABS, attr).await?;
 
-            if let Some(at) = titles.iter().position(|title| title == name) {
+            if let Some(at) = found.iter().position(|one| one == want) {
                 return self.press_nth(TABS, at).await;
             }
 
             if time::Instant::now() >= deadline {
-                let saw = match titles.is_empty() {
+                let saw = match found.is_empty() {
                     true => "no box here wears tabs at all".to_owned(),
                     false => format!(
                         "saw: {}",
-                        titles
+                        found
                             .iter()
-                            .map(|title| format!("{title:?}"))
+                            .map(|one| format!("{one:?}"))
                             .collect::<Vec<_>>()
                             .join(", ")
                     ),
                 };
 
                 bail!(
-                    "Timed out after {:?}: no tab titled {name:?}; {saw}",
+                    "Timed out after {:?}: no tab {said} {want:?}; {saw}",
                     self.wait_timeout
                 );
             }
