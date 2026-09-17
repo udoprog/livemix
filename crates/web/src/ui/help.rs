@@ -77,7 +77,18 @@ impl Mark {
         self.hover || self.focus
     }
 
-    /// The bubble, drawn through the [`PortalHost`] rather than beside the mark.
+    /// The bubble, drawn through the [`PortalHost`] rather than beside the mark,
+    /// and then held to the edges of the window the mark stands in.
+    ///
+    /// Both halves are needed and they pull against each other. The portal is
+    /// what makes the bubble outrank the windows: a floating window carries its
+    /// own `z-index` and the dock carries another, so a bubble left where it is
+    /// written is capped by its window's stacking context and painted under
+    /// whatever window is in front. Overflow is not the reason and never was --
+    /// the bubble is `position: fixed`, so no ancestor clips it either way.
+    /// Reaching the body, though, it is bounded by nothing, and a desk docks its
+    /// windows edge to edge; see `popover::place_in_window` for what that costs
+    /// and what the bound buys back.
     fn bubble(&self, text: &AttrValue, kind: Kind) -> Html {
         if !self.open() {
             return Html::default();
@@ -150,7 +161,7 @@ impl Component for Mark {
 
         self.placed = Some(size);
 
-        if let Err(e) = popover::place(&anchor, &bubble) {
+        if let Err(e) = popover::place_in_window(&anchor, &bubble) {
             self.errors.emit(e);
         }
     }

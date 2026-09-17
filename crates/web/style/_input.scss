@@ -343,7 +343,7 @@ input[type='range']::-moz-range-thumb {
     pointer-events: none;
 
     width: max-content;
-    max-width: min(#{$popover-max-width}, calc(100vw - #{$padding-xl}));
+    max-width: min(#{$popover-max-width}, var(--pop-max-width, calc(100vw - #{$padding-xl})));
     padding: $padding $padding-lg;
 
     font-size: $font-size-sm;

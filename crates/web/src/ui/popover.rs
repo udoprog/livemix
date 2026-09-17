@@ -6,47 +6,128 @@ use crate::error::{CustomContext, Error, Message};
 
 /// The distance a popover stands off the trigger it belongs to.
 const GAP: f64 = 4.0;
-/// How close to the edge of the viewport a popover may come.
+/// How close to the edge of whatever holds it a popover may come.
 const MARGIN: f64 = 8.0;
+/// A window, which is what holds a popover raised from inside one.
+const WINDOW: &str = ".window";
+
+/// The edges a popover is kept inside, in viewport coordinates, which is what
+/// `position: fixed` is measured in whatever the popover is held by.
+struct Bounds {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+impl Bounds {
+    fn width(&self) -> f64 {
+        self.right - self.left
+    }
+}
+
+/// The whole viewport, which is what holds a popover standing for the desk
+/// rather than for anything inside one window.
+fn viewport() -> Result<Bounds, Error> {
+    let win = web_sys::window().context(Message::MissingWindow)?;
+
+    let right = win
+        .inner_width()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .context(Message::ReadingViewport)?;
+
+    let bottom = win
+        .inner_height()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .context(Message::ReadingViewport)?;
+
+    Ok(Bounds {
+        left: 0.0,
+        top: 0.0,
+        right,
+        bottom,
+    })
+}
+
+/// The window `anchor` stands in, when it stands in one at all.
+fn window_of(anchor: &HtmlElement) -> Option<Bounds> {
+    let rect = anchor
+        .closest(WINDOW)
+        .ok()
+        .flatten()?
+        .get_bounding_client_rect();
+
+    Some(Bounds {
+        left: rect.left(),
+        top: rect.top(),
+        right: rect.right(),
+        bottom: rect.bottom(),
+    })
+}
 
 /// Position `popover` just below `anchor`, clamped to the viewport so it stays
-/// on-screen without flipping to the far side. We measure the *actual* rendered
-/// element rather than guessing its size, so wide layouts are placed correctly.
-/// The coordinates are written into CSS custom properties, and the popover is
-/// revealed only once positioned to avoid a first-frame flash in the top-left
-/// corner.
+/// on-screen without flipping to the far side.
 pub(crate) fn place(anchor: &HtmlElement, popover: &HtmlElement) -> Result<(), Error> {
+    place_within(anchor, popover, viewport()?)
+}
+
+/// The same, but held inside the window `anchor` was raised from rather than
+/// inside the viewport, falling back to the viewport for a trigger that stands
+/// in no window.
+///
+/// This is for a popover that explains one window's own contents. Such a thing
+/// is still drawn through the `PortalHost` into the document body, because that
+/// is the only way it outranks a floating window standing in front of the one
+/// that raised it; but being in the body it is bounded by nothing, and a desk
+/// docks its windows edge to edge, so a bubble bounded only by the viewport is
+/// drawn straight over the neighbour and reads as the neighbour's. Holding it
+/// to the raising window's edges is what says which window is talking.
+pub(crate) fn place_in_window(anchor: &HtmlElement, popover: &HtmlElement) -> Result<(), Error> {
+    let bounds = match window_of(anchor) {
+        Some(bounds) => bounds,
+        None => viewport()?,
+    };
+
+    place_within(anchor, popover, bounds)
+}
+
+/// Place `popover` under `anchor` inside `bounds`.
+///
+/// We measure the *actual* rendered element rather than guessing its size, so
+/// wide layouts are placed correctly, and the width `bounds` allows is written
+/// out before that measurement so the element being measured is already the
+/// width it will be drawn at. The coordinates are written into CSS custom
+/// properties, and the popover is revealed only once positioned to avoid a
+/// first-frame flash in the top-left corner.
+fn place_within(anchor: &HtmlElement, popover: &HtmlElement, bounds: Bounds) -> Result<(), Error> {
     let style = popover.style();
 
     style
         .set_property("visibility", "visible")
         .context(Message::PositioningMenu)?;
 
-    let win = web_sys::window().context(Message::MissingWindow)?;
+    let room = (bounds.width() - MARGIN * 2.0).max(0.0);
 
-    let vw = win
-        .inner_width()
-        .ok()
-        .and_then(|v| v.as_f64())
-        .context(Message::ReadingViewport)?;
-
-    let vh = win
-        .inner_height()
-        .ok()
-        .and_then(|v| v.as_f64())
-        .context(Message::ReadingViewport)?;
+    style
+        .set_property("--pop-max-width", &format!("{room}px"))
+        .context(Message::PositioningMenu)?;
 
     let trig = anchor.get_bounding_client_rect();
     let m = popover.get_bounding_client_rect();
 
-    let left = trig.left().min(vw - m.width() - MARGIN).max(MARGIN);
+    let left = trig
+        .left()
+        .min(bounds.right - m.width() - MARGIN)
+        .max(bounds.left + MARGIN);
 
-    let top = if trig.bottom() + m.height() + GAP + MARGIN <= vh {
+    let top = if trig.bottom() + m.height() + GAP + MARGIN <= bounds.bottom {
         trig.bottom() + GAP
-    } else if trig.top() - m.height() - GAP >= MARGIN {
+    } else if trig.top() - m.height() - GAP >= bounds.top + MARGIN {
         trig.top() - m.height() - GAP
     } else {
-        (vh - m.height() - MARGIN).max(MARGIN)
+        (bounds.bottom - m.height() - MARGIN).max(bounds.top + MARGIN)
     };
 
     style
