@@ -1111,10 +1111,9 @@ solo-no-monitors-detail = Mark at least one output as a Monitor in its settings 
 
 layout-title = Layout
 layout-hint = Window positions and sizes are saved in this session.
-layout-hint-detail = Move and resize windows to change the layout, or reset it below.
+layout-hint-detail = Move and resize windows to change the layout, or reset it from File above.
 layout-reset = Reset layout
 layout-reset-hint = Close all windows and restore default dock sizes.
-layout-reset-action = Reset
 
 toolbar-title = Toolbar
 toolbar-hint = Choose which controls appear in the toolbar.
@@ -1297,6 +1296,8 @@ config-dca-connect = Assignments
 config-dca-connect-hint = Strips controlled by this DCA. Click to unassign; add assignments in each strip's settings.
 config-file = File
 session-file = File
+settings-file = File
+settings-file-hint = Reset the window arrangement.
 midi-config-file = File
 midi-config-file-hint = Forget this mapping.
 session-file-hint = Remove this session.

@@ -1065,6 +1065,21 @@ pub async fn the_settings_pages_stand_open_when_there_is_room(
 const CENTER_DOCK: &str = ".window-dock-center";
 const RIGHT_DOCK: &str = ".window-dock-right";
 const LAYOUT_RESET: &str = "[data-test='layout-reset']";
+const SETTINGS_FILE: &str = "[data-test='settings-file']";
+
+/// Reset the arrangement the way somebody sitting there does: from File in the
+/// band the settings window's chrome draws, which is where the command lives
+/// now that it is no longer a button on the layout page.
+async fn reset_layout(driver: &TestDriver, shot: Option<&str>) -> Result<()> {
+    driver.find_one_by(SETTINGS_FILE).await?.click().await?;
+    driver.wait_count(LAYOUT_RESET, 1).await?;
+
+    if let Some(shot) = shot {
+        driver.snapshot(shot).await?;
+    }
+
+    driver.find_one_by(LAYOUT_RESET).await?.click().await
+}
 
 /// **Every window opened from the menu arrives in the centre or on the right**,
 /// as a tab of whatever is already there rather than as a box of its own under
@@ -1077,8 +1092,7 @@ pub async fn an_opened_window_lands_in_the_centre_or_on_the_right(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
-    driver.press_nth(LAYOUT_RESET, 0).await?;
+    reset_layout(driver, None).await?;
 
     driver.wait_count("[data-window='settings']", 0).await?;
 
@@ -1145,8 +1159,7 @@ pub async fn a_reset_forgets_where_a_window_was_put(
     driver.press_nth(FLOAT, 0).await?;
     driver.wait_count(".window-floating", 1).await?;
 
-    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
-    driver.press_nth(LAYOUT_RESET, 0).await?;
+    reset_layout(driver, Some("settings-file-menu")).await?;
     driver.wait_count(SETTINGS_WINDOW, 0).await?;
 
     driver.open_window(SETTINGS_ENTRY).await?;

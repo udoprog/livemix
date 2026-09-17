@@ -35,7 +35,10 @@ use crate::state::GlobalAutostart;
 use crate::state::Listener;
 use crate::theme::{Theme, ThemeConfig};
 use crate::toolbar::{ToolbarConfig, ToolbarItem};
-use crate::ui::{Help, OpenWindows, ProblemMark, SizeWatch, TakeFolder, TakeLocation, WindowKind};
+use crate::ui::{
+    ContextMenu, Help, MenuRow, OpenWindows, ProblemMark, SizeWatch, TakeFolder, TakeLocation,
+    WindowKind,
+};
 
 /// Which page of the settings window is showing.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
@@ -199,6 +202,7 @@ pub(crate) enum Msg {
     ApplyRestart,
     SetSatellite(bool),
     OpenLogs,
+    FileMenu(bool),
     ResetLayout,
     RetiredTakes(Rc<Vec<api::RetiredTake>>, Rc<str>),
     ArmRemoveRetired(Option<RetiredTarget>),
@@ -263,6 +267,8 @@ pub(crate) struct Settings {
     size: SizeWatch,
     narrow: bool,
     standing: bool,
+    file_menu: bool,
+    file_anchor: NodeRef,
     host_menu: bool,
     host_anchor: NodeRef,
     datagram_host_menu: bool,
@@ -371,6 +377,8 @@ impl Component for Settings {
             size: SizeWatch::new(),
             narrow: false,
             standing: false,
+            file_menu: false,
+            file_anchor: NodeRef::default(),
             host_menu: false,
             host_anchor: NodeRef::default(),
             datagram_host_menu: false,
@@ -926,6 +934,10 @@ impl Component for Settings {
                 self.global.open_logs();
                 false
             }
+            Msg::FileMenu(open) => {
+                self.file_menu = open;
+                true
+            }
             Msg::ResetLayout => {
                 props.onresetlayout.emit(());
                 false
@@ -1054,6 +1066,9 @@ impl Component for Settings {
             SettingsTab::Shortcuts => html! { <Shortcuts narrow={self.narrow} /> },
         };
 
+        let mut related = vec![self.file_item(ctx)];
+        related.extend(self.related());
+
         html! {
             <div
                 class={classes!("settings-window", self.standing.then_some("standing"))}
@@ -1062,8 +1077,9 @@ impl Component for Settings {
                 <RelatedToolbar
                     label={self.l10n.text("config-related-label")}
                     host={ctx.props().menus.clone()}
-                    items={self.related()}
+                    items={related}
                 />
+                {self.file_menu(ctx)}
                 <column class="settings-tabs gap-sm">
                     <PageMenu<SettingsTab>
                         {current}
@@ -1103,6 +1119,59 @@ fn retired_refusal_key(refusal: api::ActionRefusal) -> &'static str {
 }
 
 impl Settings {
+    /// **The one word this window's own command stands under**, in the band
+    /// its chrome leaves above the page.
+    fn file_item(&self, ctx: &Context<Self>) -> RelatedItem {
+        RelatedItem {
+            test: "settings-file",
+            icon: "document",
+            tooltip: self.l10n.text("settings-file-hint"),
+            label: Some(self.l10n.text("settings-file")),
+            opens: true,
+            node_ref: self.file_anchor.clone(),
+            onpress: ctx.link().callback(|_: MouseEvent| Msg::FileMenu(true)),
+            ..Default::default()
+        }
+    }
+
+    /// Resetting the arrangement, which was a danger button on the Layout
+    /// page and is the same shape of command the other windows keep under
+    /// File.
+    ///
+    /// It closes every window and puts the docks back, so it is about the
+    /// workspace the settings window happens to be standing in rather than
+    /// about anything the page beneath it stores. On a page it read as one
+    /// more setting, and it was the only press there that nothing on the page
+    /// could undo.
+    fn file_menu(&self, ctx: &Context<Self>) -> Html {
+        if !self.file_menu {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+
+        html! {
+            <ContextMenu
+                icon="document"
+                prompt={self.l10n.text("settings-file")}
+                anchor={self.file_anchor.clone()}
+                on_close={link.callback(|()| Msg::FileMenu(false))}
+            >
+                <menu-group>
+                    {MenuRow::new(
+                        "layout-reset",
+                        "arrow-path",
+                        self.l10n.text("layout-reset-hint"),
+                        self.l10n.text("layout-reset"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::ResetLayout]
+                        }),
+                    ).danger().render()}
+                </menu-group>
+            </ContextMenu>
+        }
+    }
+
     /// The one destination the desk's settings offer: what is actually
     /// stored, whichever page happens to be open. Kept as a single-square
     /// toolbar, matching the run [`Config`](crate::components::Config) draws
@@ -2683,18 +2752,6 @@ impl Settings {
                     ctx.props().theme.theme,
                     ctx.link().callback(Msg::SetTheme),
                     ctx.link().callback(|()| Msg::SetTheme(Theme::default())))}
-
-                {self.field("layout-reset", "layout-reset-hint", html! {
-                    <button
-                        type="button"
-                        class="btn btn-danger"
-                        data-test="layout-reset"
-                        onclick={ctx.link().callback(|_: MouseEvent| Msg::ResetLayout)}
-                    >
-                        <icon name="arrow-path" />
-                        <span>{self.l10n.text("layout-reset-action")}</span>
-                    </button>
-                })}
 
                 {form::heading(&self.l10n, "toolbar-title", None)}
 
