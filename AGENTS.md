@@ -4,40 +4,9 @@ Livemix is a low-latency PipeWire mixer with a SQLite configuration store, a
 WebSocket API, and a Yew/WASM interface. The project is still in development;
 current design decisions take precedence over compatibility with old data.
 
-## Working rules
-
-- Work one task at a time. Inspect the existing code and tests first, and keep
-  related layers and documentation in the same change.
-- Use repository editing tools (apply_patch for source edits); do not splice
-  source with ad-hoc sed, Python, or shell redirection.
-- Add focused tests, especially end-to-end tests for user-visible behavior.
-  The user runs builds and tests, so do not run expensive Cargo commands unless
-  explicitly asked. cargo check and cheap targeted checks are fine.
-- Report what changed, what was checked, and what the user should verify. Do not
-  add Co-Authored-By or session links to commits.
-- Do not stash or discard unexpected edits; assume they belong to the user.
-- Keep documentation short and to the point. Do not remove doctests.
-
-## Building and running
-
-A cold build sometimes dies with `rustc interrupted by SIGSEGV` part-way
-through a dependency. This is not a stack overflow and `RUST_MIN_STACK` does
-not cure it. A cold build crashed with the variable unset and crashed again
-with it at 1GiB, and the hint rustc prints alongside the crash is only ever
-twice the stack it already has, so following that hint raises the number
-forever without ever arriving. Every segfault this machine records, from rustc
-and from unrelated programs alike, faults at an address that is a valid one
-with a single bit cleared, which puts the fault under the toolchain rather than
-in it or in this code. Build again: the crash lands on a different crate each
-time and a repeat usually gets through. Do not raise `RUST_MIN_STACK` in
-response, and do not read one clean cold build as proof that something was
-fixed.
-
-A memtest86+ run on 2026-09-13 found bad memory in this machine, which settles
-the cause. Until the memory is replaced, keep working around it: build again,
-and if the same command crashes twice in a row, build with
-`CARGO_BUILD_JOBS=2`. Fewer jobs use less memory, and on 2026-09-12 that got
-builds through where plain retries had not.
+This file describes what the software is. How work is done on it -- building,
+running, testing, looking at the app, and what a change is expected to carry --
+lives in the livemix kanban board's description, and is not repeated here.
 
 ## Stored configuration
 
