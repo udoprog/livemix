@@ -7554,6 +7554,8 @@ pub async fn a_key_keeps_its_name_in_the_pane_a_person_usually_has(
 
     let row = key.rect().await?.height;
 
+    driver.snapshot("tracks-key-band").await?;
+
     ensure!(
         (8.0..9.0).contains(&row),
         "the pane draws its rows {row:.3}px here, outside the 8px to 9px band this \
