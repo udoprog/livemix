@@ -880,7 +880,9 @@ pub async fn library_imports_are_visible_while_responses_are_delayed(
         .await?;
     driver.snapshot("library-imports-pending").await?;
 
-    driver.wait_count("[data-test='library-row']", 2).await?;
+    driver
+        .wait_count_from("[data-test='library-row']", 0, 2)
+        .await?;
     driver
         .wait_texts("[data-test='library-pending-status']", ["Import failed"])
         .await?;
