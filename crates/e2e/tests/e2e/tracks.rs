@@ -2814,6 +2814,77 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
 
 const PROJECT_PROBLEM: &str = "[data-test='library-project-problem']";
 
+/// **Open is not offered while a lane is writing a take.**
+///
+/// The desk refuses the open outright then -- the timeline cannot be pulled
+/// out from under a running recording -- so the row says so before the press
+/// rather than after it. The greying has to carry the class the stylesheet
+/// greys on and not only the native attribute, or the control sits there
+/// looking pressable and quietly does nothing.
+#[tracing::instrument(skip_all)]
+pub async fn open_greys_out_while_a_lane_is_recording(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const LIBRARY_ENTRY: &str = "toolbar-library";
+    const LIBRARY_WINDOW: &str = "[data-window='library']";
+
+    one_lane(driver).await?;
+
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver.wait_count(PROJECT_NONE, 1).await?;
+
+    driver
+        .find_one_by(PROJECT_FIELD)
+        .await?
+        .send_keys("Empty set")
+        .await?;
+    driver.find_one_by(PROJECT_SAVE).await?.click().await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
+
+    // Nothing is recording yet, so the press is live.
+    driver
+        .wait_count(&format!("{PROJECT_OPEN}.disabled"), 0)
+        .await?;
+    ensure!(driver.find_one_by(PROJECT_OPEN).await?.enabled().await?);
+
+    driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
+    driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+
+    driver
+        .wait_count(&format!("{PROJECT_OPEN}.disabled"), 1)
+        .await?;
+    driver.snapshot("library-project-open-recording").await?;
+
+    let open = driver.find_one_by(PROJECT_OPEN).await?;
+    ensure!(
+        !open.enabled().await?,
+        "the open press is greyed but still takes a press"
+    );
+
+    let reason = open.attr("title").await?;
+    ensure!(
+        reason.contains("Stop recording"),
+        "the greyed press does not say why it is unavailable: {reason:?}"
+    );
+
+    // Stopping gives it back rather than leaving the row greyed for good.
+    driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    driver
+        .wait_count(&format!("{PROJECT_OPEN}.disabled"), 0)
+        .await?;
+
+    driver.find_one_by(PROJECT_OPEN).await?.click().await?;
+    driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
+    driver.close_menu().await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **A project the desk will not open says so on the row that was pressed.**
 ///
 /// A lane still writing a take refuses the whole open -- the timeline cannot
@@ -2821,6 +2892,10 @@ const PROJECT_PROBLEM: &str = "[data-test='library-project-problem']";
 /// read that refusal as an ordinary reply: the busy mark cleared, the list was
 /// asked for again, and somebody who had just agreed to lose their unsaved
 /// work watched nothing happen and had no way to find out why.
+///
+/// Open greys out while anything records, so the only way left to reach the
+/// refusal is the race it stays here for: the warning is already open when a
+/// lane starts writing, and the press that agrees to it arrives too late.
 #[tracing::instrument(skip_all)]
 pub async fn a_project_refused_mid_recording_says_so_on_its_row(
     driver: &mut TestDriver,
@@ -2844,12 +2919,16 @@ pub async fn a_project_refused_mid_recording_says_so_on_its_row(
     driver.wait_count(PROJECT_CARD, 1).await?;
     driver.wait_count(PROJECT_PROBLEM, 0).await?;
 
+    // The warning is open before anything records, which is the only way the
+    // agreeing press can still land after a lane has started writing.
+    driver.find_one_by(PROJECT_OPEN).await?.click().await?;
+    driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
+
     // The lane starts writing a take, which is what the desk refuses over.
     driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
     driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
     driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
 
-    driver.find_one_by(PROJECT_OPEN).await?.click().await?;
     driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
     driver
         .find_one_by(PROJECT_OPEN_CONFIRM)
@@ -2875,7 +2954,13 @@ pub async fn a_project_refused_mid_recording_says_so_on_its_row(
     driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
 
-    // And the row is usable again rather than left marked busy forever.
+    // And the row is not left marked busy forever: it is greyed because a lane
+    // is recording, and stopping gives it back.
+    driver
+        .wait_count(&format!("{PROJECT_OPEN}.disabled"), 1)
+        .await?;
+    driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
     driver
         .wait_count(&format!("{PROJECT_OPEN}.disabled"), 0)
         .await?;

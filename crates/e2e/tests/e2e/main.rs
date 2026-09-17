@@ -607,6 +607,7 @@ e2e::harness! {
         a_rebuild_failure_mark_survives_a_rename,
         removing_an_in_use_recording_warns_before_it_leaves_the_library,
         a_saved_project_replaces_the_timeline_after_a_warning,
+        open_greys_out_while_a_lane_is_recording(internal_audio),
         a_project_refused_mid_recording_says_so_on_its_row(internal_audio),
         the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_one,
     },
