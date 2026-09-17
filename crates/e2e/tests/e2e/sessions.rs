@@ -288,6 +288,7 @@ pub async fn a_removed_session_leaves_the_picker_that_removed_it(
     driver.wait_count(CONFIRM_COST, 0).await?;
     driver.wait_count(SESSION_REMOVE, 0).await?;
     driver.find_one_by(SESSION_FILE).await?.click().await?;
+    driver.snapshot("session-file-menu").await?;
     driver.find_one_by(SESSION_REMOVE).await?.click().await?;
 
     driver.wait_count(CONFIRM_COST, 1).await?;

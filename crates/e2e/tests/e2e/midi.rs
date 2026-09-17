@@ -351,6 +351,7 @@ pub async fn a_mapping_is_built_by_hand_from_the_ghost(
 
     driver.wait_count(MIDI_ROW, 1).await?;
     driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
+    driver.snapshot("midi-config-window").await?;
 
     let enabled = driver
         .find_one_by(CONFIG_ENABLED)
