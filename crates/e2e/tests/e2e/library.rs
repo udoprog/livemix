@@ -75,6 +75,23 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
     driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
 
+    // The card's own menu, which groups looking at the file apart from
+    // rewriting or retiring it. Opened here because this is the first test
+    // with a recording to right-click.
+    driver
+        .find_one_by("[data-test='library-row']")
+        .await?
+        .context_click()
+        .await?;
+    driver
+        .wait_count("[data-test='library-menu-details']", 1)
+        .await?;
+    driver.snapshot("library-recording-menu").await?;
+    driver.close_menu().await?;
+    driver
+        .wait_count("[data-test='library-menu-details']", 0)
+        .await?;
+
     // The destination the menu names follows the folder being browsed.
     driver
         .library_file_command("[data-test='library-new-folder-action']")
