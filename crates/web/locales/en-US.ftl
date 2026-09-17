@@ -373,16 +373,24 @@ control-copy-address = Copy address
 # Arming, and the same button once it is armed. Learning waits for a controller
 # to send something and binds that to this control; it times out on its
 # own, so "cancel" is a way to stop early rather than the only way out.
-# The panic, as the control menu heads it. The bar's own hint says the same
-# thing at length; this is the one line a menu has room for.
+# The panic: what it is called where nothing around it says, and what it does
+# for the mark beside the menu's heading. The bar's own hint says the same thing
+# at length; the hint here is the one line a menu has room for.
+control-midi-panic = Panic
 control-midi-panic-hint = Stop notes and release sustain on all MIDI destinations.
-# The transport, as the control menu heads each of its buttons. Play and stop
-# report which of the two the desk is in, so a button on a controller can be lit
-# by it; a rewind is a press and has nothing to report.
+# The transport, each button named and then explained. Play and stop report
+# which of the two the desk is in, so a button on a controller can be lit by it;
+# a rewind is a press and has nothing to report. Record is the transport's, and
+# is a different control from the strip's record arm above.
+control-play = Play
 control-play-hint = Start playback.
+control-stop = Stop
 control-stop-hint = Stop playback. Return to the starting position if Return on stop is enabled.
+control-transport-record = Record
 control-transport-record-hint = Enable recording. During playback, switch on to punch in or off to punch out.
+control-rewind = Rewind
 control-rewind-hint = Return to the start.
+control-return-on-stop = Return on stop
 control-return-on-stop-hint = Return to the playback start position when stopped.
 # One lane of the track editor. The lane's own mute and solo are about the takes
 # on it and reach no strip.

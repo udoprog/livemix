@@ -160,7 +160,7 @@ impl ControlAddressExt for ControlAddress {
         match self {
             ControlAddress::Strip { strip, control } => read_strip(global, strip.into(), control),
             ControlAddress::Global { control } => {
-                let label = global_label(control).to_owned();
+                let label = l10n.text(global_label(control)).to_string();
 
                 let on = match control {
                     api::GlobalControl::MidiPanic | api::GlobalControl::Rewind => false,
@@ -1677,20 +1677,22 @@ fn write_global(global: &Global, control: api::GlobalControl, position: i32) {
     }
 }
 
-/// What a control of the desk is called.
+/// The message a control of the desk is named by. A key rather than the word
+/// itself: it becomes [`Reading::label`], which is read straight off a surface
+/// cell, so it has to be a word in the language the surface is in.
 pub(crate) fn global_label(control: api::GlobalControl) -> &'static str {
     match control {
-        api::GlobalControl::MidiPanic => "Panic",
-        api::GlobalControl::Play => "Play",
-        api::GlobalControl::Stop => "Stop",
-        api::GlobalControl::Record => "Record",
-        api::GlobalControl::Rewind => "Rewind",
-        api::GlobalControl::ReturnOnStop => "Return on stop",
+        api::GlobalControl::MidiPanic => "control-midi-panic",
+        api::GlobalControl::Play => "control-play",
+        api::GlobalControl::Stop => "control-stop",
+        api::GlobalControl::Record => "control-transport-record",
+        api::GlobalControl::Rewind => "control-rewind",
+        api::GlobalControl::ReturnOnStop => "control-return-on-stop",
     }
 }
 
-/// The hint behind a desk control's name, which is the one half of it the
-/// string table does answer for; see [`global_label`].
+/// The hint behind a desk control's name; see [`global_label`], which answers
+/// with a key from the same family.
 fn global_hint(control: api::GlobalControl) -> &'static str {
     match control {
         api::GlobalControl::MidiPanic => "control-midi-panic-hint",
@@ -1713,10 +1715,33 @@ mod tests {
 
     use crate::components::Flow;
 
+    use crate::l10n::{L10n, Locale};
+
     use super::{
         ControlAddress, ControlAddressExt, ControlStrip, StripControl, StripTarget, Widget,
-        tap_reading,
+        global_hint, global_label, tap_reading,
     };
+
+    /// **Both halves of a desk control's words exist.** The sweep pairs the
+    /// catalog against the keys the sources spell, and these two are built by a
+    /// match rather than spelled at a call, so a variant added to
+    /// [`api::GlobalControl`] without a line in the catalog would reach a
+    /// surface cell as its own key instead. Asserted over every variant, since
+    /// the point is the one the sweep cannot make.
+    #[test]
+    fn every_desk_control_is_named_and_explained() {
+        let l10n = L10n::new(Locale::EN_US);
+
+        for control in api::GlobalControl::ALL {
+            for key in [global_label(control), global_hint(control)] {
+                assert_ne!(
+                    l10n.text(key),
+                    key,
+                    "{control:?} names {key}, which is missing"
+                );
+            }
+        }
+    }
 
     /// **A tap's slot and its words are one fact rather than two.** The slot is
     /// where the control draws and the words are what is read beside it, and a
