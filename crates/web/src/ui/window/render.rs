@@ -271,6 +271,7 @@ impl WindowManager {
             },
             WindowKind::Settings => html! {
                 <Settings
+                    menus={self.page_menus(id)}
                     tab={ui.settings_tab}
                     device={ui.settings_device.clone()}
                     meters={ctx.props().meters}

@@ -204,7 +204,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
                 Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
             })
             .await?;
-        look(driver, SETTINGS, "settings", theme, false).await?;
+        look(driver, SETTINGS, "settings", theme, true).await?;
 
         let maximize = format!("{SETTINGS} [data-test='window-maximize']");
         driver.press_nth(&maximize, 0).await?;

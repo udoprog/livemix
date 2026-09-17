@@ -24,10 +24,10 @@ use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
-    AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, Choice,
-    Confirm, EntityTable, Face, LayoutEditor, Note, Number, PageMenu, RelatedItem, RelatedToolbar,
-    Select, Shortcuts, StripLayout, StripTemplate, Switch, TapSelect, TemplateView, TextInput,
-    Toggle, form, include_current, when,
+    AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, BarHost,
+    Choice, Confirm, EntityTable, Face, LayoutEditor, Note, Number, PageMenu, RelatedItem,
+    RelatedToolbar, Select, Shortcuts, StripLayout, StripTemplate, Switch, TapSelect, TemplateView,
+    TextInput, Toggle, form, include_current, when,
 };
 
 use crate::l10n::{L10n, args};
@@ -230,6 +230,12 @@ pub(crate) struct Props {
     pub(crate) toolbar: ToolbarConfig,
     pub(crate) ontab: Callback<SettingsTab>,
     pub(crate) onresetlayout: Callback<()>,
+    /// The place the window's chrome leaves for this page's menus, inside the
+    /// one band it draws above the page. Held by the window manager, which
+    /// alone owns that band. Empty where this page is not standing in a
+    /// window, and the row then draws a band of its own.
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
 }
 
 pub(crate) struct Settings {
@@ -1055,6 +1061,7 @@ impl Component for Settings {
             >
                 <RelatedToolbar
                     label={self.l10n.text("config-related-label")}
+                    host={ctx.props().menus.clone()}
                     items={self.related()}
                 />
                 <column class="settings-tabs gap-sm">
