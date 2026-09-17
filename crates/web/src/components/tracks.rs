@@ -1091,7 +1091,7 @@ pub(crate) enum Msg {
     OperationsChanged,
     PeaksRebuilt(api::RecordingId, api::RebuildPeaksResponse),
     RebuildTick,
-    ViewTakeProblem(api::RecordingId),
+    ShowInLibrary(api::RecordingId),
     EditorSeam(Seamed),
     Quantize,
     QuantizeWhat(bool),
@@ -2778,7 +2778,7 @@ impl Component for Tracks {
 
                 true
             }
-            Msg::ViewTakeProblem(recording_id) => {
+            Msg::ShowInLibrary(recording_id) => {
                 self.menu = None;
                 self.open_windows.show_history(recording_id);
                 true

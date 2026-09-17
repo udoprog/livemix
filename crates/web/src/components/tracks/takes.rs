@@ -486,6 +486,12 @@ impl Tracks {
             <= 1
     }
 
+    /// **The menu one take is right-clicked for.** Everything naming the
+    /// recording behind the take -- its file, its name, and the item opening
+    /// the Library on it -- hangs off `recordings.get`, so a take whose
+    /// recording is not in the project at all (`tracks-take-recording-missing`)
+    /// is offered none of it rather than an item leading somewhere the Library
+    /// has no row for.
     fn take_menu(&self, ctx: &Context<Self>, track: &Track, snippet: &Snippet) -> Html {
         let Some(aimed) = self.menu.filter(|m| m.at == snippet.id) else {
             return Html::default();
@@ -653,6 +659,19 @@ impl Tracks {
                         placeholder={AttrValue::from(recording.file.clone())}
                         oncommit={link.callback(move |name: String| Msg::RenameTake(snippet_id, name))}
                     />
+
+                    {block_row([menu_block(
+                        "source",
+                        "take-show-in-library",
+                        self.l10n.text("tracks-take-library").to_string(),
+                        self.l10n.text("tracks-take-library-label").to_string(),
+                        icon("rectangle-stack"),
+                        None,
+                        {
+                            let recording_id = recording.id;
+                            link.callback(move |_: MouseEvent| Msg::ShowInLibrary(recording_id))
+                        },
+                    )])}
                 }
 
                 if let Some(recording) = recording {
@@ -684,7 +703,7 @@ impl Tracks {
                             None,
                             {
                                 let recording_id = snippet.recording_id();
-                                link.callback(move |_: MouseEvent| Msg::ViewTakeProblem(recording_id))
+                                link.callback(move |_: MouseEvent| Msg::ShowInLibrary(recording_id))
                             },
                         )}
                     </menu-group>
