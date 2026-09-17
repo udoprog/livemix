@@ -131,6 +131,10 @@ const TABS: &str = ".window-tabs .tab";
 /// than raise nothing.
 const MISSING_TAB: &str = "Rules";
 
+/// The same, as a key. No window is keyed this: a rules window narrowed to a
+/// port is keyed `rules:port:` and the minted id of the port.
+const MISSING_KEY: &str = "rules";
+
 const EDIT: &str = "[data-test='mix-edit']";
 const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
 const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
@@ -400,6 +404,62 @@ pub async fn raising_a_tab_no_window_carries_names_the_ones_it_found(
         ensure!(
             said.contains(title.as_str()),
             "the failure does not name the tab {title:?} it found: {said}"
+        );
+    }
+
+    Ok(())
+}
+
+/// **A raise by key says WHICH window it raised; a raise by place does not.**
+/// `render.rs` stamps every tab with `data-tab` from the window's key, and
+/// that is the only thing about a tab that identifies the window: a title
+/// describes it and changes when it is narrowed, renamed or translated, and a
+/// place describes the box, so a tab added or reordered quietly raises
+/// something else and the test goes on passing.
+///
+/// Both halves are asserted here, against two windows of the same kind, whose
+/// titles read alike and whose keys do not: each key raises the window wearing
+/// it, and a key no window carries fails naming the keys that were there.
+#[tracing::instrument(skip_all)]
+pub async fn a_tab_is_raised_by_its_key_and_says_which_one_it_raised(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.add_mixer().await?;
+    driver.wait_count(TABS, 2).await?;
+
+    let keys = driver.find_all_attrs(TABS, "data-tab").await?;
+
+    ensure!(
+        keys.len() == 2 && keys[0] != keys[1],
+        "the two tabs are not stamped with two different keys: {keys:?}"
+    );
+
+    for key in &keys {
+        driver.raise_tab_key(key).await?;
+
+        driver
+            .wait_count(&format!("{TABS}.active[data-tab='{key}']"), 1)
+            .await?;
+    }
+
+    let Err(error) = driver.raise_tab_key(MISSING_KEY).await else {
+        bail!("raising the key {MISSING_KEY:?} passed although the box wears {keys:?}");
+    };
+
+    let said = error.to_string();
+
+    ensure!(
+        said.contains(MISSING_KEY),
+        "the failure does not name the key that was asked for: {said}"
+    );
+
+    for key in &keys {
+        ensure!(
+            said.contains(key.as_str()),
+            "the failure does not name the key {key:?} it found: {said}"
         );
     }
 
