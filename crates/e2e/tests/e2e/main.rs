@@ -403,6 +403,7 @@ e2e::harness! {
     chrome::{
         a_windows_toolbar_is_the_windows_own_chrome,
         a_narrowed_windows_band_is_the_windows_own_chrome(controllers, mapped),
+        a_narrowed_window_offers_one_way_out,
         the_window_menu_is_reached_from_the_window_bar,
     },
     surface::{

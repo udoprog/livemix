@@ -118,6 +118,31 @@ const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
 const PICK: &str = "[data-test='plugin-pick'][data-kind='builtin:compressor']";
 const SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:compressor']";
 const INPUT_PORTS: &str = "strip[data-target-type='port']";
+
+/// The rules window once it is narrowed to one port, and the press on a channel
+/// head that narrows it. The whole window is `RULES`; narrowing renames it.
+const RULES_NARROWED: &str = "[data-window^='rules:']";
+const RULES_FILTER: &str = "[data-test='rules-filter']";
+
+/// The backspace at the end of the line the rules window states its narrowing
+/// on, which under the settled rule is that window's one way out.
+const RULES_SHOWING_CLEAR: &str = "[data-test='rules-showing-clear']";
+
+/// The chrome's own clear-filter square, wherever the window manager stands it.
+/// Counted rather than looked for: the whole point is how many there are.
+const CLEAR_SQUARE: &str = "[data-test='clear-filter']";
+
+/// The square that opens the inspector, which rules and routing both stand and
+/// which has to survive the clear-filter square leaving rules.
+const INSPECTOR_SQUARE: &str = "[data-test='show-inspector']";
+
+/// One effect on the source axis of the matrix, the menu on its band and the
+/// row of that menu which narrows the whole matrix to it.
+const EFFECT: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from']";
+const EFFECT_MENU: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
+                           [data-test='routing-line-menu']";
+const ONLY_EFFECT: &str = "[data-test='routing-only-effect']";
+const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([aria-disabled])";
 const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 
 /// Not an assertion -- a way to look. Walks the windows that stand a
@@ -412,4 +437,85 @@ async fn close(driver: &TestDriver, window: &str) -> Result<()> {
         .press_nth(&format!("{window} [data-test='window-close']"), 0)
         .await?;
     driver.wait_count(window, 0).await
+}
+
+/// **The one way out of a narrowing, in the window the rule was settled for and
+/// in the window it exempts.** A window that states what it is narrowed to on a
+/// line of its own carries the way back at the end of that line, and is no
+/// longer also handed the chrome's square; the routing matrix states its
+/// narrowing nowhere else, so the square in its band is its only route and
+/// stays. The counts say which window is which. The frames are what settles
+/// whether the square that remains still reads as a way out standing in the
+/// window's one band, which nothing had ever looked at.
+#[tracing::instrument(skip_all)]
+pub async fn a_narrowed_window_offers_one_way_out(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.press_nth(PORT_FX, 0).await?;
+    driver.press_nth(GAP, 0).await?;
+    driver.wait_count(PICK, 1).await?;
+    driver.find_one_by(PICK).await?.click().await?;
+    driver.wait_count(SLOT, 1).await?;
+
+    for theme in ["dark", "light"] {
+        driver.open_window("toolbar-settings").await?;
+        driver.choose("settings-tab", "layout").await?;
+        driver.choose("theme", theme).await?;
+        driver
+            .wait_until("the chosen theme to apply", async || {
+                Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
+            })
+            .await?;
+        close(driver, SETTINGS).await?;
+
+        driver.open_window("toolbar-rules").await?;
+        driver.wait_count(RULES, 1).await?;
+        driver.press_nth(RULES_FILTER, 0).await?;
+        driver.wait_count(RULES_NARROWED, 1).await?;
+
+        count(driver, RULES_NARROWED, RULES_SHOWING_CLEAR, 1).await?;
+        count(driver, RULES_NARROWED, INSPECTOR_SQUARE, 1).await?;
+        count(driver, RULES_NARROWED, CLEAR_SQUARE, 0).await?;
+
+        look(driver, RULES_NARROWED, "rules-narrowed", theme, true).await?;
+        close(driver, RULES_NARROWED).await?;
+
+        driver.open_window("toolbar-routing").await?;
+        driver.wait_count(ROUTING, 1).await?;
+
+        // The effects head is a toggle, and the matrix remembers it across the
+        // window being closed. Pressing it a second time on the second pass
+        // would fold the effects away again rather than open them.
+        if driver.count(EFFECT).await? == 0 {
+            driver.press_nth(SHOW_FX_FROM, 0).await?;
+        }
+
+        driver.wait_count(EFFECT, 1).await?;
+
+        driver.context_press_nth(EFFECT_MENU, 0).await?;
+        driver.press_nth(ONLY_EFFECT, 0).await?;
+
+        count(driver, ROUTING, CLEAR_SQUARE, 1).await?;
+        count(driver, ROUTING, INSPECTOR_SQUARE, 1).await?;
+
+        look(driver, ROUTING, "routing-narrowed", theme, true).await?;
+        close(driver, ROUTING).await?;
+    }
+
+    Ok(())
+}
+
+/// How many of one thing stand inside one window. Scoped to the window because
+/// the question here is always which window is standing the square, never
+/// whether the app has one anywhere.
+async fn count(driver: &TestDriver, window: &str, what: &str, want: usize) -> Result<()> {
+    driver.wait_count(&format!("{window} {what}"), want).await
 }
