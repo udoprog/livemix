@@ -2289,6 +2289,61 @@ impl TestDriver {
         self.raise_tab_by("data-tab", "keyed", key).await
     }
 
+    /// The one tab key beginning `prefix`, waited for and handed back.
+    ///
+    /// **Most keys name an id that was minted at run time**, so they cannot be
+    /// written into a test: a rules window aimed at a port reads
+    /// `rules:port:90PFlMmsczU` and reads something else on the next run. What
+    /// IS stable is the shape of the key, so a test captures the whole key
+    /// while the window is still unambiguous and raises by it afterwards --
+    /// after a narrowing has gone stale, say, which is when nothing else about
+    /// the window still identifies it.
+    ///
+    /// Two tabs sharing the prefix is a failure rather than a choice: picking
+    /// one would be the coin toss raising by place already is.
+    pub async fn tab_key(&self, prefix: &str) -> Result<String> {
+        const TABS: &str = ".window-tabs .tab";
+
+        tracing::trace!(prefix, "Reading a tab key");
+
+        let deadline = time::Instant::now() + self.wait_timeout;
+
+        loop {
+            let found = self.find_all_attrs(TABS, "data-tab").await?;
+
+            let mut hits = found.iter().filter(|one| one.starts_with(prefix));
+
+            if let Some(one) = hits.next() {
+                if let Some(other) = hits.next() {
+                    bail!("two tabs are keyed {prefix:?}: {one:?} and {other:?}");
+                }
+
+                return Ok(one.clone());
+            }
+
+            if time::Instant::now() >= deadline {
+                let saw = match found.is_empty() {
+                    true => "no box here wears tabs at all".to_owned(),
+                    false => format!(
+                        "saw: {}",
+                        found
+                            .iter()
+                            .map(|one| format!("{one:?}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                };
+
+                bail!(
+                    "Timed out after {:?}: no tab keyed {prefix:?}...; {saw}",
+                    self.wait_timeout
+                );
+            }
+
+            time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
     /// The raise both of the above are: poll the box until some tab's `attr`
     /// reads `want`, and fail naming what the tabs did read.
     ///

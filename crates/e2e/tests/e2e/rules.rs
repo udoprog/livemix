@@ -370,6 +370,12 @@ const STRIP_REMOVE_CONFIRM: &str = "[data-test='strip-remove-confirm']";
 /// The tabs of one dock, in the order the windows were put there.
 const TABS: &str = ".window-tabs .tab";
 
+/// The shapes `render.rs` stamps those two tabs with. The rules window's key
+/// ends in the minted id of the port, so the test captures the whole key
+/// while the window is still the only one of its shape in the box.
+const DESK_TAB: &str = "mix:";
+const RULES_TAB: &str = "rules:port:";
+
 /// **A narrowing outlives the port it was aimed at.** The window states what it
 /// is narrowed to on a line of its own, and that line carries the only way back
 /// to every rule. A port taken off the desk while the window is aimed at it
@@ -395,11 +401,17 @@ pub async fn a_narrowing_outlives_the_port_it_was_aimed_at(
 
     // The two windows share a dock, and only the front of a stack is drawn, so
     // the desk has to be brought forward before the strip can be reached and
-    // the rules window brought back afterwards. The tabs are raised by their
-    // place rather than their name: a narrowed rules window is titled after
-    // what it is narrowed to, which is the thing this test is removing.
+    // the rules window brought back afterwards. Both are raised by the key
+    // stamped on the tab. Not by title: a narrowed rules window is titled
+    // after the port, which is the thing this test removes. And no longer by
+    // place, which raises whatever tab is standing there and says nothing
+    // about whether it was the right window.
     driver.wait_count(TABS, 2).await?;
-    driver.press_nth(TABS, 0).await?;
+
+    let desk = driver.tab_key(DESK_TAB).await?;
+    let rules = driver.tab_key(RULES_TAB).await?;
+
+    driver.raise_tab_key(&desk).await?;
     driver.wait_count(PORT_STRIPS, 1).await?;
 
     driver.context_press_nth(PORT_TOOLS, 0).await?;
@@ -411,7 +423,7 @@ pub async fn a_narrowing_outlives_the_port_it_was_aimed_at(
         .await?;
     driver.wait_count(PORT_STRIPS, 0).await?;
 
-    driver.press_nth(TABS, 1).await?;
+    driver.raise_tab_key(&rules).await?;
     driver.wait_count(RULES_WINDOW, 1).await?;
 
     driver.wait_count(RULES_SHOWING_BAR, 1).await?;
