@@ -19,7 +19,9 @@ const DOCKED: (u32, u32) = (1600, 1000);
 const WIDE: (u32, u32) = (2400, 1000);
 
 /// A strip's own settings, the densest window that stands a toolbar and the
-/// only one whose toolbar carries the danger square.
+/// only one whose toolbar carries the danger square. Its page's menus were
+/// moved into the window's band, so that square now stands in the chrome
+/// beside the window's own menu, and the confirm it arms hangs from it there.
 const CONFIG: &str = "[data-window='config']";
 
 /// The mixer itself, whose band stands directly above the edit bar -- the one
@@ -29,7 +31,8 @@ const CONFIG: &str = "[data-window='config']";
 const MIX: &str = "[data-window^='mix:']";
 
 /// The rules window, a page that pads itself on top of the window's own
-/// padding.
+/// padding -- so the band it used to stand sat inset from the window's band
+/// directly above it. Its page's menus were moved into that band.
 const RULES: &str = "[data-window='rules']";
 
 /// The settings window, where the toolbar does not stand at the window's top at
@@ -159,9 +162,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
     let narrow = driver.find_one_by(CONFIG).await?;
     driver.set_style(&narrow, "width", "190px").await?;
     driver.set_style(&narrow, "flex", "0 0 190px").await?;
-    driver
-        .wait_count(&format!("{CONFIG} {ANY_BAR}"), 1)
-        .await?;
+    driver.wait_count(&format!("{CONFIG} {ANY_BAR}"), 1).await?;
     driver.snapshot("chrome-config-wrapped").await?;
 
     driver.open_window("toolbar-midi-monitor").await?;
