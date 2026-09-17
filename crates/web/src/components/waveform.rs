@@ -32,6 +32,34 @@ const DEFAULT_COLUMNS: u64 = 4096;
 /// high device pixel ratio still gets a bounded amount of drawing work.
 const MAX_COLUMNS: u64 = 16_384;
 
+/// How many device pixels a CSS width is worth, as a column budget --
+/// bounded by [`MAX_COLUMNS`] however wide or however dense the display.
+fn device_columns(css_width: f64, dpr: f64) -> u64 {
+    (css_width * dpr).ceil().clamp(1.0, MAX_COLUMNS as f64) as u64
+}
+
+/// **The column budget a drawn column's stride is measured against**, given
+/// [`WaveformProps::viewport`] and this canvas's own measured CSS width.
+///
+/// [`Grid::new`] is handed the whole window's frames, so it has to be handed
+/// the whole window's pixels with them: `viewport` where the lane has
+/// reported it, this canvas's own box only where the canvas *is* the window
+/// (the take player's is), and [`DEFAULT_COLUMNS`] before either has been
+/// measured. Handing it the canvas's own box while the window was wider is
+/// what drew a take covering a fraction of the lane that fraction coarser
+/// than the peaks already fetched for it could show.
+fn stride_columns(viewport: f64, canvas: f64, dpr: f64) -> u64 {
+    if viewport > 0.0 {
+        return device_columns(viewport, dpr);
+    }
+
+    if canvas > 0.0 {
+        return device_columns(canvas, dpr);
+    }
+
+    DEFAULT_COLUMNS
+}
+
 /// A power-of-two bucket stride chosen by zoom, independent of cached length.
 fn per_column(span: u64, bucket: u32, columns: u64) -> u64 {
     let buckets = span.div_ceil(u64::from(bucket.max(1)));
@@ -51,10 +79,12 @@ struct Grid {
 }
 
 impl Grid {
-    /// `columns` is the actual number of grouped columns this grid may
-    /// produce -- the caller's own measured, device-pixel-ratio-aware
-    /// viewport width, not a fixed constant, so downsampling always matches
-    /// what can actually be told apart on screen.
+    /// `columns` is how many grouped columns `span` is worth -- the measured,
+    /// device-pixel-ratio-aware width of the whole window `span` covers, not
+    /// of one take's own box inside it, and not a fixed constant. The two are
+    /// only the same for a take filling the window, and measuring against the
+    /// narrower one is what made a take covering a fraction of the view draw
+    /// that fraction coarser than the screen could show.
     fn new(
         peaks: &Peaks,
         offset: u64,
@@ -170,6 +200,14 @@ pub(crate) struct WaveformProps {
     /// Visible recording frames; span is the whole viewport width in frames.
     pub(crate) visible: Range<u64>,
     pub(crate) span: u64,
+    /// **How wide on screen, in CSS pixels, the window [`Self::span`] frames
+    /// cover is** -- the lane's own visible width, not this take's box inside
+    /// it. The drawn column stride is one device pixel of *that* width, so a
+    /// take covering a tenth of the lane is drawn at the same resolution as
+    /// one filling it rather than ten times coarser. `0.0` where the canvas
+    /// is itself the whole window, as the take player's is, or before the
+    /// lane has ever been measured.
+    pub(crate) viewport: f64,
 }
 
 impl PartialEq for WaveformProps {
@@ -178,6 +216,7 @@ impl PartialEq for WaveformProps {
             || self.offset != other.offset
             || self.visible != other.visible
             || self.span != other.span
+            || self.viewport != other.viewport
         {
             return false;
         }
@@ -348,15 +387,7 @@ impl Waveform {
 
         let visible_span = clip.end.saturating_sub(clip.start).max(1);
 
-        // Before the size watch has ever reported back -- the very first
-        // paint after mount -- fall back to the same column budget the old
-        // fixed-column renderer always drew at, rather than a nearly-empty
-        // one measured against a zero-sized box.
-        let columns = if self.css_size.0 > 0.0 {
-            (css_width * dpr).ceil().clamp(1.0, MAX_COLUMNS as f64) as u64
-        } else {
-            DEFAULT_COLUMNS
-        };
+        let columns = stride_columns(props.viewport, self.css_size.0, dpr);
 
         let grid = Grid::new(peaks, props.offset, props.len, &clip, props.span, columns);
 
@@ -754,6 +785,84 @@ mod tests {
         }
     }
 
+    /// **A take covering a fraction of the window is drawn at the window's
+    /// own resolution, not that fraction of it.** `columns` is the whole
+    /// window's device-pixel width and `span` the whole window's frames, so
+    /// the stride is one device pixel whatever share of the window the take
+    /// happens to occupy. Measuring instead against the take's own canvas --
+    /// which is only `clip/span` of the window wide -- made the stride
+    /// `span/clip` times coarser, so a take covering a sixteenth of the view
+    /// was drawn with a sixteenth of the detail that had already been
+    /// fetched for it. Zoomed out every take is a small share of the view,
+    /// which is why that read as a flat or featureless shape there and
+    /// looked acceptable zoomed in.
+    #[test]
+    fn a_takes_stride_follows_the_window_not_its_own_share_of_it() {
+        const RATE: u64 = 48_000;
+        const VIEWPORT_COLUMNS: u64 = 1_600;
+
+        let peaks = peaks(2_000_000, 0);
+        // Ten minutes across 1600 device pixels: 18000 frames a pixel, so
+        // the fetched bucket is the coarsest power-of-two multiple of 64 at
+        // or under that.
+        let span = 600 * RATE;
+        let per_pixel = span / VIEWPORT_COLUMNS;
+
+        // A window-filling take and takes covering a sixteenth and a
+        // hundredth of the window must all draw at the same stride.
+        for share in [1, 16, 100] {
+            let len = span / share;
+            let visible = 0..span;
+            let grid = Grid::new(&peaks, 0, len, &visible, span, VIEWPORT_COLUMNS);
+
+            assert!(
+                grid.frames <= per_pixel * 2,
+                "a take covering a 1/{share} share of the window drew at \
+                 {} frames a column, well past the {per_pixel} frames one \
+                 device pixel of that window is worth",
+                grid.frames
+            );
+        }
+
+        // And the sixteenth-share take really would have been coarser had
+        // the stride been measured against its own canvas instead, so the
+        // check above is not vacuous.
+        let own_canvas = VIEWPORT_COLUMNS / 16;
+        let narrow = Grid::new(&peaks, 0, span / 16, &(0..span), span, own_canvas);
+        let wide = Grid::new(&peaks, 0, span / 16, &(0..span), span, VIEWPORT_COLUMNS);
+        assert!(
+            narrow.frames >= wide.frames * 8,
+            "measuring the stride against a sixteenth-width canvas did not \
+             actually coarsen it ({} against {}), so this test would not have \
+             caught the bug",
+            narrow.frames,
+            wide.frames
+        );
+    }
+
+    /// **The stride is measured against the lane, not against the take's own
+    /// box inside it** -- which is the whole of the fix, since the two
+    /// numbers only agree for a take filling the lane. A take 100px wide in
+    /// a 1600px lane must still get the lane's 1600 columns; only a canvas
+    /// that *is* the window (the take player's, which passes `0.0`) falls
+    /// back to its own box, and only an unmeasured one falls back to the
+    /// fixed budget.
+    #[test]
+    fn a_stride_is_measured_against_the_lane_not_the_takes_own_box() {
+        assert_eq!(stride_columns(1600.0, 100.0, 1.0), 1600);
+        assert_eq!(stride_columns(1600.0, 100.0, 2.0), 3200);
+
+        // The take player's canvas is its own window.
+        assert_eq!(stride_columns(0.0, 640.0, 1.0), 640);
+        assert_eq!(stride_columns(0.0, 640.0, 2.0), 1280);
+
+        // Nothing measured yet, either way.
+        assert_eq!(stride_columns(0.0, 0.0, 1.0), DEFAULT_COLUMNS);
+
+        // Bounded however wide or however dense the display.
+        assert_eq!(stride_columns(40_000.0, 100.0, 3.0), MAX_COLUMNS);
+    }
+
     #[test]
     fn sample_level_is_true_once_a_column_covers_more_than_one_pixel() {
         // A ten-second window drawn across a thousand device pixels: 480
@@ -775,6 +884,7 @@ mod tests {
             len,
             span: visible.end.saturating_sub(visible.start),
             visible,
+            viewport: 0.0,
         }
     }
 

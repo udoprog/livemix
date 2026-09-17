@@ -1191,8 +1191,16 @@ impl Tracks {
         }
     }
 
+    /// **The viewport every [`Ask`] is built from**, as `(start, span,
+    /// ruler_width)`. See [`Tracks::asked_view`].
+    pub(crate) fn view_asked(&self) -> (f64, f64, f64) {
+        (self.start, self.span, self.ruler_width)
+    }
+
     /// Ask for the part of every drawn take's waveform this copy has not got.
     pub(crate) fn want_peaks(&mut self, ctx: &Context<Self>) {
+        self.asked_view = Some(self.view_asked());
+
         let dragging = match self.pressed {
             Some(Gesture::Edge { snippet, .. }) => Some(snippet),
             _ => None,

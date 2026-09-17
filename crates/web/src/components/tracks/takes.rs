@@ -269,6 +269,7 @@ impl Tracks {
                 offset={part.offset}
                 {visible}
                 {span}
+                viewport={self.ruler_width}
                 len={part.len} />
         }
     }

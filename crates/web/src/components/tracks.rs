@@ -1222,6 +1222,23 @@ pub(crate) struct Tracks {
     /// been waiting.
     asking_since: HashMap<(SnippetId, usize), f64>,
     drawn: HashMap<(SnippetId, usize), Ask>,
+    /// **The viewport the last `want_peaks` pass asked against**, as
+    /// `(start, span, ruler_width)`.
+    ///
+    /// Every field of an [`Ask`] is a function of these three -- `ask_for`
+    /// takes its window from `start`/`span` and its bucket from
+    /// `want_bucket`, which is `span` over the measured width -- so a view
+    /// that has moved since the last pass means every take on screen is
+    /// holding peaks fetched for somewhere else, at a resolution chosen for
+    /// a different zoom. Comparing this in `rendered` is what asks again.
+    /// Calling `want_peaks` from each handler that moves the view instead
+    /// was the original arrangement and it was simply incomplete: `Msg::Zoom`,
+    /// `set_span`, `Msg::ZoomToFit`, `Msg::PanBy`, `Msg::PanAcross`,
+    /// `Msg::Moved`'s pan gesture and `Msg::RulerWidth` all moved it without
+    /// asking, so zooming or panning left the previous view's drawing in
+    /// place until some unrelated desk update happened to run a pass -- which
+    /// is why it appeared to right itself the moment the transport started.
+    asked_view: Option<(f64, f64, f64)>,
     retried: HashMap<(SnippetId, usize), u32>,
     notes: HashMap<(SnippetId, usize), Rc<Vec<api::Note>>>,
     asks: notes::Asks,
@@ -1351,6 +1368,7 @@ impl Component for Tracks {
             asking: HashMap::new(),
             asking_since: HashMap::new(),
             drawn: HashMap::new(),
+            asked_view: None,
             retried: HashMap::new(),
             notes: HashMap::new(),
             asks: notes::Asks::default(),
@@ -1387,6 +1405,14 @@ impl Component for Tracks {
         if first_render {
             self.want_peaks(ctx);
             self.want_notes(ctx);
+        }
+
+        // A zoom, a pan or a change of measured width makes every take on
+        // screen need a different stretch of its waveform, at a different
+        // resolution, and no handler that moves the view has to remember to
+        // say so. See [`Self::asked_view`].
+        if self.asked_view != Some(self.view_asked()) {
+            self.want_peaks(ctx);
         }
 
         self.width

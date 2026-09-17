@@ -337,7 +337,8 @@ impl WindowManager {
                     offset={0}
                     len={frames}
                     visible={0..frames}
-                    span={frames} />
+                    span={frames}
+                    viewport={0.0} />
                 <span
                     class="tracks-take-player-head"
                     data-test="take-player-head"
