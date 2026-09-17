@@ -92,6 +92,76 @@ async fn waveform_drawn_without_a_gap(driver: &TestDriver, columns: usize) -> Re
     Ok(!read.is_empty() && read.iter().all(|&(_, top, _)| top >= 0.0))
 }
 
+/// The menu item for one of `ZOOM_STOPS`, by its place in that list --
+/// 5s, 15s, 60s, 5m, 15m, 1h, 4h, 12h, 24h.
+const ZOOM_STOP: &str = "[data-test='zoom-stop']";
+
+/// **Change the zoom the way somebody using the desk does**, through the
+/// span control's own menu, so this drives `Msg::SetSpan` on a lane that is
+/// already mounted and already drawing. Seeding `tracks-view` before load,
+/// which every other test here does, would instead mount the lane at the
+/// span under test and never exercise a change at all -- and a change is the
+/// whole of what card 3ce9f723 is about.
+async fn zoom_to_stop(driver: &TestDriver, stop: usize) -> Result<()> {
+    driver.find_one_by(SPAN).await?.context_click().await?;
+    driver.wait_count(ZOOM_FIT, 1).await?;
+
+    let stops = driver.find_all(By::Css(ZOOM_STOP)).await?;
+
+    ensure!(
+        stops.len() == 9,
+        "the zoom menu offered {} spans, not the 9 of ZOOM_STOPS -- this \
+         helper picks one by its place in that list",
+        stops.len()
+    );
+
+    stops
+        .get(stop)
+        .with_context(|| format!("the zoom menu's stop {stop}"))?
+        .click()
+        .await?;
+
+    driver.wait_count(ZOOM_FIT, 0).await?;
+    Ok(())
+}
+
+/// What the waveform canvas says about the drawing it has just made: the
+/// bucket its peaks came back at, how many recording frames one drawn column
+/// covers, the stretch it is drawn over, and how wide its own backing buffer
+/// is in device pixels.
+struct Drawn {
+    bucket: u32,
+    column_frames: u64,
+    start: u64,
+    clip: u64,
+    device_width: f64,
+}
+
+impl Drawn {
+    /// **How many device pixels one drawn column is worth.** One is the
+    /// whole aim: a column finer than a pixel is wasted work, and a column
+    /// coarser than a pixel is detail thrown away after it was already
+    /// fetched.
+    fn pixels_per_column(&self) -> f64 {
+        self.column_frames as f64 * self.device_width / self.clip.max(1) as f64
+    }
+}
+
+async fn drawn(driver: &TestDriver) -> Result<Drawn> {
+    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let size = driver.canvas_size(&canvas).await?;
+    let start: u64 = canvas.attr("data-visible-start").await?.parse()?;
+    let end: u64 = canvas.attr("data-visible-end").await?.parse()?;
+
+    Ok(Drawn {
+        bucket: canvas.attr("data-peak-bucket").await?.parse()?,
+        column_frames: canvas.attr("data-column-frames").await?.parse()?,
+        start,
+        clip: end.saturating_sub(start),
+        device_width: size.device_width,
+    })
+}
+
 /// Long enough to be well past the roughly six-minute prefix the reported
 /// incident showed (a rough estimate, not a measured boundary -- see card
 /// d996e53e), without making the fixture or its peak build slow.
@@ -370,6 +440,252 @@ pub async fn a_waveform_canvas_matches_its_box_and_device_pixel_ratio(
             size.device_pixel_ratio
         );
     }
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
+/// A take long enough that a fifteen-second window is a small part of it, so
+/// zooming out has somewhere to go, without making the fixture or its peak
+/// build slow. `LONG_RECORDING_RATE`'s note on why the rate has to be
+/// `Tracks::rate()`'s own fallback applies here too.
+const ZOOM_RECORDING_SECONDS: u32 = 4 * 60;
+const ZOOM_RECORDING_FRAMES: u32 = LONG_RECORDING_RATE * ZOOM_RECORDING_SECONDS;
+
+/// **Zooming and panning redraw the waveform for the view they moved to, at
+/// that view's own resolution.** Card 3ce9f723: zoomed out the waveform
+/// carried no information and a zoom or a pan left the previous drawing
+/// standing, while playing appeared to put it right.
+///
+/// Both halves were in `crates/web`. `Tracks::want_peaks` is the only thing
+/// that asks the desk for peaks and every field of its `Ask` comes from the
+/// viewport, but it was called from `Msg::Changed` and the rebuild paths
+/// only -- so `Msg::Zoom`, `Msg::SetSpan`, `Msg::ZoomToFit`, `Msg::PanBy`,
+/// `Msg::PanAcross`, `Msg::Moved`'s pan gesture and `Msg::RulerWidth` all
+/// moved the view without asking for what the new view needed, and each take
+/// was left holding peaks fetched for the old window at the old zoom. Only
+/// the previously visible stretch had anything to draw. It looked like it
+/// righted itself on play because a transport update *is* a `Msg::Changed`.
+/// Separately, the drawn column stride was measured against the take's own
+/// canvas while the frames handed to it were the whole lane's, which made a
+/// take covering a fraction of the lane draw that fraction coarser than the
+/// peaks already fetched for it -- worst zoomed out, where every take is a
+/// small share of the view.
+///
+/// So this drives the reporter's own sequence through the span menu on a
+/// mounted, already-drawing lane -- in at 15s, out to the whole take, out
+/// again past it, then a pan -- and at every stop asks the canvas both
+/// questions: is there anything drawn right across it, and is one drawn
+/// column about one device pixel. Nothing here plays the transport, on
+/// purpose: a play is what used to hide the fault.
+#[tracing::instrument(skip_all)]
+pub async fn zooming_and_panning_redraw_the_waveform_for_the_view_they_moved_to(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.set_window_size(1600, 1000).await?;
+
+    import_take_at(driver, session, LONG_RECORDING_RATE, ZOOM_RECORDING_FRAMES).await?;
+    close_import_config(driver).await?;
+
+    // Zoomed right in, over the take's own beginning.
+    zoom_to_stop(driver, 1).await?;
+
+    driver
+        .wait_until(
+            "the waveform to draw at a fifteen-second zoom",
+            async || waveform_drawn_without_a_gap(driver, 64).await,
+        )
+        .await?;
+
+    driver.snapshot("waveform-canvas-zoom-in-15s").await?;
+
+    let near = drawn(driver).await?;
+
+    ensure!(
+        near.pixels_per_column() <= 2.0,
+        "zoomed in to 15s, one drawn column covers {} frames, which is {:.1} \
+         device pixels of the canvas's own {}px width -- the drawing is \
+         coarser than the screen it is on",
+        near.column_frames,
+        near.pixels_per_column(),
+        near.device_width
+    );
+
+    // Out to the whole take. Pre-fix this drew nothing outside the fifteen
+    // seconds that had been on screen a moment ago, and never asked for the
+    // rest, so the coarser bucket below is what says a fresh ask went out.
+    zoom_to_stop(driver, 3).await?;
+
+    driver
+        .wait_until(
+            "the waveform to be fetched again for a five-minute zoom",
+            async || {
+                Ok(drawn(driver)
+                    .await
+                    .is_ok_and(|now| now.bucket > near.bucket))
+            },
+        )
+        .await?;
+
+    driver
+        .wait_until(
+            "the waveform to draw across a five-minute zoom",
+            async || waveform_drawn_without_a_gap(driver, 64).await,
+        )
+        .await?;
+
+    driver.snapshot("waveform-canvas-zoom-out-5m").await?;
+
+    let far = drawn(driver).await?;
+
+    ensure!(
+        far.clip > near.clip * 4,
+        "zooming out from 15s to 5m only widened the drawn stretch from {} to \
+         {} frames, so this did not actually exercise a zoom out",
+        near.clip,
+        far.clip
+    );
+
+    let columns = driver
+        .canvas_columns(&driver.find_one_by(".tracks-wave").await?, 128)
+        .await?;
+
+    ensure!(
+        columns.iter().all(|&(_, top, _)| top >= 0.0),
+        "zoomed out to five minutes, the waveform has undrawn columns left \
+         over from the view it was zoomed in on: {columns:?}"
+    );
+
+    ensure!(
+        far.pixels_per_column() <= 2.0,
+        "zoomed out to 5m, one drawn column covers {} frames, {:.1} device \
+         pixels of the canvas's own {}px width -- the detail fetched for it \
+         was folded away before it was drawn",
+        far.column_frames,
+        far.pixels_per_column(),
+        far.device_width
+    );
+
+    // Out past the take, so its canvas is a small share of the lane -- which
+    // is where measuring the stride against that canvas instead of the lane
+    // cost the most.
+    zoom_to_stop(driver, 5).await?;
+
+    driver
+        .wait_until("the waveform to draw at an hour's zoom", async || {
+            waveform_drawn_without_a_gap(driver, 16).await
+        })
+        .await?;
+
+    driver.snapshot("waveform-canvas-zoom-out-1h").await?;
+
+    let past = drawn(driver).await?;
+
+    ensure!(
+        past.device_width * 4.0 < 1_600.0,
+        "at an hour's zoom the take's canvas is {}px wide against a 1600px \
+         window, so it is not the small share of the lane this check needs",
+        past.device_width
+    );
+
+    ensure!(
+        past.pixels_per_column() <= 2.0,
+        "with the take covering a small share of an hour-wide lane, one drawn \
+         column covers {} frames, {:.1} device pixels of the canvas's own \
+         {}px width -- the stride is being measured against the take's own \
+         box rather than the lane it is drawn in",
+        past.column_frames,
+        past.pixels_per_column(),
+        past.device_width
+    );
+
+    // And a pan, which moved the view without asking for it too. Far enough
+    // to land past what the previous window was fetched for: `ask_for` takes
+    // `VIEW_MARGIN` either side, so a quarter of a viewport beyond the edge
+    // is still held and would draw from what was already there.
+    zoom_to_stop(driver, 1).await?;
+
+    driver
+        .wait_until("the waveform to draw before the pan", async || {
+            waveform_drawn_without_a_gap(driver, 64).await
+        })
+        .await?;
+
+    let before = drawn(driver).await?;
+    let lane = driver.find_one_by(".tracks-timeline").await?;
+    let width = lane.rect().await?.width;
+
+    driver.wheel_across(&lane, width * 3.0).await?;
+
+    // Past the far edge of what the pre-pan window was fetched for, so what
+    // is drawn now cannot be left over from it.
+    let past_the_old_window = before.start + before.clip * 2;
+
+    driver
+        .wait_until(
+            "the view to pan clear of the window it was drawn for",
+            async || {
+                Ok(drawn(driver)
+                    .await
+                    .is_ok_and(|now| now.start > past_the_old_window))
+            },
+        )
+        .await?;
+
+    let panned = drawn(driver).await?;
+
+    driver
+        .wait_until(
+            "the waveform to draw across the panned-to view",
+            async || waveform_drawn_without_a_gap(driver, 64).await,
+        )
+        .await?;
+
+    driver.snapshot("waveform-canvas-after-a-pan").await?;
+
+    let columns = driver
+        .canvas_columns(&driver.find_one_by(".tracks-wave").await?, 64)
+        .await?;
+
+    ensure!(
+        columns.iter().all(|&(_, top, _)| top >= 0.0),
+        "after panning three viewports across, the waveform has undrawn \
+         columns -- the view moved without asking for what it moved to: \
+         {columns:?}"
+    );
+
+    ensure!(
+        panned.pixels_per_column() <= 2.0,
+        "after a pan, one drawn column covers {} frames, {:.1} device pixels \
+         of the canvas's own {}px width",
+        panned.column_frames,
+        panned.pixels_per_column(),
+        panned.device_width
+    );
+
+    driver.find_one_by(SPAN).await?.context_click().await?;
+    driver.wait_count(ZOOM_FIT, 1).await?;
+    driver.find_one_by(ZOOM_FIT).await?.click().await?;
+    driver.wait_count(ZOOM_FIT, 0).await?;
+
+    driver
+        .wait_until("the waveform to draw after a fit", async || {
+            waveform_drawn_without_a_gap(driver, 64).await
+        })
+        .await?;
+
+    let fitted = drawn(driver).await?;
+
+    ensure!(
+        fitted.clip > before.clip,
+        "a fit from 15s did not widen the drawn stretch ({} then {} frames)",
+        before.clip,
+        fitted.clip
+    );
+
+    driver.snapshot("waveform-canvas-zoom-fit").await?;
 
     ensure!(driver.error_seen().await?.is_none());
     Ok(())

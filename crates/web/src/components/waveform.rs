@@ -304,6 +304,9 @@ impl Component for Waveform {
         let peak_count = drawn.map(|p| AttrValue::from(p.len().to_string()));
         let peak_bucket = drawn.map(|p| AttrValue::from(p.bucket.to_string()));
         let peak_channels = drawn.map(|p| AttrValue::from(p.channels().to_string()));
+        let column_frames = drawn
+            .map(|p| self.column_frames(props, p))
+            .map(|frames| AttrValue::from(frames.to_string()));
 
         html! {
             <canvas
@@ -313,6 +316,7 @@ impl Component for Waveform {
                 data-peak-count={peak_count}
                 data-peak-bucket={peak_bucket}
                 data-peak-channels={peak_channels}
+                data-column-frames={column_frames}
                 data-visible-start={clip.start.to_string()}
                 data-visible-end={clip.end.to_string()}
             />
@@ -333,6 +337,23 @@ fn clip_range(props: &WaveformProps) -> Range<u64> {
 }
 
 impl Waveform {
+    /// **How many recording frames one drawn column covers**, which is the
+    /// resolution the drawing is actually made at.
+    ///
+    /// Published as `data-column-frames` because it cannot be read back off
+    /// the canvas: a browser test can see how many pixels were painted but
+    /// not how much of the recording each one summarizes, and the fixture a
+    /// test draws may well have a uniform envelope, in which case a stride
+    /// ten times too coarse paints exactly the same block as a correct one.
+    /// Divided by the canvas's own device width it says whether a column is
+    /// about a device pixel, which is the whole question. Shares
+    /// [`stride_columns`] and [`per_column`] with [`Self::draw`] rather than
+    /// restating either, so the two cannot drift apart.
+    fn column_frames(&self, props: &WaveformProps, peaks: &Peaks) -> u64 {
+        let columns = stride_columns(props.viewport, self.css_size.0, device_pixel_ratio());
+        u64::from(peaks.bucket.max(1)) * per_column(props.span, peaks.bucket, columns)
+    }
+
     /// Size the backing buffer for the canvas's actual on-screen box and
     /// device pixel ratio, then paint into it in bounded, viewport-local
     /// coordinates -- never in coordinates proportional to the recording's own
