@@ -399,6 +399,7 @@ e2e::harness! {
     },
     chrome::{
         a_windows_toolbar_is_the_windows_own_chrome,
+        the_window_menu_is_reached_from_the_window_bar,
     },
     surface::{
         a_rotary_keeps_unfilled_travel_visible_in_both_themes,

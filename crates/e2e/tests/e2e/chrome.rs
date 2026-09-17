@@ -1,8 +1,11 @@
-//! A way to look at a window's own chrome: the title bar, and the run of
-//! squares beneath it standing for the windows most nearly about what is being
-//! edited. The question these frames answer is whether that run reads as part
-//! of the window or as a strip floating inside its content, and it is a
-//! question only a picture settles.
+//! A way to look at a window's own chrome: the title bar, the window's bar
+//! under it, and the run of squares a page stands beneath that for the windows
+//! most nearly about what is being edited. The question these frames answer is
+//! whether those bands read as part of the window or as strips floating inside
+//! its content, and it is a question only a picture settles.
+//!
+//! The window's bar is also asserted rather than only looked at, since what it
+//! carries is a menu whose rows come and go with the window they are about.
 
 use anyhow::Result;
 use e2e::{Session, TestDriver};
@@ -37,6 +40,26 @@ const SURFACE: &str = "[data-window^='surface:']";
 /// One effect's own window: a page laid out as a grid with a gap of its own,
 /// which is a third frame again for the band to sit in.
 const PLUGIN: &str = "[data-window^='plugin:']";
+
+/// A controllers window, one of the four kinds whose page stands no toolbar of
+/// its own in a bare session, and so one that had no bar at all before the
+/// window's own bar existed.
+const CONTROLLERS: &str = "[data-window='controllers']";
+
+/// A page's own run of squares, as against the window's bar above it. The two
+/// are the same component wearing the same band, so what tells them apart is
+/// which side of the window body they are on.
+const PAGE_BAR: &str = ".window-body .related-toolbar";
+
+const MENU: &str = "menu";
+const BAR_MENU: &str = "[data-test='window-bar-menu']";
+const BAR_MENU_LABEL: &str = "[data-test='window-bar-menu-label']";
+const MAXIMIZE: &str = "[data-test='window-menu-maximize']";
+const FLOAT: &str = "[data-test='window-menu-float']";
+const RESTORE: &str = "[data-test='window-menu-restore']";
+const OTHERS: &str = "[data-test='window-menu-close-others']";
+const CLOSE: &str = "[data-test='window-menu-close']";
+const TABS: &str = ".window-tabs .tab";
 
 const EDIT: &str = "[data-test='mix-edit']";
 const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
@@ -119,7 +142,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
     driver.set_style(&narrow, "width", "190px").await?;
     driver.set_style(&narrow, "flex", "0 0 190px").await?;
     driver
-        .wait_count(&format!("{CONFIG} .related-toolbar"), 1)
+        .wait_count(&format!("{CONFIG} {PAGE_BAR}"), 1)
         .await?;
     driver.snapshot("chrome-config-wrapped").await?;
 
@@ -134,10 +157,75 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
     Ok(())
 }
 
-/// One window, at both widths, once its toolbar is actually standing.
+/// **Every window's menu is reached from the window's own bar**, and its rows
+/// are gone rather than dead where they do not apply.
+///
+/// The menu itself is not new and neither is its gating; what is new is that
+/// somebody who does not know to right-click a titlebar can find it. So this
+/// asks the bar for it, and then asks the same two questions the right-click
+/// route is already asked: that the rows which only apply sometimes are absent
+/// when they do not, and that pressing one still does the thing.
+#[tracing::instrument(skip_all)]
+pub async fn the_window_menu_is_reached_from_the_window_bar(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    let bar_menu = format!("{MIX} {BAR_MENU}");
+
+    driver.wait_count(&bar_menu, 1).await?;
+    driver
+        .wait_count(&format!("{MIX} {BAR_MENU_LABEL}"), 1)
+        .await?;
+
+    driver.press_nth(&bar_menu, 0).await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.snapshot("window-bar-menu-open").await?;
+
+    driver.wait_count(MAXIMIZE, 1).await?;
+    driver.wait_count(FLOAT, 1).await?;
+    driver.wait_count(CLOSE, 1).await?;
+
+    driver.wait_count(RESTORE, 0).await?;
+    driver.wait_count(OTHERS, 0).await?;
+
+    driver.press_nth(MAXIMIZE, 0).await?;
+    driver.wait_count(".window-maximized", 1).await?;
+    driver.wait_count(MENU, 0).await?;
+
+    driver
+        .press_nth(&format!("{MIX} [data-test='window-maximize']"), 0)
+        .await?;
+    driver.wait_count(".window-maximized", 0).await?;
+
+    driver.add_mixer().await?;
+    driver.wait_count(TABS, 2).await?;
+
+    driver.press_nth(&bar_menu, 0).await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.wait_count(OTHERS, 1).await?;
+    driver.press_nth(OTHERS, 0).await?;
+    driver.wait_count(MENU, 0).await?;
+    driver.wait_count(TABS, 0).await?;
+
+    driver.open_window("toolbar-controllers").await?;
+    driver.wait_count(CONTROLLERS, 1).await?;
+    driver
+        .wait_count(&format!("{CONTROLLERS} {BAR_MENU}"), 1)
+        .await?;
+    driver
+        .wait_count(&format!("{CONTROLLERS} {PAGE_BAR}"), 0)
+        .await?;
+
+    Ok(())
+}
+
+/// One window, at both widths, once its page's own toolbar is actually
+/// standing. The window's bar above it is there from the moment the window is.
 async fn look(driver: &TestDriver, window: &str, name: &str, theme: &str) -> Result<()> {
     driver
-        .wait_count(&format!("{window} .related-toolbar"), 1)
+        .wait_count(&format!("{window} {PAGE_BAR}"), 1)
         .await?;
     driver
         .snapshot(&format!("chrome-{name}-docked-{theme}"))
@@ -145,7 +233,7 @@ async fn look(driver: &TestDriver, window: &str, name: &str, theme: &str) -> Res
 
     driver.set_window_size(WIDE.0, WIDE.1).await?;
     driver
-        .wait_count(&format!("{window} .related-toolbar"), 1)
+        .wait_count(&format!("{window} {PAGE_BAR}"), 1)
         .await?;
     driver
         .snapshot(&format!("chrome-{name}-wide-{theme}"))
