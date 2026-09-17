@@ -2788,7 +2788,7 @@ fn trim_control(l10n: &L10n, trim: f32, on_change: Callback<i32>) -> Html {
 /// The glyph for one tap point: the strip drawn as a fader with a star for that
 /// side's effects, and a caret marking where the meter reads.
 pub(crate) fn tap_glyph(insertion: Insertion) -> Html {
-    let name = Insertion::from_tap_index(insertion.tap_index()).short();
+    let name = insertion.to_tap().short();
 
     html! {
         <span class={classes!("tap", "body-tap", name)} />
@@ -2798,7 +2798,7 @@ pub(crate) fn tap_glyph(insertion: Insertion) -> Html {
 /// The same glyph as [`tap_glyph`], as a menu wears it: how tall it stands is
 /// the row or header it is in, said through `--menu-glyph`.
 pub(crate) fn menu_tap_glyph(insertion: Insertion) -> Html {
-    let name = Insertion::from_tap_index(insertion.tap_index()).short();
+    let name = insertion.to_tap().short();
 
     html! { <span class={classes!("tap", "menu-tap", name)} /> }
 }

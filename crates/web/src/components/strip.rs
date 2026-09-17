@@ -333,9 +333,7 @@ impl StripTarget {
     #[inline]
     pub(crate) fn tap_point(self, insertion: Insertion) -> Insertion {
         match self {
-            StripTarget::Port(..) | StripTarget::Bus(_) => {
-                Insertion::from_tap_index(insertion.tap_index())
-            }
+            StripTarget::Port(..) | StripTarget::Bus(_) => insertion.to_tap(),
             StripTarget::Send(..)
             | StripTarget::Dca(_)
             | StripTarget::BusOut(..)

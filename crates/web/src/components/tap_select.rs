@@ -35,7 +35,7 @@ pub(crate) fn TapSelect(props: &Props) -> Html {
     let global = use_ctx::<Global>();
 
     let current = if props.effects {
-        Insertion::from_tap_index(props.current.tap_index())
+        props.current.to_tap()
     } else {
         props.current.to_chain()
     };
