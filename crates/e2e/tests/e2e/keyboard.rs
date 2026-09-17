@@ -715,6 +715,13 @@ pub async fn enabling_the_instrument_adds_no_strip(
     driver.wait_count(MIDI_STRIPS, 0).await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
+
+    // Edit mode is where a strip would have to be brought in from, so that it
+    // offers none is half of what this states. The unlock has to be waited for:
+    // the count below was already true of the locked mixer, so on its own it is
+    // answered whether or not the press landed.
+    driver.wait_count(ADD_INPUT, 1).await?;
+
     driver.wait_count(MIDI_STRIPS, 0).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
