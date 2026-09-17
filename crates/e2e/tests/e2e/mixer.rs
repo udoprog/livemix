@@ -5154,6 +5154,12 @@ pub async fn a_mixer_gives_its_height_to_its_strips(
             driver
                 .snapshot(&format!("mix-height-{width}-{theme}"))
                 .await?;
+
+            open_view(driver).await?;
+            driver
+                .snapshot(&format!("mix-view-{width}-{theme}"))
+                .await?;
+            driver.close_menu().await?;
         }
     }
 

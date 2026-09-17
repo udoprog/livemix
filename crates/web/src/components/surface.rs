@@ -472,27 +472,31 @@ impl Surface {
             >
                 <menu-label>{self.l10n.text("surface-grid")}</menu-label>
                 <menu-item class="menu-form">
-                    <NumberSelect
-                        current={config.columns}
-                        options={COLUMN_CHOICES.to_vec()}
-                        min={1}
-                        max={MAX_SPAN}
-                        prompt={self.l10n.text("surface-columns")}
-                        onchange={link.callback(Msg::SetColumns)}
-                        test="surface-columns"
-                        headed=true
-                    />
+                    <span class="menu-field">
+                        <span class="form-hint">{self.l10n.text("surface-columns")}</span>
+                        <NumberSelect
+                            current={config.columns}
+                            options={COLUMN_CHOICES.to_vec()}
+                            min={1}
+                            max={MAX_SPAN}
+                            prompt={self.l10n.text("surface-columns")}
+                            onchange={link.callback(Msg::SetColumns)}
+                            test="surface-columns"
+                        />
+                    </span>
 
-                    <NumberSelect
-                        current={config.rows}
-                        options={ROW_CHOICES.to_vec()}
-                        min={1}
-                        max={MAX_SPAN}
-                        prompt={self.l10n.text("surface-rows")}
-                        onchange={link.callback(Msg::SetRows)}
-                        test="surface-rows"
-                        headed=true
-                    />
+                    <span class="menu-field">
+                        <span class="form-hint">{self.l10n.text("surface-rows")}</span>
+                        <NumberSelect
+                            current={config.rows}
+                            options={ROW_CHOICES.to_vec()}
+                            min={1}
+                            max={MAX_SPAN}
+                            prompt={self.l10n.text("surface-rows")}
+                            onchange={link.callback(Msg::SetRows)}
+                            test="surface-rows"
+                        />
+                    </span>
                 </menu-item>
             </ContextMenu>
         }
