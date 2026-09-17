@@ -11035,7 +11035,7 @@ async fn menus_at_a_docked_width(driver: &TestDriver) -> Result<()> {
 
     for theme in ["light", "dark"] {
         driver.open_window("toolbar-settings").await?;
-        driver.choose("settings-tab", "layout").await?;
+        driver.choose("settings-tab", "appearance").await?;
         driver.choose("theme", theme).await?;
         driver
             .wait_until("the chosen theme to apply", async || {

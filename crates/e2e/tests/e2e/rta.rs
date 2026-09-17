@@ -439,7 +439,7 @@ pub async fn the_plots_readout_is_drawn_for_its_scrim_and_not_for_the_desk(
     driver.snapshot("rta-panel").await?;
 
     driver.open_window("toolbar-settings").await?;
-    driver.choose("settings-tab", "layout").await?;
+    driver.choose("settings-tab", "appearance").await?;
 
     let mut inks = Vec::new();
 

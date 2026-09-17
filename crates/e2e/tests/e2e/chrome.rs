@@ -208,7 +208,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
 
     for theme in ["dark", "light"] {
         driver.open_window("toolbar-settings").await?;
-        driver.choose("settings-tab", "layout").await?;
+        driver.choose("settings-tab", "appearance").await?;
         driver.choose("theme", theme).await?;
         driver
             .wait_until("the chosen theme to apply", async || {
@@ -550,7 +550,7 @@ pub async fn a_narrowed_windows_band_is_the_windows_own_chrome(
 
     for theme in ["dark", "light"] {
         driver.open_window("toolbar-settings").await?;
-        driver.choose("settings-tab", "layout").await?;
+        driver.choose("settings-tab", "appearance").await?;
         driver.choose("theme", theme).await?;
         driver
             .wait_until("the chosen theme to apply", async || {
@@ -982,7 +982,7 @@ pub async fn a_narrowed_window_offers_one_way_out(
 
     for theme in ["dark", "light"] {
         driver.open_window("toolbar-settings").await?;
-        driver.choose("settings-tab", "layout").await?;
+        driver.choose("settings-tab", "appearance").await?;
         driver.choose("theme", theme).await?;
         driver
             .wait_until("the chosen theme to apply", async || {
@@ -1054,7 +1054,7 @@ pub async fn the_inspectors_view_menu_stands_beside_its_switch(
 
     for theme in ["dark", "light"] {
         driver.open_window("toolbar-settings").await?;
-        driver.choose("settings-tab", "layout").await?;
+        driver.choose("settings-tab", "appearance").await?;
         driver.choose("theme", theme).await?;
         driver
             .wait_until("the chosen theme to apply", async || {

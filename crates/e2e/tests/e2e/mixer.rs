@@ -5125,7 +5125,7 @@ pub async fn a_mixer_gives_its_height_to_its_strips(
 
     for theme in ["dark", "light"] {
         driver.open_window("toolbar-settings").await?;
-        driver.choose("settings-tab", "layout").await?;
+        driver.choose("settings-tab", "appearance").await?;
         driver.choose("theme", theme).await?;
         driver
             .wait_until("the chosen theme to apply", async || {
