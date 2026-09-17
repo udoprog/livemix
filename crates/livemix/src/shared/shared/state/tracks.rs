@@ -1191,7 +1191,7 @@ impl<'a> SharedState<'a> {
 
             let insertion = match (insertion, target) {
                 (Insertion::Unknown, Some(target)) => self.default_insertion(target),
-                (Insertion::Unknown, None) => Insertion::default(),
+                (Insertion::Unknown, None) => Insertion::PostFaderEffects,
                 (insertion, _) => insertion,
             };
 
@@ -1242,7 +1242,7 @@ impl<'a> SharedState<'a> {
                     Insertion::PostFaderEffects
                 }
                 Some(_) => Insertion::PreFader,
-                None => Insertion::default(),
+                None => Insertion::PostFaderEffects,
             },
         }
     }

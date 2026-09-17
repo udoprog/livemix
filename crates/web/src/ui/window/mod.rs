@@ -792,8 +792,9 @@ struct WinUi {
     player_target: Option<api::TrackTarget>,
     /// The insertion point playback is fed into `player_target`'s chain at.
     /// [`api::Insertion::Unknown`] until somebody chooses one, so a fresh load
-    /// takes the desk's own default rather than carrying a choice nobody made
-    /// -- which `Insertion::default()` would, since that is Post-FX.
+    /// takes the desk's own default rather than carrying a choice nobody made.
+    /// That sentinel is also `Insertion`'s own `Default`, which is what lets a
+    /// stored row leave the field out and still come back as "nobody chose".
     player_feed: api::Insertion,
     routing_kinds: RoutingKinds,
     routing_open: BTreeSet<Opened>,

@@ -98,7 +98,7 @@ impl SoloConfig {
             .insertion
             .as_deref()
             .and_then(|s| s.parse::<Insertion>().ok())
-            .unwrap_or_default();
+            .unwrap_or(defaults.insertion);
 
         Some(Self {
             insertion,

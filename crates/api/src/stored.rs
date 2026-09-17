@@ -184,7 +184,7 @@ mod tests {
         survives_a_column(
             "SoloConfig",
             SoloConfig {
-                insertion: Insertion::default(),
+                insertion: Insertion::PostFaderEffects,
                 exclusive: true,
                 level_db: -3.5,
                 sum: true,

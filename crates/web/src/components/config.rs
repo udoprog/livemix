@@ -1263,7 +1263,7 @@ impl Component for Config {
                         onchange={ctx.link().callback(Msg::SetTrackTap)} />
                 },
                 ctx.link()
-                    .callback(|()| Msg::SetTrackTap(Insertion::default())),
+                    .callback(|()| Msg::SetTrackTap(Insertion::PostFaderEffects)),
             );
 
             let playback_hint = self.l10n.text(if fed {
@@ -1284,7 +1284,7 @@ impl Component for Config {
                         onchange={ctx.link().callback(Msg::SetTrackPlayback)} />
                 },
                 ctx.link()
-                    .callback(|()| Msg::SetTrackPlayback(Insertion::default())),
+                    .callback(|()| Msg::SetTrackPlayback(Insertion::PostFaderEffects)),
             );
 
             let feed_point = self.setting(
@@ -1292,14 +1292,14 @@ impl Component for Config {
                 self.l10n.text("config-track-feed-point-hint"),
                 html! {
                     <TapSelect
-                        current={track.feeds().map(|(_, insertion)| insertion).unwrap_or_default()}
+                        current={track.feeds().map(|(_, insertion)| insertion).unwrap_or(Insertion::PostFaderEffects)}
                         prompt={self.l10n.text("config-track-feed-point")}
                         test="config-track-feed-point"
                         disabled={!feed_usable}
                         onchange={ctx.link().callback(Msg::SetTrackFeedPoint)} />
                 },
                 ctx.link()
-                    .callback(|()| Msg::SetTrackFeedPoint(Insertion::default())),
+                    .callback(|()| Msg::SetTrackFeedPoint(Insertion::PostFaderEffects)),
             );
 
             let feed = self.setting(
@@ -2567,9 +2567,12 @@ impl Config {
                 let bus = buses.get(&bus_id);
 
                 Current {
-                    meter: Some(bi.map(|l| l.meter).unwrap_or_default()),
+                    meter: Some(bi.map(|l| l.meter).unwrap_or(Insertion::PostFaderEffects)),
                     meter_effects: false,
-                    insertion: Some(bi.map(|l| l.insertion).unwrap_or_default()),
+                    insertion: Some(
+                        bi.map(|l| l.insertion)
+                            .unwrap_or(Insertion::PostFaderEffects),
+                    ),
                     trim: None,
                     balance: bus
                         .is_some_and(|b| b.kind.is_stereo())
@@ -2596,7 +2599,7 @@ impl Config {
                 let b = buses.get(&bus_id);
 
                 Current {
-                    meter: Some(b.map(|b| b.meter).unwrap_or_default()),
+                    meter: Some(b.map(|b| b.meter).unwrap_or(Insertion::PostFaderEffects)),
                     meter_effects: true,
                     insertion: None,
                     trim: None,

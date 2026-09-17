@@ -79,7 +79,7 @@ mod tests {
             style: Style::default(),
             controllers: Vec::new(),
             analyze: false,
-            meter: Insertion::default(),
+            meter: Insertion::PostFaderEffects,
             trim: 1.0,
             polarity: Polarity::default(),
             balance: 0.0,

@@ -246,6 +246,12 @@ impl StoredFilter {
 }
 
 /// One window, as stored under its own `window[0x…]` key.
+///
+/// Every field but `version` and `kind` is left out when it holds its own
+/// default, so a field's absence has to mean "nobody chose" rather than a
+/// choice. `player_feed` only reads that way because [`api::Insertion`]'s
+/// default is its never-written sentinel: rows written while the default was
+/// Post-FX left the field out too, and now come back unset.
 #[derive(Debug, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(super) struct StoredWindow {

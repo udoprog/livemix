@@ -27,7 +27,7 @@ impl Default for SoloBus {
         Self {
             scratch: Scratch::preallocated(),
             rendered: Scratch::preallocated(),
-            insertion: Insertion::default(),
+            insertion: Insertion::PostFaderEffects,
             level: 1.0,
             sum: false,
             duck: 1.0,

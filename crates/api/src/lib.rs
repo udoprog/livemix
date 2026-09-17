@@ -1962,9 +1962,16 @@ impl ::sqll::BindValue for Direction {
 
 /// Where a signal is tapped, by a meter and analyzer, or by a bus route reading
 /// its source, relative to the fader and the plugin chains around it.
+///
+/// `Default` is [`Insertion::Unknown`], the never-written sentinel, so a caller
+/// that reaches for `Default` to mean "nobody has chosen yet" gets that rather
+/// than a real tap. Somewhere that wants a particular point when nothing is
+/// chosen names it -- [`DIRECT_OUT_INSERTION`] and [`TAKE_PLAYER_INSERTION`]
+/// are the two the desk itself resolves to.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Insertion {
     #[musli(Text, name = "unknown")]
+    #[default]
     Unknown,
     #[musli(Text, name = "pre")]
     PreFader,
@@ -1973,7 +1980,6 @@ pub enum Insertion {
     #[musli(Text, name = "post")]
     PostFader,
     #[musli(Text, name = "post-fx")]
-    #[default]
     PostFaderEffects,
 }
 
@@ -5701,7 +5707,7 @@ mod tests {
                     mute: false,
                     solo: false,
                     analyze: false,
-                    meter: Insertion::default(),
+                    meter: Insertion::PostFaderEffects,
                     monitor: false,
                     record: false,
                 };

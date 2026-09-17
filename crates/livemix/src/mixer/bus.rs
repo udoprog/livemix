@@ -15,7 +15,7 @@ use super::{
 };
 
 /// The processing state of one source feeding a bus.
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub(crate) struct BusInputMix {
     pub(crate) port: ApiPortId,
     pub(crate) enabled: bool,
@@ -29,6 +29,25 @@ pub(crate) struct BusInputMix {
     /// started a note, so a source that stops carrying would either leave its
     /// own chord sounding or cut somebody else's.
     pub(crate) notes: Notes,
+}
+
+/// A disabled link, reading where a source feeds a bus until somebody moves it.
+/// Named rather than inherited from [`Insertion`]'s own default, which is the
+/// never-written sentinel and would read a tap short of the chain.
+impl Default for BusInputMix {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            port: ApiPortId::default(),
+            enabled: false,
+            insertion: Insertion::PostFaderEffects,
+            channels: ChannelMap::default(),
+            dynamics: Dynamics::default(),
+            balance: Balance::default(),
+            analysis: Analysis::default(),
+            notes: Notes::default(),
+        }
+    }
 }
 
 /// The processing state of one destination the bus mix is delivered to.

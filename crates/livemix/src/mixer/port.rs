@@ -12,13 +12,29 @@ use super::{
 
 /// One direct out leaving an input port: its signal delivered straight to an
 /// output port, with no bus in between.
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub(crate) struct DirectOutMix {
     pub(crate) port: ApiPortId,
     pub(crate) routed: bool,
     pub(crate) channels: ChannelMap,
     pub(crate) insertion: Insertion,
     pub(crate) notes: Notes,
+}
+
+/// An unrouted slot, reading where a direct out reads until somebody moves it.
+/// Named rather than inherited from [`Insertion`]'s own default, which is the
+/// never-written sentinel and would read a tap short of the chain.
+impl Default for DirectOutMix {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            port: ApiPortId::default(),
+            routed: false,
+            channels: ChannelMap::default(),
+            insertion: api::DIRECT_OUT_INSERTION,
+            notes: Notes::default(),
+        }
+    }
 }
 
 /// The processing state of one livemix input port.
