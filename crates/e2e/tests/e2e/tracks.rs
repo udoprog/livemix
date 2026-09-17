@@ -10842,6 +10842,79 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
     Ok(())
 }
 
+/// **The bar still names the project after a restart**, in the same words it
+/// used while the desk was up: the name and nothing beside it.
+///
+/// Which project the timeline came from used to live only in memory, so a
+/// restart came up on "No project" with the timeline exactly as it was left,
+/// and the editor stopped saying where that timeline had come from.
+///
+/// **The timeline is not reopened from it and this test says so**: the lane is
+/// required to be the one that was already there rather than one the project
+/// put back, which is why it is left unsaved after the project is written. Only
+/// the name is remembered.
+///
+/// **The page goes back to the mixers before the restart**, and that is a
+/// precondition rather than a tidy-up: `page-mix` is published by a mix view
+/// rendering and by nothing else, and the editor and library standing over one
+/// leave none. The reload restores exactly that arrangement and then waits out
+/// the whole page-load timeout for a marker nothing was going to publish, which
+/// reads as a page that failed to mount and is not one; see AGENTS.md. The
+/// editor is opened again afterwards, which asks the desk what it is on rather
+/// than remembering it in the browser.
+#[tracing::instrument(skip_all)]
+pub async fn the_editor_still_names_the_open_project_after_a_restart(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const LIBRARY_ENTRY: &str = "toolbar-library";
+    const LIBRARY_WINDOW: &str = "[data-window='library']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+
+    driver.find_one_by(ADD_TRACK).await?.click().await?;
+    driver.find_one_by(TRACK_PICK_NONE).await?.click().await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver.wait_count(PROJECT_NONE, 1).await?;
+
+    driver
+        .find_one_by(PROJECT_FIELD)
+        .await?
+        .send_keys("Night set")
+        .await?;
+    driver.find_one_by(PROJECT_SAVE).await?.click().await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
+
+    wait_project_bar(driver, "Night set").await?;
+
+    // A second lane, left unsaved. Nothing reopens the project, so this is what
+    // has to be on the timeline afterwards -- the one lane the project holds
+    // would mean the restart had put the project back over it.
+    driver.find_one_by(ADD_TRACK).await?.click().await?;
+    driver.find_one_by(TRACK_PICK_NONE).await?.click().await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+
+    wait_project_bar(driver, "Night set").await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+    driver.snapshot("tracks-project-bar-after-restart").await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **The whole-timeline commands, in the menus they were hoisted into.**
 ///
 /// Moving them is only worth anything if the menus dispatch and if what needs
