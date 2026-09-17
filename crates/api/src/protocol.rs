@@ -2473,6 +2473,10 @@ pub enum StateEvent {
     TransportUpdated(TransportEvent),
     #[musli(Text, name = "persist-updated")]
     PersistUpdated(PersistEvent),
+    #[musli(Text, name = "project-updated")]
+    ProjectUpdated(LibraryProject),
+    #[musli(Text, name = "project-removed")]
+    ProjectRemoved(ProjectRemovedEvent),
 }
 
 impl StateEvent {
@@ -2535,6 +2539,8 @@ impl StateEvent {
             StateEvent::RecordingReapUpdated(_) => "recording-reap-updated",
             StateEvent::TransportUpdated(_) => "transport-updated",
             StateEvent::PersistUpdated(_) => "persist-updated",
+            StateEvent::ProjectUpdated(_) => "project-updated",
+            StateEvent::ProjectRemoved(_) => "project-removed",
         }
     }
 }
@@ -3303,4 +3309,77 @@ impl Default for RemoveRecordingResponse {
             refusal: Some(ActionRefusal::Failed),
         }
     }
+}
+
+/// One project, as the library lists it: what it is called, when it was last
+/// saved, and how much is in it.
+///
+/// **What it holds is deliberately not here.** A project's lanes and takes only
+/// ever go to the desk and back; a browser listing twenty projects has no use
+/// for twenty arrangements, and opening one is the desk's work rather than a
+/// replay the browser drives.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub struct LibraryProject {
+    pub project_id: ProjectId,
+    pub name: String,
+    /// When this project was last saved, in epoch milliseconds.
+    pub saved: u64,
+    pub tracks: u32,
+    pub takes: u32,
+}
+
+/// Ask for every project the desk holds.
+#[derive(Debug, Encode, Decode)]
+pub struct ProjectsRequest;
+
+#[derive(Debug, Encode, Decode)]
+pub struct ProjectsResponse {
+    pub projects: Vec<LibraryProject>,
+}
+
+/// **Save what is on the timeline right now under `name`.** Saving under a name
+/// something is already saved under replaces that project rather than making a
+/// second one of the same name, which is what somebody pressing save twice
+/// means; a new name makes a new project.
+#[derive(Debug, Encode, Decode)]
+pub struct SaveProjectRequest {
+    pub name: String,
+}
+
+/// Which project the save landed in, new or replaced. Empty when the name was
+/// blank, which is the one thing a save refuses.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct SaveProjectResponse {
+    pub project_id: ProjectId,
+}
+
+/// **Put a saved project on the timeline, replacing everything on it.** The
+/// browser warns first: whatever is there and unsaved is gone once this is
+/// sent.
+#[derive(Debug, Encode, Decode)]
+pub struct OpenProjectRequest {
+    pub project_id: ProjectId,
+}
+
+#[derive(Debug, Encode, Decode)]
+pub struct RenameProjectRequest {
+    pub project_id: ProjectId,
+    pub name: String,
+}
+
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveProjectRequest {
+    pub project_id: ProjectId,
+}
+
+/// Whether the desk found the project the request named and did the thing.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct ProjectResponse {
+    pub ok: bool,
+}
+
+/// A project is gone.
+#[derive(Debug, Encode, Decode)]
+pub struct ProjectRemovedEvent {
+    pub project_id: ProjectId,
 }

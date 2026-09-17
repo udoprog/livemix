@@ -898,6 +898,36 @@ api::define! {
         type Response<'de> = RemoveRecordingResponse;
     }
 
+    pub type Projects;
+    impl Endpoint for Projects {
+        impl Request for ProjectsRequest;
+        type Response<'de> = ProjectsResponse;
+    }
+
+    pub type SaveProject;
+    impl Endpoint for SaveProject {
+        impl Request for SaveProjectRequest;
+        type Response<'de> = SaveProjectResponse;
+    }
+
+    pub type OpenProject;
+    impl Endpoint for OpenProject {
+        impl Request for OpenProjectRequest;
+        type Response<'de> = ProjectResponse;
+    }
+
+    pub type RenameProject;
+    impl Endpoint for RenameProject {
+        impl Request for RenameProjectRequest;
+        type Response<'de> = ProjectResponse;
+    }
+
+    pub type RemoveProject;
+    impl Endpoint for RemoveProject {
+        impl Request for RemoveProjectRequest;
+        type Response<'de> = ProjectResponse;
+    }
+
 }
 
 macro_rules! id {
@@ -1119,6 +1149,8 @@ id! {
     pub struct SnippetId;
     /// One recording: a file on the disk, and what it holds.
     pub struct RecordingId;
+    /// One project: a named, saved copy of the whole tracks state.
+    pub struct ProjectId;
     /// One mixer of the workspace: a name, which strips it shows and how many
     /// at a time.
     pub struct MixId;

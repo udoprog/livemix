@@ -167,6 +167,8 @@ fields! {
     BendRange = "bend-range",
     Pressure = "pressure",
     MidiChannel = "midi-channel",
+    Project = "project",
+    Saved = "saved",
 }
 
 /// A field name no [`ConfigField`] answers to.
@@ -402,6 +404,12 @@ impl ConfigField {
         ConfigField::Mute,
         ConfigField::Name,
     ];
+
+    /// What a project is, as opposed to what it holds: the name it was saved
+    /// under, and the wall clock it was last saved at. The arrangement itself
+    /// is rows of its own, keyed by [`Self::TRACK_ROW`] and [`Self::SNIPPET_ROW`]
+    /// exactly as the live tables are.
+    pub const PROJECT_ROW: [ConfigField; 2] = [ConfigField::Name, ConfigField::Saved];
 
     /// Everything one recording keeps in `recording_config`, which is
     /// everything about it: a `recordings` row is an identifier and no more.
