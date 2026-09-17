@@ -391,6 +391,7 @@ pub async fn a_takes_menu_offers_no_play_with_no_bus_to_attach_to(
 
     driver.raise_tab("Mixer").await?;
     driver.strip_menu(BUS_MENU, 0, "config").await?;
+    driver.find_one_by(CONFIG_FILE_MENU).await?.click().await?;
     driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
     driver
         .find_one_by(CONFIG_REMOVE_CONFIRM)
@@ -1692,6 +1693,7 @@ pub async fn a_library_recording_plays_in_the_take_player(
 
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
+    driver.find_one_by(CONFIG_FILE_MENU).await?.click().await?;
     driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
     driver
         .find_one_by(CONFIG_REMOVE_CONFIRM)

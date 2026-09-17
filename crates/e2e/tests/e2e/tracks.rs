@@ -6405,6 +6405,7 @@ pub async fn capture_rejects_lane_removal(driver: &mut TestDriver, _: &mut Sessi
 
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
+    driver.find_one_by(CONFIG_FILE_MENU).await?.click().await?;
 
     ensure!(
         driver
@@ -6425,10 +6426,16 @@ pub async fn capture_rejects_lane_removal(driver: &mut TestDriver, _: &mut Sessi
     driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
     driver.wait_count(CONFIG_REMOVE_CONFIRM, 0).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
+
+    // The refused press leaves the menu standing, and an open menu covers the
+    // page with a catcher, so the transport below it cannot be reached until
+    // the menu is closed.
+    driver.close_menu().await?;
     driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
     let len = driver.find_one_by(TAKE).await?.attr("data-len").await?;
 
+    driver.find_one_by(CONFIG_FILE_MENU).await?.click().await?;
     driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
     driver
         .find_one_by(CONFIG_REMOVE_CONFIRM)
