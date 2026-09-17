@@ -813,9 +813,12 @@ pub async fn a_lane_the_players_feed_is_past_greys_its_arm_and_says_why(
     driver.wait_count(FEED_NOTE, 1).await?;
     driver.snapshot("arm-greyed-by-a-feed-past-it").await?;
 
-    driver.raise_tab("Settings").await?;
+    // The lane's settings stand in a box of their own rather than taking turns
+    // with the tracks editor, so there is no tab to raise to see them. This
+    // asked for one titled "Settings" and quietly got nothing until raise_tab
+    // started refusing, which means the shot below was of whatever was already
+    // in front.
     driver.snapshot("tap-hint-with-a-feed-past-it").await?;
-    driver.raise_tab("Tracks").await?;
 
     let title = driver.find_one_by(ARM_DEAF).await?.attr("title").await?;
     ensure!(
