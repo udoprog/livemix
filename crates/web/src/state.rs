@@ -3665,13 +3665,20 @@ impl Global {
         );
     }
 
-    /// Store one of a track's configuration values.
+    /// Store one of a track's configuration values. A never-written playback
+    /// point is sent without being shown: the server answers with the point it
+    /// resolves to, and until then the picker keeps the value it already has
+    /// rather than the sentinel, which would draw as a tap nobody chose.
     pub(crate) fn set_track_config(&self, track_id: TrackId, key: ConfigKey, value: api::Value) {
-        let changed = self
-            .tracks()
-            .borrow_mut()
-            .get_mut(&track_id)
-            .is_some_and(|t| t.set_config(key, &value));
+        let unresolved = ConfigField::from_key(&key) == Some(ConfigField::PlaybackInsertion)
+            && value.as_i64().map(Insertion::from_stored) == Some(Insertion::Unknown);
+
+        let changed = !unresolved
+            && self
+                .tracks()
+                .borrow_mut()
+                .get_mut(&track_id)
+                .is_some_and(|t| t.set_config(key, &value));
 
         if changed {
             self.track_changed(Change::One(track_id));
@@ -3703,11 +3710,15 @@ impl Global {
             .borrow_mut()
             .get_mut(&track_id)
             .is_some_and(|t| {
-                let moved =
-                    t.target != target || t.insertion != insertion || t.channels != channels;
+                let shown = match insertion {
+                    Insertion::Unknown => t.insertion,
+                    chosen => chosen,
+                };
+
+                let moved = t.target != target || t.insertion != shown || t.channels != channels;
 
                 t.target = target;
-                t.insertion = insertion;
+                t.insertion = shown;
                 t.channels = channels;
                 moved
             });
@@ -3743,7 +3754,20 @@ impl Global {
             .tracks()
             .borrow_mut()
             .get_mut(&track_id)
-            .is_some_and(|t| set(&mut t.feed, Some(feed)));
+            .is_some_and(|t| {
+                let shown = feed.map(|feed| match feed.insertion {
+                    Insertion::Unknown => api::TrackFeed {
+                        insertion: t
+                            .feeds()
+                            .map(|(_, insertion)| insertion)
+                            .unwrap_or(t.playback_insertion),
+                        ..feed
+                    },
+                    _ => feed,
+                });
+
+                set(&mut t.feed, Some(shown))
+            });
 
         if changed {
             self.track_changed(Change::One(track_id));

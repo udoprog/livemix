@@ -1189,11 +1189,7 @@ impl<'a> SharedState<'a> {
 
             let order = tracks.len() as u32;
 
-            let insertion = match (insertion, target) {
-                (Insertion::Unknown, Some(target)) => self.default_insertion(target),
-                (Insertion::Unknown, None) => Insertion::PostFaderEffects,
-                (insertion, _) => insertion,
-            };
+            let insertion = self.resolve_insertion(insertion, target);
 
             tracks.insert(
                 track_id,
@@ -1233,6 +1229,19 @@ impl<'a> SharedState<'a> {
         self.strip_name(target?)
     }
 
+    /// What a never-written insertion means for one strip: the point this desk
+    /// would have given a track created there. Anything already chosen is kept
+    /// as it is, so only the sentinel is resolved -- and it is resolved here,
+    /// on the way in, so that it never reaches state or storage. A caller that
+    /// wants a particular point still names it.
+    fn resolve_insertion(&self, insertion: Insertion, target: Option<TrackTarget>) -> Insertion {
+        match (insertion, target) {
+            (Insertion::Unknown, Some(target)) => self.default_insertion(target),
+            (Insertion::Unknown, None) => Insertion::PostFaderEffects,
+            (insertion, _) => insertion,
+        }
+    }
+
     /// Where a new track taps, when nothing has said.
     fn default_insertion(&self, target: TrackTarget) -> Insertion {
         match target {
@@ -1263,13 +1272,27 @@ impl<'a> SharedState<'a> {
         found
     }
 
-    /// Store one of a track's configuration values.
+    /// Store one of a track's configuration values. A never-written playback
+    /// point resolves to the track's own record tap, which is what a fresh
+    /// track is given and what a desk stored before the two were separate is
+    /// loaded with, so that a take plays back through the processing it was
+    /// recorded through.
     pub(crate) fn set_track_config(&self, track_id: TrackId, key: ConfigKey, value: Value) {
         {
             let mut tracks = self.inner.tracks.lock();
 
             let Some(track) = tracks.get_mut(&track_id) else {
                 return;
+            };
+
+            let value = match ConfigField::from_key(&key) {
+                Some(ConfigField::PlaybackInsertion)
+                    if value.as_i64().map(Insertion::from_stored) == Some(Insertion::Unknown) =>
+                {
+                    let insertion = self.resolve_insertion(track.insertion, track.target);
+                    Value::i64(insertion.to_stored())
+                }
+                _ => value,
             };
 
             if !track.set_config(key, &value) {
@@ -1288,6 +1311,8 @@ impl<'a> SharedState<'a> {
         insertion: Insertion,
         channels: ChannelMap,
     ) {
+        let insertion = self.resolve_insertion(insertion, target);
+
         let was = {
             let mut tracks = self.inner.tracks.lock();
 
@@ -1368,6 +1393,11 @@ impl<'a> SharedState<'a> {
 
     /// Point a track's playback somewhere other than the strip it taps.
     pub(crate) fn set_track_feed(&self, track_id: TrackId, feed: Option<api::TrackFeed>) {
+        let feed = feed.map(|feed| api::TrackFeed {
+            insertion: self.resolve_insertion(feed.insertion, Some(feed.target)),
+            ..feed
+        });
+
         {
             let mut tracks = self.inner.tracks.lock();
 
@@ -6926,5 +6956,146 @@ mod tests {
             Value::from(String::from("renamed")),
         ));
         assert_eq!(state.recording(recording_id).unwrap().name, "renamed");
+    }
+
+    /// **Reset and fresh agree, strip by strip.** A track's reset-to-default
+    /// tap sent a literal post-fader-plus-fx, so resetting a track on a bus
+    /// moved it somewhere creating one there never would. Both halves now say
+    /// the never-written sentinel and let the desk resolve it per strip -- and
+    /// an output port, the one strip whose default really is
+    /// post-fader-plus-fx, still gets it, so an over-broad fix fails here.
+    #[test]
+    fn a_reset_tap_lands_where_a_fresh_track_on_that_strip_lands() {
+        let config = crate::config::Config::new();
+        let shared =
+            crate::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .expect("a desk");
+        let state = shared.shared();
+
+        let bus = TrackTarget::Bus {
+            id: *config.buses.keys().next().expect("the seeded main bus"),
+        };
+        let input = TrackTarget::Port {
+            id: state.add_port(api::Direction::Input, api::Kind::Stereo, false),
+        };
+        let output = TrackTarget::Port {
+            id: state.add_port(api::Direction::Output, api::Kind::Stereo, false),
+        };
+
+        let tap = |track_id| {
+            state
+                .tracks()
+                .lock()
+                .get(&track_id)
+                .expect("the lane")
+                .insertion
+        };
+
+        for (strip, default, what) in [
+            (bus, api::Insertion::PreFader, "a bus"),
+            (input, api::Insertion::PreFader, "an input port"),
+            (output, api::Insertion::PostFaderEffects, "an output port"),
+        ] {
+            let fresh = state
+                .add_track(Some(strip), api::Insertion::Unknown)
+                .expect("a lane");
+
+            assert_eq!(tap(fresh), default, "a track created on {what}");
+
+            let moved = state
+                .add_track(Some(strip), api::Insertion::PostFader)
+                .expect("a lane");
+
+            assert_eq!(
+                tap(moved),
+                api::Insertion::PostFader,
+                "a lane on {what} put somewhere by hand first"
+            );
+
+            state.set_track_tap(
+                moved,
+                Some(strip),
+                api::Insertion::Unknown,
+                ChannelMap::AUTO,
+            );
+
+            assert_eq!(
+                tap(moved),
+                default,
+                "and resetting it on {what} lands where the fresh one did"
+            );
+        }
+    }
+
+    /// **The sentinel is resolved on the way in, never stored.** A playback
+    /// point reset to the never-written value becomes the track's own record
+    /// tap, which is what a fresh track is given; a feed point reset becomes
+    /// the point that strip would have given a track created on it. Neither
+    /// leaves `Unknown` in state, where it would be persisted and would draw
+    /// in a picker as a tap nobody chose.
+    #[test]
+    fn a_reset_playback_or_feed_point_resolves_rather_than_storing_the_sentinel() {
+        let config = crate::config::Config::new();
+        let shared =
+            crate::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .expect("a desk");
+        let state = shared.shared();
+
+        let bus = TrackTarget::Bus {
+            id: *config.buses.keys().next().expect("the seeded main bus"),
+        };
+        let output = TrackTarget::Port {
+            id: state.add_port(api::Direction::Output, api::Kind::Stereo, false),
+        };
+
+        let track_id = state
+            .add_track(Some(bus), api::Insertion::Unknown)
+            .expect("a lane");
+
+        state.set_track_config(
+            track_id,
+            api::ConfigField::PlaybackInsertion.key(),
+            api::Value::i64(api::Insertion::PostFaderEffects.to_stored()),
+        );
+
+        state.set_track_config(
+            track_id,
+            api::ConfigField::PlaybackInsertion.key(),
+            api::Value::i64(api::Insertion::Unknown.to_stored()),
+        );
+
+        assert_eq!(
+            state.tracks().lock().get(&track_id).unwrap().feeds(),
+            Some((bus, api::Insertion::PreFader)),
+            "a reset playback point is the record tap again, as a fresh track's is"
+        );
+
+        state.set_track_feed(
+            track_id,
+            Some(api::TrackFeed {
+                target: output,
+                insertion: api::Insertion::Unknown,
+            }),
+        );
+
+        assert_eq!(
+            state.tracks().lock().get(&track_id).unwrap().feeds(),
+            Some((output, api::Insertion::PostFaderEffects)),
+            "and a feed point reset onto an output port takes that strip's own default"
+        );
+
+        state.set_track_feed(
+            track_id,
+            Some(api::TrackFeed {
+                target: bus,
+                insertion: api::Insertion::Unknown,
+            }),
+        );
+
+        assert_eq!(
+            state.tracks().lock().get(&track_id).unwrap().feeds(),
+            Some((bus, api::Insertion::PreFader)),
+            "while onto a bus it takes the bus's, which post-fader-plus-fx never was"
+        );
     }
 }

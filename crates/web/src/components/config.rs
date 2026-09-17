@@ -1263,7 +1263,7 @@ impl Component for Config {
                         onchange={ctx.link().callback(Msg::SetTrackTap)} />
                 },
                 ctx.link()
-                    .callback(|()| Msg::SetTrackTap(Insertion::PostFaderEffects)),
+                    .callback(|()| Msg::SetTrackTap(Insertion::Unknown)),
             );
 
             let playback_hint = self.l10n.text(if fed {
@@ -1284,7 +1284,7 @@ impl Component for Config {
                         onchange={ctx.link().callback(Msg::SetTrackPlayback)} />
                 },
                 ctx.link()
-                    .callback(|()| Msg::SetTrackPlayback(Insertion::PostFaderEffects)),
+                    .callback(|()| Msg::SetTrackPlayback(Insertion::Unknown)),
             );
 
             let feed_point = self.setting(
@@ -1299,7 +1299,7 @@ impl Component for Config {
                         onchange={ctx.link().callback(Msg::SetTrackFeedPoint)} />
                 },
                 ctx.link()
-                    .callback(|()| Msg::SetTrackFeedPoint(Insertion::PostFaderEffects)),
+                    .callback(|()| Msg::SetTrackFeedPoint(Insertion::Unknown)),
             );
 
             let feed = self.setting(
