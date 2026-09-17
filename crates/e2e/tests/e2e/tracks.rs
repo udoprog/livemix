@@ -7712,6 +7712,162 @@ pub async fn the_roll_says_what_the_bands_above_it_cost(
     Ok(())
 }
 
+/// **What each half of the tracks split gets, and what a step of the seam moves
+/// between them.** The other half of the question
+/// [`the_roll_says_what_the_bands_above_it_cost`] asks. That one says what the
+/// bands standing above the roll cost it; this says where the rest of the
+/// window went, because the roll's remaining shortfall is not paid by a band at
+/// all -- it comes out of a split the list and the pane already share.
+///
+/// The list is the half that is sized. `Tracks::lanes_style` gives it
+/// `flex: 0 1 <editor_split>%` while the pane is open and the pane takes what
+/// is left, so walking the seam up by n pixels is exactly "give the roll n
+/// more". This walks it up in equal steps and reports, at each one, what the
+/// list kept, what the pane got, what the roll came out at and what a key row
+/// measured underneath it. Whether a row follows the roll linearly is then read
+/// off a table rather than extrapolated from the single step that has been
+/// measured so far.
+///
+/// It also says what the list still has to draw with: how tall one lane row is,
+/// and how many of them fit in the room the list is left with. That is the
+/// number which decides whether the list is merely smaller or actually
+/// unusable, and it is the question the card reading this is really about. A
+/// lane row is measured at its head, because `.tracks-lane` is `display:
+/// contents` and measures zero -- the row's height is on the head that carries
+/// `--lane-height`.
+///
+/// Not an assertion. It guards only that there is something to measure, and
+/// holds the window at the size
+/// [`a_key_keeps_its_name_in_the_pane_a_person_usually_has`] asks its question
+/// at so the numbers can be read against that one's.
+#[tracing::instrument(skip_all)]
+pub async fn the_tracks_split_says_what_each_half_gets(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    /// The box the seam divides, and the list that is the sized half of it.
+    const TRACKS_SPLIT: &str = ".tracks-split";
+    const TRACKS_LANES: &str = ".tracks-lanes";
+    /// The list's own ruler, which stands above the lane rows and is room the
+    /// list cannot spend on them.
+    const TRACKS_LANES_RULER: &str = ".tracks-lanes > .tracks-ruler";
+    const EDITOR_KEY_NAME: &str = "[data-test='note-key-name']";
+    /// The pane's own ruler and the body beneath it, which is what the pane's
+    /// share is spent on besides the roll.
+    const EDITOR_PANE_RULER: &str = "[data-test='note-editor-ruler']";
+    const EDITOR_BODY: &str = ".tracks-editor-body";
+
+    /// How far each step moves the seam, which is the step the card is about.
+    const STEP: usize = 20;
+    /// How many steps to walk, counting the one the window starts at.
+    const STEPS: usize = 4;
+
+    driver.set_window_size(760, 688).await?;
+    open_editor(driver, session).await?;
+
+    let split = driver.find_one_by(TRACKS_SPLIT).await?.rect().await?.height;
+    let lane = driver.find_one_by(LANE_HEAD).await?.rect().await?.height;
+    let ruler = driver
+        .find_one_by(TRACKS_LANES_RULER)
+        .await?
+        .rect()
+        .await?
+        .height;
+
+    tracing::info!(
+        split,
+        lane,
+        ruler,
+        "the box the seam divides, one lane row in the list, and the ruler standing above them"
+    );
+
+    let bar = driver.find_one_by(EDITOR_BAR).await?.rect().await?.height;
+
+    let head = driver
+        .find_one_by(EDITOR_PANE_RULER)
+        .await?
+        .rect()
+        .await?
+        .height;
+
+    let body = driver.find_one_by(EDITOR_BODY).await?.rect().await?.height;
+
+    tracing::info!(
+        bar,
+        head,
+        body,
+        "the pane's own bar and ruler, and the body under them -- room the pane has \
+         that the roll never gets, and the other place 20px could come from"
+    );
+
+    let list = async || -> Result<f64> {
+        Ok(driver.find_one_by(TRACKS_LANES).await?.rect().await?.height)
+    };
+
+    for step in 0..STEPS {
+        if step > 0 {
+            let was = list().await?;
+
+            driver
+                .find_one_by(EDITOR_SEAM)
+                .await?
+                .drag_by(0, -(STEP as i64))
+                .await?;
+
+            driver.drop_held().await?;
+
+            driver
+                .wait_until("the list to hand the step to the pane", async || {
+                    Ok(was - list().await? > STEP as f64 / 2.0)
+                })
+                .await?;
+        }
+
+        let kept = list().await?;
+        let pane = driver.find_one_by(EDITOR).await?.rect().await?.height;
+        let roll = driver.find_one_by(EDITOR_ROLL).await?.rect().await?.height;
+
+        let row = driver
+            .find_all(By::Css(EDITOR_KEY))
+            .await?
+            .into_iter()
+            .next()
+            .context("the pane drew no keys")?
+            .rect()
+            .await?
+            .height;
+
+        let mut named = 0;
+
+        for name in driver.find_all(By::Css(EDITOR_KEY_NAME)).await? {
+            named += usize::from(name.visible().await?);
+        }
+
+        tracing::info!(
+            step,
+            kept,
+            pane,
+            roll,
+            row,
+            named,
+            rows = (kept - ruler) / lane,
+            "what the list kept, what the pane got, the roll and one key row under it, \
+             how many keys kept a readable name, and how many lane rows the list can still show"
+        );
+
+        driver
+            .snapshot(&format!("tracks-split-at-{}", step * STEP))
+            .await?;
+    }
+
+    ensure!(
+        lane > 0.0 && split > 0.0,
+        "the split came out {split:.3}px around a {lane:.3}px lane row, so it is not laid out yet"
+    );
+
+    Ok(())
+}
+
 /// **The pane's bar and the list's bar are one bar drawn twice.** They live in
 /// two components with nothing on screen to say they belong together, so what
 /// this guards is the thing a frame cannot see: a second set of rules that
