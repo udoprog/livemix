@@ -36,6 +36,11 @@ const ROWS: &str = "[data-test='surface-rows']";
 const ROWS_CUSTOM: &str = "[data-test='surface-rows-custom']";
 const OPTION: &str = "[data-test='select-option']";
 
+/// What each open menu is headed by. The offered heights are bare numbers, so
+/// this is what says they are a count of rows and not of columns; the View menu
+/// standing behind them is headed too, which is why two are read here.
+const MENU_PROMPT: &str = "menu-header .menu-prompt";
+
 /// The switch a cell draws for a control that switches. The cell around it is
 /// what a right-click is aimed at (every cell carries its address, whatever it
 /// is drawn as); this is the part that is actually pressed and read.
@@ -628,6 +633,7 @@ pub async fn a_surface_reads_in_the_rows_it_is_given(
 
     open_view(driver).await?;
     driver.press_nth(ROWS, 0).await?;
+    driver.wait_texts(MENU_PROMPT, ["View", "Rows"]).await?;
     driver.snapshot("surface-grid-menu").await?;
     driver.press_nth(OPTION, 0).await?;
     driver.wait_count(EMPTY, 8 * 2 - 1).await?;
