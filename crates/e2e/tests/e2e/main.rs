@@ -244,6 +244,7 @@ e2e::harness! {
         a_stored_setting_can_be_forgotten,
         a_strips_stored_settings_are_reached_from_its_menu(desk),
         a_controllers_ports_are_reached_from_its_own_menu(controllers),
+        a_controllers_windows_narrow_from_its_menu_and_come_back(controllers, mapped),
         an_open_controller_menu_follows_feedback_port_changes(controllers),
         an_open_controller_menu_follows_feedback_port_changes_in_a_second_tab(controllers),
         an_open_controller_menu_follows_feedback_port_changes_in_a_second_window(controllers),
@@ -401,6 +402,7 @@ e2e::harness! {
     },
     chrome::{
         a_windows_toolbar_is_the_windows_own_chrome,
+        a_narrowed_windows_band_is_the_windows_own_chrome(controllers, mapped),
         the_window_menu_is_reached_from_the_window_bar,
     },
     surface::{

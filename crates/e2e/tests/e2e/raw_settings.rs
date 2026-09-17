@@ -1126,3 +1126,115 @@ pub async fn a_controllers_ports_are_reached_from_its_own_menu(
 
     Ok(())
 }
+
+/// The two rows of a controller's menu that narrow a window to it rather than
+/// open a port, and the two windows they land in. Controllers and the mappings
+/// each stand for every controller until one of these narrows them.
+const MENU_CONTROLLERS: &str = "[data-test='controller-menu-controllers']";
+const MENU_MAPPINGS: &str = "[data-test='controller-menu-mappings']";
+const CONTROLLERS_WINDOW: &str = "[data-window='controllers']";
+const MIDI_WINDOW: &str = "[data-window='midi']";
+const MIDI_ROW: &str = "[data-test='midi-row']";
+
+/// The line a narrowed window stands to say what it is narrowed to, and the
+/// backspace at the end of that line which is the way out of it.
+const CONTROLLERS_FILTER: &str = "[data-test='controllers-filter']";
+const CONTROLLERS_FILTER_CLEAR: &str = "[data-test='controllers-filter-clear']";
+const MIDI_FILTER: &str = "[data-test='midi-filter']";
+const MIDI_FILTER_CLEAR: &str = "[data-test='midi-filter-clear']";
+
+/// Raw stands no such line, so its way out is the square the window chrome
+/// injects, and the window it goes back to is the whole of what is stored.
+const RAW_GLOBAL_WINDOW: &str = "[data-window='raw:global']";
+const RAW_CLEAR_SQUARE: &str = "[data-window^='raw:'] [data-test='clear-filter']";
+
+/// **A window narrowed to one controller can be given back whole**, for the
+/// three windows a controller's menu narrows and nothing else does.
+///
+/// Each is narrowed the only way a person can narrow it, from the controller's
+/// own menu, and widened again the way that window offers one: Controllers and
+/// the mappings stand a filter bar and end it with a backspace, Raw stands no
+/// bar at all and keeps the square the window chrome injects.
+///
+/// What says a narrowing happened is the count of what the window lists, not
+/// the presence of the line saying so -- a line that says "Pads" over the same
+/// rows as before is the failure this is here to catch. Narrowing the mappings
+/// to Pads rather than Keys is deliberate for the same reason: Pads has no
+/// mapping, so the table empties, where Keys would leave standing the one row
+/// the unnarrowed window already shows.
+#[tracing::instrument(skip_all)]
+pub async fn a_controllers_windows_narrow_from_its_menu_and_come_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    let keys = format!(
+        "{CONTROLLER_ROW}[data-controller='{}']",
+        Session::CONTROLLER
+    );
+    let pads = format!(
+        "{CONTROLLER_ROW}[data-controller='{}']",
+        Session::PAD_CONTROLLER
+    );
+    let rows = format!("{CONTROLLERS_WINDOW} {CONTROLLER_ROW}");
+
+    driver.wait_page("page-mix").await?;
+
+    driver.open_window(CONTROLLERS_ENTRY).await?;
+    driver.wait_count(&rows, 2).await?;
+    driver.wait_count(CONTROLLERS_FILTER, 0).await?;
+
+    driver.context_press_nth(&keys, 0).await?;
+    driver.wait_count(MENU_CONTROLLERS, 1).await?;
+    driver.find_one_by(MENU_CONTROLLERS).await?.click().await?;
+
+    driver.wait_count(CONTROLLERS_WINDOW, 1).await?;
+    driver.wait_count(&rows, 1).await?;
+    driver.wait_count(&keys, 1).await?;
+    driver.wait_count(CONTROLLERS_FILTER, 1).await?;
+    driver.snapshot("controllers-narrowed").await?;
+
+    driver
+        .find_one_by(CONTROLLERS_FILTER_CLEAR)
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(CONTROLLERS_FILTER, 0).await?;
+    driver.wait_count(&rows, 2).await?;
+
+    driver.context_press_nth(&pads, 0).await?;
+    driver.wait_count(MENU_MAPPINGS, 1).await?;
+    driver.find_one_by(MENU_MAPPINGS).await?.click().await?;
+
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(MIDI_FILTER, 1).await?;
+    driver.wait_count(MIDI_ROW, 0).await?;
+    driver.snapshot("mappings-narrowed").await?;
+
+    driver.find_one_by(MIDI_FILTER_CLEAR).await?.click().await?;
+
+    driver.wait_count(MIDI_FILTER, 0).await?;
+    driver.wait_count(MIDI_ROW, 1).await?;
+
+    // The mappings dock where the controllers do, so the window the menu is
+    // reached from is behind them by now and has to be raised again.
+    driver.open_window(CONTROLLERS_ENTRY).await?;
+    driver.wait_count(&rows, 2).await?;
+
+    driver.context_press_nth(&keys, 0).await?;
+    driver.wait_count(MENU_RAW_CONTROL, 1).await?;
+    driver.find_one_by(MENU_RAW_CONTROL).await?.click().await?;
+
+    driver.wait_count(RAW_PORT_WINDOW, 1).await?;
+    driver.wait_count(RAW_GLOBAL_WINDOW, 0).await?;
+    driver.wait_count(RAW_CLEAR_SQUARE, 1).await?;
+    driver.snapshot("raw-narrowed").await?;
+
+    driver.find_one_by(RAW_CLEAR_SQUARE).await?.click().await?;
+
+    driver.wait_count(RAW_GLOBAL_WINDOW, 1).await?;
+    driver.wait_count(RAW_PORT_WINDOW, 0).await?;
+    driver.wait_count(RAW_CLEAR_SQUARE, 0).await?;
+
+    Ok(())
+}

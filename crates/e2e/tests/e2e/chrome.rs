@@ -69,6 +69,23 @@ const CONTROLLERS: &str = "[data-window='controllers']";
 /// and so the one that says whether a switch still reads as a switch there.
 const MONITOR: &str = "[data-window='midi-monitor']";
 
+/// The mappings and the raw payload, the other two windows whose band stands a
+/// square only while the window is narrowed. Raw is named by the port it is
+/// aimed at, since one raw window stands for every target there is.
+const MAPPINGS: &str = "[data-window='midi']";
+const RAW_PORT: &str = "[data-window^='raw:port:']";
+
+/// The controllers window, the one place all three narrowings are reached from,
+/// and the three rows of a controller's menu that reach them.
+const CONTROLLER_ROW: &str = "[data-test='controller']";
+const MENU_CONTROLLERS: &str = "[data-test='controller-menu-controllers']";
+const MENU_MAPPINGS: &str = "[data-test='controller-menu-mappings']";
+const MENU_RAW_CONTROL: &str = "[data-test='controller-menu-raw-control']";
+
+/// The line the controllers window stands only while it is narrowed, which is
+/// what says a narrowing took before the frame is worth anything.
+const CONTROLLERS_FILTER: &str = "[data-test='controllers-filter']";
+
 /// A page's own run of squares, standing inside the window body as a second
 /// band under the window's own. A page handed the window's band portals its
 /// menus into it and stands none of these at all, so this counts what has not
@@ -278,6 +295,65 @@ pub async fn the_window_menu_is_reached_from_the_window_bar(
     driver.snapshot("window-bar-docked-open").await?;
 
     Ok(())
+}
+
+/// Not an assertion either -- the same way of looking, at the three windows the
+/// first tour cannot reach. Controllers, the mappings and the raw payload stand
+/// nothing at all in their band until they are narrowed to one controller, so
+/// looking at them as they open says only that an empty band is empty. Each is
+/// narrowed from the controller's own menu first and then looked at the same
+/// way, at both widths and in both themes.
+#[tracing::instrument(skip_all)]
+pub async fn a_narrowed_windows_band_is_the_windows_own_chrome(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    for theme in ["dark", "light"] {
+        driver.open_window("toolbar-settings").await?;
+        driver.choose("settings-tab", "layout").await?;
+        driver.choose("theme", theme).await?;
+        driver
+            .wait_until("the chosen theme to apply", async || {
+                Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
+            })
+            .await?;
+        close(driver, SETTINGS).await?;
+
+        narrow(driver, MENU_CONTROLLERS).await?;
+        driver.wait_count(CONTROLLERS_FILTER, 1).await?;
+        look(driver, CONTROLLERS, "controllers-narrowed", theme, true).await?;
+        close(driver, CONTROLLERS).await?;
+
+        narrow(driver, MENU_MAPPINGS).await?;
+        driver.wait_count(MAPPINGS, 1).await?;
+        look(driver, MAPPINGS, "mappings-narrowed", theme, true).await?;
+        close(driver, MAPPINGS).await?;
+        close(driver, CONTROLLERS).await?;
+
+        narrow(driver, MENU_RAW_CONTROL).await?;
+        driver.wait_count(RAW_PORT, 1).await?;
+        close(driver, CONTROLLERS).await?;
+        look(driver, RAW_PORT, "raw-narrowed", theme, true).await?;
+        close(driver, RAW_PORT).await?;
+    }
+
+    Ok(())
+}
+
+/// Narrow one of the three by pressing a row of the first controller's menu,
+/// which is the only way any of them is narrowed at all. The controllers window
+/// is reopened each time, since two of the three take its place at the front of
+/// the dock and only the front of a stack is rendered.
+async fn narrow(driver: &TestDriver, row: &str) -> Result<()> {
+    driver.open_window("toolbar-controllers").await?;
+    driver.wait_count(CONTROLLERS, 1).await?;
+    driver.wait_count(CONTROLLERS_FILTER, 0).await?;
+
+    driver.context_press_nth(CONTROLLER_ROW, 0).await?;
+    driver.wait_count(row, 1).await?;
+    driver.find_one_by(row).await?.click().await
 }
 
 /// One window, at both widths, once its menus are actually standing. The
