@@ -3506,6 +3506,82 @@ mod tests {
         assert_eq!(row("graph-outputs", None).kind, whole);
     }
 
+    /// **A window row written before the take player's feed moved comes back
+    /// unset, not on Post-FX.** The field is left out when it holds its own
+    /// default, and that default used to be `PostFaderEffects` -- so a row from
+    /// the older frontend says nothing at all about the feed. Saying nothing
+    /// has to read as "nobody chose", or the people who have had a layout the
+    /// longest keep opening their player on the one feed no capture hears.
+    #[test]
+    fn a_layout_stored_before_the_feed_moved_opens_unset() {
+        let player = |feed: api::Insertion| Window {
+            kind: WindowKind::Player,
+            ui: WinUi {
+                player_feed: feed,
+                ..window()
+            },
+            open: true,
+        };
+
+        let json = |feed: api::Insertion| {
+            player(feed)
+                .encode()
+                .and_then(|value| value.to_json())
+                .expect("a player payload is JSON")
+        };
+
+        let feed_of = |json: &str| {
+            decode_window(&stored(json))
+                .expect("a player row still decodes")
+                .ui
+                .player_feed
+        };
+
+        let chosen = json(api::Insertion::PostFaderEffects);
+
+        assert!(
+            chosen.contains("\"player-feed\":\"post-fx\""),
+            "a Post-FX feed has to be written down now that it is a choice \
+             like any other, or choosing it cannot survive a reload: {chosen}"
+        );
+
+        let unset = json(api::Insertion::Unknown);
+
+        assert!(
+            !unset.contains("player-feed"),
+            "a feed nobody chose is the one that stays unwritten: {unset}"
+        );
+
+        let old = chosen
+            .replace("\"player-feed\":\"post-fx\",", "")
+            .replace(",\"player-feed\":\"post-fx\"", "");
+
+        assert!(
+            !old.contains("player-feed"),
+            "the old shape is the row with no feed field at all: {old}"
+        );
+
+        assert_eq!(
+            feed_of(&old),
+            api::Insertion::Unknown,
+            "a row from before the move still claims a feed nobody chose"
+        );
+
+        assert_eq!(
+            feed_of(&old).take_player(),
+            api::Insertion::PreFader,
+            "that row's player opens where no capture can hear it"
+        );
+
+        for feed in api::Insertion::ALL {
+            assert_eq!(
+                feed_of(&json(feed)),
+                feed,
+                "a row that does carry a feed no longer comes back as it"
+            );
+        }
+    }
+
     /// **Every keyed row a raw window can be aimed at survives its row.**
     #[test]
     fn a_window_row_keeps_which_stored_row_it_is_reading() {
