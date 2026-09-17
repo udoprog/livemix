@@ -289,10 +289,16 @@ $resize-cursors: (
 }
 
 .window-body {
+    --window-bleed: #{$padding};
+
     flex: 1 1 auto;
     min-height: 0;
     padding: $padding;
     overflow: auto;
+
+    &:has(> .surface) {
+        padding: 0;
+    }
 }
 
 .window-drag-catcher {

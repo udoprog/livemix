@@ -2,6 +2,8 @@
 @use 'mixins' as *;
 
 .rules-page {
+    --window-bleed: #{$padding + $padding-lg};
+
     padding: $padding-lg;
 }
 

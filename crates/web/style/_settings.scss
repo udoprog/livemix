@@ -4,8 +4,9 @@
 .settings-window {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
     grid-template-areas:
+        "tools"
         "pages"
         "page";
     gap: $padding-lg;
@@ -13,10 +14,16 @@
     height: 100%;
     min-height: 0;
 
+    > .related-toolbar {
+        grid-area: tools;
+    }
+
     &.standing {
         grid-template-columns: 14rem minmax(0, 1fr);
-        grid-template-rows: minmax(0, 1fr);
-        grid-template-areas: "pages page";
+        grid-template-rows: auto minmax(0, 1fr);
+        grid-template-areas:
+            "tools tools"
+            "pages page";
 
         > .settings-tabs {
             flex-direction: column;

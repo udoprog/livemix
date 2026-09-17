@@ -78,6 +78,26 @@ impl Default for RelatedItem {
 /// own.** The row is drawn empty when nothing is related: a settings window
 /// for a thing with no destinations has nothing to offer, and a bare rule
 /// where there is nothing to press says less than nothing.
+///
+/// The row is the window's chrome, not its content, and is drawn as a band
+/// carrying on the ground of the title bar above it, with a rule under it
+/// dividing chrome from what the window is actually showing. What each press
+/// does is the window's to say; this is only the shape they stand in, and the
+/// square comes from pairing the control height on both axes, as the window
+/// buttons do.
+///
+/// A window's page is drawn inside the window body's padding, so the band has
+/// to reach back out to the window's frame to sit flush against the title. How
+/// far back that is differs with what the page pads itself by, so the frame
+/// states it: `--window-bleed`, set on `.window-body` and raised again by a
+/// page that pads itself. A page that scrolls its own content cannot be
+/// reached out of at all, since a scroller clips what leaves it on the side it
+/// cannot scroll towards; a control surface is the one of those, and the body
+/// hands it the padding to bleed against instead of keeping it.
+///
+/// For the same reason the row belongs to the window rather than to whatever
+/// the window is showing, it stands above the settings window's rail of page
+/// names rather than inside the page beside it.
 #[function_component]
 pub(crate) fn RelatedToolbar(props: &RelatedToolbarProps) -> Html {
     if props.items.is_empty() {

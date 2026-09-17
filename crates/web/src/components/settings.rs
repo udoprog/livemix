@@ -1053,6 +1053,10 @@ impl Component for Settings {
                 class={classes!("settings-window", self.standing.then_some("standing"))}
                 ref={self.root.clone()}
             >
+                <RelatedToolbar
+                    label={self.l10n.text("config-related-label")}
+                    items={self.related()}
+                />
                 <column class="settings-tabs gap-sm">
                     <PageMenu<SettingsTab>
                         {current}
@@ -1064,13 +1068,7 @@ impl Component for Settings {
                         onchange={link.callback(Msg::Pick)}
                     />
                 </column>
-                <div class="settings-page">
-                    <RelatedToolbar
-                        label={self.l10n.text("config-related-label")}
-                        items={self.related()}
-                    />
-                    {page}
-                </div>
+                <div class="settings-page">{page}</div>
             </div>
         }
     }
