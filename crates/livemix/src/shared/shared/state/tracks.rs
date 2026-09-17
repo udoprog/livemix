@@ -3894,6 +3894,13 @@ impl<'a> SharedState<'a> {
 
     /// Say the desk is now on `project_id`, and tell the browsers when that
     /// actually changed the answer.
+    ///
+    /// Reported as the desk rather than as whoever asked. A browser drops any
+    /// event stamped with its own channel, and the browser that opened a
+    /// project is exactly the one that has to hear this: pressing Open in the
+    /// Library says nothing to the editor standing beside it, so an attributed
+    /// event would leave the one window that moved naming the project it was
+    /// on before.
     fn set_current_project(&self, project_id: Option<ProjectId>) {
         {
             let mut current = self.inner.current_project.lock();
@@ -3905,7 +3912,7 @@ impl<'a> SharedState<'a> {
             *current = project_id;
         }
 
-        self.notify(ClientEvent::CurrentProjectChanged);
+        self.as_desk().notify(ClientEvent::CurrentProjectChanged);
     }
 
     /// The live lanes detached, in the order they stand, which is the whole of
