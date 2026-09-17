@@ -7578,6 +7578,94 @@ pub async fn a_key_keeps_its_name_in_the_pane_a_person_usually_has(
     Ok(())
 }
 
+/// **What the bands above the roll cost it.** Not an assertion -- a way to
+/// look, and a way to put the same number on the same question from run to run.
+///
+/// The pane sizes its key rows in percent of the roll rather than in pixels
+/// (`editor_keys` in `crates/web/src/components/tracks/editor.rs`), so every
+/// band standing above the roll is divided across the whole key span and a row
+/// loses a fraction of a pixel to each one. That makes "one band too many" a
+/// thing measured rather than argued about: this counts the bands the window
+/// actually wears, says how tall and how wide each came out, and says what a
+/// key row measured underneath them.
+///
+/// The window is held at the size
+/// [`a_key_keeps_its_name_in_the_pane_a_person_usually_has`] asks its question
+/// at, so the two numbers can be read against each other. It guards only that
+/// there is something to measure; what the numbers should be is the question
+/// the card reading them is about.
+#[tracing::instrument(skip_all)]
+pub async fn the_roll_says_what_the_bands_above_it_cost(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TRACKS_WINDOW: &str = "[data-window='tracks']";
+
+    driver.set_window_size(760, 688).await?;
+    open_editor(driver, session).await?;
+
+    let window = driver.find_one_by(TRACKS_WINDOW).await?.rect().await?;
+
+    let bands = driver
+        .find_all(By::Css(&format!("{TRACKS_WINDOW} .related-toolbar")))
+        .await?;
+
+    tracing::info!(
+        bands = bands.len(),
+        width = window.width,
+        "bands of menus the tracks window wears, and the width it wears them at"
+    );
+
+    for (at, band) in bands.iter().enumerate() {
+        let rect = band.rect().await?;
+
+        tracing::info!(
+            band = at,
+            height = rect.height,
+            width = rect.width,
+            y = rect.y,
+            "a band of menus standing above the roll"
+        );
+    }
+
+    let roll = driver.find_one_by(EDITOR_ROLL).await?.rect().await?;
+
+    let key = driver
+        .find_all(By::Css(EDITOR_KEY))
+        .await?
+        .into_iter()
+        .next()
+        .context("the pane drew no keys")?;
+
+    let row = key.rect().await?.height;
+
+    let named = driver
+        .find_all(By::Css("[data-test='note-key-name']"))
+        .await?
+        .len();
+
+    tracing::info!(
+        roll = roll.height,
+        row,
+        named,
+        "the roll's height, what one key row came out at, and how many keys kept a name"
+    );
+
+    driver.snapshot("tracks-bands-above-the-roll").await?;
+
+    ensure!(
+        !bands.is_empty(),
+        "the tracks window wears no band of menus at all, so there is nothing here to measure"
+    );
+
+    ensure!(
+        row > 0.0,
+        "the pane drew a key row of {row:.3}px, so the roll is not laid out yet"
+    );
+
+    Ok(())
+}
+
 /// **The pane's bar and the list's bar are one bar drawn twice.** They live in
 /// two components with nothing on screen to say they belong together, so what
 /// this guards is the thing a frame cannot see: a second set of rules that

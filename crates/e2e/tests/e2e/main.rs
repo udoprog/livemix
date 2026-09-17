@@ -556,6 +556,7 @@ e2e::harness! {
         the_editors_bar_answers_for_the_notes,
         the_pane_bar_is_measured_like_the_list_bar,
         a_key_keeps_its_name_in_the_pane_a_person_usually_has,
+        the_roll_says_what_the_bands_above_it_cost,
         a_plain_drag_in_the_editor_picks_the_notes_it_covers,
         a_sweep_draws_the_marquee_it_is_picking_by,
         a_cancelled_sweep_takes_its_marquee_with_it,
