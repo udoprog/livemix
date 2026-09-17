@@ -33,11 +33,12 @@ const ADD_INPUT: &str = "[data-test='add-input']";
 /// A port strip, read the same way.
 const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 
-/// The press that arms a removal, what says it is armed, and the confirmation it
-/// puts up. The press carries the arming on `aria-pressed`, so that is what says
-/// it, the way the switches above are read.
+/// The window's File menu, the press inside it that arms a removal, and the
+/// confirmation that press puts up. Arming is read from the prompt appearing
+/// rather than from the press: the press goes away with the menu it was made
+/// in, and the prompt is what stands in its place.
+const CONFIG_FILE: &str = "[data-test='config-file']";
 const CONFIG_REMOVE: &str = "[data-test='config-remove']";
-const CONFIG_REMOVE_ARMED: &str = "[data-test='config-remove'][aria-pressed='true']";
 const CONFIG_REMOVE_CONFIRM: &str = "[data-test='config-remove-confirm']";
 
 /// Making a bus, and the signal offered on a right-click over the press.
@@ -283,11 +284,15 @@ pub async fn delete_bus(driver: &mut TestDriver, _: &mut Session) -> Result<()> 
 
     driver.strip_menu(BUS_MENU, 0, "config").await?;
 
+    driver.wait_count(CONFIG_REMOVE, 0).await?;
+    driver.find_one_by(CONFIG_FILE).await?.click().await?;
+
     let remove = driver.find_one_by(CONFIG_REMOVE).await?;
-    driver.wait_count(CONFIG_REMOVE_ARMED, 0).await?;
+    driver.wait_count(CONFIG_REMOVE_CONFIRM, 0).await?;
 
     remove.click().await?;
-    driver.wait_count(CONFIG_REMOVE_ARMED, 1).await?;
+    driver.wait_count(CONFIG_REMOVE_CONFIRM, 1).await?;
+    driver.wait_texts(BUS_NAMES, ["main"]).await?;
 
     driver
         .find_one_by(CONFIG_REMOVE_CONFIRM)

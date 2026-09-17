@@ -1216,9 +1216,11 @@ pub async fn lane_capture_metadata_separates_audio_from_midi(
     Ok(())
 }
 
-/// The lane's own way into its settings page, and the bin and prompt there.
+/// The lane's own way into its settings page, and the File menu, the bin
+/// inside it and the prompt that bin puts up.
 const LANE_SETTINGS: &str = "[data-test='lane-menu-settings']";
 const CONFIG_WINDOW: &str = "[data-window='config']";
+const CONFIG_FILE: &str = "[data-test='config-file']";
 const CONFIG_REMOVE: &str = "[data-test='config-remove']";
 const CONFIG_REMOVE_CONFIRM: &str = "[data-test='config-remove-confirm']";
 
@@ -1241,6 +1243,8 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
 
+    driver.wait_count(CONFIG_REMOVE, 0).await?;
+    driver.find_one_by(CONFIG_FILE).await?.click().await?;
     driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
 
     driver.wait_count(CONFIG_REMOVE_CONFIRM, 1).await?;

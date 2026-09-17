@@ -23,8 +23,8 @@ use crate::l10n::{L10n, args};
 use crate::state::{self, Change, GlobalSamples, Listener};
 use crate::travel::Travel;
 use crate::ui::{
-    Help, OpenWindows, ProblemMark, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind,
-    RoutingSignal, RulesFilter, SizeWatch, WindowKind, said,
+    ContextMenu, Help, MenuRow, OpenWindows, ProblemMark, RoutingAxis, RoutingEnd, RoutingFilter,
+    RoutingKind, RoutingSignal, RulesFilter, SizeWatch, WindowKind, said,
 };
 use crate::{Global, gain};
 
@@ -101,15 +101,16 @@ pub(crate) enum Msg {
     Imported,
     ImportFailed(AttrValue),
     ImportSucceeded,
+    FileMenu(bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) target: ConfigTarget,
-    /// The remove square and the confirm it arms, when `target` is something
-    /// removable at all. Built by the window manager, which alone knows
-    /// whether removing it should also close the window -- this only draws
-    /// what it is handed, on its own related toolbar alongside the rest.
+    /// The remove command and the confirm it arms, when `target` is something
+    /// removable at all. Built by the window manager, which alone knows the
+    /// noun, the cost and whether removing it should also close the window --
+    /// this only decides where it stands, which is [`Config::file_menu`].
     #[prop_or_default]
     pub(crate) remove: Option<RelatedItem>,
     #[prop_or_default]
@@ -149,6 +150,8 @@ pub(crate) struct Config {
     narrow: bool,
     import_input: NodeRef,
     import_problem: Option<AttrValue>,
+    file_menu: bool,
+    file_anchor: NodeRef,
 }
 
 impl Component for Config {
@@ -206,6 +209,8 @@ impl Component for Config {
             size: SizeWatch::new(),
             narrow: false,
             import_input: NodeRef::default(),
+            file_menu: false,
+            file_anchor: NodeRef::default(),
             import_problem: None,
         }
     }
@@ -553,6 +558,10 @@ impl Component for Config {
             }
             Msg::ImportSucceeded => {
                 set_import_problem(&mut self.import_problem, None);
+                true
+            }
+            Msg::FileMenu(open) => {
+                self.file_menu = open;
                 true
             }
             Msg::ToggleMidiEnabled => {
@@ -1415,25 +1424,6 @@ impl Component for Config {
             })
         });
 
-        let track_import_field = matches!(ctx.props().target, ConfigTarget::Track(_)).then(|| {
-            form::unmarked(
-                &self.l10n,
-                "config-track-import",
-                html! {
-                    <button
-                        type="button"
-                        class="btn"
-                        data-test="config-track-import"
-                        title={self.l10n.text("tracks-import")}
-                        onclick={ctx.link().callback(|_: MouseEvent| Msg::Import)}
-                    >
-                        <icon name="arrow-up-tray" />
-                        <span>{self.l10n.text("tracks-import-label")}</span>
-                    </button>
-                },
-            )
-        });
-
         let desktop_field = self.desktop(ctx).map(|desktop| {
             let onclick = ctx
                 .link()
@@ -1609,8 +1599,8 @@ impl Component for Config {
             )
         });
 
-        let mut related = self.related(ctx);
-        related.extend(ctx.props().remove.clone());
+        let mut related = Vec::from_iter(self.file_item(ctx));
+        related.extend(self.related(ctx));
 
         html! {
             <div ref={self.root.clone()} class={form::class(self.narrow)}>
@@ -1627,6 +1617,7 @@ impl Component for Config {
                     host={ctx.props().menus.clone()}
                     items={related}
                 />
+                {self.file_menu(ctx)}
                 {ctx.props().confirm.clone()}
                 {transport_buttons}
                 {identity_fields}
@@ -1636,7 +1627,6 @@ impl Component for Config {
                 {track_point_fields}
                 {track_capture_field}
                 {track_format_fields}
-                {track_import_field}
                 {self.import_problem.as_ref().map(|message| html! {
                     <ProblemMark message={message.clone()} test="config-import-problem" />
                 })}
@@ -1833,6 +1823,120 @@ impl Config {
     /// offers its wiring. A square stands only where the thing actually has the
     /// related thing - an output port is not offered a watch, a bus is not
     /// offered rules - so no square on the row can press into nothing.
+    /// Whether the thing being edited is one audio can be imported into. Only
+    /// a track holds takes, and [`Msg::Import`] checks the same thing again
+    /// before it reaches for the file input.
+    fn imports(&self, ctx: &Context<Self>) -> bool {
+        matches!(ctx.props().target, ConfigTarget::Track(_))
+    }
+
+    /// **Where a prompt opened from the File menu stands.**
+    ///
+    /// The window manager hands its remove item a node of its own to hang the
+    /// confirmation from, and that node has to be the File button rather than
+    /// the row inside the menu: the row goes away with the menu it was pressed
+    /// in, and a prompt anchored to it would be left pointing at nothing.
+    /// Where nothing removable is being edited there is no confirmation
+    /// either, and the page's own node does.
+    fn file_anchor(&self, ctx: &Context<Self>) -> NodeRef {
+        match &ctx.props().remove {
+            Some(remove) => remove.node_ref.clone(),
+            None => self.file_anchor.clone(),
+        }
+    }
+
+    /// **The one word the window's own commands stand under**, in the band its
+    /// chrome leaves above the page.
+    ///
+    /// Importing audio and removing the thing being edited are both about the
+    /// whole subject of the window, not about a field of it, and they used to
+    /// read as whatever they happened to stand beside: remove as a danger
+    /// square on the run of destinations, import as an ordinary form field two
+    /// thirds of the way down the body.
+    ///
+    /// Withheld entirely where neither is offered, so a window that edits
+    /// something it cannot remove and cannot import into does not grow an
+    /// empty menu.
+    fn file_item(&self, ctx: &Context<Self>) -> Option<RelatedItem> {
+        if !self.imports(ctx) && ctx.props().remove.is_none() {
+            return None;
+        }
+
+        Some(RelatedItem {
+            test: "config-file",
+            icon: "document",
+            tooltip: self.l10n.text("config-file-hint"),
+            label: Some(self.l10n.text("config-file")),
+            opens: true,
+            node_ref: self.file_anchor(ctx),
+            onpress: ctx.link().callback(|_: MouseEvent| Msg::FileMenu(true)),
+            ..Default::default()
+        })
+    }
+
+    /// **What the window can do to its subject as a whole.**
+    ///
+    /// Remove keeps everything the square it replaces carried: the noun in its
+    /// hint, the dimming while the track is recording, and the arming that
+    /// only puts the question up. The row emits the window manager's own press
+    /// and then closes this menu, so the confirmation arms exactly as it did
+    /// and finds the File button still standing.
+    fn file_menu(&self, ctx: &Context<Self>) -> Html {
+        if !self.file_menu {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+
+        let import = self.imports(ctx).then(|| {
+            html! {
+                <menu-group>
+                    {MenuRow::new(
+                        "config-track-import",
+                        "arrow-up-tray",
+                        self.l10n.text("tracks-import"),
+                        self.l10n.text("config-track-import"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::Import]
+                        }),
+                    ).render()}
+                </menu-group>
+            }
+        });
+
+        let remove = ctx.props().remove.as_ref().map(|remove| {
+            let onpress = remove.onpress.clone();
+
+            let row = MenuRow::new(
+                remove.test,
+                remove.icon,
+                remove.tooltip.clone(),
+                self.l10n.text("config-remove"),
+                link.callback(move |e: MouseEvent| {
+                    onpress.emit(e);
+                    Msg::FileMenu(false)
+                }),
+            )
+            .disabled(remove.disabled);
+
+            let row = if remove.danger { row.danger() } else { row };
+
+            html! { <menu-group>{row.render()}</menu-group> }
+        });
+
+        html! {
+            <ContextMenu
+                icon="document"
+                prompt={self.l10n.text("config-file")}
+                anchor={self.file_anchor(ctx)}
+                on_close={link.callback(|()| Msg::FileMenu(false))}
+            >
+                {import}
+                {remove}
+            </ContextMenu>
+        }
+    }
+
     fn related(&self, ctx: &Context<Self>) -> Vec<RelatedItem> {
         let noun = self.identity(ctx).map(|id| id.noun).unwrap_or("port");
 
