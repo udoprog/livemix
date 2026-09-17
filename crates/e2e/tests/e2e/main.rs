@@ -497,6 +497,7 @@ e2e::harness! {
         a_wav_can_be_brought_onto_a_lane,
         a_midi_take_names_its_recorded_format_not_its_lanes_audio,
         a_take_names_the_file_it_plays_and_who_else_plays_it,
+        a_takes_menu_opens_the_library_on_that_takes_own_recording,
         a_take_is_renamed_from_its_menu,
         a_take_sends_the_playhead_to_either_end_from_one_run,
         a_lane_says_what_it_records_the_way_a_take_says_what_it_holds,

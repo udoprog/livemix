@@ -905,6 +905,66 @@ pub async fn a_take_names_the_file_it_plays_and_who_else_plays_it(
     Ok(())
 }
 
+/// The way from a take back to the recording behind it.
+const TAKE_SHOW_IN_LIBRARY: &str = "[data-test='take-show-in-library']";
+const LIBRARY_HISTORY: &str = "[data-test='library-history']";
+const LIBRARY_OPENED_ON: &str =
+    "[data-test='library-row'].expanded [data-test='library-recording-title']";
+
+/// **A take's menu opens the Library on that take's own recording, not merely
+/// on the Library.** Two takes of two different files, so the assertion is
+/// about which recording was reached rather than about the window coming up:
+/// the take is asked what file it plays, and the one row the Library ends up
+/// expanded and showing history on has to be that file's.
+#[tracing::instrument(skip_all)]
+pub async fn a_takes_menu_opens_the_library_on_that_takes_own_recording(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+
+    let second = session.write_wav("second.wav", 44_100, 88_200)?;
+    export_import(driver, &second, 2).await?;
+
+    let mut files = Vec::new();
+
+    for index in 0..2 {
+        driver.find_nth(TAKE, index).await?.context_click().await?;
+        driver.wait_count(TAKE_RECORDING, 1).await?;
+        files.push(
+            driver
+                .find_one_by(TAKE_RECORDING)
+                .await?
+                .attr("value")
+                .await?,
+        );
+        driver.close_menu().await?;
+    }
+
+    ensure!(
+        files[0] != files[1],
+        "both takes play the same file, so reaching the right one proves nothing: {files:?}"
+    );
+
+    driver.find_nth(TAKE, 1).await?.context_click().await?;
+    driver.wait_count(TAKE_SHOW_IN_LIBRARY, 1).await?;
+    driver.snapshot("take-menu-show-in-library").await?;
+    driver
+        .find_one_by(TAKE_SHOW_IN_LIBRARY)
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count("[data-window='library']", 1).await?;
+    driver.wait_count(LIBRARY_HISTORY, 1).await?;
+    driver
+        .wait_texts(LIBRARY_OPENED_ON, [files[1].as_str()])
+        .await?;
+    driver.snapshot("library-opened-on-take").await?;
+
+    Ok(())
+}
+
 /// The take's own name, edited in place from its context menu (3f97091a).
 const TAKE_RENAME: &str = "[data-test='take-rename']";
 
