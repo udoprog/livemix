@@ -5942,25 +5942,23 @@ mod tests {
         Ok(())
     }
 
-    /// **A freshly migrated database holds no solo row at all.** The seed that
-    /// used to be written named no setting, so it said nothing a missing row
-    /// does not say -- and once its envelope moved to version 2 without it,
-    /// every start read a row it could not understand and warned about it. The
-    /// graph clock beside it is still seeded, and still readable.
+    /// **A freshly migrated database names no setting at all.** Both rows that
+    /// used to be seeded here, solo and graph, were a bare version and nothing
+    /// else, so each said what a missing row says while still carrying a
+    /// version that could fall behind the build. Solo's fell behind and warned
+    /// at every start; graph's would have gone dead in silence, since nothing
+    /// warns for graph. The whole table is asserted rather than those two keys,
+    /// so a third seed of the same shape has to answer this test.
     #[tokio::test]
-    async fn a_freshly_migrated_database_holds_no_solo_row() -> Result<()> {
+    async fn a_freshly_migrated_database_names_no_setting() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("config.db");
         drop(Db::open(&path)?);
 
         let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
 
-        let mut q = c.prepare("SELECT value FROM config WHERE key = 'solo'")?;
+        let mut q = c.prepare("SELECT key FROM config")?;
         assert_eq!(q.next::<String>()?, None);
-        drop(q);
-
-        let mut q = c.prepare("SELECT value FROM config WHERE key = 'graph'")?;
-        assert_eq!(q.next::<String>()?.as_deref(), Some(r#"{"version":1}"#));
         Ok(())
     }
 
@@ -6030,6 +6028,77 @@ mod tests {
         let shared =
             Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
         assert_eq!(shared.shared().solo_config(), kept);
+        Ok(())
+    }
+
+    /// A desk migrated while the graph seed was still written still carries it,
+    /// and it is the same row saying nothing there. Taken away now rather than
+    /// left to go dead the day the envelope moves, which for graph would happen
+    /// without a warning of any kind.
+    #[tokio::test]
+    async fn a_graph_row_that_names_no_setting_is_taken_away() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+        drop(Db::open(&path)?);
+
+        {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            c.execute(
+                r#"
+                DELETE FROM migrations WHERE id = '2026-09-17-02-drop-empty-graph.sql';
+                INSERT INTO config VALUES ('graph', '{"version":1}');
+            "#,
+            )?;
+        }
+
+        drop(Db::open(&path)?);
+
+        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+        let mut q = c.prepare("SELECT value FROM config WHERE key = 'graph'")?;
+        assert_eq!(q.next::<String>()?, None);
+        Ok(())
+    }
+
+    /// What is deleted is a row naming nothing, not a row at the wrong version:
+    /// the graph envelope is still at version 1, so the version cannot tell the
+    /// seed from a setting somebody made, and the setting survives.
+    #[tokio::test]
+    async fn a_graph_setting_survives_the_seed_being_dropped() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+
+        {
+            let db = Db::open(&path)?.without_default_desk();
+            db.load().await?;
+        }
+
+        let kept = api::GraphConfig {
+            quantum: Some(256),
+            rate: Some(96_000),
+            enforce: true,
+            realtime: Some(true),
+            backend: None,
+        };
+
+        let payload = json_value(&kept.encode().expect("graph configuration"));
+
+        {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            c.execute(format!(
+                r#"
+                DELETE FROM migrations WHERE id = '2026-09-17-02-drop-empty-graph.sql';
+                INSERT INTO config VALUES ('graph', '{payload}');
+            "#
+            ))?;
+        }
+
+        drop(Db::open(&path)?);
+
+        let db = Db::open(&path)?.without_default_desk();
+        let config = db.load().await?;
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        assert_eq!(shared.shared().graph_config(), kept);
         Ok(())
     }
 

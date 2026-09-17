@@ -22,21 +22,22 @@ CREATE TABLE cache (
 -- JSON, like every `*_config` table here: a database livemix wrote is readable
 -- by anything that reads JSON, rather than only by something that knows which
 -- storage class each key was written with.
+--
+-- Nothing is seeded into it, and a seed naming a setting would be the only row
+-- in the database where a value nobody chose is written down as though somebody
+-- had. 'graph' and 'solo' were both written as a bare version and no setting at
+-- all, because every field of either envelope reads back as livemix's own
+-- behaviour when it is absent -- so each row said exactly what a missing one
+-- says, while still carrying a version that could fall behind the build. Solo's
+-- did: it moved to 2 without the seed, and every start after that read a row it
+-- could not understand and warned about a setting nobody had made. Graph was one
+-- bump from the same thing, and nothing warns for graph, so it would have gone
+-- dead in silence instead. The first setting somebody actually chooses writes
+-- its own row.
 CREATE TABLE config (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL CHECK (json_valid(value))
 ) STRICT;
-
--- No opinion about the graph clock: the row is a version and nothing else,
--- because every field of the envelope reads back as livemix's own behaviour when
--- it is absent. A seed naming one would be the only row in the database where a
--- value nobody chose is written down as though somebody had.
---
--- Solo is not seeded at all. The same empty row was written here until its
--- envelope moved to version 2 without it, and from then on every start read a
--- row it could not understand and warned about a setting nobody had made. A
--- missing row says what the empty one said and cannot fall behind.
-INSERT INTO config (key, value) VALUES ('graph', '{"version":1}');
 
 -- A session is a saved way of looking at the mixer. The model is shared by
 -- everyone connected; only the view is not, which is why a session owns no audio
