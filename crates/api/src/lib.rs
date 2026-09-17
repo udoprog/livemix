@@ -2549,14 +2549,16 @@ impl Insertion {
         }
     }
 
-    /// A human-readable label for the insertion point.
+    /// A human-readable label for the insertion point. The never-written
+    /// sentinel reads as the plain post-fader point, which is the tap
+    /// [`Insertion::tap_index`] and [`Insertion::to_chain`] also place it at.
     #[inline]
     pub fn label(self) -> &'static str {
         match self {
-            Insertion::PostFader => "Post-fader",
+            Insertion::Unknown | Insertion::PostFader => "Post-fader",
             Insertion::PreFader => "Pre-fader",
             Insertion::PreFaderEffects => "Pre-fader + FX",
-            Insertion::Unknown | Insertion::PostFaderEffects => "Post-fader + FX",
+            Insertion::PostFaderEffects => "Post-fader + FX",
         }
     }
 }
@@ -5291,6 +5293,16 @@ mod tests {
         assert_eq!(
             Insertion::Unknown.has_effects(),
             Insertion::PostFader.has_effects()
+        );
+        assert_eq!(
+            Insertion::Unknown.tap_index(),
+            Insertion::PostFader.tap_index()
+        );
+        assert_eq!(Insertion::Unknown.to_chain(), Insertion::PostFader);
+        assert_eq!(Insertion::Unknown.label(), Insertion::PostFader.label());
+        assert_eq!(
+            Insertion::from_tap_index(Insertion::Unknown.tap_index()).label(),
+            Insertion::Unknown.label()
         );
     }
 
