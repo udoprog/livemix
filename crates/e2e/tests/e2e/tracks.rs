@@ -159,10 +159,20 @@ pub async fn a_grid_can_be_any_interval_in_seconds(
     Ok(())
 }
 
-/// The settings page's own way to bring in a file, and the take it lands.
+/// The settings page's own way to bring in a file, and the take it lands. The
+/// press stands in the window's File menu rather than in the body, so the menu
+/// is opened before it is there to find: see `press_track_import`.
+const CONFIG_FILE_MENU: &str = "[data-test='config-file']";
 const CONFIG_TRACK_IMPORT: &str = "[data-test='config-track-import']";
 const IMPORT_FILE: &str = "[data-test='import-file']";
 const TAKE: &str = "[data-test='take']";
+
+/// Reach the settings page's import, which now stands under File with the
+/// removal rather than as a field two thirds of the way down the body.
+async fn press_track_import(driver: &TestDriver) -> Result<()> {
+    driver.find_one_by(CONFIG_FILE_MENU).await?.click().await?;
+    driver.find_one_by(CONFIG_TRACK_IMPORT).await?.click().await
+}
 
 /// What a take's file holds, and what its lane records, each drawn with the same
 /// read-only run of three readings - the lane's own pair now on the settings
@@ -287,11 +297,7 @@ async fn import_take_at(
 
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
-    driver
-        .find_one_by(CONFIG_TRACK_IMPORT)
-        .await?
-        .click()
-        .await?;
+    press_track_import(driver).await?;
 
     driver
         .find_one_by(IMPORT_FILE)
@@ -333,11 +339,7 @@ async fn export_import(driver: &TestDriver, path: &std::path::Path, count: usize
         .await?;
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
-    driver
-        .find_one_by(CONFIG_TRACK_IMPORT)
-        .await?
-        .click()
-        .await?;
+    press_track_import(driver).await?;
     driver
         .find_one_by(IMPORT_FILE)
         .await?
@@ -1220,7 +1222,6 @@ pub async fn lane_capture_metadata_separates_audio_from_midi(
 /// inside it and the prompt that bin puts up.
 const LANE_SETTINGS: &str = "[data-test='lane-menu-settings']";
 const CONFIG_WINDOW: &str = "[data-window='config']";
-const CONFIG_FILE: &str = "[data-test='config-file']";
 const CONFIG_REMOVE: &str = "[data-test='config-remove']";
 const CONFIG_REMOVE_CONFIRM: &str = "[data-test='config-remove-confirm']";
 
@@ -1244,7 +1245,7 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
     open_lane_settings(driver, &head).await?;
 
     driver.wait_count(CONFIG_REMOVE, 0).await?;
-    driver.find_one_by(CONFIG_FILE).await?.click().await?;
+    driver.find_one_by(CONFIG_FILE_MENU).await?.click().await?;
     driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
 
     driver.wait_count(CONFIG_REMOVE_CONFIRM, 1).await?;
@@ -4252,11 +4253,7 @@ pub async fn the_take_in_front_of_a_stack_is_the_one_actually_heard(
 
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
-    driver
-        .find_one_by(CONFIG_TRACK_IMPORT)
-        .await?
-        .click()
-        .await?;
+    press_track_import(driver).await?;
     driver
         .find_one_by(IMPORT_FILE)
         .await?
@@ -4267,11 +4264,7 @@ pub async fn the_take_in_front_of_a_stack_is_the_one_actually_heard(
 
     // Both imports land at the playhead, which nothing here has moved, so the
     // second lands squarely on top of the first rather than after it.
-    driver
-        .find_one_by(CONFIG_TRACK_IMPORT)
-        .await?
-        .click()
-        .await?;
+    press_track_import(driver).await?;
     driver
         .find_one_by(IMPORT_FILE)
         .await?
@@ -4379,11 +4372,7 @@ async fn import_midi_onto_lane(driver: &mut e2e::TestDriver, session: &e2e::Sess
 
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
-    driver
-        .find_one_by(CONFIG_TRACK_IMPORT)
-        .await?
-        .click()
-        .await?;
+    press_track_import(driver).await?;
 
     driver
         .find_one_by(IMPORT_FILE)
@@ -7323,11 +7312,7 @@ pub async fn a_lane_draws_a_take_of_each_kind(
 
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
-    driver
-        .find_one_by(CONFIG_TRACK_IMPORT)
-        .await?
-        .click()
-        .await?;
+    press_track_import(driver).await?;
 
     driver
         .find_one_by(IMPORT_FILE)
@@ -7443,11 +7428,7 @@ pub async fn a_double_click_opens_the_midi_take_without_adding_a_note(
     let second = session.write_midi("second.lmid", SEEDED_NOTES as u8)?;
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
-    driver
-        .find_one_by(CONFIG_TRACK_IMPORT)
-        .await?
-        .click()
-        .await?;
+    press_track_import(driver).await?;
     driver
         .find_one_by(IMPORT_FILE)
         .await?
@@ -8764,11 +8745,7 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
     let second = session.write_midi("second.lmid", SEEDED_NOTES as u8)?;
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
-    driver
-        .find_one_by(CONFIG_TRACK_IMPORT)
-        .await?
-        .click()
-        .await?;
+    press_track_import(driver).await?;
     driver
         .find_one_by(IMPORT_FILE)
         .await?
@@ -9763,11 +9740,7 @@ pub async fn quantize_undo_and_redo_cover_every_take(
         std::fs::write(&path, livemix::testing::midi_take(48_000, &messages)?)?;
         let head = driver.find_one_by(LANE_HEAD).await?;
         open_lane_settings(driver, &head).await?;
-        driver
-            .find_one_by(CONFIG_TRACK_IMPORT)
-            .await?
-            .click()
-            .await?;
+        press_track_import(driver).await?;
         driver
             .find_one_by(IMPORT_FILE)
             .await?
@@ -10233,7 +10206,6 @@ pub async fn import_failures_mark_both_upload_surfaces(
     session: &mut Session,
 ) -> Result<()> {
     const LIBRARY: &str = "toolbar-library";
-    const CONFIG_IMPORT: &str = "[data-test='config-track-import']";
     const CONFIG_FILE: &str = "[data-test='import-file']";
     const INVALID_REASON: &str = "The file is not a supported take";
     let invalid = session.write_wav("invalid-import.wav", 44_100, 44_100)?;
@@ -10244,7 +10216,7 @@ pub async fn import_failures_mark_both_upload_surfaces(
     one_lane(driver).await?;
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
-    driver.find_one_by(CONFIG_IMPORT).await?.click().await?;
+    press_track_import(driver).await?;
     driver
         .find_one_by(CONFIG_FILE)
         .await?
@@ -10257,7 +10229,7 @@ pub async fn import_failures_mark_both_upload_surfaces(
         .find_one_by("[data-test='config-import-problem']")
         .await?;
     ensure!(config_mark.attr("title").await?.contains(INVALID_REASON));
-    driver.find_one_by(CONFIG_IMPORT).await?.click().await?;
+    press_track_import(driver).await?;
     driver
         .find_one_by(CONFIG_FILE)
         .await?
@@ -10266,7 +10238,7 @@ pub async fn import_failures_mark_both_upload_surfaces(
     driver
         .wait_count("[data-test='config-import-problem']", 1)
         .await?;
-    driver.find_one_by(CONFIG_IMPORT).await?.click().await?;
+    press_track_import(driver).await?;
     driver
         .find_one_by(CONFIG_FILE)
         .await?
