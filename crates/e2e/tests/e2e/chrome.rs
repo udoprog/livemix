@@ -35,6 +35,12 @@ const MIX: &str = "[data-window^='mix:']";
 /// directly above it. Its page's menus were moved into that band.
 const RULES: &str = "[data-window='rules']";
 
+/// The routing matrix. Its squares come from the window manager's inspecting
+/// run, which always yields the inspector, so this is the one window here whose
+/// band stands something in a bare session without being narrowed first -- the
+/// second band a reader met without doing anything to get it.
+const ROUTING: &str = "[data-window^='routing:']";
+
 /// The settings window, where the toolbar does not stand at the window's top at
 /// all but inside the page beside the rail of page names.
 const SETTINGS: &str = "[data-window='settings']";
@@ -167,6 +173,11 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
         driver.wait_count(RULES, 1).await?;
         look(driver, RULES, "rules", theme, true).await?;
         close(driver, RULES).await?;
+
+        driver.open_window("toolbar-routing").await?;
+        driver.wait_count(ROUTING, 1).await?;
+        look(driver, ROUTING, "routing", theme, true).await?;
+        close(driver, ROUTING).await?;
 
         driver.find_one_by(SESSION_SELECT).await?.click().await?;
         driver.find_one_by(SESSION_CONFIGURE).await?.click().await?;

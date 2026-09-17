@@ -14,7 +14,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
-    ConfigTarget, Confirm, InlineToggle, LineMeter, LinkToggle, Meter, PluginOutsWatch,
+    BarHost, ConfigTarget, Confirm, InlineToggle, LineMeter, LinkToggle, Meter, PluginOutsWatch,
     RelatedItem, RelatedToolbar, SampleSource, Toggle, channel_side, controllers, nodes,
     plugin_icon,
 };
@@ -1209,6 +1209,12 @@ pub(crate) struct Props {
     /// means for this window.
     #[prop_or_default]
     pub(crate) tools: Vec<RelatedItem>,
+    /// The place the window's chrome leaves for this page's menus, inside the
+    /// one band it draws above the page. Held by the window manager, which
+    /// alone owns that band. Empty where this page is not standing in a
+    /// window, and the row then draws a band of its own.
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
 }
 
 impl Props {
@@ -1307,6 +1313,11 @@ impl Component for Routing {
         }
     }
 
+    /// `tools` stays ignored on purpose. The squares this page stands are a
+    /// function of the narrowing alone, which is compared here, and each is
+    /// rebuilt with a fresh callback every render -- so comparing them would
+    /// re-render the matrix for every render of the window manager. `menus` is
+    /// compared, since the band those squares are portalled into is not.
     #[inline]
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
         let Props {
@@ -1320,6 +1331,7 @@ impl Component for Routing {
             onopen: _,
             onwebsocketerror: _,
             tools: _,
+            menus,
         } = ctx.props();
 
         let opened = *open != old.open;
@@ -1334,6 +1346,7 @@ impl Component for Routing {
             || *filter_to != old.filter_to
             || *filter_effect != old.filter_effect
             || *kinds != old.kinds
+            || *menus != old.menus
     }
 
     #[inline]
@@ -1631,6 +1644,7 @@ impl Component for Routing {
             <column>
                 <RelatedToolbar
                     label={self.l10n.text("window-tools-label")}
+                    host={props.menus.clone()}
                     items={props.tools.clone()}
                 />
                 {self.filter_bar(ctx)}

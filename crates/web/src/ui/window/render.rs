@@ -235,6 +235,7 @@ impl WindowManager {
                     onopen={self.window_routing_open(ctx, id)}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                     tools={self.inspecting_tools(ctx, kind)}
+                    menus={self.page_menus(id)}
                 />
             },
             WindowKind::Tracks => html! {
