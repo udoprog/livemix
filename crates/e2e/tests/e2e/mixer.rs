@@ -6,6 +6,11 @@ use e2e::prelude::*;
 /// The mixer's Edit toggle, in its titlebar.
 const EDIT: &str = "[data-test='mix-edit']";
 
+/// The size the suite opens the browser at, and a width no window wraps at, for
+/// the pair of frames a look at the mixer's height is read from.
+const DOCKED: (u32, u32) = (1600, 1000);
+const WIDE: (u32, u32) = (2400, 1000);
+
 /// The mixer's cog, in its titlebar, and the settings window it opens. The
 /// name and colour live there, not in the filter bar.
 const SETTINGS_COG: &str = "[data-test='mix-settings']";
@@ -5085,4 +5090,68 @@ pub async fn a_dca_never_greys_and_gains_its_band_once_something_rides_it(
     driver.snapshot("dca-ridden").await?;
 
     Ok(())
+}
+
+/// Not an assertion -- a way to look. Stands a mixer with a few strips in it
+/// and writes a frame of it at the width it docks at and at one nothing wraps
+/// at, in both themes, saying how tall one strip came out at each. The
+/// question the frames answer is what height is left for the strips once the
+/// switches for what the whole window shows are no longer standing on top of
+/// them, and a strip's height is what a mixer is for. See `E2E_SHOTS`.
+#[tracing::instrument(skip_all)]
+pub async fn a_mixer_gives_its_height_to_its_strips(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    for expected in 1..=3 {
+        driver
+            .find_one_by("[data-test='add-input']")
+            .await?
+            .click()
+            .await?;
+
+        driver.wait_count(INPUT_PORTS, expected).await?;
+    }
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    for theme in ["dark", "light"] {
+        driver.open_window("toolbar-settings").await?;
+        driver.choose("settings-tab", "layout").await?;
+        driver.choose("theme", theme).await?;
+        driver
+            .wait_until("the chosen theme to apply", async || {
+                Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
+            })
+            .await?;
+        driver
+            .press_nth(&format!("{SETTINGS_WINDOW} [data-test='window-close']"), 0)
+            .await?;
+        driver.wait_count(SETTINGS_WINDOW, 0).await?;
+
+        for (width, (w, h)) in [("docked", DOCKED), ("wide", WIDE)] {
+            driver.set_window_size(w, h).await?;
+            driver.wait_count(INPUT_PORTS, 3).await?;
+
+            let strips = driver.find_all(By::Css(INPUT_PORTS)).await?;
+            let rect = strips[0].rect().await?;
+
+            tracing::info!(
+                theme,
+                width,
+                height = rect.height,
+                "the height one strip came out at"
+            );
+
+            driver
+                .snapshot(&format!("mix-height-{width}-{theme}"))
+                .await?;
+        }
+    }
+
+    driver.set_window_size(DOCKED.0, DOCKED.1).await
 }
