@@ -1700,7 +1700,7 @@ fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> AttrValue 
             .chain(host)
             .iter()
             .find(|p| p.id == id)
-            .map(|p| AttrValue::from(p.title().to_owned()))
+            .map(|p| p.title(l10n))
             .unwrap_or_else(|| l10n.text("rta-unnamed-plugin")),
         SampleTarget::ChainIn { .. } | SampleTarget::ChainOut { .. } => {
             l10n.text("rta-unnamed-port")

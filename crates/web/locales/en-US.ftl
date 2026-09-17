@@ -242,7 +242,8 @@ mix-group-dcas = DCAs
 # somebody unfolds it. Named for what is on the other end rather than for the
 # ports, since that is what a person is looking for.
 mix-add = Add
-mix-add-port-hint = Add an { $direction } port
+mix-add-port-hint-input = Add an input port
+mix-add-port-hint-output = Add an output port
 mix-add-bus-hint = Add a stereo bus
 mix-add-dca-hint = Add a DCA to control several strips together
 # What a mixer nobody has named is called. Not numbered: an identifier is drawn
@@ -2793,3 +2794,28 @@ library-history-waveform-unchanged = Waveform unchanged
 library-history-waveform-rebuilt = Waveform rebuilt
 library-history-waveform-refused = Waveform refused
 problem-mark-view-history = View file history
+
+## Words the wire contract stands for (crates/api)
+# crates/api is shared by the server, the cli and this client, so its enums name
+# themselves with one of these keys rather than an English word and the caller
+# resolves it. Each enum keeps a stable identifier of its own for everything
+# that is not read by a person: a backend's name, a plugin's short, an
+# insertion's short, and the port name a direction supplies. Those go on the
+# wire and into stored port names, and none of them belong here.
+direction-input = Input
+direction-output = Output
+insertion-pre-fader = Pre-fader
+insertion-post-fader = Post-fader
+insertion-pre-fader-fx = Pre-fader + FX
+insertion-post-fader-fx = Post-fader + FX
+fx-kind-eq = Equalizer
+fx-kind-compressor = Compressor
+fx-kind-expander = Expander
+fx-kind-reverb = Reverb
+fx-kind-generator = Generator
+fx-kind-limiter = Limiter
+fx-kind-align = Alignment
+fx-kind-delay = Delay
+fx-kind-voice = Voice
+fx-kind-pitch = Pitch shift
+fx-kind-synth = Synthesizer

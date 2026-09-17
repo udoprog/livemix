@@ -247,7 +247,7 @@ impl ControlMenu {
             }
             Msg::Reset => {
                 if let Some(address) = aimed
-                    && let Some(reading) = address.read(&self.global)
+                    && let Some(reading) = address.read(&self.global, &self.l10n)
                 {
                     address.write(&self.global, reading.detent);
                 }
@@ -310,7 +310,7 @@ impl ControlMenu {
         };
 
         let address = aim.address;
-        let reading = address.read(&self.global);
+        let reading = address.read(&self.global, &self.l10n);
         let holders = self.view.holding(address);
 
         let armed = *self.global.midi_learn().borrow() == Some(address);

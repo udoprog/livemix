@@ -5,6 +5,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{Block, ControlAddress, Face, Select, insertion_choices, tap_glyph};
 use crate::ctx::use_ctx;
+use crate::l10n::L10n;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -33,6 +34,7 @@ pub(crate) struct Props {
 #[function_component]
 pub(crate) fn TapSelect(props: &Props) -> Html {
     let global = use_ctx::<Global>();
+    let l10n = use_ctx::<L10n>();
 
     let current = if props.effects {
         props.current.to_tap()
@@ -46,7 +48,7 @@ pub(crate) fn TapSelect(props: &Props) -> Html {
         Insertion::CHAINS.as_slice()
     };
 
-    let options = insertion_choices(points.iter().copied());
+    let options = insertion_choices(&l10n, points.iter().copied());
 
     let button = props.purpose.map(|purpose| {
         let prompt = props.prompt.clone();

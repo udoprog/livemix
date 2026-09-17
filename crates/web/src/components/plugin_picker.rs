@@ -53,7 +53,7 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
                     {onclick}
                 >
                     <icon name={plugin_icon(kind)} class="menu-glyph" aria-hidden="true" />
-                    <span>{kind.label()}</span>
+                    <span>{props.l10n.text(kind.label())}</span>
                 </MenuItem>
             }
         });
@@ -64,7 +64,7 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
             class="plugin-picker"
             prompt={props.l10n.msg(
                 "fx-add-title",
-                &args([("side", props.insertion.label())]),
+                &args([("side", props.l10n.text(props.insertion.label()).to_string())]),
             )}
             anchor={props.anchor.clone()}
             on_close={props.on_close.clone()}

@@ -29,12 +29,15 @@ impl AudioBackendKind {
         }
     }
 
-    /// What to call it in front of a person.
+    /// The message this backend is named by in front of a person. A key rather
+    /// than the name itself: this crate is the wire contract, and the word a
+    /// person reads belongs to whatever language the surface is in. Use
+    /// [`AudioBackendKind::name`] where an identifier is wanted.
     pub const fn title(self) -> &'static str {
         match self {
-            Self::PipeWire => "PipeWire",
-            Self::Wasapi => "WASAPI",
-            Self::Null => "None",
+            Self::PipeWire => "clock-backend-pipewire",
+            Self::Wasapi => "clock-backend-wasapi",
+            Self::Null => "clock-backend-null",
         }
     }
 

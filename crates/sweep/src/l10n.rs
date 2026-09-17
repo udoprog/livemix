@@ -20,9 +20,13 @@ use crate::sources;
 /// hardware.
 const SUFFIXES: [&str; 3] = ["-hint", "-detail", "-device"];
 
-/// Prefixes a key is built under rather than written out, so that no literal
-/// spelling of it exists to find.
-const FAMILIES: [&str; 1] = ["clock-backend-"];
+/// Prefixes whose keys nothing in the swept sources spells. A backend's reading
+/// is built from its name rather than written out; the other three are spelled
+/// in `crates/api`, where an enum names itself with a message key and the caller
+/// resolves it. This sweep reads one crate's sources, so those spellings are out
+/// of its reach, and `l10n::tests::every_key_the_wire_contract_names_resolves`
+/// is what stands in for it.
+const FAMILIES: [&str; 4] = ["clock-backend-", "direction-", "fx-kind-", "insertion-"];
 
 /// The calls that name a key as a literal.
 const CALLS: [&str; 2] = ["l10n.text(\"", "l10n.msg(\""];

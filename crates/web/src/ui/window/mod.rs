@@ -685,7 +685,7 @@ impl WindowKind {
 
                     return AttrValue::from(l10n.msg(
                         "window-routing-effect",
-                        &args([("kind", plugin.title().to_owned()), ("host", name)]),
+                        &args([("kind", plugin.title(l10n).to_string()), ("host", name)]),
                     ));
                 }
 
@@ -714,7 +714,10 @@ impl WindowKind {
 
                 AttrValue::from(l10n.msg(
                     "window-routing-port",
-                    &args([("direction", direction.port_name()), ("name", name)]),
+                    &args([
+                        ("direction", l10n.text(direction.long()).to_string()),
+                        ("name", name.to_owned()),
+                    ]),
                 ))
             }
             WindowKind::Plugin(host, plugin_id) => {
@@ -737,7 +740,7 @@ impl WindowKind {
 
                 AttrValue::from(l10n.msg(
                     "window-fx-plugin",
-                    &args([("kind", plugin.title().to_owned()), ("name", name)]),
+                    &args([("kind", plugin.title(l10n).to_string()), ("name", name)]),
                 ))
             }
         }

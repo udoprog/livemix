@@ -1670,21 +1670,24 @@ impl PluginKind {
         }
     }
 
-    /// A human-readable name for the plugin.
+    /// The message this plugin is named by in front of a person. A key rather
+    /// than the name itself: this crate is the wire contract, and the word a
+    /// person reads belongs to whatever language the surface is in. Use
+    /// [`PluginKind::short`] where an identifier is wanted.
     #[inline]
     pub fn label(self) -> &'static str {
         match self {
-            PluginKind::Eq => "Equalizer",
-            PluginKind::Compressor => "Compressor",
-            PluginKind::Expander => "Expander",
-            PluginKind::Reverb => "Reverb",
-            PluginKind::Generator => "Generator",
-            PluginKind::Limiter => "Limiter",
-            PluginKind::Align => "Alignment",
-            PluginKind::Delay => "Delay",
-            PluginKind::Voice => "Voice",
-            PluginKind::Pitch => "Pitch Shift",
-            PluginKind::Synth => "Synthesizer",
+            PluginKind::Eq => "fx-kind-eq",
+            PluginKind::Compressor => "fx-kind-compressor",
+            PluginKind::Expander => "fx-kind-expander",
+            PluginKind::Reverb => "fx-kind-reverb",
+            PluginKind::Generator => "fx-kind-generator",
+            PluginKind::Limiter => "fx-kind-limiter",
+            PluginKind::Align => "fx-kind-align",
+            PluginKind::Delay => "fx-kind-delay",
+            PluginKind::Voice => "fx-kind-voice",
+            PluginKind::Pitch => "fx-kind-pitch",
+            PluginKind::Synth => "fx-kind-synth",
         }
     }
 
@@ -1886,12 +1889,15 @@ impl Direction {
         }
     }
 
-    /// Long description.
+    /// The message this direction is named by where a whole word is read off
+    /// the surface. A key rather than the word itself: this crate is the wire
+    /// contract, and the word a person reads belongs to whatever language the
+    /// surface is in. [`Direction::port_name`] is the identifier, and stays one.
     #[inline]
     pub fn long(self) -> &'static str {
         match self {
-            Direction::Input => "Input",
-            Direction::Output => "Output",
+            Direction::Input => "direction-input",
+            Direction::Output => "direction-output",
         }
     }
 
@@ -2564,16 +2570,19 @@ impl Insertion {
         }
     }
 
-    /// A human-readable label for the insertion point. The never-written
+    /// The message this insertion point is named by in front of a person. A key
+    /// rather than the name itself: this crate is the wire contract, and the
+    /// word a person reads belongs to whatever language the surface is in. Use
+    /// [`Insertion::short`] where an identifier is wanted. The never-written
     /// sentinel reads as the plain post-fader point, which is the tap
     /// [`Insertion::tap_index`] and [`Insertion::to_chain`] also place it at.
     #[inline]
     pub fn label(self) -> &'static str {
         match self {
-            Insertion::Unknown | Insertion::PostFader => "Post-fader",
-            Insertion::PreFader => "Pre-fader",
-            Insertion::PreFaderEffects => "Pre-fader + FX",
-            Insertion::PostFaderEffects => "Post-fader + FX",
+            Insertion::Unknown | Insertion::PostFader => "insertion-post-fader",
+            Insertion::PreFader => "insertion-pre-fader",
+            Insertion::PreFaderEffects => "insertion-pre-fader-fx",
+            Insertion::PostFaderEffects => "insertion-post-fader-fx",
         }
     }
 }

@@ -629,6 +629,7 @@ impl Look {
     /// draws is not there.
     fn of(
         global: &Global,
+        l10n: &L10n,
         view: &MixView,
         templates: &StripTemplates,
         id: MixViewId,
@@ -963,7 +964,7 @@ impl Look {
                     id: plugin.id,
                     kind: plugin.kind,
                     tag: plugin.tag().to_owned(),
-                    title: plugin.title().to_owned(),
+                    title: plugin.title(l10n).to_string(),
                     enabled: plugin.enabled,
                     post_fader: plugin.insertion.is_post_fader(),
                 })
@@ -1201,6 +1202,7 @@ impl Strip {
     fn reread(&mut self, ctx: &Context<Self>) -> bool {
         let look = Look::of(
             &self.global,
+            &self.l10n,
             &self.view,
             self.templates.templates(),
             ctx.props().view,
@@ -1314,6 +1316,7 @@ impl Component for Strip {
 
         let look = Look::of(
             &global,
+            &l10n,
             &view,
             templates.templates(),
             ctx.props().view,

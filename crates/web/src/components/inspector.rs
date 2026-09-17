@@ -785,7 +785,10 @@ impl Inspector {
             "inspector-port-aside",
             &args([
                 ("id", id.to_string()),
-                ("direction", port.direction.long().to_owned()),
+                (
+                    "direction",
+                    self.l10n.text(port.direction.long()).to_string(),
+                ),
             ]),
         );
 

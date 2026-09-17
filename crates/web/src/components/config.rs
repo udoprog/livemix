@@ -1461,7 +1461,9 @@ impl Component for Config {
             let hint = if publishes_devices {
                 self.l10n.text("config-device-hint")
             } else {
-                let backend = backend.map(|kind| kind.title()).unwrap_or_default();
+                let backend = backend
+                    .map(|kind| self.l10n.text(kind.title()).to_string())
+                    .unwrap_or_default();
 
                 AttrValue::from(
                     self.l10n
@@ -2836,13 +2838,15 @@ pub(crate) fn menu_tap_glyph(insertion: Insertion) -> Html {
     html! { <span class={classes!("tap", "menu-tap", name)} /> }
 }
 
-/// The tap points `all` names, each drawn with its own glyph.
+/// The tap points `all` names, each drawn with its own glyph. `Insertion` names
+/// itself with a message key, so the word comes from `l10n` here.
 pub(crate) fn insertion_choices(
+    l10n: &L10n,
     all: impl IntoIterator<Item = Insertion>,
 ) -> Vec<Choice<Insertion>> {
     all.into_iter()
         .map(|insertion| {
-            Choice::new(insertion, insertion.label().to_owned())
+            Choice::new(insertion, l10n.text(insertion.label()))
                 .glyph(menu_tap_glyph(insertion))
                 .key(insertion.short())
         })

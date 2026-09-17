@@ -221,7 +221,7 @@ impl Component for MidiMappingConfig {
             }
             Msg::TypeAddress(text) => {
                 match text.parse::<ControlAddress>() {
-                    Ok(control) if control.read(&self.global).is_some() => {
+                    Ok(control) if control.read(&self.global, &self.l10n).is_some() => {
                         midi_mappings::edit(&self.global, id, |m| m.control = control);
 
                         self.typing = None;
@@ -335,7 +335,7 @@ impl MidiMappingConfig {
         let link = ctx.link();
         let address = mapping.control;
 
-        let (name, gone) = match address.read(&self.global) {
+        let (name, gone) = match address.read(&self.global, &self.l10n) {
             Some(reading) => (
                 control_name(&self.global, address, &reading, &self.l10n),
                 false,
@@ -791,7 +791,7 @@ impl MidiMappingConfig {
     fn range(&self, ctx: &Context<Self>, mapping: &api::MidiMapping) -> Html {
         let link = ctx.link();
 
-        let Some(reading) = mapping.control.read(&self.global) else {
+        let Some(reading) = mapping.control.read(&self.global, &self.l10n) else {
             return Html::default();
         };
 

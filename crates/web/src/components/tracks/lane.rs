@@ -410,7 +410,7 @@ impl Tracks {
                                 onclick={presses.pick_source.clone()}
                             >
                                 <span class="tracks-strip">{self.source_name(track)}</span>
-                                <span class="tracks-point">{track.insertion.label()}</span>
+                                <span class="tracks-point">{self.l10n.text(track.insertion.label())}</span>
                             </button>
                         }
                     </column>

@@ -383,7 +383,7 @@ impl Component for Mix {
                 <column class="group" key={format!("ports-{direction}")}>
                     <h4 class="group-title">
                         <icon name={group.icon()} aria-hidden="true" />
-                        <span class="group-name">{direction.long()}</span>
+                        <span class="group-name">{self.l10n.text(direction.long())}</span>
                     </h4>
 
                     <row class="strips">
@@ -586,7 +586,7 @@ impl Mix {
     /// What a run of strips is called where it is titled.
     fn group_name(&self, group: Group) -> Html {
         match group {
-            Group::Ports(direction) => html! { {direction.long()} },
+            Group::Ports(direction) => html! { {self.l10n.text(direction.long())} },
             Group::Buses => html! { {self.l10n.text("mix-group-buses")} },
             Group::Dcas => html! { {self.l10n.text("mix-group-dcas")} },
         }
@@ -1061,10 +1061,8 @@ impl Mix {
         });
 
         let title = match what {
-            Add::Port(direction) => AttrValue::from(self.l10n.msg(
-                "mix-add-port-hint",
-                &args([("direction", direction.port_name())]),
-            )),
+            Add::Port(Direction::Input) => self.l10n.text("mix-add-port-hint-input"),
+            Add::Port(Direction::Output) => self.l10n.text("mix-add-port-hint-output"),
             Add::Bus => self.l10n.text("mix-add-bus-hint"),
             Add::Dca => self.l10n.text("mix-add-dca-hint"),
         };

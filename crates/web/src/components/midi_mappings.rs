@@ -682,7 +682,7 @@ impl MidiMappings {
 
     /// What the control this drives is called.
     fn control_name(&self, address: ControlAddress) -> AttrValue {
-        let Some(reading) = address.read(&self.global) else {
+        let Some(reading) = address.read(&self.global, &self.l10n) else {
             return AttrValue::from(address.to_string());
         };
 

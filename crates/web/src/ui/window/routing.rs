@@ -773,7 +773,7 @@ pub(super) fn raw_subject(target: api::RawTarget, global: &Global, l10n: &L10n) 
                 .chain(host)
                 .iter()
                 .find(|p| p.id == id)
-                .map(|p| p.kind.label().to_owned())
+                .map(|p| l10n.text(p.kind.label()).to_string())
                 .unwrap_or_else(|| id.to_string());
 
             drop(plugins);

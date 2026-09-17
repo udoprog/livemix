@@ -7,6 +7,7 @@ use yew::prelude::*;
 
 use crate::components::{Stretch, StripLayoutConfig};
 use crate::error::{Error, ErrorSink, Message, RcError, undo_message};
+use crate::l10n::L10n;
 
 fn classify_track_response<T, E>(
     result: Result<T, E>,
@@ -913,12 +914,14 @@ impl Plugin {
         }
     }
 
-    /// The same, where a whole name will fit.
+    /// The same, where a whole name will fit. The kind names itself with a
+    /// message key, so the word for it comes from `l10n` where nobody has named
+    /// this plugin.
     #[inline]
-    pub(crate) fn title(&self) -> &str {
+    pub(crate) fn title(&self, l10n: &L10n) -> AttrValue {
         match self.name.is_empty() {
-            true => self.kind.label(),
-            false => self.name.as_str(),
+            true => l10n.text(self.kind.label()),
+            false => AttrValue::from(self.name.clone()),
         }
     }
 

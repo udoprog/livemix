@@ -713,7 +713,7 @@ impl Plugins {
                 <label class="form-label">{self.l10n.text("fx-name")}</label>
                 <TextInput
                     value={plugin.name.clone()}
-                    placeholder={AttrValue::from(plugin.kind.label())}
+                    placeholder={self.l10n.text(plugin.kind.label())}
                     title={self.l10n.text("fx-name-hint")}
                     test="plugin-name"
                     onchange={link.callback(move |name: String| Msg::SetName(id, name))}

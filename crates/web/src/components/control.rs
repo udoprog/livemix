@@ -111,7 +111,10 @@ pub(crate) trait ControlAddressExt {
     /// Read everything a cell drawing this control needs, or `None` when what it
     /// names is not there — a port removed, a plugin deleted, or a control its
     /// strip does not carry (a DCA has no trim, an input has no monitor).
-    fn read(self, global: &Global) -> Option<Reading>;
+    ///
+    /// `l10n` is wanted because [`Reading::label`] is always a word a person
+    /// reads, and an effect names itself with a message key.
+    fn read(self, global: &Global, l10n: &L10n) -> Option<Reading>;
 
     /// Move it, in the same integer steps [`Self::read`] answers with.
     fn write(self, global: &Global, position: i32);
@@ -153,7 +156,7 @@ pub(crate) trait ControlAddressExt {
 }
 
 impl ControlAddressExt for ControlAddress {
-    fn read(self, global: &Global) -> Option<Reading> {
+    fn read(self, global: &Global, l10n: &L10n) -> Option<Reading> {
         match self {
             ControlAddress::Strip { strip, control } => read_strip(global, strip.into(), control),
             ControlAddress::Global { control } => {
@@ -201,7 +204,10 @@ impl ControlAddressExt for ControlAddress {
                 let plugins = global.plugins().borrow();
                 let plugin = plugins.chain(host).iter().find(|p| p.id == plugin_id)?;
 
-                Some(switch(plugin.enabled, plugin.kind.label().to_owned()))
+                Some(switch(
+                    plugin.enabled,
+                    l10n.text(plugin.kind.label()).to_string(),
+                ))
             }
             ControlAddress::Route { route } => {
                 let on = crate::components::routing::route_on(global, route)?;
@@ -1330,7 +1336,7 @@ impl Component for Control {
         let _midi_learn = global.on_midi_learn(link.callback(|()| ControlMsg::Changed));
 
         let learning = learning(&global, address);
-        let look = address.read(&global);
+        let look = address.read(&global, &l10n);
         let knob = Knob::new(look.as_ref().map_or(0, |r| r.position));
 
         Self {
@@ -1388,7 +1394,7 @@ impl Component for Control {
                 true
             }
             ControlMsg::Toggle => {
-                let Some(look) = address.read(&self.global) else {
+                let Some(look) = address.read(&self.global, &self.l10n) else {
                     return false;
                 };
 
@@ -1396,7 +1402,7 @@ impl Component for Control {
                 false
             }
             ControlMsg::Step => {
-                let Some(look) = address.read(&self.global) else {
+                let Some(look) = address.read(&self.global, &self.l10n) else {
                     return false;
                 };
 
@@ -1595,7 +1601,7 @@ impl Control {
     /// Re-read the model, reporting whether anything this cell draws has moved.
     fn reread(&mut self, ctx: &Context<Self>) -> bool {
         let address = ctx.props().address;
-        let look = address.read(&self.global);
+        let look = address.read(&self.global, &self.l10n);
 
         let mut moved = match &look {
             Some(look) => self.knob.offer(look.position),

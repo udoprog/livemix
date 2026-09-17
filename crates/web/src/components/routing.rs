@@ -2743,7 +2743,7 @@ impl Routing {
                 "strip-chain-slot-bypassed"
             },
             &args([
-                ("effect", kind.label()),
+                ("effect", self.l10n.text(kind.label()).to_string()),
                 (
                     "position",
                     self.l10n
@@ -2752,7 +2752,7 @@ impl Routing {
                         } else {
                             "strip-chain-before-fader"
                         })
-                        .as_str(),
+                        .to_string(),
                 ),
             ]),
         );

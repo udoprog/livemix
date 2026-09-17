@@ -224,6 +224,33 @@ mod tests {
         sweep::check_l10n(&web("locales/en-US.ftl"), &web("src")).expect("a sweep of the keys")
     }
 
+    /// **Every word `crates/api` names itself with resolves.** api is the wire
+    /// contract, so its enums answer with a message key and the caller looks it
+    /// up. The sweep cannot hold these: it reads this crate's sources, and the
+    /// only literal spelling of each key is one crate further back, which is
+    /// what the `FAMILIES` exemption there covers. So a variant added to one of
+    /// these enums without a line in the catalog would read as its own key on
+    /// the surface, and this is what refuses it.
+    #[test]
+    fn every_key_the_wire_contract_names_resolves() {
+        let l10n = L10n::new(Locale::EN_US);
+
+        let keys = api::PluginKind::ALL
+            .iter()
+            .map(|kind| kind.label())
+            .chain(api::Insertion::ALL.iter().map(|point| point.label()))
+            .chain(
+                [api::Direction::Input, api::Direction::Output]
+                    .iter()
+                    .map(|direction| direction.long()),
+            )
+            .chain(api::AudioBackendKind::ALL.iter().map(|kind| kind.title()));
+
+        for key in keys {
+            assert_ne!(l10n.text(key), key, "api names {key}, which is missing");
+        }
+    }
+
     /// **Every key defined resolves**, which is what lets the sweep read the
     /// catalog as text: it counts a key as defined, and this says a defined key
     /// is a key with a reading behind it.

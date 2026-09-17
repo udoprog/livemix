@@ -29,7 +29,7 @@ pub(crate) enum Standing {
 }
 
 /// What the desk makes of some text in the field.
-pub(crate) fn standing(global: &Global, text: &str) -> Standing {
+pub(crate) fn standing(global: &Global, l10n: &L10n, text: &str) -> Standing {
     if text.trim().is_empty() {
         return Standing::Empty;
     }
@@ -38,7 +38,7 @@ pub(crate) fn standing(global: &Global, text: &str) -> Standing {
         return Standing::Unfinished;
     };
 
-    match address.read(global).is_some() {
+    match address.read(global, l10n).is_some() {
         true => Standing::Real,
         false => Standing::Absent,
     }
@@ -117,23 +117,24 @@ mod tests {
     #[test]
     fn only_an_address_that_names_nothing_is_marked() {
         let global = desk();
+        let l10n = L10n::new(crate::l10n::Locale::EN_US);
 
-        assert_eq!(standing(&global, ""), Standing::Empty);
-        assert_eq!(standing(&global, "   "), Standing::Empty);
+        assert_eq!(standing(&global, &l10n, ""), Standing::Empty);
+        assert_eq!(standing(&global, &l10n, "   "), Standing::Empty);
 
         for half in ["i", "in", "in:", "in:7", "in:7/"] {
             assert_eq!(
-                standing(&global, half),
+                standing(&global, &l10n, half),
                 Standing::Unfinished,
                 "{half} was called a mistake while it was being typed"
             );
         }
 
-        assert_eq!(standing(&global, "in:7/gain"), Standing::Real);
-        assert_eq!(standing(&global, &gain()), Standing::Real);
+        assert_eq!(standing(&global, &l10n, "in:7/gain"), Standing::Real);
+        assert_eq!(standing(&global, &l10n, &gain()), Standing::Real);
 
-        assert_eq!(standing(&global, "in:99/gain"), Standing::Absent);
-        assert_eq!(standing(&global, "in:7/monitor"), Standing::Absent);
+        assert_eq!(standing(&global, &l10n, "in:99/gain"), Standing::Absent);
+        assert_eq!(standing(&global, &l10n, "in:7/monitor"), Standing::Absent);
     }
 
     /// **What is offered is what the desk can actually move**, not every address
@@ -149,7 +150,7 @@ mod tests {
             .map(|(strip, _)| *strip)
             .expect("the desk has a strip");
 
-        let all = controls(&global, strip)
+        let all = controls(&global, &l10n, strip)
             .into_iter()
             .map(|(address, _)| address.to_string())
             .collect::<Vec<_>>();
@@ -297,7 +298,7 @@ pub(crate) fn strips(
 
 /// **The desk's own controls**, which stand on no strip and so have no first
 /// step to choose: the whole address is one press.
-pub(crate) fn globals(global: &Global, typed: &str) -> Vec<ControlAddress> {
+pub(crate) fn globals(global: &Global, l10n: &L10n, typed: &str) -> Vec<ControlAddress> {
     let typed = typed
         .trim()
         .split('/')
@@ -308,7 +309,7 @@ pub(crate) fn globals(global: &Global, typed: &str) -> Vec<ControlAddress> {
     api::GlobalControl::ALL
         .into_iter()
         .map(|control| ControlAddress::Global { control })
-        .filter(|address| address.read(global).is_some())
+        .filter(|address| address.read(global, l10n).is_some())
         .filter(|address| typed.is_empty() || address.to_string().to_lowercase().contains(&typed))
         .collect()
 }
@@ -316,12 +317,13 @@ pub(crate) fn globals(global: &Global, typed: &str) -> Vec<ControlAddress> {
 /// **What one strip actually carries.**
 pub(crate) fn controls(
     global: &Global,
+    l10n: &L10n,
     strip: api::ControlStrip,
 ) -> Vec<(ControlAddress, api::StripControl)> {
     api::StripControl::ALL
         .into_iter()
         .map(|control| (ControlAddress::Strip { strip, control }, control))
-        .filter(|(address, _)| address.read(global).is_some())
+        .filter(|(address, _)| address.read(global, l10n).is_some())
         .collect()
 }
 
@@ -340,7 +342,7 @@ pub(crate) fn AddressField(props: &Props) -> Html {
     let l10n = use_ctx::<L10n>();
 
     let text = props.value.to_string();
-    let standing = standing(&global, &text);
+    let standing = standing(&global, &l10n, &text);
 
     let oninput = use_callback(props.onchange.clone(), move |e: InputEvent, onchange| {
         let input: HtmlInputElement = e.target_unchecked_into();
@@ -385,11 +387,11 @@ pub(crate) fn AddressField(props: &Props) -> Html {
     };
 
     let rows = match chosen {
-        Some(strip) => controls(&global, strip)
+        Some(strip) => controls(&global, &l10n, strip)
             .into_iter()
             .map(|(address, control)| {
                 let label = address
-                    .read(&global)
+                    .read(&global, &l10n)
                     .map(|look| crate::components::named(address, &look, &l10n).name)
                     .unwrap_or_else(|| AttrValue::from(control.to_string()));
 
@@ -424,11 +426,11 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                 })
                 .collect::<Html>();
 
-            let globals = globals(&global, &needle)
+            let globals = globals(&global, &l10n, &needle)
                 .into_iter()
                 .map(|address| {
                     let label = address
-                        .read(&global)
+                        .read(&global, &l10n)
                         .map(|look| crate::components::named(address, &look, &l10n).name)
                         .unwrap_or_else(|| AttrValue::from(address.to_string()));
 

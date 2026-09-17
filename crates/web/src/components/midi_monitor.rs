@@ -1306,7 +1306,8 @@ impl MidiMonitor {
     /// What the control a mapping drives is called, in the words every other
     /// window uses for it.
     fn control_name(&self, address: api::ControlAddress) -> AttrValue {
-        let Some(reading) = crate::components::ControlAddressExt::read(address, &self.global)
+        let Some(reading) =
+            crate::components::ControlAddressExt::read(address, &self.global, &self.l10n)
         else {
             return AttrValue::from(address.to_string());
         };

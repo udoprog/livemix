@@ -1316,7 +1316,7 @@ impl Settings {
                 let kind = status.kind;
 
                 self.choice(
-                    self.l10n.text(&format!("clock-backend-{}", kind.name())),
+                    self.l10n.text(kind.title()),
                     wanted == Some(kind),
                     false,
                     link.callback(move |()| Msg::SetBackend(Some(kind))),
@@ -1338,7 +1338,8 @@ impl Settings {
                     _ => "clock-backend-unavailable",
                 };
 
-                let args = crate::l10n::args([("backend", kind.title())]);
+                let args =
+                    crate::l10n::args([("backend", self.l10n.text(kind.title()).to_string())]);
 
                 html! {
                     <Note
@@ -1363,7 +1364,7 @@ impl Settings {
                 )}
 
                 {self.reading("clock-backend-state", match clock.backend {
-                    Some(kind) => self.l10n.text(&format!("clock-backend-{}", kind.name())),
+                    Some(kind) => self.l10n.text(kind.title()),
                     None => self.l10n.text("clock-backend-none"),
                 })}
 
@@ -1488,9 +1489,8 @@ impl Settings {
 
         let backend = clock
             .backend
-            .map(|kind| kind.title())
-            .unwrap_or_default()
-            .to_owned();
+            .map(|kind| self.l10n.text(kind.title()).to_string())
+            .unwrap_or_default();
 
         let why = |key: &str| {
             let args = args([("backend", backend.clone())]);
@@ -1525,10 +1525,13 @@ impl Settings {
 
                 {{
                     let (key, args) = match clock.backend {
-                        None => ("clock-backend-pending-hint", args([("backend", "")])),
+                        None => (
+                            "clock-backend-pending-hint",
+                            args([("backend", String::new())]),
+                        ),
                         Some(kind) => (
                             if shared_graph { "clock-global-hint" } else { "clock-own-hint" },
-                            args([("backend", kind.title())]),
+                            args([("backend", self.l10n.text(kind.title()).to_string())]),
                         ),
                     };
 
