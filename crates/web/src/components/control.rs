@@ -719,8 +719,17 @@ fn balance_reading(balance: f32, label: String) -> Reading {
     }
 }
 
+/// Where a strip taps its signal, as the slot the control sits at and the words
+/// that stand beside it. Both are read off the point the strip itself puts the
+/// meter at rather than off the meter as stored, since a strip does not offer
+/// every insertion there is: the sentinel is on no strip's list, and a strip
+/// with no chains to sit around offers neither of the points that name one. An
+/// insertion off the list would otherwise fall to the first slot while the
+/// words went on naming the tap it was asked about, drawing one tap and saying
+/// another.
 fn tap_reading(target: StripTarget, meter: Insertion, label: String) -> Reading {
     let points = target.tap_points();
+    let meter = target.tap_point(meter);
     let position = points.iter().position(|&p| p == meter).unwrap_or(0);
 
     Reading {
@@ -1694,9 +1703,48 @@ fn readout_of(look: &Reading) -> Html {
 
 #[cfg(test)]
 mod tests {
-    use api::{BusId, ChainHost, DcaId, Direction, PluginId, PluginKind, PortId};
+    use api::{BusId, ChainHost, DcaId, Direction, Insertion, PluginId, PluginKind, PortId};
 
-    use super::{ControlAddress, ControlAddressExt, ControlStrip, StripControl, Widget};
+    use crate::components::Flow;
+
+    use super::{
+        ControlAddress, ControlAddressExt, ControlStrip, StripControl, StripTarget, Widget,
+        tap_reading,
+    };
+
+    /// **A tap's slot and its words are one fact rather than two.** The slot is
+    /// where the control draws and the words are what is read beside it, and a
+    /// meter the strip does not offer -- the never-written sentinel, or an FX
+    /// point on a strip that has no chains to sit around -- used to fall to the
+    /// first slot while keeping the words of the tap it was asked about. Stated
+    /// as the one equation, since two separate facts about where the sentinel
+    /// lands are what drifted apart in the first place.
+    #[test]
+    fn a_tap_is_drawn_at_the_point_it_names() {
+        let targets = [
+            StripTarget::Port(Direction::Input, PortId::new(1)),
+            StripTarget::Port(Direction::Output, PortId::new(2)),
+            StripTarget::Send(BusId::new(1), PortId::new(1)),
+            StripTarget::Bus(BusId::new(1)),
+            StripTarget::Dca(DcaId::new(1)),
+            StripTarget::BusOut(BusId::new(1), PortId::new(2), Flow::Sends),
+            StripTarget::Direct(PortId::new(1), PortId::new(2), Flow::Receives),
+        ];
+
+        for target in targets {
+            for meter in Insertion::ALL.into_iter().chain([Insertion::Unknown]) {
+                let look = tap_reading(target, meter, String::new());
+                let slot = target.tap_points()[look.position as usize];
+
+                assert_eq!(
+                    slot.label(),
+                    look.text,
+                    "{target:?} draws {meter:?} at {slot:?} and calls it {}",
+                    look.text
+                );
+            }
+        }
+    }
 
     /// **Every parameter a shipped plugin declares is a key an address can
     /// name.** A descriptor key is parsed as a [`api::ConfigKey`] — the same

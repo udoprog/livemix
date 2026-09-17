@@ -325,6 +325,23 @@ impl StripTarget {
             | StripTarget::Direct(..) => &FADER_ONLY,
         }
     }
+
+    /// Which of this strip's own [`StripTarget::tap_points`] an insertion is
+    /// read as. Every insertion answers one of them, including the sentinel
+    /// nothing offers and, on a strip with no chains to sit around, the two
+    /// points that name one.
+    #[inline]
+    pub(crate) fn tap_point(self, insertion: Insertion) -> Insertion {
+        match self {
+            StripTarget::Port(..) | StripTarget::Bus(_) => {
+                Insertion::from_tap_index(insertion.tap_index())
+            }
+            StripTarget::Send(..)
+            | StripTarget::Dca(_)
+            | StripTarget::BusOut(..)
+            | StripTarget::Direct(..) => insertion.to_chain(),
+        }
+    }
 }
 
 impl From<ControlStrip> for StripTarget {
