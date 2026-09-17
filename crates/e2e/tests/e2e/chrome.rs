@@ -128,7 +128,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
 
         driver.strip_menu(PORT_MENU, 0, "config").await?;
         driver.wait_count(CONFIG, 1).await?;
-        look(driver, CONFIG, "config", theme, false).await?;
+        look(driver, CONFIG, "config", theme, true).await?;
         close(driver, CONFIG).await?;
 
         driver.open_window("toolbar-rules").await?;
@@ -160,7 +160,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
     driver.set_style(&narrow, "width", "190px").await?;
     driver.set_style(&narrow, "flex", "0 0 190px").await?;
     driver
-        .wait_count(&format!("{CONFIG} {PAGE_BAR}"), 1)
+        .wait_count(&format!("{CONFIG} {ANY_BAR}"), 1)
         .await?;
     driver.snapshot("chrome-config-wrapped").await?;
 

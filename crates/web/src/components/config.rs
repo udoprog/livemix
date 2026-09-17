@@ -10,12 +10,12 @@ use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
-    Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW, Feeding, Flow,
-    Format, KindSelect, LayoutEditor, MidiFormat, MixView, NameField, Note, Number, NumberField,
-    Point, ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Select, StripKey,
-    StripLayoutConfig, TapSelect, TemplateView, Toggle, Wired, capture_offers, channel_name,
-    channel_short_name, controllers, feed_choices, form, nodes, point_has_audio, strip_source_name,
-    tap_width,
+    BarHost, Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW, Feeding,
+    Flow, Format, KindSelect, LayoutEditor, MidiFormat, MixView, NameField, Note, Number,
+    NumberField, Point, ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Select,
+    StripKey, StripLayoutConfig, TapSelect, TemplateView, Toggle, Wired, capture_offers,
+    channel_name, channel_short_name, controllers, feed_choices, form, nodes, point_has_audio,
+    strip_source_name, tap_width,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
@@ -114,6 +114,12 @@ pub(crate) struct Props {
     pub(crate) remove: Option<RelatedItem>,
     #[prop_or_default]
     pub(crate) confirm: Option<Html>,
+    /// The place the window's chrome leaves for this page's menus, inside the
+    /// one band it draws above the page. Held by the window manager, which
+    /// alone owns that band. Empty where this page is not standing in a
+    /// window, and the row then draws a band of its own.
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
 }
 
 pub(crate) struct Config {
@@ -1605,7 +1611,11 @@ impl Component for Config {
                     data-test="import-file"
                     onchange={ctx.link().callback(|_: Event| Msg::Imported)}
                 />
-                <RelatedToolbar label={self.l10n.text("config-related-label")} items={related} />
+                <RelatedToolbar
+                    label={self.l10n.text("config-related-label")}
+                    host={ctx.props().menus.clone()}
+                    items={related}
+                />
                 {ctx.props().confirm.clone()}
                 {transport_buttons}
                 {identity_fields}

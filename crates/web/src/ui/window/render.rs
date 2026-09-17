@@ -284,7 +284,9 @@ impl WindowManager {
             WindowKind::Config => match self.config_aim() {
                 Some(target) => {
                     let (remove, confirm) = self.config_remove(ctx, target);
-                    html! { <Config {target} {remove} {confirm} /> }
+                    html! {
+                        <Config {target} {remove} {confirm} menus={self.page_menus(id)} />
+                    }
                 }
                 None => html! {
                     <p class="config-empty">{self.l10n.text("config-empty")}</p>
