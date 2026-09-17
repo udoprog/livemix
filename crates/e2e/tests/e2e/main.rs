@@ -603,6 +603,7 @@ e2e::harness! {
         removing_an_in_use_recording_warns_before_it_leaves_the_library,
         a_saved_project_replaces_the_timeline_after_a_warning,
         a_project_refused_mid_recording_says_so_on_its_row(internal_audio),
+        the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_one,
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),

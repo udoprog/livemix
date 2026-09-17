@@ -10220,3 +10220,184 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
 
     Ok(())
 }
+
+const PROJECT_BAR: &str = "[data-test='tracks-project']";
+const PROJECT_BAR_NAME: &str = "[data-test='tracks-project-label']";
+const PROJECT_BAR_SAVE: &str = "[data-test='tracks-project-save']";
+const PROJECT_BAR_SAVE_COPY: &str = "[data-test='tracks-project-save-copy']";
+const PROJECT_COPY_FIELD: &str = "[data-test='tracks-project-copy-field']";
+const PROJECT_COPY_SAVE: &str = "[data-test='tracks-project-copy-save']";
+
+/// Wait for the editor's bar to say it is on `name`, which is the desk's own
+/// answer rather than anything this browser decided.
+async fn wait_project_bar(driver: &TestDriver, name: &str) -> Result<()> {
+    driver
+        .wait_until(
+            &format!("the editor's bar to say it is on {name:?}"),
+            async || Ok(driver.find_one_by(PROJECT_BAR_NAME).await?.text().await? == name),
+        )
+        .await
+}
+
+/// Which row the project called `name` is in. The list is newest save first,
+/// so the row a press is meant for moves as projects are saved.
+async fn project_row(driver: &TestDriver, name: &str) -> Result<usize> {
+    let names = driver.find_all_texts(PROJECT_NAME).await?;
+
+    names
+        .iter()
+        .position(|row| row == name)
+        .with_context(|| format!("no project row called {name:?} among {names:?}"))
+}
+
+/// What the library says the project called `name` holds.
+async fn project_summary(driver: &TestDriver, name: &str) -> Result<String> {
+    let row = project_row(driver, name).await?;
+    let summaries = driver.find_all_texts(PROJECT_SUMMARY).await?;
+
+    summaries
+        .get(row)
+        .cloned()
+        .with_context(|| format!("no summary in row {row} for {name:?}"))
+}
+
+/// **Saving from the editor, without naming a project every time.**
+///
+/// The whole point of the bar is that Save writes over what is open: this
+/// changes the timeline after the project was saved, presses Save, takes the
+/// timeline further apart, and requires the reopened project to come back as
+/// the *changed* arrangement rather than the one that was first saved. Save a
+/// copy then has to leave the first project alone and move the editor onto the
+/// second, and removing the project that is open has to leave the bar saying
+/// so rather than naming something the desk no longer has.
+#[tracing::instrument(skip_all)]
+pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_one(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const LIBRARY_ENTRY: &str = "toolbar-library";
+    const LIBRARY_WINDOW: &str = "[data-window='library']";
+
+    import_take(driver, session).await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    // Nothing has been opened or saved yet, and the bar says that rather than
+    // standing empty where a name goes.
+    let said = driver.find_one_by(PROJECT_BAR_NAME).await?.text().await?;
+    ensure!(
+        said == "No project",
+        "the bar says {said:?} with nothing open"
+    );
+    driver.snapshot("tracks-project-bar-none").await?;
+
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver.wait_count(PROJECT_NONE, 1).await?;
+
+    driver
+        .find_one_by(PROJECT_FIELD)
+        .await?
+        .send_keys("First set")
+        .await?;
+    driver.find_one_by(PROJECT_SAVE).await?.click().await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
+
+    // Saving under a name is what makes that project the open one, and the
+    // editor's bar follows the desk without being told by the library.
+    wait_project_bar(driver, "First set").await?;
+    driver.snapshot("tracks-project-bar-named").await?;
+
+    // Change the timeline, then save it with the bar: no name is asked for,
+    // because there is something to write over.
+    driver.find_one_by(ADD_TRACK).await?.click().await?;
+    driver.find_one_by(TRACK_PICK_NONE).await?.click().await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+
+    driver.find_one_by(PROJECT_BAR).await?.click().await?;
+    driver.wait_count(PROJECT_BAR_SAVE, 1).await?;
+    driver.snapshot("tracks-project-menu").await?;
+    driver.find_one_by(PROJECT_BAR_SAVE).await?.click().await?;
+    driver.wait_count(PROJECT_COPY_FIELD, 0).await?;
+
+    driver
+        .wait_until("the saved project to hold both lanes", async || {
+            Ok(project_summary(driver, "First set")
+                .await?
+                .contains("2 lanes"))
+        })
+        .await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
+
+    // A third lane, saved under a second name. The copy takes what is on the
+    // timeline now; the project it was copied from keeps what it had.
+    driver.find_one_by(ADD_TRACK).await?.click().await?;
+    driver.find_one_by(TRACK_PICK_NONE).await?.click().await?;
+    driver.wait_count(LANE_HEAD, 3).await?;
+
+    driver.find_one_by(PROJECT_BAR).await?.click().await?;
+    driver.wait_count(PROJECT_BAR_SAVE_COPY, 1).await?;
+    driver
+        .find_one_by(PROJECT_BAR_SAVE_COPY)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(PROJECT_COPY_FIELD, 1).await?;
+    driver.snapshot("tracks-project-copy-prompt").await?;
+    driver
+        .find_one_by(PROJECT_COPY_FIELD)
+        .await?
+        .send_keys("Second set")
+        .await?;
+    driver.find_one_by(PROJECT_COPY_SAVE).await?.click().await?;
+
+    driver.wait_count(PROJECT_CARD, 2).await?;
+    driver.wait_count(PROJECT_COPY_FIELD, 0).await?;
+    wait_project_bar(driver, "Second set").await?;
+
+    let first = project_summary(driver, "First set").await?;
+    ensure!(
+        first.contains("2 lanes"),
+        "the copied-from project no longer holds what it was saved with: {first:?}"
+    );
+
+    let second = project_summary(driver, "Second set").await?;
+    ensure!(
+        second.contains("3 lanes"),
+        "the copy does not hold what was on the timeline: {second:?}"
+    );
+
+    // Opening the other one brings back the saved change rather than the
+    // arrangement it was first saved with, and the bar moves with it.
+    let row = project_row(driver, "First set").await?;
+    driver.press_nth(PROJECT_OPEN, row).await?;
+    driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
+    driver
+        .find_one_by(PROJECT_OPEN_CONFIRM)
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(LANE_HEAD, 2).await?;
+    wait_project_bar(driver, "First set").await?;
+    driver.snapshot("tracks-project-bar-reopened").await?;
+
+    // Removing the project that is open leaves the timeline alone and leaves
+    // the bar saying there is nowhere to save back to.
+    let row = project_row(driver, "First set").await?;
+    driver.press_nth(PROJECT_REMOVE, row).await?;
+    driver.wait_count(PROJECT_REMOVE_CONFIRM, 1).await?;
+    driver
+        .find_one_by(PROJECT_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(PROJECT_CARD, 1).await?;
+    wait_project_bar(driver, "No project").await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}

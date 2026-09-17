@@ -37,7 +37,9 @@ pub(crate) struct RelatedItem {
     /// Text the button carries beside its glyph, for the one kind of control
     /// this row stands that is not a square: something whose current answer
     /// has to be readable without hovering it. A square is still the default
-    /// and stays a square.
+    /// and stays a square. The text is named to the tests after the square it
+    /// stands in, as `<test>-label`, so a test reads the answer rather than
+    /// the whole button.
     pub(crate) label: Option<AttrValue>,
     /// Whether the press opens a menu rather than doing the thing itself, so
     /// a reader is told there is more behind it before pressing.
@@ -105,7 +107,12 @@ pub(crate) fn RelatedToolbar(props: &RelatedToolbarProps) -> Html {
                     >
                         <icon name={item.icon} />
                         if let Some(label) = item.label.clone() {
-                            <span class="related-label">{label}</span>
+                            <span
+                                class="related-label"
+                                data-test={format!("{}-label", item.test)}
+                            >
+                                {label}
+                            </span>
                         }
                     </button>
                 }
