@@ -537,7 +537,7 @@ tracks-take-edit-notes = Edit this take's notes
 tracks-take-edit-notes-label = Edit notes
 tracks-editor-open-label = Edit notes
 tracks-editor-close = Close the note editor
-tracks-editor-seam = Drag to resize the note editor; double-click for equal heights
+tracks-editor-seam = Drag to resize the note editor; double-click to restore its usual height
 tracks-editor-empty = Double-click to draw a note, or adjust the timeline to show an existing take.
 
 # The head beside the roll. It says what the pane is showing: one take's

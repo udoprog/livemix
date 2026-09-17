@@ -9001,9 +9001,11 @@ pub async fn a_note_is_dragged_in_the_editor_and_the_step_comes_back(
 }
 
 /// **The seam divides the window between the list and the pane**, and a
-/// double-click on it halves the window again. It is the same component the
-/// analyzer's split is drawn with, so what is asserted here is that this window
-/// drives it, not that it works.
+/// double-click on it puts the division back where it starts. That is not the
+/// middle: the pane needs more than half to draw a key row tall enough to carry
+/// a name, which is what `TracksConfig::EDITOR_SPLIT` is. It is the same
+/// component the analyzer's split is drawn with, so what is asserted here is
+/// that this window drives it, not that it works.
 #[tracing::instrument(skip_all)]
 pub async fn the_seam_divides_the_window_between_the_list_and_the_editor(
     driver: &mut TestDriver,

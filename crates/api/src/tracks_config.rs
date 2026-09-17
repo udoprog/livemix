@@ -247,11 +247,20 @@ impl TracksConfig {
     pub const MIN_EDITOR_SPLIT: f64 = 0.2;
     pub const MAX_EDITOR_SPLIT: f64 = 0.8;
 
+    /// How much of the box the take list keeps before the seam is dragged.
+    ///
+    /// Not half. The pane below spends 119.6px of its share on its bar, its
+    /// ruler and the velocity strip before the roll gets any of it, and a key
+    /// row is a flat percentage of whatever the roll is left with. An even
+    /// split draws 7.07px rows in a 688px-tall window, and the keyboard
+    /// withholds a key's name below 8px; 0.46 draws 8.43px rows there.
+    pub const EDITOR_SPLIT: f64 = 0.46;
+
     /// Keep both halves reachable, even when raw settings supplied the value.
     pub fn editor_split(&self) -> f64 {
         self.editor_split
             .filter(|at| at.is_finite())
-            .unwrap_or(0.5)
+            .unwrap_or(Self::EDITOR_SPLIT)
             .clamp(Self::MIN_EDITOR_SPLIT, Self::MAX_EDITOR_SPLIT)
     }
 
@@ -534,10 +543,13 @@ mod tests {
                 .editor_split(),
             0.35
         );
-        assert_eq!(TracksConfig::default().editor_split(), 0.5);
+        assert_eq!(
+            TracksConfig::default().editor_split(),
+            TracksConfig::EDITOR_SPLIT
+        );
         for (at, expected) in [
-            (f64::NAN, 0.5),
-            (f64::INFINITY, 0.5),
+            (f64::NAN, TracksConfig::EDITOR_SPLIT),
+            (f64::INFINITY, TracksConfig::EDITOR_SPLIT),
             (-1.0, 0.2),
             (2.0, 0.8),
         ] {
