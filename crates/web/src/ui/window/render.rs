@@ -139,6 +139,15 @@ impl WindowManager {
     /// a place for, so chrome cannot reach into it; and a page that scrolls
     /// would carry its own bar away from the window the bar is about. Drawing
     /// it here is also what gives a bar to the windows whose page stands none.
+    ///
+    /// Standing out here is also why the band is adjusted where it lands
+    /// (`.window-panel > .related-toolbar`). The band's usual margin and
+    /// padding are for one drawn inside a page: the margin holds the page's
+    /// content off it, which out here would only open a seam onto the window's
+    /// ground, and the padding is reached back out of the page's own by
+    /// `--window-bleed`, which is not set out here and so falls to nothing. It
+    /// is given the page's inset instead, so the button lines up with the first
+    /// square of whatever the page stands directly beneath it.
     fn window_bar(&self, ctx: &Context<Self>, id: api::WindowId) -> Html {
         let items = vec![RelatedItem {
             test: "window-bar-menu",

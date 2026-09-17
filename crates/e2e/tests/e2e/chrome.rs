@@ -218,6 +218,17 @@ pub async fn the_window_menu_is_reached_from_the_window_bar(
         .wait_count(&format!("{CONTROLLERS} {PAGE_BAR}"), 0)
         .await?;
 
+    let narrow = driver.find_one_by(CONTROLLERS).await?;
+    driver.set_style(&narrow, "width", "320px").await?;
+    driver.set_style(&narrow, "flex", "0 0 320px").await?;
+
+    driver.snapshot("window-bar-docked-closed").await?;
+    driver
+        .press_nth(&format!("{CONTROLLERS} {BAR_MENU}"), 0)
+        .await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.snapshot("window-bar-docked-open").await?;
+
     Ok(())
 }
 
