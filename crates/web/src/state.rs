@@ -189,6 +189,26 @@ fn order_delta(from: usize, order: i64) -> i32 {
         .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
+/// What a picker goes on showing while a never-written insertion is on its
+/// way to the server, which answers with the point it resolves to. The
+/// sentinel itself is never shown: it draws a tap short of the chain, and a
+/// reset that resolves to the point already stored is answered with no event
+/// at all, so nothing would arrive to take it back off the screen.
+fn shown_insertion(sent: Insertion, showing: Insertion) -> Insertion {
+    match sent {
+        Insertion::Unknown => showing,
+        chosen => chosen,
+    }
+}
+
+/// Whether one configuration write is a playback point left for the server to
+/// resolve, which is held back from the mirror for the reason in
+/// [`shown_insertion`].
+fn unresolved_playback(key: &ConfigKey, value: &api::Value) -> bool {
+    ConfigField::from_key(key) == Some(ConfigField::PlaybackInsertion)
+        && value.as_i64().map(Insertion::from_stored) == Some(Insertion::Unknown)
+}
+
 fn set<T>(field: &mut T, value: Option<T>) -> bool
 where
     T: PartialEq,
@@ -3670,10 +3690,7 @@ impl Global {
     /// resolves to, and until then the picker keeps the value it already has
     /// rather than the sentinel, which would draw as a tap nobody chose.
     pub(crate) fn set_track_config(&self, track_id: TrackId, key: ConfigKey, value: api::Value) {
-        let unresolved = ConfigField::from_key(&key) == Some(ConfigField::PlaybackInsertion)
-            && value.as_i64().map(Insertion::from_stored) == Some(Insertion::Unknown);
-
-        let changed = !unresolved
+        let changed = !unresolved_playback(&key, &value)
             && self
                 .tracks()
                 .borrow_mut()
@@ -3710,10 +3727,7 @@ impl Global {
             .borrow_mut()
             .get_mut(&track_id)
             .is_some_and(|t| {
-                let shown = match insertion {
-                    Insertion::Unknown => t.insertion,
-                    chosen => chosen,
-                };
+                let shown = shown_insertion(insertion, t.insertion);
 
                 let moved = t.target != target || t.insertion != shown || t.channels != channels;
 
@@ -3755,15 +3769,14 @@ impl Global {
             .borrow_mut()
             .get_mut(&track_id)
             .is_some_and(|t| {
-                let shown = feed.map(|feed| match feed.insertion {
-                    Insertion::Unknown => api::TrackFeed {
-                        insertion: t
-                            .feeds()
-                            .map(|(_, insertion)| insertion)
-                            .unwrap_or(t.playback_insertion),
-                        ..feed
-                    },
-                    _ => feed,
+                let showing = t
+                    .feeds()
+                    .map(|(_, insertion)| insertion)
+                    .unwrap_or(t.playback_insertion);
+
+                let shown = feed.map(|feed| api::TrackFeed {
+                    insertion: shown_insertion(feed.insertion, showing),
+                    ..feed
                 });
 
                 set(&mut t.feed, Some(shown))
@@ -7488,10 +7501,47 @@ mod tests {
     use super::{
         BTreeSet, Bus, Dca, Entry, Fader, Global, HashMap, Peaks, Port, Recording,
         StripLayoutConfig, autostart_message, classify_reveal_response, classify_session_response,
-        classify_track_response, restart_message, restart_outcome,
+        classify_track_response, restart_message, restart_outcome, shown_insertion,
+        unresolved_playback,
     };
     use crate::error::ErrorSink;
     use crate::error::Message;
+
+    /// **A reset sends the sentinel but never shows it.** The picker that
+    /// sends it also displays what it sent, and the sentinel draws as a tap
+    /// short of the chain -- so the value already on screen is kept until the
+    /// server says what the sentinel resolved to. A reset of a point already
+    /// at its default changes nothing and is answered with no event, so a
+    /// mirror that took the sentinel would be left showing it.
+    #[test]
+    fn a_reset_insertion_is_sent_but_never_shown() {
+        assert_eq!(
+            shown_insertion(Insertion::Unknown, Insertion::PreFader),
+            Insertion::PreFader,
+            "the sentinel leaves the picker on what it already shows"
+        );
+        assert_eq!(
+            shown_insertion(Insertion::PostFader, Insertion::PreFader),
+            Insertion::PostFader,
+            "while a chosen point is shown at once, as it always was"
+        );
+
+        let sentinel = api::Value::i64(Insertion::Unknown.to_stored());
+        let chosen = api::Value::i64(Insertion::PreFader.to_stored());
+
+        assert!(unresolved_playback(
+            &ConfigField::PlaybackInsertion.key(),
+            &sentinel
+        ));
+        assert!(!unresolved_playback(
+            &ConfigField::PlaybackInsertion.key(),
+            &chosen
+        ));
+        assert!(
+            !unresolved_playback(&ConfigField::Height.key(), &sentinel),
+            "and the sentinel is only a tap: nothing else stored as zero is held back"
+        );
+    }
 
     #[test]
     fn reveal_response_classification_maps_every_cause() {
