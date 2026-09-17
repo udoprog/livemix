@@ -310,7 +310,11 @@ impl WindowManager {
                 <Controllers {only} tools={self.filter_tools(ctx, kind)} />
             },
             WindowKind::Rules(rules) => html! {
-                <Rules filter={rules} tools={self.inspecting_tools(ctx, kind)} />
+                <Rules
+                    filter={rules}
+                    menus={self.page_menus(id)}
+                    tools={self.inspecting_tools(ctx, kind)}
+                />
             },
             WindowKind::Raw(target) => html! {
                 <Raw {target} tools={self.filter_tools(ctx, kind)} />

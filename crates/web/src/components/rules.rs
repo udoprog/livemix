@@ -11,8 +11,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Channel, FilterBar, Inspector, RelatedItem, RelatedToolbar, SampleSource, Toggle, chip,
-    midi_devices, nodes,
+    BarHost, Channel, FilterBar, Inspector, RelatedItem, RelatedToolbar, SampleSource, Toggle,
+    chip, midi_devices, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -56,6 +56,12 @@ pub(crate) struct Props {
     /// window manager, which alone knows what "narrowed" means here.
     #[prop_or_default]
     pub(crate) tools: Vec<RelatedItem>,
+    /// The place the window's chrome leaves for this page's menus, inside the
+    /// one band it draws above the page. Held by the window manager, which
+    /// alone owns that band. Empty where this page is not standing in a
+    /// window, and the row then draws a band of its own.
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
 }
 
 pub(crate) struct Rules {
@@ -294,6 +300,7 @@ impl Component for Rules {
             <column class="rules-page">
                 <RelatedToolbar
                     label={self.l10n.text("window-tools-label")}
+                    host={ctx.props().menus.clone()}
                     items={ctx.props().tools.clone()}
                 />
                 {self.filter_bar(ctx)}

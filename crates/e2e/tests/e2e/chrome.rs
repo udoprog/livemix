@@ -133,7 +133,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
 
         driver.open_window("toolbar-rules").await?;
         driver.wait_count(RULES, 1).await?;
-        look(driver, RULES, "rules", theme, false).await?;
+        look(driver, RULES, "rules", theme, true).await?;
         close(driver, RULES).await?;
 
         driver.open_window("toolbar-midi-monitor").await?;
