@@ -361,7 +361,7 @@ e2e::harness! {
         a_menu_answers_the_keyboard,
         the_desk_can_be_read_in_daylight(desk),
         neither_desk_is_one_flat_sheet(desk),
-        the_toolbar_shows_what_the_layout_page_says,
+        the_toolbar_shows_what_the_appearance_page_says,
         the_settings_pages_stand_open_when_there_is_room,
         an_opened_window_lands_in_the_centre_or_on_the_right,
         a_reset_forgets_where_a_window_was_put,

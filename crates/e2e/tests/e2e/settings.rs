@@ -30,7 +30,7 @@ const ANALYZER_RANGE_CUSTOM: &str = "[data-test='analyzer-range-custom']";
 /// would agree with it however wrong both were.
 const RANGE_CHOICES: usize = 5;
 const SOLO_PAGE: &str = "solo";
-const LAYOUT_PAGE: &str = "layout";
+const APPEARANCE_PAGE: &str = "appearance";
 const TRACKS_PAGE: &str = "tracks";
 /// Which stack livemix runs on and what its buffers are doing, which is one page
 /// because the second is only answerable once the first is. It was two.
@@ -757,7 +757,7 @@ pub async fn the_desk_can_be_read_in_daylight(
 
     driver.wait_page("page-mix").await?;
     driver.open_window("toolbar-settings").await?;
-    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
+    driver.choose(SETTINGS_TAB, APPEARANCE_PAGE).await?;
 
     let root = driver.find_one_by("html").await?;
     ensure!(
@@ -815,7 +815,7 @@ pub async fn the_desk_can_be_read_in_daylight(
         .await?;
 
     driver.open_window("toolbar-settings").await?;
-    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
+    driver.choose(SETTINGS_TAB, APPEARANCE_PAGE).await?;
     driver.press_nth(THEME, 0).await?;
     driver.press_nth(DARK, 0).await?;
 
@@ -899,7 +899,7 @@ pub async fn neither_desk_is_one_flat_sheet(
     driver.wait_page("page-mix").await?;
 
     driver.open_window("toolbar-settings").await?;
-    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
+    driver.choose(SETTINGS_TAB, APPEARANCE_PAGE).await?;
     driver.choose("theme", "dark").await?;
 
     driver
@@ -912,7 +912,7 @@ pub async fn neither_desk_is_one_flat_sheet(
     legible(driver, "dark").await?;
 
     driver.open_window("toolbar-settings").await?;
-    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
+    driver.choose(SETTINGS_TAB, APPEARANCE_PAGE).await?;
     driver.choose("theme", "light").await?;
 
     driver
@@ -1188,7 +1188,7 @@ const BAR_WINDOWS: &str = "[data-test='toolbar-windows']";
 /// has to go and the windows button has to stay - a bar that emptied itself of
 /// the way back would be unusable rather than tidy.
 #[tracing::instrument(skip_all)]
-pub async fn the_toolbar_shows_what_the_layout_page_says(
+pub async fn the_toolbar_shows_what_the_appearance_page_says(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -1198,7 +1198,7 @@ pub async fn the_toolbar_shows_what_the_layout_page_says(
     driver.wait_count(BAR_DSP, 1).await?;
 
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.choose(SETTINGS_TAB, LAYOUT_PAGE).await?;
+    driver.choose(SETTINGS_TAB, APPEARANCE_PAGE).await?;
 
     driver.press_nth(ITEM_CLOCK, 0).await?;
     driver.wait_count(BAR_CLOCK, 0).await?;

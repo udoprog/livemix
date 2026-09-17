@@ -53,7 +53,7 @@ pub(crate) enum SettingsTab {
     Server,
     Tracks,
     RetiredTakes,
-    Layout,
+    Appearance,
     Strips,
     Network,
     Shortcuts,
@@ -70,7 +70,7 @@ impl SettingsTab {
         Self::Server,
         Self::Network,
         Self::Startup,
-        Self::Layout,
+        Self::Appearance,
         Self::Strips,
         Self::Shortcuts,
     ];
@@ -88,7 +88,7 @@ impl SettingsTab {
             Self::Network => "network-title",
             Self::Tracks => "tracks-title",
             Self::RetiredTakes => "retired-title",
-            Self::Layout => "layout-title",
+            Self::Appearance => "appearance-title",
             Self::Strips => "strip-templates-title",
             Self::Shortcuts => "shortcuts-title",
         }
@@ -106,7 +106,7 @@ impl SettingsTab {
             Self::Network => "network",
             Self::Tracks => "tracks",
             Self::RetiredTakes => "retired",
-            Self::Layout => "layout",
+            Self::Appearance => "appearance",
             Self::Strips => "strip-templates",
             Self::Shortcuts => "shortcuts",
         }
@@ -125,7 +125,7 @@ impl SettingsTab {
             Self::Network => "link",
             Self::Tracks => "film",
             Self::RetiredTakes => "trash",
-            Self::Layout => "rectangle-group",
+            Self::Appearance => "swatch",
             Self::Strips => "view-columns",
             Self::Shortcuts => "cursor-arrow-rays",
         }
@@ -1061,7 +1061,7 @@ impl Component for Settings {
             SettingsTab::Network => self.network_page(ctx),
             SettingsTab::Tracks => self.tracks_page(ctx),
             SettingsTab::RetiredTakes => self.retired_page(ctx),
-            SettingsTab::Layout => self.layout_page(ctx),
+            SettingsTab::Appearance => self.appearance_page(ctx),
             SettingsTab::Strips => self.strip_templates_page(ctx),
             SettingsTab::Shortcuts => html! { <Shortcuts narrow={self.narrow} /> },
         };
@@ -1134,8 +1134,8 @@ impl Settings {
         }
     }
 
-    /// Resetting the arrangement, which was a danger button on the Layout
-    /// page and is the same shape of command the other windows keep under
+    /// Resetting the arrangement, which was a danger button on the page
+    /// beneath and is the same shape of command the other windows keep under
     /// File.
     ///
     /// It closes every window and puts the docks back, so it is about the
@@ -2734,7 +2734,11 @@ impl Settings {
         }
     }
 
-    fn layout_page(&self, ctx: &Context<Self>) -> Html {
+    /// Colours and what the toolbar carries: the two things on this page
+    /// that say how the desk looks. Window positions were once set here
+    /// too, and are not: they are saved with the session, and the press
+    /// that puts them back is on the File menu above.
+    fn appearance_page(&self, ctx: &Context<Self>) -> Html {
         let themes = Theme::ALL
             .into_iter()
             .map(|theme| Choice::new(theme, self.l10n.text(theme.label())).key(theme.key()))
@@ -2743,8 +2747,8 @@ impl Settings {
         html! {
             <div class={self.form_class()}>
                 <Note
-                    text={self.l10n.text("layout-hint")}
-                    detail={self.l10n.text("layout-hint-detail")}
+                    text={self.l10n.text("appearance-hint")}
+                    detail={self.l10n.text("appearance-hint-detail")}
                 />
 
                 {self.chooser("theme", "theme-hint",

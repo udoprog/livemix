@@ -1107,11 +1107,14 @@ solo-monitor-listening = Configured monitors hear solo; other audio outputs keep
 solo-no-monitors = No audio monitor is configured, so solo will not be heard at all.
 solo-no-monitors-detail = Mark at least one output as a Monitor in its settings to hear solo. MIDI continues normally.
 
-## Layout (settings.rs)
+## Appearance (settings.rs)
 
-layout-title = Layout
-layout-hint = Window positions and sizes are saved in this session.
-layout-hint-detail = Move and resize windows to change the layout, or reset it from File above.
+appearance-title = Appearance
+appearance-hint = How the desk looks: its colours, and what the toolbar carries.
+appearance-hint-detail = Window positions and sizes are not set here. They are saved with the session as you move windows, and File above puts them back.
+
+## Window layout (settings.rs, the File menu)
+
 layout-reset = Reset layout
 layout-reset-hint = Close all windows and restore default dock sizes.
 
@@ -1133,9 +1136,10 @@ toolbar-item-session-hint = Current session and session picker.
 toolbar-item-language = Language
 toolbar-item-language-hint = Interface language.
 
-# Which desk the workspace is read on. Beside the arrangement rather than on a page
-# of its own: both are what the workspace looks like and both are the session's.
-theme = Appearance
+# Which desk the workspace is read on. It shares the Appearance page with the
+# toolbar switches rather than standing on one of its own: both say how the desk
+# looks, and both are the session's.
+theme = Theme
 theme-hint = Colour theme for this session.
 theme-default = System
 theme-dark = Dark
