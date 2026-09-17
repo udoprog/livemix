@@ -3266,27 +3266,27 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                outgoing.write(api::ProjectResponse {
-                    ok: shared.open_project(request.project_id),
-                });
+                outgoing.write(api::ProjectResponse::from(
+                    shared.open_project(request.project_id),
+                ));
             }
             api::Request::RenameProject => {
                 let Some(request) = incoming.read::<api::RenameProjectRequest>() else {
                     return Ok(());
                 };
 
-                outgoing.write(api::ProjectResponse {
-                    ok: shared.rename_project(request.project_id, &request.name),
-                });
+                outgoing.write(api::ProjectResponse::from(
+                    shared.rename_project(request.project_id, &request.name),
+                ));
             }
             api::Request::RemoveProject => {
                 let Some(request) = incoming.read::<api::RemoveProjectRequest>() else {
                     return Ok(());
                 };
 
-                outgoing.write(api::ProjectResponse {
-                    ok: shared.remove_project(request.project_id),
-                });
+                outgoing.write(api::ProjectResponse::from(
+                    shared.remove_project(request.project_id),
+                ));
             }
             api::Request::RevealRetiredTakes => {
                 if incoming.read::<api::RevealRetiredTakesRequest>().is_none() {

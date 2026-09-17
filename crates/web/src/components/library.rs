@@ -118,7 +118,9 @@ pub(crate) enum Msg {
     CommitRenameProject,
     ArmRemoveProject(Option<ProjectId>),
     RemoveProject(ProjectId),
-    ProjectDone,
+    ProjectOpened(ProjectId, api::ProjectResponse),
+    ProjectRenamed(ProjectId, api::ProjectResponse),
+    ProjectRemoved(ProjectId, api::ProjectResponse),
 }
 
 #[derive(Clone, PartialEq)]
@@ -271,6 +273,7 @@ pub(crate) struct Library {
     confirm_open: Option<ProjectId>,
     confirm_remove_project: Option<ProjectId>,
     project_anchors: HashMap<ProjectId, (NodeRef, NodeRef)>,
+    project_problems: HashMap<ProjectId, AttrValue>,
 }
 
 impl Library {
@@ -1060,6 +1063,46 @@ impl Library {
         }
     }
 
+    /// Why an open did not happen, in plain words -- same shape as
+    /// [`Self::rebuild_refusal_text`], and the same reason for a fallback: a
+    /// reply this build cannot read at all arrives as a bare refusal with no
+    /// reason on it.
+    fn open_project_refusal_text(&self, refusal: Option<api::ProjectRefusal>) -> AttrValue {
+        self.l10n.text(match refusal {
+            Some(api::ProjectRefusal::Recording) => "library-project-open-refused-recording",
+            Some(api::ProjectRefusal::Missing) => "library-project-open-refused-missing",
+            Some(api::ProjectRefusal::Name) | None => "library-project-open-refused-failed",
+        })
+    }
+
+    /// Why a rename did not happen, in plain words.
+    fn rename_project_refusal_text(&self, refusal: Option<api::ProjectRefusal>) -> AttrValue {
+        self.l10n.text(match refusal {
+            Some(api::ProjectRefusal::Missing) => "library-project-rename-refused-missing",
+            Some(api::ProjectRefusal::Name) => "library-project-rename-refused-name",
+            Some(api::ProjectRefusal::Recording) | None => "library-project-rename-refused-failed",
+        })
+    }
+
+    /// Why a delete did not happen, in plain words.
+    fn remove_project_refusal_text(&self, refusal: Option<api::ProjectRefusal>) -> AttrValue {
+        self.l10n.text(match refusal {
+            Some(api::ProjectRefusal::Missing) => "library-project-remove-refused-missing",
+            Some(api::ProjectRefusal::Recording) | Some(api::ProjectRefusal::Name) | None => {
+                "library-project-remove-refused-failed"
+            }
+        })
+    }
+
+    /// **Leave the reason on the row that was pressed, and say it once out
+    /// loud.** The row keeps it until that project is acted on again, so
+    /// somebody who missed the message still has somewhere to read it.
+    fn report_project_problem(&mut self, id: ProjectId, message: AttrValue) {
+        self.errors
+            .emit(Error::new(Message::UpdatingProject, message.clone()));
+        self.project_problems.insert(id, message);
+    }
+
     /// **One saved project, and the three things you can do to it.** Opening is
     /// behind a warning because it replaces the timeline; removing is behind
     /// one because it cannot be taken back.
@@ -1071,6 +1114,7 @@ impl Library {
         let busy = self.busy_projects.contains(&id);
         let name = self.project_title(project);
         let editing = self.editing_project == Some(id);
+        let problem = self.project_problems.get(&id).cloned();
 
         let detail = self.l10n.msg(
             "library-project-summary",
@@ -1126,6 +1170,9 @@ impl Library {
                             <span class="library-project-name" data-test="library-project-name">{name.clone()}</span>
                             <span class="library-project-summary" data-test="library-project-summary" title={detail.clone()}>{detail}</span>
                         </span>
+                        if let Some(problem) = problem {
+                            <ProblemMark message={problem} test="library-project-problem" />
+                        }
                         <button ref={open_anchor.clone()} type="button" class={classes!("btn", "btn-primary", busy.then_some("disabled"))} disabled={busy} data-test="library-project-open" title={self.l10n.text("library-project-open")} aria-label={self.l10n.text("library-project-open")} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpenProject(Some(id)))}>
                             {operation_icon("arrow-up-tray", busy)}
                         </button>
@@ -1764,6 +1811,7 @@ impl Component for Library {
             confirm_open: None,
             confirm_remove_project: None,
             project_anchors: HashMap::new(),
+            project_problems: HashMap::new(),
         };
 
         if let Some((id, _)) = library.open_windows.history_of() {
@@ -1819,6 +1867,8 @@ impl Component for Library {
                     Some(response) => {
                         self.project_anchors
                             .retain(|id, _| response.projects.iter().any(|p| p.project_id == *id));
+                        self.project_problems
+                            .retain(|id, _| response.projects.iter().any(|p| p.project_id == *id));
 
                         for project in &response.projects {
                             self.project_anchors.entry(project.project_id).or_default();
@@ -1865,8 +1915,12 @@ impl Component for Library {
             Msg::OpenProject(id) => {
                 self.confirm_open = None;
                 self.busy_projects.insert(id);
-                self.global
-                    .open_project(id, ctx.link().callback(|_| Msg::ProjectDone));
+                self.project_problems.remove(&id);
+                self.global.open_project(
+                    id,
+                    ctx.link()
+                        .callback(move |response| Msg::ProjectOpened(id, response)),
+                );
                 true
             }
             Msg::BeginRenameProject(id) => {
@@ -1893,8 +1947,13 @@ impl Component for Library {
                 }
 
                 self.busy_projects.insert(id);
-                self.global
-                    .rename_project(id, name, ctx.link().callback(|_| Msg::ProjectDone));
+                self.project_problems.remove(&id);
+                self.global.rename_project(
+                    id,
+                    name,
+                    ctx.link()
+                        .callback(move |response| Msg::ProjectRenamed(id, response)),
+                );
                 true
             }
             Msg::ArmRemoveProject(id) => {
@@ -1904,12 +1963,47 @@ impl Component for Library {
             Msg::RemoveProject(id) => {
                 self.confirm_remove_project = None;
                 self.busy_projects.insert(id);
-                self.global
-                    .remove_project(id, ctx.link().callback(|_| Msg::ProjectDone));
+                self.project_problems.remove(&id);
+                self.global.remove_project(
+                    id,
+                    ctx.link()
+                        .callback(move |response| Msg::ProjectRemoved(id, response)),
+                );
                 true
             }
-            Msg::ProjectDone => {
-                self.busy_projects.clear();
+            Msg::ProjectOpened(id, response) => {
+                self.busy_projects.remove(&id);
+
+                if !response.ok {
+                    let message = self.open_project_refusal_text(response.refusal);
+                    self.report_project_problem(id, message);
+                    return true;
+                }
+
+                self.ask_projects(ctx);
+                true
+            }
+            Msg::ProjectRenamed(id, response) => {
+                self.busy_projects.remove(&id);
+
+                if !response.ok {
+                    let message = self.rename_project_refusal_text(response.refusal);
+                    self.report_project_problem(id, message);
+                    return true;
+                }
+
+                self.ask_projects(ctx);
+                true
+            }
+            Msg::ProjectRemoved(id, response) => {
+                self.busy_projects.remove(&id);
+
+                if !response.ok {
+                    let message = self.remove_project_refusal_text(response.refusal);
+                    self.report_project_problem(id, message);
+                    return true;
+                }
+
                 self.ask_projects(ctx);
                 true
             }

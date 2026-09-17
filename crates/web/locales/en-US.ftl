@@ -2478,6 +2478,14 @@ library-project-remove = Delete project
 library-project-remove-action = Delete
 library-project-remove-prompt = Delete { $name }?
 library-project-remove-cost = The project is gone for good. The recordings it used stay in the library.
+library-project-open-refused-recording = Stop recording before opening a project. Opening one now would take the timeline away from the take being recorded.
+library-project-open-refused-missing = This project is no longer here. Refresh the list to see what is.
+library-project-open-refused-failed = Could not open this project.
+library-project-rename-refused-missing = This project is no longer here. Refresh the list to see what is.
+library-project-rename-refused-name = Give the project a name before saving it.
+library-project-rename-refused-failed = Could not rename this project.
+library-project-remove-refused-missing = This project is no longer here. Refresh the list to see what is.
+library-project-remove-refused-failed = Could not delete this project.
 
 # One mapping's own window: the form the row is too narrow to hold.
 tracks-fade-in = Fade in

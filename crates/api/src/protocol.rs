@@ -3372,10 +3372,45 @@ pub struct RemoveProjectRequest {
     pub project_id: ProjectId,
 }
 
-/// Whether the desk found the project the request named and did the thing.
+/// Why a project was not opened, renamed or removed -- [`ProjectResponse`]
+/// carries one whenever it says the desk did not do the thing, so the browser
+/// can say which of these it was rather than only that nothing happened.
+#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum ProjectRefusal {
+    /// A lane is still writing a take. Opening would pull the timeline out
+    /// from under it and leave a file nothing names, so the whole open is
+    /// refused rather than half of it.
+    Recording,
+    /// No project on the desk has that id -- it was removed, by this browser
+    /// or another, since the list this request came from was drawn.
+    Missing,
+    /// The new name was blank once trimmed, and a project with no name at all
+    /// cannot be told apart from the others in the list.
+    Name,
+}
+
+/// Whether the desk found the project the request named and did the thing,
+/// and why not when it did not.
 #[derive(Debug, Default, Encode, Decode)]
 pub struct ProjectResponse {
     pub ok: bool,
+    pub refusal: Option<ProjectRefusal>,
+}
+
+impl From<Result<(), ProjectRefusal>> for ProjectResponse {
+    fn from(result: Result<(), ProjectRefusal>) -> Self {
+        match result {
+            Ok(()) => Self {
+                ok: true,
+                refusal: None,
+            },
+            Err(refusal) => Self {
+                ok: false,
+                refusal: Some(refusal),
+            },
+        }
+    }
 }
 
 /// A project is gone.

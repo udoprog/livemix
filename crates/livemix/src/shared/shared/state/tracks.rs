@@ -3932,9 +3932,9 @@ impl<'a> SharedState<'a> {
     /// and takes that are no longer there is not an undo anybody could take,
     /// and leaving it would keep every recording those steps mention alive for
     /// as long as the history did.
-    pub(crate) fn open_project(&self, project_id: ProjectId) -> bool {
+    pub(crate) fn open_project(&self, project_id: ProjectId) -> Result<(), api::ProjectRefusal> {
         let Some(project) = self.inner.projects.lock().get(&project_id).cloned() else {
-            return false;
+            return Err(api::ProjectRefusal::Missing);
         };
 
         let (gone, arrived, targets) = {
@@ -3944,7 +3944,7 @@ impl<'a> SharedState<'a> {
                 .values()
                 .any(|t| t.snippets.values().any(|s| s.recording))
             {
-                return false;
+                return Err(api::ProjectRefusal::Recording);
             }
 
             let mut targets = Vec::new();
@@ -4003,45 +4003,49 @@ impl<'a> SharedState<'a> {
             self.as_desk().sync_strip_record(target);
         }
 
-        true
+        Ok(())
     }
 
     /// Call a project something else, leaving what it holds alone.
-    pub(crate) fn rename_project(&self, project_id: ProjectId, name: &str) -> bool {
+    pub(crate) fn rename_project(
+        &self,
+        project_id: ProjectId,
+        name: &str,
+    ) -> Result<(), api::ProjectRefusal> {
         let name = name.trim();
 
         if name.is_empty() {
-            return false;
+            return Err(api::ProjectRefusal::Name);
         }
 
         {
             let mut projects = self.inner.projects.lock();
 
             let Some(project) = projects.get_mut(&project_id) else {
-                return false;
+                return Err(api::ProjectRefusal::Missing);
             };
 
             if project.name == name {
-                return true;
+                return Ok(());
             }
 
             project.name = name.to_owned();
         }
 
         self.notify(ClientEvent::ProjectUpdated(project_id));
-        true
+        Ok(())
     }
 
     /// **Forget a project.** The recordings its takes named are left exactly
     /// where they are; the next reap is what notices nothing names them any
     /// more, and only if nothing else does.
-    pub(crate) fn remove_project(&self, project_id: ProjectId) -> bool {
+    pub(crate) fn remove_project(&self, project_id: ProjectId) -> Result<(), api::ProjectRefusal> {
         if self.inner.projects.lock().remove(&project_id).is_none() {
-            return false;
+            return Err(api::ProjectRefusal::Missing);
         }
 
         self.notify(ClientEvent::ProjectRemoved(project_id));
-        true
+        Ok(())
     }
 
     /// **Every recording something still names**, which is what keeps its file
