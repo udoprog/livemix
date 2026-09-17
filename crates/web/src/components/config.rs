@@ -2023,15 +2023,22 @@ impl Config {
             ..Default::default()
         };
 
-        let edit = |target: ConfigTarget, test, icon| {
+        // The noun is the one the button OPENS, not the one this window is
+        // about: a send's two edit squares stand side by side and are told
+        // apart only by which thing each names.
+        let edit = |target: ConfigTarget, opens: &str, test, icon| {
             let open_windows = self.open_windows.clone();
+            let opens = self.l10n.text(opens);
 
             RelatedItem {
                 test,
                 icon,
                 tooltip: self
                     .l10n
-                    .msg("config-related-edit-hint", &args([("noun", noun.as_str())]))
+                    .msg(
+                        "config-related-edit-hint",
+                        &args([("noun", opens.as_str())]),
+                    )
                     .into(),
                 onpress: Callback::from(move |_: MouseEvent| open_windows.edit(target)),
                 ..Default::default()
@@ -2188,11 +2195,13 @@ impl Config {
                 let mut items = vec![
                     edit(
                         ConfigTarget::Bus(bus_id),
+                        "config-noun-bus",
                         "config-related-bus",
                         "rectangle-stack",
                     ),
                     edit(
                         ConfigTarget::Port(port_id),
+                        "config-noun-port",
                         "config-related-source",
                         "arrow-right-end-on-rectangle",
                     ),
