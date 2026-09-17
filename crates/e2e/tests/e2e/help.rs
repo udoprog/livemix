@@ -1384,3 +1384,117 @@ pub async fn a_settings_windows_toolbar_stands_in_the_manual(
 
     Ok(())
 }
+
+/// The settings window the related squares stand in. One window retargeted
+/// onto whatever is being edited rather than one window per subject, so this
+/// selector is the window whichever subject that is.
+const CONFIG_WINDOW: &str = "[data-window='config']";
+
+/// What the window says it is editing, which is how a test tells a retarget
+/// that happened from one that quietly did not.
+const CONFIG_TITLE: &str = "[data-window='config'] .window-title-text";
+
+/// The menu button of a port strip, and of the send strip that stands in a
+/// mixer given over to a port's sends. The send is only reachable once the
+/// give-over has happened, and the port's is only used before it, so neither
+/// needs scoping away from the other.
+const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const SEND_MENU: &str = "strip[data-target-type='bus-input'] [data-test='strip-menu']";
+
+/// The send strip itself, waited on so the give-over is complete before its
+/// menu is asked for.
+const SEND_STRIP: &str = "strip[data-target-type='bus-input']";
+
+/// Every square a port window stands, and the words each one hovers with. An
+/// input port is asked what feeds it and carries the rules, which is why this
+/// is the five and not the bus's.
+const ON_A_PORT: [(&str, &str); 5] = [
+    (
+        "config-related-feeds",
+        "Open a mixer of the strips that feed this one",
+    ),
+    ("config-routes-in", "Open a matrix of what feeds this port"),
+    (
+        "config-routes-out",
+        "Open a matrix of where this port sends",
+    ),
+    (
+        "config-related-rules",
+        "Open the connection rules about this port",
+    ),
+    ("config-related-raw", "Inspect this port's stored settings"),
+];
+
+/// The two edit squares a send window stands, which is the pair this is about.
+const OPENS_THE_BUS: &str = "Open this bus's own settings";
+const OPENS_THE_SOURCE: &str = "Open this port's own settings";
+
+/// What one square in the open settings window says on hover.
+async fn hint_of(driver: &TestDriver, test: &str) -> Result<String> {
+    driver
+        .find_one_by(By::Css(format!("{CONFIG_WINDOW} [data-test='{test}']")))
+        .await?
+        .attr("title")
+        .await
+}
+
+/// **Every square in a settings window's related row names the thing its own
+/// press opens.** The row is a run of squares told apart by a glyph and a
+/// hover, so two squares saying one sentence is two presses a reader cannot
+/// choose between.
+///
+/// A send is the case that catches a noun taken from the wrong place. Every
+/// other window is about something with a name, and a square that borrows the
+/// window's own noun reads correctly there by accident; a send window is about
+/// a route rather than a thing, has no identity to take a noun from, and its
+/// two edit squares open a bus and a port respectively. Both once fell back to
+/// the same word, so the square opening the bus offered to open a port's
+/// settings.
+#[tracing::instrument(skip_all)]
+pub async fn each_related_square_names_what_its_own_press_opens(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.wait_count(CONFIG_WINDOW, 1).await?;
+    driver.wait_texts(CONFIG_TITLE, ["Edit: Ch 1"]).await?;
+
+    for (test, said) in ON_A_PORT {
+        let reads = hint_of(driver, test).await?;
+
+        ensure!(
+            reads == said,
+            "on a port window {test} says {reads:?} rather than {said:?}"
+        );
+    }
+
+    driver.strip_menu(PORT_MENU, 0, "sends").await?;
+    driver.wait_count(SEND_STRIP, 1).await?;
+
+    driver.strip_menu(SEND_MENU, 0, "config").await?;
+    driver
+        .wait_texts(CONFIG_TITLE, ["Edit: Ch 1 to main"])
+        .await?;
+
+    let bus = hint_of(driver, "config-related-bus").await?;
+    let source = hint_of(driver, "config-related-source").await?;
+
+    ensure!(
+        bus == OPENS_THE_BUS,
+        "the square opening the bus says {bus:?} rather than {OPENS_THE_BUS:?}"
+    );
+
+    ensure!(
+        source == OPENS_THE_SOURCE,
+        "the square opening the source says {source:?} rather than {OPENS_THE_SOURCE:?}"
+    );
+
+    ensure!(
+        bus != source,
+        "a send's two edit squares share one hint: both say {bus:?}"
+    );
+
+    Ok(())
+}

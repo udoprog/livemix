@@ -647,6 +647,7 @@ e2e::harness! {
         a_midi_channel_in_the_manual_is_metered_as_midi(tutorial),
         the_solo_lamp_arrives_on_a_press_and_leaves_on_one(tutorial),
         a_settings_windows_toolbar_stands_in_the_manual(tutorial),
+        each_related_square_names_what_its_own_press_opens(desk),
     },
     keyboard::{
         the_page_marker_goes_when_the_last_mix_view_does,
