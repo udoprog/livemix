@@ -690,3 +690,251 @@ pub async fn zooming_and_panning_redraw_the_waveform_for_the_view_they_moved_to(
     ensure!(driver.error_seen().await?.is_none());
     Ok(())
 }
+
+/// The settings window, which is opened only to be maximized over the tracks
+/// window: it is the window `a_maximized_window_covers_the_workspace` already
+/// covers the workspace with, and it holds nothing that draws a waveform of
+/// its own to be confused with the one under test.
+const COVERING_WINDOW: &str = "toolbar-settings";
+const COVERING_MAXIMIZE: &str = "[data-window='settings'] [data-test='window-maximize']";
+
+/// **Reload with the covering window already maximized, then read the covered
+/// waveform canvas's backing buffer against its own box.** The canvas mounts
+/// for the first time with something drawn over it, which is the state card
+/// 9c4794ef's sighting was in.
+///
+/// Reads the box first and only asks about the buffer if there is a box to
+/// disagree with: a canvas whose own box is genuinely zero is the case
+/// `DEFAULT_COLUMNS` already documents and is not what was reported.
+///
+/// Waits on the maximized window rather than `wait_page("page-mix")`: coming
+/// up with a window already maximized, nothing claims that page -- the
+/// maximized window is what the workspace shows -- while the docked windows
+/// behind it, the tracks window among them, are still built and still in the
+/// document. Waiting for the page here times out at fifteen seconds with the
+/// canvas sitting there correctly all along.
+async fn covered_buffer_matches_its_box(driver: &TestDriver, at: &str) -> Result<()> {
+    driver.reload().await?;
+    driver.wait_count(".window-maximized", 1).await?;
+
+    ensure!(
+        !driver.find_all(By::Css(".tracks-wave")).await?.is_empty(),
+        "at {at} a maximized window left no .tracks-wave in the document at \
+         all, so the covered canvas of card 9c4794ef cannot arise this way -- \
+         the sighting read a real bounding box off one"
+    );
+
+    driver
+        .wait_until("the covered waveform to receive its peaks", async || {
+            let Ok(canvas) = driver.find_one_by(".tracks-wave").await else {
+                return Ok(false);
+            };
+            Ok(!canvas
+                .attr("data-peak-count")
+                .await
+                .unwrap_or_default()
+                .is_empty())
+        })
+        .await?;
+
+    let settled = driver
+        .wait_until(
+            "the covered waveform canvas's buffer to catch up with its box",
+            async || {
+                let Ok(canvas) = driver.find_one_by(".tracks-wave").await else {
+                    return Ok(false);
+                };
+                let Ok(size) = driver.canvas_size(&canvas).await else {
+                    return Ok(false);
+                };
+                if size.css_width <= 0.0 || size.css_height <= 0.0 {
+                    return Ok(false);
+                }
+                let expected = (size.css_width * size.device_pixel_ratio).round();
+                Ok((size.device_width - expected).abs() <= 2.0)
+            },
+        )
+        .await;
+
+    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let size = driver.canvas_size(&canvas).await?;
+
+    tracing::info!(?size, at, "the covered waveform canvas");
+
+    if settled.is_err() {
+        bail!(
+            "reproduced 9c4794ef at {at}: a waveform canvas that mounted under \
+             a maximized window is still {}x{} device pixels inside its own \
+             {}x{} CSS box at devicePixelRatio {} -- {} the pre-measurement \
+             fallback Waveform::draw paints when css_size was never set",
+            size.device_width,
+            size.device_height,
+            size.css_width,
+            size.css_height,
+            size.device_pixel_ratio,
+            if size.device_width <= 1.0 {
+                "exactly"
+            } else {
+                "not"
+            }
+        );
+    }
+
+    Ok(())
+}
+
+/// **A waveform canvas that mounts while its window is covered still sizes
+/// its backing buffer to its own box, and still does once uncovered.**
+///
+/// Card 9c4794ef: driving the live desk, a `.tracks-wave` under a window
+/// stacked over the tracks window was read at a 1197.99x99.60 CSS box with
+/// `canvas.width`/`height` of 1x1, unchanged over about a minute, while
+/// `data-peak-count` showed real peaks had arrived and been drawn. 1x1 is
+/// precisely what `Waveform::draw` paints when `self.css_size` was never set,
+/// since it clamps both axes with `max(1.0)`; the only thing that sets it is
+/// `Msg::Resized` from the `SizeWatch`'s `ResizeObserver`. So the question is
+/// whether a canvas mounted under a covering window is ever measured at all.
+///
+/// Covered here means a maximized window drawn over the workspace, which is
+/// the only covering that leaves the window behind it rendered:
+/// `WindowManager::visible_front_windows` builds the content of the front of
+/// each stack only, so a Tracks window tabbed behind another has no canvas in
+/// the document for a box to be read off in the first place.
+///
+/// Checked at a wide layout, where the covered lane's box is near the ~1198px
+/// of the sighting, and again docked at 320px, since a docked lane in this
+/// suite is the narrow case and the existing
+/// `a_waveform_canvas_matches_its_box_and_device_pixel_ratio` only ever
+/// measures a window that is on top.
+///
+/// It does not reproduce: covered, the canvas measures 1243.70x99 CSS into a
+/// 1244x99 buffer wide and 196.08x99 into 196x99 docked. What the last phase
+/// here does find is that the 1x1 buffer is reachable -- a canvas mounted
+/// with a genuinely zero-width box keeps it, since the observer drops every
+/// zero-sized report -- but that it is left behind the moment a real
+/// measurement arrives, which is not the persistent full-box 1x1 that was
+/// reported. This test stands as the coverage that says so.
+#[tracing::instrument(skip_all)]
+pub async fn a_waveform_canvas_covered_at_mount_still_matches_its_box(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.set_window_size(1600, 1000).await?;
+    import_take_of(driver, session, 4096 * 1024).await?;
+    fit(driver).await?;
+    close_import_config(driver).await?;
+
+    driver
+        .wait_until(
+            "the waveform to draw before anything covers it",
+            async || waveform_drawn_without_a_gap(driver, 16).await,
+        )
+        .await?;
+
+    driver.open_window(COVERING_WINDOW).await?;
+    driver.wait_count("[data-window='settings']", 1).await?;
+    driver.press_nth(COVERING_MAXIMIZE, 0).await?;
+    driver.wait_count(".window-maximized", 1).await?;
+
+    covered_buffer_matches_its_box(driver, "1600x1000").await?;
+    driver.snapshot("waveform-canvas-covered-wide").await?;
+
+    driver.set_window_size(320, 700).await?;
+    covered_buffer_matches_its_box(driver, "320x700 docked").await?;
+    driver.snapshot("waveform-canvas-covered-docked").await?;
+
+    driver.set_window_size(1600, 1000).await?;
+    driver.press_nth(COVERING_MAXIMIZE, 0).await?;
+    driver.wait_count(".window-maximized", 0).await?;
+
+    driver
+        .wait_until("the uncovered waveform to draw without gaps", async || {
+            waveform_drawn_without_a_gap(driver, 16).await
+        })
+        .await?;
+
+    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let size = driver.canvas_size(&canvas).await?;
+    let expected = (size.css_width * size.device_pixel_ratio).round();
+
+    ensure!(
+        (size.device_width - expected).abs() <= 2.0,
+        "once the covering window was put away the waveform canvas kept a \
+         {}x{} buffer in its own {}x{} CSS box at devicePixelRatio {} \
+         (expected ~{expected} wide), so being revealed does not put right \
+         what mounting covered left behind",
+        size.device_width,
+        size.device_height,
+        size.css_width,
+        size.css_height,
+        size.device_pixel_ratio
+    );
+
+    driver.snapshot("waveform-canvas-uncovered").await?;
+
+    // The one path that can leave `css_size` at zero while the box ends up
+    // real, which is the shape of the sighting: `SizeWatch`'s observer drops
+    // every report of a zero-sized box, so a canvas that mounts with no width
+    // is measured only if a later report arrives. Docked at 320px an open
+    // config window -- not the tracks pane -- is what gets the width (see
+    // `close_import_config`), so mounting in that state is how to reach it.
+    driver.set_window_size(320, 700).await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver.reload().await?;
+    driver.wait_count("[data-window='config']", 1).await?;
+
+    let squeezed = match driver.find_all(By::Css(".tracks-wave")).await?.first() {
+        Some(canvas) => Some(driver.canvas_size(canvas).await?),
+        None => None,
+    };
+
+    tracing::info!(?squeezed, "the waveform canvas under an open config window");
+
+    close_import_config(driver).await?;
+    driver.set_window_size(1600, 1000).await?;
+
+    let regained = driver
+        .wait_until(
+            "the waveform canvas to be measured once the lane has its width back",
+            async || {
+                let Ok(canvas) = driver.find_one_by(".tracks-wave").await else {
+                    return Ok(false);
+                };
+                let Ok(size) = driver.canvas_size(&canvas).await else {
+                    return Ok(false);
+                };
+                if size.css_width <= 0.0 || size.css_height <= 0.0 {
+                    return Ok(false);
+                }
+                let expected = (size.css_width * size.device_pixel_ratio).round();
+                Ok((size.device_width - expected).abs() <= 2.0)
+            },
+        )
+        .await;
+
+    let canvas = driver.find_one_by(".tracks-wave").await?;
+    let size = driver.canvas_size(&canvas).await?;
+
+    tracing::info!(
+        ?size,
+        "the waveform canvas once the lane had its width back"
+    );
+
+    if regained.is_err() {
+        bail!(
+            "a waveform canvas that mounted with {squeezed:?} kept a {}x{}              buffer after the lane got its width back and its box became              {}x{} at devicePixelRatio {} -- a zero-sized box at mount is              never followed by a measurement",
+            size.device_width,
+            size.device_height,
+            size.css_width,
+            size.css_height,
+            size.device_pixel_ratio
+        );
+    }
+
+    driver.snapshot("waveform-canvas-width-regained").await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}

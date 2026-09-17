@@ -442,6 +442,7 @@ e2e::harness! {
         a_growing_recordings_waveform_keeps_drawing_to_its_current_length,
         a_narrow_and_a_wide_waveform_both_draw_without_gaps,
         a_waveform_canvas_matches_its_box_and_device_pixel_ratio,
+        a_waveform_canvas_covered_at_mount_still_matches_its_box,
         zooming_and_panning_redraw_the_waveform_for_the_view_they_moved_to,
         a_takes_reading_follows_what_it_reads,
         panning_the_timeline_moves_it_by_what_the_wheel_gave,
