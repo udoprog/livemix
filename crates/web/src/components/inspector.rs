@@ -10,11 +10,13 @@ use web_sys::{Element, HtmlInputElement};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Note, Swatch, Switch, channel_side, col, form};
+use crate::components::{
+    BarHost, Note, RelatedItem, RelatedToolbar, Swatch, Switch, channel_side, col, form,
+};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
-use crate::ui::{ContextMenu, Inspecting, MenuItem, OpenWindows, WindowKind, press};
+use crate::ui::{ContextMenu, Inspecting, MenuItem, MenuRow, OpenWindows, WindowKind, press};
 
 pub(crate) enum Msg {
     SetL10n(L10n),
@@ -22,6 +24,7 @@ pub(crate) enum Msg {
     Toggle(GlobalId),
     Add(String, String),
     SetBookkeeping(bool),
+    ViewMenu(bool),
     Filter(String),
     Pick(Option<Picking>),
     Attach(PortId, u32),
@@ -50,6 +53,8 @@ pub(crate) struct Props {
     pub(crate) opened: bool,
     #[prop_or_default]
     pub(crate) on_add: Option<Callback<(String, String)>>,
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
 }
 
 pub(crate) struct Inspector {
@@ -64,6 +69,8 @@ pub(crate) struct Inspector {
     revealed: NodeRef,
     scroll: bool,
     bookkeeping: bool,
+    view_menu: bool,
+    view_anchor: NodeRef,
     filter: String,
     rule: Option<Rule>,
     picking: Option<Picking>,
@@ -113,6 +120,8 @@ impl Component for Inspector {
             revealed: NodeRef::default(),
             scroll: false,
             bookkeeping: false,
+            view_menu: false,
+            view_anchor: NodeRef::default(),
             filter: String::new(),
             rule: None,
             picking: None,
@@ -176,6 +185,14 @@ impl Component for Inspector {
                 }
 
                 self.bookkeeping = bookkeeping;
+                true
+            }
+            Msg::ViewMenu(open) => {
+                if self.view_menu == open {
+                    return false;
+                }
+
+                self.view_menu = open;
                 true
             }
             Msg::Filter(text) => {
@@ -271,6 +288,7 @@ impl Component for Inspector {
         let ontoggle = ctx.link().callback(Msg::SetBookkeeping);
 
         col([
+            self.command_bar(ctx),
             html! {
                 <Note
                     text={self.l10n.text("inspector-hint")}
@@ -297,6 +315,71 @@ impl Component for Inspector {
 }
 
 impl Inspector {
+    /// **The window's own band of menus.** One menu, View, holding the single
+    /// thing that changes what the window shows rather than what it is looking
+    /// at. The switch below keeps its row as well: identifiers are dropped out
+    /// of a property table silently, and a reader who never opened the menu
+    /// has to be able to see from the page itself why a device published less
+    /// than it did a moment ago.
+    fn command_bar(&self, ctx: &Context<Self>) -> Html {
+        let items = vec![RelatedItem {
+            test: "inspector-view",
+            icon: "eye",
+            tooltip: self.l10n.text("inspector-view-hint"),
+            label: Some(self.l10n.text("inspector-view")),
+            opens: true,
+            node_ref: self.view_anchor.clone(),
+            onpress: ctx.link().callback(|_: MouseEvent| Msg::ViewMenu(true)),
+            ..Default::default()
+        }];
+
+        html! {
+            <>
+                <RelatedToolbar
+                    label={self.l10n.text("inspector-menus-label")}
+                    host={ctx.props().menus.clone()}
+                    {items}
+                />
+                {self.view_menu(ctx)}
+            </>
+        }
+    }
+
+    /// **What the list is showing.** The one row here stands a switch in the
+    /// page as well; this is where it is found by name by somebody who went
+    /// looking for it in the menus rather than scrolling to it.
+    fn view_menu(&self, ctx: &Context<Self>) -> Html {
+        if !self.view_menu {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+        let bookkeeping = self.bookkeeping;
+
+        html! {
+            <ContextMenu
+                icon="eye"
+                prompt={self.l10n.text("inspector-view")}
+                anchor={self.view_anchor.clone()}
+                on_close={link.callback(|()| Msg::ViewMenu(false))}
+            >
+                <menu-group>
+                    {MenuRow::new(
+                        "inspector-view-bookkeeping",
+                        "hashtag",
+                        self.l10n.text("inspector-bookkeeping-hint"),
+                        self.l10n.text("inspector-bookkeeping"),
+                        link.batch_callback(move |_: MouseEvent| {
+                            vec![Msg::ViewMenu(false), Msg::SetBookkeeping(!bookkeeping)]
+                        }),
+                    )
+                    .toggle(bookkeeping)
+                    .render()}
+                </menu-group>
+            </ContextMenu>
+        }
+    }
+
     /// The field that narrows the list, and what stands beside it.
     fn filter_row(&self, ctx: &Context<Self>) -> Html {
         let oninput = ctx.link().callback(|e: InputEvent| {

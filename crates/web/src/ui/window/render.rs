@@ -335,6 +335,7 @@ impl WindowManager {
                         aim={self.open_windows.inspecting()}
                         {toggled}
                         {ontoggle}
+                        menus={self.page_menus(id)}
                     />
                 }
             }

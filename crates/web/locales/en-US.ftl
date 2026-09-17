@@ -2046,6 +2046,9 @@ inspector-wire-back = Back to channels
 
 inspector-bookkeeping = Identifiers
 inspector-bookkeeping-hint = Show internal object identifiers, which can also be used in rules.
+inspector-view = View
+inspector-view-hint = Choose what the list shows
+inspector-menus-label = Inspector menus
 
 ## Expandable sections (expander.rs)
 
