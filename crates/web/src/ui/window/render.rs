@@ -305,7 +305,9 @@ impl WindowManager {
             WindowKind::Player => self.player_body(ctx),
             WindowKind::Library => html! { <Library menus={self.page_menus(id)} /> },
             WindowKind::Midi(only) => html! { <MidiMappings {only} /> },
-            WindowKind::MidiMapping(id) => html! { <MidiMappingConfig {id} /> },
+            WindowKind::MidiMapping(mapping) => html! {
+                <MidiMappingConfig id={mapping} menus={self.page_menus(id)} />
+            },
             WindowKind::MidiMonitor(only) => html! {
                 <MidiMonitor {only} menus={self.page_menus(id)} />
             },

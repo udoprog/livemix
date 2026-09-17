@@ -5,13 +5,14 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    AddressField, Choice, Confirm, ControlAddress, ControlAddressExt, MidiRangeField, Number,
-    NumberField, Select, Switch, Toggle, controllers, form, mcu, midi_mappings, named,
+    AddressField, BarHost, Choice, Confirm, ControlAddress, ControlAddressExt, MidiRangeField,
+    Number, NumberField, RelatedItem, RelatedToolbar, Select, Switch, Toggle, controllers, form,
+    mcu, midi_mappings, named,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{OpenWindows, Ticker, WindowKind, copy};
+use crate::ui::{ContextMenu, MenuRow, OpenWindows, Ticker, WindowKind, copy};
 
 /// How often the traffic is asked for while a note is being picked, in
 /// milliseconds. The mappings window's own, and for its reason: a note being
@@ -54,11 +55,18 @@ pub(crate) enum Msg {
     SetGlobal(Global),
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
+    FileMenu(bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) id: api::MidiBindingId,
+    /// The place the window's chrome leaves for this page's menus, inside the
+    /// one band it draws above the page. Held by the window manager, which
+    /// alone owns that band. Empty where this page is not standing in a
+    /// window, and the row then draws a band of its own.
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
 }
 
 pub(crate) struct MidiMappingConfig {
@@ -72,7 +80,8 @@ pub(crate) struct MidiMappingConfig {
     _ports: Listener<Change<api::PortId>>,
     _buses: Listener<Change<api::BusId>>,
     confirm_clear: bool,
-    clear_anchor: NodeRef,
+    file_menu: bool,
+    file_anchor: NodeRef,
     typing: Option<AttrValue>,
     sources: Vec<api::MidiSource>,
     now: u64,
@@ -111,7 +120,8 @@ impl Component for MidiMappingConfig {
             _ports,
             _buses,
             confirm_clear: false,
-            clear_anchor: NodeRef::default(),
+            file_menu: false,
+            file_anchor: NodeRef::default(),
             typing: None,
             sources: Vec::new(),
             now: 0,
@@ -243,6 +253,10 @@ impl Component for MidiMappingConfig {
                 self.confirm_clear = armed;
                 true
             }
+            Msg::FileMenu(open) => {
+                self.file_menu = open;
+                true
+            }
             Msg::Clear => {
                 self.confirm_clear = false;
                 midi_mappings::clear(&self.global, id);
@@ -261,11 +275,19 @@ impl Component for MidiMappingConfig {
 
         html! {
             <div class="form" data-test="midi-config">
+                <RelatedToolbar
+                    label={self.l10n.text("config-related-label")}
+                    host={ctx.props().menus.clone()}
+                    items={vec![self.file_item(ctx)]}
+                />
+
+                {self.file_menu(ctx)}
+                {self.clear_confirm(ctx)}
+
                 {self.subject(ctx, &mapping)}
                 {self.listens(ctx, &mapping)}
                 {self.reading(ctx, &mapping)}
                 {self.range(ctx, &mapping)}
-                {self.actions(ctx)}
             </div>
         }
     }
@@ -786,34 +808,77 @@ impl MidiMappingConfig {
         }
     }
 
-    /// Forgetting the mapping, asked about first.
-    fn actions(&self, ctx: &Context<Self>) -> Html {
+    /// **The one word this window's own command stands under**, in the band its
+    /// chrome leaves above the page.
+    fn file_item(&self, ctx: &Context<Self>) -> RelatedItem {
+        RelatedItem {
+            test: "midi-config-file",
+            icon: "document",
+            tooltip: self.l10n.text("midi-config-file-hint"),
+            label: Some(self.l10n.text("midi-config-file")),
+            opens: true,
+            node_ref: self.file_anchor.clone(),
+            onpress: ctx.link().callback(|_: MouseEvent| Msg::FileMenu(true)),
+            ..Default::default()
+        }
+    }
+
+    /// Forgetting the mapping, which was a full-width danger button across the
+    /// bottom of the form and is the same command the other windows keep under
+    /// File.
+    ///
+    /// The band this stands in is drawn by the body, which a mapping that has
+    /// been forgotten since the window was opened never reaches: the whole
+    /// page is the line saying so instead. That is what keeps this from
+    /// offering to forget a mapping twice.
+    fn file_menu(&self, ctx: &Context<Self>) -> Html {
+        if !self.file_menu {
+            return Html::default();
+        }
+
         let link = ctx.link();
 
         html! {
-            <>
-            <button
-                ref={self.clear_anchor.clone()}
-                type="button"
-                class="btn btn-danger form-wide"
-                data-test="midi-config-clear"
-                onclick={link.callback(|_: MouseEvent| Msg::ArmClear(true))}
+            <ContextMenu
+                icon="document"
+                prompt={self.l10n.text("midi-config-file")}
+                anchor={self.file_anchor.clone()}
+                on_close={link.callback(|()| Msg::FileMenu(false))}
             >
-                <icon name="trash" />
-                <span>{self.l10n.text("midi-clear")}</span>
-            </button>
+                <menu-group>
+                    {MenuRow::new(
+                        "midi-config-clear",
+                        "trash",
+                        self.l10n.text("midi-clear-cost"),
+                        self.l10n.text("midi-clear"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::ArmClear(true)]
+                        }),
+                    ).danger().render()}
+                </menu-group>
+            </ContextMenu>
+        }
+    }
 
-            if self.confirm_clear {
-                <Confirm
-                    prompt={self.l10n.text("midi-clear")}
-                    cost={self.l10n.text("midi-clear-cost")}
-                    action={self.l10n.text("midi-clear-action")}
-                    anchor={self.clear_anchor.clone()}
-                    test="midi-clear-confirm"
-                    onconfirm={link.callback(|()| Msg::Clear)}
-                    oncancel={link.callback(|()| Msg::ArmClear(false))} />
-            }
-            </>
+    /// The question the clear row arms, hung from the File button rather than
+    /// from the row that armed it: the row goes away with the menu, and a
+    /// prompt anchored to it would be left pointing at nothing.
+    fn clear_confirm(&self, ctx: &Context<Self>) -> Html {
+        if !self.confirm_clear {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+
+        html! {
+            <Confirm
+                prompt={self.l10n.text("midi-clear")}
+                cost={self.l10n.text("midi-clear-cost")}
+                action={self.l10n.text("midi-clear-action")}
+                anchor={self.file_anchor.clone()}
+                test="midi-clear-confirm"
+                onconfirm={link.callback(|()| Msg::Clear)}
+                oncancel={link.callback(|()| Msg::ArmClear(false))} />
         }
     }
 }
