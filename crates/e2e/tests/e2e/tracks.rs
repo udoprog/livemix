@@ -10741,7 +10741,10 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
     driver.wait_count(PROJECT_CARD, 1).await?;
 
     // Saving under a name is what makes that project the open one, and the
-    // editor's bar follows the desk without being told by the library.
+    // library lists it although the save was made in the editor. That the bar
+    // follows the desk rather than being told by whoever moved it is proven
+    // further down, where opening and then removing this project from the
+    // library moves the bar both times.
     wait_project_bar(driver, "First set").await?;
     driver.snapshot("tracks-project-bar-named").await?;
 
