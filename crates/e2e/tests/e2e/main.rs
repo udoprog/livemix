@@ -307,6 +307,7 @@ e2e::harness! {
         the_edit_window_asks_the_same_two_questions(graph),
     },
     rules::{
+        a_narrowing_outlives_the_port_it_was_aimed_at,
         a_rule_can_be_asked_for_again,
         pressing_enter_on_inspector_whole_opens_it_same_as_a_click(graph),
         a_dormant_midi_rule_keeps_its_name_when_the_audio_width_changes,

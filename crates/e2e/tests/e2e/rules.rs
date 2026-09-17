@@ -361,3 +361,71 @@ pub async fn a_device_narrows_the_window_and_stays_narrowed(
 
     Ok(())
 }
+
+/// The strip's own menu, and the two presses that take a port off the desk.
+const PORT_TOOLS: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const STRIP_REMOVE: &str = "[data-test='strip-remove']";
+const STRIP_REMOVE_CONFIRM: &str = "[data-test='strip-remove-confirm']";
+
+/// The tabs of one dock, in the order the windows were put there.
+const TABS: &str = ".window-tabs .tab";
+
+/// **A narrowing outlives the port it was aimed at.** The window states what it
+/// is narrowed to on a line of its own, and that line carries the only way back
+/// to every rule. A port taken off the desk while the window is aimed at it
+/// used to take the line with it: the window stayed narrowed, said "clear the
+/// filter above" and stood no filter above to clear. It now names the narrowing
+/// as gone and keeps the way out.
+#[tracing::instrument(skip_all)]
+pub async fn a_narrowing_outlives_the_port_it_was_aimed_at(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth(ADD_INPUT, 0).await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.open_window("toolbar-rules").await?;
+    driver.wait_count(RULES_WINDOW_ALL, 1).await?;
+    driver.press_nth(RULES_FILTER, 0).await?;
+    driver.wait_count(RULES_SHOWING_BAR, 1).await?;
+
+    // The two windows share a dock, and only the front of a stack is drawn, so
+    // the desk has to be brought forward before the strip can be reached and
+    // the rules window brought back afterwards. The tabs are raised by their
+    // place rather than their name: a narrowed rules window is titled after
+    // what it is narrowed to, which is the thing this test is removing.
+    driver.wait_count(TABS, 2).await?;
+    driver.press_nth(TABS, 0).await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+
+    driver.context_press_nth(PORT_TOOLS, 0).await?;
+    driver.find_one_by(STRIP_REMOVE).await?.click().await?;
+    driver
+        .find_one_by(STRIP_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(PORT_STRIPS, 0).await?;
+
+    driver.press_nth(TABS, 1).await?;
+    driver.wait_count(RULES_WINDOW, 1).await?;
+
+    driver.wait_count(RULES_SHOWING_BAR, 1).await?;
+    driver.wait_count(RULES_SHOWING_CLEAR, 1).await?;
+    driver.snapshot("rules-window-narrowing-gone").await?;
+
+    driver
+        .find_one_by(RULES_SHOWING_CLEAR)
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(RULES_WINDOW_ALL, 1).await?;
+    driver.wait_count(RULES_SHOWING_BAR, 0).await?;
+
+    Ok(())
+}
