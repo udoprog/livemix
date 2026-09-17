@@ -263,7 +263,17 @@ impl Shared {
                         .map(|p| (p.id, p.to_shared()))
                         .collect(),
                 ),
-                current_project: Mutex::new(None),
+                // Only a project the desk still has: one removed while this was
+                // down is nothing to name, and dropping it here keeps that out
+                // of every reader rather than in each one.
+                current_project: Mutex::new(
+                    config
+                        .config
+                        .get(&api::CurrentProjectConfig::KEY)
+                        .and_then(api::CurrentProjectConfig::decode)
+                        .map(|stored| stored.project)
+                        .filter(|id| config.projects.contains_key(id)),
+                ),
                 recording_problems: Mutex::new(HashMap::new()),
                 reap_problems: Mutex::new(HashSet::new()),
                 note_revision: AtomicU64::new(0),

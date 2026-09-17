@@ -3882,7 +3882,9 @@ impl<'a> SharedState<'a> {
     /// **Which project the timeline came from**, as the library lists it.
     ///
     /// `None` on a desk that has not opened or saved anything yet, and again
-    /// once the project it was on is removed.
+    /// once the project it was on is removed -- including a removal that
+    /// happened while the desk was down, since what a restart remembers is an
+    /// identifier and this is where it is looked up.
     pub(crate) fn current_project(&self) -> Option<api::LibraryProject> {
         let current = (*self.inner.current_project.lock())?;
         self.inner
@@ -3901,6 +3903,14 @@ impl<'a> SharedState<'a> {
     /// Library says nothing to the editor standing beside it, so an attributed
     /// event would leave the one window that moved naming the project it was
     /// on before.
+    ///
+    /// **Written down as well as held**, so that a restart goes on naming the
+    /// project the timeline came from instead of coming up on nothing. The
+    /// setting carries the identifier alone and opens no project: what is on
+    /// the timeline at startup is whatever was left there, and only the name
+    /// is remembered. A setting that will not encode is taken out rather than
+    /// left behind, so the one thing a restart cannot do is name the project
+    /// before last.
     fn set_current_project(&self, project_id: Option<ProjectId>) {
         {
             let mut current = self.inner.current_project.lock();
@@ -3912,7 +3922,16 @@ impl<'a> SharedState<'a> {
             *current = project_id;
         }
 
-        self.as_desk().notify(ClientEvent::CurrentProjectChanged);
+        let desk = self.as_desk();
+
+        let stored = project_id.and_then(|project| api::CurrentProjectConfig { project }.encode());
+
+        match stored {
+            Some(value) => desk.set_config(api::CurrentProjectConfig::KEY, value),
+            None => desk.remove_config(api::CurrentProjectConfig::KEY),
+        }
+
+        desk.notify(ClientEvent::CurrentProjectChanged);
     }
 
     /// The live lanes detached, in the order they stand, which is the whole of

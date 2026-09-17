@@ -46,6 +46,9 @@ pub use self::tracks_config::{NoteValue, Tempo, TracksConfig, ZoomFocus};
 mod tutorial_config;
 pub use self::tutorial_config::{ParseVersionError, TutorialConfig, Version};
 
+mod current_project_config;
+pub use self::current_project_config::CurrentProjectConfig;
+
 mod transport;
 pub use self::transport::{TransportCommand, TransportState};
 

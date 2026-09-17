@@ -4840,6 +4840,224 @@ mod tests {
         Ok(())
     }
 
+    /// **A restarted desk still says which project it is on.** Saving under a
+    /// name is what puts the desk on a project, and the name the bar above the
+    /// timeline shows has to be the same one after a restart as before it --
+    /// plainly, with nothing added to say it was remembered rather than opened.
+    ///
+    /// The timeline is deliberately not part of this: nothing reopens the
+    /// project at startup, so whatever is on the timeline is whatever was left
+    /// there.
+    #[tokio::test]
+    async fn the_open_project_is_still_named_after_a_restart() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let project_id = state.save_project("Second set", 1_234).expect("a project");
+
+        assert_eq!(
+            state.current_project().map(|p| p.project_id),
+            Some(project_id)
+        );
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+
+        assert!(
+            reloaded
+                .config
+                .contains_key(&api::CurrentProjectConfig::KEY),
+            "the open project was written down"
+        );
+
+        let restarted = Shared::from_config(&reloaded, storage.clone())?;
+        let current = restarted
+            .shared()
+            .current_project()
+            .expect("the desk is still on a project");
+
+        assert_eq!(current.project_id, project_id);
+        assert_eq!(current.name, "Second set");
+
+        Ok(())
+    }
+
+    /// **What is remembered is the project, not what it was called.** A project
+    /// renamed after it was opened is the same project, so a restart names it
+    /// by what it is called now -- which is what storing the identifier buys
+    /// over storing the name.
+    #[tokio::test]
+    async fn a_remembered_project_comes_back_under_its_current_name() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let project_id = state.save_project("Second set", 1_234).expect("a project");
+        state
+            .rename_project(project_id, "Late set")
+            .expect("renamed");
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        let restarted = Shared::from_config(&reloaded, storage.clone())?;
+        let current = restarted
+            .shared()
+            .current_project()
+            .expect("the desk is still on a project");
+
+        assert_eq!(current.project_id, project_id);
+        assert_eq!(current.name, "Late set");
+
+        Ok(())
+    }
+
+    /// **Being on nothing is remembered too.** Removing the open project says
+    /// the desk is on nothing, and a restart after that has to agree rather
+    /// than going back to the last project it was written down as being on.
+    #[tokio::test]
+    async fn removing_the_open_project_leaves_a_restart_on_nothing() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let project_id = state.save_project("Second set", 1_234).expect("a project");
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        state.remove_project(project_id).expect("removed");
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+
+        assert!(
+            !reloaded
+                .config
+                .contains_key(&api::CurrentProjectConfig::KEY),
+            "the setting was taken out rather than left naming a project that has gone"
+        );
+
+        let restarted = Shared::from_config(&reloaded, storage.clone())?;
+        assert_eq!(restarted.shared().current_project(), None);
+
+        Ok(())
+    }
+
+    /// **A remembered project that is no longer there is named by nothing.**
+    ///
+    /// The settings row outliving its project is what a database edited
+    /// elsewhere, or a removal that never reached the disk, leaves behind. The
+    /// indicator reads the identifier through the projects the desk holds, so
+    /// the answer is the same 'No project' a desk that has opened nothing
+    /// shows -- there is no second wording for it, and nothing names a project
+    /// that cannot be opened.
+    #[tokio::test]
+    async fn a_remembered_project_that_is_gone_is_named_by_nothing() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        db.load().await?;
+
+        let value = api::CurrentProjectConfig {
+            project: ProjectId::new(9_999),
+        }
+        .encode()
+        .expect("a payload");
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![Op::UpsertConfig {
+                    key: api::CurrentProjectConfig::KEY,
+                    value,
+                }],
+            )?;
+        }
+
+        let reloaded = db.load().await?;
+        assert!(reloaded.projects.is_empty());
+
+        let restarted = Shared::from_config(
+            &reloaded,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
+        assert_eq!(restarted.shared().current_project(), None);
+
+        Ok(())
+    }
+
+    /// **A database written before the desk remembered anything still loads.**
+    /// There is no row under the new key in one, and the desk it opens is a
+    /// desk on nothing rather than a load that fails or a project invented to
+    /// fill the gap.
+    #[tokio::test]
+    async fn a_database_from_before_the_open_project_was_remembered_still_loads() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+
+        assert!(
+            !config.config.contains_key(&api::CurrentProjectConfig::KEY),
+            "nothing wrote the key yet"
+        );
+
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+
+        assert_eq!(shared.shared().current_project(), None);
+
+        Ok(())
+    }
+
+    /// An unreadable payload is the same as none: a desk on nothing, and a
+    /// load that does not fail over it.
+    #[tokio::test]
+    async fn an_unreadable_open_project_is_a_desk_on_nothing() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        db.load().await?;
+
+        for payload in [
+            stored("null"),
+            stored("{}"),
+            stored(r#"{"version":99,"project":"ASNFZ4mrze8"}"#),
+            stored(r#"{"version":1,"project":"not an identifier"}"#),
+        ] {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![Op::UpsertConfig {
+                    key: api::CurrentProjectConfig::KEY,
+                    value: payload,
+                }],
+            )?;
+            drop(w);
+
+            let reloaded = db.load().await?;
+            let restarted = Shared::from_config(
+                &reloaded,
+                std::sync::Arc::new(crate::storage::Memory::new()),
+            )?;
+
+            assert_eq!(restarted.shared().current_project(), None);
+        }
+
+        Ok(())
+    }
+
     /// **Saving a project and then clearing the timeline keeps the audio.**
     ///
     /// This is the whole point of counting a saved project among a recording's
