@@ -571,8 +571,10 @@ impl Raw {
                 }
             }
             ConfigField::Polarity => {
-                if let Some(bits) = value.and_then(|v| v.as_i64()) {
-                    let polarity = Polarity::from_bits(u32::try_from(bits).unwrap_or(0));
+                if let Some(bits) = value.and_then(|v| v.as_i64())
+                    && let Ok(bits) = u32::try_from(bits)
+                {
+                    let polarity = Polarity::from_bits(bits);
                     let channels = self
                         .global
                         .ports()
