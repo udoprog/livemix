@@ -602,6 +602,7 @@ e2e::harness! {
         a_rebuild_failure_mark_survives_a_rename,
         removing_an_in_use_recording_warns_before_it_leaves_the_library,
         a_saved_project_replaces_the_timeline_after_a_warning,
+        a_project_refused_mid_recording_says_so_on_its_row(internal_audio),
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),

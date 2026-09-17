@@ -2812,6 +2812,77 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
     Ok(())
 }
 
+const PROJECT_PROBLEM: &str = "[data-test='library-project-problem']";
+
+/// **A project the desk will not open says so on the row that was pressed.**
+///
+/// A lane still writing a take refuses the whole open -- the timeline cannot
+/// be pulled out from under a running recording. Before cfa7db16 the browser
+/// read that refusal as an ordinary reply: the busy mark cleared, the list was
+/// asked for again, and somebody who had just agreed to lose their unsaved
+/// work watched nothing happen and had no way to find out why.
+#[tracing::instrument(skip_all)]
+pub async fn a_project_refused_mid_recording_says_so_on_its_row(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const LIBRARY_ENTRY: &str = "toolbar-library";
+    const LIBRARY_WINDOW: &str = "[data-window='library']";
+
+    one_lane(driver).await?;
+
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver.wait_count(PROJECT_NONE, 1).await?;
+
+    driver
+        .find_one_by(PROJECT_FIELD)
+        .await?
+        .send_keys("Empty set")
+        .await?;
+    driver.find_one_by(PROJECT_SAVE).await?.click().await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
+    driver.wait_count(PROJECT_PROBLEM, 0).await?;
+
+    // The lane starts writing a take, which is what the desk refuses over.
+    driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
+    driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+
+    driver.find_one_by(PROJECT_OPEN).await?.click().await?;
+    driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
+    driver
+        .find_one_by(PROJECT_OPEN_CONFIRM)
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(PROJECT_PROBLEM, 1).await?;
+    driver.snapshot("library-project-open-refused").await?;
+
+    let reason = driver
+        .find_one_by(PROJECT_PROBLEM)
+        .await?
+        .attr("title")
+        .await?;
+    ensure!(
+        reason.contains("Stop recording"),
+        "the row does not say why the project did not open: {reason:?}"
+    );
+
+    // Nothing was taken away: the take is still being written onto the lane
+    // that was recording it.
+    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    // And the row is usable again rather than left marked busy forever.
+    driver
+        .wait_count(&format!("{PROJECT_OPEN}.disabled"), 0)
+        .await?;
+
+    Ok(())
+}
+
 /// **The toolbar's one destructive press carries the app's danger cue.**
 #[tracing::instrument(skip_all)]
 pub async fn the_remove_take_press_carries_the_danger_class(
