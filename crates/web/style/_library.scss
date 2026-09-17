@@ -20,11 +20,12 @@
 .library-import-alert {
     display: flex;
     align-items: center;
-    gap: $padding-sm;
+    gap: $padding;
     padding: $padding-lg;
     border-bottom: 1px solid $border-color;
 
-    > span { min-width: 0; }
+    > .btn { flex: 0 0 auto; }
+    > span { min-width: 0; color: $hint-color; font-size: $text-sm; }
 }
 
 .library-projects {

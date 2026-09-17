@@ -2441,7 +2441,7 @@ library-import = Import audio into { $folder }
 library-import-label = Import
 library-import-pending = Importing...
 library-import-failed = Import failed
-library-import-problem-summary = An import failed. The file is listed below with what went wrong.
+library-import-problem-summary = An import failed. It is listed below with what went wrong.
 library-import-retry = Try this import again
 library-importing =
     { $count ->
