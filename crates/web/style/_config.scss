@@ -24,3 +24,15 @@
 
     @include square-control;
 }
+
+.related-labelled {
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 $padding;
+}
+
+.related-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}

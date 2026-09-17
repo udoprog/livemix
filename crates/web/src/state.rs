@@ -6107,6 +6107,91 @@ impl Global {
         });
     }
 
+    /// **Save the timeline back over the project it came from.** The desk
+    /// knows which that is; a reply carrying no project means nothing was open
+    /// to write over, and the caller asks for a name instead.
+    pub(crate) fn save_current_project(&self, on_done: Callback<api::SaveProjectResponse>) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::SaveCurrentProjectRequest)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::SaveProjectResponse>())
+                        {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::UpdatingProject, error));
+                                on_done.emit(api::SaveProjectResponse::default());
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// Ask which project the desk is on, if any.
+    pub(crate) fn current_project(&self, on_done: Callback<Option<api::LibraryProject>>) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::CurrentProjectRequest)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result
+                            .and_then(|packet| packet.decode::<api::CurrentProjectResponse>())
+                        {
+                            Ok(response) => on_done.emit(response.project),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::ReadingProjects, error));
+                                on_done.emit(None);
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// **Put a saved project on the timeline, replacing what is there.** The
     /// caller is the one that has to have warned; this is only the
     /// request/reply.

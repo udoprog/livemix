@@ -34,6 +34,14 @@ pub(crate) struct RelatedItem {
     /// Whether the press is withheld -- a guard elsewhere in the app made
     /// this square's action unsafe right now, but it still says why.
     pub(crate) disabled: bool,
+    /// Text the button carries beside its glyph, for the one kind of control
+    /// this row stands that is not a square: something whose current answer
+    /// has to be readable without hovering it. A square is still the default
+    /// and stays a square.
+    pub(crate) label: Option<AttrValue>,
+    /// Whether the press opens a menu rather than doing the thing itself, so
+    /// a reader is told there is more behind it before pressing.
+    pub(crate) opens: bool,
     /// Where a popover the press arms -- a [`Confirm`](super::Confirm) --
     /// anchors itself. Unused by a plain press.
     pub(crate) node_ref: NodeRef,
@@ -52,6 +60,8 @@ impl Default for RelatedItem {
             pressed: None,
             danger: false,
             disabled: false,
+            label: None,
+            opens: false,
             node_ref: NodeRef::default(),
         }
     }
@@ -80,6 +90,7 @@ pub(crate) fn RelatedToolbar(props: &RelatedToolbarProps) -> Html {
                         class={classes!(
                             "btn",
                             "related-button",
+                            item.label.is_some().then_some("related-labelled"),
                             item.danger.then_some("btn-danger"),
                             item.disabled.then_some("disabled"),
                         )}
@@ -88,10 +99,14 @@ pub(crate) fn RelatedToolbar(props: &RelatedToolbarProps) -> Html {
                         title={item.tooltip.clone()}
                         aria-label={item.tooltip.clone()}
                         aria-pressed={item.pressed.map(said)}
+                        aria-haspopup={item.opens.then_some(AttrValue::from("menu"))}
                         onclick={live.then_some(onpress)}
                         onkeydown={live.then(press)}
                     >
                         <icon name={item.icon} />
+                        if let Some(label) = item.label.clone() {
+                            <span class="related-label">{label}</span>
+                        }
                     </button>
                 }
             })}

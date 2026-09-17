@@ -783,6 +783,7 @@ impl WindowManager {
             danger: true,
             disabled: recording,
             node_ref: self.remove_anchor.clone(),
+            ..Default::default()
         };
 
         let confirm = (self.confirm_remove && !recording).then(|| {

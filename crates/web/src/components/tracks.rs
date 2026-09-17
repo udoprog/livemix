@@ -35,6 +35,7 @@ use crate::ui::{
 mod editor;
 mod lane;
 mod notes;
+mod project;
 mod takes;
 mod transport;
 mod view;
@@ -994,6 +995,18 @@ pub(crate) enum Msg {
     DropHead,
     CancelHead,
     AddDetached,
+    /// Ask the desk again which project the timeline is on: any save, open,
+    /// rename or removal anywhere can have moved the answer.
+    AskProject,
+    /// Which project the desk says the timeline came from, freshly asked for.
+    CurrentProject(Option<api::LibraryProject>),
+    ProjectMenu(bool),
+    SaveProject,
+    /// Whether a copy is being named, and the name as it is typed.
+    NameCopy(bool),
+    SetCopyName(String),
+    SaveCopy,
+    ProjectSaved(api::SaveProjectResponse),
     Copy,
     Paste,
     MenuFor(Option<Aimed<SnippetId>>),
@@ -1189,6 +1202,16 @@ pub(crate) struct Tracks {
     snap_anchor: NodeRef,
     removing_takes: bool,
     remove_takes_anchor: NodeRef,
+    /// **Which project the timeline came from**, so the editor can say where
+    /// it is and save back over it without asking for a name.
+    current_project: Option<api::LibraryProject>,
+    _projects: Listener<()>,
+    project_menu: bool,
+    project_anchor: NodeRef,
+    /// The name a copy is being saved under, while one is being asked for.
+    naming: Option<String>,
+    naming_field: NodeRef,
+    saving_project: bool,
     menu: Option<Aimed<SnippetId>>,
     head_sizing: Option<(i32, u32)>,
     head_drag: Option<u32>,
@@ -1281,6 +1304,7 @@ impl Component for Tracks {
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
 
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Reconnected));
+        let _projects = global.on_projects(ctx.link().callback(|()| Msg::AskProject));
         let _operations =
             global.on_recording_operations(ctx.link().callback(|()| Msg::OperationsChanged));
         let rebuild_ticker = (!global.rebuilding_recordings().is_empty())
@@ -1364,6 +1388,13 @@ impl Component for Tracks {
             snap_anchor: NodeRef::default(),
             removing_takes: false,
             remove_takes_anchor: NodeRef::default(),
+            current_project: None,
+            _projects,
+            project_menu: false,
+            project_anchor: NodeRef::default(),
+            naming: None,
+            naming_field: NodeRef::default(),
+            saving_project: false,
             menu: None,
             head_sizing: None,
             head_drag: None,
@@ -1408,9 +1439,12 @@ impl Component for Tracks {
             }
         }
         if first_render {
+            self.ask_current_project(ctx);
             self.want_peaks(ctx);
             self.want_notes(ctx);
         }
+
+        self.focus_naming();
 
         // A zoom, a pan or a change of measured width makes every take on
         // screen need a different stretch of its waveform, at a different
@@ -1445,6 +1479,7 @@ impl Component for Tracks {
             }
             Msg::Frame => true,
             Msg::Reconnected => {
+                self.ask_current_project(ctx);
                 self.asking.clear();
                 self.asking_since.clear();
                 self.peaks.clear();
@@ -1803,6 +1838,47 @@ impl Component for Tracks {
             Msg::AddDetached => {
                 self.global.add_track(None, Insertion::Unknown);
                 self.picking = None;
+                true
+            }
+            Msg::AskProject => {
+                self.ask_current_project(ctx);
+                false
+            }
+            Msg::CurrentProject(project) => {
+                if self.current_project == project {
+                    return false;
+                }
+
+                self.current_project = project;
+                true
+            }
+            Msg::ProjectMenu(open) => {
+                self.project_menu = open;
+                true
+            }
+            Msg::SaveProject => {
+                self.save_project(ctx);
+                true
+            }
+            Msg::NameCopy(open) => {
+                self.project_menu = false;
+                self.naming = open.then(String::new);
+                true
+            }
+            Msg::SetCopyName(name) => {
+                let Some(naming) = self.naming.as_mut() else {
+                    return false;
+                };
+
+                *naming = name;
+                true
+            }
+            Msg::SaveCopy => {
+                self.save_project_copy(ctx);
+                true
+            }
+            Msg::ProjectSaved(response) => {
+                self.project_saved(ctx, response.project_id);
                 true
             }
             Msg::AddOn(target) => {
@@ -3016,6 +3092,7 @@ impl Component for Tracks {
             // bar, which the empty state already keeps.
             return html! {
                 <column class="tracks gap-none" data-test="tracks">
+                    {self.project_bar(ctx)}
                     {self.transport(ctx)}
                     <section
                         class="tracks-empty"
@@ -3106,6 +3183,7 @@ impl Component for Tracks {
         html! {
             <column class="tracks gap-none" data-test="tracks">
                 {self.prompts(ctx)}
+                {self.project_bar(ctx)}
                 {self.transport(ctx)}
                 <section
                     class="tracks-split"

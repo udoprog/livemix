@@ -140,9 +140,9 @@ impl Changed {
                 Changed::Track(Change::All)
             }
             api::StateEvent::RecordingReapUpdated(_) => Changed::Everything,
-            api::StateEvent::ProjectUpdated(_) | api::StateEvent::ProjectRemoved(_) => {
-                Changed::Projects
-            }
+            api::StateEvent::ProjectUpdated(_)
+            | api::StateEvent::ProjectRemoved(_)
+            | api::StateEvent::CurrentProjectUpdated(_) => Changed::Projects,
             api::StateEvent::PortRemoved(e) => Changed::Port(Change::One(e.port_id)),
             api::StateEvent::PortConfigUpdated(e) => Changed::Port(Change::One(e.port_id)),
             api::StateEvent::BusUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
@@ -1738,9 +1738,11 @@ impl Component for App {
                         *self.global.autostart().borrow_mut() = autostart;
                     }
                     // Nothing is kept here: `Changed::Projects` wakes the
-                    // library, which is the only reader, and it asks the desk
-                    // for the list rather than assembling one from events.
-                    api::StateEvent::ProjectUpdated(_) | api::StateEvent::ProjectRemoved(_) => {}
+                    // library and the tracks editor, and each asks the desk for
+                    // what it shows rather than assembling it from events.
+                    api::StateEvent::ProjectUpdated(_)
+                    | api::StateEvent::ProjectRemoved(_)
+                    | api::StateEvent::CurrentProjectUpdated(_) => {}
                     api::StateEvent::PersistUpdated(api::PersistEvent { problem }) => {
                         *self.global.persist_problem().borrow_mut() = problem;
                     }

@@ -1390,6 +1390,20 @@ toolbar-clear-solo-hint = Clear all solo selections
 
 # The tracks window: the transport across the top, then a lane per track.
 tracks-empty = No tracks. Arm a mixer strip to add one.
+# The project bar above the transport: which project this is, and the two ways
+# of saving it.
+tracks-project-label = Project
+tracks-project-hint = The project you are working in. Opens saving.
+tracks-project-none = No project
+tracks-project-unnamed = Unnamed project
+tracks-project-prompt = Project
+tracks-project-save = Save
+tracks-project-save-copy = Save a copy
+tracks-project-copy-prompt = Save a copy
+tracks-project-copy-name = New project name
+tracks-project-copy-placeholder = New project name
+tracks-project-copy-save = Save
+tracks-project-save-failed = Could not save the project. Give it a name and try again.
 tracks-play = Play
 tracks-stop = Stop
 tracks-record = Record
