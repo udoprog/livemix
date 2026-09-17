@@ -1183,6 +1183,59 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **Press one command in the library's File menu.** The window used to
+    /// stand its commands on two toolbars of its own; they are all behind
+    /// this one menu now, in the band the window's chrome draws.
+    ///
+    /// The menu closes on the press, so the row is waited out here rather
+    /// than left for the next command to trip over.
+    pub async fn library_file_command(&self, row: &str) -> Result<()> {
+        self.find_one_by("[data-test='library-file']")
+            .await?
+            .click()
+            .await?;
+        self.wait_count(row, 1).await?;
+        self.find_one_by(row).await?.click().await?;
+        self.wait_count(row, 0).await?;
+        Ok(())
+    }
+
+    /// **Hold the library's File menu open**, for a test that needs to look
+    /// at one of its commands rather than press it: any press closes the menu
+    /// behind it.
+    pub async fn open_library_file_menu(&self) -> Result<()> {
+        self.find_one_by("[data-test='library-file']")
+            .await?
+            .click()
+            .await?;
+        self.wait_count("[data-test='library-import']", 1).await?;
+        Ok(())
+    }
+
+    /// Put it away again without pressing anything in it.
+    pub async fn close_library_file_menu(&self) -> Result<()> {
+        self.press_key(Key::Escape).await?;
+        self.wait_count("[data-test='library-import']", 0).await?;
+        Ok(())
+    }
+
+    /// **Import files into the library**, reached from the File menu the
+    /// import command now lives in. Several paths are separated by newlines,
+    /// the way a file input takes them.
+    ///
+    /// The file input itself is the page's, not the menu's: it has to outlive
+    /// the press that opens the picker, so it is found after the command
+    /// rather than inside it.
+    pub async fn library_import(&self, files: &str) -> Result<()> {
+        self.library_file_command("[data-test='library-import']")
+            .await?;
+        self.find_one_by("[data-test='library-import-file']")
+            .await?
+            .send_keys(files)
+            .await?;
+        Ok(())
+    }
+
     /// Hold completion of library-import XHRs after the server has answered.
     /// The browser still uploads normally; only the page's response callback is
     /// delayed, which leaves its optimistic state observable without changing

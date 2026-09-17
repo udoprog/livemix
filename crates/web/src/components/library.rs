@@ -1344,7 +1344,11 @@ impl Library {
                             vec![Msg::FileMenu(false), Msg::Import]
                         })}
                     >
-                        <icon name="arrow-up-tray" class="menu-glyph" />
+                        <icon
+                            name={if importing { "arrow-path" } else { "arrow-up-tray" }}
+                            class={classes!("menu-glyph", importing.then_some("library-spinner"))}
+                            aria-hidden="true"
+                        />
                         <span>{self.l10n.text("library-import-label")}</span>
                         <span class="library-import-target" data-test="library-import-target">
                             {self.import_destination()}

@@ -9,6 +9,101 @@ const LIBRARY_FLOAT: &str = "[data-window='library'] [data-test='window-float']"
 const MIDI_ENTRY: &str = "toolbar-midi";
 const MIDI_WINDOW: &str = "[data-window='midi']";
 
+const LIBRARY_IMPORT: &str = "[data-test='library-import']";
+
+/// **The library stands one band, and every command it used to spread over
+/// two toolbars is under File in it.**
+///
+/// The window carried a row of buttons over the recordings and a second over
+/// the projects, and not one press on either acted on the row it stood over.
+/// What this asks is that they are gone as rows, that what they held still
+/// works from the menu, and that saving a project is no longer among them --
+/// the tracks editor owns that, and two windows with their own idea of saving
+/// was the thing worth removing.
+#[tracing::instrument(skip_all)]
+pub async fn the_library_stands_its_commands_in_one_file_menu(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    // One band, the window's own, with File standing in it ahead of Window.
+    driver
+        .wait_count(&format!("{LIBRARY_WINDOW} .related-toolbar"), 1)
+        .await?;
+    driver
+        .wait_count(
+            &format!("{LIBRARY_WINDOW} .window-body .related-toolbar"),
+            0,
+        )
+        .await?;
+    driver
+        .wait_count(&format!("{LIBRARY_WINDOW} [data-test='library-file']"), 1)
+        .await?;
+
+    // The two rows themselves are gone, and so is the project save that used
+    // to stand on one of them.
+    driver
+        .wait_count("[data-test='library-save-project-form']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-save-project']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-project-field']", 0)
+        .await?;
+
+    // Everything the rows held is behind the one word.
+    driver.open_library_file_menu().await?;
+    driver.wait_count("[data-test='library-import']", 1).await?;
+    driver
+        .wait_count("[data-test='library-new-folder-action']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-refresh']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-projects-refresh']", 1)
+        .await?;
+    driver.snapshot("library-file-menu").await?;
+    driver.close_library_file_menu().await?;
+
+    // And importing from it actually imports.
+    let wav = session.write_wav("menu-import.wav", 44_100, 32)?;
+    driver.library_import(&wav.display().to_string()).await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+
+    // The destination the menu names follows the folder being browsed.
+    driver
+        .library_file_command("[data-test='library-new-folder-action']")
+        .await?;
+    driver
+        .find_one_by("[data-test='library-new-folder']")
+        .await?
+        .send_keys("Set two")
+        .await?;
+    driver
+        .find_one_by("[data-test='library-create-folder']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .press_nth("[data-test='library-recording-toggle']", 0)
+        .await?;
+    let folder = driver.find_one_by("[data-test='library-folder']").await?;
+    folder.send_keys("Set two").await?;
+    driver.press_key(Key::Tab).await?;
+    driver.open_library_file_menu().await?;
+    driver
+        .wait_texts("[data-test='library-import-target']", ["Set two"])
+        .await?;
+    driver.close_library_file_menu().await?;
+
+    Ok(())
+}
+
 pub async fn a_waveform_rebuild_progress_survives_reload_and_reaches_other_clients(
     driver: &mut TestDriver,
     session: &mut Session,
@@ -30,12 +125,7 @@ pub async fn file_history_tracks_check_and_repair_while_they_run(
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
     let wav = session.write_wav("pending-maintenance.wav", 44_100, 131_072)?;
-    driver.press_nth("[data-test='library-import']", 0).await?;
-    driver
-        .find_one_by("[data-test='library-import-file']")
-        .await?
-        .send_keys(&wav.display().to_string())
-        .await?;
+    driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
     driver.expand_library_recordings().await?;
     let file = driver
@@ -100,12 +190,7 @@ async fn synchronized_rebuild(
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
     let wav = session.write_wav("rebuild-progress.wav", 44_100, 131_072)?;
-    driver.press_nth("[data-test='library-import']", 0).await?;
-    driver
-        .find_one_by("[data-test='library-import-file']")
-        .await?
-        .send_keys(&wav.display().to_string())
-        .await?;
+    driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
     driver
         .press_nth("[data-test='library-recording-toggle']", 0)
@@ -361,12 +446,7 @@ pub async fn floating_a_window_keeps_what_it_had_open(
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
     let wav = session.write_wav("keeps-open.wav", 44_100, 4_096)?;
-    driver.press_nth("[data-test='library-import']", 0).await?;
-    driver
-        .find_one_by("[data-test='library-import-file']")
-        .await?
-        .send_keys(&wav.display().to_string())
-        .await?;
+    driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
     driver.expand_library_recordings().await?;
     driver
@@ -470,16 +550,7 @@ pub async fn a_library_recording_shows_check_history(
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
     let wav = session.write_wav("history.wav", 44_100, 32)?;
-    driver
-        .find_one_by("[data-test='library-import']")
-        .await?
-        .click()
-        .await?;
-    driver
-        .find_one_by("[data-test='library-import-file']")
-        .await?
-        .send_keys(&wav.display().to_string())
-        .await?;
+    driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
     driver
         .wait_count("[data-test='library-recording-details']", 0)
@@ -649,34 +720,29 @@ pub async fn library_logical_folders_can_be_managed(
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
 
     let wav = session.write_wav("folder-management.wav", 44_100, 32)?;
-    driver
-        .find_one_by("[data-test='library-import']")
-        .await?
-        .click()
-        .await?;
-    driver
-        .find_one_by("[data-test='library-import-file']")
-        .await?
-        .send_keys(&wav.display().to_string())
-        .await?;
+    driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
 
     driver
-        .find_one_by("[data-test='library-new-folder-action']")
-        .await?
-        .click()
+        .library_file_command("[data-test='library-new-folder-action']")
         .await?;
     let new_folder = driver
         .find_one_by("[data-test='library-new-folder']")
         .await?;
-    let import = driver.find_one_by("[data-test='library-import']").await?;
     let create = driver
         .find_one_by("[data-test='library-create-folder']")
         .await?;
+    driver.open_library_file_menu().await?;
     ensure!(
-        import.attr("disabled").await?.is_empty(),
-        "Import is disabled while no folder name is typed"
+        driver
+            .find_one_by(LIBRARY_IMPORT)
+            .await?
+            .attr("aria-disabled")
+            .await?
+            .is_empty(),
+        "Import is withheld while no folder name is typed"
     );
+    driver.close_library_file_menu().await?;
     ensure!(
         !create.attr("disabled").await?.is_empty(),
         "Create folder is not natively disabled while empty"
@@ -691,10 +757,17 @@ pub async fn library_logical_folders_can_be_managed(
     );
     new_folder.send_keys("Session one").await?;
     driver.press_key(Key::Tab).await?;
+    driver.open_library_file_menu().await?;
     ensure!(
-        import.attr("disabled").await?.is_empty(),
-        "Import became disabled while creating a folder"
+        driver
+            .find_one_by(LIBRARY_IMPORT)
+            .await?
+            .attr("aria-disabled")
+            .await?
+            .is_empty(),
+        "Import became withheld while creating a folder"
     );
+    driver.close_library_file_menu().await?;
     ensure!(
         create.attr("disabled").await?.is_empty(),
         "Create folder stayed natively disabled after typing"
@@ -725,9 +798,11 @@ pub async fn library_logical_folders_can_be_managed(
     driver
         .wait_count("[data-folder='Session one'] [data-test='library-row']", 1)
         .await?;
+    driver.open_library_file_menu().await?;
     driver
         .wait_texts("[data-test='library-import-target']", ["Session one"])
         .await?;
+    driver.close_library_file_menu().await?;
     driver
         .press_nth("[data-test='library-select-folder']", 0)
         .await?;
@@ -841,23 +916,22 @@ pub async fn library_imports_are_visible_while_responses_are_delayed(
     let second = session.write_wav("pending-two.wav", 44_100, 32)?;
     let failed = session.write_wav("pending-broken.wav", 44_100, 32)?;
     std::fs::write(&failed, b"not a wav")?;
-    driver.press_nth("[data-test='library-import']", 0).await?;
     driver
-        .find_one_by("[data-test='library-import-file']")
-        .await?
-        .send_keys(&format!(
+        .library_import(&format!(
             "{}\n{}\n{}",
             first.display(),
             second.display(),
             failed.display()
         ))
         .await?;
+    driver.open_library_file_menu().await?;
     driver
         .wait_count(
-            "[data-test='library-import'][disabled][aria-busy='true'] .library-spinner",
+            "[data-test='library-import'][aria-disabled='true'][aria-busy='true'] .library-spinner",
             1,
         )
         .await?;
+    driver.close_library_file_menu().await?;
     driver
         .wait_count(
             "[data-test='library-import-retry'][disabled][aria-busy='true']",
@@ -915,16 +989,7 @@ pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
     for name in ["card-one.wav", "card-two.wav"] {
         let wav = session.write_wav(name, 44_100, 32)?;
-        driver
-            .find_one_by("[data-test='library-import']")
-            .await?
-            .click()
-            .await?;
-        driver
-            .find_one_by("[data-test='library-import-file']")
-            .await?
-            .send_keys(&wav.display().to_string())
-            .await?;
+        driver.library_import(&wav.display().to_string()).await?;
     }
     driver.wait_count("[data-test='library-row']", 2).await?;
     driver.set_window_size(420, 700).await?;
@@ -1016,16 +1081,7 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
     source[data_at + 4..data_at + 8].copy_from_slice(&8u32.to_le_bytes());
     std::fs::write(&wav, source).context("breaking the WAV fixture's data length")?;
 
-    driver
-        .find_one_by("[data-test='library-import']")
-        .await?
-        .click()
-        .await?;
-    driver
-        .find_one_by("[data-test='library-import-file']")
-        .await?
-        .send_keys(&wav.display().to_string())
-        .await?;
+    driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
 
     driver
@@ -1179,16 +1235,7 @@ pub async fn a_library_check_offers_a_quantified_loss_preview_before_repairing(
     std::fs::write(&wav, source)
         .context("breaking the WAV fixture's data length and adding a LIST chunk")?;
 
-    driver
-        .find_one_by("[data-test='library-import']")
-        .await?
-        .click()
-        .await?;
-    driver
-        .find_one_by("[data-test='library-import-file']")
-        .await?
-        .send_keys(&wav.display().to_string())
-        .await?;
+    driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
 
     driver
@@ -1324,16 +1371,7 @@ pub async fn library_history_pages_a_long_log_and_keeps_it_readable(
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
 
     let wav = session.write_wav("paginated-history.wav", 44_100, 32)?;
-    driver
-        .find_one_by("[data-test='library-import']")
-        .await?
-        .click()
-        .await?;
-    driver
-        .find_one_by("[data-test='library-import-file']")
-        .await?
-        .send_keys(&wav.display().to_string())
-        .await?;
+    driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
     driver.expand_library_recordings().await?;
     let file = driver

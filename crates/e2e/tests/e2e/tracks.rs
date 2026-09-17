@@ -2712,8 +2712,6 @@ pub async fn the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut(
     Ok(())
 }
 
-const PROJECT_FIELD: &str = "[data-test='library-project-field']";
-const PROJECT_SAVE: &str = "[data-test='library-save-project']";
 const PROJECT_CARD: &str = "[data-test='library-project']";
 const PROJECT_NAME: &str = "[data-test='library-project-name']";
 const PROJECT_SUMMARY: &str = "[data-test='library-project-summary']";
@@ -2751,12 +2749,7 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
     driver.wait_count(PROJECT_NONE, 1).await?;
 
-    driver
-        .find_one_by(PROJECT_FIELD)
-        .await?
-        .send_keys("First set")
-        .await?;
-    driver.find_one_by(PROJECT_SAVE).await?.click().await?;
+    save_project_as(driver, "First set").await?;
 
     driver.wait_count(PROJECT_CARD, 1).await?;
     driver.wait_count(PROJECT_NONE, 0).await?;
@@ -2881,12 +2874,7 @@ pub async fn open_greys_out_while_a_lane_is_recording(
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
     driver.wait_count(PROJECT_NONE, 1).await?;
 
-    driver
-        .find_one_by(PROJECT_FIELD)
-        .await?
-        .send_keys("Empty set")
-        .await?;
-    driver.find_one_by(PROJECT_SAVE).await?.click().await?;
+    save_project_as(driver, "Empty set").await?;
     driver.wait_count(PROJECT_CARD, 1).await?;
 
     // Nothing is recording yet, so the press is live.
@@ -2992,12 +2980,7 @@ pub async fn a_project_refused_mid_recording_says_so_on_its_row(
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
     driver.wait_count(PROJECT_NONE, 1).await?;
 
-    driver
-        .find_one_by(PROJECT_FIELD)
-        .await?
-        .send_keys("Empty set")
-        .await?;
-    driver.find_one_by(PROJECT_SAVE).await?.click().await?;
+    save_project_as(driver, "Empty set").await?;
     driver.wait_count(PROJECT_CARD, 1).await?;
     driver.wait_count(PROJECT_PROBLEM, 0).await?;
 
@@ -10101,7 +10084,7 @@ pub async fn the_library_lists_an_imported_recording(
         .await?;
 
     driver
-        .press_nth("[data-test='library-new-folder-action']", 0)
+        .library_file_command("[data-test='library-new-folder-action']")
         .await?;
     driver
         .find_one_by("[data-test='library-new-folder']")
@@ -10159,8 +10142,6 @@ pub async fn the_librarys_import_creates_no_take(
     const LIBRARY_WINDOW: &str = "[data-window='library']";
     const LIBRARY_ROW: &str = "[data-test='library-row']";
     const LIBRARY_NAME: &str = "[data-test='library-name']";
-    const LIBRARY_IMPORT: &str = "[data-test='library-import']";
-    const LIBRARY_IMPORT_FILE: &str = "[data-test='library-import-file']";
 
     one_lane(driver).await?;
     driver.wait_count(TAKE, 0).await?;
@@ -10171,12 +10152,7 @@ pub async fn the_librarys_import_creates_no_take(
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
     driver.wait_count(LIBRARY_ROW, 0).await?;
 
-    driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
-    driver
-        .find_one_by(LIBRARY_IMPORT_FILE)
-        .await?
-        .send_keys(&wav.display().to_string())
-        .await?;
+    driver.library_import(&wav.display().to_string()).await?;
 
     driver.wait_count(LIBRARY_ROW, 1).await?;
     driver.expand_library_recordings().await?;
@@ -10206,16 +10182,7 @@ pub async fn a_library_recording_can_be_dragged_onto_a_lane_and_undone(
     let wav = session.write_wav("library-drag.wav", 44_100, 44_100)?;
     driver.open_window("toolbar-library").await?;
     driver.wait_count("[data-window='library']", 1).await?;
-    driver
-        .find_one_by("[data-test='library-import']")
-        .await?
-        .click()
-        .await?;
-    driver
-        .find_one_by("[data-test='library-import-file']")
-        .await?
-        .send_keys(&wav.display().to_string())
-        .await?;
+    driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
 
     let card = driver
@@ -10261,8 +10228,6 @@ pub async fn import_failures_mark_both_upload_surfaces(
     session: &mut Session,
 ) -> Result<()> {
     const LIBRARY: &str = "toolbar-library";
-    const LIBRARY_IMPORT: &str = "[data-test='library-import']";
-    const LIBRARY_FILE: &str = "[data-test='library-import-file']";
     const CONFIG_IMPORT: &str = "[data-test='config-track-import']";
     const CONFIG_FILE: &str = "[data-test='import-file']";
     const INVALID_REASON: &str = "The file is not a supported take";
@@ -10307,11 +10272,8 @@ pub async fn import_failures_mark_both_upload_surfaces(
         .await?;
 
     driver.open_window(LIBRARY).await?;
-    driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
     driver
-        .find_one_by(LIBRARY_FILE)
-        .await?
-        .send_keys(&invalid.display().to_string())
+        .library_import(&invalid.display().to_string())
         .await?;
     driver
         .wait_count("[data-test='library-import-problem']", 1)
@@ -10320,14 +10282,13 @@ pub async fn import_failures_mark_both_upload_surfaces(
         .find_one_by("[data-test='library-import-problem']")
         .await?;
     ensure!(library_mark.attr("title").await?.contains(INVALID_REASON));
+    driver.open_library_file_menu().await?;
     driver
-        .wait_count("[data-test='library-import']:not([disabled])", 1)
+        .wait_count("[data-test='library-import']:not([aria-disabled])", 1)
         .await?;
-    driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
+    driver.close_library_file_menu().await?;
     driver
-        .find_one_by(LIBRARY_FILE)
-        .await?
-        .send_keys(&invalid.display().to_string())
+        .library_import(&invalid.display().to_string())
         .await?;
     driver
         .wait_count("[data-test='library-import-problem']", 1)
@@ -10335,19 +10296,18 @@ pub async fn import_failures_mark_both_upload_surfaces(
     driver
         .wait_count("[data-test='library-pending-import']", 2)
         .await?;
+    driver.open_library_file_menu().await?;
     driver
-        .wait_count("[data-test='library-import']:not([disabled])", 1)
+        .wait_count("[data-test='library-import']:not([aria-disabled])", 1)
         .await?;
+    driver.close_library_file_menu().await?;
     // The valid config import from the first half of this test is already a
     // library recording -- placing a take on a lane lists it in the library
     // beside one laid on no lane -- so the row this import adds is the second,
     // and a count of one here would be the count before it arrives.
     driver.wait_count("[data-test='library-row']", 1).await?;
-    driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
     driver
-        .find_one_by(LIBRARY_FILE)
-        .await?
-        .send_keys(&valid_library.display().to_string())
+        .library_import(&valid_library.display().to_string())
         .await?;
     driver.wait_count("[data-test='library-row']", 2).await?;
     driver
@@ -10382,8 +10342,6 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
     const LIBRARY_WINDOW: &str = "[data-window='library']";
     const LIBRARY_ROW: &str = "[data-test='library-row']";
     const LIBRARY_NAME: &str = "[data-test='library-name']";
-    const LIBRARY_IMPORT: &str = "[data-test='library-import']";
-    const LIBRARY_IMPORT_FILE: &str = "[data-test='library-import-file']";
     const LIBRARY_REBUILD: &str = "[data-test='library-rebuild']";
     const LIBRARY_CHECK: &str = "[data-test='library-menu-check']";
     const LIBRARY_PROBLEM: &str = "[data-test='library-problem']";
@@ -10393,12 +10351,7 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
 
-    driver.find_one_by(LIBRARY_IMPORT).await?.click().await?;
-    driver
-        .find_one_by(LIBRARY_IMPORT_FILE)
-        .await?
-        .send_keys(&wav.display().to_string())
-        .await?;
+    driver.library_import(&wav.display().to_string()).await?;
 
     driver.wait_count(LIBRARY_ROW, 1).await?;
     driver.expand_library_recordings().await?;
@@ -10692,6 +10645,31 @@ const PROJECT_BAR_SAVE_COPY: &str = "[data-test='tracks-project-save-copy']";
 const PROJECT_COPY_FIELD: &str = "[data-test='tracks-project-copy-field']";
 const PROJECT_COPY_SAVE: &str = "[data-test='tracks-project-copy-save']";
 
+/// **Save what is on the timeline under a name**, from the editor's project
+/// menu, which is where saving lives now that the library defers to it.
+///
+/// Save a copy rather than Save: it asks for the name whether or not a
+/// project is already open, so a test that only wants a project called
+/// something gets the same three presses either way.
+async fn save_project_as(driver: &TestDriver, name: &str) -> Result<()> {
+    driver.find_one_by(PROJECT_BAR).await?.click().await?;
+    driver.wait_count(PROJECT_BAR_SAVE_COPY, 1).await?;
+    driver
+        .find_one_by(PROJECT_BAR_SAVE_COPY)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(PROJECT_COPY_FIELD, 1).await?;
+    driver
+        .find_one_by(PROJECT_COPY_FIELD)
+        .await?
+        .send_keys(name)
+        .await?;
+    driver.find_one_by(PROJECT_COPY_SAVE).await?.click().await?;
+    driver.wait_count(PROJECT_COPY_FIELD, 0).await?;
+    Ok(())
+}
+
 /// Wait for the editor's bar to say it is on `name`, which is the desk's own
 /// answer rather than anything this browser decided.
 async fn wait_project_bar(driver: &TestDriver, name: &str) -> Result<()> {
@@ -10759,12 +10737,7 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
     driver.wait_count(PROJECT_NONE, 1).await?;
 
-    driver
-        .find_one_by(PROJECT_FIELD)
-        .await?
-        .send_keys("First set")
-        .await?;
-    driver.find_one_by(PROJECT_SAVE).await?.click().await?;
+    save_project_as(driver, "First set").await?;
     driver.wait_count(PROJECT_CARD, 1).await?;
 
     // Saving under a name is what makes that project the open one, and the
