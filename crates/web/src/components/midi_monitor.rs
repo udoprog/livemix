@@ -829,7 +829,10 @@ impl MidiMonitor {
     }
 
     /// One source: what it is called, what it has sent, and where every control
-    /// it has touched is now.
+    /// it has touched is now. Its clear wears the app's discard glyph rather
+    /// than the backspace the filter bar keeps: the filter's press only widens
+    /// this window again, while this one asks the server to forget where the
+    /// device's controls were, and the two stand a few squares apart.
     fn source(
         &self,
         ctx: &Context<Self>,
@@ -921,7 +924,7 @@ impl MidiMonitor {
                             Msg::ClearState(device)
                         })}
                     >
-                        <icon name="backspace" />
+                        <icon name="trash" />
                     </button>
                 </row>
 
