@@ -9,8 +9,8 @@ use api::{
     BusId, Carries, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey,
     ControlTarget, DcaId, DcaTarget, DesktopTarget, Direction, GlobalId, GraphConfig, GraphLinkId,
     Insertion, KeySource, Kind, MeterLevels, PluginId, PluginKey, PluginKind, PluginTap,
-    PluginWidth, Polarity, PortId, RecordingId, Rule, SampleTarget, SessionId, SnippetId, Style,
-    TapTarget, TrackId, TrackTarget, Value, ValueExt,
+    PluginWidth, Polarity, PortId, ProjectId, RecordingId, Rule, SampleTarget, SessionId,
+    SnippetId, Style, TapTarget, TrackId, TrackTarget, Value, ValueExt,
 };
 use musli::{Decode, Encode};
 use musli_web::api::ChannelId;
@@ -254,6 +254,13 @@ impl Shared {
                         .recordings
                         .values()
                         .map(|r| (r.id, r.to_shared()))
+                        .collect(),
+                ),
+                projects: Mutex::new(
+                    config
+                        .projects
+                        .values()
+                        .map(|p| (p.id, p.to_shared()))
                         .collect(),
                 ),
                 recording_problems: Mutex::new(HashMap::new()),
@@ -1416,6 +1423,10 @@ pub(super) struct Inner {
     tracks: Mutex<HashMap<TrackId, Track>>,
     undo: Mutex<History>,
     recordings: Mutex<HashMap<RecordingId, Recording>>,
+    /// Every saved project, by identifier. Held beside the live tracks rather
+    /// than inside them: a project is a copy of that state and never a part of
+    /// it.
+    projects: Mutex<BTreeMap<ProjectId, Project>>,
     /// Set by [`SharedState::set_recording_problem`] the moment a live
     /// take's own start, write, or finish fails, and read by
     /// [`SharedState::recording_problem`] whenever that recording syncs.

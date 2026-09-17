@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use api::{
     BusId, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget,
     Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKey, PluginKind, PluginTap, Polarity,
-    PortId, RecordingId, Rule, SessionId, Signal, SnippetId, Style, TrackId, TrackTarget, Value,
-    ValueExt,
+    PortId, ProjectId, RecordingId, Rule, SessionId, Signal, SnippetId, Style, TrackId,
+    TrackTarget, Value, ValueExt,
 };
 
 use crate::shared;
@@ -22,6 +22,7 @@ pub(crate) struct Config {
     pub(crate) plugins: BTreeMap<ChainHost, Vec<Plugin>>,
     pub(crate) tracks: BTreeMap<TrackId, Track>,
     pub(crate) recordings: BTreeMap<RecordingId, Recording>,
+    pub(crate) projects: BTreeMap<ProjectId, Project>,
 }
 
 /// How many channels a fresh livemix ships with.
@@ -50,6 +51,7 @@ impl Config {
             plugins: BTreeMap::new(),
             tracks: BTreeMap::new(),
             recordings: BTreeMap::new(),
+            projects: BTreeMap::new(),
         }
     }
 
@@ -960,6 +962,55 @@ pub(crate) struct Snippet {
     pub(crate) name: String,
     /// None means the collection was missing or rejected; the load drops the take.
     pub(crate) parts: Option<Vec<shared::Part>>,
+}
+
+/// A project as it was stored: what it is called, when it was saved, and the
+/// whole tracks state it holds.
+///
+/// Its lanes are the same [`Track`] a live lane is loaded through, because a
+/// project is a copy of the live tables and reading it back is the same reading.
+#[derive(Clone, Debug)]
+pub(crate) struct Project {
+    pub(crate) id: ProjectId,
+    pub(crate) name: String,
+    pub(crate) saved: u64,
+    pub(crate) tracks: BTreeMap<TrackId, Track>,
+}
+
+impl Project {
+    /// Apply one stored configuration value. See [`Port::set_config`].
+    pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
+        let Some(field) = ConfigField::from_key(&key) else {
+            return;
+        };
+
+        match field {
+            ConfigField::Name => {
+                if let Some(name) = value.as_string() {
+                    self.name = name;
+                }
+            }
+            ConfigField::Saved => {
+                if let Some(saved) = value.as_i64() {
+                    self.saved = saved.max(0) as u64;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[inline]
+    pub(crate) fn to_shared(&self) -> shared::Project {
+        shared::Project::of(
+            self.id,
+            self.name.clone(),
+            self.saved,
+            self.tracks
+                .values()
+                .map(|t| shared::StoredTrack::of(&t.to_shared()))
+                .collect(),
+        )
+    }
 }
 
 /// One recording as it was stored.

@@ -14,8 +14,8 @@ use anyhow::{Context, Result};
 use api::{
     BusId, ChainHost, ChainPorts, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget,
     Direction, GraphLinkId, Insertion, Kind, PluginId, PluginKey, PluginKind, PluginTap, Polarity,
-    PortId, RecordingId, SessionId, Signal, SnippetId, Style, TrackId, TrackTarget, Value,
-    ValueExt,
+    PortId, ProjectId, RecordingId, SessionId, Signal, SnippetId, Style, TrackId, TrackTarget,
+    Value, ValueExt,
 };
 use parking_lot::Mutex;
 use rust_embed::RustEmbed;
@@ -157,6 +157,31 @@ struct Read {
     #[sql = "SELECT recording_id, at, action, outcome, detail FROM recording_history ORDER BY at DESC, id ASC"]
     select_recording_history:
         TypedStatement<(), (RecordingId, i64, String, String, Option<String>)>,
+    #[sql = "SELECT id FROM projects"]
+    select_projects: TypedStatement<(), (ProjectId,)>,
+    #[sql = "SELECT project_id, key, value FROM project_config"]
+    select_project_config: TypedStatement<(), (ProjectId, ConfigKey, String)>,
+    #[sql = "SELECT project_id, id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id FROM project_tracks"]
+    select_project_tracks: TypedStatement<
+        (),
+        (
+            ProjectId,
+            TrackId,
+            i64,
+            Option<PortId>,
+            Option<BusId>,
+            i64,
+            Option<PortId>,
+            Option<BusId>,
+        ),
+    >,
+    #[sql = "SELECT project_id, track_id, key, value FROM project_track_config"]
+    select_project_track_config: TypedStatement<(), (ProjectId, TrackId, ConfigKey, String)>,
+    #[sql = "SELECT project_id, id, track_id, recording_id FROM project_snippets"]
+    select_project_snippets: TypedStatement<(), (ProjectId, SnippetId, TrackId, RecordingId)>,
+    #[sql = "SELECT project_id, snippet_id, key, value FROM project_snippet_config"]
+    select_project_snippet_config: TypedStatement<(), (ProjectId, SnippetId, String, String)>,
+
     #[sql = "SELECT file, pass, at FROM retired_takes"]
     select_retired_takes: TypedStatement<(), (String, String, i64)>,
 }
@@ -370,11 +395,66 @@ struct Write {
     insert_recording_history:
         TypedStatement<(RecordingId, i64, String, String, Option<String>), ()>,
 
+    #[sql = "INSERT INTO projects (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
+    upsert_project: TypedStatement<(ProjectId,), ()>,
+    #[sql = "INSERT INTO project_config (project_id, key, value) VALUES (?, ?, ?)"]
+    #[sql = "ON CONFLICT(project_id, key) DO UPDATE SET value = excluded.value"]
+    upsert_project_config: TypedStatement<(ProjectId, ConfigKey, String), ()>,
+    #[sql = "DELETE FROM projects WHERE id = ?"]
+    delete_project: TypedStatement<(ProjectId,), ()>,
+    #[sql = "DELETE FROM project_tracks WHERE project_id = ?"]
+    delete_project_tracks: TypedStatement<(ProjectId,), ()>,
+    #[sql = "DELETE FROM project_track_config WHERE project_id = ?"]
+    delete_project_track_config: TypedStatement<(ProjectId,), ()>,
+    #[sql = "DELETE FROM project_snippets WHERE project_id = ?"]
+    delete_project_snippets: TypedStatement<(ProjectId,), ()>,
+    #[sql = "DELETE FROM project_snippet_config WHERE project_id = ?"]
+    delete_project_snippet_config: TypedStatement<(ProjectId,), ()>,
+    #[sql = "INSERT INTO project_tracks (project_id, id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"]
+    insert_project_track: TypedStatement<
+        (
+            ProjectId,
+            TrackId,
+            i64,
+            Option<PortId>,
+            Option<BusId>,
+            i64,
+            Option<PortId>,
+            Option<BusId>,
+        ),
+        (),
+    >,
+    #[sql = "INSERT INTO project_track_config (project_id, track_id, key, value) VALUES (?, ?, ?, ?)"]
+    insert_project_track_config: TypedStatement<(ProjectId, TrackId, ConfigKey, String), ()>,
+    #[sql = "INSERT INTO project_snippets (project_id, id, track_id, recording_id) VALUES (?, ?, ?, ?)"]
+    insert_project_snippet: TypedStatement<(ProjectId, SnippetId, TrackId, RecordingId), ()>,
+    #[sql = "INSERT INTO project_snippet_config (project_id, snippet_id, key, value) VALUES (?, ?, ?, ?)"]
+    insert_project_snippet_config: TypedStatement<(ProjectId, SnippetId, ConfigKey, String), ()>,
+
     #[sql = "INSERT INTO retired_takes (file, pass, at) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(file) DO UPDATE SET pass = excluded.pass, at = excluded.at"]
     upsert_retired_take: TypedStatement<(String, String, i64), ()>,
     #[sql = "DELETE FROM retired_takes WHERE file = ?"]
     delete_retired_take: TypedStatement<(String,), ()>,
+}
+
+/// One saved take, as the rows that hold it: the `project_snippets` row and one
+/// keyed row per field of [`ConfigField::SNIPPET_ROW`], the versioned parts
+/// envelope among them.
+struct ProjectSnippetRow {
+    id: SnippetId,
+    recording_id: RecordingId,
+    config: Vec<(ConfigKey, Value)>,
+}
+
+/// One saved lane, as the rows that hold it, and the takes on it.
+struct ProjectTrackRow {
+    id: TrackId,
+    target: Option<TrackTarget>,
+    feed: Option<TrackTarget>,
+    config: Vec<(ConfigKey, Value)>,
+    snippets: Vec<ProjectSnippetRow>,
 }
 
 /// A single persisted change, produced by draining client events and applied to
@@ -526,6 +606,22 @@ enum Op {
         value: Value,
     },
     RemoveRecording(RecordingId),
+    UpsertProject {
+        id: ProjectId,
+    },
+    UpsertProjectConfig {
+        id: ProjectId,
+        key: ConfigKey,
+        value: Value,
+    },
+    /// **Everything a project holds, written whole.** A project is only ever
+    /// saved entire, so the arrangement is replaced rather than reconciled:
+    /// there is no edit to a saved lane, only a newer save of the timeline.
+    ReplaceProjectTracks {
+        id: ProjectId,
+        tracks: Vec<ProjectTrackRow>,
+    },
+    RemoveProject(ProjectId),
     ReplaceRecordingHistory {
         id: RecordingId,
         entries: Vec<api::RecordingHistoryEntry>,
@@ -569,6 +665,7 @@ enum Key {
     TrackOrder,
     Recording(RecordingId),
     Snippet(SnippetId),
+    Project(ProjectId),
     History,
 }
 
@@ -664,6 +761,8 @@ impl Pending {
                 ClientEvent::HistoryChanged => (Key::History, Tense::Present),
                 ClientEvent::RecordingUpdated(id) => (Key::Recording(id), Tense::Present),
                 ClientEvent::RecordingRemoved(id) => (Key::Recording(id), Tense::Removed),
+                ClientEvent::ProjectUpdated(id) => (Key::Project(id), Tense::Present),
+                ClientEvent::ProjectRemoved(id) => (Key::Project(id), Tense::Removed),
                 ClientEvent::RecordingReapChanged(..)
                 | ClientEvent::PortCarriesChanged(_)
                 | ClientEvent::PortPlayerChanged(_)
@@ -1400,6 +1499,11 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                 recording_ops(recording, ops);
             }
         }
+        Key::Project(id) => {
+            if let Some(project) = state.projects().lock().get(&id) {
+                project_ops(project, ops);
+            }
+        }
     }
 }
 
@@ -1430,6 +1534,7 @@ fn removed_ops(key: Key, ops: &mut Vec<Op>) {
         }
         Key::Snippet(id) => ops.push(Op::RemoveSnippet(id)),
         Key::Recording(id) => ops.push(Op::RemoveRecording(id)),
+        Key::Project(id) => ops.push(Op::RemoveProject(id)),
         Key::PortConfig(id, key) => ops.push(Op::RemovePortConfig { id, key }),
         Key::SessionConfig(..)
         | Key::PortOrder
@@ -1928,6 +2033,65 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             Op::RemoveRecording(id) => {
                 w.delete_recording.execute((id,))?;
             }
+            Op::UpsertProject { id } => {
+                w.upsert_project.execute((id,))?;
+            }
+            Op::UpsertProjectConfig { id, key, value } => {
+                w.upsert_project_config
+                    .execute((id, key, json_value(&value)))?;
+            }
+            Op::ReplaceProjectTracks { id, tracks } => {
+                w.delete_project_snippet_config.execute((id,))?;
+                w.delete_project_snippets.execute((id,))?;
+                w.delete_project_track_config.execute((id,))?;
+                w.delete_project_tracks.execute((id,))?;
+
+                for track in tracks {
+                    let (kind, port_id, bus_id) = track_target(track.target);
+                    let (feed_kind, feed_port_id, feed_bus_id) = track_target(track.feed);
+
+                    w.insert_project_track.execute((
+                        id,
+                        track.id,
+                        kind,
+                        port_id,
+                        bus_id,
+                        feed_kind,
+                        feed_port_id,
+                        feed_bus_id,
+                    ))?;
+
+                    for (key, value) in track.config {
+                        w.insert_project_track_config.execute((
+                            id,
+                            track.id,
+                            key,
+                            json_value(&value),
+                        ))?;
+                    }
+
+                    for snippet in track.snippets {
+                        w.insert_project_snippet.execute((
+                            id,
+                            snippet.id,
+                            track.id,
+                            snippet.recording_id,
+                        ))?;
+
+                        for (key, value) in snippet.config {
+                            w.insert_project_snippet_config.execute((
+                                id,
+                                snippet.id,
+                                key,
+                                json_value(&value),
+                            ))?;
+                        }
+                    }
+                }
+            }
+            Op::RemoveProject(id) => {
+                w.delete_project.execute((id,))?;
+            }
             Op::ReplaceRecordingHistory { id, entries } => {
                 w.delete_recording_history.execute((id,))?;
                 for entry in entries {
@@ -1952,6 +2116,10 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
 /// Which op a failure was applying.
 fn op_name(op: &Op) -> &'static str {
     match op {
+        Op::UpsertProject { .. } => "UpsertProject",
+        Op::UpsertProjectConfig { .. } => "UpsertProjectConfig",
+        Op::ReplaceProjectTracks { .. } => "ReplaceProjectTracks",
+        Op::RemoveProject(..) => "RemoveProject",
         Op::UpsertConfig { .. } => "UpsertConfig",
         Op::UpsertCache { .. } => "UpsertCache",
         Op::UpsertSession(..) => "UpsertSession",
@@ -2179,6 +2347,66 @@ fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>)
             });
         }
     }
+}
+
+/// Everything a project is, as the rows that hold it: its identity, the name
+/// and save time of [`ConfigField::PROJECT_ROW`], and its whole arrangement.
+///
+/// The arrangement is read through the same [`track_value`] and
+/// [`snippet_value`] the live tables are written with, so a field that joins
+/// `TRACK_ROW` or `SNIPPET_ROW` later is saved into projects without anybody
+/// remembering to come back here.
+fn project_ops(project: &crate::shared::Project, ops: &mut Vec<Op>) {
+    ops.push(Op::UpsertProject { id: project.id });
+
+    for field in ConfigField::PROJECT_ROW {
+        let value = match field {
+            ConfigField::Name => Value::from(project.name.clone()),
+            ConfigField::Saved => Value::i64(project.saved as i64),
+            _ => continue,
+        };
+
+        ops.push(Op::UpsertProjectConfig {
+            id: project.id,
+            key: field.key(),
+            value,
+        });
+    }
+
+    let mut tracks = Vec::new();
+
+    for stored in &project.tracks {
+        let track = stored.to_track();
+
+        let mut snippets = Vec::new();
+
+        for snippet in track.snippets.values() {
+            snippets.push(ProjectSnippetRow {
+                id: snippet.id,
+                recording_id: snippet.recording_id(),
+                config: ConfigField::SNIPPET_ROW
+                    .into_iter()
+                    .filter_map(|field| Some((field.key(), snippet_value(snippet, field)?)))
+                    .collect(),
+            });
+        }
+
+        tracks.push(ProjectTrackRow {
+            id: track.id,
+            target: track.target,
+            feed: track.feed.map(|f| f.target),
+            config: ConfigField::TRACK_ROW
+                .into_iter()
+                .filter_map(|field| Some((field.key(), track_value(&track, field)?)))
+                .collect(),
+            snippets,
+        });
+    }
+
+    ops.push(Op::ReplaceProjectTracks {
+        id: project.id,
+        tracks,
+    });
 }
 
 /// One value of a recording, as it is stored.
@@ -2954,8 +3182,182 @@ fn load_all(r: &mut Read) -> Result<Config> {
         });
     }
 
+    let mut projects = BTreeMap::new();
+    let mut q = r.select_projects.query()?;
+
+    while let Some((id,)) = q.next()? {
+        projects.insert(
+            id,
+            crate::config::Project {
+                id,
+                name: String::new(),
+                saved: 0,
+                tracks: BTreeMap::new(),
+            },
+        );
+    }
+
+    let mut q = r.select_project_config.query()?;
+
+    while let Some((id, key, value)) = q.next()? {
+        let Some(value) = api::value_from_json(&value) else {
+            continue;
+        };
+
+        let Some(project) = projects.get_mut(&id) else {
+            continue;
+        };
+
+        project.set_config(key, &value);
+    }
+
+    let mut q = r.select_project_tracks.query()?;
+
+    while let Some((project_id, id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id)) =
+        q.next()?
+    {
+        let Some(project) = projects.get_mut(&project_id) else {
+            continue;
+        };
+
+        let target = read_target(kind, port_id, bus_id);
+
+        let feed = read_target(feed_kind, feed_port_id, feed_bus_id).map(|target| api::TrackFeed {
+            target,
+            insertion: Insertion::Unknown,
+        });
+
+        project.tracks.insert(
+            id,
+            Track {
+                id,
+                name: String::new(),
+                style: Style::default(),
+                height: 0,
+                order: 0,
+                target,
+                insertion: Insertion::Unknown,
+                playback_insertion: Insertion::Unknown,
+                channels: ChannelMap::AUTO,
+                feed,
+                fold: api::Fold::Refuse,
+                capture: api::TrackCapture::Both,
+                armed: false,
+                gain: 1.0,
+                muted: false,
+                soloed: false,
+                snippets: BTreeMap::new(),
+            },
+        );
+    }
+
+    let mut q = r.select_project_track_config.query()?;
+
+    while let Some((project_id, id, key, value)) = q.next()? {
+        let Some(value) = api::value_from_json(&value) else {
+            continue;
+        };
+
+        let Some(track) = projects
+            .get_mut(&project_id)
+            .and_then(|p| p.tracks.get_mut(&id))
+        else {
+            continue;
+        };
+
+        track.set_config(key, &value);
+    }
+
+    // A project saved before the record and playback taps were separate has no
+    // playback row, exactly as a live lane may not; fall back to the record tap
+    // for the same reason.
+    for project in projects.values_mut() {
+        for track in project.tracks.values_mut() {
+            if track.playback_insertion == Insertion::Unknown {
+                track.playback_insertion = track.insertion;
+            }
+        }
+    }
+
+    let mut project_snippet_lanes = BTreeMap::new();
+    let mut q = r.select_project_snippets.query()?;
+
+    while let Some((project_id, id, track_id, recording_id)) = q.next()? {
+        let Some(track) = projects
+            .get_mut(&project_id)
+            .and_then(|p| p.tracks.get_mut(&track_id))
+        else {
+            continue;
+        };
+
+        if !recordings.contains_key(&recording_id) {
+            tracing::warn!(
+                ?project_id,
+                ?id,
+                ?recording_id,
+                "Skipping a saved take whose recording is no longer here"
+            );
+            continue;
+        }
+
+        track.snippets.insert(
+            id,
+            Snippet {
+                id,
+                at: 0,
+                ord: 0,
+                muted: false,
+                name: String::new(),
+                parts: None,
+            },
+        );
+
+        project_snippet_lanes.insert((project_id, id), track_id);
+    }
+
+    let mut q = r.select_project_snippet_config.query()?;
+
+    while let Some((project_id, id, key, value)) = q.next()? {
+        let Ok(key) = key.parse() else {
+            continue;
+        };
+
+        let Some(value) = api::value_from_json(&value) else {
+            continue;
+        };
+
+        let Some(snippet) = project_snippet_lanes
+            .get(&(project_id, id))
+            .and_then(|track_id| projects.get_mut(&project_id)?.tracks.get_mut(track_id))
+            .and_then(|track| track.snippets.get_mut(&id))
+        else {
+            continue;
+        };
+
+        snippet.set_config(key, &value);
+    }
+
+    for (project_id, project) in &mut projects {
+        for track in project.tracks.values_mut() {
+            track.snippets.retain(|id, snippet| {
+                let Some(parts) = &snippet.parts else {
+                    tracing::warn!(?project_id, ?id, "Skipping a saved take with a missing, invalid or unsupported parts envelope");
+                    return false;
+                };
+
+                if let Some(part) = parts.iter().find(|part| !recordings.contains_key(&part.recording_id)) {
+                    tracing::warn!(?project_id, ?id, recording_id = ?part.recording_id, "Skipping a saved take whose part recording is no longer here");
+                    return false;
+                }
+
+                true
+            });
+        }
+    }
+
     Ok(Config {
         recordings,
+        projects,
         config: app_config,
         sessions,
         session_config,
@@ -4368,6 +4770,137 @@ mod tests {
                 .get(&track_id)
                 .is_some_and(|t| t.snippets.contains_key(&snippet_id)),
             "and the take that names it"
+        );
+
+        Ok(())
+    }
+
+    /// **A project comes back as what was saved**, down to the lane's name and
+    /// the take's position: the mirror tables are read through the same
+    /// `set_config` the live tables are.
+    #[tokio::test]
+    async fn a_project_survives_a_restart() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
+        state.set_track_config(
+            track_id,
+            ConfigField::Name.key(),
+            Value::from("Horns".to_owned()),
+        );
+
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 4_800, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
+        state.name_recording(recording_id, "take.wav".to_owned());
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        let project_id = state.save_project("Second set", 1_234).expect("a project");
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        let restarted = Shared::from_config(&reloaded, storage.clone())?;
+        let state = restarted.shared();
+
+        let projects = state.projects().lock();
+        let project = projects.get(&project_id).expect("the project came back");
+
+        assert_eq!(project.name, "Second set");
+        assert_eq!(project.saved, 1_234);
+        assert_eq!(project.tracks.len(), 1);
+        assert_eq!(project.takes(), 1);
+
+        let mut named = std::collections::HashSet::new();
+        project.recordings(&mut named);
+        assert!(
+            named.contains(&recording_id),
+            "the saved take still names its recording"
+        );
+
+        let lane = project.tracks[0].to_track();
+        assert_eq!(lane.name, "Horns");
+        assert_eq!(lane.target, Some(target));
+
+        let take = lane.snippets.values().next().expect("the saved take");
+        assert_eq!(take.at, 4_800);
+        assert_eq!(take.recording_id(), recording_id);
+
+        Ok(())
+    }
+
+    /// **Saving a project and then clearing the timeline keeps the audio.**
+    ///
+    /// This is the whole point of counting a saved project among a recording's
+    /// references: without it the reap below sets the file aside, and the
+    /// project opens to a take with nothing to play.
+    #[tokio::test]
+    async fn a_saved_project_keeps_its_recording_through_a_reap() -> Result<()> {
+        const DIRECTORY: &str = "/takes";
+
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
+
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
+        let stem = crate::tracks::file::stem(0, recording_id);
+        state.name_recording(recording_id, crate::tracks::file::wav_name(&stem));
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        let files = state.track_files();
+        drop(crate::tracks::file::create(
+            files.storage(),
+            &crate::tracks::file::wav_path(files.directory(), &stem),
+            48_000,
+            2,
+        )?);
+
+        state.save_project("Second set", 1).expect("a project");
+
+        // Clear the timeline the way a person does, edit history and all: what
+        // is left naming the recording is the project and nothing else.
+        state.remove_track(track_id);
+        state.restore_history(crate::shared::History::default());
+
+        crate::tracks::Store::new(shared.clone())
+            .reap(api::RetiredPass::Startup)
+            .await?;
+
+        let left = state
+            .track_files()
+            .storage()
+            .list(std::path::Path::new(DIRECTORY))?;
+
+        assert_eq!(
+            left.len(),
+            1,
+            "the saved project's audio is still there: {left:?}"
+        );
+
+        assert!(
+            state.recordings().lock().contains_key(&recording_id),
+            "and its recording was not reaped"
         );
 
         Ok(())

@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 
 use api::{
     BusId, ChainHost, ConfigKey, DcaId, DcaTarget, GlobalId, GraphLinkId, MeterLevels, PluginId,
-    PortId, RecordingId, SampleTarget, SessionId, SnippetId, TrackId,
+    PortId, ProjectId, RecordingId, SampleTarget, SessionId, SnippetId, TrackId,
 };
 use musli_web::api::{AtomicChannelId, ChannelId};
 use parking_lot::Mutex;
@@ -147,6 +147,8 @@ pub enum ClientEvent {
     RecordingUpdated(RecordingId),
     RecordingRemoved(RecordingId),
     RecordingReapChanged(String, Option<api::ActionRefusal>),
+    ProjectUpdated(ProjectId),
+    ProjectRemoved(ProjectId),
     TransportChanged,
 }
 

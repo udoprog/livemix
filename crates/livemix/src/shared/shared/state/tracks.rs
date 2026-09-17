@@ -429,7 +429,7 @@ fn colour_of([r, g, b, a]: [u8; 4]) -> api::Color {
 }
 
 impl StoredTrack {
-    fn of(track: &Track) -> Self {
+    pub(crate) fn of(track: &Track) -> Self {
         Self {
             id: track.id,
             order: track.order,
@@ -450,6 +450,31 @@ impl StoredTrack {
             height: track.height,
             snippets: track.snippets.values().cloned().collect(),
         }
+    }
+
+    /// A live lane of this, under identifiers of its own.
+    ///
+    /// **A saved lane is built again rather than cloned.** `Track` holds the
+    /// atomics the audio pass reads a lane's state through, and cloning one
+    /// shares them: two lanes would move together. Minting the identifiers here
+    /// too is what lets a project be opened while anything at all is on the
+    /// timeline without a saved take landing on a live one's id.
+    pub(crate) fn to_live_track(&self) -> Track {
+        let mut stored = self.clone();
+        stored.id = TrackId::random();
+
+        for snippet in &mut stored.snippets {
+            snippet.id = SnippetId::random();
+        }
+
+        stored.into_track()
+    }
+
+    /// This lane as it was saved, identifiers and all. What persistence reads
+    /// a saved lane through, so that a project written and read back is the
+    /// same lane rather than a renamed copy of one.
+    pub(crate) fn to_track(&self) -> Track {
+        self.clone().into_track()
     }
 
     fn into_track(self) -> Track {
@@ -474,6 +499,63 @@ impl StoredTrack {
             self.height,
             self.snippets.into_iter().map(|s| (s.id, s)).collect(),
         )
+    }
+}
+
+/// **One project: a named, saved copy of the whole tracks state.**
+///
+/// Its lanes are held detached, as [`StoredTrack`] rather than [`Track`],
+/// which is the same shape a removed lane waits in on the edit history. A
+/// saved lane is written-down data: nothing plays it, no strip syncs to it,
+/// and the audio pass cannot reach it until somebody opens the project it is
+/// in.
+///
+/// The desk itself -- channels, faders, routing, plugins -- is deliberately not
+/// here, and neither are the recordings. A project names recordings and does
+/// not hold them, which is exactly why [`SharedState::recording_references`]
+/// has to count a saved project among the things keeping one alive.
+#[derive(Debug, Clone)]
+pub struct Project {
+    pub(crate) id: ProjectId,
+    pub(crate) name: String,
+    pub(crate) saved: u64,
+    pub(crate) tracks: Vec<StoredTrack>,
+}
+
+impl Project {
+    /// A project of the lanes given, already detached.
+    pub(crate) fn of(id: ProjectId, name: String, saved: u64, tracks: Vec<StoredTrack>) -> Self {
+        Self {
+            id,
+            name,
+            saved,
+            tracks,
+        }
+    }
+
+    /// How many takes this project holds, across every lane.
+    pub(crate) fn takes(&self) -> usize {
+        self.tracks.iter().map(|t| t.snippets.len()).sum()
+    }
+
+    /// Every recording a take of this project plays.
+    pub(crate) fn recordings(&self, into: &mut HashSet<RecordingId>) {
+        for track in &self.tracks {
+            for snippet in &track.snippets {
+                into.extend(snippet.parts.iter().map(|part| part.recording_id));
+            }
+        }
+    }
+
+    /// This project as the library lists it.
+    pub(crate) fn listed(&self) -> api::LibraryProject {
+        api::LibraryProject {
+            project_id: self.id,
+            name: self.name.clone(),
+            saved: self.saved,
+            tracks: self.tracks.len() as u32,
+            takes: self.takes() as u32,
+        }
     }
 }
 
@@ -3784,6 +3866,191 @@ impl<'a> SharedState<'a> {
         (!steps.is_empty()).then_some((Undo::Batch(steps), restacked))
     }
 
+    /// Every project the desk holds.
+    pub(crate) fn projects(&self) -> &Mutex<BTreeMap<ProjectId, Project>> {
+        &self.inner.projects
+    }
+
+    /// Every project as the library lists it, newest save first.
+    pub(crate) fn listed_projects(&self) -> Vec<api::LibraryProject> {
+        let projects = self.inner.projects.lock();
+        let mut listed = projects.values().map(Project::listed).collect::<Vec<_>>();
+        listed.sort_by(|a, b| b.saved.cmp(&a.saved).then_with(|| a.name.cmp(&b.name)));
+        listed
+    }
+
+    /// **Save what is on the timeline right now under `name`.**
+    ///
+    /// Saving under a name that is already taken replaces that project, which
+    /// is what pressing save twice means; a new name mints a new one. A blank
+    /// name is the one thing this refuses, since the library would have nothing
+    /// to call the result.
+    pub(crate) fn save_project(&self, name: &str, saved: u64) -> Option<ProjectId> {
+        let name = name.trim();
+
+        if name.is_empty() {
+            return None;
+        }
+
+        let tracks = {
+            let tracks = self.inner.tracks.lock();
+            let mut ordered = tracks.values().collect::<Vec<_>>();
+            ordered.sort_by_key(|t| (t.order, t.id));
+            ordered.into_iter().map(StoredTrack::of).collect()
+        };
+
+        let project_id = {
+            let mut projects = self.inner.projects.lock();
+
+            let project_id = projects
+                .values()
+                .find(|p| p.name == name)
+                .map(|p| p.id)
+                .unwrap_or_else(ProjectId::random);
+
+            projects.insert(
+                project_id,
+                Project::of(project_id, name.to_owned(), saved, tracks),
+            );
+
+            project_id
+        };
+
+        self.notify_created(ClientEvent::ProjectUpdated(project_id));
+        Some(project_id)
+    }
+
+    /// **Put a saved project on the timeline, replacing what is there.**
+    ///
+    /// Everything on the timeline goes, unsaved or not: the browser is what
+    /// warns about that, before this is ever called. A lane still writing a
+    /// take refuses the whole open rather than half of it -- pulling the
+    /// timeline out from under a running recording would leave a file nothing
+    /// names.
+    ///
+    /// The edit history is dropped with the old timeline. A step naming lanes
+    /// and takes that are no longer there is not an undo anybody could take,
+    /// and leaving it would keep every recording those steps mention alive for
+    /// as long as the history did.
+    pub(crate) fn open_project(&self, project_id: ProjectId) -> bool {
+        let Some(project) = self.inner.projects.lock().get(&project_id).cloned() else {
+            return false;
+        };
+
+        let (gone, arrived, targets) = {
+            let mut tracks = self.inner.tracks.lock();
+
+            if tracks
+                .values()
+                .any(|t| t.snippets.values().any(|s| s.recording))
+            {
+                return false;
+            }
+
+            let mut targets = Vec::new();
+            let mut gone = Vec::new();
+
+            for (&id, track) in tracks.iter() {
+                gone.push((id, track.snippets.keys().copied().collect::<Vec<_>>()));
+                targets.extend(track.target);
+            }
+
+            tracks.clear();
+
+            let mut arrived = Vec::new();
+
+            for (order, stored) in project.tracks.iter().enumerate() {
+                let mut track = stored.to_live_track();
+                track.order = order as u32;
+                targets.extend(track.target);
+                arrived.push((track.id, track.snippets.keys().copied().collect::<Vec<_>>()));
+                tracks.insert(track.id, track);
+            }
+
+            (gone, arrived, targets)
+        };
+
+        {
+            let mut undo = self.inner.undo.lock();
+            *undo = History::default();
+        }
+
+        self.mark_history_dirty();
+
+        for (track_id, snippets) in gone {
+            for snippet_id in snippets {
+                self.notify_created(ClientEvent::SnippetRemoved(track_id, snippet_id));
+            }
+
+            self.notify_created(ClientEvent::TrackRemoved(track_id));
+        }
+
+        for (track_id, snippets) in arrived {
+            self.notify_created(ClientEvent::TrackUpdated(track_id));
+
+            for field in ConfigField::TRACK {
+                self.notify_created(ClientEvent::TrackConfigChanged(track_id, field.key()));
+            }
+
+            for snippet_id in snippets {
+                self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
+            }
+        }
+
+        self.notify_created(ClientEvent::TracksReordered);
+
+        for target in targets {
+            self.as_desk().sync_strip_record(target);
+        }
+
+        true
+    }
+
+    /// Call a project something else, leaving what it holds alone.
+    pub(crate) fn rename_project(&self, project_id: ProjectId, name: &str) -> bool {
+        let name = name.trim();
+
+        if name.is_empty() {
+            return false;
+        }
+
+        {
+            let mut projects = self.inner.projects.lock();
+
+            let Some(project) = projects.get_mut(&project_id) else {
+                return false;
+            };
+
+            if project.name == name {
+                return true;
+            }
+
+            project.name = name.to_owned();
+        }
+
+        self.notify(ClientEvent::ProjectUpdated(project_id));
+        true
+    }
+
+    /// **Forget a project.** The recordings its takes named are left exactly
+    /// where they are; the next reap is what notices nothing names them any
+    /// more, and only if nothing else does.
+    pub(crate) fn remove_project(&self, project_id: ProjectId) -> bool {
+        if self.inner.projects.lock().remove(&project_id).is_none() {
+            return false;
+        }
+
+        self.notify(ClientEvent::ProjectRemoved(project_id));
+        true
+    }
+
+    /// **Every recording something still names**, which is what keeps its file
+    /// from being set aside by the next reap.
+    ///
+    /// Live takes and the edit history are the obvious two. Saved projects are
+    /// the third and are not optional: without them, saving a project and then
+    /// clearing the timeline would retire the audio that project is made of,
+    /// and the project would open to takes with nothing to play.
     fn recording_references(&self) -> HashSet<RecordingId> {
         let mut named = {
             let tracks = self.inner.tracks.lock();
@@ -3794,6 +4061,11 @@ impl<'a> SharedState<'a> {
                 .collect()
         };
         self.inner.undo.lock().recordings(&mut named);
+
+        for project in self.inner.projects.lock().values() {
+            project.recordings(&mut named);
+        }
+
         named
     }
 

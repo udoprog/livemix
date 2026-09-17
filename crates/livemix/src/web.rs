@@ -29,6 +29,15 @@ use crate::{Shared, SharedClient, SpectraFrame};
 
 mod moving;
 
+/// When a project is being saved, in epoch milliseconds -- zero where the clock
+/// cannot be read, which the library draws as unknown rather than as 1970.
+fn project_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 fn history_outcome(refusal: Option<api::ActionRefusal>) -> api::RecordingHistoryOutcome {
     match refusal {
         None => api::RecordingHistoryOutcome::Succeeded,
@@ -1365,6 +1374,23 @@ async fn handler(
                 ClientEvent::RecordingReapChanged(file, problem) => {
                     server.broadcast(api::StateEvent::RecordingReapUpdated(
                         api::RecordingReapEvent { file, problem },
+                    ))?;
+                }
+                ClientEvent::ProjectUpdated(project_id) => {
+                    let Some(listed) = shared
+                        .projects()
+                        .lock()
+                        .get(&project_id)
+                        .map(shared::Project::listed)
+                    else {
+                        continue;
+                    };
+
+                    server.broadcast(api::StateEvent::ProjectUpdated(listed))?;
+                }
+                ClientEvent::ProjectRemoved(project_id) => {
+                    server.broadcast(api::StateEvent::ProjectRemoved(
+                        api::ProjectRemovedEvent { project_id },
                     ))?;
                 }
                 ClientEvent::TransportChanged => {
@@ -3214,6 +3240,53 @@ impl ws::Handler for MyHandler {
                 .await
                 .unwrap_or_default();
                 outgoing.write(response);
+            }
+            api::Request::Projects => {
+                if incoming.read::<api::ProjectsRequest>().is_none() {
+                    return Ok(());
+                }
+
+                outgoing.write(api::ProjectsResponse {
+                    projects: shared.listed_projects(),
+                });
+            }
+            api::Request::SaveProject => {
+                let Some(request) = incoming.read::<api::SaveProjectRequest>() else {
+                    return Ok(());
+                };
+
+                let project_id = shared
+                    .save_project(&request.name, project_now())
+                    .unwrap_or_default();
+
+                outgoing.write(api::SaveProjectResponse { project_id });
+            }
+            api::Request::OpenProject => {
+                let Some(request) = incoming.read::<api::OpenProjectRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(api::ProjectResponse {
+                    ok: shared.open_project(request.project_id),
+                });
+            }
+            api::Request::RenameProject => {
+                let Some(request) = incoming.read::<api::RenameProjectRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(api::ProjectResponse {
+                    ok: shared.rename_project(request.project_id, &request.name),
+                });
+            }
+            api::Request::RemoveProject => {
+                let Some(request) = incoming.read::<api::RemoveProjectRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(api::ProjectResponse {
+                    ok: shared.remove_project(request.project_id),
+                });
             }
             api::Request::RevealRetiredTakes => {
                 if incoming.read::<api::RevealRetiredTakesRequest>().is_none() {
