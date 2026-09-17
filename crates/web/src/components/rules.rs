@@ -338,23 +338,52 @@ impl Rules {
 
     /// What the window is narrowed *to*: how the narrowing reads, what the thing
     /// is called, and the colour it is drawn in everywhere else.
+    ///
+    /// A narrowing whose subject has since been removed still says so rather
+    /// than falling silent. The bar is this window's only way back to every
+    /// rule, and a window narrowed to a port that was unplugged is exactly
+    /// when somebody needs it.
     fn narrowed(&self, ctx: &Context<Self>) -> Option<(&'static str, String, Style)> {
+        let gone = || {
+            (
+                "rules-showing-gone",
+                self.l10n.text("rules-showing-gone-name").to_string(),
+                Style::EMPTY,
+            )
+        };
+
         let port_chip = |key, id| {
             let ports = self.global.ports().borrow();
-            let port = ports.get(&id)?;
-            Some((key, port.name.clone(), port.style))
+
+            match ports.get(&id) {
+                Some(port) => (key, port.name.clone(), port.style),
+                None => gone(),
+            }
         };
 
         match ctx.props().filter {
             RulesFilter::All => None,
-            RulesFilter::Port(id) => port_chip("rules-showing-port", id),
+            RulesFilter::Port(id) => Some(port_chip("rules-showing-port", id)),
             RulesFilter::Link(id) => {
-                let port = self.global.graph_links().borrow().get(&id)?.port;
-                port_chip("rules-showing-link", port)
+                let port = self
+                    .global
+                    .graph_links()
+                    .borrow()
+                    .get(&id)
+                    .map(|gl| gl.port);
+
+                Some(match port {
+                    Some(port) => port_chip("rules-showing-link", port),
+                    None => gone(),
+                })
             }
             RulesFilter::Device(id) => {
                 let nodes = self.global.graph_nodes().borrow();
-                let node = nodes.get(&id)?;
+
+                let Some(node) = nodes.get(&id) else {
+                    return Some(gone());
+                };
+
                 let published = node.name().unwrap_or_default();
 
                 Some((

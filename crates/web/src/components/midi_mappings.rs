@@ -5,9 +5,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    BarHost, Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, EntityTable,
-    FilterBar, LineMeter, Note, RelatedItem, RelatedToolbar, Select, Switch, controllers, mcu,
-    midi_mapping_config,
+    Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, EntityTable, FilterBar,
+    LineMeter, Note, Select, Switch, controllers, mcu, midi_mapping_config,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -143,16 +142,6 @@ pub(crate) struct Props {
     /// than held here, so it survives a layout the way a routing filter does.
     #[prop_or_default]
     pub(crate) only: Option<api::ControllerId>,
-    /// The window's clear-filter square, when `only` is narrowing the
-    /// mappings shown. Built by the window manager.
-    #[prop_or_default]
-    pub(crate) tools: Vec<RelatedItem>,
-    /// The place the window's chrome leaves for this page's menus, inside the
-    /// one band it draws above the page. Held by the window manager, which
-    /// alone owns that band. Empty where this page is not standing in a
-    /// window, and the row then draws a band of its own.
-    #[prop_or_default]
-    pub(crate) menus: BarHost,
 }
 
 impl Component for MidiMappings {
@@ -567,12 +556,6 @@ impl Component for MidiMappings {
 
         html! {
             <div class="form">
-                <RelatedToolbar
-                    label={self.l10n.text("window-tools-label")}
-                    host={ctx.props().menus.clone()}
-                    items={ctx.props().tools.clone()}
-                />
-
                 if let Some(only) = narrowed {
                     <FilterBar
                         label={self.l10n.text("midi-filtered")}

@@ -304,29 +304,17 @@ impl WindowManager {
             WindowKind::Keyboard => html! { <Keyboard /> },
             WindowKind::Player => self.player_body(ctx),
             WindowKind::Library => html! { <Library menus={self.page_menus(id)} /> },
-            WindowKind::Midi(only) => html! {
-                <MidiMappings
-                    {only}
-                    menus={self.page_menus(id)}
-                    tools={self.filter_tools(ctx, kind)}
-                />
-            },
+            WindowKind::Midi(only) => html! { <MidiMappings {only} /> },
             WindowKind::MidiMapping(id) => html! { <MidiMappingConfig {id} /> },
             WindowKind::MidiMonitor(only) => html! {
                 <MidiMonitor {only} menus={self.page_menus(id)} />
             },
-            WindowKind::Controllers(only) => html! {
-                <Controllers
-                    {only}
-                    menus={self.page_menus(id)}
-                    tools={self.filter_tools(ctx, kind)}
-                />
-            },
+            WindowKind::Controllers(only) => html! { <Controllers {only} /> },
             WindowKind::Rules(rules) => html! {
                 <Rules
                     filter={rules}
                     menus={self.page_menus(id)}
-                    tools={self.inspecting_tools(ctx, kind)}
+                    tools={vec![self.inspector_item(ctx)]}
                 />
             },
             WindowKind::Raw(target) => html! {
@@ -819,10 +807,12 @@ impl WindowManager {
         }
     }
 
-    /// The related-toolbar squares for [`Routing`] and [`Rules`], the two
-    /// windows that also offer the inspector: a fixed inspector square, plus
-    /// a clear-filter square when `id` is showing a part rather than the
-    /// whole.
+    /// The related-toolbar squares for [`Routing`]: a fixed inspector square,
+    /// plus a clear-filter square when `id` is showing a part rather than the
+    /// whole. Routing states its narrowing nowhere else, so the square is its
+    /// only way out. [`Rules`] offers the inspector too but says what it is
+    /// narrowed to in a filter bar, and the way out belongs on that line, so
+    /// it stands the inspector square alone.
     fn inspecting_tools(&self, ctx: &Context<Self>, id: WindowKind) -> Vec<RelatedItem> {
         let clear = id
             .unfiltered()

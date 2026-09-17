@@ -8,8 +8,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    BarHost, ColorSelect, ConfigTarget, Confirm, ControllerMenu, EntityTable, FilterBar, LineMeter,
-    Meter, ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Toggle, form,
+    ColorSelect, ConfigTarget, Confirm, ControllerMenu, EntityTable, FilterBar, LineMeter, Meter,
+    ProtocolSelect, SampleSource, Toggle, form,
 };
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
@@ -384,16 +384,6 @@ pub(crate) struct Props {
     /// than held here, so it survives a layout.
     #[prop_or_default]
     pub(crate) only: Option<ControllerId>,
-    /// The window's clear-filter square, when `only` is narrowing the
-    /// controllers shown. Built by the window manager.
-    #[prop_or_default]
-    pub(crate) tools: Vec<RelatedItem>,
-    /// The place the window's chrome leaves for this page's menus, inside the
-    /// one band it draws above the page. Held by the window manager, which
-    /// alone owns that band. Empty where this page is not standing in a
-    /// window, and the row then draws a band of its own.
-    #[prop_or_default]
-    pub(crate) menus: BarHost,
 }
 
 impl Component for Controllers {
@@ -624,11 +614,6 @@ impl Component for Controllers {
 
         html! {
             <div class="form">
-                <RelatedToolbar
-                    label={self.l10n.text("window-tools-label")}
-                    host={ctx.props().menus.clone()}
-                    items={ctx.props().tools.clone()}
-                />
                 if let Some(only) = only {
                     <FilterBar
                         label={self.l10n.text("midi-filtered")}

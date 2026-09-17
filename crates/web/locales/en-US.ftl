@@ -2009,6 +2009,8 @@ rules-filter-port = Show only this port's rules
 rules-showing-port = Rules on
 rules-showing-device = Rules reaching
 rules-showing-link = One rule on
+rules-showing-gone = Narrowed to
+rules-showing-gone-name = something that has been removed
 rules-link-failed = The device refused this connection. Press the button beside it to try again. See Log for why.
 
 ## Graph inspector (inspector.rs)
