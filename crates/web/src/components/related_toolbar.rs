@@ -9,10 +9,39 @@
 //! populated by whoever is editing. What a button names is settled by the
 //! window that stands it, not by this row.
 //!
-//! One of those buttons can carry text instead of standing bare, for a control
-//! whose current answer has to be readable without hovering it -- the tracks
-//! editor's project bar is the one that does. It is still this row's shape and
-//! this row's press; only the width gives.
+//! # When a button wears text
+//!
+//! A button is a square glyph. It wears text only where a glyph cannot carry
+//! what the button means, which is two cases:
+//!
+//! * It opens a menu. What is inside a menu cannot be guessed from a picture,
+//!   so the button says its name instead. Every button in the app that opens
+//!   one wears its name, without exception.
+//! * It is a toggle whose glyph does not name its subject. Traffic's `Raw
+//!   MIDI` and `Follow` wear their names for that reason; a toggle whose glyph
+//!   names itself stays bare, as the mixer's pencil does.
+//!
+//! Everything else is a bare glyph. A plain press onto another window says the
+//! whole of itself in its tooltip, and the row stays a row of squares. Text is
+//! still this row's shape and this row's press; only the width gives.
+//!
+//! A button showing words is named to a reader by those words. A bare one is
+//! named by its tooltip, which is the only name it has.
+//!
+//! # What a state looks like
+//!
+//! `pressed` wears the lit ground every control on this desk wears when it is
+//! on, so that "on" is one picture rather than one per widget. `disabled` dims
+//! the button and withholds the press. Each reads clearly against a plain
+//! square and against the other.
+//!
+//! `danger` is set by nothing that reaches this row: the one item asking for
+//! it is drawn as a menu row instead. It is also a trap for whoever stands the
+//! first one here, because `[aria-pressed]` outranks `.btn-danger` and the lit
+//! ground defaults to the primary colour -- so an armed danger square would
+//! drop the one colour on this desk that means a thing cannot be undone. A
+//! square wanting both should reach for the `.active` class, which lights a
+//! block in its own colour.
 
 use web_sys::MouseEvent;
 use yew::prelude::*;
@@ -130,6 +159,16 @@ fn related_button(item: &RelatedItem) -> Html {
     let live = !item.disabled;
     let onpress = item.onpress.clone();
 
+    // A button that shows words is named by them. Naming it by its tooltip
+    // instead would leave the name a reader can see out of the name a reader
+    // is told, so somebody driving by voice could not ask for the button in
+    // front of them. A bare glyph has no words to be named by and keeps the
+    // tooltip as its name, and so does one whose label came through empty.
+    let named = item
+        .label
+        .as_ref()
+        .is_some_and(|label| !label.trim().is_empty());
+
     html! {
         <button
             ref={item.node_ref.clone()}
@@ -144,7 +183,7 @@ fn related_button(item: &RelatedItem) -> Html {
             aria-disabled={item.disabled.then(|| said(true))}
             data-test={item.test}
             title={item.tooltip.clone()}
-            aria-label={item.tooltip.clone()}
+            aria-label={(!named).then(|| item.tooltip.clone())}
             aria-pressed={item.pressed.map(said)}
             aria-haspopup={item.opens.then_some(AttrValue::from("menu"))}
             onclick={live.then_some(onpress)}

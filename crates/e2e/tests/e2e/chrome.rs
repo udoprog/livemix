@@ -18,10 +18,11 @@ const DOCKED: (u32, u32) = (1600, 1000);
 /// A width no window docks at, for the same window seen without its wrap.
 const WIDE: (u32, u32) = (2400, 1000);
 
-/// A strip's own settings, the densest window that stands a toolbar and the
-/// only one whose toolbar carries the danger square. Its page's menus were
-/// moved into the window's band, so that square now stands in the chrome
-/// beside the window's own menu, and the confirm it arms hangs from it there.
+/// A strip's own settings, the densest window that stands a toolbar. Its
+/// page's menus were moved into the window's band, so its File menu stands in
+/// the chrome beside the window's own menu, and the confirm arms from there.
+/// The removal it used to stand as a danger square of its own is a row inside
+/// that File menu now, so no band in the app draws a danger square.
 const CONFIG: &str = "[data-window='config']";
 
 /// The mixer itself, whose band stands directly above the edit bar -- the one
@@ -74,9 +75,11 @@ const SESSION_CONFIGURE: &str = "[data-test='session-configure']";
 /// window's own bar existed.
 const CONTROLLERS: &str = "[data-window='controllers']";
 
-/// The traffic window, whose page bar carries two menus and two switches -- the
-/// only toolbar in the app that stands a labelled control next to a bare one,
-/// and so the one that says whether a switch still reads as a switch there.
+/// The traffic window, whose page bar carries two menus and two switches and
+/// wears a name on every one of them -- the one band where nothing stands
+/// bare, and so the one that says whether a switch still reads as a switch
+/// among menus. The mixer's band and a surface's are the mixed ones, a named
+/// menu beside bare glyphs.
 const MONITOR: &str = "[data-window='midi-monitor']";
 
 /// The mappings and the raw payload, the other two windows whose band stands a
@@ -1125,6 +1128,73 @@ pub async fn a_help_bubble_is_held_inside_the_window_that_raised_it(
             window.x + window.width
         );
     }
+
+    Ok(())
+}
+
+/// The two buttons in a strip settings window's band that show words -- the
+/// page's File menu and the window's own -- and one that shows none.
+const SHOWS_WORDS: [&str; 2] = ["config-file", "window-bar-menu"];
+const SHOWS_NO_WORDS: &str = "config-related-raw";
+
+/// **A band button is named by the words it shows, and only a bare glyph is
+/// named by its tooltip.** The row carries both kinds at once: a menu wears
+/// its name because a picture cannot say what is inside one, and a plain press
+/// stands bare because its tooltip says the whole of it.
+///
+/// Naming a button that shows words by its tooltip instead leaves the name a
+/// reader can see out of the name a reader is told, which is the name somebody
+/// driving this desk by voice has to ask for. A bare glyph has no words to be
+/// named by, so there the tooltip is the name and has to stay one.
+#[tracing::instrument(skip_all)]
+pub async fn a_band_button_is_named_by_the_words_it_shows(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.wait_count(CONFIG, 1).await?;
+
+    for test in SHOWS_WORDS {
+        let button = driver
+            .find_one_by(&format!("{CONFIG} [data-test='{test}']"))
+            .await?;
+
+        let shown = button.text().await?;
+        let named = button.attr("aria-label").await?;
+
+        ensure!(
+            !shown.trim().is_empty(),
+            "{test} shows no words, so it has nothing to be named by"
+        );
+
+        ensure!(
+            named.is_empty(),
+            "{test} shows {shown:?} but is named {named:?} over the top of it"
+        );
+
+        ensure!(
+            !button.attr("title").await?.is_empty(),
+            "{test} lost the tooltip that says what it opens"
+        );
+    }
+
+    let bare = driver
+        .find_one_by(&format!("{CONFIG} [data-test='{SHOWS_NO_WORDS}']"))
+        .await?;
+
+    let tooltip = bare.attr("title").await?;
+
+    ensure!(
+        bare.text().await?.trim().is_empty(),
+        "{SHOWS_NO_WORDS} has grown words, so this is no longer the bare case"
+    );
+
+    ensure!(
+        !tooltip.is_empty() && bare.attr("aria-label").await? == tooltip,
+        "a bare glyph is not named by its tooltip, which is the only name it has"
+    );
 
     Ok(())
 }
