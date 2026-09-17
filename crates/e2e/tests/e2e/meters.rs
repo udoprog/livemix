@@ -1,5 +1,6 @@
 //! What a meter says, as opposed to where it stands.
 
+use crate::settings::APPEARANCE_PAGE;
 use e2e::prelude::*;
 
 /// The mixer's Edit toggle, and the press that makes a port while unlocked.
@@ -82,7 +83,7 @@ pub async fn fixed_meter_colors_survive_theme_changes(
     driver.wait_count(STRIP_AUDIO_BARS, 2).await?;
     driver.wait_count(STRIP_MIDI_BARS, 1).await?;
     driver.open_window("toolbar-settings").await?;
-    driver.choose("settings-tab", "appearance").await?;
+    driver.choose("settings-tab", APPEARANCE_PAGE).await?;
     let mut previous = None;
 
     for theme in ["light", "dark"] {

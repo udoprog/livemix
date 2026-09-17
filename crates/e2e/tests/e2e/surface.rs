@@ -1,5 +1,6 @@
 //! The control surface: a grid of live references to controls living elsewhere.
 
+use crate::settings::APPEARANCE_PAGE;
 use e2e::TestDriver;
 use e2e::prelude::*;
 
@@ -1451,7 +1452,7 @@ pub async fn a_rotary_keeps_unfilled_travel_visible_in_both_themes(
     ensure!(at_zero.0 == at_zero.1, "the neutral knob has no filled arc");
 
     driver.open_window("toolbar-settings").await?;
-    driver.choose("settings-tab", "appearance").await?;
+    driver.choose("settings-tab", APPEARANCE_PAGE).await?;
     for theme in ["light", "dark"] {
         driver.choose("theme", theme).await?;
         driver
@@ -1713,7 +1714,7 @@ pub async fn the_bins_glyph_reads_against_the_bin_under_the_pointer(
     driver.wait_count(SURFACE_REMOVE, 1).await?;
 
     driver.open_window("toolbar-settings").await?;
-    driver.choose("settings-tab", "appearance").await?;
+    driver.choose("settings-tab", APPEARANCE_PAGE).await?;
 
     for theme in ["light", "dark"] {
         driver.choose("theme", theme).await?;

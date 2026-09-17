@@ -1,5 +1,6 @@
 //! The analyzer, and the one press that puts it on screen.
 
+use crate::settings::APPEARANCE_PAGE;
 use e2e::prelude::*;
 
 /// The mixer's Edit toggle and the press that makes an input port while the
@@ -439,7 +440,7 @@ pub async fn the_plots_readout_is_drawn_for_its_scrim_and_not_for_the_desk(
     driver.snapshot("rta-panel").await?;
 
     driver.open_window("toolbar-settings").await?;
-    driver.choose("settings-tab", "appearance").await?;
+    driver.choose("settings-tab", APPEARANCE_PAGE).await?;
 
     let mut inks = Vec::new();
 

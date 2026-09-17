@@ -363,6 +363,7 @@ e2e::harness! {
         neither_desk_is_one_flat_sheet(desk),
         the_toolbar_shows_what_the_appearance_page_says,
         the_settings_pages_stand_open_when_there_is_room,
+        the_rail_offers_exactly_the_pages_the_suite_presses,
         an_opened_window_lands_in_the_centre_or_on_the_right,
         a_reset_forgets_where_a_window_was_put,
         every_gesture_is_listed_and_a_search_narrows_it,

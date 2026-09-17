@@ -1,6 +1,7 @@
 //! The DSP window: two charts on one set of columns, and everything else folded
 //! away until it is asked for.
 
+use crate::settings::APPEARANCE_PAGE;
 use e2e::prelude::*;
 
 /// **The toolbar's own indicator**, which is one way into this window: it
@@ -446,7 +447,7 @@ pub async fn the_charts_average_is_drawn_for_the_desk_it_stands_on(
     driver.wait_count(AVERAGE, 1).await?;
 
     driver.open_window("toolbar-settings").await?;
-    driver.choose("settings-tab", "appearance").await?;
+    driver.choose("settings-tab", APPEARANCE_PAGE).await?;
 
     let mut inks = Vec::new();
 

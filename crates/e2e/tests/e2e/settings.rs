@@ -20,7 +20,7 @@ const TAB_BUTTON: &str = "[data-test='settings-tab']";
 
 /// The analyzer page, its range row, and the field in that row's menu for a
 /// depth none of the offered ones is.
-const ANALYZER_PAGE: &str = "analyzer";
+pub(crate) const ANALYZER_PAGE: &str = "analyzer";
 const ANALYZER_RANGE: &str = "[data-test='analyzer-range']";
 const ANALYZER_RANGE_CUSTOM: &str = "[data-test='analyzer-range-custom']";
 
@@ -29,12 +29,48 @@ const ANALYZER_RANGE_CUSTOM: &str = "[data-test='analyzer-range-custom']";
 /// asserts is what the page shows, and a count taken from the code under test
 /// would agree with it however wrong both were.
 const RANGE_CHOICES: usize = 5;
-const SOLO_PAGE: &str = "solo";
-const APPEARANCE_PAGE: &str = "appearance";
-const TRACKS_PAGE: &str = "tracks";
+pub(crate) const SOLO_PAGE: &str = "solo";
+pub(crate) const APPEARANCE_PAGE: &str = "appearance";
+pub(crate) const TRACKS_PAGE: &str = "tracks";
 /// Which stack livemix runs on and what its buffers are doing, which is one page
 /// because the second is only answerable once the first is. It was two.
-const AUDIO_PAGE: &str = "audio";
+pub(crate) const AUDIO_PAGE: &str = "audio";
+
+/// The pages no test reaches yet. The rest of the rail is named further down,
+/// each beside the selectors of its own page, and gathered by the run below.
+pub(crate) const STARTUP_PAGE: &str = "startup";
+pub(crate) const NETWORK_PAGE: &str = "network";
+pub(crate) const STRIP_TEMPLATES_PAGE: &str = "strip-templates";
+
+/// **Every page the rail offers, which is the list the frontend is held to.**
+///
+/// A page is pressed by this key from eight modules, and none of them can see
+/// where the key comes from: the frontend's `SettingsTab::test_name` is
+/// private to that crate. So a rename there moves the page out from under all
+/// of them at once, and it did -- 01c00cd2 renamed Layout to Appearance and
+/// left eleven presses in seven files asking for a page that no longer
+/// answered, four failing and seven waiting their turn.
+///
+/// Written out by hand, and that is the point rather than an omission: a list
+/// read from the code under test would agree with it however wrong both were,
+/// which is the same reason `RANGE_CHOICES` above is a number rather than an
+/// import. This is the one place the suite says which pages it believes in,
+/// and [`the_rail_offers_exactly_the_pages_the_suite_presses`] is where the
+/// frontend has to agree.
+pub(crate) const ALL_PAGES: [&str; 12] = [
+    METERS_PAGE,
+    ANALYZER_PAGE,
+    SOLO_PAGE,
+    AUDIO_PAGE,
+    TRACKS_PAGE,
+    RETIRED_PAGE,
+    SERVER_PAGE,
+    NETWORK_PAGE,
+    STARTUP_PAGE,
+    APPEARANCE_PAGE,
+    STRIP_TEMPLATES_PAGE,
+    SHORTCUTS_PAGE,
+];
 
 /// The backend chooser, and the line under the buffer section's heading which
 /// says which backend that section is describing.
@@ -605,7 +641,7 @@ pub async fn the_edit_window_draws_the_same_tap_button(
 /// The meters page, and the two runs of answers that say what a level is read
 /// against: how much room a mix is worked with under full scale, and where a
 /// meter stops drawing anything at all.
-const METERS_PAGE: &str = "meters";
+pub(crate) const METERS_PAGE: &str = "meters";
 /// The one button each of those rows answers with, and the list behind it.
 const HEADROOM: &str = "[data-test='meters-headroom']";
 const SILENCE: &str = "[data-test='meters-silence']";
@@ -928,7 +964,7 @@ pub async fn neither_desk_is_one_flat_sheet(
 }
 
 /// The Address page, and the press that makes this machine a satellite.
-const SERVER_PAGE: &str = "server";
+pub(crate) const SERVER_PAGE: &str = "server";
 const SATELLITE: &str = "[data-test='server-satellite']";
 const SERVER_APPLY: &str = "[data-test='server-apply']";
 
@@ -1221,7 +1257,7 @@ pub async fn the_toolbar_shows_what_the_appearance_page_says(
 
 /// The page listing what the reaping pass has set aside, and the presses that
 /// remove them for good.
-const RETIRED_PAGE: &str = "retired";
+pub(crate) const RETIRED_PAGE: &str = "retired";
 const RETIRED_TABLE: &str = "[data-test='retired-table']";
 const RETIRED_ROW: &str = "[data-test='retired-row']";
 const RETIRED_EMPTY: &str = "[data-test='retired-table'] .entity-empty";
@@ -1312,7 +1348,7 @@ pub async fn a_set_aside_take_is_listed_with_the_way_to_remove_it(
 
 /// The catalogue of keys and gestures: the whole list, one search field, and
 /// the line that stands where nothing matches.
-const SHORTCUTS_PAGE: &str = "shortcuts";
+pub(crate) const SHORTCUTS_PAGE: &str = "shortcuts";
 const SHORTCUTS_ROW: &str = "[data-test='shortcuts-table'] .entity-row";
 const SHORTCUTS_GROUP: &str = "[data-test='shortcuts-table'] .entity-heading";
 const SHORTCUTS_SEARCH: &str = "[data-test='shortcuts-search']";
@@ -1548,6 +1584,61 @@ pub async fn a_controllers_colour_is_chosen_on_its_own_row(
         .await?;
 
     driver.close_menu().await?;
+
+    Ok(())
+}
+
+/// **The rail offers exactly the pages the suite believes in, and no others.**
+///
+/// Eight modules reach a settings page by its key, and a key is a bare string
+/// on their side: nothing they can write will fail to compile when the
+/// frontend renames one. What broke once was a rename with the suite left
+/// behind; what this holds is the other direction too, since an exact set
+/// notices a page ARRIVING that no test knows about as readily as one leaving.
+///
+/// The count is already pinned next door, in
+/// [`the_settings_pages_stand_open_when_there_is_room`], which asserts twelve
+/// options. Twelve is what stayed true through the rename that broke eleven
+/// presses, which is why this asks WHICH rather than how many.
+#[tracing::instrument(skip_all)]
+pub async fn the_rail_offers_exactly_the_pages_the_suite_presses(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.open_choices(SETTINGS_TAB).await?;
+
+    let mut offered = driver
+        .find_all_attrs("[data-test='select-option']", "data-choice")
+        .await?;
+
+    let mut believed = ALL_PAGES.map(str::to_owned).to_vec();
+
+    // Compared as sets: the rail's order is a matter of taste and every one of
+    // those eight modules presses by key rather than by place, so a reshuffle
+    // is not something to fail over. Arriving and leaving are.
+    offered.sort();
+    believed.sort();
+
+    let missing = believed
+        .iter()
+        .filter(|page| !offered.contains(page))
+        .cloned()
+        .collect::<Vec<_>>();
+
+    let unknown = offered
+        .iter()
+        .filter(|page| !believed.contains(page))
+        .cloned()
+        .collect::<Vec<_>>();
+
+    ensure!(
+        missing.is_empty() && unknown.is_empty(),
+        "the rail and the suite disagree about the pages: \
+         the suite presses {missing:?}, which the rail does not offer, \
+         and the rail offers {unknown:?}, which no test here knows about"
+    );
 
     Ok(())
 }

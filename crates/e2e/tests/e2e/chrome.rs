@@ -9,6 +9,7 @@
 //! The window's bar is also asserted rather than only looked at, since what it
 //! carries is a menu whose rows come and go with the window they are about.
 
+use crate::settings::APPEARANCE_PAGE;
 use anyhow::{Context, Result, bail, ensure};
 use e2e::{Session, TestDriver};
 
@@ -208,7 +209,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
 
     for theme in ["dark", "light"] {
         driver.open_window("toolbar-settings").await?;
-        driver.choose("settings-tab", "appearance").await?;
+        driver.choose("settings-tab", APPEARANCE_PAGE).await?;
         driver.choose("theme", theme).await?;
         driver
             .wait_until("the chosen theme to apply", async || {
@@ -550,7 +551,7 @@ pub async fn a_narrowed_windows_band_is_the_windows_own_chrome(
 
     for theme in ["dark", "light"] {
         driver.open_window("toolbar-settings").await?;
-        driver.choose("settings-tab", "appearance").await?;
+        driver.choose("settings-tab", APPEARANCE_PAGE).await?;
         driver.choose("theme", theme).await?;
         driver
             .wait_until("the chosen theme to apply", async || {
@@ -982,7 +983,7 @@ pub async fn a_narrowed_window_offers_one_way_out(
 
     for theme in ["dark", "light"] {
         driver.open_window("toolbar-settings").await?;
-        driver.choose("settings-tab", "appearance").await?;
+        driver.choose("settings-tab", APPEARANCE_PAGE).await?;
         driver.choose("theme", theme).await?;
         driver
             .wait_until("the chosen theme to apply", async || {
@@ -1054,7 +1055,7 @@ pub async fn the_inspectors_view_menu_stands_beside_its_switch(
 
     for theme in ["dark", "light"] {
         driver.open_window("toolbar-settings").await?;
-        driver.choose("settings-tab", "appearance").await?;
+        driver.choose("settings-tab", APPEARANCE_PAGE).await?;
         driver.choose("theme", theme).await?;
         driver
             .wait_until("the chosen theme to apply", async || {

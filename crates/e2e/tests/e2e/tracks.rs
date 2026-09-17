@@ -8,6 +8,7 @@ mod live_recording_alignment;
 mod peaks_verification;
 mod take_player;
 mod waveform_canvas;
+use crate::settings::APPEARANCE_PAGE;
 pub use deferred_sync::a_players_bus_arrives_after_the_window_has_already_mounted;
 pub use live_recording_alignment::a_live_recording_lane_grows_and_stays_aligned_with_its_audio;
 pub use peaks_verification::a_quiet_bucket_append_preserves_the_earlier_transient;
@@ -11035,7 +11036,7 @@ async fn menus_at_a_docked_width(driver: &TestDriver) -> Result<()> {
 
     for theme in ["light", "dark"] {
         driver.open_window("toolbar-settings").await?;
-        driver.choose("settings-tab", "appearance").await?;
+        driver.choose("settings-tab", APPEARANCE_PAGE).await?;
         driver.choose("theme", theme).await?;
         driver
             .wait_until("the chosen theme to apply", async || {

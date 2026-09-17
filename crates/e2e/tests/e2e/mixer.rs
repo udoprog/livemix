@@ -1,6 +1,7 @@
 //! What one mixer shows is the mixer's own, and it is said while the mixer is
 //! unlocked.
 
+use crate::settings::APPEARANCE_PAGE;
 use e2e::prelude::*;
 
 /// The mixer's Edit toggle, in its titlebar.
@@ -5133,7 +5134,7 @@ pub async fn a_mixer_gives_its_height_to_its_strips(
 
     for theme in ["dark", "light"] {
         driver.open_window("toolbar-settings").await?;
-        driver.choose("settings-tab", "appearance").await?;
+        driver.choose("settings-tab", APPEARANCE_PAGE).await?;
         driver.choose("theme", theme).await?;
         driver
             .wait_until("the chosen theme to apply", async || {
