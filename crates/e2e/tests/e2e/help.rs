@@ -1572,3 +1572,61 @@ pub async fn a_controller_windows_squares_name_the_controller_and_its_port(
 
     Ok(())
 }
+
+/// The File button in a settings window's band, which is a menu rather than a
+/// press, and what its two menus say.
+const FILE: &str = "config-file";
+const HOLDS_THE_REMOVAL: &str = "Remove this port";
+const HOLDS_BOTH: &str = "Import audio into this track, or remove it.";
+
+/// The presses that put a lane on the timeline and open its settings: a track
+/// is the one subject whose settings window offers an import, so it is the one
+/// window where the File menu holds two rows.
+const ADD_TRACK: &str = "[data-test='add-track']";
+const TRACK_PICK: &str = "[data-test='track-pick']";
+const LANE_HEAD: &str = "[data-test='lane-head']";
+const LANE_SETTINGS: &str = "[data-test='lane-menu-settings']";
+
+/// **A settings window's File menu names the rows it holds, and not the rows
+/// another window's would hold.** Only a track can be imported into, so on a
+/// port the menu is the removal alone -- and it used to offer to import audio
+/// into a track there, naming both a row that was absent and a thing the
+/// window was not about.
+///
+/// The removal's own row is where that sentence comes from now, which is why
+/// the port reads exactly as the row inside it does.
+#[tracing::instrument(skip_all)]
+pub async fn a_file_menu_names_only_the_rows_it_holds(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.wait_count(CONFIG_WINDOW, 1).await?;
+    driver.wait_texts(CONFIG_TITLE, ["Edit: Ch 1"]).await?;
+
+    let reads = hint_of(driver, FILE).await?;
+
+    ensure!(
+        reads == HOLDS_THE_REMOVAL,
+        "a port window's File menu says {reads:?} rather than {HOLDS_THE_REMOVAL:?}"
+    );
+
+    driver.open_window("toolbar-tracks").await?;
+    driver.press_nth(ADD_TRACK, 0).await?;
+    driver.press_nth(TRACK_PICK, 0).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    driver.context_press_nth(LANE_HEAD, 0).await?;
+    driver.press_nth(LANE_SETTINGS, 0).await?;
+
+    driver
+        .wait_until(
+            "the settings window to retarget onto the track",
+            async || Ok(hint_of(driver, FILE).await? == HOLDS_BOTH),
+        )
+        .await?;
+
+    Ok(())
+}

@@ -1312,7 +1312,10 @@ settings-file-hint = Reset the window arrangement.
 midi-config-file = File
 midi-config-file-hint = Forget this mapping.
 session-file-hint = Remove this session.
-config-file-hint = Import audio into this track, and remove what this window is set up to edit.
+# A track's menu, the one that holds both rows. Where the menu holds the
+# removal alone the button carries that row's own hint instead, so it can never
+# offer a row the window does not have.
+config-file-import-remove-hint = Import audio into this track, or remove it.
 config-remove = Remove
 config-remove-prompt = Remove?
 config-remove-hint = Remove this { $noun }

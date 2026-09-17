@@ -1858,14 +1858,21 @@ impl Config {
     /// something it cannot remove and cannot import into does not grow an
     /// empty menu.
     fn file_item(&self, ctx: &Context<Self>) -> Option<RelatedItem> {
-        if !self.imports(ctx) && ctx.props().remove.is_none() {
-            return None;
-        }
+        // The hint names the rows the menu actually holds, rather than every
+        // row the menu can ever hold: only a track imports, so on everything
+        // else the removal stands alone and the button says what that one row
+        // says. Taking the row's own words rather than a noun of its own is
+        // what keeps the two from drifting apart.
+        let tooltip = match (self.imports(ctx), ctx.props().remove.as_ref()) {
+            (true, _) => self.l10n.text("config-file-import-remove-hint"),
+            (false, Some(remove)) => remove.tooltip.clone(),
+            (false, None) => return None,
+        };
 
         Some(RelatedItem {
             test: "config-file",
             icon: "document",
-            tooltip: self.l10n.text("config-file-hint"),
+            tooltip,
             label: Some(self.l10n.text("config-file")),
             opens: true,
             node_ref: self.file_anchor(ctx),

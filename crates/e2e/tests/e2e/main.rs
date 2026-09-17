@@ -649,6 +649,7 @@ e2e::harness! {
         a_settings_windows_toolbar_stands_in_the_manual(tutorial),
         each_related_square_names_what_its_own_press_opens(desk),
         a_controller_windows_squares_name_the_controller_and_its_port(controllers),
+        a_file_menu_names_only_the_rows_it_holds(desk),
     },
     keyboard::{
         the_page_marker_goes_when_the_last_mix_view_does,
