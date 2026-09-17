@@ -2477,6 +2477,8 @@ pub enum StateEvent {
     ProjectUpdated(LibraryProject),
     #[musli(Text, name = "project-removed")]
     ProjectRemoved(ProjectRemovedEvent),
+    #[musli(Text, name = "current-project-updated")]
+    CurrentProjectUpdated(CurrentProjectEvent),
 }
 
 impl StateEvent {
@@ -2541,6 +2543,7 @@ impl StateEvent {
             StateEvent::PersistUpdated(_) => "persist-updated",
             StateEvent::ProjectUpdated(_) => "project-updated",
             StateEvent::ProjectRemoved(_) => "project-removed",
+            StateEvent::CurrentProjectUpdated(_) => "current-project-updated",
         }
     }
 }
@@ -3417,4 +3420,30 @@ impl From<Result<(), ProjectRefusal>> for ProjectResponse {
 #[derive(Debug, Encode, Decode)]
 pub struct ProjectRemovedEvent {
     pub project_id: ProjectId,
+}
+
+/// **Save over the project that is open, without being told which one it is.**
+///
+/// The desk saves by identifier rather than by name, so a project that was
+/// renamed since it was opened is still the one written over; saving by name
+/// would quietly mint a second project under the old name instead.
+#[derive(Debug, Encode, Decode)]
+pub struct SaveCurrentProjectRequest;
+
+/// Ask which project is open.
+#[derive(Debug, Encode, Decode)]
+pub struct CurrentProjectRequest;
+
+/// Which project is open, or `None` when the timeline came from nowhere: a
+/// fresh desk, or one whose project was removed out from under it.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct CurrentProjectResponse {
+    pub project: Option<LibraryProject>,
+}
+
+/// The open project changed -- another was opened, this one was saved under a
+/// new name, or the one that was open is gone.
+#[derive(Debug, Encode, Decode)]
+pub struct CurrentProjectEvent {
+    pub project: Option<LibraryProject>,
 }

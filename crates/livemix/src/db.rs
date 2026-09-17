@@ -763,7 +763,8 @@ impl Pending {
                 ClientEvent::RecordingRemoved(id) => (Key::Recording(id), Tense::Removed),
                 ClientEvent::ProjectUpdated(id) => (Key::Project(id), Tense::Present),
                 ClientEvent::ProjectRemoved(id) => (Key::Project(id), Tense::Removed),
-                ClientEvent::RecordingReapChanged(..)
+                ClientEvent::CurrentProjectChanged
+                | ClientEvent::RecordingReapChanged(..)
                 | ClientEvent::PortCarriesChanged(_)
                 | ClientEvent::PortPlayerChanged(_)
                 | ClientEvent::BusPlayerChanged(_)

@@ -149,6 +149,7 @@ pub enum ClientEvent {
     RecordingReapChanged(String, Option<api::ActionRefusal>),
     ProjectUpdated(ProjectId),
     ProjectRemoved(ProjectId),
+    CurrentProjectChanged,
     TransportChanged,
 }
 

@@ -910,6 +910,18 @@ api::define! {
         type Response<'de> = SaveProjectResponse;
     }
 
+    pub type SaveCurrentProject;
+    impl Endpoint for SaveCurrentProject {
+        impl Request for SaveCurrentProjectRequest;
+        type Response<'de> = SaveProjectResponse;
+    }
+
+    pub type CurrentProject;
+    impl Endpoint for CurrentProject {
+        impl Request for CurrentProjectRequest;
+        type Response<'de> = CurrentProjectResponse;
+    }
+
     pub type OpenProject;
     impl Endpoint for OpenProject {
         impl Request for OpenProjectRequest;

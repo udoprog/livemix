@@ -263,6 +263,7 @@ impl Shared {
                         .map(|p| (p.id, p.to_shared()))
                         .collect(),
                 ),
+                current_project: Mutex::new(None),
                 recording_problems: Mutex::new(HashMap::new()),
                 reap_problems: Mutex::new(HashSet::new()),
                 note_revision: AtomicU64::new(0),
@@ -1427,6 +1428,14 @@ pub(super) struct Inner {
     /// than inside them: a project is a copy of that state and never a part of
     /// it.
     projects: Mutex<BTreeMap<ProjectId, Project>>,
+    /// **Which project the timeline came from**, so the desk can say where it
+    /// is and save back over it without being told a name.
+    ///
+    /// Runtime state rather than stored state: it says where the live tables
+    /// were last loaded from or written to, and a desk that has just started
+    /// has not opened anything yet. `None` is the ordinary answer on a fresh
+    /// desk, and the answer again once the open project is removed.
+    current_project: Mutex<Option<ProjectId>>,
     /// Set by [`SharedState::set_recording_problem`] the moment a live
     /// take's own start, write, or finish fails, and read by
     /// [`SharedState::recording_problem`] whenever that recording syncs.

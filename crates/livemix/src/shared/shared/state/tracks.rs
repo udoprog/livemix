@@ -3879,12 +3879,84 @@ impl<'a> SharedState<'a> {
         listed
     }
 
+    /// **Which project the timeline came from**, as the library lists it.
+    ///
+    /// `None` on a desk that has not opened or saved anything yet, and again
+    /// once the project it was on is removed.
+    pub(crate) fn current_project(&self) -> Option<api::LibraryProject> {
+        let current = (*self.inner.current_project.lock())?;
+        self.inner
+            .projects
+            .lock()
+            .get(&current)
+            .map(Project::listed)
+    }
+
+    /// Say the desk is now on `project_id`, and tell the browsers when that
+    /// actually changed the answer.
+    fn set_current_project(&self, project_id: Option<ProjectId>) {
+        {
+            let mut current = self.inner.current_project.lock();
+
+            if *current == project_id {
+                return;
+            }
+
+            *current = project_id;
+        }
+
+        self.notify(ClientEvent::CurrentProjectChanged);
+    }
+
+    /// The live lanes detached, in the order they stand, which is the whole of
+    /// what a project holds.
+    fn stored_tracks(&self) -> Vec<StoredTrack> {
+        let tracks = self.inner.tracks.lock();
+        let mut ordered = tracks.values().collect::<Vec<_>>();
+        ordered.sort_by_key(|t| (t.order, t.id));
+        ordered.into_iter().map(StoredTrack::of).collect()
+    }
+
+    /// **Write the timeline back over the project it came from**, under
+    /// whatever that project is called now.
+    ///
+    /// By identifier rather than by name: the project may have been renamed
+    /// since it was opened, and saving by name would leave the renamed project
+    /// untouched and mint a second one under the old name. Nothing open means
+    /// nothing to write over, and the browser asks for a name instead.
+    pub(crate) fn save_current_project(&self, saved: u64) -> Option<ProjectId> {
+        let project_id = (*self.inner.current_project.lock())?;
+        let tracks = self.stored_tracks();
+
+        let written = {
+            let mut projects = self.inner.projects.lock();
+
+            match projects.get_mut(&project_id) {
+                Some(project) => {
+                    project.saved = saved;
+                    project.tracks = tracks;
+                    true
+                }
+                None => false,
+            }
+        };
+
+        if !written {
+            self.set_current_project(None);
+            return None;
+        }
+
+        self.notify_created(ClientEvent::ProjectUpdated(project_id));
+        Some(project_id)
+    }
+
     /// **Save what is on the timeline right now under `name`.**
     ///
     /// Saving under a name that is already taken replaces that project, which
     /// is what pressing save twice means; a new name mints a new one. A blank
     /// name is the one thing this refuses, since the library would have nothing
-    /// to call the result.
+    /// to call the result. Either way the project saved into becomes the one
+    /// the desk is on, the way saving under a new name does everywhere.
     pub(crate) fn save_project(&self, name: &str, saved: u64) -> Option<ProjectId> {
         let name = name.trim();
 
@@ -3892,12 +3964,7 @@ impl<'a> SharedState<'a> {
             return None;
         }
 
-        let tracks = {
-            let tracks = self.inner.tracks.lock();
-            let mut ordered = tracks.values().collect::<Vec<_>>();
-            ordered.sort_by_key(|t| (t.order, t.id));
-            ordered.into_iter().map(StoredTrack::of).collect()
-        };
+        let tracks = self.stored_tracks();
 
         let project_id = {
             let mut projects = self.inner.projects.lock();
@@ -3916,6 +3983,7 @@ impl<'a> SharedState<'a> {
             project_id
         };
 
+        self.set_current_project(Some(project_id));
         self.notify_created(ClientEvent::ProjectUpdated(project_id));
         Some(project_id)
     }
@@ -4003,6 +4071,7 @@ impl<'a> SharedState<'a> {
             self.as_desk().sync_strip_record(target);
         }
 
+        self.set_current_project(Some(project_id));
         Ok(())
     }
 
@@ -4039,9 +4108,19 @@ impl<'a> SharedState<'a> {
     /// **Forget a project.** The recordings its takes named are left exactly
     /// where they are; the next reap is what notices nothing names them any
     /// more, and only if nothing else does.
+    ///
+    /// Removing the project the desk is on leaves the timeline alone and says
+    /// the desk is on nothing: what is in front of somebody is still theirs to
+    /// save, it just has nowhere to go back to.
     pub(crate) fn remove_project(&self, project_id: ProjectId) -> Result<(), api::ProjectRefusal> {
         if self.inner.projects.lock().remove(&project_id).is_none() {
             return Err(api::ProjectRefusal::Missing);
+        }
+
+        let was_current = *self.inner.current_project.lock() == Some(project_id);
+
+        if was_current {
+            self.set_current_project(None);
         }
 
         self.notify(ClientEvent::ProjectRemoved(project_id));

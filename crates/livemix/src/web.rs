@@ -1393,6 +1393,13 @@ async fn handler(
                         api::ProjectRemovedEvent { project_id },
                     ))?;
                 }
+                ClientEvent::CurrentProjectChanged => {
+                    server.broadcast(api::StateEvent::CurrentProjectUpdated(
+                        api::CurrentProjectEvent {
+                            project: shared.current_project(),
+                        },
+                    ))?;
+                }
                 ClientEvent::TransportChanged => {
                     server.broadcast(transport_event(&shared))?;
                 }
@@ -3260,6 +3267,26 @@ impl ws::Handler for MyHandler {
                     .unwrap_or_default();
 
                 outgoing.write(api::SaveProjectResponse { project_id });
+            }
+            api::Request::SaveCurrentProject => {
+                if incoming.read::<api::SaveCurrentProjectRequest>().is_none() {
+                    return Ok(());
+                }
+
+                let project_id = shared
+                    .save_current_project(project_now())
+                    .unwrap_or_default();
+
+                outgoing.write(api::SaveProjectResponse { project_id });
+            }
+            api::Request::CurrentProject => {
+                if incoming.read::<api::CurrentProjectRequest>().is_none() {
+                    return Ok(());
+                }
+
+                outgoing.write(api::CurrentProjectResponse {
+                    project: shared.current_project(),
+                });
             }
             api::Request::OpenProject => {
                 let Some(request) = incoming.read::<api::OpenProjectRequest>() else {
