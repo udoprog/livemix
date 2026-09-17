@@ -135,7 +135,11 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
             .body(api::LoadTakePlayerRequest {
                 target: api::TrackTarget::Bus { id: bus_id },
                 path: file.clone().context("recorded file")?,
-                insertion: api::Insertion::PostFaderEffects,
+                // Pre-fader, because this test proves that something capturing
+                // the bus hears the player: a capture at a stage runs before any
+                // injection made at that same stage, so the default Post-FX would
+                // land downstream of every capture in the chain.
+                insertion: api::Insertion::PreFader,
             })
             .send()
             .await
@@ -211,7 +215,7 @@ async fn exercise_player(driver: &mut TestDriver, session: &mut Session, live: b
             }).await.with_context(|| format!("waiting for a growing WAV and monitor bus: monitor={monitor:?}, recording={observed:?}, track={observed_track:?}, source_carries={source_carries:?}, source_peak={source_peak}"))??;
             let monitor = monitor.context("monitor bus")?;
             let take = take.context("growing take")?;
-            let packet = handle.request().body(api::LoadTakePlayerRequest { target: api::TrackTarget::Bus { id: monitor }, path: take.file, insertion: api::Insertion::PostFaderEffects })
+            let packet = handle.request().body(api::LoadTakePlayerRequest { target: api::TrackTarget::Bus { id: monitor }, path: take.file, insertion: api::Insertion::PreFader })
                 .send().await.map_err(|e| anyhow::anyhow!("{e}"))?;
             let loaded = packet.decode_response().map_err(|e| anyhow::anyhow!("{e}"))?;
             ensure!(loaded.error.is_none(), "live load failed: {:?}", loaded.error);

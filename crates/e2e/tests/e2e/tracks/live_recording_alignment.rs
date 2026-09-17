@@ -164,7 +164,11 @@ pub async fn a_live_recording_lane_grows_and_stays_aligned_with_its_audio(
             .body(api::LoadTakePlayerRequest {
                 target: api::TrackTarget::Bus { id: bus_id },
                 path: source_file.clone(),
-                insertion: api::Insertion::PostFaderEffects,
+                // Pre-fader, because this test proves that something capturing
+                // the bus hears the player: a capture at a stage runs before any
+                // injection made at that same stage, so the default Post-FX would
+                // land downstream of every capture in the chain.
+                insertion: api::Insertion::PreFader,
             })
             .send()
             .await
