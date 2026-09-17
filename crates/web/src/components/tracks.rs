@@ -764,6 +764,11 @@ fn menu_item(
 }
 
 /// The same, as the [`Block`] itself.
+///
+/// The block fills the width of the menu and never its height. A `menu` and a
+/// `menu-group` both stack down the page, so a block left to flex along that
+/// axis loses the fixed height its glyph is a percentage of and draws nothing
+/// at all; `_context_menu.scss` holds it to its own height for that reason.
 fn menu_block(
     purpose: &'static str,
     test: &'static str,

@@ -660,7 +660,7 @@ impl Tracks {
                         oncommit={link.callback(move |name: String| Msg::RenameTake(snippet_id, name))}
                     />
 
-                    {block_row([menu_block(
+                    {menu_item(
                         "source",
                         "take-show-in-library",
                         self.l10n.text("tracks-take-library").to_string(),
@@ -671,7 +671,7 @@ impl Tracks {
                             let recording_id = recording.id;
                             link.callback(move |_: MouseEvent| Msg::ShowInLibrary(recording_id))
                         },
-                    )])}
+                    )}
                 }
 
                 if let Some(recording) = recording {
