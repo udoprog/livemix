@@ -2816,6 +2816,21 @@ insertion-pre-fader = Pre-fader
 insertion-post-fader = Post-fader
 insertion-pre-fader-fx = Pre-fader + FX
 insertion-post-fader-fx = Post-fader + FX
+# And the same eleven where a whole name will not fit: one slot of a chain, drawn
+# down the width of a mixer strip. Three characters is what the slot has room
+# for, so keep them to about that; two of these read the same in any language a
+# desk is used in, and the rest contract the name above.
+fx-tag-eq = EQ
+fx-tag-compressor = CMP
+fx-tag-expander = EXP
+fx-tag-reverb = RVB
+fx-tag-generator = GEN
+fx-tag-limiter = LIM
+fx-tag-align = ALN
+fx-tag-delay = DLY
+fx-tag-voice = VOX
+fx-tag-pitch = PIT
+fx-tag-synth = SYN
 fx-kind-eq = Equalizer
 fx-kind-compressor = Compressor
 fx-kind-expander = Expander

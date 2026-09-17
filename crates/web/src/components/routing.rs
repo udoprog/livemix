@@ -1070,7 +1070,7 @@ fn address(cell: Cell) -> String {
 
 /// **What a crossing is called**, which is what it joins: the source, then the
 /// destination. Read wherever a mapping has to say what it moves.
-pub(crate) fn route_label(global: &Global, route: api::RouteAddress) -> String {
+pub(crate) fn route_label(global: &Global, l10n: &L10n, route: api::RouteAddress) -> String {
     let ports = global.ports().borrow();
     let buses = global.buses().borrow();
 
@@ -1130,7 +1130,7 @@ pub(crate) fn route_label(global: &Global, route: api::RouteAddress) -> String {
                 .find(|p| p.id == plugin)
                 .and_then(|p| {
                     let name = p.port_name(side, usize::from(index))?;
-                    Some(format!("{} {name}", p.tag()))
+                    Some(format!("{} {name}", p.tag(l10n)))
                 })
                 .unwrap_or_else(|| plugin.to_string());
 
@@ -3134,7 +3134,7 @@ impl Routing {
                     host,
                     id: plugin.id,
                     kind: plugin.kind,
-                    name: plugin.tag().to_owned(),
+                    name: plugin.tag(&self.l10n).to_string(),
                     host_name: host_name.clone(),
                     width: plugin.width.resolve(width),
                     chain: width,

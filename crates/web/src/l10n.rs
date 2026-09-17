@@ -238,6 +238,7 @@ mod tests {
         let keys = api::PluginKind::ALL
             .iter()
             .map(|kind| kind.label())
+            .chain(api::PluginKind::ALL.iter().map(|kind| kind.tag()))
             .chain(api::Insertion::ALL.iter().map(|point| point.label()))
             .chain(
                 [api::Direction::Input, api::Direction::Output]

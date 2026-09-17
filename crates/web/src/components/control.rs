@@ -213,7 +213,7 @@ impl ControlAddressExt for ControlAddress {
                 let on = crate::components::routing::route_on(global, route)?;
                 Some(switch(
                     on,
-                    crate::components::routing::route_label(global, route),
+                    crate::components::routing::route_label(global, l10n, route),
                 ))
             }
             ControlAddress::Param {

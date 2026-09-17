@@ -1691,22 +1691,27 @@ impl PluginKind {
         }
     }
 
-    /// The few characters a plugin is known by where a whole name will not fit,
-    /// such as one slot of a chain drawn down the width of a mixer strip.
+    /// The message holding the few characters a plugin is known by where a
+    /// whole name will not fit, such as one slot of a chain drawn down the
+    /// width of a mixer strip. A key rather than the characters themselves,
+    /// even though EQ and CMP would read the same in any language a desk is
+    /// used in: the other nine contract an English word, and ALN cannot stand
+    /// for alignment where that word does not begin with those letters. Use
+    /// [`PluginKind::short`] where an identifier is wanted.
     #[inline]
     pub fn tag(self) -> &'static str {
         match self {
-            PluginKind::Eq => "EQ",
-            PluginKind::Compressor => "CMP",
-            PluginKind::Expander => "EXP",
-            PluginKind::Reverb => "RVB",
-            PluginKind::Generator => "GEN",
-            PluginKind::Limiter => "LIM",
-            PluginKind::Align => "ALN",
-            PluginKind::Delay => "DLY",
-            PluginKind::Voice => "VOX",
-            PluginKind::Pitch => "PIT",
-            PluginKind::Synth => "SYN",
+            PluginKind::Eq => "fx-tag-eq",
+            PluginKind::Compressor => "fx-tag-compressor",
+            PluginKind::Expander => "fx-tag-expander",
+            PluginKind::Reverb => "fx-tag-reverb",
+            PluginKind::Generator => "fx-tag-generator",
+            PluginKind::Limiter => "fx-tag-limiter",
+            PluginKind::Align => "fx-tag-align",
+            PluginKind::Delay => "fx-tag-delay",
+            PluginKind::Voice => "fx-tag-voice",
+            PluginKind::Pitch => "fx-tag-pitch",
+            PluginKind::Synth => "fx-tag-synth",
         }
     }
 }
@@ -1879,8 +1884,9 @@ impl Direction {
         }
     }
 
-    /// Basis to use for port name, and the word the surface writes when it says
-    /// which side of a plugin a port is on.
+    /// The basis a port's name is built from, and a token in the route address
+    /// [`RouteAddress`] writes. An identifier, not a word: the surface says
+    /// which side of a plugin a port is on with [`Direction::long`].
     #[inline]
     pub fn port_name(self) -> &'static str {
         match self {
@@ -1898,15 +1904,6 @@ impl Direction {
         match self {
             Direction::Input => "direction-input",
             Direction::Output => "direction-output",
-        }
-    }
-
-    /// Get a short string for the given direction.
-    #[inline]
-    pub fn short(&self) -> &'static str {
-        match self {
-            Direction::Input => "in",
-            Direction::Output => "out",
         }
     }
 }

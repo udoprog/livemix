@@ -963,7 +963,7 @@ impl Look {
                 .map(|plugin| ChainSlot {
                     id: plugin.id,
                     kind: plugin.kind,
-                    tag: plugin.tag().to_owned(),
+                    tag: plugin.tag(l10n).to_string(),
                     title: plugin.title(l10n).to_string(),
                     enabled: plugin.enabled,
                     post_fader: plugin.insertion.is_post_fader(),

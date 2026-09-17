@@ -905,12 +905,13 @@ impl api::ChainPlugin for Plugin {
 impl Plugin {
     /// **What to call this one wherever there is room for a word.** The name if
     /// there is one, and the kind's own short tag otherwise -- so a chain slot
-    /// says which of two compressors it is once somebody has said.
+    /// says which of two compressors it is once somebody has said. The kind
+    /// names itself with a message key, so that tag comes from `l10n`.
     #[inline]
-    pub(crate) fn tag(&self) -> &str {
+    pub(crate) fn tag(&self, l10n: &L10n) -> AttrValue {
         match self.name.is_empty() {
-            true => self.kind.tag(),
-            false => self.name.as_str(),
+            true => l10n.text(self.kind.tag()),
+            false => AttrValue::from(self.name.clone()),
         }
     }
 
