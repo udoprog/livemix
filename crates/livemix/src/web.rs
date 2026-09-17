@@ -2234,6 +2234,28 @@ async fn handler(
     })
 }
 
+/// Where a track taps, straight from the request.
+///
+/// The insertion is passed through exactly as it arrived, sentinel included:
+/// [`api::Insertion::Unknown`] is how a reset asks for the point a fresh track
+/// on that strip would get, and `set_track_tap` resolves it per strip. This is
+/// the one place that must NOT narrow -- a `to_tap()` here answers post-fader
+/// for every strip and the resolver never runs.
+fn apply_track_tap(shared: &shared::SharedState<'_>, request: api::SetTrackTapRequest) {
+    shared.set_track_tap(
+        request.track_id,
+        request.target,
+        request.insertion,
+        request.channels,
+    );
+}
+
+/// Where a track plays back, straight from the request, unnarrowed for the
+/// reason in [`apply_track_tap`].
+fn apply_track_feed(shared: &shared::SharedState<'_>, request: api::SetTrackFeedRequest) {
+    shared.set_track_feed(request.track_id, request.feed);
+}
+
 #[derive(Clone)]
 struct MyHandler {
     client: SharedClient,
@@ -3459,12 +3481,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_track_tap(
-                    request.track_id,
-                    request.target,
-                    request.insertion.to_tap(),
-                    request.channels,
-                );
+                apply_track_tap(&shared, request);
                 outgoing.write(api::Empty);
             }
             api::Request::SetTrackFeed => {
@@ -3472,12 +3489,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let feed = request.feed.map(|feed| api::TrackFeed {
-                    insertion: feed.insertion.to_tap(),
-                    ..feed
-                });
-
-                shared.set_track_feed(request.track_id, feed);
+                apply_track_feed(&shared, request);
                 outgoing.write(api::Empty);
             }
             api::Request::SetTrackFold => {
@@ -4849,7 +4861,98 @@ async fn restore_retired_take(
 
 #[cfg(test)]
 mod tests {
-    use super::{restored_history_target, take_player_error};
+    use super::{apply_track_feed, apply_track_tap, restored_history_target, take_player_error};
+
+    /// **A reset arriving as a request resolves per strip, and the narrowing
+    /// belongs below this layer.** The state layer has always resolved the
+    /// sentinel per strip, but the handler narrowed it with `to_tap()` first,
+    /// so every reset landed on post-fader instead. Neither
+    /// `a_reset_tap_lands_where_a_fresh_track_on_that_strip_lands` nor
+    /// `a_reset_playback_or_feed_point_resolves_rather_than_storing_the_sentinel`
+    /// could see that: both call the state directly and so sit under the
+    /// translation that broke. This one drives the handler's own translation,
+    /// and an output port -- the one strip whose default really is
+    /// post-fader-plus-fx -- is checked alongside a bus so that answering
+    /// post-fader everywhere fails here.
+    #[test]
+    fn a_reset_sent_as_a_request_resolves_per_strip() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .expect("a desk");
+        let state = shared.shared();
+
+        let bus = api::TrackTarget::Bus {
+            id: *config.buses.keys().next().expect("the seeded main bus"),
+        };
+        let input = api::TrackTarget::Port {
+            id: state.add_port(api::Direction::Input, api::Kind::Stereo, false),
+        };
+        let output = api::TrackTarget::Port {
+            id: state.add_port(api::Direction::Output, api::Kind::Stereo, false),
+        };
+
+        let tap = |track_id| {
+            state
+                .tracks()
+                .lock()
+                .get(&track_id)
+                .expect("the lane")
+                .insertion
+        };
+
+        for (strip, default, what) in [
+            (bus, api::Insertion::PreFader, "a bus"),
+            (input, api::Insertion::PreFader, "an input port"),
+            (output, api::Insertion::PostFaderEffects, "an output port"),
+        ] {
+            let track_id = state
+                .add_track(Some(strip), api::Insertion::PostFader)
+                .expect("a lane");
+
+            assert_eq!(tap(track_id), api::Insertion::PostFader);
+
+            apply_track_tap(
+                &state,
+                api::SetTrackTapRequest {
+                    track_id,
+                    target: Some(strip),
+                    insertion: api::Insertion::Unknown,
+                    channels: api::ChannelMap::AUTO,
+                },
+            );
+
+            assert_eq!(
+                tap(track_id),
+                default,
+                "a tap reset requested on {what} did not land where a fresh lane there does"
+            );
+
+            apply_track_feed(
+                &state,
+                api::SetTrackFeedRequest {
+                    track_id,
+                    feed: Some(api::TrackFeed {
+                        target: strip,
+                        insertion: api::Insertion::Unknown,
+                    }),
+                },
+            );
+
+            assert_eq!(
+                state
+                    .tracks()
+                    .lock()
+                    .get(&track_id)
+                    .expect("the lane")
+                    .feeds(),
+                Some((strip, default)),
+                "a feed point reset requested onto {what} did not take that strip's default"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn completing_a_file_operation_records_one_durable_entry_with_its_start_time() {

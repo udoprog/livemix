@@ -699,6 +699,12 @@ pub struct SetTrackConfigRequest {
 }
 
 /// Point a track at a different strip, or a different point on one.
+///
+/// `insertion` carries [`Insertion::Unknown`] to mean "put it where a fresh
+/// track on that strip would go", which is what a reset sends; the desk
+/// resolves it per strip rather than to any one point. So a server must pass
+/// this through as it arrives -- narrowing it with [`Insertion::to_tap`] folds
+/// the sentinel onto post-fader before anything can resolve it.
 #[derive(Debug, Encode, Decode)]
 pub struct SetTrackTapRequest {
     pub track_id: TrackId,
@@ -708,6 +714,9 @@ pub struct SetTrackTapRequest {
 }
 
 /// Point a track's playback somewhere other than the strip it taps.
+///
+/// The feed's `insertion` carries the sentinel for the same reason and with the
+/// same requirement as [`SetTrackTapRequest::insertion`].
 #[derive(Debug, Encode, Decode)]
 pub struct SetTrackFeedRequest {
     pub track_id: TrackId,
