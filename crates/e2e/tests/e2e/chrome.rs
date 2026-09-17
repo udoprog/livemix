@@ -34,7 +34,15 @@ const SETTINGS: &str = "[data-window='settings']";
 /// than leaving that to the window body.
 const SURFACE: &str = "[data-window^='surface:']";
 
+/// One effect's own window: a page laid out as a grid with a gap of its own,
+/// which is a third frame again for the band to sit in.
+const PLUGIN: &str = "[data-window^='plugin:']";
+
 const EDIT: &str = "[data-test='mix-edit']";
+const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
+const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+const PICK: &str = "[data-test='plugin-pick'][data-kind='builtin:compressor']";
+const SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:compressor']";
 const INPUT_PORTS: &str = "strip[data-target-type='port']";
 const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 
@@ -52,6 +60,12 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
     driver.press_nth("[data-test='add-input']", 0).await?;
     driver.wait_count(INPUT_PORTS, 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.press_nth(PORT_FX, 0).await?;
+    driver.press_nth(GAP, 0).await?;
+    driver.wait_count(PICK, 1).await?;
+    driver.find_one_by(PICK).await?.click().await?;
+    driver.wait_count(SLOT, 1).await?;
 
     for theme in ["dark", "light"] {
         driver.open_window("toolbar-settings").await?;
@@ -86,11 +100,28 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
         look(driver, RULES, "rules", theme).await?;
         close(driver, RULES).await?;
 
+        driver.find_one_by(SLOT).await?.click().await?;
+        driver.wait_count(PLUGIN, 1).await?;
+        look(driver, PLUGIN, "plugin", theme).await?;
+        close(driver, PLUGIN).await?;
+
         driver.add_surface().await?;
         driver.wait_count(SURFACE, 1).await?;
         look(driver, SURFACE, "surface", theme).await?;
         close(driver, SURFACE).await?;
     }
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.wait_count(CONFIG, 1).await?;
+    let dock = driver.find_one_by(".window-dock-right").await?;
+    driver.set_style(&dock, "width", "190px").await?;
+    let narrow = driver.find_one_by(CONFIG).await?;
+    driver.set_style(&narrow, "width", "190px").await?;
+    driver.set_style(&narrow, "flex", "0 0 190px").await?;
+    driver
+        .wait_count(&format!("{CONFIG} .related-toolbar"), 1)
+        .await?;
+    driver.snapshot("chrome-config-wrapped").await?;
 
     driver.add_surface().await?;
     driver.wait_count(SURFACE, 1).await?;

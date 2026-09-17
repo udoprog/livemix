@@ -14,7 +14,7 @@
     grid-column: 1 / -1;
 
     margin: calc(-1 * var(--window-bleed, 0px)) calc(-1 * var(--window-bleed, 0px)) $padding;
-    padding: $padding-sm var(--window-bleed, 0px);
+    padding: $padding-sm max(var(--window-bleed, 0px), #{$padding-sm});
 
     background: $sunken-color;
     box-shadow: inset 0 (-$ring-width) 0 0 $border-color;
