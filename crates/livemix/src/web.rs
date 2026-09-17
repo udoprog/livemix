@@ -2276,7 +2276,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_port_kind(request.port_id, request.kind);
+                shared.set_port_kind(request.port_id, request.kind.to_layout());
                 outgoing.write(api::Empty);
             }
             api::Request::RemovePort => {
@@ -2316,7 +2316,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_bus_kind(request.bus_id, request.kind);
+                shared.set_bus_kind(request.bus_id, request.kind.to_layout());
                 outgoing.write(api::Empty);
             }
             api::Request::RemoveBus => {
@@ -2498,7 +2498,7 @@ impl ws::Handler for MyHandler {
                 shared.set_bus_input_insertion(
                     request.bus_id,
                     request.from_port,
-                    request.insertion,
+                    request.insertion.to_tap(),
                 );
 
                 outgoing.write(api::Empty);
@@ -2542,7 +2542,7 @@ impl ws::Handler for MyHandler {
                 shared.set_port_output_insertion(
                     request.from_port,
                     request.to_port,
-                    request.insertion,
+                    request.insertion.to_tap(),
                 );
 
                 outgoing.write(api::Empty);
@@ -3462,7 +3462,7 @@ impl ws::Handler for MyHandler {
                 shared.set_track_tap(
                     request.track_id,
                     request.target,
-                    request.insertion,
+                    request.insertion.to_tap(),
                     request.channels,
                 );
                 outgoing.write(api::Empty);
@@ -3472,7 +3472,12 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.set_track_feed(request.track_id, request.feed);
+                let feed = request.feed.map(|feed| api::TrackFeed {
+                    insertion: feed.insertion.to_tap(),
+                    ..feed
+                });
+
+                shared.set_track_feed(request.track_id, feed);
                 outgoing.write(api::Empty);
             }
             api::Request::SetTrackFold => {

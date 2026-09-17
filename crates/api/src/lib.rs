@@ -3049,6 +3049,28 @@ impl Kind {
         }
     }
 
+    /// The equivalent layout restricted to the three a picker offers, which is
+    /// every layout but the sentinel. The three real ones answer themselves, so
+    /// this narrows away the never-written value and nothing else.
+    ///
+    /// Unlike [`Insertion`], this has no counterpart to choose between. An
+    /// insertion needs a pair because what a target offers differs -- a strip
+    /// with chains around its fader has four points where a send has two -- but
+    /// every writer of a layout offers the same three, and both a port and a
+    /// bus are stored as [`Kind::None`] in their own right. So there is no
+    /// per-target split here to give a second name to.
+    ///
+    /// The sentinel resolves to [`Kind::Mono`], which is where every other
+    /// reading of it already puts it: [`Kind::channels`] counts it as one and
+    /// the layout picker shows it as mono.
+    #[inline]
+    pub const fn to_layout(self) -> Kind {
+        match self {
+            Kind::Unknown => Kind::Mono,
+            kind => kind,
+        }
+    }
+
     /// How this is stored, as an integer; see [`Insertion::to_stored`] for why
     /// it is one conversion rather than one per home.
     #[inline]
@@ -5347,6 +5369,24 @@ mod tests {
 
         for insertion in Insertion::ALL.into_iter().chain([Insertion::Unknown]) {
             assert!(Insertion::ALL.contains(&insertion.to_tap()));
+        }
+    }
+
+    /// **Narrowing a layout keeps every one a picker offers.** Like the tap
+    /// narrowings it exists only to take the never-written sentinel out of a
+    /// value on its way into storage, so `None` in particular has to survive:
+    /// it is a layout a port or a bus is deliberately set to, not an absence.
+    #[test]
+    fn narrowing_a_layout_keeps_every_one_but_the_sentinel() {
+        for kind in [Kind::Mono, Kind::Stereo, Kind::None] {
+            assert_eq!(kind.to_layout(), kind);
+        }
+
+        assert_eq!(Kind::Unknown.to_layout(), Kind::Mono);
+
+        for kind in [Kind::Unknown, Kind::Mono, Kind::Stereo, Kind::None] {
+            assert_ne!(kind.to_layout(), Kind::Unknown);
+            assert_eq!(kind.to_layout().channels(), kind.channels());
         }
     }
 
