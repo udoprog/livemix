@@ -7,7 +7,6 @@
 //! Save falls back to when nothing is open, since there is then nothing to
 //! write over.
 
-use wasm_bindgen::JsCast;
 use web_sys::{HtmlInputElement, MouseEvent};
 use yew::prelude::*;
 
@@ -107,6 +106,14 @@ impl Tracks {
     /// current name: saving under a name already taken writes over that
     /// project, so a prefilled name would make the one press that is supposed
     /// to make a second project replace the first instead.
+    ///
+    /// **The field is left holding its own text rather than being written back
+    /// from here on every render.** This editor repaints on every frame the
+    /// desk samples, and a `value` set from state on each of those would retype
+    /// over a hand mid-word whenever a repaint landed between a keystroke and
+    /// the message carrying it. What is typed is read off the field itself when
+    /// the save is made; the copy kept here only decides whether the button is
+    /// live.
     fn project_naming(&self, ctx: &Context<Self>) -> Html {
         let Some(name) = self.naming.clone() else {
             return Html::default();
@@ -137,7 +144,6 @@ impl Tracks {
                         data-test="tracks-project-copy-field"
                         aria-label={self.l10n.text("tracks-project-copy-name")}
                         placeholder={self.l10n.text("tracks-project-copy-placeholder")}
-                        value={name}
                         oninput={link.callback(|e: InputEvent| {
                             Msg::SetCopyName(e.target_unchecked_into::<HtmlInputElement>().value())
                         })}
@@ -158,8 +164,12 @@ impl Tracks {
 
     /// Put the hand in the name field the moment it is asked for, so a copy is
     /// a press and a name rather than a press, a click and a name.
-    pub(crate) fn focus_naming(&self) {
-        if self.naming.is_none() {
+    ///
+    /// Once, when the prompt opens. Focusing on every render would drag the
+    /// hand back out of whatever it moved to -- the save button beside the
+    /// field, for one -- on the next frame this editor repaints.
+    pub(crate) fn focus_naming(&mut self) {
+        if !self.naming_wants_focus {
             return;
         }
 
@@ -167,14 +177,8 @@ impl Tracks {
             return;
         };
 
-        let focused = web_sys::window()
-            .and_then(|window| window.document())
-            .and_then(|document| document.active_element())
-            .is_some_and(|active| active == *field.unchecked_ref::<web_sys::Element>());
-
-        if !focused {
-            _ = field.focus();
-        }
+        self.naming_wants_focus = false;
+        _ = field.focus();
     }
 
     /// Write the timeline back over the project it came from. With nothing
@@ -184,7 +188,7 @@ impl Tracks {
         self.project_menu = false;
 
         if self.current_project.is_none() {
-            self.naming = Some(String::new());
+            self.name_copy(true);
             return;
         }
 
@@ -198,12 +202,32 @@ impl Tracks {
             .save_current_project(ctx.link().callback(Msg::ProjectSaved));
     }
 
+    /// Open or close the prompt asking a copy's name, putting the hand in the
+    /// field as it opens.
+    pub(crate) fn name_copy(&mut self, open: bool) {
+        self.project_menu = false;
+        self.naming = open.then(String::new);
+        self.naming_wants_focus = open;
+    }
+
     /// Save what is on the timeline under a new name, which then becomes the
     /// project the editor is on.
+    ///
+    /// The name is read off the field rather than out of state, so a keystroke
+    /// still travelling when the press landed is in what gets saved.
     pub(crate) fn save_project_copy(&mut self, ctx: &Context<Self>) {
-        let Some(name) = self.naming.as_ref().map(|name| name.trim().to_owned()) else {
+        if self.naming.is_none() {
             return;
-        };
+        }
+
+        let name = self
+            .naming_field
+            .cast::<HtmlInputElement>()
+            .map(|field| field.value())
+            .or_else(|| self.naming.clone())
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
 
         if name.is_empty() || self.saving_project {
             return;

@@ -1209,8 +1209,11 @@ pub(crate) struct Tracks {
     project_menu: bool,
     project_anchor: NodeRef,
     /// The name a copy is being saved under, while one is being asked for.
+    /// What is typed lives on the field itself; this is kept only to say
+    /// whether the prompt is open and whether its save is live.
     naming: Option<String>,
     naming_field: NodeRef,
+    naming_wants_focus: bool,
     saving_project: bool,
     menu: Option<Aimed<SnippetId>>,
     head_sizing: Option<(i32, u32)>,
@@ -1394,6 +1397,7 @@ impl Component for Tracks {
             project_anchor: NodeRef::default(),
             naming: None,
             naming_field: NodeRef::default(),
+            naming_wants_focus: false,
             saving_project: false,
             menu: None,
             head_sizing: None,
@@ -1861,8 +1865,7 @@ impl Component for Tracks {
                 true
             }
             Msg::NameCopy(open) => {
-                self.project_menu = false;
-                self.naming = open.then(String::new);
+                self.name_copy(open);
                 true
             }
             Msg::SetCopyName(name) => {
@@ -1870,8 +1873,11 @@ impl Component for Tracks {
                     return false;
                 };
 
+                let was = !naming.trim().is_empty();
                 *naming = name;
-                true
+                let now = !naming.trim().is_empty();
+
+                was != now
             }
             Msg::SaveCopy => {
                 self.save_project_copy(ctx);

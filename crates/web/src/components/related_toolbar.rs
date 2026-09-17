@@ -8,6 +8,11 @@
 //! it offers the same destinations: as a row of squares, drawn here once and
 //! populated by whoever is editing. What a button names is settled by the
 //! window that stands it, not by this row.
+//!
+//! One of those buttons can carry text instead of standing bare, for a control
+//! whose current answer has to be readable without hovering it -- the tracks
+//! editor's project bar is the one that does. It is still this row's shape and
+//! this row's press; only the width gives.
 
 use web_sys::MouseEvent;
 use yew::prelude::*;
