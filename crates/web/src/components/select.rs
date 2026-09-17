@@ -81,10 +81,12 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     #[prop_or_default]
     pub(crate) current_label: Option<AttrValue>,
     pub(crate) prompt: AttrValue,
-    /// Whether the menu says what it is. False where the caller has already
-    /// said it, a section heading above the button being the usual reason.
+    /// Whether the menu the button opens says what it is. Nothing here heads
+    /// the button itself, which says only its current answer either way. False
+    /// where the caller has already said it, a section heading above the
+    /// button being the usual reason.
     #[prop_or(true)]
-    pub(crate) headed: bool,
+    pub(crate) menu_headed: bool,
     #[prop_or_default]
     pub(crate) help: Option<AttrValue>,
     pub(crate) onchange: Callback<T>,
@@ -191,9 +193,9 @@ where
 
             if *open && !props.disabled {
                 <ContextMenu
-                    glyph={props.headed.then(|| current.and_then(|choice| choice.glyph.clone())).flatten()}
-                    prompt={props.headed.then(|| props.prompt.clone())}
-                    help={props.headed.then(|| props.help.clone()).flatten()}
+                    glyph={props.menu_headed.then(|| current.and_then(|choice| choice.glyph.clone())).flatten()}
+                    prompt={props.menu_headed.then(|| props.prompt.clone())}
+                    help={props.menu_headed.then(|| props.help.clone()).flatten()}
                     {anchor}
                     {on_close}
                 >

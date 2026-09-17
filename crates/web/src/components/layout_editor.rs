@@ -235,7 +235,7 @@ impl Component for LayoutEditor {
                         current={widget}
                         options={options.clone()}
                         prompt={self.l10n.text("strip-layout-cell")}
-                        headed=false
+                        menu_headed=false
                         button={button}
                         extra={extra}
                         onchange={link.callback(move |widget| Msg::SetWidget(index, col, widget))}

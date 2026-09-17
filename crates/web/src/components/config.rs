@@ -1532,7 +1532,7 @@ impl Component for Config {
                             current={layout.template()}
                             {options}
                             prompt={self.l10n.text("config-layout-source")}
-                            headed=false
+                            menu_headed=false
                             test="config-layout-source"
                             onchange={ctx.link().callback(move |template| {
                                 Msg::SetLayout(chosen.with_template(template))

@@ -18,11 +18,12 @@ pub(crate) struct Props {
     pub(crate) onchange: Callback<usize>,
     #[prop_or_default]
     pub(crate) test: Option<AttrValue>,
-    /// Whether the answers are headed by what the question is. A bare number in
-    /// a row of them says nothing about which number it is; the heading is
-    /// where the prompt and its explanation are read.
-    #[prop_or_default]
-    pub(crate) headed: bool,
+    /// Whether the menu the button opens is headed by what the question is.
+    /// Nothing here heads the button, which shows a bare number either way, so
+    /// a number that has to be told apart from its neighbours needs the caller
+    /// to say which it is. See [`Select`].
+    #[prop_or(true)]
+    pub(crate) menu_headed: bool,
 }
 
 #[function_component]
@@ -53,7 +54,7 @@ pub(crate) fn NumberSelect(props: &Props) -> Html {
             help={props.help.clone()}
             onchange={props.onchange.clone()}
             test={props.test.clone()}
-            headed={props.headed}
+            menu_headed={props.menu_headed}
             custom={Some(custom)}
         />
     }

@@ -377,7 +377,6 @@ impl Keyboard {
                     prompt={self.l10n.text("keyboard-channel")}
                     help={self.l10n.text("keyboard-channel-hint")}
                     test="keyboard-channel"
-                    headed=true
                     onchange={link.callback(Msg::Channel)}
                 />
 
@@ -389,7 +388,6 @@ impl Keyboard {
                     prompt={self.l10n.text("keyboard-velocity")}
                     help={self.l10n.text("keyboard-velocity-hint")}
                     test="keyboard-velocity"
-                    headed=true
                     onchange={link.callback(Msg::Velocity)}
                 />
             </div>

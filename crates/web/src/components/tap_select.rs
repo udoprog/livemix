@@ -13,7 +13,7 @@ pub(crate) struct Props {
     pub(crate) effects: bool,
     pub(crate) prompt: AttrValue,
     #[prop_or(true)]
-    pub(crate) headed: bool,
+    pub(crate) menu_headed: bool,
     #[prop_or_default]
     pub(crate) help: Option<AttrValue>,
     pub(crate) onchange: Callback<Insertion>,
@@ -74,7 +74,7 @@ pub(crate) fn TapSelect(props: &Props) -> Html {
             {options}
             {button}
             prompt={props.prompt.clone()}
-            headed={props.headed}
+            menu_headed={props.menu_headed}
             help={props.help.clone()}
             address={props.address}
             test={props.test.clone()}

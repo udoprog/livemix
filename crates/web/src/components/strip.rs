@@ -2235,7 +2235,7 @@ impl Component for Strip {
                     current={meter}
                     effects={look.meter_effects}
                     prompt={tap_prompt.clone()}
-                    headed=false
+                    menu_headed=false
                     disabled={!usable}
                     address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
                     test="meter-tap"
@@ -2248,7 +2248,7 @@ impl Component for Strip {
                 <TapSelect
                     current={source}
                     prompt={source_prompt.clone()}
-                    headed=false
+                    menu_headed=false
                     disabled={!usable}
                     test="source-tap"
                     onchange={presses.set_source.clone()} />

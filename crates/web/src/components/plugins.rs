@@ -783,7 +783,7 @@ impl Plugins {
                 <Select<usize>
                     current={plugin.width.to_stored() as usize}
                     options={options}
-                    headed=false
+                    menu_headed=false
                     prompt={self.l10n.text("fx-width")}
                     help={self.l10n.text("fx-width-hint")}
                     test="plugin-width-select"
