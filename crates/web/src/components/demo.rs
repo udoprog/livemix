@@ -50,8 +50,8 @@ use wasm_bindgen::prelude::Closure;
 use yew::prelude::*;
 
 use crate::components::{
-    Channel, ClearSolo, Drag, FIRST_VIEW, Inspector, MixConfigs, MixView, MixViewId, Plugins,
-    RelatedItem, RelatedToolbar, Routing, Rules, SampleSource, Strip, StripTarget,
+    BarHost, Channel, ClearSolo, Drag, FIRST_VIEW, Inspector, MixConfigs, MixView, MixViewId,
+    Plugins, RelatedItem, RelatedToolbar, Routing, Rules, SampleSource, Strip, StripTarget,
 };
 use crate::ctx::use_ctx;
 use crate::error::ErrorSink;
@@ -585,10 +585,12 @@ fn RulesDemo() -> Html {
 }
 
 /// Every node on the demo graph, with the properties each carries — which is
-/// where the names in a rule come from.
+/// where the names in a rule come from. Its menus stand nowhere: a demo is a
+/// picture of a page rather than of a window, and a View square above the
+/// example is chrome belonging to a window the reader is not in.
 #[function_component]
 fn InspectorDemo() -> Html {
-    html! { <Bench><Inspector /></Bench> }
+    html! { <Bench><Inspector menus={BarHost::Nowhere} /></Bench> }
 }
 
 /// Three channels and the warning that one of them is soloed.

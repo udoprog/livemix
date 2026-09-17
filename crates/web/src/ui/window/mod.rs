@@ -1295,7 +1295,7 @@ impl WindowManager {
     /// What a page is handed so its menus stand in the window's band. A page
     /// that is given this draws no band of its own.
     pub(super) fn page_menus(&self, id: api::WindowId) -> BarHost {
-        BarHost::band(self.bar_host(id))
+        BarHost::Band(self.bar_host(id))
     }
 
     /// What a window is drawn under, made once per window. See

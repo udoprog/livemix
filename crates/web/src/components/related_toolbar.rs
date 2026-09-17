@@ -104,18 +104,24 @@ impl Default for RelatedItem {
 /// band of its own directly under the chrome's. Every menu in both bands
 /// belongs to the same window, so one band is what they were always describing.
 ///
-/// Empty where there is no such band -- a demo, or a row that is a page's own
-/// layout rather than the window's chrome -- and the row then draws its band
-/// exactly as it did before. That is what lets the windows move across one at
-/// a time.
+/// Default where there is no such band -- a page standing alone, or a row that
+/// is a page's own layout rather than the window's chrome -- and the row then
+/// draws its band exactly as it did before. That is what lets the windows move
+/// across one at a time.
+///
+/// [`BarHost::Nowhere`] is the third case: a page standing alone that should
+/// still show nothing, which is what a demo is.
 #[derive(Clone, Default, PartialEq)]
-pub(crate) struct BarHost(Option<web_sys::Element>);
-
-impl BarHost {
+pub(crate) enum BarHost {
+    /// A band of the row's own, drawn where the page stands alone.
+    #[default]
+    Own,
     /// The band a window's chrome is offering its page.
-    pub(crate) fn band(host: web_sys::Element) -> Self {
-        Self(Some(host))
-    }
+    Band(web_sys::Element),
+    /// No band and no buttons: the manual's demos, which are pictures of a
+    /// page rather than of a window, and whose menus would act on the picture
+    /// rather than on the reader's own desk.
+    Nowhere,
 }
 
 /// One square, drawn the same whether the row stands it in a band of its own
@@ -165,15 +171,15 @@ pub(crate) fn RelatedToolbar(props: &RelatedToolbarProps) -> Html {
 
     let buttons = props.items.iter().map(related_button).collect::<Html>();
 
-    if let Some(host) = props.host.0.clone() {
-        return create_portal(buttons, host);
-    }
-
-    html! {
-        <div class="related-toolbar" role="toolbar" aria-label={props.label.clone()}>
-            {props.slot.clone()}
-            {buttons}
-        </div>
+    match &props.host {
+        BarHost::Band(host) => create_portal(buttons, host.clone()),
+        BarHost::Nowhere => Html::default(),
+        BarHost::Own => html! {
+            <div class="related-toolbar" role="toolbar" aria-label={props.label.clone()}>
+                {props.slot.clone()}
+                {buttons}
+            </div>
+        },
     }
 }
 
