@@ -98,50 +98,81 @@ impl Default for RelatedItem {
 /// For the same reason the row belongs to the window rather than to whatever
 /// the window is showing, it stands above the settings window's rail of page
 /// names rather than inside the page beside it.
+/// **Where a row of buttons actually stands.** A window's chrome leaves one
+/// band of menus above the page, and hands the page a place inside it; a page
+/// given that place portals its buttons there instead of standing a second
+/// band of its own directly under the chrome's. Every menu in both bands
+/// belongs to the same window, so one band is what they were always describing.
+///
+/// Empty where there is no such band -- a demo, or a row that is a page's own
+/// layout rather than the window's chrome -- and the row then draws its band
+/// exactly as it did before. That is what lets the windows move across one at
+/// a time.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct BarHost(Option<web_sys::Element>);
+
+impl BarHost {
+    /// The band a window's chrome is offering its page.
+    pub(crate) fn band(host: web_sys::Element) -> Self {
+        Self(Some(host))
+    }
+}
+
+/// One square, drawn the same whether the row stands it in a band of its own
+/// or portals it into the window's.
+fn related_button(item: &RelatedItem) -> Html {
+    let live = !item.disabled;
+    let onpress = item.onpress.clone();
+
+    html! {
+        <button
+            ref={item.node_ref.clone()}
+            type="button"
+            class={classes!(
+                "btn",
+                "related-button",
+                item.label.is_some().then_some("related-labelled"),
+                item.danger.then_some("btn-danger"),
+                item.disabled.then_some("disabled"),
+            )}
+            aria-disabled={item.disabled.then(|| said(true))}
+            data-test={item.test}
+            title={item.tooltip.clone()}
+            aria-label={item.tooltip.clone()}
+            aria-pressed={item.pressed.map(said)}
+            aria-haspopup={item.opens.then_some(AttrValue::from("menu"))}
+            onclick={live.then_some(onpress)}
+            onkeydown={live.then(press)}
+        >
+            <icon name={item.icon} />
+            if let Some(label) = item.label.clone() {
+                <span
+                    class="related-label"
+                    data-test={format!("{}-label", item.test)}
+                >
+                    {label}
+                </span>
+            }
+        </button>
+    }
+}
+
 #[function_component]
 pub(crate) fn RelatedToolbar(props: &RelatedToolbarProps) -> Html {
-    if props.items.is_empty() {
+    if props.items.is_empty() && props.slot.is_none() {
         return Html::default();
+    }
+
+    let buttons = props.items.iter().map(related_button).collect::<Html>();
+
+    if let Some(host) = props.host.0.clone() {
+        return create_portal(buttons, host);
     }
 
     html! {
         <div class="related-toolbar" role="toolbar" aria-label={props.label.clone()}>
-            {for props.items.iter().map(|item| {
-                let live = !item.disabled;
-                let onpress = item.onpress.clone();
-
-                html! {
-                    <button
-                        ref={item.node_ref.clone()}
-                        type="button"
-                        class={classes!(
-                            "btn",
-                            "related-button",
-                            item.label.is_some().then_some("related-labelled"),
-                            item.danger.then_some("btn-danger"),
-                            item.disabled.then_some("disabled"),
-                        )}
-                        aria-disabled={item.disabled.then(|| said(true))}
-                        data-test={item.test}
-                        title={item.tooltip.clone()}
-                        aria-label={item.tooltip.clone()}
-                        aria-pressed={item.pressed.map(said)}
-                        aria-haspopup={item.opens.then_some(AttrValue::from("menu"))}
-                        onclick={live.then_some(onpress)}
-                        onkeydown={live.then(press)}
-                    >
-                        <icon name={item.icon} />
-                        if let Some(label) = item.label.clone() {
-                            <span
-                                class="related-label"
-                                data-test={format!("{}-label", item.test)}
-                            >
-                                {label}
-                            </span>
-                        }
-                    </button>
-                }
-            })}
+            {props.slot.clone()}
+            {buttons}
         </div>
     }
 }
@@ -153,4 +184,15 @@ pub(crate) struct RelatedToolbarProps {
     /// What the row as a whole says, for a reader wading past it.
     #[prop_or_default]
     pub(crate) label: AttrValue,
+    /// Where these buttons stand, when it is not a band of this row's own.
+    /// See [`BarHost`].
+    #[prop_or_default]
+    pub(crate) host: BarHost,
+    /// A place inside this row for buttons drawn somewhere else: what a
+    /// window's chrome leaves for its page's menus, so the two stand in the
+    /// one band. It comes before the items, so a page's own menus read first
+    /// and the window's own menu stands after them, the way a desktop
+    /// program's menu bar ends rather than begins with Window.
+    #[prop_or_default]
+    pub(crate) slot: Option<Html>,
 }

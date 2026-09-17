@@ -17,7 +17,7 @@ use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
 use crate::components::plugin_curve::{EqOverlay, Viewport};
 use crate::components::seam::{Seam, Seamed};
 use crate::components::{
-    AnalyzerMenu, Headroom, MeterConfig, RelatedItem, RelatedToolbar, Toggle, col_with,
+    AnalyzerMenu, BarHost, Headroom, MeterConfig, RelatedItem, RelatedToolbar, Toggle, col_with,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -563,6 +563,12 @@ pub(crate) enum Msg {
 pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) floating: bool,
+    /// The place the window's chrome leaves for this page's menus, inside the
+    /// one band it draws above the page. Held by the window manager, which
+    /// alone owns that band. Empty where this page is not standing in a
+    /// window, and the row then draws a band of its own.
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
     #[prop_or_default]
     pub(crate) target: Option<SampleTarget>,
     #[prop_or_default]
@@ -1386,7 +1392,11 @@ impl Component for Rta {
             }];
 
             html! {
-                <RelatedToolbar label={self.l10n.text("window-tools-label")} {items} />
+                <RelatedToolbar
+                    label={self.l10n.text("window-tools-label")}
+                    host={ctx.props().menus.clone()}
+                    {items}
+                />
             }
         });
 

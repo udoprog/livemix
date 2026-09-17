@@ -125,9 +125,13 @@ impl WindowManager {
         })
     }
 
-    /// **The window's bar**: the band under the titlebar carrying the menus
-    /// that belong to the window rather than to what it is showing. Today
-    /// that is one menu, Window, which is the same in all of them.
+    /// **The window's bar**: the one band under the titlebar carrying every
+    /// menu that belongs to this window. The Window menu, which is the same in
+    /// all of them, is drawn here. A page with menus of its own portals them
+    /// into the place this leaves at [`WindowManager::bar_host`], where they
+    /// stand ahead of Window in this same band rather than in a second band
+    /// directly under it -- every menu in both belonged to the same window,
+    /// and one band is what a reader was being shown two of.
     ///
     /// Every window already had this menu and almost nobody could find it: it
     /// answered a right-click on the titlebar and nothing else. A desktop
@@ -139,6 +143,12 @@ impl WindowManager {
     /// a place for, so chrome cannot reach into it; and a page that scrolls
     /// would carry its own bar away from the window the bar is about. Drawing
     /// it here is also what gives a bar to the windows whose page stands none.
+    ///
+    /// That is why a page's menus come up to the band rather than the band
+    /// going down into the page: the place left for them is a plain element
+    /// out here that the chrome owns and never rebuilds, and what travels is
+    /// only that element. Nothing of the page's state, its callbacks or the
+    /// anchors its popovers hang from moves anywhere.
     ///
     /// Standing out here is also why the band is adjusted where it lands
     /// (`.window-panel > .related-toolbar`). The band's usual margin and
@@ -163,7 +173,11 @@ impl WindowManager {
         }];
 
         html! {
-            <RelatedToolbar label={self.l10n.text("window-bar-label")} {items} />
+            <RelatedToolbar
+                label={self.l10n.text("window-bar-label")}
+                slot={Html::VRef(self.bar_host(id).into())}
+                {items}
+            />
         }
     }
 
@@ -187,6 +201,7 @@ impl WindowManager {
             WindowKind::Mix(view) => html! {
                 <Mix
                     {view}
+                    menus={self.page_menus(id)}
                     ready={ctx.props().ready}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
                     onsettings={link.callback(move |()| {
@@ -197,6 +212,7 @@ impl WindowManager {
             WindowKind::Surface(surface) => html! {
                 <Surface
                     id={surface}
+                    menus={self.page_menus(id)}
                     disabled={!ctx.props().ready}
                     onsettings={link.callback(move |()| {
                         Msg::Press(WindowKind::SurfaceSettings(surface), Press::Show)
@@ -224,10 +240,11 @@ impl WindowManager {
                 />
             },
             WindowKind::Tracks => html! {
-                <Tracks ready={ctx.props().ready} />
+                <Tracks menus={self.page_menus(id)} ready={ctx.props().ready} />
             },
             WindowKind::Rta => html! {
                 <Rta
+                    menus={self.page_menus(id)}
                     floating={ui.floating}
                     attack={Some(ui.rta_attack)}
                     release={Some(ui.rta_release)}
@@ -284,7 +301,9 @@ impl WindowManager {
                 <MidiMappings {only} tools={self.filter_tools(ctx, kind)} />
             },
             WindowKind::MidiMapping(id) => html! { <MidiMappingConfig {id} /> },
-            WindowKind::MidiMonitor(only) => html! { <MidiMonitor {only} /> },
+            WindowKind::MidiMonitor(only) => html! {
+                <MidiMonitor {only} menus={self.page_menus(id)} />
+            },
             WindowKind::Controllers(only) => html! {
                 <Controllers {only} tools={self.filter_tools(ctx, kind)} />
             },

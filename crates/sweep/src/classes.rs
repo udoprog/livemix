@@ -132,6 +132,13 @@ const STYLED_ONLY: &[(&str, &str)] = &[
          `Face { class: \"meter-tap\", .. }` for `StripControl::Tap`'s glyph, \
          the same struct-field indirection as `control-plain`",
     ),
+    (
+        "window-bar-menus",
+        "`WindowManager::bar_host` builds the element itself and names it with \
+         `set_class_name`, which is not one of the markup shapes the sweep \
+         reads; `.window-body` beside it is made and named the very same way \
+         and is only accounted for because `crates/e2e` happens to select it",
+    ),
 ];
 
 /// Suffixes a mixin paints onto a stem it does not otherwise name, so that

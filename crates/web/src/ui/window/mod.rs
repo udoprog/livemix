@@ -18,13 +18,13 @@ use yew::prelude::*;
 use crate::components::FIRST_VIEW;
 use crate::components::controllers;
 use crate::components::{
-    ASKING_TIMEOUT_MS, AnalyzerConfig, Ask, Attack, Config, ConfigTarget, Confirm, Controllers,
-    Dsp, DspView, Feeding, Flow, InlineToggle, Inspector, Keyboard, Library, Logs, MeterConfig,
-    MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings, MixView, MixViewId, Plugins,
-    Raw, RelatedItem, RelatedToolbar, Release, Routing, Rta, RtaView, Rules, Section, Select,
-    SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings,
-    SurfaceView, Tracks, Waveform, continuation_from, continues, fraction_of, nodes,
-    player_choices, resolved, timecode,
+    ASKING_TIMEOUT_MS, AnalyzerConfig, Ask, Attack, BarHost, Config, ConfigTarget, Confirm,
+    Controllers, Dsp, DspView, Feeding, Flow, InlineToggle, Inspector, Keyboard, Library, Logs,
+    MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings, MixView,
+    MixViewId, Plugins, Raw, RelatedItem, RelatedToolbar, Release, Routing, Rta, RtaView, Rules,
+    Section, Select, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId,
+    SurfaceSettings, SurfaceView, Tracks, Waveform, continuation_from, continues, fraction_of,
+    nodes, player_choices, resolved, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
@@ -1072,6 +1072,19 @@ pub(crate) struct WindowManager {
     /// (a plain ref'd placeholder rebuilt with the shell) leaves clicks
     /// inside the moved content dead the moment the window ever transitions.
     body_hosts: RefCell<HashMap<api::WindowId, web_sys::Element>>,
+    /// One persistent, lazily-created place per window inside the chrome's
+    /// band of menus, for the window's page to portal its own menus into.
+    /// Made and held exactly the way [`WindowManager::body_hosts`] is, and for
+    /// exactly the same reason: a portal's event listeners stay bound to the
+    /// host it first attached to, so a host rebuilt with the shell would leave
+    /// a page's menus unpressable the moment the window ever docked, floated
+    /// or maximized.
+    ///
+    /// This is the whole of how a page's menus reach the window's one band.
+    /// The chrome cannot render into the page and must not be moved inside it,
+    /// so it leaves the page a place out here instead -- the same bargain it
+    /// already makes for the body, made a second time for a band.
+    bar_hosts: RefCell<HashMap<api::WindowId, web_sys::Element>>,
     plugin_sections: RefCell<HashMap<WindowKind, Callback<Option<Section>>>>,
     window_toggled: RefCell<HashMap<api::WindowId, Callback<Rc<BTreeSet<GlobalId>>>>>,
     window_routing_open: RefCell<HashMap<api::WindowId, Callback<Rc<BTreeSet<Opened>>>>>,
@@ -1259,6 +1272,33 @@ impl WindowManager {
                 element
             })
             .clone()
+    }
+
+    /// The one persistent place inside this window's band of menus that its
+    /// page portals its own menus into; see [`WindowManager::bar_hosts`]. It
+    /// carries no box of its own -- the stylesheet gives it `display:
+    /// contents` -- so a page's buttons stand as siblings of the window's own
+    /// menu in the one band rather than as a box inside its gap.
+    fn bar_host(&self, id: api::WindowId) -> web_sys::Element {
+        self.bar_hosts
+            .borrow_mut()
+            .entry(id)
+            .or_insert_with(|| {
+                let element = web_sys::window()
+                    .and_then(|window| window.document())
+                    .expect("a document")
+                    .create_element("div")
+                    .expect("a div element");
+                element.set_class_name("window-bar-menus");
+                element
+            })
+            .clone()
+    }
+
+    /// What a page is handed so its menus stand in the window's band. A page
+    /// that is given this draws no band of its own.
+    pub(super) fn page_menus(&self, id: api::WindowId) -> BarHost {
+        BarHost::band(self.bar_host(id))
     }
 
     /// What a window is drawn under, made once per window. See
@@ -2074,6 +2114,7 @@ impl Component for WindowManager {
             title_refs: RefCell::new(HashMap::new()),
             menu_refs: RefCell::new(HashMap::new()),
             body_hosts: RefCell::new(HashMap::new()),
+            bar_hosts: RefCell::new(HashMap::new()),
             plugin_sections: RefCell::new(HashMap::new()),
             window_toggled: RefCell::new(HashMap::new()),
             window_routing_open: RefCell::new(HashMap::new()),

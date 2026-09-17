@@ -293,6 +293,10 @@ $resize-cursors: (
     padding-inline: $padding;
 }
 
+.window-bar-menus {
+    display: contents;
+}
+
 .window-body {
     --window-bleed: #{$padding};
 

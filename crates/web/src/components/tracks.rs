@@ -12,9 +12,9 @@ use musli_web::web03::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, ConfigTarget, ControlAddress, Grab, GridMenu, NameField, Note, NoteKey, PianoRoll,
-    Pitch, QuantizeMenu, Readout, RollBand, Rotary, Swatch, TransportBar, Waveform, block_row,
-    menu_row, quantize_label, timecode,
+    BarHost, Block, ConfigTarget, ControlAddress, Grab, GridMenu, NameField, Note, NoteKey,
+    PianoRoll, Pitch, QuantizeMenu, Readout, RollBand, Rotary, Swatch, TransportBar, Waveform,
+    block_row, menu_row, quantize_label, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -1129,6 +1129,12 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) ready: bool,
+    /// The place the window's chrome leaves for this page's menus, inside the
+    /// one band it draws above the page. Held by the window manager, which
+    /// alone owns that band. Empty where this page is not standing in a
+    /// window, and the row then draws a band of its own.
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
 }
 
 pub(crate) struct Tracks {

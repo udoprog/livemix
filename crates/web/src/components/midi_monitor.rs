@@ -9,8 +9,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::midi_devices::{self};
 use crate::components::{
-    ControllerMenu, FilterBar, RelatedItem, RelatedToolbar, Toggle, chip, controllers, mcu,
-    midi_mappings,
+    BarHost, ControllerMenu, FilterBar, RelatedItem, RelatedToolbar, Toggle, chip, controllers,
+    mcu, midi_mappings,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -239,6 +239,12 @@ pub(crate) struct Props {
     /// held here, so it survives a layout the way a routing filter does.
     #[prop_or_default]
     pub(crate) only: Option<api::MidiSubject>,
+    /// The place the window's chrome leaves for this page's menus, inside the
+    /// one band it draws above the page. Held by the window manager, which
+    /// alone owns that band. Empty where this page is not standing in a
+    /// window, and the row then draws a band of its own.
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
 }
 
 pub(crate) struct MidiMonitor {
@@ -686,7 +692,11 @@ impl MidiMonitor {
 
         html! {
             <>
-                <RelatedToolbar label={self.l10n.text("midi-monitor-menus-label")} {items} />
+                <RelatedToolbar
+                    label={self.l10n.text("midi-monitor-menus-label")}
+                    host={ctx.props().menus.clone()}
+                    {items}
+                />
                 {self.log_menu(ctx)}
                 {self.view_menu(ctx, speaks)}
             </>

@@ -59,7 +59,11 @@ impl Tracks {
 
         html! {
             <>
-                <RelatedToolbar label={self.l10n.text("tracks-menus-label")} {items} />
+                <RelatedToolbar
+                    label={self.l10n.text("tracks-menus-label")}
+                    host={ctx.props().menus.clone()}
+                    {items}
+                />
                 {self.project_menu(ctx)}
                 {self.project_naming(ctx)}
                 {self.edit_menu(ctx)}

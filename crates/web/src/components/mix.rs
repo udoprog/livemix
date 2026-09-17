@@ -7,8 +7,9 @@ use yew::virtual_dom::VList;
 use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
-    Choice, Feeding, FilterBar, Flow, Group, Landing, MixConfig, MixView, MixViewId, RelatedItem,
-    RelatedToolbar, Select, Strip, StripKey, StripTarget, Toggle, chip, col_with, controllers,
+    BarHost, Choice, Feeding, FilterBar, Flow, Group, Landing, MixConfig, MixView, MixViewId,
+    RelatedItem, RelatedToolbar, Select, Strip, StripKey, StripTarget, Toggle, chip, col_with,
+    controllers,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -60,6 +61,12 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) view: MixViewId,
+    /// The place the window's chrome leaves for this page's menus, inside the
+    /// one band it draws above the page. Held by the window manager, which
+    /// alone owns that band. Empty where this page is not standing in a
+    /// window, and the row then draws a band of its own.
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
     pub(crate) ready: bool,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
     /// Opens this mixer's settings window. Owned by the window manager, which
@@ -129,11 +136,12 @@ impl Component for Mix {
         let Props {
             view,
             ready,
+            menus,
             onwebsocketerror: _,
             onsettings: _,
         } = ctx.props();
 
-        *view != old.view || *ready != old.ready
+        *view != old.view || *ready != old.ready || *menus != old.menus
     }
 
     #[inline]
@@ -411,7 +419,11 @@ impl Component for Mix {
         if feeding.is_some() {
             return html! {
                 <column class="workspace">
-                    <RelatedToolbar label={self.l10n.text("window-tools-label")} items={tools} />
+                    <RelatedToolbar
+                        label={self.l10n.text("window-tools-label")}
+                        host={ctx.props().menus.clone()}
+                        items={tools}
+                    />
                     {self.showing_bar(ctx, &config)}
                     <row class="groups">{inner}</row>
                     {self.view_menu(ctx, &config)}
@@ -473,7 +485,11 @@ impl Component for Mix {
 
         html! {
             <column class="workspace">
-                <RelatedToolbar label={self.l10n.text("window-tools-label")} items={tools} />
+                <RelatedToolbar
+                    label={self.l10n.text("window-tools-label")}
+                    host={ctx.props().menus.clone()}
+                    items={tools}
+                />
                 {self.showing_bar(ctx, &config)}
 
                 <row class="groups">

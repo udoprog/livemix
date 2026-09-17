@@ -9,8 +9,8 @@ use web_sys::HtmlElement;
 use yew::prelude::*;
 
 use crate::components::{
-    Cell, Control, MAX_SPAN, NumberSelect, RelatedItem, RelatedToolbar, SurfaceConfig, SurfaceId,
-    SurfaceView,
+    BarHost, Cell, Control, MAX_SPAN, NumberSelect, RelatedItem, RelatedToolbar, SurfaceConfig,
+    SurfaceId, SurfaceView,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
@@ -70,6 +70,12 @@ const ROW_CHOICES: [usize; 5] = [2, 3, 4, 6, 8];
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
     pub(crate) id: SurfaceId,
+    /// The place the window's chrome leaves for this page's menus, inside the
+    /// one band it draws above the page. Held by the window manager, which
+    /// alone owns that band. Empty where this page is not standing in a
+    /// window, and the row then draws a band of its own.
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
     #[prop_or_default]
     pub(crate) disabled: bool,
     /// Opens this surface's settings window. Owned by the window manager,
@@ -422,7 +428,11 @@ impl Component for Surface {
                 data-test="surface"
                 data-surface={id.to_string()}
             >
-                <RelatedToolbar label={self.l10n.text("window-tools-label")} items={tools} />
+                <RelatedToolbar
+                    label={self.l10n.text("window-tools-label")}
+                    host={ctx.props().menus.clone()}
+                    items={tools}
+                />
                 {self.view_menu(ctx)}
 
                 <div ref={&self.grid} class="surface-grid" style={tracks}>
