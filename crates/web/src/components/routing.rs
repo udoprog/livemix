@@ -3332,10 +3332,13 @@ impl Routing {
     }
 
     /// **What this window is showing, on both axes, in one place over the
-    /// matrix.**
+    /// matrix.** It is the one filter bar in the app that stays centred: the
+    /// matrix it stands over is centred too, and the two read as one block.
+    /// Everywhere else the bar sits over content left-aligned at the page's
+    /// inset and is left-aligned with it.
     fn filter_bar(&self, ctx: &Context<Self>) -> Html {
         html! {
-            <section class="filter-bar" data-test="routing-filter-bar">
+            <section class="filter-bar matrix-filter-bar" data-test="routing-filter-bar">
                 {self.filters(ctx, RoutingAxis::From)}
                 {self.filters(ctx, RoutingAxis::To)}
             </section>

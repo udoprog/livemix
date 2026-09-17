@@ -158,6 +158,10 @@ line-meter.run-meter-line {
     padding-inline-end: calc(1em + #{$padding * 2});
 }
 
+.matrix-filter-bar {
+    margin-inline: auto;
+}
+
 .matrix-filter-set {
     display: flex;
     flex-direction: row;
