@@ -2,9 +2,7 @@
 @use 'mixins' as *;
 
 .rules-page {
-    --window-bleed: #{$padding + $padding-lg};
-
-    padding: $padding-lg;
+    padding-block: $padding-lg;
 }
 
 .rules-section {

@@ -154,8 +154,14 @@ impl WindowManager {
     /// content off it, which out here would only open a seam onto the window's
     /// ground, and the padding is reached back out of the page's own by
     /// `--window-bleed`, which is not set out here and so falls to nothing. It
-    /// is given the page's inset instead, so the button lines up with the first
-    /// square of whatever the page stands directly beneath it.
+    /// is given the window body's own inset instead, which is where every
+    /// page's content starts, so the button lines up with the first square of
+    /// whatever the page stands directly beneath it.
+    ///
+    /// That alignment holds only while no page pads itself on top of that
+    /// inset, and a page that does cannot be followed from out here: the band
+    /// is the body's sibling, so a `--window-bleed` a page raises for itself
+    /// inherits downwards into the page and never reaches the band.
     fn window_bar(&self, ctx: &Context<Self>, id: api::WindowId) -> Html {
         let items = vec![RelatedItem {
             test: "window-bar-menu",
