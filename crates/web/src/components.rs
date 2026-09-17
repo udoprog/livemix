@@ -186,7 +186,7 @@ mod entity_table;
 pub(crate) use self::entity_table::EntityTable;
 
 mod analyzer_settings;
-pub(crate) use self::analyzer_settings::AnalyzerSettings;
+pub(crate) use self::analyzer_settings::{AnalyzerMenu, AnalyzerSettings};
 
 mod kind_select;
 pub(crate) use self::kind_select::KindSelect;

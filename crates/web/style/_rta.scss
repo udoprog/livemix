@@ -24,37 +24,6 @@
     max-width: none;
 }
 
-.rta-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: $padding;
-    flex: 0 0 auto;
-
-    @include control-height($property: min-height);
-}
-
-.rta-settings {
-    flex: 0 0 auto;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: $padding $padding-lg;
-    min-width: 0;
-}
-
-.rta-ballistics {
-    display: inline-flex;
-    align-items: center;
-    gap: $padding-sm;
-}
-
-.rta-ballistics-label {
-    color: $hint-color;
-    font-size: $text-sm;
-}
-
 .rta-plot-wrap {
     position: relative;
     flex: 0 0 auto;

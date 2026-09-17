@@ -16,11 +16,14 @@ use yew::prelude::*;
 use crate::components::ballistics::{Attack, Ballistics, FrameClock, Release};
 use crate::components::plugin_curve::{EqOverlay, Viewport};
 use crate::components::seam::{Seam, Seamed};
-use crate::components::{AnalyzerSettings, Expander, Headroom, MeterConfig, Toggle, col_with};
+use crate::components::{
+    AnalyzerMenu, Headroom, MeterConfig, RelatedItem, RelatedToolbar, Toggle, col_with,
+};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::stored::is_default;
+use crate::ui::{ContextMenu, MenuItem};
 use crate::{Global, GlobalSamples};
 
 /// Plot viewBox. The plot fills the whole box (`preserveAspectRatio="none"`), so
@@ -548,7 +551,7 @@ pub(crate) enum Msg {
     SetRelease(Release),
     SetRange(AnalyzerRange),
     SetScheme(AnalyzerScheme),
-    ToggleSettings(bool),
+    ViewMenu(bool),
     Resize(f64),
     RemoveSource(SampleTarget),
     FilterSource(SampleTarget),
@@ -618,7 +621,8 @@ pub(crate) struct Rta {
     canvas_ref: NodeRef,
     attack: Attack,
     release: Release,
-    settings_open: bool,
+    view_menu: bool,
+    view_ref: NodeRef,
     mode: RtaView,
     split: Option<f64>,
     displayed: RefCell<BallisticsDisplay>,
@@ -669,7 +673,8 @@ impl Component for Rta {
             canvas_ref: NodeRef::default(),
             attack: ctx.props().attack.unwrap_or_default(),
             release: ctx.props().release.unwrap_or_default(),
-            settings_open: false,
+            view_menu: false,
+            view_ref: NodeRef::default(),
             mode: ctx.props().mode.unwrap_or_default(),
             split: ctx.props().split,
             displayed: RefCell::new(BallisticsDisplay::default()),
@@ -733,12 +738,12 @@ impl Component for Rta {
                     ..self.analyzer
                 });
             }
-            Msg::ToggleSettings(open) => {
-                if self.settings_open == open {
+            Msg::ViewMenu(open) => {
+                if self.view_menu == open {
                     return false;
                 }
 
-                self.settings_open = open;
+                self.view_menu = open;
             }
             Msg::Resize(width) => {
                 let bands = bands_for_width(width);
@@ -1368,68 +1373,20 @@ impl Component for Rta {
             }
         };
 
-        let settings = ctx.props().target.is_none().then(|| {
-            let open = self.settings_open;
-            let ontoggle = ctx.link().callback(Msg::ToggleSettings);
+        let tools = ctx.props().target.is_none().then(|| {
+            let items = vec![RelatedItem {
+                test: "rta-view",
+                icon: "eye",
+                tooltip: self.l10n.text("rta-view-hint"),
+                label: Some(self.l10n.text("rta-view")),
+                opens: true,
+                node_ref: self.view_ref.clone(),
+                onpress: ctx.link().callback(|_: MouseEvent| Msg::ViewMenu(true)),
+                ..Default::default()
+            }];
 
             html! {
-                <div class="rta-settings">
-                    <Expander
-                        title={self.l10n.text("rta-settings")}
-                        help={self.l10n.text("rta-settings-hint")}
-                        summary={self.settings_summary()}
-                        {open}
-                        {ontoggle}
-                        test="rta-settings"
-                    >
-                        <AnalyzerSettings
-                            analyzer={self.analyzer}
-                            onrange={ctx.link().callback(Msg::SetRange)}
-                            onscheme={ctx.link().callback(Msg::SetScheme)}
-                            attack={self.attack}
-                            release={self.release}
-                            onattack={ctx.link().callback(Msg::SetAttack)}
-                            onrelease={ctx.link().callback(Msg::SetRelease)}
-                        />
-                    </Expander>
-                </div>
-            }
-        });
-
-        let view_controls = ctx.props().target.is_none().then(|| {
-            let chips = RtaReading::ALL
-                .into_iter()
-                .map(|reading| {
-                    let selected = self.mode.shows(reading);
-
-                    let only = self.mode.toggled(reading).is_none();
-
-                    let onclick = ctx
-                        .link()
-                        .callback(move |_: MouseEvent| Msg::ToggleReading(reading));
-
-                    html! {
-                        <Toggle
-                            class={classes!("chip", selected.then_some("selected"))}
-                            test={format!("rta-view-{}", reading.test_name())}
-                            pressed={selected}
-                            disabled={only}
-                            title={only.then(|| self.l10n.text("rta-view-only"))}
-                            {onclick}
-                        >
-                            {self.l10n.text(reading.label())}
-                        </Toggle>
-                    }
-                })
-                .collect::<Html>();
-
-            html! {
-                <div class="rta-ballistics">
-                    <span class="rta-ballistics-label">{self.l10n.text("rta-view")}</span>
-                    <row class="wrap gap-sm" role="group" aria-label="RTA reading">
-                        { chips }
-                    </row>
-                </div>
+                <RelatedToolbar label={self.l10n.text("window-tools-label")} {items} />
             }
         });
 
@@ -1506,26 +1463,94 @@ impl Component for Rta {
                 ctx.props().target.is_some().then_some("rta-embedded"),
                 ctx.props().floating.then_some("floating"),
             )}>
-                <div class="rta-toolbar">
-                    { view_controls }
-                </div>
+                {tools}
                 {plot}
-                {settings}
                 {sources}
+                {self.view_menu(ctx)}
             </column>
         }
     }
 }
 
 impl Rta {
-    /// What the settings section says while it is shut: how far the plot reads,
-    /// and what its levels are coloured on.
-    fn settings_summary(&self) -> Html {
+    /// **What this analyzer shows and how it reads**, behind the View button on
+    /// the analyzer's own toolbar.
+    ///
+    /// Both of these were bands around the plot: the readings stood above it
+    /// and every analyzer setting there is stood below it, in a panel that grew
+    /// downwards out of the plot's own height when it was opened. They are the
+    /// window's rather than any one source's, so they go where the window's
+    /// other menus are, and the plot keeps the height they took.
+    ///
+    /// The readings need no second route on the bar the way a mixer's switches
+    /// did. Which of them is drawing is read off the plot itself -- bars, a
+    /// waterfall, or the two sharing the height -- so this is not a state that
+    /// can only be read by opening a menu.
+    ///
+    /// Attack and release are answered while the plot is watched responding,
+    /// which is why they are not in the settings window with the rest of the
+    /// shared settings. A menu serves that better than the panel did: it stands
+    /// over the plot instead of shortening it, and it stays up while the answer
+    /// is given, so the plot is running the whole time.
+    ///
+    /// The per-source rows are not here. Those are each one source's and stay
+    /// beside the source they name.
+    fn view_menu(&self, ctx: &Context<Self>) -> Html {
+        if !self.view_menu || ctx.props().target.is_some() {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+
+        let readings = RtaReading::ALL.into_iter().map(|reading| {
+            let showing = self.mode.shows(reading);
+            let only = self.mode.toggled(reading).is_none();
+
+            let onclick = link.callback(move |_: MouseEvent| Msg::ToggleReading(reading));
+
+            html! {
+                <MenuItem
+                    test={format!("rta-view-{}", reading.test_name())}
+                    active={showing}
+                    pressed={Some(showing)}
+                    disabled={only}
+                    title={only.then(|| self.l10n.text("rta-view-only"))}
+                    {onclick}
+                >
+                    <icon
+                        name={if showing { "eye" } else { "eye-slash" }}
+                        class="menu-glyph"
+                        aria-hidden="true"
+                    />
+                    <span>{self.l10n.text(reading.label())}</span>
+                </MenuItem>
+            }
+        });
+
         html! {
-            {self.l10n.msg("rta-settings-summary", &args([
-                ("range", range_label(self.analyzer.range).to_string()),
-                ("scheme", self.l10n.text(self.analyzer.scheme.label()).to_string()),
-            ]))}
+            <ContextMenu
+                icon="eye"
+                prompt={self.l10n.text("rta-view")}
+                anchor={self.view_ref.clone()}
+                on_close={link.callback(|()| Msg::ViewMenu(false))}
+            >
+                <menu-label>{self.l10n.text("rta-view-readings")}</menu-label>
+                <menu-group>
+                    {for readings}
+                </menu-group>
+
+                <separator />
+
+                <AnalyzerMenu
+                    analyzer={self.analyzer}
+                    onrange={link.callback(Msg::SetRange)}
+                    onscheme={link.callback(Msg::SetScheme)}
+                    attack={self.attack}
+                    release={self.release}
+                    onattack={link.callback(Msg::SetAttack)}
+                    onrelease={link.callback(Msg::SetRelease)}
+                />
+            </ContextMenu>
         }
     }
 

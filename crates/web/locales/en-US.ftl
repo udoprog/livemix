@@ -1172,13 +1172,15 @@ rta-unnamed-port = Channel
 rta-unnamed-bus = Bus
 rta-unnamed-plugin = Effect
 rta-hover = Hover a band for levels
-rta-view = Display
+# What this analyzer shows and how it reads, behind the View button on its own
+# toolbar. The readings stood on a band above the plot and the settings in a
+# panel below it, and both of those took height the plot is read in.
+rta-view = View
+rta-view-hint = Choose what the analyzer shows and how it reads
+rta-view-readings = Display
 rta-view-bars = Bars
 rta-view-spectrogram = Spectrogram
 rta-view-only = Keep at least one plot visible
-rta-settings = Analyzer settings
-rta-settings-hint = Change the shared analyzer settings.
-rta-settings-summary = { $range }, { $scheme }
 rta-split = Drag to resize the plots; double-click for equal heights
 rta-now = now
 

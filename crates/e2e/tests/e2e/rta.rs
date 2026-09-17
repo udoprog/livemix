@@ -160,14 +160,32 @@ pub async fn a_source_is_filtered_out_of_the_plot_without_being_turned_off(
     Ok(())
 }
 
-/// Which readings the panel is drawing. In the toolbar, which stands whether or
-/// not anything is arriving - so these are the half of the spectrogram a test
-/// on the default fixture can reach, with no audio processing to fill its plot.
-/// What it *draws*, and the seam that divides the two readings when both are
-/// up, are inside a plot that stands empty unless the test asks for
-/// `(internal_audio)`; those are checked in `rta.rs`'s own unit tests.
-const RTA_VIEW_BARS: &str = "[data-window='rta'] [data-test='rta-view-bars']";
-const RTA_VIEW_SPECTROGRAM: &str = "[data-window='rta'] [data-test='rta-view-spectrogram']";
+/// The View button on the analyzer's own toolbar, and the menu it puts up. The
+/// menu is drawn outside the window it was opened from, so neither it nor
+/// anything standing in it is reached through the analyzer's own.
+const VIEW: &str = "[data-test='rta-view']";
+const MENU: &str = "menu";
+
+/// Which readings the panel is drawing. Behind the View button, which stands
+/// whether or not anything is arriving - so these are the half of the
+/// spectrogram a test on the default fixture can reach, with no audio
+/// processing to fill its plot. What it *draws*, and the seam that divides the
+/// two readings when both are up, are inside a plot that stands empty unless
+/// the test asks for `(internal_audio)`; those are checked in `rta.rs`'s own
+/// unit tests.
+const RTA_VIEW_BARS: &str = "[data-test='rta-view-bars']";
+const RTA_VIEW_SPECTROGRAM: &str = "[data-test='rta-view-spectrogram']";
+
+/// Put the analyzer's View menu up, unless it already is. Asked rather than
+/// assumed, the way [`TestDriver::choose`] asks: a press aimed at the button
+/// while the menu stands lands on the menu's own catcher and shuts it instead.
+async fn open_view(driver: &TestDriver) -> Result<()> {
+    if driver.find_all(By::Css(MENU)).await?.is_empty() {
+        driver.press_nth(VIEW, 0).await?;
+    }
+
+    driver.wait_count(MENU, 1).await
+}
 
 /// **Which readings are showing is the window's, and it is remembered.**
 #[tracing::instrument(skip_all)]
@@ -184,6 +202,8 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
 
     driver.find_one_by(PORT_ANALYZE).await?.click().await?;
     driver.wait_count(RTA_WINDOW, 1).await?;
+
+    open_view(driver).await?;
 
     assert!(driver.find_one_by(RTA_VIEW_BARS).await?.pressed().await?);
     assert!(
@@ -222,8 +242,16 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
             .await?
     );
 
+    // Still up, having been asked for one reading and then the other: two
+    // answers to one question, and a menu that shut on the first of them would
+    // make the second a menu of its own.
+    driver.wait_count(MENU, 1).await?;
+    driver.close_menu().await?;
+
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
+
+    open_view(driver).await?;
 
     driver
         .wait_until("both readings to have survived the reload", async || {
@@ -254,8 +282,12 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
         })
         .await?;
 
+    driver.close_menu().await?;
+
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
+
+    open_view(driver).await?;
 
     driver
         .wait_until(
@@ -273,14 +305,11 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
     Ok(())
 }
 
-/// The run of ranges beside the plot: how far down this analyzer reads.
-const SETTINGS_TOGGLE: &str = "[data-window='rta'] [data-test='rta-settings-toggle']";
-const RANGE_ROW: &str = "[data-window='rta'] [data-test='setting-analyzer-range']";
-
-/// The button in that row, and the field behind it for a depth none of the
-/// offered ones is. The field is in a menu, which is drawn outside the window
-/// it was opened from, so it is not reached through the analyzer's own.
-const RANGE_PICK: &str = "[data-window='rta'] [data-test='analyzer-range']";
+/// How far down this analyzer reads, answered from its View menu: the button
+/// says the depth in force, and the field behind the button takes a depth none
+/// of the offered ones is. Both stand in a menu, which is drawn outside the
+/// window it was opened from, so neither is reached through the analyzer's own.
+const RANGE_PICK: &str = "[data-test='analyzer-range']";
 const RANGE_CUSTOM: &str = "[data-test='analyzer-range-custom']";
 
 /// And the same row on the page, which has to agree with it.
@@ -312,15 +341,15 @@ pub async fn the_analyzer_is_configured_from_the_analyzer(
     driver.find_one_by(PORT_ANALYZE).await?.click().await?;
     driver.wait_count(RTA_WINDOW, 1).await?;
 
-    driver.wait_count(RANGE_ROW, 0).await?;
-    driver.find_one_by(SETTINGS_TOGGLE).await?.click().await?;
-    driver.wait_count(RANGE_ROW, 1).await?;
+    driver.wait_count(RANGE_PICK, 0).await?;
+    open_view(driver).await?;
+    driver.wait_count(RANGE_PICK, 1).await?;
 
     driver.snapshot("rta-settings").await?;
 
     driver
         .wait_until("the plot to be read at the shipped range", async || {
-            let said = driver.find_all_texts(RANGE_ROW).await?.join(" ");
+            let said = driver.find_all_texts(RANGE_PICK).await?.join(" ");
             Ok(said.contains("54"))
         })
         .await?;
@@ -329,10 +358,15 @@ pub async fn the_analyzer_is_configured_from_the_analyzer(
 
     driver
         .wait_until("the plot to be read down to -120 dB", async || {
-            let said = driver.find_all_texts(RANGE_ROW).await?.join(" ");
+            let said = driver.find_all_texts(RANGE_PICK).await?.join(" ");
             Ok(said.contains("120"))
         })
         .await?;
+
+    // Down before the page is asked the same question: the analyzer's menu is
+    // drawn outside its window rather than inside it, so a menu left standing
+    // would put a second answer to that question on screen beside the page's.
+    driver.close_menu().await?;
 
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.choose(SETTINGS_TAB, ANALYZER_PAGE).await?;
@@ -347,11 +381,11 @@ pub async fn the_analyzer_is_configured_from_the_analyzer(
     driver.choose("analyzer-range", "36").await?;
     driver.raise_tab(RTA_TITLE).await?;
 
-    driver.find_one_by(SETTINGS_TOGGLE).await?.click().await?;
+    open_view(driver).await?;
 
     driver
         .wait_until("the analyzer to follow the page", async || {
-            let said = driver.find_all_texts(RANGE_ROW).await?.join(" ");
+            let said = driver.find_all_texts(RANGE_PICK).await?.join(" ");
             Ok(said.contains("36"))
         })
         .await?;
@@ -364,7 +398,7 @@ pub async fn the_analyzer_is_configured_from_the_analyzer(
 
     driver
         .wait_until("the analyzer to be read at the typed depth", async || {
-            let said = driver.find_all_texts(RANGE_ROW).await?.join(" ");
+            let said = driver.find_all_texts(RANGE_PICK).await?.join(" ");
             Ok(said.contains("66"))
         })
         .await?;
@@ -499,6 +533,13 @@ pub async fn the_analyzer_gives_its_height_to_its_plot(
     );
 
     driver.snapshot("rta-height-floating").await?;
+
+    // And the menu that now holds both bands, over the plot it was opened from:
+    // attack and release are answered while the plot is watched responding, so
+    // what the menu covers while it stands is part of the question.
+    open_view(driver).await?;
+    driver.snapshot("rta-view-menu").await?;
+    driver.close_menu().await?;
 
     Ok(())
 }
