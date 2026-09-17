@@ -2673,6 +2673,9 @@ const PROJECT_SUMMARY: &str = "[data-test='library-project-summary']";
 const PROJECT_NONE: &str = "[data-test='library-projects-none']";
 const PROJECT_OPEN: &str = "[data-test='library-project-open']";
 const PROJECT_OPEN_CONFIRM: &str = "[data-test='library-project-open-confirm']";
+const PROJECT_RENAME: &str = "[data-test='library-project-rename']";
+const PROJECT_RENAME_FIELD: &str = "[data-test='library-project-rename-field']";
+const PROJECT_RENAME_SAVE: &str = "[data-test='library-project-rename-save']";
 const PROJECT_REMOVE: &str = "[data-test='library-project-remove']";
 const PROJECT_REMOVE_CONFIRM: &str = "[data-test='library-project-remove-confirm']";
 
@@ -2771,6 +2774,26 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
     driver.wait_count(LANE_HEAD, 1).await?;
     driver.wait_count(TAKE, 1).await?;
     driver.snapshot("library-project-opened").await?;
+
+    // Renaming reaches the desk: the row comes back from the desk's own list
+    // rather than from what was typed into it.
+    driver.find_one_by(PROJECT_RENAME).await?.click().await?;
+    driver.wait_count(PROJECT_RENAME_FIELD, 1).await?;
+    let field = driver.find_one_by(PROJECT_RENAME_FIELD).await?;
+    field.clear().await?;
+    field.send_keys("Second set").await?;
+    driver
+        .find_one_by(PROJECT_RENAME_SAVE)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(PROJECT_RENAME_FIELD, 0).await?;
+    driver
+        .wait_until("the row to take the new name", async || {
+            Ok(driver.find_one_by(PROJECT_NAME).await?.text().await? == "Second set")
+        })
+        .await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
 
     // Removing the project leaves the timeline it put there alone.
     driver.find_one_by(PROJECT_REMOVE).await?.click().await?;
