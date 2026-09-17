@@ -162,6 +162,12 @@ impl WindowManager {
     /// inset, and a page that does cannot be followed from out here: the band
     /// is the body's sibling, so a `--window-bleed` a page raises for itself
     /// inherits downwards into the page and never reaches the band.
+    ///
+    /// So the claim is checked rather than only made. `chrome::edges` in the
+    /// end-to-end suite reads both insets off a frame of every window in its
+    /// tour and fails with the two figures side by side when they part, which
+    /// is how a page rule that moves its own content inline is heard about now
+    /// rather than by somebody reading a screenshot.
     fn window_bar(&self, ctx: &Context<Self>, id: api::WindowId) -> Html {
         let items = vec![RelatedItem {
             test: "window-bar-menu",

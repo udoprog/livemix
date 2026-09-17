@@ -9,7 +9,7 @@
 //! The window's bar is also asserted rather than only looked at, since what it
 //! carries is a menu whose rows come and go with the window they are about.
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use e2e::{Session, TestDriver};
 
 /// The size the suite opens the browser at, to go back to after a wide look.
@@ -101,6 +101,17 @@ const PAGE_BAR: &str = ".window-body .related-toolbar";
 /// Every band of menus a window wears, on whichever side of the body it
 /// stands. A window whose page has been moved across wears exactly one.
 const ANY_BAR: &str = ".related-toolbar";
+
+/// The window's own band -- the one the chrome draws -- told from a band a page
+/// still stands inside its body by where it hangs rather than by what it
+/// carries.
+const WINDOW_BAND: &str = ".window-panel > .related-toolbar";
+
+/// The window's frame and the host its page is drawn into. Both insets read off
+/// a frame here are read from the frame's own left edge, so the two are
+/// comparable whichever side of the screen the window is docked on.
+const WINDOW_PANEL: &str = ".window-panel";
+const WINDOW_BODY: &str = ".window-body";
 
 const MENU: &str = "menu";
 const BAR_MENU: &str = "[data-test='window-bar-menu']";
@@ -474,6 +485,7 @@ async fn look(
     driver
         .wait_count(&format!("{window} {PAGE_BAR}"), inside)
         .await?;
+    edges(driver, window, name, theme, "docked").await?;
     driver
         .snapshot(&format!("chrome-{name}-docked-{theme}"))
         .await?;
@@ -482,10 +494,322 @@ async fn look(
     driver
         .wait_count(&format!("{window} {ANY_BAR}"), bands)
         .await?;
+    edges(driver, window, name, theme, "wide").await?;
     driver
         .snapshot(&format!("chrome-{name}-wide-{theme}"))
         .await?;
     driver.set_window_size(DOCKED.0, DOCKED.1).await
+}
+
+/// Windows whose page stands nothing at its own left edge at all, so there is
+/// no page inset on a frame for the band's to be compared with. Named here with
+/// the reason rather than passed over quietly: a window that drops out of this
+/// check without saying so is a window the check has stopped being about, and
+/// nobody finds that out by reading it.
+///
+/// `routing` is the matrix, which begins with the corner above the row names
+/// and left of the column heads. That corner is empty by design, and the
+/// matrix's own ink stands five hundred columns in at the first column head.
+/// `surface` takes the window body's inset away entirely
+/// (`.window-body:has(> .surface)`) and centres a control surface in what is
+/// left, so it has no page inset for the band to agree with either.
+///
+/// Both still have their band read: only the half of the comparison a frame
+/// cannot answer for them is dropped.
+const NO_PAGE_EDGE: &[&str] = &["routing", "routing-narrowed", "surface"];
+
+/// How many rows are put back to the browser before a column is given up on.
+/// One is not enough: a window's rounded corner and its page's own content can
+/// begin at the same column, and asking only about the corner would throw that
+/// column away.
+const WITNESSES: usize = 3;
+
+/// How far two colours stand apart before one is ink drawn on the other. A
+/// glyph's anti-aliased edge is a few counts either way; a control's own ground
+/// is tens.
+const INK: i64 = 12;
+
+/// How far the two insets may stand apart before they are misaligned rather
+/// than merely drawn differently. A glyph's left side bearing puts text ink a
+/// column inside its own box, and a rounded corner does the same; the inset
+/// this guards against is `$padding-lg`, ten times either.
+const SLACK: i64 = 2;
+
+/// **A window's band and the page beneath it start at the same column.**
+///
+/// The band is inset by `.window-panel > .related-toolbar`'s own padding and
+/// the page's content by `.window-body`'s, and the two line up only because
+/// those rules happen to say the same thing and because no page insets itself
+/// on top. That second condition is the one that broke, when `.rules-page`
+/// added `$padding-lg` and the band fell ten columns left of the page's first
+/// control; nothing but a doc comment stood in the way of it breaking again.
+///
+/// So it is read off the frame rather than off the stylesheet, which is the
+/// only form that catches it however it is done next time: a margin, a first
+/// child that insets itself or a grid that puts the content column somewhere
+/// else all move the ink, and a rule naming `padding` catches none of them.
+///
+/// The measurement on one row is the one two cards reproduced the known defect
+/// with before it was trusted anywhere: the leftmost column standing ink on
+/// that row's own ground. What a test has to add is which row, since it cannot
+/// pick the page's first content row by eye -- so it reads every row of the
+/// band and every row of the body and takes the leftmost column any of them
+/// begins at. That is what makes it hold where one row does not: the config
+/// window's band wraps onto two lines, so its middle row runs between them and
+/// is blank, and the mixer's first body row crosses a strip's head a hundred
+/// columns in while every strip below it starts at the page's own inset.
+///
+/// Both insets are counted from the window's own left edge, so the two are
+/// Both insets are counted from the window's own left edge, so the two are
+/// comparable and the numbers are small enough to read. An inset of a single
+/// column cannot be told from none, since a row's ground is read at the column
+/// just inside the frame. The rows running across the window's rounded corners
+/// are left out of both: nothing of the window is drawn there, so they begin
+/// two or three columns in and would otherwise be the leftmost thing in every
+/// window in the tour.
+async fn edges(
+    driver: &TestDriver,
+    window: &str,
+    name: &str,
+    theme: &str,
+    width: &str,
+) -> Result<()> {
+    let frame_of = driver
+        .find_one_by(&format!("{window} {WINDOW_PANEL}"))
+        .await?;
+
+    let panel = frame_of.rect().await?;
+    let corner = frame_of.css("border-bottom-left-radius").await?;
+
+    let corner: f64 = corner
+        .strip_suffix("px")
+        .with_context(|| format!("the {name} window's corner reads {corner}, which is no length"))?
+        .parse()
+        .with_context(|| format!("the {name} window's corner reads {corner}"))?;
+
+    let band_of = format!("{window} {WINDOW_BAND}");
+    let body_of = format!("{window} {WINDOW_BODY}");
+
+    let band = driver.find_one_by(&band_of).await?.rect().await?;
+    let body = driver.find_one_by(&body_of).await?.rect().await?;
+    let page = driver.find_one_by("html").await?.rect().await?;
+    let frame = Frame::read(&driver.screenshot_png().await?)?;
+
+    let scale = frame.width as f64 / page.width;
+
+    ensure!(
+        (scale - scale.round()).abs() < 0.01,
+        "the frame is {} columns across a page {} wide, which is no whole number of columns \
+         to a point -- every offset below would be out by a fraction of one",
+        frame.width,
+        page.width
+    );
+
+    let scale = scale.round().max(1.0);
+    let at = |v: f64| (v * scale).round().max(0.0) as usize;
+
+    let left = at(panel.x);
+    let right = at(panel.x + panel.width).min(frame.width);
+
+    ensure!(
+        left + 2 < right,
+        "the {name} window is {} columns across on the frame, too narrow to read an edge off",
+        right.saturating_sub(left)
+    );
+
+    let square = at(panel.y + corner)..at(panel.y + panel.height - corner).min(frame.height);
+
+    let rows = |top: f64, height: f64| {
+        let from = at(top).max(square.start).min(frame.height);
+        let to = at(top + height).min(square.end);
+        from..to.max(from)
+    };
+
+    let band_rows = rows(band.y, band.height);
+    let found = inset(driver, &band_of, &frame, band_rows, left, right, scale).await?;
+
+    let Some((band_at, _)) = found else {
+        bail!(
+            "the {name} window's band stands nothing of its own across any of its rows \
+             ({theme}, {width}), so there is no edge of it to compare"
+        )
+    };
+
+    if NO_PAGE_EDGE.contains(&name) {
+        tracing::info!(
+            window = name,
+            theme,
+            width,
+            band = band_at,
+            "The band's inset, with no page inset on the frame to compare it with"
+        );
+
+        return Ok(());
+    }
+
+    let body_rows = rows(body.y, body.height);
+    let found = inset(driver, &body_of, &frame, body_rows, left, right, scale).await?;
+
+    let Some((page_at, votes)) = found else {
+        bail!(
+            "the {name} window's page stands nothing at its own left edge on any row of its \
+             body ({theme}, {width}), so nothing here can say whether it agrees with the band, \
+             which starts {band_at} columns in. If that is right for this window, name it in \
+             NO_PAGE_EDGE with the reason -- do not leave it passing by accident"
+        )
+    };
+
+    tracing::info!(
+        window = name,
+        theme,
+        width,
+        band = band_at,
+        page = page_at,
+        rows = votes,
+        "The band's inset and the page's"
+    );
+
+    let apart = (band_at as i64 - page_at as i64).abs();
+
+    ensure!(
+        apart <= SLACK,
+        "THE {name} WINDOW'S BAND AND ITS PAGE NO LONGER START AT THE SAME COLUMN \
+         ({theme}, {width}): the band's squares stand {band_at} columns from the window's own \
+         left edge and the page's content stands {page_at}, which is {apart} apart. The page's \
+         figure is where {votes} of its rows begin.\n\
+         The band is the strip of squares the window's chrome draws directly above the page. It \
+         is given the window body's inset, which is where every page's content is meant to \
+         start, so a page that pads, insets or otherwise moves its own content inline falls out \
+         of line with the band above it -- see `WindowManager::window_bar`. Either take that \
+         inline inset off the page, leaving its vertical one alone, or, if this window is meant \
+         to be different, name it in NO_PAGE_EDGE with the reason."
+    );
+
+    Ok(())
+}
+
+/// The leftmost column these rows' ink starts at, counted from the window's own
+/// left edge, and how many of them start there.
+///
+/// Leftmost is what the page's first content means: the one thing it draws
+/// furthest out. Most often is not, and the plugin window says why -- its page
+/// is a grid whose right-hand column runs further down than its left, so more
+/// of its rows begin three hundred columns in than begin at the page's own
+/// inset.
+///
+/// A frame says what is drawn somewhere but not what drew it, so every column
+/// offered here is put back to the browser: is the thing standing at that point
+/// the one being measured? Two sorts of ink fail that and are passed over. A
+/// help bubble is portaled out of the window and floats over it, wider than the
+/// window itself -- one stood over the settings window's left edge every time
+/// the tour looked at it, because the pointer was left resting on the row that
+/// opens it, and it is drawn over the page without being any of it. Hit testing
+/// answers for what is drawn where; it does not answer for a window's rounded
+/// corners, which is why those rows are kept out of the range handed in rather
+/// than rejected here.
+async fn inset(
+    driver: &TestDriver,
+    host: &str,
+    frame: &Frame,
+    rows: std::ops::Range<usize>,
+    left: usize,
+    right: usize,
+    scale: f64,
+) -> Result<Option<(usize, usize)>> {
+    let mut seen: std::collections::BTreeMap<usize, (usize, Vec<usize>)> =
+        std::collections::BTreeMap::new();
+
+    for row in rows {
+        if let Some(x) = first_ink(frame, row, left, right) {
+            let (count, witness) = seen.entry(x - left).or_default();
+            *count += 1;
+
+            if witness.len() < WITNESSES {
+                witness.push(row);
+            }
+        }
+    }
+
+    for (offset, (count, witness)) in seen {
+        for row in witness {
+            let x = (left + offset) as f64 / scale;
+            let y = row as f64 / scale;
+
+            if driver.drawn_inside(host, x, y).await? {
+                return Ok(Some((offset, count)));
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+/// The first column of one row standing ink on that row's own ground, which is
+/// read at the column just inside the window's frame. Nothing is a row drawn on
+/// its own ground the whole way across.
+fn first_ink(frame: &Frame, row: usize, left: usize, right: usize) -> Option<usize> {
+    let ground = frame.at(left + 1, row);
+
+    (left + 1..right).find(|&x| differs(frame.at(x, row), ground))
+}
+
+/// Whether one colour is ink drawn on another.
+fn differs(a: [u8; 3], b: [u8; 3]) -> bool {
+    (0..3).any(|at| (i64::from(a[at]) - i64::from(b[at])).abs() > INK)
+}
+
+/// One frame's pixels as the browser handed them over, read column by column
+/// the way a reader reads an edge off a screenshot.
+struct Frame {
+    width: usize,
+    height: usize,
+    row: usize,
+    step: usize,
+    pixels: Vec<u8>,
+}
+
+impl Frame {
+    /// Decode one screenshot.
+    fn read(bytes: &[u8]) -> Result<Self> {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .context("reading the frame's header")?;
+
+        let size = reader
+            .output_buffer_size()
+            .context("a frame too large to read")?;
+
+        let mut pixels = vec![0; size];
+        let info = reader
+            .next_frame(&mut pixels)
+            .context("reading the frame")?;
+
+        ensure!(
+            info.bit_depth == png::BitDepth::Eight,
+            "a frame at {:?} rather than eight bits to a channel",
+            info.bit_depth
+        );
+
+        let step = match info.color_type {
+            png::ColorType::Rgb => 3,
+            png::ColorType::Rgba => 4,
+            other => bail!("a frame in {other:?}, which this cannot read"),
+        };
+
+        Ok(Self {
+            width: info.width as usize,
+            height: info.height as usize,
+            row: info.line_size,
+            step,
+            pixels,
+        })
+    }
+
+    /// One pixel, without the alpha a screenshot does not use.
+    fn at(&self, x: usize, y: usize) -> [u8; 3] {
+        let at = y * self.row + x * self.step;
+        [self.pixels[at], self.pixels[at + 1], self.pixels[at + 2]]
+    }
 }
 
 /// Shut one window and wait for it to go, so the next one in the tour is the

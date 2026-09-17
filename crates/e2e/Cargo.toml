@@ -58,6 +58,10 @@ api = { path = "../api" }
 libc = "0.2.174"
 
 [dev-dependencies]
+# Reading a frame back, for the one assertion that measures pixels rather than
+# counting nodes: see `chrome.rs` and the edge two windows-worth of chrome have
+# to share. Already in the tree through `image`, so it is not a new one.
+png = "0.18.1"
 musli-web = { version = "0.4.9", default-features = false, features = ["tungstenite029", "format-descriptive"] }
 tokio = { version = "1", features = ["test-util"] }
 

@@ -1814,10 +1814,62 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Whether what is drawn at one point of the page belongs to `selector` and
+    /// nothing is standing over it. A frame says what is drawn somewhere but
+    /// not what drew it, so a test measuring a window's own content has to be
+    /// able to tell that content from whatever floats in front of it.
+    ///
+    /// Two questions, because one does not do. Hit testing says which element
+    /// is uppermost at the point, which settles the ordinary case. But a menu,
+    /// a drag ghost or a help bubble is drawn through a portal into the
+    /// document body, over the top of a window and often wider than it, and a
+    /// bubble takes no pointer events at all -- hit testing looks straight
+    /// through it and answers with the window underneath. So anything portaled
+    /// beside the application is asked separately whether it covers the point.
+    ///
+    /// The point is in the page's own pixels, not the frame's.
+    pub async fn drawn_inside(&self, selector: &str, x: f64, y: f64) -> Result<bool> {
+        tracing::trace!(selector, x, y, "Asking what is drawn at a point");
+
+        let script = "const [selector, x, y] = arguments; \
+             const host = document.querySelector(selector); \
+             const found = document.elementFromPoint(x, y); \
+             if (!host || !found || !host.contains(found)) return false; \
+             for (const over of document.body.children) { \
+                 if (over.contains(host) || host.contains(over)) continue; \
+                 const box = over.getBoundingClientRect(); \
+                 if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) \
+                     return false; \
+             } \
+             return true;";
+
+        let value = self
+            .inner
+            .execute(
+                script,
+                vec![
+                    serde_json::json!(selector),
+                    serde_json::json!(x),
+                    serde_json::json!(y),
+                ],
+            )
+            .await?;
+
+        Ok(value.json().as_bool().unwrap_or_default())
+    }
+
+    /// A screenshot of the whole page as the PNG the browser hands back, for a
+    /// test that reads a frame rather than writing one out. Taken whether or
+    /// not `E2E_SHOTS` is set, since an assertion that measures a frame has to
+    /// have one on every run rather than only when somebody is looking.
+    pub async fn screenshot_png(&self) -> Result<Vec<u8>> {
+        tracing::trace!("Taking a screenshot");
+        Ok(self.inner.screenshot_as_png().await?)
+    }
+
     /// Write a screenshot of the whole page to `path`.
     pub async fn screenshot(&self, path: impl AsRef<std::path::Path>) -> Result<()> {
-        let png = self.inner.screenshot_as_png().await?;
-        std::fs::write(path, png)?;
+        std::fs::write(path, self.screenshot_png().await?)?;
         Ok(())
     }
 
