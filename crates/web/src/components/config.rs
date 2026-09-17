@@ -1940,8 +1940,16 @@ impl Config {
         }
     }
 
+    /// `Identity::noun` is a message key, so the tooltips below resolve it to a
+    /// word before passing it as `$noun`. A key handed straight to `msg` is
+    /// printed verbatim and no key-coverage audit can see it: the key is asked
+    /// for and defined, just consumed as data rather than as text.
     fn related(&self, ctx: &Context<Self>) -> Vec<RelatedItem> {
-        let noun = self.identity(ctx).map(|id| id.noun).unwrap_or("port");
+        let noun = self.l10n.text(
+            self.identity(ctx)
+                .map(|id| id.noun)
+                .unwrap_or("config-noun-port"),
+        );
 
         let show_feeding = |key: StripKey, flow: Flow| {
             ctx.link()
@@ -1954,7 +1962,7 @@ impl Config {
             RelatedItem {
                 test,
                 icon: WindowKind::Routing(filter).icon(),
-                tooltip: self.l10n.msg(hint, &args([("noun", noun)])).into(),
+                tooltip: self.l10n.msg(hint, &args([("noun", noun.as_str())])).into(),
                 onpress: Callback::from(move |_: MouseEvent| {
                     open_windows.show(WindowKind::Routing(filter));
                 }),
@@ -1971,7 +1979,7 @@ impl Config {
                 icon: window.icon(),
                 tooltip: self
                     .l10n
-                    .msg("config-related-raw-hint", &args([("noun", noun)]))
+                    .msg("config-related-raw-hint", &args([("noun", noun.as_str())]))
                     .into(),
                 onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
                 ..Default::default()
@@ -2023,7 +2031,7 @@ impl Config {
                 icon,
                 tooltip: self
                     .l10n
-                    .msg("config-related-edit-hint", &args([("noun", noun)]))
+                    .msg("config-related-edit-hint", &args([("noun", noun.as_str())]))
                     .into(),
                 onpress: Callback::from(move |_: MouseEvent| open_windows.edit(target)),
                 ..Default::default()
@@ -2039,7 +2047,10 @@ impl Config {
                 icon: window.icon(),
                 tooltip: self
                     .l10n
-                    .msg("config-related-rules-hint", &args([("noun", noun)]))
+                    .msg(
+                        "config-related-rules-hint",
+                        &args([("noun", noun.as_str())]),
+                    )
                     .into(),
                 onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
                 ..Default::default()
