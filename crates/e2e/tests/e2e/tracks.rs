@@ -2602,8 +2602,10 @@ async fn menu_command(driver: &TestDriver, menu: &str, row: &str) -> Result<()> 
     Ok(())
 }
 
-/// Undo, from the Edit menu it now lives in. Ctrl-Z still does the same thing,
-/// and `shortcuts-undo` is the test that says so.
+/// Undo, from the Edit menu it now lives in. Ctrl-Z still does the same thing
+/// and is still covered where it always was -- see
+/// `a_note_is_dragged_in_pitch_and_the_step_comes_back`, which presses it on
+/// the lanes rather than opening anything.
 async fn undo(driver: &TestDriver) -> Result<()> {
     menu_command(driver, EDIT_MENU, EDIT_UNDO).await
 }
