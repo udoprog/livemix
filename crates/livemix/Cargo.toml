@@ -36,6 +36,7 @@ instance = { path = "../instance" }
 browser = { path = "../browser" }
 realtime = { path = "../realtime" }
 blocking = { path = "../blocking" }
+buildinfo = { path = "../buildinfo" }
 sqll = { version = "0.14.3", features = ["bundled", "pool"] }
 
 anyhow = "1.0.98"
@@ -63,7 +64,9 @@ rust-embed = { version = "8.7.2", default-features = false }
 # what a browser test and a `trunk build` are pointed at.
 mime_guess = { version = "2.0.5", default-features = false }
 tower-http = { version = "0.7.0", default-features = false, features = ["cors"] }
-clap = { version = "4.5.45", features = ["derive"] }
+# `string` so the version can be worked out when the binary is built rather
+# than written down here; see `buildinfo`.
+clap = { version = "4.5.45", features = ["derive", "string"] }
 bumpalo = { version = "3.19.0", features = ["collections"] }
 directories-next = "2.0.0"
 

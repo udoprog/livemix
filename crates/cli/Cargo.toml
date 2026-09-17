@@ -9,6 +9,7 @@ path = "src/main.rs"
 
 [dependencies]
 api = { path = "../api" }
+buildinfo = { path = "../buildinfo" }
 dsp = { path = "../dsp" }
 
 # `tungstenite029` is the client half of the same protocol `crates/web` speaks,
@@ -18,8 +19,9 @@ musli-web = { version = "0.4.9", default-features = false, features = ["tungsten
 
 anyhow = "1.0.98"
 # `env` so `--url` and `LIVEMIX_URL` are one option said once, and appear
-# together in `--help` rather than only in prose somewhere.
-clap = { version = "4.5", features = ["derive", "env"] }
+# together in `--help` rather than only in prose somewhere. `string` so the
+# version can be worked out when the binary is built; see `buildinfo`.
+clap = { version = "4.5", features = ["derive", "env", "string"] }
 tokio = { version = "1.45", features = ["macros", "rt-multi-thread", "time", "sync"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.19", features = ["fmt", "env-filter"] }

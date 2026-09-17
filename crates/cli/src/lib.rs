@@ -19,7 +19,7 @@ const STATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 #[command(
     name = "livemixctl",
     about = "Control a running livemix over its websocket API",
-    version
+    version = buildinfo::describe(env!("CARGO_PKG_VERSION"))
 )]
 pub struct Args {
     #[clap(long, global = true, env = "LIVEMIX_URL")]

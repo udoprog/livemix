@@ -24,6 +24,7 @@ fn audio_backend(name: &str) -> Result<api::AudioBackendKind, String> {
 }
 
 #[derive(Parser)]
+#[command(version = buildinfo::describe(env!("CARGO_PKG_VERSION")))]
 struct Args {
     #[clap(long, default_value = "localhost:0")]
     bind: String,
