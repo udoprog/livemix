@@ -10657,5 +10657,74 @@ pub async fn the_timeline_commands_are_reached_from_the_file_edit_and_view_menus
         .await?;
 
     ensure!(driver.error_seen().await?.is_none());
+
+    // The window this bar was added to is already busy, so the frames that
+    // matter are the narrow ones: at a docked width the three menus have to
+    // stay inside the window rather than running out of its right edge.
+    menus_at_a_docked_width(driver).await?;
+
+    Ok(())
+}
+
+/// **The bar at the width a window docks at, in both themes.** The menus
+/// themselves are popovers placed against the viewport, so what a narrow
+/// window can break is the row of buttons that opens them: this requires all
+/// three to still stand inside the window, and writes a frame of each theme to
+/// be looked at. See `E2E_SHOTS`.
+async fn menus_at_a_docked_width(driver: &TestDriver) -> Result<()> {
+    const TRACKS_WINDOW: &str = "[data-window='tracks']";
+
+    let window = driver.find_one_by(TRACKS_WINDOW).await?;
+    driver.set_style(&window, "width", "320px").await?;
+    driver.set_style(&window, "flex", "0 0 320px").await?;
+
+    driver
+        .wait_count(&format!("{TRACKS_WINDOW} .related-toolbar"), 1)
+        .await?;
+
+    for theme in ["light", "dark"] {
+        driver.open_window("toolbar-settings").await?;
+        driver.choose("settings-tab", "layout").await?;
+        driver.choose("theme", theme).await?;
+        driver
+            .wait_until("the chosen theme to apply", async || {
+                Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
+            })
+            .await?;
+        driver
+            .press_nth("[data-window='settings'] [data-test='window-close']", 0)
+            .await?;
+        driver.wait_count("[data-window='settings']", 0).await?;
+
+        let frame = driver.find_one_by(TRACKS_WINDOW).await?.rect().await?;
+
+        for menu in [FILE_MENU, EDIT_MENU, VIEW_MENU] {
+            let at = driver.find_one_by(menu).await?.rect().await?;
+
+            ensure!(
+                at.width > 0.0
+                    && at.x >= frame.x - 1.0
+                    && at.x + at.width <= frame.x + frame.width + 1.0,
+                "{menu} stands at {}..{} where the window is {}..{} wide",
+                at.x,
+                at.x + at.width,
+                frame.x,
+                frame.x + frame.width,
+            );
+        }
+
+        driver
+            .snapshot(&format!("tracks-menus-docked-{theme}"))
+            .await?;
+
+        driver.find_one_by(EDIT_MENU).await?.click().await?;
+        driver.wait_count(EDIT_UNDO, 1).await?;
+        driver
+            .snapshot(&format!("tracks-edit-menu-docked-{theme}"))
+            .await?;
+        driver.press_key(Key::Escape).await?;
+        driver.wait_count(EDIT_UNDO, 0).await?;
+    }
+
     Ok(())
 }
