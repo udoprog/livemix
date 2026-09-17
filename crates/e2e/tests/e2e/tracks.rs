@@ -7651,6 +7651,52 @@ pub async fn the_roll_says_what_the_bands_above_it_cost(
         "the roll's height, what one key row came out at, and how many keys kept a name"
     );
 
+    // What the tab bar has spare, which is the question of whether the one
+    // remaining band could stand up there instead of below it. The gap is
+    // between the right edge of the last tab and the left edge of the window's
+    // own buttons; what would have to fit in it is the run of menus, measured
+    // from the band's left inset to the right edge of its last button.
+    let title = driver
+        .find_one_by(&format!("{TRACKS_WINDOW} .window-title"))
+        .await?;
+    let tabs = driver
+        .find_all(By::Css(&format!("{TRACKS_WINDOW} .window-tabs .tab")))
+        .await?;
+    let actions = driver
+        .find_one_by(&format!("{TRACKS_WINDOW} .window-actions"))
+        .await?
+        .rect()
+        .await?;
+
+    let mut tabs_end: f64 = title.rect().await?.x;
+
+    for tab in &tabs {
+        let at = tab.rect().await?;
+        tabs_end = tabs_end.max(at.x + at.width);
+    }
+
+    let buttons = driver
+        .find_all(By::Css(&format!("{TRACKS_WINDOW} .related-button")))
+        .await?;
+
+    let mut menus_start = f64::MAX;
+    let mut menus_end: f64 = 0.0;
+
+    for button in &buttons {
+        let at = button.rect().await?;
+        menus_start = menus_start.min(at.x);
+        menus_end = menus_end.max(at.x + at.width);
+    }
+
+    tracing::info!(
+        tabs = tabs.len(),
+        spare = actions.x - tabs_end,
+        menus = menus_end - menus_start,
+        buttons = buttons.len(),
+        "what the tab bar has spare between its tabs and its buttons, and what \
+         the run of menus would need to stand there"
+    );
+
     driver.snapshot("tracks-bands-above-the-roll").await?;
 
     ensure!(
