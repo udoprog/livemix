@@ -3039,17 +3039,35 @@ pub async fn the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut(
     Ok(())
 }
 
-const PROJECT_CARD: &str = "[data-test='library-project']";
-const PROJECT_NAME: &str = "[data-test='library-project-name']";
-const PROJECT_SUMMARY: &str = "[data-test='library-project-summary']";
-const PROJECT_NONE: &str = "[data-test='library-projects-none']";
-const PROJECT_OPEN: &str = "[data-test='library-project-open']";
-const PROJECT_OPEN_CONFIRM: &str = "[data-test='library-project-open-confirm']";
-const PROJECT_RENAME: &str = "[data-test='library-project-rename']";
-const PROJECT_RENAME_FIELD: &str = "[data-test='library-project-rename-field']";
-const PROJECT_RENAME_SAVE: &str = "[data-test='library-project-rename-save']";
-const PROJECT_REMOVE: &str = "[data-test='library-project-remove']";
-const PROJECT_REMOVE_CONFIRM: &str = "[data-test='library-project-remove-confirm']";
+const PROJECTS: &str = "[data-test='projects']";
+const PROJECTS_CLOSE: &str = "[data-test='projects-close']";
+const PROJECT_CARD: &str = "[data-test='project']";
+const PROJECT_NAME: &str = "[data-test='project-name']";
+const PROJECT_SUMMARY: &str = "[data-test='project-summary']";
+const PROJECT_NONE: &str = "[data-test='projects-none']";
+const PROJECT_OPEN: &str = "[data-test='project-open']";
+const PROJECT_OPEN_CONFIRM: &str = "[data-test='project-open-confirm']";
+const PROJECT_RENAME: &str = "[data-test='project-rename']";
+const PROJECT_RENAME_FIELD: &str = "[data-test='project-rename-field']";
+const PROJECT_RENAME_SAVE: &str = "[data-test='project-rename-save']";
+const PROJECT_REMOVE: &str = "[data-test='project-remove']";
+const PROJECT_REMOVE_CONFIRM: &str = "[data-test='project-remove-confirm']";
+const PROJECT_BAR_OPEN: &str = "[data-test='tracks-project-open']";
+
+/// **Bring up the window listing the projects**, from the editor's Project
+/// menu, which is the one place projects are opened from.
+async fn open_projects(driver: &TestDriver) -> Result<()> {
+    menu_command(driver, PROJECT_BAR, PROJECT_BAR_OPEN).await?;
+    driver.wait_count(PROJECTS, 1).await?;
+    Ok(())
+}
+
+/// Put the projects window away again, so the editor under it can be reached.
+async fn close_projects(driver: &TestDriver) -> Result<()> {
+    driver.find_one_by(PROJECTS_CLOSE).await?.click().await?;
+    driver.wait_count(PROJECTS, 0).await?;
+    Ok(())
+}
 
 /// **A project is what was saved, not what is on the screen.**
 ///
@@ -3063,8 +3081,6 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const LIBRARY_ENTRY: &str = "toolbar-library";
-    const LIBRARY_WINDOW: &str = "[data-window='library']";
     const TAKE_REMOVE_CONFIRM: &str = "[data-test='take-remove-confirm']";
     const CONFIRM_COST: &str = "[data-test='confirm-cost']";
 
@@ -3072,15 +3088,16 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
     driver.wait_count(TAKE, 1).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
 
-    driver.open_window(LIBRARY_ENTRY).await?;
-    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    open_projects(driver).await?;
     driver.wait_count(PROJECT_NONE, 1).await?;
+    close_projects(driver).await?;
 
     save_project_as(driver, "First set").await?;
 
+    open_projects(driver).await?;
     driver.wait_count(PROJECT_CARD, 1).await?;
     driver.wait_count(PROJECT_NONE, 0).await?;
-    driver.snapshot("library-project-saved").await?;
+    driver.snapshot("projects-saved").await?;
     let saved_name = driver.find_one_by(PROJECT_NAME).await?.text().await?;
     ensure!(
         saved_name == "First set",
@@ -3092,6 +3109,8 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
         summary.contains("1 lane") && summary.contains("1 take"),
         "the row does not say what the project holds: {summary:?}"
     );
+
+    close_projects(driver).await?;
 
     // Take the timeline apart: the take goes, and a second lane arrives. Both
     // have to be undone by the open, and neither is what was saved.
@@ -3109,6 +3128,7 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
     driver.find_one_by(TRACK_PICK_NONE).await?.click().await?;
     driver.wait_count(LANE_HEAD, 2).await?;
 
+    open_projects(driver).await?;
     driver.find_one_by(PROJECT_OPEN).await?.click().await?;
     driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
 
@@ -3118,14 +3138,16 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
         "the warning does not say unsaved changes are lost: {cost:?}"
     );
 
-    driver.snapshot("library-project-open-confirm").await?;
+    driver.snapshot("projects-open-confirm").await?;
 
-    // The warning alone changes nothing.
+    // The warning alone changes nothing, and backing out of it leaves the
+    // window standing rather than taking it down with the warning.
     driver.wait_count(LANE_HEAD, 2).await?;
     driver.wait_count(TAKE, 0).await?;
 
     driver.close_menu().await?;
     driver.wait_count(PROJECT_OPEN_CONFIRM, 0).await?;
+    driver.wait_count(PROJECTS, 1).await?;
     driver.wait_count(LANE_HEAD, 2).await?;
     driver.wait_count(TAKE, 0).await?;
 
@@ -3137,12 +3159,15 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
         .click()
         .await?;
 
+    // The window goes once the project is open: what it was for is done.
+    driver.wait_count(PROJECTS, 0).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
     driver.wait_count(TAKE, 1).await?;
-    driver.snapshot("library-project-opened").await?;
+    driver.snapshot("projects-opened").await?;
 
     // Renaming reaches the desk: the row comes back from the desk's own list
     // rather than from what was typed into it.
+    open_projects(driver).await?;
     driver.find_one_by(PROJECT_RENAME).await?.click().await?;
     driver.wait_count(PROJECT_RENAME_FIELD, 1).await?;
     let field = driver.find_one_by(PROJECT_RENAME_FIELD).await?;
@@ -3178,7 +3203,7 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
     Ok(())
 }
 
-const PROJECT_PROBLEM: &str = "[data-test='library-project-problem']";
+const PROJECT_PROBLEM: &str = "[data-test='project-problem']";
 
 /// **Open is not offered while a lane is writing a take.**
 ///
@@ -3192,16 +3217,11 @@ pub async fn open_greys_out_while_a_lane_is_recording(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const LIBRARY_ENTRY: &str = "toolbar-library";
-    const LIBRARY_WINDOW: &str = "[data-window='library']";
-
     one_lane(driver).await?;
 
-    driver.open_window(LIBRARY_ENTRY).await?;
-    driver.wait_count(LIBRARY_WINDOW, 1).await?;
-    driver.wait_count(PROJECT_NONE, 1).await?;
-
     save_project_as(driver, "Empty set").await?;
+
+    open_projects(driver).await?;
     driver.wait_count(PROJECT_CARD, 1).await?;
 
     // Nothing is recording yet, so the press is live.
@@ -3209,11 +3229,15 @@ pub async fn open_greys_out_while_a_lane_is_recording(
         .wait_count(&format!("{PROJECT_OPEN}.disabled"), 0)
         .await?;
     ensure!(driver.find_one_by(PROJECT_OPEN).await?.enabled().await?);
-    driver.snapshot("library-project-open-live").await?;
+    driver.snapshot("projects-open-live").await?;
+
+    close_projects(driver).await?;
 
     driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
     driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
     driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+
+    open_projects(driver).await?;
 
     driver
         .wait_count(&format!("{PROJECT_OPEN}.disabled"), 1)
@@ -3265,10 +3289,11 @@ pub async fn open_greys_out_while_a_lane_is_recording(
         })
         .await?;
 
-    driver.snapshot("library-project-open-recording").await?;
+    driver.snapshot("projects-open-recording").await?;
 
-    // Stopping gives it back rather than leaving the row greyed for good.
-    driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
+    // Stopping gives it back rather than leaving the row greyed for good. The
+    // window stands over the transport, so the stop is the keyboard's.
+    driver.find_one_by("body").await?.send_keys(" ").await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
     driver
         .wait_count(&format!("{PROJECT_OPEN}.disabled"), 0)
@@ -3298,16 +3323,11 @@ pub async fn a_project_refused_mid_recording_says_so_on_its_row(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const LIBRARY_ENTRY: &str = "toolbar-library";
-    const LIBRARY_WINDOW: &str = "[data-window='library']";
-
     one_lane(driver).await?;
 
-    driver.open_window(LIBRARY_ENTRY).await?;
-    driver.wait_count(LIBRARY_WINDOW, 1).await?;
-    driver.wait_count(PROJECT_NONE, 1).await?;
-
     save_project_as(driver, "Empty set").await?;
+
+    open_projects(driver).await?;
     driver.wait_count(PROJECT_CARD, 1).await?;
     driver.wait_count(PROJECT_PROBLEM, 0).await?;
 
@@ -3332,7 +3352,8 @@ pub async fn a_project_refused_mid_recording_says_so_on_its_row(
         .await?;
 
     driver.wait_count(PROJECT_PROBLEM, 1).await?;
-    driver.snapshot("library-project-open-refused").await?;
+    driver.wait_count(PROJECTS, 1).await?;
+    driver.snapshot("projects-open-refused").await?;
 
     let reason = driver
         .find_one_by(PROJECT_PROBLEM)
@@ -3354,12 +3375,183 @@ pub async fn a_project_refused_mid_recording_says_so_on_its_row(
     driver
         .wait_count(&format!("{PROJECT_OPEN}.disabled"), 1)
         .await?;
-    driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
+    driver.find_one_by("body").await?.send_keys(" ").await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
     driver
         .wait_count(&format!("{PROJECT_OPEN}.disabled"), 0)
         .await?;
 
+    Ok(())
+}
+
+const PROJECT_BAR_NEW: &str = "[data-test='tracks-project-new']";
+const PROJECT_NEW_CONFIRM: &str = "[data-test='tracks-project-new-confirm']";
+
+/// **A new project clears the timeline, after a warning, and keeps the rest.**
+///
+/// The warning alone changes nothing. Once agreed to, the lanes go and the bar
+/// says the desk is on no project, so the next Save asks for a name rather
+/// than writing the empty timeline over the project that was open. That
+/// project is still saved as it was, and the recording its take played is
+/// still in the Library.
+#[tracing::instrument(skip_all)]
+pub async fn a_new_project_clears_the_timeline_after_a_warning(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const CONFIRM_COST: &str = "[data-test='confirm-cost']";
+    const LIBRARY_ENTRY: &str = "toolbar-library";
+    const LIBRARY_ROW: &str = "[data-test='library-row']";
+
+    import_take(driver, session).await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    save_project_as(driver, "First set").await?;
+    wait_project_bar(driver, "First set").await?;
+
+    menu_command(driver, PROJECT_BAR, PROJECT_BAR_NEW).await?;
+    driver.wait_count(PROJECT_NEW_CONFIRM, 1).await?;
+
+    let cost = driver.find_one_by(CONFIRM_COST).await?.text().await?;
+    ensure!(
+        cost.contains("not saved"),
+        "the warning does not say unsaved changes are lost: {cost:?}"
+    );
+
+    driver.snapshot("tracks-project-new-confirm").await?;
+
+    driver.close_menu().await?;
+    driver.wait_count(PROJECT_NEW_CONFIRM, 0).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.wait_count(TAKE, 1).await?;
+    wait_project_bar(driver, "First set").await?;
+
+    menu_command(driver, PROJECT_BAR, PROJECT_BAR_NEW).await?;
+    driver.wait_count(PROJECT_NEW_CONFIRM, 1).await?;
+    driver
+        .find_one_by(PROJECT_NEW_CONFIRM)
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(LANE_HEAD, 0).await?;
+    driver.wait_count(TAKE, 0).await?;
+    wait_project_bar(driver, "No project").await?;
+
+    // Save has nothing to write over now, so it asks for a name.
+    menu_command(driver, PROJECT_BAR, PROJECT_BAR_SAVE).await?;
+    driver.wait_count(PROJECT_COPY_FIELD, 1).await?;
+    driver.close_menu().await?;
+    driver.wait_count(PROJECT_COPY_FIELD, 0).await?;
+
+    open_projects(driver).await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
+    let summary = project_summary(driver, "First set").await?;
+    ensure!(
+        summary.contains("1 lane") && summary.contains("1 take"),
+        "the project that was open no longer holds what it was saved with: {summary:?}"
+    );
+    close_projects(driver).await?;
+
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
+/// **Projects are filed in folders the way recordings are**, and the filing
+/// is the desk's rather than the window's: it is still there when the window
+/// is opened again. A folder made here holds nothing until something is filed
+/// in it; renaming it moves what is filed along, and removing it unfiles what
+/// was in it rather than deleting anything.
+#[tracing::instrument(skip_all)]
+pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+    const NEW_FOLDER: &str = "[data-test='projects-new-folder-action']";
+    const NEW_FOLDER_FIELD: &str = "[data-test='projects-new-folder']";
+    const CREATE_FOLDER: &str = "[data-test='projects-create-folder']";
+    const FOLDER_ITEM: &str = "[data-test='projects-folder-item']";
+    const FOLDER_MENU: &str = "[data-test='projects-folder-menu']";
+    const RENAME_FOLDER: &str = "[data-test='projects-rename-folder']";
+    const FOLDER_NAME: &str = "[data-test='projects-folder-name']";
+    const REMOVE_FOLDER: &str = "[data-test='projects-remove-folder']";
+    const PROJECT_FOLDER: &str = "[data-test='project-folder']";
+
+    one_lane(driver).await?;
+    save_project_as(driver, "Early set").await?;
+    save_project_as(driver, "Late set").await?;
+
+    open_projects(driver).await?;
+    driver.wait_count(PROJECT_CARD, 2).await?;
+    driver.wait_count(FOLDER_ITEM, 1).await?;
+
+    driver.find_one_by(NEW_FOLDER).await?.click().await?;
+    driver.wait_count(NEW_FOLDER_FIELD, 1).await?;
+    driver
+        .find_one_by(NEW_FOLDER_FIELD)
+        .await?
+        .send_keys("Gigs")
+        .await?;
+    driver.find_one_by(CREATE_FOLDER).await?.click().await?;
+    driver.wait_count(FOLDER_ITEM, 2).await?;
+    driver
+        .wait_count(&format!("[data-folder='Gigs'] {PROJECT_CARD}"), 0)
+        .await?;
+
+    let row = project_row(driver, "Early set").await?;
+    let choice = driver.find_all(By::Css(PROJECT_FOLDER)).await?;
+    let choice = choice.get(row).context("no folder choice on the row")?;
+    choice.send_keys("Gigs").await?;
+    driver.press_key(Key::Tab).await?;
+
+    driver
+        .wait_count(&format!("[data-folder='Gigs'] {PROJECT_CARD}"), 1)
+        .await?;
+    driver
+        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 1)
+        .await?;
+    driver.snapshot("projects-filed").await?;
+
+    // Escape puts the window away, and opening it again asks the desk, which
+    // is what says the filing was kept.
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(PROJECTS, 0).await?;
+    open_projects(driver).await?;
+    driver
+        .wait_texts(
+            &format!("[data-folder='Gigs'] {PROJECT_NAME}"),
+            ["Early set"],
+        )
+        .await?;
+
+    driver.press_nth(FOLDER_MENU, 0).await?;
+    driver.press_nth(RENAME_FOLDER, 0).await?;
+    let field = driver.find_one_by(FOLDER_NAME).await?;
+    field.clear().await?;
+    field.send_keys("Tours").await?;
+    driver.press_key(Key::Enter).await?;
+    driver
+        .wait_texts(
+            &format!("[data-folder='Tours'] {PROJECT_NAME}"),
+            ["Early set"],
+        )
+        .await?;
+    driver.wait_count("[data-folder='Gigs']", 0).await?;
+
+    driver.press_nth(FOLDER_MENU, 0).await?;
+    driver.press_nth(REMOVE_FOLDER, 0).await?;
+    driver.wait_count(FOLDER_ITEM, 1).await?;
+    driver
+        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 2)
+        .await?;
+
+    close_projects(driver).await?;
+    open_projects(driver).await?;
+    driver.wait_count(FOLDER_ITEM, 1).await?;
+    driver.wait_count(PROJECT_CARD, 2).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
     Ok(())
 }
 
@@ -11129,7 +11321,7 @@ async fn project_row(driver: &TestDriver, name: &str) -> Result<usize> {
         .with_context(|| format!("no project row called {name:?} among {names:?}"))
 }
 
-/// What the library says the project called `name` holds.
+/// What the projects window says the project called `name` holds.
 async fn project_summary(driver: &TestDriver, name: &str) -> Result<String> {
     let row = project_row(driver, name).await?;
     let summaries = driver.find_all_texts(PROJECT_SUMMARY).await?;
@@ -11154,9 +11346,6 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const LIBRARY_ENTRY: &str = "toolbar-library";
-    const LIBRARY_WINDOW: &str = "[data-window='library']";
-
     import_take(driver, session).await?;
     driver.wait_count(TAKE, 1).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
@@ -11170,19 +11359,17 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
     );
     driver.snapshot("tracks-project-bar-none").await?;
 
-    driver.open_window(LIBRARY_ENTRY).await?;
-    driver.wait_count(LIBRARY_WINDOW, 1).await?;
-    driver.wait_count(PROJECT_NONE, 1).await?;
-
     save_project_as(driver, "First set").await?;
-    driver.wait_count(PROJECT_CARD, 1).await?;
 
-    // Saving under a name is what makes that project the open one, and the
-    // library lists it although the save was made in the editor. That the bar
-    // follows the desk rather than being told by whoever moved it is proven
-    // further down, where opening and then removing this project from the
-    // library moves the bar both times.
+    // Saving under a name is what makes that project the open one. That the
+    // bar follows the desk rather than being told by whoever moved it is
+    // proven further down, where opening and then removing this project from
+    // the projects window moves the bar both times.
     wait_project_bar(driver, "First set").await?;
+
+    open_projects(driver).await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
+    close_projects(driver).await?;
     driver.snapshot("tracks-project-bar-named").await?;
 
     // Change the timeline, then save it with the bar: no name is asked for,
@@ -11197,6 +11384,7 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
     driver.find_one_by(PROJECT_BAR_SAVE).await?.click().await?;
     driver.wait_count(PROJECT_COPY_FIELD, 0).await?;
 
+    open_projects(driver).await?;
     driver
         .wait_until("the saved project to hold both lanes", async || {
             Ok(project_summary(driver, "First set")
@@ -11205,6 +11393,7 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
         })
         .await?;
     driver.wait_count(PROJECT_CARD, 1).await?;
+    close_projects(driver).await?;
 
     // A third lane, saved under a second name. The copy takes what is on the
     // timeline now; the project it was copied from keeps what it had.
@@ -11228,9 +11417,11 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
         .await?;
     driver.find_one_by(PROJECT_COPY_SAVE).await?.click().await?;
 
-    driver.wait_count(PROJECT_CARD, 2).await?;
     driver.wait_count(PROJECT_COPY_FIELD, 0).await?;
     wait_project_bar(driver, "Second set").await?;
+
+    open_projects(driver).await?;
+    driver.wait_count(PROJECT_CARD, 2).await?;
 
     let first = project_summary(driver, "First set").await?;
     ensure!(
@@ -11255,12 +11446,14 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
         .click()
         .await?;
 
+    driver.wait_count(PROJECTS, 0).await?;
     driver.wait_count(LANE_HEAD, 2).await?;
     wait_project_bar(driver, "First set").await?;
     driver.snapshot("tracks-project-bar-reopened").await?;
 
     // Removing the project that is open leaves the timeline alone and leaves
     // the bar saying there is nowhere to save back to.
+    open_projects(driver).await?;
     let row = project_row(driver, "First set").await?;
     driver.press_nth(PROJECT_REMOVE, row).await?;
     driver.wait_count(PROJECT_REMOVE_CONFIRM, 1).await?;
@@ -11271,6 +11464,7 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
         .await?;
 
     driver.wait_count(PROJECT_CARD, 1).await?;
+    close_projects(driver).await?;
     wait_project_bar(driver, "No project").await?;
     driver.wait_count(LANE_HEAD, 2).await?;
     driver.wait_count(TAKE, 1).await?;
@@ -11293,8 +11487,8 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
 ///
 /// **The page goes back to the mixers before the restart**, and that is a
 /// precondition rather than a tidy-up: `page-mix` is published by a mix view
-/// rendering and by nothing else, and the editor and library standing over one
-/// leave none. The reload restores exactly that arrangement and then waits out
+/// rendering and by nothing else, and the editor standing over one leaves
+/// none. The reload restores exactly that arrangement and then waits out
 /// the whole page-load timeout for a marker nothing was going to publish, which
 /// reads as a page that failed to mount and is not one; see AGENTS.md. The
 /// editor is opened again afterwards, which asks the desk what it is on rather
@@ -11304,9 +11498,6 @@ pub async fn the_editor_still_names_the_open_project_after_a_restart(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const LIBRARY_ENTRY: &str = "toolbar-library";
-    const LIBRARY_WINDOW: &str = "[data-window='library']";
-
     driver.wait_page("page-mix").await?;
     driver.open_window(TRACKS_ENTRY).await?;
 
@@ -11314,13 +11505,7 @@ pub async fn the_editor_still_names_the_open_project_after_a_restart(
     driver.find_one_by(TRACK_PICK_NONE).await?.click().await?;
     driver.wait_count(LANE_HEAD, 1).await?;
 
-    driver.open_window(LIBRARY_ENTRY).await?;
-    driver.wait_count(LIBRARY_WINDOW, 1).await?;
-    driver.wait_count(PROJECT_NONE, 1).await?;
-
     save_project_as(driver, "Night set").await?;
-    driver.wait_count(PROJECT_CARD, 1).await?;
-
     wait_project_bar(driver, "Night set").await?;
 
     // A second lane, left unsaved. Nothing reopens the project, so this is what

@@ -17,9 +17,9 @@ const LIBRARY_IMPORT: &str = "[data-test='library-import']";
 /// The window carried a row of buttons over the recordings and a second over
 /// the projects, and not one press on either acted on the row it stood over.
 /// What this asks is that they are gone as rows, that what they held still
-/// works from the menu, and that saving a project is no longer among them --
-/// the tracks editor owns that, and two windows with their own idea of saving
-/// was the thing worth removing.
+/// works from the menu, and that projects are no longer among them -- the
+/// tracks editor owns saving and opening them, and two windows with their own
+/// idea of a project was the thing worth removing.
 #[tracing::instrument(skip_all)]
 pub async fn the_library_stands_its_commands_in_one_file_menu(
     driver: &mut TestDriver,
@@ -55,6 +55,12 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
         .wait_count("[data-test='library-project-field']", 0)
         .await?;
 
+    // The projects are gone from here altogether: they are opened from the
+    // tracks editor's Project menu now.
+    driver
+        .wait_count("[data-test='library-projects']", 0)
+        .await?;
+
     // Everything the rows held is behind the one word.
     driver.open_library_file_menu().await?;
     driver.wait_count("[data-test='library-import']", 1).await?;
@@ -65,7 +71,7 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
         .wait_count("[data-test='library-refresh']", 1)
         .await?;
     driver
-        .wait_count("[data-test='library-projects-refresh']", 1)
+        .wait_count("[data-test='library-projects-refresh']", 0)
         .await?;
     driver.snapshot("library-file-menu").await?;
     driver.close_library_file_menu().await?;
