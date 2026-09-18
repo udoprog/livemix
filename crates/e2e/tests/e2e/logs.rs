@@ -286,12 +286,15 @@ pub async fn a_long_line_wraps_rather_than_running_off_the_side(
 /// again` raises -- a request the connection drops out from under, which is a
 /// genuine editor error rather than anything written straight into the ring --
 /// but here it is the log entry and the mark's own press that are under test,
-/// not the request that failed.
+/// not the request that failed. `LOST` is how that error's own message reads,
+/// the words the editor writes in front of whatever the socket said.
 #[tracing::instrument(skip_all)]
 pub async fn an_editor_error_opens_the_log_at_its_row(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
+    const LOST: &str = "Connection lost; reconnecting";
+
     driver.wait_page("page-mix").await?;
 
     driver.open_window(LOGS_ENTRY).await?;
@@ -304,7 +307,7 @@ pub async fn an_editor_error_opens_the_log_at_its_row(
 
     session.start_server().await?;
 
-    wait_for_line(driver, "WebSocket Error", async || Ok(())).await?;
+    wait_for_line(driver, LOST, async || Ok(())).await?;
 
     driver
         .find_one_by(By::XPath(LOGS_CLOSE))
@@ -322,11 +325,13 @@ pub async fn an_editor_error_opens_the_log_at_its_row(
     let target = driver.find_one_by(TARGET_LINE).await?;
 
     ensure!(
-        target
-            .prop("textContent")
-            .await?
-            .contains("WebSocket Error"),
+        target.prop("textContent").await?.contains(LOST),
         "the highlighted row is not the error the mark stood for"
+    );
+
+    ensure!(
+        target.attr("data-level").await? == "error",
+        "the highlighted row was not written as an error"
     );
 
     driver.snapshot("logs-jump").await?;
