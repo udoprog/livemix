@@ -694,9 +694,7 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                 test={format!("{}-menu", props.test)}
                 on_close={on_close.clone()}
             >
-                <menu-group data-test={format!("{}-menu", props.test)}>
-                    {body}
-                </menu-group>
+                {body}
             </ContextMenu>
         }
     });
