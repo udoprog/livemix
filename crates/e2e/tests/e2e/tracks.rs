@@ -7621,6 +7621,12 @@ const TRANSPORT_BAR: &str = "[data-test='tracks-transport']";
 /// tools inside it.
 const EDITOR_TOOLS: &str = "[data-test='note-editor-tools']";
 
+/// The window [`a_key_keeps_its_name_in_the_pane_a_person_usually_has`] asks its
+/// question at, and which its two neighbours hold so their numbers read against
+/// it. Re-derived whenever the chrome above the roll changes height: a key row
+/// moves about 1px for every 30px of window height.
+const KEY_BAND_WINDOW: (u32, u32) = (760, 664);
+
 /// **A key keeps its name in the pane a person usually has.** The name is
 /// withheld once its row is too short to hold it without crowding the rows
 /// either side, and the room asked for has twice now been set just above what
@@ -7637,7 +7643,9 @@ pub async fn a_key_keeps_its_name_in_the_pane_a_person_usually_has(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    driver.set_window_size(760, 688).await?;
+    driver
+        .set_window_size(KEY_BAND_WINDOW.0, KEY_BAND_WINDOW.1)
+        .await?;
     open_editor(driver, session).await?;
 
     let key = driver
@@ -7696,7 +7704,9 @@ pub async fn the_roll_says_what_the_bands_above_it_cost(
 ) -> Result<()> {
     const TRACKS_WINDOW: &str = "[data-window='tracks']";
 
-    driver.set_window_size(760, 688).await?;
+    driver
+        .set_window_size(KEY_BAND_WINDOW.0, KEY_BAND_WINDOW.1)
+        .await?;
     open_editor(driver, session).await?;
 
     let window = driver.find_one_by(TRACKS_WINDOW).await?.rect().await?;
@@ -7857,7 +7867,9 @@ pub async fn the_tracks_split_says_what_each_half_gets(
     /// How many steps to walk, counting the one the window starts at.
     const STEPS: usize = 4;
 
-    driver.set_window_size(760, 688).await?;
+    driver
+        .set_window_size(KEY_BAND_WINDOW.0, KEY_BAND_WINDOW.1)
+        .await?;
     open_editor(driver, session).await?;
 
     let split = driver.find_one_by(TRACKS_SPLIT).await?.rect().await?.height;
