@@ -274,6 +274,13 @@ impl Component for PianoRoll {
         ctx.props() != old
     }
 
+    /// A note stacks above `.tracks-edge`, the take's own resize grip, so a
+    /// note's head and tail stay reachable at the row it stands in; the edge is
+    /// what a hand reaches for at the rows a note does not cover. The velocity
+    /// lane it stands on takes no pointer of its own: a press between two
+    /// stems still drags the take, the way a press anywhere else on it does.
+    /// Its stem draws the same fill, edge and picked state as the note it
+    /// belongs to, so the two read as one thing.
     fn view(&self, ctx: &Context<Self>) -> Html {
         let props = ctx.props();
 

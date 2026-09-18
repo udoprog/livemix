@@ -235,8 +235,6 @@ menu-item.menu-choice {
     --menu-glyph: #{$bar-control - 2 * $bar-gap};
 }
 
-// The answer that is happening now, which is not the same as the one the menu
-// is set to: a mapping may be reading a value nobody chose.
 menu-item.live {
     outline: 2px solid $meter-midi-color;
     outline-offset: -2px;
@@ -247,8 +245,6 @@ menu-hint {
     margin-left: auto;
     padding-left: $text-gap;
     color: $hint-color;
-    // An annotation is subordinate to its menu row, which is itself scaled
-    // against the menu. This second step is intentional.
     font-size: $text-row;
     font-variant-numeric: tabular-nums;
 }
@@ -281,9 +277,6 @@ menu-identity {
         aspect-ratio: 1;
         padding-inline: $padding-sm;
     }
-
-    // A glyph is a mask painted with --icon-color, so it does not follow the
-    // button it stands on unless it is told to.
 }
 
 data {

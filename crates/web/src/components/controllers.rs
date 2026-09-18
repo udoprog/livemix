@@ -1137,8 +1137,15 @@ pub(crate) struct ControllerNameProps {
     pub(crate) test: Option<AttrValue>,
 }
 
-/// A controller named the way it looks, on its own ground and in its own text.
-/// One place decides that, so every window naming a controller agrees.
+/// A controller named the way it looks: its own ground, its own text, its own
+/// glyphs. One place decides that, so every window naming a controller agrees.
+///
+/// Where it presses, it is a `<toggle>` undoing the form skin the same way
+/// `toggle.toolbar-item` does: it does not share a row, so it takes only its
+/// own content's width, and it keeps the port's colour through hover and
+/// active rather than losing it to the primary fill every other toggle wears
+/// when pressed. Not `bare-button`, which resets the background and the
+/// colour too -- those are the whole of what a controller wears.
 #[function_component]
 pub(crate) fn ControllerName(props: &ControllerNameProps) -> Html {
     let global = use_ctx::<Global>();

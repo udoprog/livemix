@@ -112,10 +112,6 @@
     box-shadow: inset 0 0 0 $width $color;
 }
 
-/// A divider dragged to move what it divides: nothing until a hand is on it,
-/// then one dotted line down its middle. The caller places it and says when it
-/// is being held, since where a grip sits and what "held" is called differ with
-/// what it divides.
 @mixin grip($vertical: true) {
     position: absolute;
     touch-action: none;
@@ -397,10 +393,6 @@ $variants: (
     'primary': $primary-color,
 );
 
-/// The one way a control on this desk says it is on: the lit ground a block
-/// wears when it is active, with the ink that reads on it. A toggle, a pressed
-/// button, a matrix filter and a mute block all reach for this, so that "on"
-/// is one picture rather than one per widget.
 @mixin lit($color: $primary-color, $hover: false) {
     color: $dark-text-color;
     background-color: theme.lift($color, 20%);
@@ -473,14 +465,6 @@ $variants: (
         }
     }
 }
-// The colours a strip is drawn in, from the custom properties
-// `Style::port_style` writes. Glyphs are handed `currentColor` because
-// `icon` otherwise falls back to the body text colour, which is chosen
-// against the panel rather than against this surface; the four
-// meaning-carrying modifiers keep their own. Text has the same trap, but a
-// descendant that sets its own `color` has to opt back in where it happens:
-// see `.session-option` in `_sessions.scss`.
-
 @mixin port-colour {
     background-color: var(--port-color, #{$input-background-color});
     color: var(--port-text-color, inherit);

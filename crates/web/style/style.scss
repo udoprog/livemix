@@ -199,8 +199,6 @@ h6 {
     white-space: nowrap;
 }
 
-/// What a view is narrowed to, and the way out of it. Stands at the top of the
-/// page it narrows.
 .filter-bar {
     display: flex;
     flex-direction: column;
@@ -230,8 +228,6 @@ h6 {
     padding: $padding-sm $padding;
 }
 
-/// A controller wherever it is named: its own ground, its own text, its own
-/// glyphs. See `controllers::ControllerName`.
 .controller-name {
     display: inline-flex;
     align-items: center;
@@ -250,7 +246,6 @@ h6 {
     @include ring($primary-color);
 }
 
-/// An entity wherever it is named inline, wearing its own colour.
 .entity-tag {
     @include truncate;
 
@@ -261,8 +256,6 @@ h6 {
     @include port-colour;
 }
 
-// Not `bare-button`, which resets the background and the colour: those are the
-// whole of what a controller wears.
 .controller-name-press {
     border: 0;
     font: inherit;
@@ -272,11 +265,6 @@ h6 {
     @include pressable;
 }
 
-// A controller name is a `<toggle>` where it presses, and undoes the form
-// skin the same way `toggle.toolbar-item` does: it does not share a row, so
-// it takes only its own content's width, and it keeps the port's colour
-// through hover and active rather than losing it to the primary fill every
-// other toggle wears when pressed.
 toggle.controller-name-press {
     flex: 0 0 auto;
     justify-content: flex-start;
@@ -296,7 +284,6 @@ toggle.controller-name-press {
     @include segmented($vertical: true);
 }
 
-/// A run of inline items that read as one phrase.
 .phrase {
     display: flex;
     align-items: center;
@@ -306,7 +293,6 @@ toggle.controller-name-press {
     flex: 1;
 }
 
-/// A run of presses that belong together, welded into one control.
 .actions {
     @include segmented;
 

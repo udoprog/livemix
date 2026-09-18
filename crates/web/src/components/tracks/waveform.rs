@@ -989,7 +989,9 @@ impl Tracks {
     }
 
     /// **The fade at one end of a take**: the level it travels, and the handle
-    /// that lengthens it.
+    /// that lengthens it. The handle sits at the boundary the fade is growing
+    /// towards, not at the take's own edge, so it moves as the fade is dragged
+    /// rather than sitting fixed at one end.
     pub(crate) fn fade_handle(&self, ctx: &Context<Self>, snippet: &Snippet, tail: bool) -> Html {
         let at = match tail {
             true => snippet.parts.len().saturating_sub(1),

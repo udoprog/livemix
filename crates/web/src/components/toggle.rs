@@ -41,9 +41,13 @@ pub(crate) struct Props {
 
 /// It is a `<toggle>` rather than a button so its text sizes against the form
 /// around it; the press, the focus stop and the keyboard activation a button
-/// gave for free are supplied here instead. So is the word for being out of
+/// gave for free are supplied here instead. So is the inline, centred layout a
+/// button gives its children for free. So is the word for being out of
 /// play: an element of ours cannot carry `disabled`, so `disabled` says
 /// `aria-disabled`, which is what a browser test can read.
+///
+/// A `toggle-bar` class packs one for standing in a toolbar: its own width
+/// rather than a shared row, tighter than one standing in a form.
 #[function_component(Toggle)]
 pub(crate) fn toggle(props: &Props) -> Html {
     let live = !props.disabled;

@@ -746,7 +746,9 @@ impl Rules {
 }
 
 /// Blank out everything but the span, so what is left lines up under the text
-/// it is about.
+/// it is about. Its own inset matches the bordered field beside it -- that
+/// field's padding plus the ring it wears -- rather than a spacing choice of
+/// its own.
 fn marker(text: &str, span: Span) -> String {
     let before = text.get(..span.start).unwrap_or("").chars().count();
 

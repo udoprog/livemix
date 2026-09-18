@@ -382,8 +382,6 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
-// A button laid its children out inline and centred them itself; an element of
-// our own has to say so.
 toggle {
     @include center;
 
@@ -422,8 +420,6 @@ toggle {
     @include pressable;
 }
 
-// A toggle standing in a toolbar takes its own width rather than sharing the
-// row out, and is packed tighter than one standing in a form.
 toggle.toggle-bar {
     flex: 0 0 auto;
     padding: 0 $padding;
@@ -567,7 +563,6 @@ icon.switch-check-icon {
     column-gap: $padding;
 }
 
-// One row of a segmented table, taking its columns from the table it stands in.
 toggle.segmented-row {
     display: grid;
     grid-column: 1 / -1;
@@ -606,7 +601,6 @@ toggle.segmented-row {
     cursor: pointer;
 }
 
-// A toggle that holds a field is not itself the press; the label inside it is.
 toggle.toggle-field {
     cursor: default;
 }

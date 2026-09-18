@@ -4099,7 +4099,13 @@ impl Style {
         Self { color, text_color }
     }
 
-    /// The custom properties a port or a bus is drawn with.
+    /// The custom properties a port or a bus is drawn with. A glyph reading
+    /// this is handed `currentColor`, since `icon` otherwise falls back to the
+    /// body text colour, which is chosen against the panel rather than
+    /// against this surface; the four meaning-carrying modifiers keep their
+    /// own. Text has the same trap, but a descendant that sets its own
+    /// `color` has to opt back in where it happens: see `.session-option` in
+    /// `_sessions.scss`.
     #[inline]
     pub fn port_style(self) -> PortStyle {
         PortStyle(self)

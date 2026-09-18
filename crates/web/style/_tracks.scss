@@ -632,14 +632,6 @@ $velocity-lane: clamp(20px, 30%, 48px);
     box-shadow: inset 0 1px 0 theme.alpha($contrast-color, 25%);
 }
 
-// Velocity is read twice: as the note's own colour, which every take carries,
-// and as a stem in the lane below, which only a take with the room draws.
-// --velocity runs 0 to 1 and is set on the element.
-//
-// The z-index puts a note over `.tracks-edge`, the take's own 6px resize grip,
-// which otherwise covers the first and last note's head and tail — the two ends
-// a hand reaches for first. A note only covers its own rectangle, so the take's
-// edge is still there in every row the note is not in.
 .piano-note {
     position: absolute;
     min-width: 2px;
@@ -683,8 +675,6 @@ $velocity-lane: clamp(20px, 30%, 48px);
     bottom: var(--velocity-lane);
 }
 
-// The strip itself takes no pointer: its floor is still the take, so a press
-// between two stems drags the take the way a press anywhere else on it does.
 .piano-velocity {
     position: absolute;
     left: 0;
@@ -696,8 +686,6 @@ $velocity-lane: clamp(20px, 30%, 48px);
     box-shadow: inset 0 1px 0 theme.alpha($contrast-color, 35%);
 }
 
-// A stem is the note it belongs to, drawn again as a height: same fill, same
-// edge and the same treatment when it is picked, so the two read as one thing.
 .piano-stem {
     position: absolute;
     bottom: 0;
@@ -930,9 +918,6 @@ $velocity-lane: clamp(20px, 30%, 48px);
         }
     }
 
-    // The grip sits at the boundary the fade is growing towards, not at the
-    // take's own edge, so it moves as the fade is dragged rather than sitting
-    // fixed at position 0/100%.
     &:not(.tracks-fade-tail) .tracks-fade-grip {
         right: 0;
     }

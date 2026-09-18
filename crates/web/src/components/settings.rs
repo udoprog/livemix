@@ -3022,6 +3022,9 @@ impl Settings {
         )
     }
 
+    /// A choice that holds a field rather than only a label. The toggle itself
+    /// is not the press; the label inside it is, so the field beside it stays
+    /// reachable on its own.
     fn choice_field(
         &self,
         label: impl Into<Html>,

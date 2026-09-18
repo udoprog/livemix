@@ -77,11 +77,6 @@
     }
 }
 
-// **The chain's crossings with one port, drawn as the matrix draws them.** The
-// same `.link-toggle` in the same square, under the same channel names, so that
-// wiring a port here and wiring it in the routing window are recognisably one
-// gesture. Inset under the port's own row, which is what says the two belong
-// together.
 .plugin-chain-map {
     display: grid;
     align-self: flex-start;
@@ -96,8 +91,6 @@
     padding: 0 $padding-xs;
 }
 
-// The empty square where the two sets of channel names meet. It has to *hold* a
-// cell rather than give one up, or every crossing below it lands a column left.
 .plugin-chain-corner {
     display: block;
 }
@@ -175,8 +168,6 @@
     line-height: 1;
 }
 
-// The editor already scales the row. Beat the later generic chip rule so this
-// control reads at the same size as the parameter beside it, not .7 of it.
 .chip.plugin-param-gate {
     font-size: $text-base;
 }

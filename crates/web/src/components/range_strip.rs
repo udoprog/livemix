@@ -343,6 +343,10 @@ impl Component for RangeStrip {
         }
     }
 
+    /// While editing, the strip takes the whole control: a press has to land
+    /// on it, and the control is inert then anyway. A round strip keeps its own
+    /// inset against the dial, the only square box there, or the ring drawn
+    /// around it would be an ellipse rather than a circle.
     fn view(&self, ctx: &Context<Self>) -> Html {
         let props = ctx.props();
         let span = (props.min, props.max);

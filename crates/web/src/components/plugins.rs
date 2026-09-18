@@ -946,6 +946,12 @@ impl Plugins {
     /// **A MIDI port has no channels to cross**, so it keeps to its one row
     /// whatever the widths on either side of it are: it is one endpoint either
     /// joined to the chain or taken off it, which is the switch on the row.
+    ///
+    /// Drawn as a grid, inset under the port's own row -- the same inset the
+    /// routing window uses -- so wiring a port here and wiring it there read as
+    /// one gesture. The corner cell is left empty but present, holding its
+    /// place rather than giving it up, or every crossing below it would land a
+    /// column short of where its channel head says it is.
     fn chain_map(&self, ctx: &Context<Self>, plugin: &Plugin, side: Direction, port: u8) -> Html {
         if !plugin.ports.joined(side, usize::from(port)) {
             return Html::default();
@@ -1238,7 +1244,8 @@ impl Plugins {
     }
 
     /// The switch that takes an expander's slope away, which is what makes it a
-    /// gate.
+    /// gate. Sized as the editor scales its row rather than at the generic chip
+    /// size, so it reads at the same size as the parameter beside it.
     fn gate(&self, ctx: &Context<Self>, plugin: &Plugin, on: bool) -> Html {
         let id = plugin.id;
 

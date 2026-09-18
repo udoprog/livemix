@@ -42,8 +42,6 @@ range-strip {
         outline: 1px solid $meter-midi-color;
         outline-offset: 2px;
 
-        // Takes the whole control while editing: a press has to land on the
-        // strip, and the control is inert then anyway.
         &:not(.round) {
             inset: 0;
             width: auto;
@@ -116,9 +114,6 @@ range-span {
     }
 }
 
-// Inset against the dial, the only square box here, or the ring is an
-// ellipse. height: auto is load-bearing: the base rule sets a height, and
-// top plus bottom plus height over-constrains the box.
 range-strip.round {
     inset: -$range-strip-reach;
 

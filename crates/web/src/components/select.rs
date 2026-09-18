@@ -15,6 +15,8 @@ pub(crate) struct Choice<T> {
     pub(crate) glyph: Option<Html>,
     pub(crate) key: Option<AttrValue>,
     pub(crate) hint: Option<AttrValue>,
+    /// The answer that is happening now, which is not the same as the one the
+    /// menu is set to: a mapping may be reading a value nobody chose.
     pub(crate) live: bool,
     /// The heading this answer stands under, for a list long enough to want
     /// sections rather than one run. Answers keep whatever order the caller

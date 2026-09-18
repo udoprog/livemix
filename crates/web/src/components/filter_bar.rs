@@ -1,4 +1,5 @@
-//! What a view is narrowed to, and the way out of it.
+//! What a view is narrowed to, and the way out of it. Stands at the top of the
+//! page it narrows.
 
 use api::Style;
 use yew::prelude::*;

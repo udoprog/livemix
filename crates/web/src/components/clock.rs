@@ -95,6 +95,8 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
                 <span class="fill">{label}</span>
 
                 if let Some(ms) = ms {
+                    // Subordinate to its row, which is itself scaled against the
+                    // menu; scaling this down a second step is intentional.
                     <menu-hint>{l10n.msg("clock-latency", &args([("ms", ms)]))}</menu-hint>
                 }
             </MenuItem>
