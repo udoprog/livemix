@@ -1156,7 +1156,7 @@ const TRAFFIC_WINDOW: &str = "[data-window='midi-monitor']";
 const SOURCE: &str = "[data-test='midi-source']";
 const SOURCE_CLEAR: &str = "[data-test='midi-source-clear']";
 const SOURCE_ONLY: &str = "[data-test='midi-source-only']";
-const CONTROL: &str = "[data-test='midi-control']";
+const CONTROL: &str = "[data-test='midi-monitor-control']";
 const LINE: &str = "[data-test='midi-line']";
 const FILTER: &str = "[data-test='midi-monitor-filter']";
 const FILTER_CLEAR: &str = "[data-test='midi-monitor-filter-clear']";
@@ -1184,8 +1184,8 @@ async fn monitor_command(driver: &TestDriver, menu: &str, row: &str) -> Result<(
 /// word: a stable one, so this does not turn on what language the page is in.
 const LINE_NAMED: &str = "[data-test='midi-line'][data-mcu]";
 const SAID: &str = "[data-test='midi-line'] .midi-said";
-const CONTROL_NAME: &str = "[data-test='midi-control'] .midi-control-name";
-const CONTROL_VALUE: &str = "[data-test='midi-control'] .midi-control-value";
+const CONTROL_NAME: &str = "[data-test='midi-monitor-control'] .midi-control-name";
+const CONTROL_VALUE: &str = "[data-test='midi-monitor-control'] .midi-control-value";
 
 /// **A surface that speaks Mackie Control is read in it**, which is the whole
 /// of what saying so on the controller buys: nothing in the bytes says a note is
@@ -1306,14 +1306,14 @@ pub async fn traffic_is_grouped_by_the_device_that_sent_it(
 
     driver
         .wait_texts(
-            "[data-test='midi-control'] .midi-control-name",
+            "[data-test='midi-monitor-control'] .midi-control-name",
             ["Ch 1, Note 60", "Ch 1, CC 7", "Ch 2, Note 36"],
         )
         .await?;
 
     driver
         .wait_texts(
-            "[data-test='midi-control'] .midi-control-value",
+            "[data-test='midi-monitor-control'] .midi-control-value",
             ["0", "100", "127"],
         )
         .await?;

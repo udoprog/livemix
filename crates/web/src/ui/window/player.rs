@@ -302,7 +302,7 @@ impl WindowManager {
         }
 
         html! {
-            <span class="form-hint" data-test="take-rate-mismatch">
+            <span class="form-hint" data-test="take-player-rate-mismatch">
                 {self.l10n.msg(
                     "tracks-take-rate-mismatch",
                     &args([

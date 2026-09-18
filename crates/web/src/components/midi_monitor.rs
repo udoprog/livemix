@@ -1151,7 +1151,7 @@ impl MidiMonitor {
         html! {
             <div
                 class="midi-control"
-                data-test="midi-control"
+                data-test="midi-monitor-control"
                 data-kind={control.kind.key()}
                 data-mcu={mcu.map(|mcu| AttrValue::from(mcu.to_string()))}
                 data-held={state.held.to_string()}
