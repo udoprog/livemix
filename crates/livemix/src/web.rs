@@ -1314,19 +1314,24 @@ async fn handler(
                         continue;
                     };
 
-                    match api::ConfigField::from_key(&key).and_then(|f| Some((f, track.config(f)?)))
-                    {
-                        Some((field, value)) => {
-                            server.broadcast(track_config_event(track_id, field, value))?;
-                        }
-                        // The rest of what a track stores -- its playback
-                        // point among them -- is a field of the track rather
-                        // than one of its stored values, so `Track::config`
-                        // does not answer for it and the track's own event is
-                        // what carries it.
-                        None => {
-                            server.broadcast(track_event(track_id, track))?;
-                        }
+                    let Some(field) = api::ConfigField::from_key(&key) else {
+                        continue;
+                    };
+
+                    // `Track::config` answers for `ConfigField::TRACK` and
+                    // nothing else; the rest of what a track stores -- its
+                    // playback point among them -- it keeps as fields of its
+                    // own, and the track's own event is what carries those.
+                    // Asking `config` for one answers None the same way an
+                    // unset colour does, so the two are told apart here rather
+                    // than by what came back.
+                    if !api::ConfigField::TRACK.contains(&field) {
+                        server.broadcast(track_event(track_id, track))?;
+                        continue;
+                    }
+
+                    if let Some(value) = track.config(field) {
+                        server.broadcast(track_config_event(track_id, field, value))?;
                     }
                 }
                 ClientEvent::TrackRemoved(track_id) => {

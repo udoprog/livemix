@@ -741,20 +741,20 @@ const CONFIG_TRACK_TAP_RESET: &str = "[data-test='setting-config-track-tap'] .fo
 /// output port; narrowing the sentinel before the desk resolves it - the defect
 /// this test descends from - answers post-fader on both and fails both.
 ///
-/// **Each half moves the tap off the strip's own default and proves the desk
-/// took that before pressing reset**, because a reset that resolves to the
-/// point already stored is answered with nothing at all: without that, the last
-/// reading would be one the press could not have changed and the test would
-/// pass with the reset deleted.
+/// **Each half moves the tap off the strip's own default before pressing
+/// reset**, because a reset that resolves to the point already stored is
+/// answered with nothing at all: without that, the last reading would be one
+/// the press could not have changed and the test would pass with the reset
+/// deleted.
 ///
-/// **The readings are taken after a reload, and that is not belt and braces.**
-/// The open page is never told what the desk resolved the sentinel to: the
-/// answer comes back attributed to the channel that asked, and `App` drops its
-/// own channel's broadcasts because every other write has already been applied
-/// optimistically. This one deliberately is not - see `state::shown_insertion` -
-/// so the picker, and the lane head with it, go on reading the old point until
-/// something reloads. That is card 94e00ad8 on the board; when it is fixed
-/// these readings can be taken from the picker in place.
+/// **The readings are taken from the picker in place, and that is also what
+/// proves the desk took the off-default value.** Choosing a point draws it
+/// optimistically, so the reading straight after a choice is the browser's
+/// own. Only the desk can take it back off the screen: the sentinel is the
+/// write the picker deliberately does not apply - see `state::shown_insertion`
+/// - so the tap can only come to read the strip's default again if the desk
+/// answered, and it only answers when what it resolved differs from what it
+/// was holding.
 #[tracing::instrument(skip_all)]
 pub async fn resetting_a_lanes_tap_lands_on_the_strips_own_default(
     driver: &mut TestDriver,
@@ -762,14 +762,6 @@ pub async fn resetting_a_lanes_tap_lands_on_the_strips_own_default(
 ) -> Result<()> {
     const ADD_OUTPUT: &str = "[data-test='add-output']";
     const TRACK_PICK: &str = "[data-test='track-pick']";
-
-    /// Come back to the lane's settings page on what the desk itself holds.
-    async fn reload_onto_the_settings(driver: &TestDriver) -> Result<()> {
-        driver.reload().await?;
-        driver.open_window(TRACKS_ENTRY).await?;
-        driver.wait_count(LANE_HEAD, 1).await?;
-        track_points(driver, [false, false, false]).await
-    }
 
     async fn press_reset(driver: &TestDriver) -> Result<()> {
         driver
@@ -787,13 +779,11 @@ pub async fn resetting_a_lanes_tap_lands_on_the_strips_own_default(
     driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
 
     driver.choose("config-track-tap", "post-fx").await?;
-    reload_onto_the_settings(driver).await?;
     driver
         .wait_texts(CONFIG_TRACK_TAP, ["Post-fader + FX"])
         .await?;
 
     press_reset(driver).await?;
-    reload_onto_the_settings(driver).await?;
     driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
 
     // The same press on a strip that defaults somewhere else. An output port
@@ -820,12 +810,13 @@ pub async fn resetting_a_lanes_tap_lands_on_the_strips_own_default(
 
     // Retapping carries the point the lane already held across unresolved, so
     // the lane arrives on the output port still tapped pre-fader - which is the
-    // off-default value this half needs, without setting one.
-    reload_onto_the_settings(driver).await?;
+    // off-default value this half needs, without setting one. The settings page
+    // has to be asked for again: the source pick was made from the lane head,
+    // and opening the mixer and the tracks window left it behind.
+    track_points(driver, [false, false, false]).await?;
     driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
 
     press_reset(driver).await?;
-    reload_onto_the_settings(driver).await?;
     driver
         .wait_texts(CONFIG_TRACK_TAP, ["Post-fader + FX"])
         .await?;
