@@ -1255,6 +1255,63 @@ pub async fn the_toolbar_shows_what_the_appearance_page_says(
     Ok(())
 }
 
+/// A page as narrow as a phone held upright, which is narrower than either
+/// browser will open a window, so the page itself is held to it instead.
+const PHONE: f64 = 320.0;
+
+/// Everything on the page's own top bar somebody can press or read.
+const BAR_CONTROLS: &str = "toolbar button, toolbar input, toolbar toggle, toolbar [data-test]";
+
+/// **At a phone-narrow page every control on the top bar stays on screen.**
+/// The bar wraps onto further lines rather than running off the right edge,
+/// where the page's own hidden overflow would leave the session and language
+/// pickers unreachable.
+#[tracing::instrument(skip_all)]
+pub async fn the_toolbar_fits_a_phone_narrow_page(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    let page = driver.find_one_by("html").await?;
+    driver
+        .set_style(&page, "width", &format!("{PHONE}px"))
+        .await?;
+
+    let body = driver.find_one_by("body").await?;
+    let width = body.rect().await?.width;
+
+    ensure!(
+        (width - PHONE).abs() < 1.0,
+        "the page came out {width}px wide when held to {PHONE}px, so the bar \
+         was never actually squeezed"
+    );
+
+    let controls = driver.find_all(By::Css(BAR_CONTROLS)).await?;
+    let mut seen = 0;
+
+    for control in controls {
+        let rect = control.rect().await?;
+
+        if rect.width == 0.0 && rect.height == 0.0 {
+            continue;
+        }
+
+        seen += 1;
+        let test = control.attr("data-test").await?;
+
+        ensure!(
+            rect.x >= -0.5 && rect.x + rect.width <= width + 0.5,
+            "toolbar control {test:?} runs {}..{} on a {width}px page",
+            rect.x,
+            rect.x + rect.width
+        );
+    }
+
+    ensure!(seen > 0, "the toolbar showed no controls to measure");
+    Ok(())
+}
+
 /// The page listing what the reaping pass has set aside, and the presses that
 /// remove them for good.
 pub(crate) const RETIRED_PAGE: &str = "retired";

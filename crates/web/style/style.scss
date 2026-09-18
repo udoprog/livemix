@@ -469,6 +469,7 @@ toolbar {
     display: flex;
     align-items: center;
     flex-direction: row;
+    flex-wrap: wrap;
     gap: $text-gap;
     padding: $padding;
     background-color: $input-background-color;
@@ -540,6 +541,7 @@ toggle.toolbar-item {
     display: flex;
     align-items: center;
     flex-direction: row;
+    flex-wrap: wrap;
     margin-left: auto;
     gap: $text-gap;
 }
