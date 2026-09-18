@@ -262,6 +262,55 @@ pub async fn a_chain_slot_draws_its_whole_tag(
     Ok(())
 }
 
+/// **A long chain at rest keeps its tags whole.** Put away, a chain holding
+/// more slots than its strip has room for scrolls in its own box, and in Chrome
+/// that box draws a scrollbar inside the strip. A thin one leaves a slot just
+/// room for the compressor's tag, the widest there is; the full one cut every
+/// tag to a letter or two. Headless Firefox narrows the slot for its own
+/// scrollbar too, though less than Chrome did, so this holds the tags whole
+/// there and says nothing about the width of Chrome's.
+#[tracing::instrument(skip_all)]
+pub async fn a_long_chain_at_rest_draws_its_whole_tags(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SHORT: (u32, u32) = (1280, 700);
+    const LONG: usize = 12;
+    const KINDS: [&str; 2] = ["builtin:compressor", EQ];
+    const CHAIN: &str = "strip[data-target-type='port'] .chain";
+
+    driver.wait_page("page-mix").await?;
+    driver.set_window_size(SHORT.0, SHORT.1).await?;
+    add_input(driver).await?;
+
+    driver.press_nth(PORT_FX, 0).await?;
+
+    for n in 0..LONG {
+        driver.press_nth(GAP, 0).await?;
+        let pick = format!("[data-test='plugin-pick'][data-kind='{}']", KINDS[n % 2]);
+        driver.wait_count(&pick, 1).await?;
+        driver.find_one_by(&pick).await?.click().await?;
+        driver
+            .wait_count("[data-test='plugin-slot']", n + 1)
+            .await?;
+    }
+
+    driver.press_nth(PORT_FX, 0).await?;
+    driver.wait_count(GAP, 0).await?;
+
+    let chain = driver.find_one_by(CHAIN).await?;
+    driver
+        .wait_until("the chain at rest to scroll", async || {
+            let shown = chain.prop("clientHeight").await?.parse::<f64>()?;
+            let whole = chain.prop("scrollHeight").await?.parse::<f64>()?;
+            Ok(whole > shown + 1.0)
+        })
+        .await?;
+
+    tags_drawn_whole(driver, "in a long chain at rest").await?;
+    Ok(())
+}
+
 /// **Arranging a chain grows it rather than scrolling it.** Opening the chain
 /// for arranging widens every gap between its slots, and in a short window that
 /// used to overrun the chain's box. Chrome then drew a scrollbar inside the

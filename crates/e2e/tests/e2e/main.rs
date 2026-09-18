@@ -401,6 +401,7 @@ e2e::harness! {
         a_notes_only_bus_picker_follows_the_gap_before_and_after_its_sources,
         a_named_effect_is_named_on_the_strip,
         a_chain_slot_draws_its_whole_tag,
+        a_long_chain_at_rest_draws_its_whole_tags,
         arranging_a_chain_grows_it_rather_than_scroll,
         a_width_of_its_own_opens_the_chain_out,
         the_chain_is_a_line_of_the_matrix,
