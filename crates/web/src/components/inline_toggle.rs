@@ -1,4 +1,12 @@
 //! A press that is only its glyph, standing in a row of them.
+//!
+//! `icon`, `.tap` and `.flag` each claim `height: 100%`, which against a flex
+//! line with no fixed height resolves to nothing, so `.chain-slot-glyph`
+//! sizes this glyph to 80% of the slot it stands in rather than the 1.75em a
+//! toggle carries elsewhere, and `.toolbar-glyph` holds it to the toolbar's
+//! own 1.1em so a press takes no more room than the glyph it replaced. Both
+//! classes have to outrank the elements they size, which is why they live in
+//! `_glyphs.scss` rather than beside this component.
 
 use yew::prelude::*;
 

@@ -678,7 +678,8 @@ fn CompressorDemo() -> Html {
 /// a reader meets the same row here as in the window. The presses are
 /// readouts only - a demo window cannot open another window or a menu - so
 /// pressing one lights it and says what it is for, which is what a demo
-/// teaches without pretending.
+/// teaches without pretending. Stacks the toolbar over the line naming what
+/// the pressed square would have opened.
 #[function_component]
 fn RelatedToolbarDemo() -> Html {
     let l10n = use_ctx::<L10n>();
