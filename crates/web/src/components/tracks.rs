@@ -44,6 +44,7 @@ mod waveform;
 
 use self::editor::Editing;
 use self::notes::{NoteBand, NoteDrag, Roll, RollBox, VELOCITY_STEP};
+use self::waveform::RetrySchedule;
 pub(crate) use self::waveform::{ASKING_TIMEOUT_MS, continuation_from};
 
 /// How much of the timeline is on screen, in seconds, before anything is
@@ -1134,6 +1135,7 @@ pub(crate) enum Msg {
     OperationsChanged,
     PeaksRebuilt(api::RecordingId, api::RebuildPeaksResponse),
     RebuildTick,
+    RetryTick,
     ShowInLibrary(api::RecordingId),
     EditorSeam(Seamed),
     Quantize,
@@ -1311,6 +1313,10 @@ pub(crate) struct Tracks {
     /// is why it appeared to right itself the moment the transport started.
     asked_view: Option<(f64, f64, f64)>,
     retried: HashMap<(SnippetId, usize), u32>,
+    /// When each ask the desk could not answer may go out again.
+    retry: RetrySchedule<(SnippetId, usize)>,
+    /// Sends `Msg::RetryTick` while [`Self::retry`] holds anything.
+    retry_ticker: Option<Ticker>,
     notes: HashMap<(SnippetId, usize), Rc<Vec<api::Note>>>,
     asks: notes::Asks,
     note_presses: RefCell<HashMap<(SnippetId, usize), Callback<(NoteKey, Grab, PointerEvent)>>>,
@@ -1455,6 +1461,8 @@ impl Component for Tracks {
             drawn: HashMap::new(),
             asked_view: None,
             retried: HashMap::new(),
+            retry: RetrySchedule::default(),
+            retry_ticker: None,
             notes: HashMap::new(),
             asks: notes::Asks::default(),
             note_presses: RefCell::new(HashMap::new()),
@@ -1533,6 +1541,8 @@ impl Component for Tracks {
                 self.asking_since.clear();
                 self.peaks.clear();
                 self.drawn.clear();
+                self.retried.clear();
+                self.retry.clear();
                 self.asks.clear();
                 self.notes.clear();
 
@@ -2844,6 +2854,17 @@ impl Component for Tracks {
                 self.want_peaks(ctx);
                 false
             }
+            Msg::RetryTick => {
+                if self.retry.take_due(now_ms()) {
+                    self.want_peaks(ctx);
+                }
+
+                if self.retry.is_empty() {
+                    self.retry_ticker = None;
+                }
+
+                false
+            }
             Msg::OperationsChanged => {
                 if !self.global.rebuilding_recordings().is_empty() && self.rebuild_ticker.is_none()
                 {
@@ -2912,6 +2933,7 @@ impl Component for Tracks {
                     self.asking.remove(&key);
                     self.asking_since.remove(&key);
                     self.retried.remove(&key);
+                    self.retry.forget(&key);
                 }
 
                 self.want_peaks(ctx);
@@ -3077,7 +3099,9 @@ impl Component for Tracks {
 
                 let Some(tail) = tail else {
                     self.drawn.remove(&key);
-                    self.retried.remove(&key);
+                    let tries = self.retried.get(&key).copied().unwrap_or(0) + 1;
+                    self.retried.insert(key, tries);
+                    self.retry_later(ctx, key, tries);
                     return false;
                 };
 
@@ -3101,10 +3125,12 @@ impl Component for Tracks {
                 if !resolved(&tail, tries) {
                     self.drawn.remove(&key);
                     self.retried.insert(key, tries + 1);
+                    self.retry_later(ctx, key, tries + 1);
                     return false;
                 }
 
                 self.retried.remove(&key);
+                self.retry.forget(&key);
 
                 let peaks = Rc::make_mut(self.peaks.entry(key).or_default());
 

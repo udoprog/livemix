@@ -34,9 +34,143 @@ pub(crate) fn continuation_from(held: &Peaks, ask: &Ask) -> Option<u32> {
     Some((end.saturating_sub(ask.offset) / want).min(u64::from(u32::MAX)) as u32)
 }
 
+/// How long the first retry of an ask the desk could not answer waits, in
+/// milliseconds; each retry after it waits twice as long as the one before.
+pub(crate) const RETRY_FIRST_MS: f64 = 250.0;
+
+/// How often [`RetrySchedule`] is checked for a retry that has come due.
+pub(crate) const RETRY_POLL_MS: i32 = 100;
+
+/// **When each unanswered or failed waveform ask may be asked again.**
+///
+/// An answer with `answered` false short of [`MAX_EMPTY_RETRIES`], or a
+/// transport error, forgets the ask -- and on a quiet page nothing else runs
+/// another `want_peaks` pass, so the take sat on its placeholder bar for good.
+/// Chaining a pass straight off the reply would instead ask an unanswering desk
+/// as fast as the round trip allows. This holds each such key back until its
+/// back-off has run out, and `Msg::RetryTick` runs the pass that asks again.
+#[derive(Debug)]
+pub(crate) struct RetrySchedule<K> {
+    at: HashMap<K, f64>,
+}
+
+impl<K> Default for RetrySchedule<K> {
+    fn default() -> Self {
+        Self { at: HashMap::new() }
+    }
+}
+
+impl<K> RetrySchedule<K>
+where
+    K: Copy + Eq + std::hash::Hash,
+{
+    /// How long to wait after the `tries`-th ask in a row went unanswered.
+    pub(crate) fn delay_ms(tries: u32) -> f64 {
+        RETRY_FIRST_MS * f64::from(1u32 << tries.saturating_sub(1).min(MAX_EMPTY_RETRIES))
+    }
+
+    /// Hold `key` back after its `tries`-th failed ask in a row, answering
+    /// whether a retry was scheduled: none is once `tries` passes the cap.
+    pub(crate) fn schedule(&mut self, key: K, tries: u32, now: f64) -> bool {
+        if tries > MAX_EMPTY_RETRIES {
+            self.at.remove(&key);
+            return false;
+        }
+
+        self.at.insert(key, now + Self::delay_ms(tries));
+        true
+    }
+
+    /// Whether `key` is still waiting out its back-off, so a pass skips it.
+    pub(crate) fn waiting(&self, key: &K, now: f64) -> bool {
+        self.at.get(key).is_some_and(|&at| now < at)
+    }
+
+    /// Let go of every key whose back-off has run out, answering whether any
+    /// did -- which is when a pass has something to ask again.
+    pub(crate) fn take_due(&mut self, now: f64) -> bool {
+        let before = self.at.len();
+        self.at.retain(|_, &mut at| now < at);
+        self.at.len() != before
+    }
+
+    pub(crate) fn forget(&mut self, key: &K) {
+        self.at.remove(key);
+    }
+
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
+        self.at.retain(|key, _| keep(key));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.at.clear();
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.at.is_empty()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **An ask the desk could not answer is asked again on its own, backing
+    /// off, and not after the cap.** Each failure holds the key back twice as
+    /// long as the last, a pass run meanwhile skips it rather than asking at
+    /// round-trip speed, the tick after the back-off lets it go, and the
+    /// failure after the [`MAX_EMPTY_RETRIES`]th retry schedules nothing --
+    /// that last retry's answer is the one `resolved` trusts anyway.
+    #[test]
+    fn a_failed_ask_is_retried_on_a_backing_off_timer_up_to_the_cap() {
+        let key = (SnippetId::new(1), 0usize);
+        let mut schedule = RetrySchedule::default();
+        let mut now = 1_000.0;
+        let mut waits = Vec::new();
+
+        for tries in 1..=MAX_EMPTY_RETRIES {
+            assert!(
+                schedule.schedule(key, tries, now),
+                "try {tries} was not rescheduled"
+            );
+            assert!(
+                schedule.waiting(&key, now),
+                "try {tries} was asked again at once"
+            );
+
+            let wait = RetrySchedule::<(SnippetId, usize)>::delay_ms(tries);
+            assert!(
+                schedule.waiting(&key, now + wait - 1.0),
+                "try {tries} was let go before its back-off ran out"
+            );
+            assert!(
+                !schedule.take_due(now + wait - 1.0),
+                "a tick before the back-off ran out said a retry was due"
+            );
+
+            now += wait;
+            assert!(
+                schedule.take_due(now),
+                "the tick at try {tries}'s deadline let nothing go"
+            );
+            assert!(!schedule.waiting(&key, now));
+            assert!(schedule.is_empty());
+
+            waits.push(wait);
+        }
+
+        assert!(waits[0] >= RETRY_FIRST_MS);
+        assert!(
+            waits.windows(2).all(|w| w[1] == w[0] * 2.0),
+            "the back-off did not double: {waits:?}"
+        );
+
+        assert!(
+            !schedule.schedule(key, MAX_EMPTY_RETRIES + 1, now),
+            "an ask past the cap was scheduled again"
+        );
+        assert!(schedule.is_empty(), "the cap left a retry pending");
+    }
 
     #[test]
     fn live_peaks_continue_in_requested_units() {
@@ -1213,6 +1347,14 @@ impl Tracks {
             })
     }
 
+    /// Hold `key` back after its `tries`-th failed ask in a row and keep the
+    /// clock running that asks again once the back-off runs out.
+    pub(crate) fn retry_later(&mut self, ctx: &Context<Self>, key: (SnippetId, usize), tries: u32) {
+        if self.retry.schedule(key, tries, now_ms()) && self.retry_ticker.is_none() {
+            self.retry_ticker = Some(Ticker::every(ctx, RETRY_POLL_MS, || Msg::RetryTick));
+        }
+    }
+
     /// Ask for the part of every drawn take's waveform this copy has not got.
     pub(crate) fn want_peaks(&mut self, ctx: &Context<Self>) {
         self.asked_view = Some(self.view_asked());
@@ -1240,6 +1382,7 @@ impl Tracks {
         self.asking.retain(|key, _| live.contains(key));
         self.asking_since.retain(|key, _| live.contains(key));
         self.retried.retain(|key, _| live.contains(key));
+        self.retry.retain(|key| live.contains(key));
 
         {
             let tracks = self.global.tracks().borrow();
@@ -1249,7 +1392,7 @@ impl Tracks {
                     for (at, part) in snippet.parts.iter().enumerate() {
                         let key = (snippet.id, at);
 
-                        if Some(snippet.id) == dragging {
+                        if Some(snippet.id) == dragging || self.retry.waiting(&key, now_ms()) {
                             continue;
                         }
 
