@@ -8216,6 +8216,7 @@ pub async fn removing_the_edited_track_closes_the_pane_and_leaves_other_lanes_us
         .height;
     let head = driver.find_nth(LANE_HEAD, 0).await?;
     open_lane_settings(driver, &head).await?;
+    driver.find_one_by(CONFIG_FILE_MENU).await?.click().await?;
     driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
     driver.wait_count(CONFIG_REMOVE_CONFIRM, 1).await?;
     driver.wait_count(EDITOR, 1).await?;
