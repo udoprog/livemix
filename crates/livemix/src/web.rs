@@ -4799,10 +4799,13 @@ fn retired_file_stem(file: &str) -> &str {
 /// clearing [`removed`](shared::Recording::removed) is the whole of the
 /// answer once the audio itself is back on disk, and a take still naming
 /// that id plays again the moment this finishes, with no new lane and no new
-/// take. Anything else retired -- [`api::RetiredPass::Startup`],
-/// [`api::RetiredPass::AfterRecording`] or [`api::RetiredPass::Forgotten`] --
-/// was already unlinked from every lane before it was set aside, so it comes
-/// back onto a fresh one of its own instead, under a freshly minted id.
+/// take. So does any file whose recording row this desk still holds, whatever
+/// pass set it aside and whether or not a note says so: its takes still name
+/// that row, and it is the audio they are missing. Anything else retired --
+/// [`api::RetiredPass::Startup`], [`api::RetiredPass::AfterRecording`] or
+/// [`api::RetiredPass::Forgotten`] -- was already unlinked from every lane
+/// before it was set aside, so it comes back onto a fresh one of its own
+/// instead, under a freshly minted id.
 async fn restore_retired_take(
     shared: &shared::SharedState<'_>,
     file: String,
@@ -4824,9 +4827,11 @@ async fn restore_retired_take(
         .await?
     };
 
-    if pass == api::RetiredPass::LibraryRemoved {
-        let Some(recording_id) = crate::tracks::file::stem_recording_id(retired_file_stem(&file))
-        else {
+    let stem_id = crate::tracks::file::stem_recording_id(retired_file_stem(&file));
+    let held = stem_id.is_some_and(|id| shared.recording(id).is_some_and(|r| r.file == file));
+
+    if pass == api::RetiredPass::LibraryRemoved || held {
+        let Some(recording_id) = stem_id else {
             return Err(anyhow::anyhow!(
                 "retired recording filename has no recording id"
             ));
@@ -5592,12 +5597,18 @@ mod tests {
         );
         drop(tracks);
 
-        // A startup retirement is restored onto a fresh recording id.  The
-        // history entry must follow that authoritative id, not the old stem.
+        // A startup retirement of a file this desk holds no row for is
+        // restored onto a fresh recording id.  The history entry must follow
+        // that authoritative id, not the old stem.
+        let stranger = file::stem(started, api::RecordingId::random());
+        let stranger_path = file::wav_path(std::path::Path::new(DIRECTORY), &stranger);
+        memory
+            .write(&stranger_path, &memory.read(&wav_path).expect("the audio"))
+            .expect("a copy under a name no row holds");
         crate::tracks::retired::retire(
             &*memory,
             std::path::Path::new(DIRECTORY),
-            &wav_path,
+            &stranger_path,
             api::RetiredPass::Startup,
             None,
         )
@@ -5627,6 +5638,91 @@ mod tests {
                 })
             )
         }));
+    }
+
+    /// **Audio set aside while the library still holds its row comes back
+    /// under that row.** The user's own desk listed a recording whose audio a
+    /// scratch desk had moved into the set-aside folder, with no note beside
+    /// it and no record in this database. Restore still finds it, and brings
+    /// it back where the take on the lane already looks, rather than onto a
+    /// fresh lane under a new id that leaves the old take silent.
+    #[tokio::test]
+    async fn audio_set_aside_behind_the_librarys_back_restores_under_its_own_row() {
+        use crate::storage::Storage;
+        use crate::tracks::file;
+        use crate::tracks::import::Imported;
+
+        const DIRECTORY: &str = "/takes";
+
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+
+        let recording_id = api::RecordingId::random();
+        let started = 0;
+        let stem = file::stem(started, recording_id);
+        let wav_path = file::wav_path(std::path::Path::new(DIRECTORY), &stem);
+
+        let mut writer = wav::Writer::new(
+            memory.create(&wav_path).expect("a file to write"),
+            wav::WavSpec {
+                channels: 1,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: wav::SampleFormat::Float,
+            },
+        )
+        .expect("a WAV writer");
+        for _ in 0..5 {
+            writer.write_sample(0.0f32).expect("a sample");
+        }
+        writer.finalize().expect("a finished WAV");
+
+        let imported = Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 5,
+            signal: api::Signal::Audio,
+        };
+
+        let snippet_id = state
+            .import_recording(recording_id, track_id, 0, &imported, started)
+            .expect("a take on the lane");
+
+        let set_aside = crate::tracks::retired::directory(std::path::Path::new(DIRECTORY))
+            .join(file::wav_name(&stem));
+        memory
+            .rename(&wav_path, &set_aside)
+            .expect("moved aside by somebody else, with no note");
+
+        let listed = crate::tracks::retired::list(&*memory, std::path::Path::new(DIRECTORY), None)
+            .expect("a listing");
+        assert_eq!(listed.len(), 1, "Restore can find it: {listed:?}");
+        assert_eq!(listed[0].file, file::wav_name(&stem));
+
+        let restored = restore_retired_take(&state, listed[0].file.clone())
+            .await
+            .expect("a restore");
+
+        assert_eq!(restored, recording_id, "back under the row the take names");
+        assert!(
+            memory.read(&wav_path).is_ok(),
+            "the audio is back where the take already looks for it"
+        );
+        assert_eq!(
+            state.tracks().lock().len(),
+            1,
+            "no fresh lane was made for it"
+        );
+        assert_eq!(
+            state.tracks().lock()[&track_id].snippets[&snippet_id].recording_id(),
+            recording_id
+        );
     }
 
     /// **A recording whose audio is already gone from the tracks directory
