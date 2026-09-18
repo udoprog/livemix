@@ -2373,6 +2373,9 @@ pub async fn a_window_opened_over_a_maximized_one_joins_it(
 }
 
 /// **A titlebar answers a drop over the whole of itself, tabs or no tabs.**
+///
+/// The row of tabs stretches to the window's buttons, so what is left of the
+/// titlebar past the last tab is the empty end of that row.
 #[tracing::instrument(skip_all)]
 pub async fn a_titlebar_past_its_tabs_still_offers_a_tab(
     driver: &mut TestDriver,
@@ -2391,31 +2394,33 @@ pub async fn a_titlebar_past_its_tabs_still_offers_a_tab(
     driver.open_window("toolbar-settings").await?;
     driver.wait_count("[data-window='settings']", 1).await?;
 
-    let tabs = driver
+    let row = driver
         .find_one_by(&format!("{CENTER_BAR} .window-tabs"))
         .await?
         .rect()
         .await?;
 
-    let actions = driver
-        .find_one_by(&format!("{CENTER_BAR} .window-actions"))
+    let last = driver
+        .find_all(By::Css(&format!("{CENTER_BAR} {TABS}")))
         .await?
+        .pop()
+        .context("the centre has no tabs")?
         .rect()
         .await?;
 
-    let gap = actions.x - (tabs.x + tabs.width);
+    let tabs_end = last.x + last.width;
+    let gap = row.x + row.width - tabs_end;
 
     ensure!(
         gap > 16.0,
-        "the centre's tabs reach its buttons, so there is no bare titlebar to \
-         aim at: tabs end at {}, buttons begin at {}",
-        tabs.x + tabs.width,
-        actions.x
+        "the centre's tabs fill their row, so there is no empty titlebar past \
+         them to aim at: tabs end at {tabs_end}, the row at {}",
+        row.x + row.width
     );
 
     let bare = (
-        (tabs.x + tabs.width + gap / 2.0) as i64,
-        (tabs.y + tabs.height / 2.0) as i64,
+        (tabs_end + gap / 2.0) as i64,
+        (row.y + row.height / 2.0) as i64,
     );
 
     let carried = driver
