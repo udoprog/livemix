@@ -8,6 +8,12 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+/// Put a real, migrated desk where the mixer would have put one, so that a test
+/// about dumping from a desk is not silently a test about making one.
+fn seed_desk(path: &Path) {
+    livemix::Db::open(path).expect("a desk to ask about");
+}
+
 /// Run the mixer with its data directory pointed somewhere nothing else writes.
 fn run(home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_livemix"))
@@ -89,6 +95,7 @@ fn dumping_a_session_leaves_the_kept_logs_alone() {
     }
 
     let db = home.path().join("desk.db");
+    seed_desk(&db);
     let db = db.to_str().expect("a database path that is UTF-8");
 
     let output = run(home.path(), &["--db", db, "--dump-session", "1"]);
@@ -114,5 +121,71 @@ fn dumping_a_session_leaves_the_kept_logs_alone() {
             .count(),
         seeded.len(),
         "a dump must not add a log either"
+    );
+}
+
+/// **A dump must not create the database it was asked to read.** Opening the
+/// configuration database makes the directory, the file and every migration, so
+/// a dump of a desk nobody has configured used to invent a whole default one and
+/// then answer about it -- in the real configuration directory when no `--db`
+/// says otherwise, and after the logs were spared it did so in complete silence.
+/// A question about a thing that does not exist has an answer, and it is not an
+/// empty one at exit 0.
+#[test]
+fn dumping_a_session_without_a_database_makes_none_and_says_so() {
+    let home = tempfile::tempdir().expect("a temporary directory");
+    let db = home.path().join("nested").join("desk.db");
+    let path = db.to_str().expect("a database path that is UTF-8");
+
+    let output = run(home.path(), &["--db", path, "--dump-session", "1"]);
+
+    assert!(
+        !output.status.success(),
+        "a dump with no database to dump from must fail, got {:?}",
+        output.status
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        stderr.contains(path) && stderr.contains("session 1"),
+        "the answer must name the database and the session asked for, got {stderr:?}"
+    );
+
+    assert!(
+        String::from_utf8_lossy(&output.stdout).is_empty(),
+        "nothing was read, so nothing may be printed as if it had been"
+    );
+
+    assert!(
+        !db.exists() && !db.parent().expect("a parent directory").exists(),
+        "neither the database nor its directory may be brought into being by a question"
+    );
+}
+
+/// **A session that holds nothing still answers, and still succeeds.** This is
+/// the other half of the rule and the easier half to break while fixing the
+/// first: once a missing database fails, a desk that is there and simply has
+/// nothing stored for this session must keep answering emptily at exit 0,
+/// because that is the truth about it.
+#[test]
+fn dumping_a_session_that_holds_nothing_is_an_empty_answer() {
+    let home = tempfile::tempdir().expect("a temporary directory");
+    let db = home.path().join("desk.db");
+    seed_desk(&db);
+
+    let path = db.to_str().expect("a database path that is UTF-8");
+    let output = run(home.path(), &["--db", path, "--dump-session", "1"]);
+
+    assert!(
+        output.status.success(),
+        "a desk that is there must answer at 0, got {:?} with {:?}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    assert!(
+        String::from_utf8_lossy(&output.stdout).is_empty(),
+        "a session with nothing stored prints nothing"
     );
 }
