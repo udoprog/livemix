@@ -376,7 +376,7 @@ impl Component for MidiMappings {
                     <controllers::ControllerName
                         {controller}
                         class="midi-group-name"
-                        fallback={self.l10n.text(missing_key(controller))}
+                        fallback={self.l10n.text(controllers::missing_key(controller, "midi-group-gone"))}
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::Narrow(Some(controller))
                         })}
@@ -542,10 +542,7 @@ impl Component for MidiMappings {
                         <div class="entity-name">{
                             self.l10n.msg(
                                 "midi-orphaned",
-                                &args([
-                                    ("device", FluentValue::from(dead.to_string())),
-                                    ("count", FluentValue::from(count)),
-                                ]),
+                                &args([("count", FluentValue::from(count))]),
                             )
                         }</div>
                         <div class="entity-cell">
@@ -573,7 +570,7 @@ impl Component for MidiMappings {
                     >
                         <controllers::ControllerName
                             controller={only}
-                            fallback={self.l10n.text(missing_key(only))}
+                            fallback={self.l10n.text(controllers::missing_key(only, "midi-group-gone"))}
                             oncontextmenu={link.callback(move |e: MouseEvent| {
                                 e.prevent_default();
 
@@ -747,16 +744,6 @@ impl MidiMappings {
 
                 state.value as f32 / full.max(1) as f32
             })
-    }
-}
-
-/// **What to call a controller this desk does not hold.** The empty id is the
-/// one a mapping added by hand carries until somebody chooses a controller for
-/// it: nothing has gone, so it is not said to have.
-fn missing_key(controller: api::ControllerId) -> &'static str {
-    match controller.is_empty() {
-        true => "midi-group-unchosen",
-        false => "midi-group-gone",
     }
 }
 

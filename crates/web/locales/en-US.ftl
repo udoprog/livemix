@@ -1675,8 +1675,8 @@ midi-configure-hint = Open this mapping's settings.
 midi-narrowed = { $low } to { $high }
 midi-narrowed-hint = Limited control range. Right-click the control and choose Edit range to adjust it.
 midi-orphaned = { $count ->
-        [one] One mapping to a device that is no longer here ({ $device })
-       *[other] { $count } mappings to a device that is no longer here ({ $device })
+        [one] One mapping to a removed controller
+       *[other] { $count } mappings to a removed controller
     }
 midi-orphaned-hint = Some mappings refer to a missing controller.
 midi-orphaned-hint-detail = Choose a replacement controller for each group to reconnect its mappings.

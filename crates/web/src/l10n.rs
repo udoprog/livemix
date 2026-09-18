@@ -442,10 +442,7 @@ mod tests {
         let say = |count: usize| {
             l10n.msg(
                 "midi-orphaned",
-                &args([
-                    ("device", FluentValue::from("pad")),
-                    ("count", FluentValue::from(count)),
-                ]),
+                &args([("count", FluentValue::from(count))]),
             )
         };
 

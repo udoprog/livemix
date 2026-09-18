@@ -1137,6 +1137,17 @@ pub(crate) struct ControllerNameProps {
     pub(crate) test: Option<AttrValue>,
 }
 
+/// **What to call a controller this desk does not hold**, where `gone` is how
+/// the asking window words one that was removed. The empty id is the one a
+/// mapping added by hand carries until somebody chooses a controller for it:
+/// nothing has gone, so it is not said to have.
+pub(crate) fn missing_key(controller: ControllerId, gone: &'static str) -> &'static str {
+    match controller.is_empty() {
+        true => "midi-group-unchosen",
+        false => gone,
+    }
+}
+
 /// A controller named the way it looks: its own ground, its own text, its own
 /// glyphs. One place decides that, so every window naming a controller agrees.
 ///

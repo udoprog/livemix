@@ -564,9 +564,10 @@ impl ControlMenu {
                                         <controllers::ControllerName
                                             {controller}
                                             class="fill"
-                                            fallback={
-                                                self.l10n.text("control-midi-mapping-orphan")
-                                            }
+                                            fallback={self.l10n.text(controllers::missing_key(
+                                                controller,
+                                                "control-midi-mapping-orphan",
+                                            ))}
                                         />
                                     </MenuItem>
 

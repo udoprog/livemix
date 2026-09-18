@@ -448,15 +448,26 @@ const MIDI_ORPHANS: &str = "[data-test='midi-orphans']";
 const MIDI_ORPHAN_TABLE: &str = "[data-test='midi-orphan-table']";
 const MIDI_GROUP: &str = "[data-test='midi-group']";
 
+/// The controller a control's menu names on each of its mappings.
+const CONTROL_CONTROLLER: &str = "[data-test='control-midi-controller']";
+
 /// **A mapping added on a desk with no controllers is unfinished, not
 /// orphaned.** It was never pointed at a controller, so nothing has gone
-/// missing, and its heading says so in words rather than with a raw id.
+/// missing, and its heading says so in words rather than with a raw id. Once
+/// it is pointed at a strip's mute, the mute's own menu says the same rather
+/// than calling the controller removed.
 #[tracing::instrument(skip_all)]
 pub async fn a_mapping_added_with_no_controllers_is_not_orphaned(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
+
+    let before_strips = driver.find_all(By::Css(PORT_STRIP)).await?.len();
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, before_strips + 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
 
     driver.open_window(MIDI_ENTRY).await?;
     driver.wait_count(MIDI_WINDOW, 1).await?;
@@ -480,6 +491,46 @@ pub async fn a_mapping_added_with_no_controllers_is_not_orphaned(
     ensure!(
         !heading.contains(&unchosen),
         "the heading names the unchosen controller by its raw id: {heading:?}"
+    );
+
+    driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
+    driver.find_one_by(ADDRESS_OPEN).await?.click().await?;
+
+    let strips = driver.find_all(By::Css(ADDRESS_OFFER)).await?;
+    strips
+        .get(before_strips)
+        .context("the picker did not offer the strip this test made")?
+        .click()
+        .await?;
+
+    driver
+        .find_one_by(&format!("{ADDRESS_OFFER}[data-address$='/mute']"))
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count("[data-test='midi-config-address'][data-standing='real']", 1)
+        .await?;
+
+    let mixer = driver.tab_key("mix:").await?;
+    driver.raise_tab_key(&mixer).await?;
+    driver.wait_count(PORT_STRIP, before_strips + 1).await?;
+
+    driver
+        .find_all(By::Css(PORT_MUTE))
+        .await?
+        .get(before_strips)
+        .context("the strip this test made had no mute")?
+        .context_click()
+        .await?;
+    driver.wait_count(MENU, 1).await?;
+
+    let named = driver.find_one_by(CONTROL_CONTROLLER).await?.text().await?;
+
+    ensure!(
+        named.contains("No controller chosen yet") && !named.contains(&unchosen),
+        "the mute's menu names the unchosen controller as {named:?}"
     );
 
     Ok(())
