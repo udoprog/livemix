@@ -11,19 +11,19 @@
 //!
 //! # When a button wears text
 //!
-//! A button is a square glyph. It wears text only where a glyph cannot carry
-//! what the button means, which is two cases:
+//! There is one rule and one judgement.
 //!
-//! * It opens a menu. What is inside a menu cannot be guessed from a picture,
-//!   so the button says its name instead. Every button in the app that opens
-//!   one wears its name, without exception.
-//! * It is a toggle whose glyph does not name its subject. Traffic's `Raw
-//!   MIDI` and `Follow` wear their names for that reason; a toggle whose glyph
-//!   names itself stays bare, as the mixer's pencil does.
+//! The rule: a button that opens a menu wears its name and a caret after it.
+//! What is inside a menu cannot be guessed from a glyph, so the name says
+//! which menu it is and the caret says that a press opens one rather than
+//! doing something. Every menu in the band wears both, so a reader stops
+//! checking.
 //!
-//! Everything else is a bare glyph. A plain press onto another window says the
-//! whole of itself in its tooltip, and the row stays a row of squares. Text is
-//! still this row's shape and this row's press; only the width gives.
+//! Whether any other button wears text is a judgement made per button, on
+//! purpose, and not a rule to derive. Traffic's `Raw MIDI` and `Follow`
+//! toggles wear their names; the mixer's and the surface's pencils stand
+//! bare. Both are allowed, and whoever stands the next one decides it for
+//! that button rather than by copying its neighbour.
 //!
 //! A button showing words is named to a reader by those words. A bare one is
 //! named by its tooltip, which is the only name it has.
@@ -68,15 +68,15 @@ pub(crate) struct RelatedItem {
     /// Whether the press is withheld -- a guard elsewhere in the app made
     /// this square's action unsafe right now, but it still says why.
     pub(crate) disabled: bool,
-    /// Text the button carries beside its glyph, for the one kind of control
-    /// this row stands that is not a square: something whose current answer
-    /// has to be readable without hovering it. A square is still the default
-    /// and stays a square. The text is named to the tests after the square it
-    /// stands in, as `<test>-label`, so a test reads the answer rather than
+    /// Text the button carries beside its glyph, which widens it past a
+    /// square. A menu always carries one; anything else carries one only by
+    /// the per-button judgement the module doc describes. The text is named
+    /// to the tests as `<test>-label`, so a test reads the words rather than
     /// the whole button.
     pub(crate) label: Option<AttrValue>,
-    /// Whether the press opens a menu rather than doing the thing itself, so
-    /// a reader is told there is more behind it before pressing.
+    /// Whether the press opens a menu rather than doing the thing itself. The
+    /// button then wears a caret after its name, and says so to assistive
+    /// technology as `aria-haspopup`.
     pub(crate) opens: bool,
     /// Where a popover the press arms -- a [`Confirm`](super::Confirm) --
     /// anchors itself. Unused by a plain press.
@@ -197,6 +197,9 @@ fn related_button(item: &RelatedItem) -> Html {
                 >
                     {label}
                 </span>
+            }
+            if item.opens {
+                <icon name="chevron-down" class="related-caret" aria-hidden="true" />
             }
         </button>
     }
