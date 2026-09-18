@@ -1722,6 +1722,13 @@ controller-menu-controllers = In Controllers
 controller-menu-config = Settings
 controller-menu-mappings = In Mappings
 controller-menu-traffic = In Traffic
+# The controller's own stored row, which belongs with the rows above it rather
+# than with the two ports below: it is there whether or not the controller has
+# ports at all. Named without a colon and without the word controller, because
+# the controller is the menu's subject and because "Stored: controller" sat
+# directly above "Stored: control port" and could not be told from it at a
+# glance -- read in the running app, where seven letters ran on together.
+controller-menu-raw = Stored settings
 # The last two rows land on one of the controller's own ports, worded the way
 # the window they open titles itself. A controller shared by another machine has
 # no ports here and gets neither row.

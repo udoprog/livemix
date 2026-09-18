@@ -8,6 +8,11 @@
 //! either of them has stored: a controller's ports are kept out of the mixer, so
 //! neither has a strip, and a strip's menu is where every other port's stored
 //! settings are reached from.
+//!
+//! The controller's own stored row stands with the rows above that separator,
+//! not with those two. It is there whether or not the controller has any ports,
+//! and it is about the menu's subject rather than about something the subject
+//! is reached through -- which is also what keeps its words apart from theirs.
 
 use api::Direction;
 use web_sys::MouseEvent;
@@ -26,7 +31,7 @@ pub(crate) enum Msg {
     Configure,
     Mappings,
     Traffic,
-    Raw(api::PortId),
+    Raw(api::RawTarget),
     Close,
     SetGlobal(Global),
     SetL10n(L10n),
@@ -118,10 +123,8 @@ impl Component for ControllerMenu {
                 ctx.props().on_close.emit(());
                 false
             }
-            Msg::Raw(port) => {
-                self.open_windows
-                    .show(WindowKind::Raw(api::RawTarget::Port { id: port }));
-
+            Msg::Raw(target) => {
+                self.open_windows.show(WindowKind::Raw(target));
                 ctx.props().on_close.emit(());
                 false
             }
@@ -152,16 +155,18 @@ impl Component for ControllerMenu {
             }
         };
 
+        let stored = |test: &'static str, target: api::RawTarget| {
+            row(
+                test,
+                WindowKind::Raw(target).icon(),
+                test,
+                link.callback(move |_: MouseEvent| Msg::Raw(target)),
+            )
+        };
+
         let raw = |direction: Direction, key: &'static str| {
             let port = controllers::side(&self.global, id, direction)?;
-            let window = WindowKind::Raw(api::RawTarget::Port { id: port });
-
-            Some(row(
-                key,
-                window.icon(),
-                key,
-                link.callback(move |_: MouseEvent| Msg::Raw(port)),
-            ))
+            Some(stored(key, api::RawTarget::Port { id: port }))
         };
 
         let control = raw(Direction::Input, "controller-menu-raw-control");
@@ -199,6 +204,10 @@ impl Component for ControllerMenu {
                         WindowKind::MidiMonitor(None).icon(),
                         "controller-menu-traffic",
                         link.callback(|_: MouseEvent| Msg::Traffic),
+                    )}
+                    {stored(
+                        "controller-menu-raw",
+                        api::RawTarget::Controller { id },
                     )}
                 </menu-group>
                 if ports {
