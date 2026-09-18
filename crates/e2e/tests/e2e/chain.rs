@@ -315,9 +315,9 @@ pub async fn a_long_chain_at_rest_draws_its_whole_tags(
 /// for arranging widens every gap between its slots, and in a short window that
 /// used to overrun the chain's box. Chrome then drew a scrollbar inside the
 /// strip that took a quarter of its width from every slot and cut the tags
-/// short again. Headless Firefox draws its scrollbars over the content and never
-/// narrows a slot, so the tags alone cannot show it here: the box is held to
-/// not scroll at all.
+/// short again. Headless Firefox's classic scrollbar narrows a slot too, by
+/// about 12px, but how much depends on the browser and the chain's scrollbar
+/// width, so the box is held to not scroll at all rather than the tags alone.
 #[tracing::instrument(skip_all)]
 pub async fn arranging_a_chain_grows_it_rather_than_scroll(
     driver: &mut TestDriver,
