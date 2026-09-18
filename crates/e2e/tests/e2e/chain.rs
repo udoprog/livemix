@@ -16,6 +16,9 @@ const EQ: &str = "builtin:eq";
 /// it has one and the kind's short tag otherwise.
 const SLOT_NAME: &str = "[data-test='plugin-slot'] .chain-name";
 
+/// The tag on the fixed slot that marks where the fader stands in the chain.
+const FADER_NAME: &str = "[data-test='chain-fader'] .chain-name";
+
 /// The name field, and the routing section holding everything about where the
 /// plugin's signal comes from and goes.
 const NAME: &str = "[data-test='plugin-name']";
@@ -196,12 +199,15 @@ pub async fn a_named_effect_is_named_on_the_strip(
     Ok(())
 }
 
-/// Fail if the tag on any chain slot is cut short, saying `when`.
+/// Fail if the tag on any chain slot, the fader's marker included, is cut
+/// short, saying `when`.
 async fn tags_drawn_whole(driver: &TestDriver, when: &str) -> Result<()> {
-    let names = driver.find_all(By::Css(SLOT_NAME)).await?;
-    ensure!(!names.is_empty(), "no chain slot is drawn {when}");
+    let slots = driver.find_all(By::Css(SLOT_NAME)).await?;
+    ensure!(!slots.is_empty(), "no chain slot is drawn {when}");
+    let faders = driver.find_all(By::Css(FADER_NAME)).await?;
+    ensure!(!faders.is_empty(), "no fader marker is drawn {when}");
 
-    for name in names {
+    for name in slots.into_iter().chain(faders) {
         let text = name.prop("textContent").await?;
         let shown = name.prop("clientWidth").await?.parse::<f64>()?;
         let whole = name.prop("scrollWidth").await?.parse::<f64>()?;
@@ -218,7 +224,9 @@ async fn tags_drawn_whole(driver: &TestDriver, when: &str) -> Result<()> {
 /// are kept to three characters for translators because that is what a slot has
 /// room for, and the compressor's is the widest of them. It has to fit while
 /// the chain is being arranged as well as at rest, which is when a slot wore
-/// both its power button and its bin and cut the tag to its first letter.
+/// both its power button and its bin and cut the tag to its first letter. The
+/// marker for where the fader stands is held to the same room, which it
+/// overran by spelling the word out beside a larger glyph.
 #[tracing::instrument(skip_all)]
 pub async fn a_chain_slot_draws_its_whole_tag(
     driver: &mut TestDriver,

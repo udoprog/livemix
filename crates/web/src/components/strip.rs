@@ -2507,10 +2507,14 @@ impl Component for Strip {
                 }
             };
 
+            // The fader's marker is held to what a plugin's slot has room for:
+            // a glyph of the same size and a three-letter tag beside it.
             let fader = html! {
-                <chain-slot class="chain-fader" title={self.l10n.text("strip-chain-fader-hint")}>
-                    <icon name="adjustments-vertical" />
-                    <span class="chain-name">{self.l10n.text("strip-chain-fader")}</span>
+                <chain-slot class="chain-fader" title={self.l10n.text("strip-chain-fader-hint")} data-test="chain-fader">
+                    <span class="chain-slot-glyph" aria-hidden="true">
+                        <icon name="adjustments-vertical" />
+                    </span>
+                    <span class="chain-name">{self.l10n.text("strip-chain-fader-tag")}</span>
                 </chain-slot>
             };
 

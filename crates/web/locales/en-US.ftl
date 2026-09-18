@@ -634,6 +634,10 @@ strip-chain-slot-arranging = { $effect }: { $position }. Click to open its setti
 strip-chain-before-fader = runs before the fader (red tint)
 strip-chain-after-fader = runs after the fader (green tint)
 strip-chain-fader = FADER
+# The fader's place in a strip's chain of plugins, marked among the plugins' own
+# tags and held to the same room: three capital letters at a strip's default
+# width, so keep it to about that.
+strip-chain-fader-tag = FDR
 strip-chain-fader-hint = The strip's fader
 strip-trim = Input trim, applied ahead of the meter and the fader
 strip-trim-label = TRIM
