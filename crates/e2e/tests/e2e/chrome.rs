@@ -1797,3 +1797,143 @@ async fn tab_trouble(driver: &TestDriver) -> Result<Option<String>> {
 
     Ok(None)
 }
+
+/// **A row of tabs that scrolls fades out at whichever end has tabs past
+/// it.**
+///
+/// Down to glyphs in a narrow box, a row of eight tabs shows three or four
+/// and scrolls sideways for the rest, and when the cut fell between two
+/// glyphs nothing said there were more. The row now fades at the end tabs
+/// are hidden past, and only there, following it as it scrolls.
+///
+/// Asked of a box of eight at the width a docked window stands at, scrolled
+/// to each end, and again filling the whole browser, where every tab fits
+/// and neither end fades.
+#[tracing::instrument(skip_all)]
+pub async fn a_row_of_tabs_fades_where_tabs_are_hidden(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    for window in [
+        "toolbar-midi-monitor",
+        "toolbar-tracks",
+        "toolbar-routing",
+        "toolbar-rules",
+        "toolbar-controllers",
+        "toolbar-logs",
+    ] {
+        driver.open_window(window).await?;
+    }
+
+    driver.add_mixer().await?;
+    driver.wait_count(TABS, 8).await?;
+    driver.wait_count(STACKED, 1).await?;
+
+    let window = driver.find_one_by(STACKED).await?;
+    driver.set_style(&window, "width", "162px").await?;
+    driver.set_style(&window, "flex", "0 0 162px").await?;
+
+    tabs_hold(driver, "a docked box 162px wide").await?;
+
+    let strip = driver
+        .find_one_by(&format!("{STACKED} .window-tabs"))
+        .await?;
+
+    fades_where_hidden(driver, "a docked box 162px wide, as it settled").await?;
+
+    let (start, end) = hidden_sides(driver).await?;
+
+    ensure!(
+        start || end,
+        "eight glyphs fit a docked box 162px wide, so nothing here hides a tab"
+    );
+
+    driver.wheel(&strip, -100000.0).await?;
+    fades_where_hidden(driver, "a docked box 162px wide, scrolled to its start").await?;
+
+    ensure!(
+        hidden_sides(driver).await? == (false, true),
+        "scrolled to its start, the row does not fade at its end alone"
+    );
+
+    driver.wheel(&strip, 100000.0).await?;
+    fades_where_hidden(driver, "a docked box 162px wide, scrolled to its end").await?;
+
+    ensure!(
+        hidden_sides(driver).await? == (true, false),
+        "scrolled to its end, the row does not fade at its start alone"
+    );
+
+    driver
+        .find_one_by(&format!("{STACKED} [data-test='window-maximize']"))
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count(&format!("{STACKED}.window-maximized"), 1)
+        .await?;
+
+    tabs_hold(driver, "a box filling the whole browser").await?;
+    fades_where_hidden(driver, "a box filling the whole browser").await?;
+
+    ensure!(
+        hidden_sides(driver).await? == (false, false),
+        "filling the whole browser every tab fits, yet the row fades"
+    );
+
+    Ok(())
+}
+
+/// Whether the crowded box's row of tabs fades at its start and at its end.
+async fn hidden_sides(driver: &TestDriver) -> Result<(bool, bool)> {
+    let class = driver
+        .find_one_by(&format!("{STACKED} .window-tabs"))
+        .await?
+        .attr("class")
+        .await?;
+
+    let has = |name: &str| class.split_whitespace().any(|c| c == name);
+    Ok((has("tabs-hidden-start"), has("tabs-hidden-end")))
+}
+
+/// Wait for the crowded box's row of tabs to fade at exactly the ends it has
+/// tabs scrolled past, and say how it is wrong if it never does.
+async fn fades_where_hidden(driver: &TestDriver, what: &str) -> Result<()> {
+    let mut wrong = None;
+
+    let settled = driver
+        .wait_until(
+            format!("the tabs of {what} to fade where tabs are hidden"),
+            async || {
+                let strip = driver
+                    .find_one_by(&format!("{STACKED} .window-tabs"))
+                    .await?;
+
+                let at: f64 = strip.prop("scrollLeft").await?.parse()?;
+                let travel: f64 = strip.prop("scrollWidth").await?.parse()?;
+                let room: f64 = strip.prop("clientWidth").await?.parse()?;
+
+                let hidden = (at > 0.5, at + room + 0.5 < travel);
+                let fades = hidden_sides(driver).await?;
+
+                wrong = (hidden != fades).then(|| {
+                    format!(
+                        "the row stands at {at} of {travel}px in {room}px, hiding tabs at \
+                     (start, end) {hidden:?}, but fades at {fades:?}"
+                    )
+                });
+
+                Ok(wrong.is_none())
+            },
+        )
+        .await;
+
+    if let Some(wrong) = wrong {
+        bail!("in {what}, {wrong}");
+    }
+
+    settled
+}

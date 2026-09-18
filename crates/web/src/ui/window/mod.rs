@@ -95,7 +95,7 @@ use geometry::{
 mod layout;
 
 mod tab_fit;
-use tab_fit::{Settle, TabRow};
+use tab_fit::TabRow;
 
 mod player;
 pub(crate) use player::PlayerItem;
@@ -987,6 +987,7 @@ pub(crate) enum Msg {
     OpenWindowMenu(api::WindowId),
     HideWindowMenu,
     RefitTabs,
+    TabsScrolled(api::WindowId),
     CloseOthers(api::WindowId),
     Close(WindowKind),
     WebSocketError(ws::Error),
@@ -1273,7 +1274,7 @@ impl WindowManager {
         for (front, node) in strips.iter() {
             let on_resize = ctx.link().callback(|_: f64| Msg::RefitTabs);
             let row = self.tab_rows.entry(*front).or_insert_with(TabRow::new);
-            redraw |= row.look(node, on_resize) == Settle::Redraw;
+            redraw |= row.look(node, on_resize);
         }
 
         if redraw {
@@ -3128,6 +3129,13 @@ impl Component for WindowManager {
             }
             Msg::HideWindowMenu => self.window_menu.take().is_some(),
             Msg::RefitTabs => true,
+            Msg::TabsScrolled(front) => {
+                let node = self.strip_ref(front);
+
+                self.tab_rows
+                    .get_mut(&front)
+                    .is_some_and(|row| row.scrolled(&node))
+            }
             Msg::WebSocketError(error) => {
                 self.errors.emit(Error::from(error));
                 false

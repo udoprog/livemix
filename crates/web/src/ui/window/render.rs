@@ -1063,16 +1063,24 @@ impl WindowManager {
         }
 
         let front = front.or_else(|| stack.first().copied())?;
-        let fit = self.tab_rows.get(&front).map(|row| row.fit());
+        let row = self.tab_rows.get(&front);
+        let fit = row.map(|row| row.fit());
+        let hidden = row.map(|row| row.hidden()).unwrap_or_default();
 
         let strip = self.strip_ref(front);
 
         Some(html! {
             <row
                 ref={strip.clone()}
-                class={classes!("window-tabs", "center", fit.and_then(|fit| fit.class()))}
+                class={classes!(
+                    "window-tabs",
+                    "center",
+                    fit.and_then(|fit| fit.class()),
+                    hidden.classes(),
+                )}
                 role="tablist"
                 onwheel={super::tab_fit::onwheel(strip)}
+                onscroll={ctx.link().callback(move |_: web_sys::Event| Msg::TabsScrolled(front))}
             >
                 { for tabs }
             </row>

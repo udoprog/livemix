@@ -553,6 +553,28 @@ toggle.toolbar-item {
     overflow-x: auto;
     scrollbar-width: none;
 
+    --tabs-fade-start: 0px;
+    --tabs-fade-end: 0px;
+
+    &.tabs-hidden-start {
+        --tabs-fade-start: #{$bar-control};
+    }
+
+    &.tabs-hidden-end {
+        --tabs-fade-end: #{$bar-control};
+    }
+
+    &.tabs-hidden-start,
+    &.tabs-hidden-end {
+        mask-image: linear-gradient(
+            to right,
+            transparent,
+            #000 var(--tabs-fade-start),
+            #000 calc(100% - var(--tabs-fade-end)),
+            transparent
+        );
+    }
+
     > .tab {
         cursor: grab;
         flex: none;

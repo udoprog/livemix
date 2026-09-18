@@ -7,6 +7,9 @@
 //! drawn, and if it overflows it is drawn again one step narrower. When what
 //! the row holds or how wide it stands changes, it starts again from every
 //! name, since only drawing it says whether that fits now.
+//!
+//! A row that scrolls fades out at whichever end has tabs scrolled past it,
+//! which takes no room and says there is more without saying how much.
 
 use web_sys::{Element, HtmlElement, WheelEvent};
 use yew::{Callback, NodeRef};
@@ -108,11 +111,41 @@ impl TabStrip {
     }
 }
 
-/// One drawn row of tabs: how far it has given way, the element it was last
-/// seen in, and a watch that has it fitted again when it changes width, which
-/// a window can do without anything around it being drawn again.
+/// Which ends of a row have tabs scrolled past them.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Hidden {
+    pub(super) start: bool,
+    pub(super) end: bool,
+}
+
+impl Hidden {
+    /// The classes the row wears for the ends it fades at.
+    pub(super) fn classes(self) -> [Option<&'static str>; 2] {
+        [
+            self.start.then_some("tabs-hidden-start"),
+            self.end.then_some("tabs-hidden-end"),
+        ]
+    }
+
+    /// Which ends hide tabs, for a row scrolled `at` pixels into `travel`
+    /// pixels of tabs with `room` pixels to show them in. A pixel short of
+    /// the end counts as the end, since a zoomed page scrolls in fractions
+    /// the element rounds away.
+    fn of(at: i32, travel: i32, room: i32) -> Self {
+        Self {
+            start: at > 0,
+            end: at + room + 1 < travel,
+        }
+    }
+}
+
+/// One drawn row of tabs: how far it has given way, which of its ends hide
+/// tabs, the element it was last seen in, and a watch that has it fitted
+/// again when it changes width, which a window can do without anything
+/// around it being drawn again.
 pub(super) struct TabRow {
     strip: TabStrip,
+    hidden: Hidden,
     element: Option<HtmlElement>,
     watch: SizeWatch,
 }
@@ -121,6 +154,7 @@ impl TabRow {
     pub(super) fn new() -> Self {
         Self {
             strip: TabStrip::default(),
+            hidden: Hidden::default(),
             element: None,
             watch: SizeWatch::new(),
         }
@@ -130,13 +164,19 @@ impl TabRow {
         self.strip.fit
     }
 
+    pub(super) fn hidden(&self) -> Hidden {
+        self.hidden
+    }
+
     /// Look at the row as it is drawn now, bringing the tab that is up into
-    /// sight if it has just settled.
-    pub(super) fn look(&mut self, node: &NodeRef, on_resize: Callback<f64>) -> Settle {
+    /// sight if it has just settled. Says whether the row must be drawn
+    /// again, for a step it gave way or an end that started or stopped
+    /// hiding tabs.
+    pub(super) fn look(&mut self, node: &NodeRef, on_resize: Callback<f64>) -> bool {
         self.watch.measure(node, on_resize);
 
         let Some(element) = node.cast::<HtmlElement>() else {
-            return Settle::Rest;
+            return false;
         };
 
         let redrawn = self.element.as_ref() != Some(&element);
@@ -152,7 +192,24 @@ impl TabRow {
             reveal(&element);
         }
 
-        settle
+        let moved = self.scrolled(node);
+        settle == Settle::Redraw || moved
+    }
+
+    /// Look again at which ends of the row hide tabs, as it is scrolled now.
+    /// Says whether that changed.
+    pub(super) fn scrolled(&mut self, node: &NodeRef) -> bool {
+        let Some(element) = node.cast::<HtmlElement>() else {
+            return false;
+        };
+
+        let hidden = Hidden::of(
+            element.scroll_left(),
+            element.scroll_width(),
+            element.client_width(),
+        );
+
+        std::mem::replace(&mut self.hidden, hidden) != hidden
     }
 }
 
@@ -281,6 +338,32 @@ mod tests {
         assert_eq!(strip.fit, TabFit::Named);
         assert_eq!(strip.settle(seen(900), false, false), Settle::Reveal);
         assert_eq!(strip.fit, TabFit::Named);
+    }
+
+    #[test]
+    fn a_row_hides_tabs_past_whichever_end_it_is_scrolled_from() {
+        assert_eq!(Hidden::of(0, 200, 200), Hidden::default());
+        assert_eq!(
+            Hidden::of(0, 206, 76),
+            Hidden {
+                start: false,
+                end: true
+            }
+        );
+        assert_eq!(
+            Hidden::of(60, 206, 76),
+            Hidden {
+                start: true,
+                end: true
+            }
+        );
+        assert_eq!(
+            Hidden::of(130, 206, 76),
+            Hidden {
+                start: true,
+                end: false
+            }
+        );
     }
 
     #[test]
