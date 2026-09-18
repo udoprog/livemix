@@ -1520,10 +1520,11 @@ pub async fn each_related_square_names_what_its_own_press_opens(
 /// what that controller is.
 const CONTROLLER_CONFIG: &str = "[data-test='controller-config']";
 
-/// Every square a controller window stands, and what each hovers with. Three
-/// of them are about the controller; the fourth opens the stored row of the
-/// port it is read on, and says so.
-const ON_A_CONTROLLER: [(&str, &str); 4] = [
+/// Every square a controller window stands, and what each hovers with. The
+/// last two are the pair this is really about: two stored-settings squares
+/// side by side, one onto the controller's own row and one onto the row of the
+/// port it is heard on.
+const ON_A_CONTROLLER: [(&str, &str); 5] = [
     (
         "config-related-wiring-in",
         "Open a matrix of what feeds this controller",
@@ -1536,18 +1537,37 @@ const ON_A_CONTROLLER: [(&str, &str); 4] = [
         "config-related-monitor",
         "Show this controller's MIDI messages in Traffic",
     ),
-    ("config-related-raw", "Inspect this port's stored settings"),
+    (
+        "config-related-raw-port",
+        "Inspect the stored settings of this controller's control port",
+    ),
+    (
+        "config-related-raw",
+        "Inspect this controller's stored settings",
+    ),
 ];
 
+/// The two stored-settings squares, named apart from the run above so the pair
+/// can be held against each other as well as against their own sentences.
+const STORED_CONTROLLER: &str = "config-related-raw";
+const STORED_PORT: &str = "config-related-raw-port";
+
 /// **A controller window's squares call a controller a controller, and call
-/// its port a port.** Three of the four are about the controller itself. The
-/// fourth is not: what it opens is the stored row of the port the controller
-/// is heard on, listing that port's own settings, because a controller's row
-/// is keyed on the controller and nothing opens one.
+/// its port a port.** Three of the five are about the controller itself; the
+/// other two are the stored rows a controller has within reach, and they are
+/// two different rows. One holds what the controller is -- its name, its
+/// colour, the protocol it is read in. The other holds what the desk knows
+/// about the socket it is heard on.
 ///
-/// The MIDI square is the one that read wrongly. It shares a sentence with the
-/// strip menu's watch row, whose subject is a channel, and a controller is not
-/// one.
+/// Both squares open the same kind of window, so a sentence that differs from
+/// its neighbour by one word in the middle is two presses a reader cannot
+/// choose between. Each one therefore ends on the thing it opens, and the
+/// glyphs differ too -- which this cannot see, but which is the other half of
+/// the same rule.
+///
+/// The MIDI square is the one that read wrongly before. It shares a sentence
+/// with the strip menu's watch row, whose subject is a channel, and a
+/// controller is not one.
 #[tracing::instrument(skip_all)]
 pub async fn a_controller_windows_squares_name_the_controller_and_its_port(
     driver: &mut TestDriver,
@@ -1569,6 +1589,14 @@ pub async fn a_controller_windows_squares_name_the_controller_and_its_port(
             "on a controller window {test} says {reads:?} rather than {said:?}"
         );
     }
+
+    let own = hint_of(driver, STORED_CONTROLLER).await?;
+    let port = hint_of(driver, STORED_PORT).await?;
+
+    ensure!(
+        own != port,
+        "a controller's two stored-settings squares share one hint: both say {own:?}"
+    );
 
     Ok(())
 }

@@ -2333,9 +2333,16 @@ impl Config {
                 // Two stored rows are reachable from here and they are
                 // different rows: the port's holds what the desk knows about
                 // the socket, the controller's holds what the controller is.
-                // The port's stands only where there is a port to stand for,
-                // and wears a glyph and a sentence naming the relationship
-                // rather than the raw glyph twice over.
+                // The port's stands only where there is a port to stand for.
+                //
+                // It wears a list rather than the raw window's own store,
+                // which is a judgement made by looking: two stores side by
+                // side read as one square twice over however different they
+                // are drawn. A list is what the window it opens actually
+                // shows. The port glyph the controllers window uses was the
+                // other candidate and is worse than ambiguous -- there it
+                // wires the control device, so the same glyph would promise a
+                // different press.
                 if let Some(port) = controllers::side(&self.global, id, Direction::Input) {
                     let mut heard_on = raw(
                         api::RawTarget::Port { id: port },
@@ -2343,7 +2350,7 @@ impl Config {
                         self.l10n.text("config-related-raw-port-hint"),
                     );
 
-                    heard_on.icon = "server-stack";
+                    heard_on.icon = "queue-list";
                     items.push(heard_on);
                 }
 
