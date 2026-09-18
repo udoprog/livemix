@@ -2423,8 +2423,9 @@ fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>)
     }
 }
 
-/// Everything a project is, as the rows that hold it: its identity, the name
-/// and save time of [`ConfigField::PROJECT_ROW`], and its whole arrangement.
+/// Everything a project is, as the rows that hold it: its identity, the name,
+/// save time and folder of [`ConfigField::PROJECT_ROW`], and its whole
+/// arrangement.
 ///
 /// The arrangement is read through the same [`track_value`] and
 /// [`snippet_value`] the live tables are written with, so a field that joins
@@ -2437,6 +2438,7 @@ fn project_ops(project: &crate::shared::Project, ops: &mut Vec<Op>) {
         let value = match field {
             ConfigField::Name => Value::from(project.name.clone()),
             ConfigField::Saved => Value::i64(project.saved as i64),
+            ConfigField::Folder => Value::from(project.folder.clone()),
             _ => continue,
         };
 
@@ -3266,6 +3268,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 id,
                 name: String::new(),
                 saved: 0,
+                folder: String::new(),
                 tracks: BTreeMap::new(),
             },
         );
@@ -4980,6 +4983,73 @@ mod tests {
 
         assert_eq!(current.project_id, project_id);
         assert_eq!(current.name, "Late set");
+
+        Ok(())
+    }
+
+    /// **The folder a project is filed in survives a restart**, and saving
+    /// over the project again keeps it there rather than unfiling it.
+    #[tokio::test]
+    async fn a_filed_project_stays_in_its_folder_across_a_restart() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let project_id = state.save_project("Second set", 1_234).expect("a project");
+        state.file_project(project_id, " Gigs ").expect("filed");
+        state
+            .save_project("Second set", 2_345)
+            .expect("saved again");
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        let restarted = Shared::from_config(&reloaded, storage.clone())?;
+        let listed = restarted.shared().listed_projects();
+
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].project_id, project_id);
+        assert_eq!(listed[0].folder, "Gigs");
+
+        restarted
+            .shared()
+            .file_project(project_id, "")
+            .expect("unfiled");
+        assert_eq!(restarted.shared().listed_projects()[0].folder, "");
+
+        Ok(())
+    }
+
+    /// **A new project clears the timeline and leaves the desk on nothing**,
+    /// while the project that was open stays saved as it was.
+    #[tokio::test]
+    async fn a_new_project_clears_the_timeline_and_names_no_project() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane");
+        let project_id = state.save_project("Second set", 1_234).expect("a project");
+        assert_eq!(state.tracks().lock().len(), 1);
+
+        state.new_project().expect("a new project");
+
+        assert!(state.tracks().lock().is_empty());
+        assert_eq!(state.current_project(), None);
+
+        let listed = state.listed_projects();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].project_id, project_id);
+        assert_eq!(listed[0].tracks, 1);
 
         Ok(())
     }

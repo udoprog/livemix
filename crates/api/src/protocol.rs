@@ -3416,6 +3416,8 @@ impl Default for RelinkRecordingResponse {
 pub struct LibraryProject {
     pub project_id: ProjectId,
     pub name: String,
+    /// The folder the project is filed in, empty when it is filed in none.
+    pub folder: String,
     /// When this project was last saved, in epoch milliseconds.
     pub saved: u64,
     pub tracks: u32,
@@ -3466,9 +3468,26 @@ pub struct RemoveProjectRequest {
     pub project_id: ProjectId,
 }
 
-/// Why a project was not opened, renamed or removed -- [`ProjectResponse`]
-/// carries one whenever it says the desk did not do the thing, so the browser
-/// can say which of these it was rather than only that nothing happened.
+/// **File a project under a folder**, or under none with an empty one. A
+/// folder is only a name the projects filed in it share: there is nothing to
+/// make first, and a folder nothing is filed in is not kept.
+#[derive(Debug, Encode, Decode)]
+pub struct FileProjectRequest {
+    pub project_id: ProjectId,
+    pub folder: String,
+}
+
+/// **Clear the timeline for a new project**, leaving the saved projects and
+/// the recordings alone. The browser warns first: whatever is there and
+/// unsaved is gone once this is sent. The desk is on no project afterwards,
+/// so the first save asks for a name.
+#[derive(Debug, Encode, Decode)]
+pub struct NewProjectRequest;
+
+/// Why a project was not opened, started, filed, renamed or removed --
+/// [`ProjectResponse`] carries one whenever it says the desk did not do the
+/// thing, so the browser can say which of these it was rather than only that
+/// nothing happened.
 #[derive(Debug, Clone, Copy, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum ProjectRefusal {

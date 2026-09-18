@@ -409,10 +409,12 @@ impl ConfigField {
     ];
 
     /// What a project is, as opposed to what it holds: the name it was saved
-    /// under, and the wall clock it was last saved at. The arrangement itself
-    /// is rows of its own, keyed by [`Self::TRACK_ROW`] and [`Self::SNIPPET_ROW`]
-    /// exactly as the live tables are.
-    pub const PROJECT_ROW: [ConfigField; 2] = [ConfigField::Name, ConfigField::Saved];
+    /// under, the wall clock it was last saved at, and the folder it is filed
+    /// in. The arrangement itself is rows of its own, keyed by
+    /// [`Self::TRACK_ROW`] and [`Self::SNIPPET_ROW`] exactly as the live tables
+    /// are. A missing folder is the unfiled one.
+    pub const PROJECT_ROW: [ConfigField; 3] =
+        [ConfigField::Name, ConfigField::Saved, ConfigField::Folder];
 
     /// Everything one recording keeps in `recording_config`, which is
     /// everything about it: a `recordings` row is an identifier and no more.

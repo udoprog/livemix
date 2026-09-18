@@ -949,6 +949,18 @@ api::define! {
         type Response<'de> = ProjectResponse;
     }
 
+    pub type FileProject;
+    impl Endpoint for FileProject {
+        impl Request for FileProjectRequest;
+        type Response<'de> = ProjectResponse;
+    }
+
+    pub type NewProject;
+    impl Endpoint for NewProject {
+        impl Request for NewProjectRequest;
+        type Response<'de> = ProjectResponse;
+    }
+
 }
 
 macro_rules! id {

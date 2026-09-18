@@ -964,8 +964,8 @@ pub(crate) struct Snippet {
     pub(crate) parts: Option<Vec<shared::Part>>,
 }
 
-/// A project as it was stored: what it is called, when it was saved, and the
-/// whole tracks state it holds.
+/// A project as it was stored: what it is called, when it was saved, the folder
+/// it is filed in, and the whole tracks state it holds.
 ///
 /// Its lanes are the same [`Track`] a live lane is loaded through, because a
 /// project is a copy of the live tables and reading it back is the same reading.
@@ -974,6 +974,7 @@ pub(crate) struct Project {
     pub(crate) id: ProjectId,
     pub(crate) name: String,
     pub(crate) saved: u64,
+    pub(crate) folder: String,
     pub(crate) tracks: BTreeMap<TrackId, Track>,
 }
 
@@ -995,6 +996,11 @@ impl Project {
                     self.saved = saved.max(0) as u64;
                 }
             }
+            ConfigField::Folder => {
+                if let Some(folder) = value.as_string() {
+                    self.folder = folder;
+                }
+            }
             _ => {}
         }
     }
@@ -1005,6 +1011,7 @@ impl Project {
             self.id,
             self.name.clone(),
             self.saved,
+            self.folder.clone(),
             self.tracks
                 .values()
                 .map(|t| shared::StoredTrack::of(&t.to_shared()))

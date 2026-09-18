@@ -3340,6 +3340,22 @@ impl ws::Handler for MyHandler {
                     shared.remove_project(request.project_id),
                 ));
             }
+            api::Request::FileProject => {
+                let Some(request) = incoming.read::<api::FileProjectRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(api::ProjectResponse::from(
+                    shared.file_project(request.project_id, &request.folder),
+                ));
+            }
+            api::Request::NewProject => {
+                if incoming.read::<api::NewProjectRequest>().is_none() {
+                    return Ok(());
+                }
+
+                outgoing.write(api::ProjectResponse::from(shared.new_project()));
+            }
             api::Request::RevealRetiredTakes => {
                 if incoming.read::<api::RevealRetiredTakesRequest>().is_none() {
                     return Ok(());

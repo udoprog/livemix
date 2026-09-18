@@ -523,16 +523,25 @@ pub struct Project {
     pub(crate) id: ProjectId,
     pub(crate) name: String,
     pub(crate) saved: u64,
+    /// The folder the project is filed in, empty for none.
+    pub(crate) folder: String,
     pub(crate) tracks: Vec<StoredTrack>,
 }
 
 impl Project {
     /// A project of the lanes given, already detached.
-    pub(crate) fn of(id: ProjectId, name: String, saved: u64, tracks: Vec<StoredTrack>) -> Self {
+    pub(crate) fn of(
+        id: ProjectId,
+        name: String,
+        saved: u64,
+        folder: String,
+        tracks: Vec<StoredTrack>,
+    ) -> Self {
         Self {
             id,
             name,
             saved,
+            folder,
             tracks,
         }
     }
@@ -547,6 +556,7 @@ impl Project {
         api::LibraryProject {
             project_id: self.id,
             name: self.name.clone(),
+            folder: self.folder.clone(),
             saved: self.saved,
             tracks: self.tracks.len() as u32,
             takes: self.takes() as u32,
@@ -3980,10 +3990,11 @@ impl<'a> SharedState<'a> {
     /// **Save what is on the timeline right now under `name`.**
     ///
     /// Saving under a name that is already taken replaces that project, which
-    /// is what pressing save twice means; a new name mints a new one. A blank
-    /// name is the one thing this refuses, since the library would have nothing
-    /// to call the result. Either way the project saved into becomes the one
-    /// the desk is on, the way saving under a new name does everywhere.
+    /// is what pressing save twice means, and keeps the folder it was filed
+    /// in; a new name mints a new one, filed in none. A blank name is the one
+    /// thing this refuses, since the library would have nothing to call the
+    /// result. Either way the project saved into becomes the one the desk is
+    /// on, the way saving under a new name does everywhere.
     pub(crate) fn save_project(&self, name: &str, saved: u64) -> Option<ProjectId> {
         let name = name.trim();
 
@@ -3996,15 +4007,15 @@ impl<'a> SharedState<'a> {
         let project_id = {
             let mut projects = self.inner.projects.lock();
 
-            let project_id = projects
+            let (project_id, folder) = projects
                 .values()
                 .find(|p| p.name == name)
-                .map(|p| p.id)
-                .unwrap_or_else(ProjectId::random);
+                .map(|p| (p.id, p.folder.clone()))
+                .unwrap_or_else(|| (ProjectId::random(), String::new()));
 
             projects.insert(
                 project_id,
-                Project::of(project_id, name.to_owned(), saved, tracks),
+                Project::of(project_id, name.to_owned(), saved, folder, tracks),
             );
 
             project_id
@@ -4031,6 +4042,27 @@ impl<'a> SharedState<'a> {
             return Err(api::ProjectRefusal::Missing);
         };
 
+        self.replace_timeline(&project.tracks)?;
+        self.set_current_project(Some(project_id));
+        Ok(())
+    }
+
+    /// **Clear the timeline for a new project**, which is opening a project
+    /// that holds nothing: the same refusal while a lane is writing a take,
+    /// and the same edit history dropped with the old timeline.
+    ///
+    /// The saved projects are left alone, and so are the recordings. The desk
+    /// is on no project afterwards, so the first save asks for a name rather
+    /// than writing over the project that was open before.
+    pub(crate) fn new_project(&self) -> Result<(), api::ProjectRefusal> {
+        self.replace_timeline(&[])?;
+        self.set_current_project(None);
+        Ok(())
+    }
+
+    /// Put `stored` on the timeline in place of every lane there, and tell
+    /// the browsers. Refused whole while any lane is writing a take.
+    fn replace_timeline(&self, stored: &[StoredTrack]) -> Result<(), api::ProjectRefusal> {
         let (gone, arrived, targets) = {
             let mut tracks = self.inner.tracks.lock();
 
@@ -4053,7 +4085,7 @@ impl<'a> SharedState<'a> {
 
             let mut arrived = Vec::new();
 
-            for (order, stored) in project.tracks.iter().enumerate() {
+            for (order, stored) in stored.iter().enumerate() {
                 let mut track = stored.to_live_track();
                 track.order = order as u32;
                 targets.extend(track.target);
@@ -4097,7 +4129,33 @@ impl<'a> SharedState<'a> {
             self.as_desk().sync_strip_record(target);
         }
 
-        self.set_current_project(Some(project_id));
+        Ok(())
+    }
+
+    /// **File a project under `folder`**, or under none when it is empty,
+    /// leaving what it holds alone.
+    pub(crate) fn file_project(
+        &self,
+        project_id: ProjectId,
+        folder: &str,
+    ) -> Result<(), api::ProjectRefusal> {
+        let folder = folder.trim();
+
+        {
+            let mut projects = self.inner.projects.lock();
+
+            let Some(project) = projects.get_mut(&project_id) else {
+                return Err(api::ProjectRefusal::Missing);
+            };
+
+            if project.folder == folder {
+                return Ok(());
+            }
+
+            project.folder = folder.to_owned();
+        }
+
+        self.notify(ClientEvent::ProjectUpdated(project_id));
         Ok(())
     }
 
