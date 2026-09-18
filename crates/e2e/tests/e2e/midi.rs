@@ -411,6 +411,37 @@ pub async fn a_mapping_is_built_by_hand_from_the_ghost(
     Ok(())
 }
 
+/// **A docked window is about 320px wide, and the mapping form must fit it
+/// without scrolling sideways.** A hand-built mapping starts in Absolute
+/// mode, which draws Takeover, and its longest answer ("Jump to hardware
+/// position") is the value most likely to force the form wider than the
+/// window around it.
+#[tracing::instrument(skip_all)]
+pub async fn the_mapping_form_fits_a_docked_window(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(MIDI_ADD, 1).await?;
+
+    driver.find_one_by(MIDI_ADD).await?.click().await?;
+    driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
+
+    let form = driver.find_one_by(MIDI_CONFIG).await?;
+    let scroll_width = form.prop("scrollWidth").await?.parse::<f64>()?;
+    let client_width = form.prop("clientWidth").await?.parse::<f64>()?;
+
+    ensure!(
+        scroll_width <= client_width + 1.0,
+        "the docked form scrolls sideways: scrollWidth {scroll_width} > clientWidth {client_width}"
+    );
+
+    Ok(())
+}
+
 /// The pair of meters a controller carries, and the two colours that tell them
 /// apart.
 const METERS: &str = "[data-test='controller-meters']";
