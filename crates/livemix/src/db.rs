@@ -836,6 +836,20 @@ impl Pending {
     }
 }
 
+/// Whether opening the database may bring one into being, or must find one
+/// already there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Create {
+    Yes,
+    No,
+}
+
+impl Create {
+    fn is_yes(self) -> bool {
+        matches!(self, Create::Yes)
+    }
+}
+
 /// Handle to the configuration database.
 #[derive(Clone)]
 pub struct Db {
@@ -848,10 +862,43 @@ pub struct Db {
 impl Db {
     /// Open (creating if necessary) the configuration database at `path`.
     pub fn open(path: impl AsRef<Path>) -> Result<Db> {
+        Db::open_at(path.as_ref(), Create::Yes)
+    }
+
+    /// Open the configuration database at `path` without bringing one into
+    /// being, answering `None` when there is none there.
+    ///
+    /// This is what a question about a stored desk opens with. Asking what a
+    /// session holds must leave the machine exactly as it found it, and
+    /// [`open`](Self::open) does not: it makes the configuration directory, the
+    /// file and every migration, so asking about a desk that was never
+    /// configured quietly brings a whole default one into being and then
+    /// answers about it.
+    ///
+    /// `None` means the file is not there, which is an answer rather than a
+    /// failure and is left to the caller to phrase. An error means it is there
+    /// and could not be opened.
+    pub fn open_existing(path: impl AsRef<Path>) -> Result<Option<Db>> {
         let path = path.as_ref();
+
+        if !is_uri(path) && !path.exists() {
+            return Ok(None);
+        }
+
+        Db::open_at(path, Create::No).map(Some)
+    }
+
+    /// Open at `path`, either making what is missing on the way or refusing to.
+    ///
+    /// Three steps here create. The configuration directory and the
+    /// `SQLITE_OPEN_CREATE` flag are skipped under [`Create::No`]; the pool is
+    /// not, because it opens for writing without that flag and so only ever
+    /// reaches a file this function has already opened.
+    fn open_at(path: &Path, create: Create) -> Result<Db> {
         let uri = is_uri(path);
 
         if let Some(dir) = path.parent()
+            && create.is_yes()
             && !uri
         {
             fs::create_dir_all(dir)
@@ -859,7 +906,11 @@ impl Db {
         }
 
         let mut first = OpenOptions::new();
-        first.read_write().create().no_mutex();
+        first.read_write().no_mutex();
+
+        if create.is_yes() {
+            first.create();
+        }
 
         if uri {
             first.uri();

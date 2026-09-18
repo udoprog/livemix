@@ -243,7 +243,7 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
     };
 
     if let Some(session_id) = args.dump_session {
-        dump_session(&db, api::SessionId::new(session_id)).await?;
+        dump_session(&db, session_id).await?;
         return Ok(Exit::Quit);
     }
 
@@ -339,12 +339,35 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
         .await
 }
 
-/// The arguments an autostart entry has to repeat so that logging in starts the
-/// same mixer the user asked for.
-async fn dump_session(path: &Path, session_id: api::SessionId) -> Result<()> {
-    let settings = livemix::Db::open(path)
-        .with_context(|| anyhow!("Opening {}", path.display()))?
-        .session_settings(session_id)
+/// Print what one session holds, without bringing a desk into being to answer.
+///
+/// A dump is a question, and [`Args::is_query`] already keeps it from touching
+/// the log. One level down it still made what it was asked to read: opening the
+/// database creates the configuration directory, the file and every migration,
+/// so asking about a desk nobody has configured invented a whole default one
+/// and then answered about it, silently, at exit 0. A database that is not
+/// there is now said out loud and reported as a failure, because a question
+/// about a thing that does not exist has an answer and it is not silence. A
+/// database that is there and holds nothing for this session is unchanged: an
+/// empty answer at exit 0, which is the truth about it.
+///
+/// The session arrives as the number that was typed rather than as a
+/// [`api::SessionId`] because the message has to name it back: an id displays
+/// as its opaque encoding, `AAAAAAAAAAE` for session 1, which is not what
+/// anybody put on the command line.
+async fn dump_session(path: &Path, session_id: u64) -> Result<()> {
+    let db =
+        livemix::Db::open_existing(path).with_context(|| anyhow!("Opening {}", path.display()))?;
+
+    let Some(db) = db else {
+        return Err(anyhow!(
+            "There is no desk at {}, so session {session_id} cannot be dumped",
+            path.display()
+        ));
+    };
+
+    let settings = db
+        .session_settings(api::SessionId::new(session_id))
         .await
         .with_context(|| anyhow!("Reading {}", path.display()))?;
 
@@ -355,6 +378,8 @@ async fn dump_session(path: &Path, session_id: api::SessionId) -> Result<()> {
     Ok(())
 }
 
+/// The arguments an autostart entry has to repeat so that logging in starts the
+/// same mixer the user asked for.
 fn autostart_args(args: &Args) -> Option<Vec<String>> {
     let mut out = vec![String::from("--bind"), args.bind.clone()];
 
