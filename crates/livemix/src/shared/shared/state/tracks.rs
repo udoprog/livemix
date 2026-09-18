@@ -4226,6 +4226,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// Whether any file under the tracks directory is still named by a take.
+    #[cfg(test)]
     pub(crate) fn snippet_files(&self) -> std::collections::HashSet<String> {
         let named = self.recording_references();
 

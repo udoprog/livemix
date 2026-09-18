@@ -1480,6 +1480,11 @@ fn play_events(
 }
 
 /// **Set aside recordings nothing names any more.**
+///
+/// Only a file this desk still holds a recording row for is a candidate. A
+/// file in the takes folder that no row names was not made by this database
+/// -- another desk's, or one a fresh or restored database was pointed at -- and
+/// is left exactly where it is, whatever its name looks like.
 fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
     let state = shared.shared();
     let files = state.track_files();
@@ -1488,7 +1493,11 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
         return Ok(());
     }
 
-    let named = state.snippet_files();
+    let orphaned = state.orphaned_recordings();
+    let unnamed = orphaned
+        .iter()
+        .map(|(_, file)| file.as_str())
+        .collect::<HashSet<_>>();
     let db = state.db();
 
     let entries = files
@@ -1500,6 +1509,7 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
     let peaks_suffix = format!(".{}", file::PEAKS);
     let midi_suffix = format!(".{}", super::midi::MIDI);
     let mut failed = HashSet::new();
+    let mut kept = HashSet::new();
 
     for path in entries {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
@@ -1520,7 +1530,7 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
             continue;
         }
 
-        if named.contains(&take) {
+        if !unnamed.contains(take.as_str()) {
             continue;
         }
 
@@ -1528,6 +1538,7 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
             super::retired::retire(files.storage(), files.directory(), &path, pass, db.as_ref())
         {
             failed.insert(name.to_owned());
+            kept.insert(take);
             state.set_reap_problem(name, true);
             tracing::warn!(
                 ?path,
@@ -1547,8 +1558,12 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
         }
     }
 
-    for (recording_id, _) in state.orphaned_recordings() {
-        state.remove_recording(recording_id);
+    // A row whose file could not be set aside stays, so the next pass still
+    // knows the file is this desk's to retry.
+    for (recording_id, file) in orphaned {
+        if !kept.contains(&file) {
+            state.remove_recording(recording_id);
+        }
     }
 
     Ok(())
@@ -3082,8 +3097,18 @@ mod tests {
         state.name_recording(recording_id, file::wav_name(&named));
         lay_down(&named)?;
 
-        let orphan = file::stem(0, api::RecordingId::random());
+        let (orphan_track, _orphan_producer) = rig.track()?;
+        let (orphan_id, orphan_snippet) = state
+            .begin_recording(orphan_track, 0, 48_000, api::Signal::Audio, 2, 0)
+            .expect("a second recording");
+
+        let orphan = file::stem(0, orphan_id);
+        state.name_recording(orphan_id, file::wav_name(&orphan));
         lay_down(&orphan)?;
+
+        state.finish_recording(orphan_id, orphan_snippet, 4_800);
+        assert!(state.remove_snippet(orphan_snippet));
+        state.restore_history(crate::shared::History::default());
 
         assert_eq!(
             files.storage().list(files.directory())?.len(),
@@ -3101,6 +3126,11 @@ mod tests {
             left.iter()
                 .all(|p| p.to_string_lossy().contains(named.as_str())),
             "what is left is the take something names: {left:?}"
+        );
+
+        assert!(
+            state.recording(orphan_id).is_none(),
+            "the row goes once its file is set aside"
         );
 
         let retired = crate::tracks::retired::list(files.storage(), files.directory(), None)?;
@@ -3122,8 +3152,19 @@ mod tests {
         let tracks = directory.path().join("takes");
         state.set_tracks_directory(tracks.clone());
 
-        let stem = file::stem(0, api::RecordingId::random());
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane");
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
+            .expect("a recording");
+        let stem = file::stem(0, recording_id);
         let name = file::wav_name(&stem);
+        state.name_recording(recording_id, name.clone());
+        state.finish_recording(recording_id, snippet_id, 4_800);
+        assert!(state.remove_snippet(snippet_id));
+        state.restore_history(crate::shared::History::default());
+
         let client = shared.notify_client();
         storage.write(&file::wav_path(&tracks, &stem), b"audio")?;
         std::fs::create_dir_all(crate::tracks::retired::directory(&tracks).join(&name))?;
@@ -3144,6 +3185,10 @@ mod tests {
             client.next().is_none(),
             "repeated failures are reported once"
         );
+        assert!(
+            state.recording(recording_id).is_some(),
+            "a row whose file could not be set aside is kept for the next pass"
+        );
 
         storage.remove(&file::wav_path(&tracks, &stem))?;
         Store::new(shared.clone())
@@ -3153,6 +3198,13 @@ mod tests {
             client.next().map(|(_, event)| event),
             Some(ClientEvent::RecordingReapChanged(file, None)) if file == name
         ));
+        assert!(
+            matches!(
+                client.next().map(|(_, event)| event),
+                Some(ClientEvent::RecordingRemoved(id)) if id == recording_id
+            ),
+            "the row goes once there is no file left to retry"
+        );
         assert!(
             client.next().is_none(),
             "identical failures are reported once"
@@ -3167,6 +3219,57 @@ mod tests {
                     if file == name
             ))
         );
+
+        Ok(())
+    }
+
+    /// **A takes folder this database never recorded into is not the pass's
+    /// to tidy.** A fresh or restored database pointed at a folder full of
+    /// another desk's takes -- named exactly the way this desk names its own
+    /// -- knows none of them, and the startup pass leaves every one where it
+    /// is: on 2026-09-19 a scratch desk moved a real 4.4 GB take aside this
+    /// way.
+    #[tokio::test]
+    async fn takes_this_database_never_made_are_left_alone() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let state = rig.shared.shared();
+        let files = state.track_files();
+
+        let mut laid = Vec::new();
+
+        for _ in 0..2 {
+            let stem = file::stem(0, api::RecordingId::random());
+            drop(file::create(
+                files.storage(),
+                &file::wav_path(files.directory(), &stem),
+                48_000,
+                2,
+            )?);
+            file::store_peaks(
+                files.storage(),
+                files.directory(),
+                &stem,
+                &PeakWriter::new(2).finish(),
+            )?;
+            laid.push(stem);
+        }
+
+        let midi = file::stem(0, api::RecordingId::random());
+        files
+            .storage()
+            .write(&files.directory().join(super::midi::name(&midi)), b"notes")?;
+
+        for pass in [api::RetiredPass::Startup, api::RetiredPass::AfterRecording] {
+            rig.store.reap(pass).await?;
+
+            let left = files.storage().list(files.directory())?;
+            assert_eq!(left.len(), 5, "another desk's takes were moved: {left:?}");
+
+            assert!(
+                crate::tracks::retired::list(files.storage(), files.directory(), None)?.is_empty(),
+                "nothing another desk made should have been set aside"
+            );
+        }
 
         Ok(())
     }
