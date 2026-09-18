@@ -630,6 +630,7 @@ strip-fx = Plugin chain: { $count ->
 strip-fx-label = FX
 strip-chain-slot-engaged = { $effect }: { $position }. Click to open its settings, or the power button to bypass it.
 strip-chain-slot-bypassed = { $effect }: { $position }. Click to open its settings, or the power button to engage it.
+strip-chain-slot-arranging = { $effect }: { $position }. Click to open its settings, or the bin to remove it.
 strip-chain-before-fader = runs before the fader (red tint)
 strip-chain-after-fader = runs after the fader (green tint)
 strip-chain-fader = FADER
@@ -2830,9 +2831,10 @@ insertion-post-fader = Post-fader
 insertion-pre-fader-fx = Pre-fader + FX
 insertion-post-fader-fx = Post-fader + FX
 # And the same eleven where a whole name will not fit: one slot of a chain, drawn
-# down the width of a mixer strip. Three characters is what the slot has room
-# for, so keep them to about that; two of these read the same in any language a
-# desk is used in, and the rest contract the name above.
+# down the width of a mixer strip. Three capital letters is what the slot has
+# room for at a strip's default width, so keep them to about that; two of these
+# read the same in any language a desk is used in, and the rest contract the
+# name above.
 fx-tag-eq = EQ
 fx-tag-compressor = CMP
 fx-tag-expander = EXP

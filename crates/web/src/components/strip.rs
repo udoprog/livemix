@@ -2312,6 +2312,10 @@ impl Component for Strip {
 
             let adding = (look.editing || look.plugins_open) && hosts_chain;
 
+            // A slot wears one glyph beside its tag, never two: the power
+            // button at rest, the bin while the chain is being arranged. At the
+            // default strip width a second glyph leaves the tag less room than
+            // the three characters its translators are promised.
             let slot = |plugin: &ChainSlot| {
                 let id = plugin.id;
                 let enabled = plugin.enabled;
@@ -2335,7 +2339,9 @@ impl Component for Strip {
                 });
 
                 let title = self.l10n.msg(
-                    if enabled {
+                    if adding {
+                        "strip-chain-slot-arranging"
+                    } else if enabled {
                         "strip-chain-slot-engaged"
                     } else {
                         "strip-chain-slot-bypassed"
@@ -2407,15 +2413,6 @@ impl Component for Strip {
                         data-test="plugin-slot"
                         data-kind={plugin.kind.short()}
                     >
-                        <InlineToggle
-                            class="chain-power chain-slot-glyph"
-                            control={power.to_string()}
-                            pressed={enabled}
-                            onclick={onpower}
-                        >
-                            <icon name="power" />
-                        </InlineToggle>
-                        <span class="chain-name">{plugin.tag.clone()}</span>
                         if adding {
                             <InlineToggle
                                 class="chain-remove chain-slot-glyph"
@@ -2425,7 +2422,17 @@ impl Component for Strip {
                             >
                                 <icon name="trash" />
                             </InlineToggle>
+                        } else {
+                            <InlineToggle
+                                class="chain-power chain-slot-glyph"
+                                control={power.to_string()}
+                                pressed={enabled}
+                                onclick={onpower}
+                            >
+                                <icon name="power" />
+                            </InlineToggle>
                         }
+                        <span class="chain-name">{plugin.tag.clone()}</span>
                     </chain-slot>
                 }
             };

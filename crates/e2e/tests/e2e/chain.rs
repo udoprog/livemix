@@ -53,6 +53,18 @@ pub async fn a_notes_only_bus_picker_follows_the_gap_before_and_after_its_source
     const MIDI_BUS_FX: &str =
         "strip[data-target-type='bus'][data-signal='midi'] [data-test='plugins']";
 
+    async fn bypass(driver: &TestDriver, bypassed: usize) -> Result<()> {
+        driver.find_one_by(MIDI_BUS_FX).await?.click().await?;
+        driver.wait_count(GAP, 0).await?;
+        driver.find_one_by(POWER).await?.click().await?;
+        driver
+            .wait_count("[data-test='plugin-slot'].bypassed", bypassed)
+            .await?;
+        driver.find_one_by(MIDI_BUS_FX).await?.click().await?;
+        driver.wait_count(GAP, 3).await?;
+        Ok(())
+    }
+
     async fn choices(driver: &TestDriver, gap: usize, audio: bool) -> Result<()> {
         driver.press_nth(GAP, gap).await?;
         driver.wait_count(SYNTH, 1).await?;
@@ -99,15 +111,11 @@ pub async fn a_notes_only_bus_picker_follows_the_gap_before_and_after_its_source
     choices(driver, 1, false).await?;
     choices(driver, 2, true).await?;
 
-    driver.find_one_by(POWER).await?.click().await?;
-    driver
-        .wait_count("[data-test='plugin-slot'].bypassed", 1)
-        .await?;
+    // The power button stands on a slot only while the chain is at rest; while
+    // it is being arranged the bin stands there instead.
+    bypass(driver, 1).await?;
     choices(driver, 2, false).await?;
-    driver.find_one_by(POWER).await?.click().await?;
-    driver
-        .wait_count("[data-test='plugin-slot'].bypassed", 0)
-        .await?;
+    bypass(driver, 0).await?;
 
     // A pre-fader source also feeds the beginning of the post-fader chain;
     // the later synth did not make that earlier gap useful on its own.
@@ -185,6 +193,64 @@ pub async fn a_named_effect_is_named_on_the_strip(
         })
         .await?;
 
+    Ok(())
+}
+
+/// Fail if the tag on any chain slot is cut short, saying `when`.
+async fn tags_drawn_whole(driver: &TestDriver, when: &str) -> Result<()> {
+    let names = driver.find_all(By::Css(SLOT_NAME)).await?;
+    ensure!(!names.is_empty(), "no chain slot is drawn {when}");
+
+    for name in names {
+        let text = name.prop("textContent").await?;
+        let shown = name.prop("clientWidth").await?.parse::<f64>()?;
+        let whole = name.prop("scrollWidth").await?.parse::<f64>()?;
+        ensure!(
+            whole <= shown,
+            "the slot's tag {text:?} is cut to {shown}px of {whole}px {when}"
+        );
+    }
+
+    Ok(())
+}
+
+/// **A chain slot draws its whole tag at the default strip width.** The tags
+/// are kept to three characters for translators because that is what a slot has
+/// room for, and the compressor's is the widest of them. It has to fit while
+/// the chain is being arranged as well as at rest, which is when a slot wore
+/// both its power button and its bin and cut the tag to its first letter.
+#[tracing::instrument(skip_all)]
+pub async fn a_chain_slot_draws_its_whole_tag(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const COMPRESSOR: &str = "builtin:compressor";
+
+    driver.wait_page("page-mix").await?;
+    add_input(driver).await?;
+
+    driver
+        .wait_count("strip[data-target-type='port'][data-units='2']", 1)
+        .await?;
+
+    driver.press_nth(PORT_FX, 0).await?;
+    driver.press_nth(GAP, 0).await?;
+    let pick = format!("[data-test='plugin-pick'][data-kind='{COMPRESSOR}']");
+    driver.wait_count(&pick, 1).await?;
+    driver.find_one_by(&pick).await?.click().await?;
+    driver
+        .wait_count(
+            &format!("[data-test='plugin-slot'][data-kind='{COMPRESSOR}']"),
+            1,
+        )
+        .await?;
+
+    tags_drawn_whole(driver, "while the chain is arranged").await?;
+
+    driver.press_nth(PORT_FX, 0).await?;
+    driver.wait_count(GAP, 0).await?;
+
+    tags_drawn_whole(driver, "at rest").await?;
     Ok(())
 }
 
