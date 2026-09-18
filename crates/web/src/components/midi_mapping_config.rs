@@ -874,7 +874,7 @@ impl MidiMappingConfig {
                 cost={self.l10n.text("midi-clear-cost")}
                 action={self.l10n.text("midi-clear-action")}
                 anchor={self.file_anchor.clone()}
-                test="midi-clear-confirm"
+                test="midi-config-clear-confirm"
                 onconfirm={link.callback(|()| Msg::Clear)}
                 oncancel={link.callback(|()| Msg::ArmClear(false))} />
         }
