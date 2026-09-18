@@ -105,6 +105,11 @@ pub(crate) enum Msg {
     ArmRemove(Option<RecordingId>),
     RemoveRecording(RecordingId),
     Removed(RecordingId, api::RemoveRecordingResponse),
+    BeginRelink(Option<RecordingId>),
+    SetRelinkPath(String),
+    Relink(RecordingId),
+    AcceptRelink(RecordingId),
+    Relinked(RecordingId, api::RelinkRecordingResponse),
     Menu(Option<(RecordingId, (f64, f64))>),
     FileMenu(bool),
     Reveal(RecordingId),
@@ -122,6 +127,19 @@ pub(crate) enum Msg {
     ProjectRenamed(ProjectId, api::ProjectResponse),
     ProjectRemoved(ProjectId, api::ProjectResponse),
     TracksChanged,
+}
+
+/// **A recording being pointed at another file**, typed into its row: the
+/// path, the request in flight, and whatever the desk answered last -- a
+/// refusal to show beside the field, or a length to warn about before the
+/// relink is sent again accepting it.
+struct Relink {
+    id: RecordingId,
+    path: String,
+    busy: bool,
+    problem: Option<AttrValue>,
+    length: Option<api::RelinkLength>,
+    focus: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -269,6 +287,7 @@ pub(crate) struct Library {
     removing: HashSet<RecordingId>,
     revealing: HashSet<RecordingId>,
     confirm_remove: Option<RecordingId>,
+    relink: Option<Relink>,
     menu: Option<(RecordingId, (f64, f64))>,
     file_menu: bool,
     file_anchor: NodeRef,
@@ -310,6 +329,7 @@ impl Library {
             || self.checking.contains(&id)
             || self.repairing.contains(&id)
             || self.removing.contains(&id)
+            || self.relink.as_ref().is_some_and(|r| r.id == id && r.busy)
             || self
                 .global
                 .recording_operation(id)
@@ -406,6 +426,7 @@ impl Library {
                 api::RecordingHistoryAction::Renamed => "recording-operation-renaming",
                 api::RecordingHistoryAction::Retired => "recording-operation-removing",
                 api::RecordingHistoryAction::Restored => "recording-operation-restoring",
+                api::RecordingHistoryAction::Relinked => "recording-operation-relinking",
             });
         }
         self.l10n.text(match action {
@@ -415,6 +436,7 @@ impl Library {
             api::RecordingHistoryAction::Renamed => "library-history-renamed",
             api::RecordingHistoryAction::Retired => "library-history-retired",
             api::RecordingHistoryAction::Restored => "library-history-restored",
+            api::RecordingHistoryAction::Relinked => "library-history-relinked",
         })
     }
 
@@ -709,6 +731,132 @@ impl Library {
         })
     }
 
+    /// Send the path typed for `id`, accepting the length last warned about
+    /// when `accept` is set.
+    fn send_relink(&mut self, ctx: &Context<Self>, id: RecordingId, accept: bool) -> bool {
+        if self.busy(id) {
+            return false;
+        }
+
+        let Some(relink) = self.relink.as_mut().filter(|r| r.id == id) else {
+            return false;
+        };
+
+        let path = relink.path.trim().to_string();
+
+        if path.is_empty() {
+            return false;
+        }
+
+        let accept_frames = if accept {
+            relink.length.map(|length| length.found_frames)
+        } else {
+            None
+        };
+
+        relink.busy = true;
+        relink.problem = None;
+
+        self.global.relink_recording(
+            id,
+            path,
+            accept_frames,
+            ctx.link()
+                .callback(move |response| Msg::Relinked(id, response)),
+        );
+        true
+    }
+
+    /// Why a relink did not run, in plain words, shown beside the path field.
+    fn relink_refusal_text(&self, refusal: Option<api::RelinkRefusal>) -> AttrValue {
+        self.l10n.text(match refusal {
+            Some(api::RelinkRefusal::Recording) => "library-relink-refused-recording",
+            Some(api::RelinkRefusal::Missing) => "library-relink-refused-missing",
+            Some(api::RelinkRefusal::Removed) => "library-relink-refused-removed",
+            Some(api::RelinkRefusal::Present) => "library-relink-refused-present",
+            Some(api::RelinkRefusal::NotFound) => "library-relink-refused-not-found",
+            Some(api::RelinkRefusal::Unreadable) => "library-relink-refused-unreadable",
+            Some(api::RelinkRefusal::Rate) => "library-relink-refused-rate",
+            Some(api::RelinkRefusal::Busy) => "library-relink-refused-busy",
+            Some(api::RelinkRefusal::Failed) | None => "library-relink-refused-failed",
+        })
+    }
+
+    /// Whether the desk last said this recording's file is gone from the
+    /// takes folder, which is when relinking it is offered.
+    fn file_missing(&self, id: RecordingId) -> bool {
+        self.global
+            .recording_problems()
+            .borrow()
+            .get(&id)
+            .is_some_and(|problem| problem.synced == Some(api::ActionRefusal::Missing))
+    }
+
+    /// **The path field a missing file is relinked from**, and the warning a
+    /// file of another length raises before it is taken. The field is a path
+    /// on the desk's own computer, typed rather than browsed: the file is
+    /// read there, not uploaded from wherever this page is open.
+    fn relink_form(&self, ctx: &Context<Self>, relink: &Relink) -> Html {
+        let link = ctx.link();
+        let id = relink.id;
+        let blank = relink.path.trim().is_empty();
+
+        let warning = relink.length.map(|length| {
+            let rate = f64::from(length.rate.max(1));
+            let span = |frames: u64| crate::components::timecode(frames as f64 / rate);
+
+            html! {
+                <section class="library-relink-warning" data-test="library-relink-warning" role="status">
+                    <span data-test="library-relink-length">
+                        {self.l10n.msg("library-relink-length", &args([
+                            ("found", span(length.found_frames)),
+                            ("expected", span(length.expected_frames)),
+                        ]))}
+                    </span>
+                    if length.found_frames > length.expected_frames {
+                        <span>{self.l10n.text("library-relink-longer")}</span>
+                    }
+                    if length.shortened > 0 {
+                        <span data-test="library-relink-shortened">
+                            {self.l10n.msg("library-relink-shortened", &args([("count", FluentValue::from(length.shortened))]))}
+                        </span>
+                    }
+                    if length.stranded > 0 {
+                        <span data-test="library-relink-stranded">
+                            {self.l10n.msg("library-relink-stranded", &args([("count", FluentValue::from(length.stranded))]))}
+                        </span>
+                    }
+                    <button type="button" class={classes!("btn", "btn-danger", relink.busy.then_some("disabled"))} disabled={relink.busy} aria-busy={relink.busy.to_string()} data-test="library-relink-accept" onclick={link.callback(move |_: MouseEvent| Msg::AcceptRelink(id))}>
+                        {operation_icon("link", relink.busy)}
+                        <span>{self.l10n.text("library-relink-accept")}</span>
+                    </button>
+                </section>
+            }
+        });
+
+        html! {
+            <form class="library-relink" data-test="library-relink" onsubmit={link.callback(move |event: SubmitEvent| { event.prevent_default(); Msg::Relink(id) })}>
+                <label class="library-relink-field">
+                    <span>{self.l10n.text("library-relink-path")}</span>
+                    <input class="input-text" type="text" data-test="library-relink-path" placeholder={self.l10n.text("library-relink-placeholder")} value={relink.path.clone()} oninput={link.callback(|event: InputEvent| Msg::SetRelinkPath(event.target_unchecked_into::<HtmlInputElement>().value()))} onkeydown={link.batch_callback(|event: KeyboardEvent| {
+                        if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); Some(Msg::BeginRelink(None)) } else { None }
+                    })} />
+                </label>
+                <div class="library-relink-actions">
+                    <button type="submit" class={classes!("btn", "btn-primary", (blank || relink.busy).then_some("disabled"))} disabled={blank || relink.busy} aria-busy={relink.busy.to_string()} data-test="library-relink-save">
+                        {operation_icon("link", relink.busy && relink.length.is_none())}
+                        <span>{self.l10n.text("library-relink-save")}</span>
+                    </button>
+                    <button type="button" class="btn" data-test="library-relink-cancel" aria-label={self.l10n.text("cancel")} title={self.l10n.text("cancel")} onclick={link.callback(|_: MouseEvent| Msg::BeginRelink(None))}><icon name="x-mark" /></button>
+                </div>
+                if let Some(problem) = relink.problem.clone() {
+                    <p class="library-relink-problem" data-test="library-relink-problem" role="alert">{problem}</p>
+                }
+                {warning}
+            </form>
+        }
+    }
+
     fn row(&self, ctx: &Context<Self>, recording: &api::LibraryRecording) -> Html {
         let link = ctx.link();
         let id = recording.recording_id;
@@ -959,6 +1107,9 @@ impl Library {
                         <span class="library-card-usage" data-test="library-uses">
                             {if recording.uses.is_empty() { self.l10n.text("library-unused").to_string() } else { self.l10n.msg("library-used-on", &args([("tracks", uses.clone())])) }}
                         </span>
+                        if let Some(relink) = self.relink.as_ref().filter(|r| r.id == id) {
+                            {self.relink_form(ctx, relink)}
+                        }
                         <div class="library-card-maintenance">
                             if !recording.signal.is_midi() {
                                 <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-check" title={self.l10n.text("library-check")} disabled={busy} aria-busy={checking.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Check(id))}>
@@ -1430,6 +1581,9 @@ impl Library {
                     if !recording.signal.is_midi() {
                         <MenuItem test="library-menu-rebuild" disabled={busy} busy={rebuilding} title={self.l10n.text("library-rebuild")} onclick={link.callback(move |_| Msg::RebuildPeaks(id))}>{operation_icon("arrow-path", rebuilding)}{self.l10n.text("library-rebuild-action")}</MenuItem>
                         <MenuItem test="library-menu-check" disabled={busy} busy={checking} title={self.l10n.text("library-check")} onclick={link.callback(move |_| Msg::Check(id))}>{operation_icon("check", checking)}{self.l10n.text("library-check-action")}</MenuItem>
+                    }
+                    if self.file_missing(id) {
+                        <MenuItem test="library-menu-relink" disabled={busy} title={self.l10n.text("library-relink-hint")} onclick={link.callback(move |_| Msg::BeginRelink(Some(id)))}><icon name="link" />{self.l10n.text("library-relink-action")}</MenuItem>
                     }
                     <MenuItem test="library-copy-path" label={self.l10n.text("tracks-take-copy-path")} title={self.l10n.text("tracks-take-copy-path")} onclick={link.callback({ let path = self.path(&recording.file); move |_| { crate::ui::copy(&path); Msg::Menu(None) } })}><icon name="clipboard-document" />{self.l10n.text("library-copy-path-action")}</MenuItem>
                     <MenuItem test="library-reveal" disabled={revealing} busy={revealing} title={self.l10n.text("tracks-take-reveal")} onclick={link.callback(move |_| Msg::Reveal(id))}>{operation_icon("folder-open", revealing)}{self.l10n.text("library-reveal-action")}</MenuItem>
@@ -1975,6 +2129,7 @@ impl Component for Library {
             removing: HashSet::new(),
             revealing: HashSet::new(),
             confirm_remove: None,
+            relink: None,
             menu: None,
             file_menu: false,
             file_anchor: NodeRef::default(),
@@ -2679,6 +2834,68 @@ impl Component for Library {
                 self.confirm_remove = id;
                 true
             }
+            Msg::BeginRelink(id) => {
+                self.menu = None;
+
+                if let Some(id) = id {
+                    self.reveal_recording(id);
+                }
+
+                self.relink = id.map(|id| Relink {
+                    id,
+                    path: String::new(),
+                    busy: false,
+                    problem: None,
+                    length: None,
+                    focus: true,
+                });
+                true
+            }
+            Msg::SetRelinkPath(path) => {
+                let Some(relink) = &mut self.relink else {
+                    return false;
+                };
+
+                relink.path = path;
+                relink.problem = None;
+                relink.length = None;
+                true
+            }
+            Msg::Relink(id) => self.send_relink(ctx, id, false),
+            Msg::AcceptRelink(id) => self.send_relink(ctx, id, true),
+            Msg::Relinked(id, response) => {
+                let Some(relink) = self.relink.as_mut().filter(|r| r.id == id) else {
+                    if response.relinked {
+                        self.ask(ctx);
+                    }
+                    return false;
+                };
+
+                relink.busy = false;
+
+                if response.relinked {
+                    self.relink = None;
+                    self.global.clear_synced_recording_problem(id);
+                    self.global.clear_recording_problem(id);
+                    self.ask_history(ctx, id);
+                    self.ask(ctx);
+                    return true;
+                }
+
+                if response.refusal.is_none() && response.length.is_some() {
+                    relink.length = response.length;
+                    return true;
+                }
+
+                let problem = self.relink_refusal_text(response.refusal);
+
+                if let Some(relink) = &mut self.relink {
+                    relink.length = None;
+                    relink.problem = Some(problem);
+                }
+
+                true
+            }
             Msg::RemoveRecording(id) => {
                 self.confirm_remove = None;
 
@@ -2738,6 +2955,15 @@ impl Component for Library {
             _ = input.focus();
             input.select();
             self.focus_folder = false;
+        }
+
+        if let Some(relink) = self.relink.as_mut().filter(|r| r.focus)
+            && let Some(root) = self.root.cast::<HtmlElement>()
+            && let Ok(Some(input)) = root.query_selector("[data-test='library-relink-path']")
+            && let Ok(input) = input.dyn_into::<HtmlInputElement>()
+        {
+            _ = input.focus();
+            relink.focus = false;
         }
 
         if let Some(id) = self.selected_history

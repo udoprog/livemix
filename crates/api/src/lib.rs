@@ -901,6 +901,12 @@ api::define! {
         type Response<'de> = RemoveRecordingResponse;
     }
 
+    pub type RelinkRecording;
+    impl Endpoint for RelinkRecording {
+        impl Request for RelinkRecordingRequest;
+        type Response<'de> = RelinkRecordingResponse;
+    }
+
     pub type Projects;
     impl Endpoint for Projects {
         impl Request for ProjectsRequest;

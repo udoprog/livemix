@@ -1902,6 +1902,82 @@ impl<'a> SharedState<'a> {
         }
     }
 
+    /// **How many finished takes a recording of `frames` frames would cut
+    /// short, and how many it would leave with nothing to play**, without
+    /// changing anything -- what a relink warns with before it runs.
+    pub(crate) fn relink_effect(&self, recording_id: RecordingId, frames: u64) -> (u32, u32) {
+        let tracks = self.inner.tracks.lock();
+        let mut shortened = 0u32;
+        let mut stranded = 0u32;
+
+        for snippet in tracks.values().flat_map(|track| track.snippets.values()) {
+            if snippet.recording {
+                continue;
+            }
+
+            let mut parts = snippet.parts.clone();
+
+            match api::parts::clip(&mut parts, recording_id, frames) {
+                api::parts::Clip::Untouched => {}
+                api::parts::Clip::Shortened => shortened = shortened.saturating_add(1),
+                api::parts::Clip::Stranded => stranded = stranded.saturating_add(1),
+            }
+        }
+
+        (shortened, stranded)
+    }
+
+    /// **Say a recording now reads from a different file of this shape**, and
+    /// cut every take that runs past its new end to it. A take that starts
+    /// past the end is left where it is; a lane marks it broken from the
+    /// recording's frame count. No undo step: like a repair, this fixes what
+    /// the recording is, and the file copied in cannot be taken back.
+    pub(crate) fn relink_recording(
+        &self,
+        recording_id: RecordingId,
+        imported: &crate::tracks::import::Imported,
+    ) {
+        {
+            let mut recordings = self.inner.recordings.lock();
+
+            let Some(recording) = recordings.get_mut(&recording_id) else {
+                return;
+            };
+
+            recording.rate = imported.rate;
+            recording.channels = imported.channels;
+            recording.format = imported.format;
+            recording.frames = imported.frames;
+        }
+
+        let mut touched = Vec::new();
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            for snippet in tracks
+                .values_mut()
+                .flat_map(|track| track.snippets.values_mut())
+            {
+                if snippet.recording {
+                    continue;
+                }
+
+                if api::parts::clip(&mut snippet.parts, recording_id, imported.frames)
+                    != api::parts::Clip::Untouched
+                {
+                    touched.push(snippet.id);
+                }
+            }
+        }
+
+        self.notify(ClientEvent::RecordingUpdated(recording_id));
+
+        for snippet_id in touched {
+            self.notify(ClientEvent::SnippetUpdated(snippet_id));
+        }
+    }
+
     /// Say how much has been written, and whether it is still being written.
     pub(crate) fn extend_take(
         &self,

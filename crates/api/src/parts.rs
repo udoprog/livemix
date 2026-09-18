@@ -171,11 +171,91 @@ pub fn split(parts: &mut Vec<SnippetPart>, at: u64) -> Vec<SnippetPart> {
     tail
 }
 
+/// What cutting a take to a recording's new end did to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clip {
+    /// Nothing of the take reached past the end.
+    Untouched,
+    /// A part ran past the end and now stops at it.
+    Shortened,
+    /// A part starts at or past the end, so it has nothing left to play. It is
+    /// left as it was, for somebody to move or remove.
+    Stranded,
+}
+
+/// **Cut every part playing `recording_id` to end by `frames`**, the length
+/// that recording now has. A part that starts past it is left alone and
+/// answered [`Clip::Stranded`], which wins over a shortened part of the same
+/// take.
+pub fn clip(parts: &mut [SnippetPart], recording_id: crate::RecordingId, frames: u64) -> Clip {
+    let mut clip = Clip::Untouched;
+
+    for part in parts.iter_mut().filter(|p| p.recording_id == recording_id) {
+        if part.offset >= frames {
+            clip = Clip::Stranded;
+            continue;
+        }
+
+        if part.offset.saturating_add(part.len) > frames {
+            part.len = frames - part.offset;
+            part.fade_in = part.fade_in.min(part.len);
+            part.fade_out = part.fade_out.min(part.len - part.fade_in);
+
+            if clip == Clip::Untouched {
+                clip = Clip::Shortened;
+            }
+        }
+    }
+
+    clip
+}
+
+/// Whether any part playing `recording_id` starts at or past `frames`, so has
+/// nothing of that recording left to play.
+pub fn stranded(parts: &[SnippetPart], recording_id: crate::RecordingId, frames: u64) -> bool {
+    parts
+        .iter()
+        .any(|p| p.recording_id == recording_id && p.offset >= frames)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{FadeShape, RecordingId, SnippetPart};
 
-    use super::{crossings, len, split};
+    use super::{Clip, clip, crossings, len, split, stranded};
+
+    /// A shorter file cuts the takes that run past its end and leaves the ones
+    /// that start past it where they are, to be marked.
+    #[test]
+    fn a_shorter_recording_cuts_takes_to_its_end() {
+        let id = RecordingId::new(1);
+
+        let mut whole = vec![part(0, 0, 1000)];
+        whole[0].fade_out = 300;
+        assert_eq!(clip(&mut whole, id, 600), Clip::Shortened);
+        assert_eq!(whole[0].len, 600);
+        assert_eq!(whole[0].fade_out, 300);
+
+        let mut faded = vec![part(0, 0, 1000)];
+        faded[0].fade_in = 400;
+        faded[0].fade_out = 400;
+        assert_eq!(clip(&mut faded, id, 500), Clip::Shortened);
+        assert!(faded[0].fade_in + faded[0].fade_out <= faded[0].len);
+
+        let mut inside = vec![part(0, 100, 200)];
+        assert_eq!(clip(&mut inside, id, 600), Clip::Untouched);
+        assert_eq!(inside[0].len, 200);
+
+        let mut late = vec![part(0, 700, 200)];
+        assert_eq!(clip(&mut late, id, 600), Clip::Stranded);
+        assert_eq!(late[0].len, 200, "a stranded part is left as it was");
+        assert!(stranded(&late, id, 600));
+        assert!(!stranded(&inside, id, 600));
+
+        let mut other = vec![part(0, 0, 1000)];
+        assert_eq!(clip(&mut other, RecordingId::new(2), 10), Clip::Untouched);
+        assert_eq!(other[0].len, 1000);
+    }
 
     fn part(start: u64, offset: u64, len: u64) -> SnippetPart {
         SnippetPart {

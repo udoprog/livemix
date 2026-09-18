@@ -1,6 +1,9 @@
 //! Taking a take livemix did not record into a lane: a WAV, or a `.lmid` of
 //! MIDI messages.
 
+use std::io::{Read, Seek};
+use std::path::Path;
+
 use anyhow::{Context, Result, bail};
 
 use super::{Files, file, midi, wav};
@@ -54,7 +57,13 @@ fn describe_midi(bytes: &[u8]) -> Result<Imported> {
 
 /// What a WAV header says it holds, or an error saying it is not one.
 fn describe_wav(bytes: &[u8]) -> Result<Imported> {
-    let reader = wav::Reader::new(std::io::Cursor::new(bytes)).context("Reading the WAV header")?;
+    describe_wav_from(std::io::Cursor::new(bytes))
+}
+
+/// What the WAV `from` reads holds, from its header alone -- a file somebody
+/// relinks a recording to can be hours long, and is never read whole.
+pub(crate) fn describe_wav_from(from: impl Read + Seek) -> Result<Imported> {
+    let reader = wav::Reader::new(from).context("Reading the WAV header")?;
 
     let spec = reader.spec();
     let frames = u64::from(reader.duration());
@@ -108,6 +117,44 @@ pub(crate) fn store(files: &Files, stem: &str, bytes: &[u8]) -> Result<Imported>
         .with_context(|| anyhow::anyhow!("Writing {}", path.display()))?;
 
     Ok(imported)
+}
+
+/// **Copy the file at `from` into the takes folder as `file`**, streamed
+/// rather than read whole, through a temporary beside it so a copy that fails
+/// partway never leaves half a file under the recording's name. Refuses when
+/// `file` is already there: a relink only ever fills a gap.
+pub(crate) fn copy_in(files: &Files, from: &Path, file: &str) -> Result<()> {
+    let storage = files.storage();
+    let target = files.directory().join(file);
+
+    if storage.exists(&target) {
+        bail!("{} is already in the takes folder", target.display());
+    }
+
+    let partial = files.directory().join(format!("{file}.relink"));
+
+    let copied = (|| -> Result<()> {
+        let mut source = storage
+            .open(from)
+            .with_context(|| anyhow::anyhow!("Opening {}", from.display()))?;
+        let mut sink = storage
+            .create(&partial)
+            .with_context(|| anyhow::anyhow!("Creating {}", partial.display()))?;
+        std::io::copy(&mut source, &mut sink)
+            .with_context(|| anyhow::anyhow!("Copying {}", from.display()))?;
+        std::io::Write::flush(&mut sink)?;
+        drop(sink);
+        storage
+            .rename(&partial, &target)
+            .with_context(|| anyhow::anyhow!("Moving {} into place", target.display()))?;
+        Ok(())
+    })();
+
+    if copied.is_err() {
+        _ = storage.remove(&partial);
+    }
+
+    copied
 }
 
 #[cfg(test)]

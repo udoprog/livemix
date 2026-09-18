@@ -6094,6 +6094,59 @@ impl Global {
         });
     }
 
+    /// Point a recording whose file is missing at the file at `path` on the
+    /// desk's machine; see [`api::RelinkRecordingRequest`].
+    pub(crate) fn relink_recording(
+        &self,
+        recording_id: api::RecordingId,
+        path: String,
+        accept_frames: Option<u64>,
+        on_done: Callback<api::RelinkRecordingResponse>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RelinkRecordingRequest {
+                    recording_id,
+                    path,
+                    accept_frames,
+                })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result
+                            .and_then(|packet| packet.decode::<api::RelinkRecordingResponse>())
+                        {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::RelinkingRecording, error));
+                                on_done.emit(api::RelinkRecordingResponse::default());
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Ask for every project the desk holds.
     pub(crate) fn projects(&self, on_projects: Callback<Option<api::ProjectsResponse>>) {
         self.when_open(move |state| {

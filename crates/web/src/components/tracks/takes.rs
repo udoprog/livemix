@@ -67,7 +67,8 @@ impl Tracks {
     /// failed against it; or, simplest of all, a finished take whose file
     /// turned out to hold no audio at all, the same fact the take player
     /// shows on its own (93dd7ee4) but read here straight off the recording's
-    /// own frame count, without opening it.
+    /// own frame count, without opening it -- which also tells a take that
+    /// starts past the end of a shorter file its recording was relinked to.
     fn take_problem(&self, snippet: &Snippet, recording: Option<&Recording>) -> Option<AttrValue> {
         let Some(recording) = recording else {
             return Some(self.l10n.text("tracks-take-recording-missing"));
@@ -87,6 +88,13 @@ impl Tracks {
 
         if !snippet.recording && recording.frames == 0 {
             return Some(self.l10n.text("tracks-take-player-no-audio"));
+        }
+
+        if !snippet.recording
+            && !recording.signal.is_midi()
+            && api::parts::stranded(&snippet.parts, recording.id, recording.frames)
+        {
+            return Some(self.l10n.text("tracks-take-past-end"));
         }
 
         None

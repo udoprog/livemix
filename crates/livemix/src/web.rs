@@ -3276,6 +3276,20 @@ impl ws::Handler for MyHandler {
                 .unwrap_or_default();
                 outgoing.write(response);
             }
+            api::Request::RelinkRecording => {
+                let Some(request) = incoming.read::<api::RelinkRecordingRequest>() else {
+                    return Ok(());
+                };
+
+                let server = self.client.server();
+                let peaks = self.peaks.clone();
+                let response = tokio::spawn(async move {
+                    relink_recording(&server.shared(), &peaks, request).await
+                })
+                .await
+                .unwrap_or_default();
+                outgoing.write(response);
+            }
             api::Request::Projects => {
                 if incoming.read::<api::ProjectsRequest>().is_none() {
                     return Ok(());
@@ -4782,6 +4796,192 @@ async fn remove_recording(
     }
 }
 
+/// **Point a recording whose audio file is missing at another file, on
+/// request** -- see [`api::RelinkRecordingRequest`].
+///
+/// The file is copied into the takes folder under the recording's own file
+/// name, as an import stores audio ([`crate::tracks::import::store`]), so
+/// nothing else about the recording changes but what its header says and
+/// how long it is. A file of a different length is answered with what the
+/// relink would do to the takes that play it, and only taken once asked
+/// again with `accept_frames` naming that same length. Its waveform is
+/// rebuilt afterwards; a rebuild that fails leaves the relink done, and the
+/// row's own Rebuild to try again.
+///
+/// `shared` should carry no origin: the takes this cuts are news to the
+/// client that asked as much as to any other.
+async fn relink_recording(
+    shared: &shared::SharedState<'_>,
+    cache: &crate::tracks::peaks::Cache,
+    request: api::RelinkRecordingRequest,
+) -> api::RelinkRecordingResponse {
+    fn refused(reason: api::RelinkRefusal) -> api::RelinkRecordingResponse {
+        api::RelinkRecordingResponse {
+            relinked: false,
+            refusal: Some(reason),
+            length: None,
+        }
+    }
+
+    let recording_id = request.recording_id;
+
+    if recording_is_live(shared, recording_id) {
+        return refused(api::RelinkRefusal::Recording);
+    }
+
+    let Some(recording) = shared.recording(recording_id) else {
+        return refused(api::RelinkRefusal::Missing);
+    };
+
+    if recording.removed {
+        return refused(api::RelinkRefusal::Removed);
+    }
+
+    if recording.file.is_empty()
+        || recording_file_problem(shared, &recording) != Some(api::ActionRefusal::Missing)
+    {
+        return refused(api::RelinkRefusal::Present);
+    }
+
+    let from = std::path::PathBuf::from(request.path.trim());
+
+    if !from.is_absolute() {
+        return refused(api::RelinkRefusal::NotFound);
+    }
+
+    let files = shared.track_files();
+
+    let described = {
+        let files = files.clone();
+        let from = from.clone();
+
+        blocking::spawn("track-relink-describe", move || {
+            let handle = match files.storage().open(&from) {
+                Ok(handle) => handle,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(api::RelinkRefusal::NotFound);
+                }
+                Err(error) => {
+                    tracing::warn!(?error, path = %from.display(), "Opening a file to relink to");
+                    return Err(api::RelinkRefusal::Unreadable);
+                }
+            };
+
+            crate::tracks::import::describe_wav_from(handle).map_err(|error| {
+                tracing::warn!(?error, path = %from.display(), "Reading a file to relink to");
+                api::RelinkRefusal::Unreadable
+            })
+        })
+        .await
+    };
+
+    let imported = match described {
+        Ok(Ok(imported)) => imported,
+        Ok(Err(reason)) => return refused(reason),
+        Err(error) => {
+            tracing::warn!(?error, ?recording_id, "Reading a file to relink to");
+            return refused(api::RelinkRefusal::Failed);
+        }
+    };
+
+    if imported.rate != recording.rate {
+        return refused(api::RelinkRefusal::Rate);
+    }
+
+    let length = (imported.frames != recording.frames).then(|| {
+        let (shortened, stranded) = shared.relink_effect(recording_id, imported.frames);
+
+        api::RelinkLength {
+            expected_frames: recording.frames,
+            found_frames: imported.frames,
+            rate: imported.rate,
+            shortened,
+            stranded,
+        }
+    });
+
+    if length.is_some() && request.accept_frames != Some(imported.frames) {
+        return api::RelinkRecordingResponse {
+            relinked: false,
+            refusal: None,
+            length,
+        };
+    }
+
+    let Some(operation) = begin_recording_operation(
+        shared,
+        cache,
+        recording_id,
+        api::RecordingHistoryAction::Relinked,
+    ) else {
+        return refused(api::RelinkRefusal::Busy);
+    };
+
+    let copied = {
+        let files = files.clone();
+        let file = recording.file.clone();
+
+        blocking::spawn("track-relink-copy", move || {
+            crate::tracks::import::copy_in(&files, &from, &file)
+        })
+        .await
+    };
+
+    let refusal = match copied {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => {
+            tracing::warn!(?error, ?recording_id, "Relinking a recording");
+            Some(api::RelinkRefusal::Failed)
+        }
+        Err(error) => {
+            tracing::warn!(?error, ?recording_id, "Relinking a recording");
+            Some(api::RelinkRefusal::Failed)
+        }
+    };
+
+    if let Some(reason) = refusal {
+        finish_recording_operation(
+            shared,
+            operation,
+            api::RecordingHistoryOutcome::Failed,
+            None,
+        );
+        return refused(reason);
+    }
+
+    shared.relink_recording(recording_id, &imported);
+
+    if let Err(error) = cache
+        .rebuild(
+            files.storage.clone(),
+            files.directory().to_owned(),
+            recording.file,
+            imported.format,
+            operation.reporter(),
+        )
+        .await
+    {
+        tracing::warn!(
+            ?error,
+            ?recording_id,
+            "Rebuilding a waveform after a relink"
+        );
+    }
+
+    finish_recording_operation(
+        shared,
+        operation,
+        api::RecordingHistoryOutcome::Succeeded,
+        None,
+    );
+
+    api::RelinkRecordingResponse {
+        relinked: true,
+        refusal: None,
+        length,
+    }
+}
+
 /// The stem a set-aside file's own name is built from, which is its name
 /// without whatever extension [`crate::tracks::import::store`] gave it back.
 fn retired_file_stem(file: &str) -> &str {
@@ -5097,8 +5297,9 @@ mod tests {
         }
     }
     use super::{
-        Export, check_recording, rebuild_peaks, recording_file_problem, remove_recording,
-        repair_recording, repair_recording_with_progress, restore_retired_take, reveal_take_target,
+        Export, check_recording, rebuild_peaks, recording_file_problem, relink_recording,
+        remove_recording, repair_recording, repair_recording_with_progress, restore_retired_take,
+        reveal_take_target,
     };
 
     #[test]
@@ -5461,6 +5662,125 @@ mod tests {
         let response = remove_recording(&state, api::RecordingId::random()).await;
         assert!(!response.removed);
         assert_eq!(response.refusal, Some(api::ActionRefusal::Missing));
+    }
+
+    /// **A recording whose file is gone is relinked to a shorter file only
+    /// once the length is accepted**, and then the take running past the new
+    /// end is cut to it while the one starting past it is left where it was.
+    #[tokio::test]
+    async fn relinking_to_a_shorter_file_warns_then_cuts_the_takes_that_run_past_it() {
+        use crate::storage::Storage;
+        use crate::tracks::file;
+        use crate::tracks::import::Imported;
+
+        const DIRECTORY: &str = "/takes";
+
+        fn write(memory: &crate::storage::Memory, path: &std::path::Path, frames: usize) {
+            let mut writer = wav::Writer::new(
+                memory.create(path).expect("a file to write"),
+                wav::WavSpec {
+                    channels: 1,
+                    sample_rate: 48_000,
+                    bits_per_sample: 32,
+                    sample_format: wav::SampleFormat::Float,
+                },
+            )
+            .expect("a WAV writer");
+            for _ in 0..frames {
+                writer.write_sample(0.0f32).expect("a sample");
+            }
+            writer.finalize().expect("a finished WAV");
+        }
+
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+
+        let recording_id = api::RecordingId::random();
+        let started = 0;
+        let stem = file::stem(started, recording_id);
+        let wav_path = file::wav_path(std::path::Path::new(DIRECTORY), &stem);
+        write(&memory, &wav_path, 1000);
+
+        let imported = Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 1000,
+            signal: api::Signal::Audio,
+        };
+
+        let whole = state
+            .import_recording(recording_id, track_id, 0, &imported, started)
+            .expect("a take on the lane");
+        let late = state
+            .place_library_recording(recording_id, track_id, 2000)
+            .expect("a second take");
+        state.resize_snippet(late, 2000, 0, 800, 200);
+
+        let cache = crate::tracks::peaks::Cache::default();
+        let request = |path: &str, accept_frames| api::RelinkRecordingRequest {
+            recording_id,
+            path: path.to_string(),
+            accept_frames,
+        };
+
+        let present = relink_recording(&state, &cache, request("/elsewhere/new.wav", None)).await;
+        assert_eq!(present.refusal, Some(api::RelinkRefusal::Present));
+
+        memory.remove(&wav_path).expect("the file goes");
+
+        let absent = relink_recording(&state, &cache, request("/elsewhere/new.wav", None)).await;
+        assert_eq!(absent.refusal, Some(api::RelinkRefusal::NotFound));
+
+        write(&memory, std::path::Path::new("/elsewhere/new.wav"), 600);
+
+        let warned = relink_recording(&state, &cache, request("/elsewhere/new.wav", None)).await;
+        assert!(!warned.relinked, "a different length is asked about first");
+        assert_eq!(warned.refusal, None);
+        assert_eq!(
+            warned.length,
+            Some(api::RelinkLength {
+                expected_frames: 1000,
+                found_frames: 600,
+                rate: 48_000,
+                shortened: 1,
+                stranded: 1,
+            })
+        );
+        assert!(
+            !memory.exists(&wav_path),
+            "nothing is copied before accepting"
+        );
+
+        let stale =
+            relink_recording(&state, &cache, request("/elsewhere/new.wav", Some(700))).await;
+        assert!(!stale.relinked, "accepting another length is asked again");
+
+        let relinked =
+            relink_recording(&state, &cache, request("/elsewhere/new.wav", Some(600))).await;
+        assert!(relinked.relinked);
+        assert_eq!(relinked.refusal, None);
+
+        assert!(
+            memory.exists(&wav_path),
+            "copied in under the recording's name"
+        );
+        assert!(
+            memory.exists(std::path::Path::new("/elsewhere/new.wav")),
+            "the file it came from is left where it was"
+        );
+        assert_eq!(state.recording(recording_id).unwrap().frames, 600);
+
+        let tracks = state.tracks().lock();
+        let snippets = &tracks.get(&track_id).unwrap().snippets;
+        assert_eq!(snippets[&whole].len(), 600, "cut to the new end");
+        assert_eq!(snippets[&late].offset(), 800, "left where it was");
+        assert_eq!(snippets[&late].len(), 200);
     }
 
     /// **Removing a recording still in use sets its audio aside rather than

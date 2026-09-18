@@ -193,6 +193,7 @@ pub(crate) enum Message {
     RepairingRecording,
     #[display("Removing a recording from the library")]
     RemovingRecording,
+    RelinkingRecording,
     #[display("Reading the library")]
     ReadingLibrary,
     #[display("Reading the projects")]
@@ -276,6 +277,7 @@ impl Message {
             Message::CheckingRecording => "err-checking-recording",
             Message::RepairingRecording => "err-repairing-recording",
             Message::RemovingRecording => "err-removing-recording",
+            Message::RelinkingRecording => "err-relinking-recording",
             Message::ReadingLibrary => "err-reading-library",
             Message::ReadingProjects => "err-reading-projects",
             Message::UpdatingProject => "err-updating-project",

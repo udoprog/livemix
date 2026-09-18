@@ -2289,6 +2289,7 @@ err-rebuilding-peaks = Rebuilding a take's waveform
 err-checking-recording = Checking a recording's file
 err-repairing-recording = Repairing a recording's file
 err-removing-recording = Removing a recording from the library
+err-relinking-recording = Relinking a recording to another audio file
 err-reading-library = Reading the library
 err-reading-projects = Reading the projects
 err-updating-project = Updating a project
@@ -2367,7 +2368,8 @@ tracks-take-rebuild-refused-unreadable = Could not read this take's audio file.
 tracks-take-rebuild-refused-busy = Already rebuilding this take's waveform.
 tracks-take-rebuild-refused-failed = Could not rebuild this take's waveform.
 tracks-take-recording-missing = This take's recording is not part of this project. Remove the take.
-tracks-take-file-missing = This take's audio file is no longer in the takes folder. Put it back there, or remove the take.
+tracks-take-file-missing = This take's audio file is no longer in the takes folder. Put it back there, relink its recording to another file from the Library, or remove the take.
+tracks-take-past-end = This take starts past the end of its recording's audio file, so it has nothing to play. Move it or remove it.
 tracks-take-recording-removed = This take's recording was removed from the library. Restore it from the retired list in Settings, or remove the take.
 tracks-take-library = Find this take's recording in the Library, with its file history
 tracks-take-library-label = Show in Library
@@ -2497,6 +2499,7 @@ recording-operation-checking = Checking file
 recording-operation-repairing = Repairing file
 recording-operation-removing = Removing recording
 recording-operation-restoring = Restoring recording
+recording-operation-relinking = Relinking recording
 recording-operation-renaming = Renaming recording
 library-history-running = In progress
 library-check-clear = File clear
@@ -2521,7 +2524,7 @@ library-importing =
     }
 library-rebuild = Rebuild this recording's waveform from its audio. A long recording can take a while; the waveform redraws once it is done.
 library-rebuild-refused-recording = Stop recording before rebuilding this recording's waveform.
-library-rebuild-refused-missing = This recording's audio file is no longer in the takes folder. Put it back there to rebuild its waveform.
+library-rebuild-refused-missing = This recording's audio file is no longer in the takes folder. Put it back there, or relink it to another file from its menu.
 library-rebuild-refused-removed = This recording was removed from the library. Restore it from the retired list in Settings to rebuild its waveform.
 library-rebuild-refused-unreadable = Could not read this recording's audio file.
 library-rebuild-refused-busy = Already rebuilding this recording's waveform.
@@ -2582,6 +2585,31 @@ library-remove-refused-removed = Already removed from the library.
 library-remove-refused-unreadable = Could not remove this recording.
 library-remove-refused-busy = Already removing this recording.
 library-remove-refused-failed = Could not remove this recording.
+library-relink-hint = Use another audio file on the desk's computer in place of this recording's missing one.
+library-relink-action = Relink audio file...
+library-relink-path = Full path to a WAV file on the desk's computer
+library-relink-placeholder = /path/to/take.wav
+library-relink-save = Relink
+library-relink-length = The new file is { $found } long, but this recording was { $expected }.
+library-relink-shortened = { $count ->
+        [one] One take runs past the new end and will be cut short to fit.
+       *[other] { $count } takes run past the new end and will be cut short to fit.
+    }
+library-relink-stranded = { $count ->
+        [one] One take starts past the new end. It stays where it is and shows as broken.
+       *[other] { $count } takes start past the new end. They stay where they are and show as broken.
+    }
+library-relink-longer = Takes keep their length, and the extra audio is not used.
+library-relink-accept = Relink anyway
+library-relink-refused-recording = Stop recording before relinking this recording.
+library-relink-refused-missing = Could not find this recording.
+library-relink-refused-removed = This recording was removed from the library. Restore it from the retired list in Settings instead.
+library-relink-refused-present = This recording's audio file is already in the takes folder, so there is nothing to relink.
+library-relink-refused-not-found = There is no file at that path. Type the full path, starting with /.
+library-relink-refused-unreadable = That file is not a WAV file this program can read.
+library-relink-refused-rate = That file has a different sample rate from this recording, so every take would play at the wrong speed.
+library-relink-refused-busy = Something else is already being done to this recording. Try again when it finishes.
+library-relink-refused-failed = Could not copy that file into the takes folder.
 
 # Projects: a saved copy of everything on the timeline, kept beside the
 # recordings rather than among them. A project names recordings; it does not
@@ -2818,6 +2846,7 @@ library-history-rebuilt = Waveform rebuilt
 library-history-renamed = Renamed
 library-history-retired = Retired
 library-history-restored = Restored
+library-history-relinked = Relinked
 library-history-succeeded = Succeeded
 library-history-failed = Failed
 library-history-recording = Still recording

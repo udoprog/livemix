@@ -2692,6 +2692,7 @@ pub enum RecordingHistoryAction {
     Renamed,
     Retired,
     Restored,
+    Relinked,
 }
 
 /// Whether an operation completed and, when it did not, why.
@@ -3319,6 +3320,83 @@ impl Default for RemoveRecordingResponse {
         Self {
             removed: false,
             refusal: Some(ActionRefusal::Failed),
+        }
+    }
+}
+
+/// **Point a recording whose audio file is missing at another file**, by a
+/// path on the desk's machine. The file is copied into the takes folder under
+/// the recording's own name, the same way an import stores audio, so the
+/// recording keeps its id and every take that names it plays the new audio.
+///
+/// A file of a different length is not taken on the first ask: the answer
+/// carries [`RelinkRecordingResponse::length`] instead, and the request is
+/// sent again with `accept_frames` naming the length that was shown, so a
+/// file that changed in between is asked about again rather than taken.
+#[derive(Debug, Encode, Decode)]
+pub struct RelinkRecordingRequest {
+    pub recording_id: RecordingId,
+    pub path: String,
+    pub accept_frames: Option<u64>,
+}
+
+/// Why a relink did not run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum RelinkRefusal {
+    /// The recording is still being written.
+    Recording,
+    /// No such recording.
+    Missing,
+    /// The recording was taken out of the library; restore it instead.
+    Removed,
+    /// The recording's own file is still in the takes folder, so there is
+    /// nothing to relink.
+    Present,
+    /// Nothing is at the path given.
+    NotFound,
+    /// The file at the path is not audio livemix can read.
+    Unreadable,
+    /// The file's sample rate differs from the recording's, which would play
+    /// every take at the wrong speed.
+    Rate,
+    /// Another operation on this recording is already running.
+    Busy,
+    /// Copying the file failed partway.
+    Failed,
+}
+
+/// What relinking to a file of a different length does to the takes that
+/// play the recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub struct RelinkLength {
+    /// How long the recording was, in frames.
+    pub expected_frames: u64,
+    /// How long the new file is, in frames.
+    pub found_frames: u64,
+    pub rate: u32,
+    /// Takes that run past the new end and are cut to it.
+    pub shortened: u32,
+    /// Takes that start past the new end, left in place and marked broken.
+    pub stranded: u32,
+}
+
+/// Whether a relink ran. Neither `relinked` nor a `refusal` means the file's
+/// length differs and `length` says how, waiting on a second request that
+/// accepts it.
+#[derive(Debug, Encode, Decode)]
+pub struct RelinkRecordingResponse {
+    pub relinked: bool,
+    pub refusal: Option<RelinkRefusal>,
+    pub length: Option<RelinkLength>,
+}
+
+impl Default for RelinkRecordingResponse {
+    fn default() -> Self {
+        Self {
+            relinked: false,
+            refusal: Some(RelinkRefusal::Failed),
+            length: None,
         }
     }
 }
