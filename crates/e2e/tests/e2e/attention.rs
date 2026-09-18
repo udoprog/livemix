@@ -57,6 +57,9 @@ pub async fn learning_stays_visible_until_cancelled(
     Ok(())
 }
 
+/// Solo and a capturing record button pulse on one cadence. A record button
+/// that is also unavailable stops pulsing and stays greyed, since a pulse
+/// would override the greying and read as live while refusing the press.
 #[tracing::instrument(skip_all)]
 pub async fn recording_and_solo_share_a_readable_attention_cadence(
     driver: &mut TestDriver,
@@ -114,6 +117,17 @@ pub async fn recording_and_solo_share_a_readable_attention_cadence(
         .await?;
     driver.wait_count(&format!("{RECORD}.capturing"), 1).await?;
     pulse(driver, &record, "record-pulse", false, reduced).await?;
+    driver.set_class(&record, "unavailable", true).await?;
+    ensure!(
+        record.css("animation-name").await? == "none",
+        "an unavailable record button still pulses, so it reads as live while refusing the press"
+    );
+    ensure!(record.css("opacity").await? == "0.5");
+    driver.set_class(&record, "unavailable", false).await?;
+    ensure!(
+        record.css("animation-name").await? == if reduced { "none" } else { "record-pulse" },
+        "a record button made available again does not take its pulse back up"
+    );
     driver
         .find_one_by(".toolbar-transport [data-test='stop']")
         .await?

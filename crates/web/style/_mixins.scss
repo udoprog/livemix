@@ -2,10 +2,24 @@
 @use 'theme';
 @use 'variables' as *;
 
+@mixin disabled-state {
+    &:disabled,
+    &.disabled,
+    &.unavailable,
+    &[disabled],
+    &[aria-disabled='true'] {
+        @content;
+    }
+}
+
 @mixin attention($name) {
     animation: $name $attention-duration ease-in-out infinite;
 
     @media (prefers-reduced-motion: reduce) {
+        animation: none;
+    }
+
+    @include disabled-state {
         animation: none;
     }
 }
@@ -183,11 +197,7 @@
         color $transition-fast ease,
         opacity $transition-fast ease;
 
-    &:disabled,
-    &.disabled,
-    &.unavailable,
-    &[disabled],
-    &[aria-disabled='true'] {
+    @include disabled-state {
         transition-property: background-color, color;
     }
 }

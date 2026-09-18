@@ -1042,6 +1042,21 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **Force one class on or off an element**, for a state the app has no
+    /// way to put that element in yet but a stylesheet rule already answers
+    /// for, such as a record button that is capturing and unavailable at once.
+    pub async fn set_class(&self, element: &TestElement, class: &str, on: bool) -> Result<()> {
+        tracing::trace!(class, on, "Forcing a class");
+
+        let script = format!("arguments[0].classList.toggle({class:?}, {on});");
+
+        self.inner
+            .execute(script, vec![element.inner.to_json()?])
+            .await?;
+
+        Ok(())
+    }
+
     /// Turn the wheel over an element.
     /// **Turn the wheel and report whether anything consumed it.**
     pub async fn wheel_consumed(&self, element: &TestElement, delta: f64) -> Result<bool> {
