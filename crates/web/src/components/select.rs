@@ -249,13 +249,14 @@ pub(crate) fn include_current<T>(
 /// into.** Every [`Choice`] keeps the order it was given in; a section is a
 /// run of consecutive answers sharing one [`Choice::group`], its heading
 /// drawn once, the first time that group is seen. A caller that never sets
-/// `group` gets exactly the single flat `<menu-group>` this always drew.
+/// `group` gets exactly the single flat `<menu-group>` this always drew, and
+/// no answers at all draws nothing -- the run below reads `options[0]`.
 pub(crate) fn choices<T>(current: &T, options: &[Choice<T>], on_change: Callback<T>) -> Html
 where
     T: PartialEq + Clone + 'static,
 {
     if options.is_empty() {
-        return html! { <menu-group></menu-group> };
+        return Html::default();
     }
 
     let row = |choice: &Choice<T>| {
