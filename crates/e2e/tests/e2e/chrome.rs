@@ -1937,3 +1937,107 @@ async fn fades_where_hidden(driver: &TestDriver, what: &str) -> Result<()> {
 
     settled
 }
+
+/// Every row a menu stands, whatever the menu: a plain action, a picker's
+/// answer, the lead of an entity row. Rows holding a typed field are left out,
+/// since the field keeps the page's own height to stay easy to aim at.
+const MENU_ROW: &str = "menu:not(.page-menu) menu-item:not(.menu-form)";
+
+/// **Every menu speaks at the band's size, on rows as tall as the band's
+/// buttons.**
+///
+/// A menu dropped from a band button used to open at larger words and taller
+/// rows than the button that opened it, and pickers and entity rows stood two
+/// further row heights of their own. The menus are all one element under one
+/// set of rules now, so this opens one of each kind that a mixing session has
+/// at hand -- a window's own menu from its band, a strip's right-click menu,
+/// and a picker from a page -- and asks every row of each for the band's text
+/// and the band button's height.
+///
+/// The strip's menu also carries a record button, polarity and knobs, which
+/// keep the page's control sizes so they stay easy to hit, and that is asked
+/// of the record button here too.
+#[tracing::instrument(skip_all)]
+pub async fn every_menu_speaks_at_the_bands_size(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    let band = driver.find_one_by(&format!("{MIX} {WINDOW_BAND}")).await?;
+    let band_text = band.css("font-size").await?;
+    let band_button = driver
+        .find_one_by(&format!("{MIX} {BAR_MENU}"))
+        .await?
+        .rect()
+        .await?
+        .height;
+
+    driver.press_nth(&format!("{MIX} {BAR_MENU}"), 0).await?;
+    driver.wait_count(MAXIMIZE, 1).await?;
+    menu_rows_stand_on_the_band(driver, "a window's menu", &band_text, band_button).await?;
+    driver.close_menu().await?;
+
+    driver.context_press_nth(PORT_MENU, 0).await?;
+    driver.wait_count("menu [data-test='config']", 1).await?;
+    menu_rows_stand_on_the_band(driver, "a strip's menu", &band_text, band_button).await?;
+
+    let record = driver
+        .find_one_by("menu [data-test='strip-arm']")
+        .await?
+        .rect()
+        .await?;
+
+    ensure!(
+        record.height > band_button + 4.0 && record.width > band_button + 4.0,
+        "a strip's menu stands its record button {}x{}, shrunk to the menu's rows",
+        record.width,
+        record.height
+    );
+
+    driver.press_nth("menu [data-test='config']", 0).await?;
+    driver.wait_count(CONFIG, 1).await?;
+    driver.close_menu().await?;
+
+    driver
+        .press_nth(&format!("{CONFIG} [data-test='config-meter']"), 0)
+        .await?;
+    driver
+        .wait_count("menu [data-test='select-option']", 4)
+        .await?;
+    menu_rows_stand_on_the_band(driver, "a picker", &band_text, band_button).await?;
+    driver.close_menu().await?;
+
+    Ok(())
+}
+
+/// Every row of whatever menus are up at the band's words and the band
+/// button's height.
+async fn menu_rows_stand_on_the_band(
+    driver: &TestDriver,
+    what: &str,
+    band_text: &str,
+    band_button: f64,
+) -> Result<()> {
+    let rows = driver.find_all(e2e::prelude::By::Css(MENU_ROW)).await?;
+
+    ensure!(!rows.is_empty(), "{what} stands no row to measure");
+
+    for row in &rows {
+        let test = row.attr("data-test").await?;
+        let text = row.css("font-size").await?;
+        let height = row.rect().await?.height;
+
+        ensure!(
+            text == band_text,
+            "{what}'s {test:?} row speaks at {text}, but the band at {band_text}"
+        );
+
+        ensure!(
+            (height - band_button).abs() < 0.5,
+            "{what}'s {test:?} row stands {height} tall, but the band's buttons {band_button}"
+        );
+    }
+
+    Ok(())
+}
