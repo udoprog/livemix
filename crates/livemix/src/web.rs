@@ -4685,7 +4685,9 @@ async fn repair_recording_with_progress(
 /// Refused while any snippet is still writing this recording; see
 /// [`recording_is_live`]. The audio (and its waveform summary, for a WAV) is
 /// set aside under [`api::RetiredPass::LibraryRemoved`] rather than deleted --
-/// see [`restore_retired_take`] for how one comes back.
+/// see [`restore_retired_take`] for how one comes back. Audio already gone
+/// from the tracks directory leaves nothing to set aside, and the row is
+/// marked removed all the same.
 async fn remove_recording(
     shared: &shared::SharedState<'_>,
     recording_id: api::RecordingId,
@@ -4722,13 +4724,15 @@ async fn remove_recording(
     let retired = blocking::spawn("remove-library-recording", move || -> Result<()> {
         let path = directory.join(&file);
 
-        crate::tracks::retired::retire(
-            &*storage,
-            &directory,
-            &path,
-            api::RetiredPass::LibraryRemoved,
-            db.as_ref(),
-        )?;
+        if storage.exists(&path) {
+            crate::tracks::retired::retire(
+                &*storage,
+                &directory,
+                &path,
+                api::RetiredPass::LibraryRemoved,
+                db.as_ref(),
+            )?;
+        }
 
         if path
             .extension()
@@ -5623,6 +5627,86 @@ mod tests {
                 })
             )
         }));
+    }
+
+    /// **A recording whose audio is already gone from the tracks directory
+    /// still leaves the library when asked** -- the desk the card was
+    /// reported from listed recordings whose files had been set aside long
+    /// before, and every removal of one failed on setting aside a file that
+    /// was no longer there, so the row could never go.
+    #[tokio::test]
+    async fn removing_a_recording_whose_audio_is_already_set_aside_takes_it_out_of_the_library() {
+        use crate::storage::Storage;
+        use crate::tracks::file;
+        use crate::tracks::import::Imported;
+
+        const DIRECTORY: &str = "/takes";
+
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let state = shared.shared();
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+
+        let recording_id = api::RecordingId::random();
+        let started = 0;
+        let stem = file::stem(started, recording_id);
+        let wav_path = file::wav_path(std::path::Path::new(DIRECTORY), &stem);
+        memory.write(&wav_path, b"audio").expect("a file to write");
+
+        let imported = Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 5,
+            signal: api::Signal::Audio,
+        };
+
+        state
+            .import_recording(recording_id, track_id, 0, &imported, started)
+            .expect("a take on the lane");
+
+        crate::tracks::retired::retire(
+            &*memory,
+            std::path::Path::new(DIRECTORY),
+            &wav_path,
+            api::RetiredPass::Startup,
+            None,
+        )
+        .expect("the audio set aside before anybody asked for a removal");
+
+        assert!(
+            state
+                .library_recordings()
+                .iter()
+                .any(|listed| listed.recording_id == recording_id),
+            "still listed, which is what the user was trying to fix"
+        );
+
+        let response = remove_recording(&state, recording_id).await;
+        assert_eq!(response.refusal, None);
+        assert!(response.removed);
+
+        assert!(
+            state
+                .recording(recording_id)
+                .expect("the row survives a removal")
+                .removed
+        );
+        assert!(
+            !state
+                .library_recordings()
+                .iter()
+                .any(|listed| listed.recording_id == recording_id),
+            "gone from the library"
+        );
+
+        let listed = crate::tracks::retired::list(&*memory, std::path::Path::new(DIRECTORY), None)
+            .expect("a listing");
+        assert_eq!(listed.len(), 1, "the set-aside audio is left alone");
+        assert_eq!(listed[0].file, file::wav_name(&stem));
     }
 
     /// **A rebuild on a finished take reads the audio and replaces whatever
