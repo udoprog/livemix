@@ -3081,7 +3081,18 @@ impl Component for Tracks {
                     return false;
                 };
 
+                // The ask this answers was forgotten while it was in flight --
+                // `OperationsChanged` clears `drawn` without cancelling what is
+                // already asked, and its own pass skips a key still in
+                // `asking` -- so the answer may predate what changed and is
+                // dropped. Nothing else is going to ask again for a take that
+                // has stopped changing, so this does, or the take draws no
+                // waveform until something unrelated runs a pass.
                 if !self.drawn.contains_key(&key) {
+                    if !self.take_rebuilding(key.0) {
+                        self.want_peaks(ctx);
+                    }
+
                     return false;
                 }
 
@@ -3112,18 +3123,7 @@ impl Component for Tracks {
                 // trip allows, rather than at `RebuildTick`'s pace. Leave it
                 // to the next tick; every other key still gets its usual
                 // immediate follow-up.
-                let rebuilding = self
-                    .global
-                    .tracks()
-                    .borrow()
-                    .values()
-                    .find_map(|t| t.snippets.get(&key.0))
-                    .is_some_and(|snippet| {
-                        self.rebuilding_peaks.contains(&snippet.recording_id())
-                            || self.global.recording_rebuilding(snippet.recording_id())
-                    });
-
-                if !rebuilding {
+                if !self.take_rebuilding(key.0) {
                     self.want_peaks(ctx);
                 }
 

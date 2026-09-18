@@ -1199,6 +1199,20 @@ impl Tracks {
         (self.start, self.span, self.ruler_width)
     }
 
+    /// Whether the take's recording is being rebuilt, so a pass over it is
+    /// left to `RebuildTick`'s pace rather than chained off each reply.
+    pub(crate) fn take_rebuilding(&self, snippet_id: SnippetId) -> bool {
+        self.global
+            .tracks()
+            .borrow()
+            .values()
+            .find_map(|t| t.snippets.get(&snippet_id))
+            .is_some_and(|snippet| {
+                self.rebuilding_peaks.contains(&snippet.recording_id())
+                    || self.global.recording_rebuilding(snippet.recording_id())
+            })
+    }
+
     /// Ask for the part of every drawn take's waveform this copy has not got.
     pub(crate) fn want_peaks(&mut self, ctx: &Context<Self>) {
         self.asked_view = Some(self.view_asked());
