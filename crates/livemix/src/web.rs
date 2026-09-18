@@ -1310,20 +1310,24 @@ async fn handler(
                 ClientEvent::TrackConfigChanged(track_id, key) => {
                     let tracks = shared.tracks().lock();
 
-                    let Some(value) = tracks
-                        .get(&track_id)
-                        .and_then(|t| api::ConfigField::from_key(&key).and_then(|f| t.config(f)))
-                    else {
+                    let Some(track) = tracks.get(&track_id) else {
                         continue;
                     };
 
-                    server.broadcast(api::StateEvent::TrackConfigUpdated(
-                        api::TrackConfigUpdatedEvent {
-                            track_id,
-                            key,
-                            value,
-                        },
-                    ))?;
+                    match api::ConfigField::from_key(&key).and_then(|f| Some((f, track.config(f)?)))
+                    {
+                        Some((field, value)) => {
+                            server.broadcast(track_config_event(track_id, field, value))?;
+                        }
+                        // The rest of what a track stores -- its playback
+                        // point among them -- is a field of the track rather
+                        // than one of its stored values, so `Track::config`
+                        // does not answer for it and the track's own event is
+                        // what carries it.
+                        None => {
+                            server.broadcast(track_event(track_id, track))?;
+                        }
+                    }
                 }
                 ClientEvent::TrackRemoved(track_id) => {
                     server.broadcast(api::StateEvent::TrackRemoved(api::TrackRemovedEvent {
