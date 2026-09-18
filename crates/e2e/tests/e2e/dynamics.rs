@@ -801,6 +801,7 @@ pub async fn the_row_resets_from_its_slider_and_from_its_name(
 /// the one-line row its title stands in.
 const PLUGIN_TITLE_ROW: &str = "[data-window^='plugin:'] .window-title-lone";
 const PLUGIN_TITLE_TEXT: &str = "[data-window^='plugin:'] .window-title-text";
+const PLUGIN_WINDOW: &str = "[data-window^='plugin:']";
 
 /// The strip's own menu, and the field a rename off it is read back off.
 const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
@@ -810,10 +811,11 @@ const CONFIG_CLOSE: &str = "[data-window='config'] [data-test='window-close']";
 
 /// **A title with more writing than its bar has room for is cut to fit rather
 /// than wrapped past it.** Docked, a panel is a fifth of the screen, and
-/// "Compressor: overhead left" is wider than the room that leaves; the row it
-/// stands in is a fixed `$title-height`, so a second line had nothing holding
-/// it and spilled over the panel underneath. "input1", the strip's default
-/// name, was once long enough to make that point on its own; it no longer is,
+/// "Compressor: drum kit overhead left" is wider than the room that leaves; the
+/// row it stands in is a fixed `$bar-control`, so a second line had nothing
+/// holding it and spilled over the panel underneath. "input1", the strip's
+/// default name, was once long enough to make that point on its own, and so was
+/// "overhead left" until the title bar moved onto the tighter `$bar-*` scale;
 /// so the strip is renamed, before its plugin panel is opened, to something a
 /// person parking a long name on a channel would actually type. The rename's
 /// own config window is closed again before that: left standing, it would
@@ -835,8 +837,10 @@ pub async fn a_title_too_long_for_its_bar_is_cut_rather_than_wrapped(
     driver.strip_menu(PORT_MENU, 0, "config").await?;
     let field = driver.find_one_by(CONFIG_NAME).await?;
     field.clear().await?;
-    field.send_keys("overhead left\u{e007}").await?;
-    driver.wait_texts(STRIP_NAME, ["overhead left"]).await?;
+    field.send_keys("drum kit overhead left\u{e007}").await?;
+    driver
+        .wait_texts(STRIP_NAME, ["drum kit overhead left"])
+        .await?;
 
     driver.find_one_by(CONFIG_CLOSE).await?.click().await?;
 
@@ -850,7 +854,7 @@ pub async fn a_title_too_long_for_its_bar_is_cut_rather_than_wrapped(
     driver.wait_count(PLOT, 1).await?;
 
     driver
-        .wait_texts(PLUGIN_TITLE_TEXT, ["Compressor: overhead left"])
+        .wait_texts(PLUGIN_TITLE_TEXT, ["Compressor: drum kit overhead left"])
         .await?;
     driver.snapshot("dynamics-title-too-long").await?;
 
@@ -864,14 +868,28 @@ pub async fn a_title_too_long_for_its_bar_is_cut_rather_than_wrapped(
     let drawn = text.prop("clientWidth").await?.parse::<f64>()?;
 
     ensure!(
-        text.prop("textContent").await? == "Compressor: overhead left",
+        text.prop("textContent").await? == "Compressor: drum kit overhead left",
         "the panel is not the one named after the plugin and its strip"
     );
 
+    let window = driver.find_one_by(PLUGIN_WINDOW).await?;
+    let class = window.attr("class").await?;
+
     ensure!(
-        drawn < 200.0,
-        "the title has {drawn}px of bar here, which is not the docked panel \
+        !class
+            .split_whitespace()
+            .any(|c| c == "window-floating" || c == "window-maximized"),
+        "the plugin's window is drawn as {class:?}, which is not the docked panel \
          this is about"
+    );
+
+    let panel = window.rect().await?.width;
+    let page = driver.find_one_by("body").await?.rect().await?.width;
+
+    ensure!(
+        panel <= page / 4.0,
+        "the plugin's window is {panel}px of a {page}px page, which is not the \
+         docked panel this is about"
     );
 
     let room = row.prop("clientHeight").await?.parse::<f64>()?;
