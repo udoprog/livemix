@@ -1110,8 +1110,8 @@ pub async fn the_menu_names_the_control_it_was_opened_over(
 ) -> Result<()> {
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
     const TRIM: &str = ".rotary[data-control$='/trim']";
-    const HEADER: &str = "menu.control-menu menu-header";
-    const HELP: &str = "menu.control-menu menu-header .form-help";
+    const HEADER: &str = "[data-test='control-menu'] menu-header";
+    const HELP: &str = "[data-test='control-menu'] menu-header .form-help";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
