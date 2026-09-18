@@ -724,6 +724,115 @@ async fn set_kind(driver: &TestDriver, choice: &str, shown: &str) -> Result<()> 
     driver.wait_count(LANE_HEAD, 1).await
 }
 
+/// Where the reset lives. It is not a control of its own: `setting_with_mark`
+/// hangs the gesture on the whole row, so the reset is a double-click anywhere
+/// in the field that is not the picker. The label is that spot - a double-click
+/// on the picker itself opens and closes its menu on the way.
+const CONFIG_TRACK_TAP_RESET: &str = "[data-test='setting-config-track-tap'] .form-label";
+
+/// **Resetting a lane's recording tap puts it where a fresh lane on that strip
+/// would land, and asks the desk where that is rather than naming a point
+/// itself.** The row sends `Insertion::Unknown`, which is a request and not a
+/// value, and the desk answers it per strip: pre-fader on an input port,
+/// post-fader + FX on an output port.
+///
+/// Two strips, because one cannot tell an answer from a hard-coded point. A row
+/// that sent a literal pre-fader would pass on the input port and fail on the
+/// output port; narrowing the sentinel before the desk resolves it - the defect
+/// this test descends from - answers post-fader on both and fails both.
+///
+/// **Each half moves the tap off the strip's own default and proves the desk
+/// took that before pressing reset**, because a reset that resolves to the
+/// point already stored is answered with nothing at all: without that, the last
+/// reading would be one the press could not have changed and the test would
+/// pass with the reset deleted.
+///
+/// **The readings are taken after a reload, and that is not belt and braces.**
+/// The open page is never told what the desk resolved the sentinel to: the
+/// answer comes back attributed to the channel that asked, and `App` drops its
+/// own channel's broadcasts because every other write has already been applied
+/// optimistically. This one deliberately is not - see `state::shown_insertion` -
+/// so the picker, and the lane head with it, go on reading the old point until
+/// something reloads. That is card 94e00ad8 on the board; when it is fixed
+/// these readings can be taken from the picker in place.
+#[tracing::instrument(skip_all)]
+pub async fn resetting_a_lanes_tap_lands_on_the_strips_own_default(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const ADD_OUTPUT: &str = "[data-test='add-output']";
+    const TRACK_PICK: &str = "[data-test='track-pick']";
+
+    /// Come back to the lane's settings page on what the desk itself holds.
+    async fn reload_onto_the_settings(driver: &TestDriver) -> Result<()> {
+        driver.reload().await?;
+        driver.open_window(TRACKS_ENTRY).await?;
+        driver.wait_count(LANE_HEAD, 1).await?;
+        track_points(driver, [false, false, false]).await
+    }
+
+    async fn press_reset(driver: &TestDriver) -> Result<()> {
+        driver
+            .find_one_by(CONFIG_TRACK_TAP_RESET)
+            .await?
+            .double_click()
+            .await
+    }
+
+    one_lane(driver).await?;
+    track_points(driver, [false, false, false]).await?;
+
+    // A lane records pre-fader until it is told otherwise, so this is the
+    // answer the reset has to come back to rather than a value set up here.
+    driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
+
+    driver.choose("config-track-tap", "post-fx").await?;
+    reload_onto_the_settings(driver).await?;
+    driver
+        .wait_texts(CONFIG_TRACK_TAP, ["Post-fader + FX"])
+        .await?;
+
+    press_reset(driver).await?;
+    reload_onto_the_settings(driver).await?;
+    driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
+
+    // The same press on a strip that defaults somewhere else. An output port
+    // takes post-fader + FX, the one point no other strip here resolves to.
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_OUTPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    head.context_click().await?;
+    driver.find_one_by(MENU_SOURCE).await?.click().await?;
+
+    // Inputs, then outputs, then buses, the order the source picker builds its
+    // sections in. Naming them is what says the second row is the output port
+    // and not the bus standing under it.
+    driver
+        .wait_texts(TRACK_PICK, ["input1", "output1", "main"])
+        .await?;
+    driver.press_nth(TRACK_PICK, 1).await?;
+
+    // Retapping carries the point the lane already held across unresolved, so
+    // the lane arrives on the output port still tapped pre-fader - which is the
+    // off-default value this half needs, without setting one.
+    reload_onto_the_settings(driver).await?;
+    driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
+
+    press_reset(driver).await?;
+    reload_onto_the_settings(driver).await?;
+    driver
+        .wait_texts(CONFIG_TRACK_TAP, ["Post-fader + FX"])
+        .await?;
+
+    Ok(())
+}
+
 /// **A lane's tap points grey on how its channel is set up, not on what is
 /// reaching it.** One rule everywhere: the same reading the strip beside them
 /// is drawn from. Nothing ever plays into a channel here - this test takes the
@@ -1518,7 +1627,7 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
     // machine also busy compiling. Sized off that known cadence instead.
     driver
         .wait_until_within(
-            std::time::Duration::from_secs(12),
+            std::time::Duration::from_secs(8),
             "the log to hold exactly one client-reported line about this \
              take's rebuild, not one per attempt",
             async || Ok(driver.find_all(By::Css(".log-line")).await?.len() == 1),
@@ -1535,7 +1644,7 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
 
     driver
         .wait_until_within(
-            std::time::Duration::from_secs(12),
+            std::time::Duration::from_secs(8),
             "the log to name this take's file once per rebuild press, so the \
              retry is known to have been attempted at all",
             async || Ok(driver.find_all(By::Css(".log-line")).await?.len() == 2),

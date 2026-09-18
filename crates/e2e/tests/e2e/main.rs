@@ -523,6 +523,7 @@ e2e::harness! {
         a_lane_says_what_it_records_the_way_a_take_says_what_it_holds,
         lane_capture_metadata_separates_audio_from_midi,
         lane_points_follow_audio_on_their_tap_and_playback_targets,
+        resetting_a_lanes_tap_lands_on_the_strips_own_default,
         a_lanes_tap_points_grey_on_how_its_channel_is_set_up,
         home_and_end_move_the_playhead_to_the_ends_of_the_tape,
         removing_a_lane_is_asked_about_before_it_happens,
