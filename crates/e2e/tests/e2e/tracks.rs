@@ -1792,6 +1792,140 @@ pub async fn a_takes_file_going_while_the_desk_runs_marks_it_broken(
     Ok(())
 }
 
+/// **A recording whose file is gone is relinked from the Library to a
+/// shorter file by its path, after a warning, and the take that played it is
+/// cut to the new end and plays again.** The shorter file is written into the
+/// desk's own storage, since the path is one on the desk's machine; nothing
+/// changes on the lane until the length is accepted.
+#[tracing::instrument(skip_all)]
+pub async fn a_missing_recording_relinked_to_a_shorter_file_shortens_its_take(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+
+    const LIBRARY_ROW: &str = "[data-test='library-row']";
+    const RELINK_PATH: &str = "/relink/shorter.wav";
+
+    import_take_of(driver, session, 88_200).await?;
+    driver.wait_count(&format!("{TAKE}.no-audio"), 0).await?;
+
+    let take_len = async |driver: &TestDriver| -> Result<String> {
+        driver.find_one_by(TAKE).await?.attr("data-len").await
+    };
+    ensure!(
+        take_len(driver).await? == "88200",
+        "the imported take is not two seconds long"
+    );
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    let file = driver
+        .find_one_by(TAKE_RECORDING)
+        .await?
+        .attr("value")
+        .await?;
+    driver.close_menu().await?;
+
+    let path = std::path::Path::new(livemix::testing::TRACKS).join(&file);
+    session
+        .storage()
+        .remove(&path)
+        .context("removing the take's file")?;
+    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+
+    let shorter = std::fs::read(session.write_wav("shorter.wav", 44_100, 44_100)?)
+        .context("reading the shorter fixture")?;
+    session
+        .storage()
+        .write(std::path::Path::new(RELINK_PATH), &shorter)
+        .context("putting the shorter file on the desk")?;
+
+    driver.open_window("toolbar-library").await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver
+        .find_one_by(".library-card-heading")
+        .await?
+        .context_click()
+        .await?;
+    driver
+        .wait_count("[data-test='library-menu-relink']", 1)
+        .await?;
+    driver
+        .find_one_by("[data-test='library-menu-relink']")
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .find_one_by("[data-test='library-relink-path']")
+        .await?
+        .send_keys(RELINK_PATH)
+        .await?;
+    driver
+        .find_one_by("[data-test='library-relink-save']")
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count("[data-test='library-relink-warning']", 1)
+        .await?;
+    let length = driver
+        .find_one_by("[data-test='library-relink-length']")
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        length.contains("new file"),
+        "the warning does not say the new file's length differs: {length:?}"
+    );
+    let shortened = driver
+        .find_one_by("[data-test='library-relink-shortened']")
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        shortened.contains("One take") && shortened.contains("cut short"),
+        "the warning does not say the take will be cut short: {shortened:?}"
+    );
+    ensure!(
+        !session.storage().exists(&path),
+        "the file was copied in before the length was accepted"
+    );
+    ensure!(
+        take_len(driver).await? == "88200",
+        "the take changed before the length was accepted"
+    );
+
+    driver
+        .find_one_by("[data-test='library-relink-accept']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count("[data-test='library-relink']", 0).await?;
+
+    driver
+        .wait_until("the take to be cut to the new end", async || {
+            Ok(take_len(driver).await? == "44100")
+        })
+        .await?;
+    driver.wait_count(&format!("{TAKE}.no-audio"), 0).await?;
+    driver
+        .wait_count("[data-test='library-problem']", 0)
+        .await?;
+
+    ensure!(
+        session.storage().read(&path)? == shorter,
+        "the shorter file is not in the takes folder under the recording's name"
+    );
+    ensure!(
+        driver.error_seen().await?.is_none(),
+        "a relink should not itself surface an error toast"
+    );
+
+    Ok(())
+}
+
 /// The take menu's own Play, and the small player it opens.
 const TAKE_PLAY: &str = "[data-test='take-play']";
 const TAKE_PLAYER_PLAY: &str = "[data-test='take-player-play']";
