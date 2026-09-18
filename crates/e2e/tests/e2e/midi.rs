@@ -442,6 +442,49 @@ pub async fn the_mapping_form_fits_a_docked_window(
     Ok(())
 }
 
+/// The warning about mappings whose controller has gone, and the heading a
+/// run of mappings stands under.
+const MIDI_ORPHANS: &str = "[data-test='midi-orphans']";
+const MIDI_ORPHAN_TABLE: &str = "[data-test='midi-orphan-table']";
+const MIDI_GROUP: &str = "[data-test='midi-group']";
+
+/// **A mapping added on a desk with no controllers is unfinished, not
+/// orphaned.** It was never pointed at a controller, so nothing has gone
+/// missing, and its heading says so in words rather than with a raw id.
+#[tracing::instrument(skip_all)]
+pub async fn a_mapping_added_with_no_controllers_is_not_orphaned(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(MIDI_EMPTY, 1).await?;
+
+    driver.find_one_by(MIDI_ADD).await?.click().await?;
+
+    driver.wait_count(MIDI_ROW, 1).await?;
+    driver.wait_count(MIDI_GROUP, 1).await?;
+
+    let orphans = driver.count(MIDI_ORPHANS).await? + driver.count(MIDI_ORPHAN_TABLE).await?;
+
+    ensure!(
+        orphans == 0,
+        "a mapping never pointed at a controller was listed as missing its device"
+    );
+
+    let heading = driver.find_one_by(MIDI_GROUP).await?.text().await?;
+    let unchosen = api::ControllerId::EMPTY.to_string();
+
+    ensure!(
+        !heading.contains(&unchosen),
+        "the heading names the unchosen controller by its raw id: {heading:?}"
+    );
+
+    Ok(())
+}
+
 /// The pair of meters a controller carries, and the two colours that tell them
 /// apart.
 const METERS: &str = "[data-test='controller-meters']";
