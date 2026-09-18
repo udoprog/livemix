@@ -526,7 +526,6 @@ impl WindowManager {
                         class={classes!(
                             "window-title",
                             "center",
-                            "gap-sm",
                             joining.then_some("window-joining"),
                         )}
                         ref={self.title_ref(id)}
@@ -1064,7 +1063,7 @@ impl WindowManager {
         }
 
         Some(html! {
-            <row class="window-tabs center gap-sm" role="tablist">
+            <row class="window-tabs center" role="tablist">
                 { for tabs }
             </row>
         })

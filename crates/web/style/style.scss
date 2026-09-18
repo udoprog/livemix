@@ -546,6 +546,7 @@ toggle.toolbar-item {
 
 .window-tabs {
     flex: 0 1 auto;
+    gap: $bar-gap;
     overflow-x: auto;
     scrollbar-width: none;
 
@@ -553,6 +554,7 @@ toggle.toolbar-item {
         cursor: grab;
         flex: 0 1 auto;
         min-width: 0;
+        height: $bar-control;
         padding: 0 $padding;
         border-radius: $border-radius;
         box-shadow: none;

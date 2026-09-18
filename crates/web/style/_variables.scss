@@ -130,6 +130,7 @@ $text-xs: 0.5em;
 $text-sm: 0.7em;
 $text-detail: 0.8em;
 $text-row: 0.9em;
+$text-bar: 0.75em;
 $text-base: 1em;
 $text-lg: 1.25em;
 $text-xl: 1.6em;
@@ -139,6 +140,8 @@ $glyph-advance: 0.55;
 
 $input-height: 32px;
 $title-height: 32px;
+$bar-control: 24px;
+$bar-gap: $padding-xs;
 $control-min-width: 2.25rem;
 
 $field-width: 10em;

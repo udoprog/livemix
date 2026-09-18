@@ -111,9 +111,12 @@ impl Default for RelatedItem {
 /// The row is the window's chrome, not its content, and is drawn as a band
 /// carrying on the ground of the title bar above it, with a rule under it
 /// dividing chrome from what the window is actually showing. What each press
-/// does is the window's to say; this is only the shape they stand in, and the
-/// square comes from pairing the control height on both axes, as the window
-/// buttons do.
+/// does is the window's to say; this is only the shape they stand in.
+///
+/// The band and the title bar are one row of chrome and share one scale:
+/// `$bar-control` squares, `$bar-gap` between and around them, `$text-bar`
+/// words. Smaller than the page's own controls on purpose, so the chrome reads
+/// as chrome rather than as the first line of the page under it.
 ///
 /// A window's page is drawn inside the window body's padding, so the band has
 /// to reach back out to the window's frame to sit flush against the title. How

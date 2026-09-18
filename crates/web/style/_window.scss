@@ -166,8 +166,9 @@
 }
 
 .window-title {
-    padding: $padding-sm;
-    font-size: $text-row;
+    gap: $bar-gap;
+    padding: $bar-gap $padding;
+    font-size: $text-bar;
     font-weight: bold;
     user-select: none;
     cursor: grab;
@@ -179,7 +180,7 @@
     flex: 1 1 auto;
     gap: $text-gap-sm;
 
-    height: $title-height;
+    height: $bar-control;
     padding: 0 $padding;
 }
 
@@ -205,8 +206,8 @@
 
     @include pressable;
 
-    width: $title-height;
-    height: $title-height;
+    width: $bar-control;
+    height: $bar-control;
 
     icon {
         height: 50%;
