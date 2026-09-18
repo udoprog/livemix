@@ -10988,8 +10988,10 @@ pub async fn the_timeline_commands_are_reached_from_the_file_edit_and_view_menus
     driver.press_key(Key::Escape).await?;
     driver.wait_count(PROJECT_EXPORT, 0).await?;
 
-    // Pick the take. Escape closes a menu and clears a selection both, so the
-    // pick is made again before each menu that is about it.
+    // Pick the take once. It is still picked when the File menu closes, so the
+    // Edit menu below is asked about that same pick -- which is what the counts
+    // under it read against: with nothing picked, Cut and Remove are not offered
+    // at all. Re-picking here would hide whether the pick survived a menu.
     driver.press_nth(TAKE, 0).await?;
     driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
 
@@ -10999,7 +11001,6 @@ pub async fn the_timeline_commands_are_reached_from_the_file_edit_and_view_menus
     driver.press_key(Key::Escape).await?;
     driver.wait_count(PROJECT_EXPORT_TAKES, 0).await?;
 
-    driver.press_nth(TAKE, 0).await?;
     driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
 
     driver.find_one_by(EDIT_MENU).await?.click().await?;
