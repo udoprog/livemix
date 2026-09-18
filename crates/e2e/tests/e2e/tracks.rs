@@ -9191,6 +9191,93 @@ pub async fn the_note_editor_keeps_its_split_across_reload(
     Ok(())
 }
 
+/// **The pane's velocity strip is a share of the roll box, not a flat height.**
+/// The strip is 48px in any roll box over 160px, which is every box the default
+/// split draws, so a flat 48px passes everywhere else. This drives the seam to
+/// `TracksConfig::MAX_EDITOR_SPLIT`, where the pane is at its smallest, and
+/// asserts the strip's share of the take's part rather than its pixels: at the
+/// smallest the flat 48px took well over a third of the box, and in a shorter
+/// window more of it than the roll kept.
+#[tracing::instrument(skip_all)]
+pub async fn the_editors_velocity_strip_is_a_share_of_the_smallest_pane(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TRACKS_SPLIT: &str = ".tracks-split";
+    const TRACKS_LANES: &str = ".tracks-lanes";
+    const EDITOR_PART: &str = "[data-test='editor-part']";
+    const EDITOR_VELOCITY: &str = "[data-test='note-editor'] [data-test='velocity-lane']";
+
+    /// What `$velocity-lane` asks for below its ceiling, and how far the
+    /// measured share may stray from it for rounding.
+    const SHARE: f64 = 0.30;
+    const SLACK: f64 = 0.02;
+
+    open_editor(driver, session).await?;
+    driver.wait_count(EDITOR_VELOCITY, 1).await?;
+
+    let split = driver.find_one_by(TRACKS_SPLIT).await?.rect().await?;
+    let seam = driver.find_one_by(EDITOR_SEAM).await?.rect().await?;
+    let down = (split.y + split.height - seam.y - seam.height - 2.0).floor() as i64;
+
+    driver
+        .find_one_by(EDITOR_SEAM)
+        .await?
+        .drag_by(0, down)
+        .await?;
+
+    driver.drop_held().await?;
+
+    let widest = format!(
+        "flex: 0 1 {:.4}%",
+        api::TracksConfig::MAX_EDITOR_SPLIT * 100.0
+    );
+
+    driver
+        .wait_until("the seam to stop at the widest split", async || {
+            Ok(driver
+                .find_one_by(TRACKS_LANES)
+                .await?
+                .attr("style")
+                .await?
+                == widest)
+        })
+        .await?;
+
+    let part = driver.find_one_by(EDITOR_PART).await?.rect().await?.height;
+    let strip = driver
+        .find_one_by(EDITOR_VELOCITY)
+        .await?
+        .rect()
+        .await?
+        .height;
+
+    tracing::info!(
+        part,
+        strip,
+        "the roll box at the widest split, and the strip in it"
+    );
+
+    ensure!(
+        part > 0.0 && part * SHARE < 48.0 && part * SHARE > 20.0,
+        "the roll box came out {part:.1}px at the widest split, where the strip's \
+         share lands on a bound of its clamp rather than on {SHARE}; the pane's \
+         geometry has moved and this test is asking about the wrong window",
+    );
+
+    let share = strip / part;
+
+    ensure!(
+        (share - SHARE).abs() < SLACK,
+        "the velocity strip took {strip:.1}px of a {part:.1}px roll box ({:.1}%) \
+         where it should take {:.0}% of it",
+        share * 100.0,
+        SHARE * 100.0,
+    );
+
+    Ok(())
+}
+
 /// **The pane is usable in a narrow window and never scrolls sideways.** The
 /// tracks window is one a person docks, and a panel that answers a narrow dock
 /// by growing a horizontal scrollbar is broken rather than tight.

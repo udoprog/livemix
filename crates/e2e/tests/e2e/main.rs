@@ -600,6 +600,7 @@ e2e::harness! {
         a_note_is_dragged_in_the_editor_and_the_step_comes_back,
         the_seam_divides_the_window_between_the_list_and_the_editor,
         the_note_editor_keeps_its_split_across_reload,
+        the_editors_velocity_strip_is_a_share_of_the_smallest_pane,
         the_editor_fits_a_narrow_window_without_scrolling_sideways,
         the_roll_stands_in_the_same_column_as_the_timeline,
         quantize_puts_the_notes_on_the_grid_and_leaves_the_ones_on_it,
