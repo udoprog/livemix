@@ -67,16 +67,21 @@ fn report_panics() {
     }));
 }
 
+/// Arguments are parsed before the log is started because clap answers
+/// `--version` and `--help`, and reports a bad argument, by exiting from inside
+/// `parse()`. Starting the log first means asking which build this is rotates
+/// the kept runs and truncates the file the desk is writing to; nothing reached
+/// during parsing logs, so clap still reports its own errors in full.
 fn main() -> Result<()> {
     if env::var_os("LIVEMIX_RESTART_WAIT").is_some() {
         wait_restart_parent(&mut std::io::stdin()).context("Waiting for the previous process")?;
     }
 
+    let args = Args::parse();
+
     let logs = livemix::logging::init();
 
     report_panics();
-
-    let args = Args::parse();
 
     if args.install || args.uninstall {
         let runtime = tokio::runtime::Builder::new_current_thread()
