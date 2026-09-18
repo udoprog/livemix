@@ -9,9 +9,30 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 /// Put a real, migrated desk where the mixer would have put one, so that a test
-/// about dumping from a desk is not silently a test about making one.
+/// about dumping from a desk is not silently a test about making one. The first
+/// migration seeds the default session, id 0, and it is the only one such a desk
+/// has.
 fn seed_desk(path: &Path) {
     livemix::Db::open(path).expect("a desk to ask about");
+}
+
+/// Add a session that is there and holds nothing, by writing the row and no
+/// settings beside it.
+///
+/// The mixer never leaves a session in this state -- every one it creates is
+/// written with a name and its two colours in the same batch as the row -- so
+/// the row goes in directly. It is worth reaching for because it is the state
+/// that tells the two silences apart: an id nobody ever used and an id that is
+/// real and has had nothing stored for it both come back as no settings, and
+/// only one of them is a session.
+fn seed_empty_session(path: &Path, session_id: u64) {
+    let db = sqll::OpenOptions::new()
+        .read_write()
+        .open(path)
+        .expect("a desk to add a session to");
+
+    db.execute(&format!("INSERT INTO sessions (id) VALUES ({session_id})"))
+        .expect("adding a session that holds nothing");
 }
 
 /// Run the mixer with its data directory pointed somewhere nothing else writes.
@@ -72,6 +93,10 @@ fn a_bad_argument_is_reported_without_a_log_being_opened() {
 /// a query in its own right. Until it was, one dump pushed every kept run down a
 /// slot, dropped the oldest and truncated the file the running desk was writing
 /// to -- the record somebody dumps a session in order to go and read.
+///
+/// It asks for the default session because this is a test about the logs: a
+/// dump that failed would leave them alone for the wrong reason, and the id a
+/// freshly seeded desk answers for is 0.
 #[test]
 fn dumping_a_session_leaves_the_kept_logs_alone() {
     let home = tempfile::tempdir().expect("a temporary directory");
@@ -98,7 +123,7 @@ fn dumping_a_session_leaves_the_kept_logs_alone() {
     seed_desk(&db);
     let db = db.to_str().expect("a database path that is UTF-8");
 
-    let output = run(home.path(), &["--db", db, "--dump-session", "1"]);
+    let output = run(home.path(), &["--db", db, "--dump-session", "0"]);
 
     assert!(
         output.status.success(),
@@ -168,11 +193,20 @@ fn dumping_a_session_without_a_database_makes_none_and_says_so() {
 /// first: once a missing database fails, a desk that is there and simply has
 /// nothing stored for this session must keep answering emptily at exit 0,
 /// because that is the truth about it.
+///
+/// The session has to be made rather than merely named. This test asked for
+/// session 1 on a freshly seeded desk, which holds only session 0 -- so it was
+/// the missing-session case wearing the empty-session case's name, and it passed
+/// for the same reason the defect existed. Seeding the row is also what keeps it
+/// honest against the tempting shortcut: a dump that decided a session was
+/// missing by finding no settings would answer this one wrongly and every other
+/// test on this file would still pass.
 #[test]
 fn dumping_a_session_that_holds_nothing_is_an_empty_answer() {
     let home = tempfile::tempdir().expect("a temporary directory");
     let db = home.path().join("desk.db");
     seed_desk(&db);
+    seed_empty_session(&db, 1);
 
     let path = db.to_str().expect("a database path that is UTF-8");
     let output = run(home.path(), &["--db", path, "--dump-session", "1"]);
@@ -187,5 +221,39 @@ fn dumping_a_session_that_holds_nothing_is_an_empty_answer() {
     assert!(
         String::from_utf8_lossy(&output.stdout).is_empty(),
         "a session with nothing stored prints nothing"
+    );
+}
+
+/// **A session that does not exist is said out loud too.** The last silence in
+/// this family: a desk that is there answered for any id at all, so asking about
+/// session 99 on a desk whose sessions are numbered 0 came back exactly as a
+/// real session holding nothing does -- no output, exit 0. A question about a
+/// thing that does not exist has an answer and it is not silence, which is the
+/// rule a missing database already follows one level up.
+#[test]
+fn dumping_a_session_that_is_not_there_says_so() {
+    let home = tempfile::tempdir().expect("a temporary directory");
+    let db = home.path().join("desk.db");
+    seed_desk(&db);
+
+    let path = db.to_str().expect("a database path that is UTF-8");
+    let output = run(home.path(), &["--db", path, "--dump-session", "99"]);
+
+    assert!(
+        !output.status.success(),
+        "a dump of a session the desk does not have must fail, got {:?}",
+        output.status
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        stderr.contains(path) && stderr.contains("session 99"),
+        "the answer must name the desk and the session asked for, got {stderr:?}"
+    );
+
+    assert!(
+        String::from_utf8_lossy(&output.stdout).is_empty(),
+        "nothing was read, so nothing may be printed as if it had been"
     );
 }
