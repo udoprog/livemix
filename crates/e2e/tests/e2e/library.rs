@@ -996,6 +996,11 @@ pub async fn library_imports_are_visible_while_responses_are_delayed(
 }
 
 /// **Cards gain columns at wide sizes and expose actions by both pointer and keyboard.**
+///
+/// The page is too narrow for a side dock at 420px, so the library stands
+/// maximized there and goes back into its dock a frame after the page widens.
+/// Each size waits for its own placement first, or the menu is asked for with
+/// a click aimed where the window was.
 #[tracing::instrument(skip_all)]
 pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
     driver: &mut TestDriver,
@@ -1013,11 +1018,14 @@ pub async fn library_cards_are_responsive_and_have_an_accessible_menu(
     driver
         .wait_count("[data-test='library-recording-details']", 0)
         .await?;
-    for (width, height, shot) in [
-        (420, 700, "library-rows-docked"),
-        (1600, 900, "library-rows-wide"),
+    let maximized = format!("{LIBRARY_WINDOW}.window-maximized");
+    let docked = format!(".window-dock-right > .window{LIBRARY_WINDOW}");
+    for (width, height, placed, shot) in [
+        (420, 700, &maximized, "library-rows-narrow"),
+        (1600, 900, &docked, "library-rows-wide"),
     ] {
         driver.set_window_size(width, height).await?;
+        driver.wait_count(placed.as_str(), 1).await?;
         let first = driver
             .find_nth("[data-test='library-row']", 0)
             .await?
