@@ -236,7 +236,8 @@ input[type='range']::-moz-range-thumb {
     min-width: 0;
 }
 
-.form-field > .segmented > .input-text {
+.form-field > .segmented .input-text,
+.form-field > .segmented .segmented {
     min-width: 0;
 }
 
@@ -621,4 +622,9 @@ toggle.toggle-field {
 
     @include ring($border-color);
 
+    > .fill {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
 }
