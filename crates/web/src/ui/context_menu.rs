@@ -30,6 +30,10 @@ pub(crate) struct Props {
     pub(crate) help: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) class: Classes,
+    /// The handle the suite takes hold of this menu by, set on the `<menu>`
+    /// itself so a host needs no wrapper element to carry it.
+    #[prop_or_default]
+    pub(crate) test: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) anchor: NodeRef,
     #[prop_or_default]
@@ -184,6 +188,7 @@ impl Component for ContextMenu {
         let list = html! {
             <menu
                 class={props.class.clone()}
+                data-test={props.test.clone()}
                 ref={self.menu.clone()}
                 onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
             >
