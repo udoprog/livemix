@@ -3,6 +3,8 @@
 use yew::prelude::*;
 
 use crate::components::{ControlAddress, Number, NumberField};
+use crate::ctx::use_ctx;
+use crate::l10n::L10n;
 use crate::ui::{ContextMenu, MenuItem};
 
 /// One answer a [`Select`] offers.
@@ -249,14 +251,15 @@ pub(crate) fn include_current<T>(
 /// into.** Every [`Choice`] keeps the order it was given in; a section is a
 /// run of consecutive answers sharing one [`Choice::group`], its heading
 /// drawn once, the first time that group is seen. A caller that never sets
-/// `group` gets exactly the single flat `<menu-group>` this always drew, and
-/// no answers at all draws nothing -- the run below reads `options[0]`.
+/// `group` gets exactly the single flat `<menu-group>` this always drew. No
+/// answers at all draws [`NoChoices`] instead, so a picker that comes up empty
+/// says so rather than opening onto its header alone.
 pub(crate) fn choices<T>(current: &T, options: &[Choice<T>], on_change: Callback<T>) -> Html
 where
     T: PartialEq + Clone + 'static,
 {
     if options.is_empty() {
-        return Html::default();
+        return html! { <NoChoices /> };
     }
 
     let row = |choice: &Choice<T>| {
@@ -311,6 +314,18 @@ where
             }
         })
         .collect::<Html>()
+}
+
+/// The one line every picker shows when it has no answers to offer. It is the
+/// same wherever it appears: which picker is empty, and why, is for the window
+/// around it to say.
+#[function_component]
+fn NoChoices() -> Html {
+    let l10n = use_ctx::<L10n>();
+
+    html! {
+        <menu-note data-test="select-empty">{l10n.text("select-empty")}</menu-note>
+    }
 }
 
 #[cfg(test)]

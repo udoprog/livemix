@@ -2213,6 +2213,11 @@ format-int32 = 32-bit int
 settings-on = On
 settings-off = Off
 
+# What any picker says when it has nothing in it, instead of opening onto its
+# title alone (select.rs). One line for every picker; the window around it says
+# what the picker is for.
+select-empty = Nothing to choose from yet.
+
 ## Errors (error.rs Message)
 
 err-websocket = Connection lost; reconnecting. Check your network if it does not return.
