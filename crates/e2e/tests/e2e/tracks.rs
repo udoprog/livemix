@@ -1725,6 +1725,73 @@ pub async fn a_takes_recording_missing_from_disk_is_marked_broken_without_trying
     Ok(())
 }
 
+/// **A take whose file goes while the desk runs is marked broken on its lane,
+/// with no reload and no action tried against it, and the mark clears once
+/// the file is back.** The desk looks for every recording's file on its own
+/// (`crates/livemix/src/tracks/presence.rs`) and resyncs one whose file came
+/// or went, so this is the same mark
+/// `a_takes_recording_missing_from_disk_is_marked_broken_without_trying_it`
+/// sees after a reload. The reason says the file is missing, in a take's
+/// words -- not the retired-list wording a removed recording gets in
+/// `removing_an_in_use_recording_warns_before_it_leaves_the_library`.
+#[tracing::instrument(skip_all)]
+pub async fn a_takes_file_going_while_the_desk_runs_marks_it_broken(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+
+    import_take(driver, session).await?;
+    driver.wait_count(&format!("{TAKE}.no-audio"), 0).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    let file = driver
+        .find_one_by(TAKE_RECORDING)
+        .await?
+        .attr("value")
+        .await?;
+    driver.close_menu().await?;
+
+    let path = std::path::Path::new(livemix::testing::TRACKS).join(&file);
+    let audio = session
+        .storage()
+        .read(&path)
+        .context("reading the take's file")?;
+    session
+        .storage()
+        .remove(&path)
+        .context("removing the take's file")?;
+
+    driver.wait_count(&format!("{TAKE}.no-audio"), 1).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PROBLEM, 1).await?;
+    let reason = driver.find_one_by(TAKE_PROBLEM).await?.text().await?;
+    ensure!(
+        reason.contains("audio file") && reason.contains("takes folder"),
+        "the take's mark does not say its file is missing: {reason:?}"
+    );
+    ensure!(
+        !reason.contains("retired list"),
+        "a file gone from the takes folder reads as a removed recording: {reason:?}"
+    );
+    driver.close_menu().await?;
+
+    session
+        .storage()
+        .write(&path, &audio)
+        .context("putting the take's file back")?;
+
+    driver.wait_count(&format!("{TAKE}.no-audio"), 0).await?;
+
+    ensure!(
+        driver.error_seen().await?.is_none(),
+        "a file going and coming back should not itself surface an error toast"
+    );
+
+    Ok(())
+}
+
 /// The take menu's own Play, and the small player it opens.
 const TAKE_PLAY: &str = "[data-test='take-play']";
 const TAKE_PLAYER_PLAY: &str = "[data-test='take-player-play']";

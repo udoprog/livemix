@@ -749,6 +749,8 @@ where
 
         let mut was_recording = false;
 
+        let mut presence = pin!(crate::tracks::presence::watch(shared.clone()));
+
         let mut systray_tick = time::interval(SYSTRAY_INTERVAL);
 
         let mut flush = pin!(Fuse::<time::Sleep>::empty());
@@ -863,6 +865,7 @@ where
 
                     was_recording = recording;
                 }
+                never = presence.as_mut() => match never {},
                 _ = resampler.work() => {
                 }
                 _ = spectrum_sampler.work() => {

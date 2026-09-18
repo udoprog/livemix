@@ -24,6 +24,8 @@ pub(crate) mod import;
 pub(crate) mod operations;
 pub(crate) mod peaks;
 
+pub(crate) mod presence;
+
 pub(crate) mod retired;
 
 use std::collections::HashMap;

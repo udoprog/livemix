@@ -1621,6 +1621,7 @@ impl Component for App {
                             Some(refusal) => {
                                 self.global.report_synced_recording_problem(
                                     recording_id,
+                                    refusal,
                                     self.synced_recording_problem_text(recording_id, refusal)
                                         .to_string(),
                                 );

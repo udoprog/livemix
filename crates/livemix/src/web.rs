@@ -4217,7 +4217,7 @@ fn recording_is_live(shared: &shared::SharedState<'_>, recording_id: api::Record
 /// [`api::ActionRefusal::Removed`], never [`api::ActionRefusal::Missing`],
 /// whatever its signal or its file's own state -- the fix is to restore it
 /// from the retired list, not to put a file back in the takes folder.
-fn recording_file_problem(
+pub(crate) fn recording_file_problem(
     shared: &shared::SharedState<'_>,
     recording: &shared::Recording,
 ) -> Option<api::ActionRefusal> {

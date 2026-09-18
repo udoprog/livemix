@@ -542,6 +542,7 @@ e2e::harness! {
         a_takes_rebuild_control_is_refused_while_recording(internal_audio),
         a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why,
         a_takes_recording_missing_from_disk_is_marked_broken_without_trying_it,
+        a_takes_file_going_while_the_desk_runs_marks_it_broken,
         a_takes_menu_play_opens_a_player_that_plays_the_take,
         a_takes_menu_offers_no_play_with_no_bus_to_attach_to,
         the_picker_names_the_tool_in_hand,

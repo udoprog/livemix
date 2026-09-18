@@ -1871,6 +1871,13 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::RecordingUpdated(recording_id));
     }
 
+    /// Resync `recording_id` to every client because its file went or came
+    /// back, which nothing about the recording itself records -- see
+    /// [`crate::tracks::presence`].
+    pub(crate) fn recheck_recording(&self, recording_id: RecordingId) {
+        self.notify_observers(ClientEvent::RecordingUpdated(recording_id));
+    }
+
     /// Say a recording's file now holds this many frames -- after a repair
     /// rewrites its header from the audio really there, since the corrected
     /// count can differ from whatever was recorded, or imported, before.

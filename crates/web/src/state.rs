@@ -693,14 +693,16 @@ pub(crate) struct Recording {
 #[derive(Debug, Clone)]
 pub(crate) struct RecordingProblem {
     pub(crate) message: String,
-    /// Whether this was reported by [`Global::report_synced_recording_problem`]
-    /// (`RecordingUpdatedEvent::problem`, as the recording last synced)
-    /// rather than by [`Global::report_recording_problem`] (an actual
+    /// What `RecordingUpdatedEvent::problem` said, when this was reported by
+    /// [`Global::report_synced_recording_problem`] (as the recording last
+    /// synced) rather than by [`Global::report_recording_problem`] (an actual
     /// attempt to play, rebuild, check, or repair it). Only this kind is
     /// ever cleared by a later sync reporting none --
     /// [`Global::clear_synced_recording_problem`] leaves the other kind
     /// standing, since a sync is not the action whose failure it reported.
-    synced: bool,
+    /// Kept so a take can word it as a take's, whichever surface's words
+    /// `message` was written in.
+    pub(crate) synced: Option<api::ActionRefusal>,
 }
 
 impl Snippet {
@@ -7034,7 +7036,7 @@ impl Global {
         recording_id: RecordingId,
         message: String,
     ) -> bool {
-        self.set_recording_problem(recording_id, message, false)
+        self.set_recording_problem(recording_id, message, None)
     }
 
     /// Clear whatever [`Self::report_recording_problem`] last recorded for
@@ -7060,16 +7062,17 @@ impl Global {
     pub(crate) fn report_synced_recording_problem(
         &self,
         recording_id: RecordingId,
+        refusal: api::ActionRefusal,
         message: String,
     ) -> bool {
-        self.set_recording_problem(recording_id, message, true)
+        self.set_recording_problem(recording_id, message, Some(refusal))
     }
 
     fn set_recording_problem(
         &self,
         recording_id: RecordingId,
         message: String,
-        synced: bool,
+        synced: Option<api::ActionRefusal>,
     ) -> bool {
         let mut problems = self.recording_problems().borrow_mut();
         let repeat = problems
@@ -7091,7 +7094,10 @@ impl Global {
     pub(crate) fn clear_synced_recording_problem(&self, recording_id: RecordingId) {
         let mut problems = self.recording_problems().borrow_mut();
 
-        if !problems.get(&recording_id).is_some_and(|p| p.synced) {
+        if !problems
+            .get(&recording_id)
+            .is_some_and(|p| p.synced.is_some())
+        {
             return;
         }
 
@@ -8323,6 +8329,7 @@ mod tests {
 
         global.report_synced_recording_problem(
             recording_id,
+            api::ActionRefusal::Missing,
             "This take's audio file is no longer in the takes folder.".to_string(),
         );
         assert!(

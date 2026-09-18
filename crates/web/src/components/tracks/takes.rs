@@ -62,7 +62,8 @@ impl Tracks {
     /// recording it named was removed out from under it); the same recording
     /// already known broken -- `Global::recording_problems`, populated the
     /// moment this recording last synced (see `RecordingUpdatedEvent::problem`
-    /// and `app.rs`) as much as by a rebuild, check, play, or repair that
+    /// and `app.rs`, worded here as a take's since a recording can sync before
+    /// any take names it) as much as by a rebuild, check, play, or repair that
     /// failed against it; or, simplest of all, a finished take whose file
     /// turned out to hold no audio at all, the same fact the take player
     /// shows on its own (93dd7ee4) but read here straight off the recording's
@@ -78,7 +79,10 @@ impl Tracks {
             .borrow()
             .get(&snippet.recording_id())
         {
-            return Some(AttrValue::from(problem.message.clone()));
+            return Some(match problem.synced {
+                Some(refusal) => self.l10n.text(synced_take_problem_key(refusal)),
+                None => AttrValue::from(problem.message.clone()),
+            });
         }
 
         if !snippet.recording && recording.frames == 0 {
@@ -977,6 +981,21 @@ fn shadow_of(at: u64, len: u64, fronts: impl Iterator<Item = (u64, u64)>) -> Vec
     }
 
     merged
+}
+
+/// What a problem the desk synced for a recording says on a take that plays
+/// it, in the take's own words: the synced message is the library row's.
+fn synced_take_problem_key(refusal: api::ActionRefusal) -> &'static str {
+    match refusal {
+        api::ActionRefusal::Removed => "tracks-take-recording-removed",
+        api::ActionRefusal::Missing => "tracks-take-file-missing",
+        api::ActionRefusal::Recording => "tracks-take-rebuild-refused-recording",
+        api::ActionRefusal::Unreadable => "tracks-take-rebuild-refused-unreadable",
+        api::ActionRefusal::Busy => "tracks-take-rebuild-refused-busy",
+        api::ActionRefusal::Stale | api::ActionRefusal::Failed => {
+            "tracks-take-rebuild-refused-failed"
+        }
+    }
 }
 
 #[cfg(test)]
