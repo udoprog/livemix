@@ -516,11 +516,12 @@ impl Mix {
         html! {
             <ContextMenu
                 icon="plus"
+                test="add-signal"
                 prompt={self.l10n.text("mix-add-signal")}
                 at={(x, y)}
                 on_close={link.callback(|()| Msg::AddMenu(None))}
             >
-                <menu-group class="segmented" data-test="add-signal">
+                <menu-group class="segmented">
                     <button
                         class="btn"
                         data-test="add-signal-audio"
