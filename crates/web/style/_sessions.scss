@@ -29,15 +29,18 @@
     min-width: 0;
 }
 
-// Quiet by opacity, not by colour: $hint-color is chosen against the panel and
-// this only ever stands on a session's own ground.
 .session-people {
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
     opacity: 0.75;
     font-weight: normal;
-    font-size: $text-sm;
+    font-size: $text-detail;
+}
+
+.session-name + .session-people {
+    margin-left: $text-gap-sm;
+    margin-right: $padding-xs;
 }
 
 .session-menu {

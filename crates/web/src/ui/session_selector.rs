@@ -238,6 +238,11 @@ impl SessionSelector {
     /// How many clients are in a session, said the same way wherever it is
     /// said: a head and a number, and nothing at all for a session nobody is
     /// in, since an empty one is the ordinary case rather than news.
+    ///
+    /// Set a little apart from the name so the head and number read as one
+    /// count rather than a run of three things, and quiet by opacity rather
+    /// than by colour: the hint colour is chosen against the panel, and this
+    /// only ever stands on a session's own ground.
     fn people(&self, count: u32) -> Html {
         if count == 0 {
             return Html::default();
