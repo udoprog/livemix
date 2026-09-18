@@ -50,10 +50,6 @@ struct Args {
     dump_session: Option<u64>,
 }
 
-/// The runtime is built here rather than by `#[tokio::main]` because shutting
-/// one down on a deadline means owning it. Dropping a runtime waits for its
-/// blocking tasks with no deadline at all, so one task that never returns is a
-/// Ctrl-C that never comes back; see the `blocking` crate.
 /// Log every panic with the thread it happened on, before the default hook runs.
 fn report_panics() {
     let default = std::panic::take_hook();
@@ -67,6 +63,11 @@ fn report_panics() {
     }));
 }
 
+/// The runtime is built here rather than by `#[tokio::main]` because shutting
+/// one down on a deadline means owning it. Dropping a runtime waits for its
+/// blocking tasks with no deadline at all, so one task that never returns is a
+/// Ctrl-C that never comes back; see the `blocking` crate.
+///
 /// Arguments are parsed before the log is started because clap answers
 /// `--version` and `--help`, and reports a bad argument, by exiting from inside
 /// `parse()`. Starting the log first means asking which build this is rotates
