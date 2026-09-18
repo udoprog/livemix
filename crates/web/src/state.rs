@@ -6405,6 +6405,66 @@ impl Global {
         });
     }
 
+    /// File a project under a folder, or under none with an empty one.
+    pub(crate) fn file_project(
+        &self,
+        project_id: api::ProjectId,
+        folder: String,
+        on_done: Callback<api::ProjectResponse>,
+    ) {
+        self.project_request(api::FileProjectRequest { project_id, folder }, on_done);
+    }
+
+    /// **Clear the timeline for a new project.** The caller is the one that
+    /// has to have warned; this is only the request/reply.
+    pub(crate) fn new_project(&self, on_done: Callback<api::ProjectResponse>) {
+        self.project_request(api::NewProjectRequest, on_done);
+    }
+
+    /// Send one request the desk answers with a [`api::ProjectResponse`],
+    /// reading a reply that will not decode as a bare refusal.
+    fn project_request<T>(&self, body: T, on_done: Callback<api::ProjectResponse>)
+    where
+        T: musli_web::api::Request + 'static,
+    {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(body)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::ProjectResponse>()) {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::UpdatingProject, error));
+                                on_done.emit(api::ProjectResponse::default());
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Forget a project. Its takes' recordings are left where they are; the
     /// desk's next reap is what notices nothing names them any more.
     pub(crate) fn remove_project(

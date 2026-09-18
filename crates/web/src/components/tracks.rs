@@ -1023,6 +1023,12 @@ pub(crate) enum Msg {
     /// Which project the desk says the timeline came from, freshly asked for.
     CurrentProject(Option<api::LibraryProject>),
     ProjectMenu(bool),
+    /// Whether starting a new project is being asked about.
+    ArmNewProject(bool),
+    NewProject,
+    NewProjectStarted(api::ProjectResponse),
+    /// Whether the window listing the projects to open is standing open.
+    OpenProjects(bool),
     /// Whether the editor's Edit menu is standing open.
     EditMenu(bool),
     /// Whether the editor's View menu is standing open.
@@ -1241,6 +1247,9 @@ pub(crate) struct Tracks {
     _projects: Listener<()>,
     project_menu: bool,
     project_anchor: NodeRef,
+    confirm_new_project: bool,
+    starting_project: bool,
+    opening_projects: bool,
     /// Whether each of the editor's other two menus is open, and the button in
     /// the bar each one stands under. The anchors are also what the prompts
     /// those menus arm hang from -- the grid spacings under View, the remove
@@ -1442,6 +1451,9 @@ impl Component for Tracks {
             _projects,
             project_menu: false,
             project_anchor: NodeRef::default(),
+            confirm_new_project: false,
+            starting_project: false,
+            opening_projects: false,
             edit_menu: false,
             edit_anchor: NodeRef::default(),
             view_menu: false,
@@ -1913,6 +1925,29 @@ impl Component for Tracks {
             }
             Msg::ProjectMenu(open) => {
                 self.project_menu = open;
+                true
+            }
+            Msg::ArmNewProject(armed) => {
+                self.project_menu = false;
+                self.confirm_new_project = armed;
+                true
+            }
+            Msg::NewProject => {
+                self.new_project(ctx);
+                true
+            }
+            Msg::NewProjectStarted(response) => {
+                self.new_project_started(ctx, response);
+                true
+            }
+            Msg::OpenProjects(open) => {
+                self.project_menu = false;
+                self.opening_projects = open;
+
+                if !open {
+                    self.ask_current_project(ctx);
+                }
+
                 true
             }
             Msg::EditMenu(open) => {

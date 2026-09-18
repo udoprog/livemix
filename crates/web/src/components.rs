@@ -128,6 +128,11 @@ pub(crate) use self::clear_solo::ClearSolo;
 mod library;
 pub(crate) use self::library::Library;
 
+pub(crate) mod folders;
+
+mod projects;
+pub(crate) use self::projects::Projects;
+
 mod moment;
 pub(crate) use self::moment::when;
 

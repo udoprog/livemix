@@ -8,13 +8,16 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use api::{ProjectId, RecordingId};
+use api::RecordingId;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{DragEvent, HtmlElement, HtmlInputElement, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::folders::{
+    Folder, FolderEditor, FolderMenu, folder_names, valid_folder_name,
+};
 use crate::components::{
     BarHost, Confirm, RelatedItem, RelatedToolbar, TextInput, track_name, when,
 };
@@ -114,19 +117,6 @@ pub(crate) enum Msg {
     FileMenu(bool),
     Reveal(RecordingId),
     Revealed(RecordingId),
-    RefreshProjects,
-    Projects(Option<api::ProjectsResponse>),
-    ArmOpenProject(Option<ProjectId>),
-    OpenProject(ProjectId),
-    BeginRenameProject(Option<ProjectId>),
-    SetProjectName(String),
-    CommitRenameProject,
-    ArmRemoveProject(Option<ProjectId>),
-    RemoveProject(ProjectId),
-    ProjectOpened(ProjectId, api::ProjectResponse),
-    ProjectRenamed(ProjectId, api::ProjectResponse),
-    ProjectRemoved(ProjectId, api::ProjectResponse),
-    TracksChanged,
 }
 
 /// **A recording being pointed at another file**, typed into its row: the
@@ -241,7 +231,6 @@ pub(crate) struct Library {
     _operations: crate::state::Listener<()>,
     _player_loading: crate::state::Listener<()>,
     _recording_problems: crate::state::Listener<()>,
-    _tracks: crate::state::Listener<crate::state::Change<api::TrackId>>,
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
     l10n: L10n,
@@ -291,18 +280,6 @@ pub(crate) struct Library {
     menu: Option<(RecordingId, (f64, f64))>,
     file_menu: bool,
     file_anchor: NodeRef,
-    _projects: crate::state::Listener<()>,
-    projects: Rc<Vec<api::LibraryProject>>,
-    projects_loading: bool,
-    projects_failed: bool,
-    editing_project: Option<ProjectId>,
-    project_name: String,
-    busy_projects: HashSet<ProjectId>,
-    confirm_open: Option<ProjectId>,
-    confirm_remove_project: Option<ProjectId>,
-    project_anchors: HashMap<ProjectId, (NodeRef, NodeRef)>,
-    project_problems: HashMap<ProjectId, AttrValue>,
-    recording: bool,
 }
 
 impl Library {
@@ -380,24 +357,13 @@ impl Library {
     /// Every folder a recording is filed under, for the filter offered above
     /// the table.
     fn folders(&self) -> Vec<String> {
-        let mut folders = self
-            .recordings
-            .iter()
-            .map(|r| r.folder.clone())
-            .filter(|folder| !folder.is_empty())
-            .collect::<Vec<_>>();
-
-        folders.extend(self.created_folders.iter().cloned());
-        folders.extend(
-            self.pending_imports
+        folder_names(
+            self.recordings
                 .iter()
-                .map(|pending| pending.folder.clone())
-                .filter(|folder| !folder.is_empty()),
-        );
-
-        folders.sort_unstable();
-        folders.dedup();
-        folders
+                .map(|r| r.folder.as_str())
+                .chain(self.pending_imports.iter().map(|p| p.folder.as_str())),
+            &self.created_folders,
+        )
     }
 
     /// The track names using one recording, for the reader who wants to know
@@ -1206,200 +1172,6 @@ impl Library {
         }
     }
 
-    /// Ask the desk for every project it holds. Called on open and whenever
-    /// the desk says one was saved, renamed or removed.
-    fn ask_projects(&mut self, ctx: &Context<Self>) {
-        self.projects_loading = true;
-        self.projects_failed = false;
-        self.global.projects(ctx.link().callback(Msg::Projects));
-    }
-
-    /// What a project is called, falling back to a placeholder rather than
-    /// drawing a row with no name at all.
-    fn project_title(&self, project: &api::LibraryProject) -> String {
-        if project.name.is_empty() {
-            self.l10n.text("library-project-unnamed").to_string()
-        } else {
-            project.name.clone()
-        }
-    }
-
-    /// Why an open did not happen, in plain words -- same shape as
-    /// [`Self::rebuild_refusal_text`], and the same reason for a fallback: a
-    /// reply this build cannot read at all arrives as a bare refusal with no
-    /// reason on it.
-    fn open_project_refusal_text(&self, refusal: Option<api::ProjectRefusal>) -> AttrValue {
-        self.l10n.text(match refusal {
-            Some(api::ProjectRefusal::Recording) => "library-project-open-refused-recording",
-            Some(api::ProjectRefusal::Missing) => "library-project-open-refused-missing",
-            Some(api::ProjectRefusal::Name) | None => "library-project-open-refused-failed",
-        })
-    }
-
-    /// **Whether any lane is still writing a take.** Read the same way the
-    /// desk reads it when it refuses an open, so the control that greys and
-    /// the refusal behind it agree about when opening is available.
-    ///
-    /// Asked once per lane change and kept, rather than asked while drawing: a
-    /// take being written reports itself many times a second, and a redraw on
-    /// each of those restarts the fade the greyed control is drawn with, so it
-    /// never arrives anywhere.
-    fn lane_is_recording(&self) -> bool {
-        self.global
-            .tracks()
-            .borrow()
-            .values()
-            .any(|track| track.snippets.values().any(|snippet| snippet.recording))
-    }
-
-    /// Why a rename did not happen, in plain words.
-    fn rename_project_refusal_text(&self, refusal: Option<api::ProjectRefusal>) -> AttrValue {
-        self.l10n.text(match refusal {
-            Some(api::ProjectRefusal::Missing) => "library-project-rename-refused-missing",
-            Some(api::ProjectRefusal::Name) => "library-project-rename-refused-name",
-            Some(api::ProjectRefusal::Recording) | None => "library-project-rename-refused-failed",
-        })
-    }
-
-    /// Why a delete did not happen, in plain words.
-    fn remove_project_refusal_text(&self, refusal: Option<api::ProjectRefusal>) -> AttrValue {
-        self.l10n.text(match refusal {
-            Some(api::ProjectRefusal::Missing) => "library-project-remove-refused-missing",
-            Some(api::ProjectRefusal::Recording) | Some(api::ProjectRefusal::Name) | None => {
-                "library-project-remove-refused-failed"
-            }
-        })
-    }
-
-    /// **Leave the reason on the row that was pressed, and say it once out
-    /// loud.** The row keeps it until that project is acted on again, so
-    /// somebody who missed the message still has somewhere to read it.
-    fn report_project_problem(&mut self, id: ProjectId, message: AttrValue) {
-        self.errors
-            .emit(Error::new(Message::UpdatingProject, message.clone()));
-        self.project_problems.insert(id, message);
-    }
-
-    /// **One saved project, and the three things you can do to it.** Opening is
-    /// behind a warning because it replaces the timeline; removing is behind
-    /// one because it cannot be taken back.
-    ///
-    /// Open greys out while any lane is writing a take, because the desk
-    /// refuses the open outright then. Saying so on the control beats letting
-    /// somebody agree to lose their unsaved timeline and only then be told no.
-    /// The refusal stays as the backstop for the press that beats the news of
-    /// a recording starting.
-    fn project_row(&self, ctx: &Context<Self>, project: &api::LibraryProject) -> Html {
-        let link = ctx.link();
-        let id = project.project_id;
-        let (open_anchor, remove_anchor) =
-            self.project_anchors.get(&id).cloned().unwrap_or_default();
-        let busy = self.busy_projects.contains(&id);
-        let recording = self.recording;
-        let open_blocked = busy || recording;
-        let open_label = self.l10n.text(if recording {
-            "library-project-open-recording"
-        } else {
-            "library-project-open"
-        });
-        let name = self.project_title(project);
-        let editing = self.editing_project == Some(id);
-        let problem = self.project_problems.get(&id).cloned();
-
-        let detail = self.l10n.msg(
-            "library-project-summary",
-            &args([
-                ("tracks", FluentValue::from(project.tracks)),
-                ("takes", FluentValue::from(project.takes)),
-                (
-                    "saved",
-                    FluentValue::from(when(project.saved, self.l10n.text("library-when-unknown"))),
-                ),
-            ]),
-        );
-
-        let open_confirm = (self.confirm_open == Some(id)).then(|| html! {
-            <Confirm
-                icon="arrow-up-tray"
-                prompt={self.l10n.msg("library-project-open-prompt", &args([("name", name.clone())]))}
-                cost={self.l10n.text("library-project-open-cost")}
-                action={self.l10n.text("library-project-open-action")}
-                anchor={open_anchor.clone()}
-                onconfirm={link.callback(move |()| Msg::OpenProject(id))}
-                oncancel={link.callback(|()| Msg::ArmOpenProject(None))}
-                test="library-project-open-confirm"
-            />
-        });
-
-        let remove_confirm = (self.confirm_remove_project == Some(id)).then(|| html! {
-            <Confirm
-                prompt={self.l10n.msg("library-project-remove-prompt", &args([("name", name.clone())]))}
-                cost={self.l10n.text("library-project-remove-cost")}
-                action={self.l10n.text("library-project-remove-action")}
-                anchor={remove_anchor.clone()}
-                onconfirm={link.callback(move |()| Msg::RemoveProject(id))}
-                oncancel={link.callback(|()| Msg::ArmRemoveProject(None))}
-                test="library-project-remove-confirm"
-            />
-        });
-
-        html! {
-            <article class="library-project-card" data-test="library-project" data-project-id={id.to_string()} key={id.to_string()}>
-                <div class="library-project-heading">
-                    <icon name="rectangle-stack" aria-hidden="true" />
-                    if editing {
-                        <form class="library-folder-editor" data-test="library-project-editor" onsubmit={link.callback(|event: SubmitEvent| { event.prevent_default(); Msg::CommitRenameProject })}>
-                            <input class="input-text" type="text" data-test="library-project-rename-field" aria-label={self.l10n.text("library-project-name")} value={self.project_name.clone()} oninput={link.callback(|event: InputEvent| Msg::SetProjectName(event.target_unchecked_into::<HtmlInputElement>().value()))} onkeydown={link.batch_callback(|event: KeyboardEvent| {
-                                if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); Some(Msg::BeginRenameProject(None)) } else { None }
-                            })} />
-                            <button type="submit" class={classes!("btn", "btn-primary", self.project_name.trim().is_empty().then_some("disabled"))} disabled={self.project_name.trim().is_empty()} data-test="library-project-rename-save" aria-label={self.l10n.text("library-project-rename-save")} title={self.l10n.text("library-project-rename-save")}><icon name="check" /></button>
-                            <button type="button" class="btn" data-test="library-project-rename-cancel" aria-label={self.l10n.text("cancel")} title={self.l10n.text("cancel")} onclick={link.callback(|_: MouseEvent| Msg::BeginRenameProject(None))}><icon name="x-mark" /></button>
-                        </form>
-                    } else {
-                        <span class="library-project-text">
-                            <span class="library-project-name" data-test="library-project-name">{name.clone()}</span>
-                            <span class="library-project-summary" data-test="library-project-summary" title={detail.clone()}>{detail}</span>
-                        </span>
-                        if let Some(problem) = problem {
-                            <ProblemMark message={problem} test="library-project-problem" />
-                        }
-                        <button ref={open_anchor.clone()} type="button" class={classes!("btn", "btn-primary", open_blocked.then_some("disabled"))} disabled={open_blocked} data-test="library-project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpenProject(Some(id)))}>
-                            {operation_icon("arrow-up-tray", busy)}
-                        </button>
-                        <button type="button" class={classes!("btn", busy.then_some("disabled"))} disabled={busy} data-test="library-project-rename" title={self.l10n.text("library-project-rename")} aria-label={self.l10n.text("library-project-rename")} onclick={link.callback(move |_: MouseEvent| Msg::BeginRenameProject(Some(id)))}>
-                            <icon name="pencil-square" />
-                        </button>
-                        <button ref={remove_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} disabled={busy} data-test="library-project-remove" title={self.l10n.text("library-project-remove")} aria-label={self.l10n.text("library-project-remove")} onclick={link.callback(move |_: MouseEvent| Msg::ArmRemoveProject(Some(id)))}>
-                            <icon name="trash" />
-                        </button>
-                    }
-                </div>
-                {open_confirm}
-                {remove_confirm}
-            </article>
-        }
-    }
-
-    /// **Projects, beside the recordings rather than instead of them.** A
-    /// project names recordings and does not hold them, so the two lists are
-    /// separate things to browse.
-    fn projects_section(&self, ctx: &Context<Self>) -> Html {
-        html! {
-            <section class="library-projects" data-test="library-projects">
-                <h2 class="library-projects-heading">{self.l10n.text("library-projects")}</h2>
-                <div class="library-list" data-test="library-projects-list">
-                    if self.projects_failed {
-                        <p class="library-empty" role="alert" data-test="library-projects-failed">{self.l10n.text("library-projects-load-failed")}</p>
-                    } else if self.projects.is_empty() {
-                        <p class="library-empty" data-test="library-projects-none">{self.l10n.text("library-projects-none")}</p>
-                    } else {
-                        {for self.projects.iter().map(|project| self.project_row(ctx, project))}
-                    }
-                </div>
-            </section>
-        }
-    }
-
     /// Where an import lands: the folder being browsed, or the unfiled heap
     /// when nothing narrows the list.
     fn import_destination(&self) -> String {
@@ -1427,11 +1199,9 @@ impl Library {
     /// making a folder and rereading a list are all things the window does.
     /// They read as list controls only because of where they sat.
     ///
-    /// Saving a project is deliberately not here. The tracks editor owns that
-    /// now: it shows the timeline a save writes and says which project the
-    /// save lands on, and this window can do neither. What stays is the
-    /// project list itself -- opening, renaming and removing -- which is this
-    /// window's own job and is already per-row.
+    /// Projects are deliberately not here. The tracks editor owns them: it
+    /// shows the timeline a save writes and an open replaces, and this window
+    /// can do neither.
     fn command_bar(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
@@ -1467,9 +1237,6 @@ impl Library {
     /// only wanted at the moment of pressing, and because a folder somebody
     /// named is as long as they made it -- which a band a docked window is
     /// only a fifth of a workspace wide has no room for.
-    ///
-    /// The two rereads name their list. Both used to say only Refresh, told
-    /// apart by which row they sat in, and there are no rows to sit in now.
     ///
     /// The rule splits acting on the library from rereading it, which is the
     /// difference between a press that changes something and one that does not.
@@ -1531,15 +1298,6 @@ impl Library {
                             vec![Msg::FileMenu(false), Msg::Refresh]
                         }),
                     ).busy(self.loading).disabled(self.loading).render()}
-                    {MenuRow::new(
-                        "library-projects-refresh",
-                        "arrow-path",
-                        self.l10n.text("library-projects-refresh-hint"),
-                        self.l10n.text("library-projects-refresh"),
-                        link.batch_callback(|_: MouseEvent| {
-                            vec![Msg::FileMenu(false), Msg::RefreshProjects]
-                        }),
-                    ).busy(self.projects_loading).disabled(self.projects_loading).render()}
                 </menu-group>
             </ContextMenu>
         }
@@ -1617,41 +1375,46 @@ impl Library {
         let link = ctx.link();
         let mut folders = vec![String::new()];
         folders.extend(self.folders());
-        folders.into_iter().map(|folder| {
-            let recordings = shown.iter().copied().filter(|recording| recording.folder == folder).collect::<Vec<_>>();
-            let pending = shown_pending.iter().copied().filter(|pending| pending.folder == folder).collect::<Vec<_>>();
-            let count = recordings.len() + pending.len();
-            let label = if folder.is_empty() { self.l10n.text("library-unfiled") } else { AttrValue::from(folder.clone()) };
-            let expanded = !self.collapsed_folders.contains(&folder);
-            let choose = folder.clone();
-            let menu = folder.clone();
-            html! {
-                <section key={folder.clone()} class={classes!("library-folder-browser", (self.filter == folder).then_some("selected"))} data-test="library-folder-item" data-folder={folder.clone()}>
-                    <div class="library-folder-heading">
-                        <button type="button" class="library-folder-toggle" data-test={if folder.is_empty() { "library-select-unfiled" } else { "library-select-folder" }} aria-expanded={expanded.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleFolder(choose.clone()))}>
-                            <icon name={if expanded { "chevron-down" } else { "chevron-right" }} />
-                            <icon name={if expanded { "folder-open" } else { "folder" }} />
-                            <span class="library-folder-label">{label}</span>
-                            <span class="library-folder-count">{count}</span>
-                        </button>
-                        if !folder.is_empty() {
-                            <button type="button" class="btn library-more" data-test="library-folder-menu" aria-label={self.l10n.text("library-folder-actions")} title={self.l10n.text("library-folder-actions")} aria-haspopup="menu" onclick={link.callback(move |event: MouseEvent| Msg::FolderMenu(Some((menu.clone(), (event.client_x() as f64, event.client_y() as f64)))))}>
-                                <icon name="ellipsis-horizontal" />
-                            </button>
-                        }
-                    </div>
-                    if expanded {
-                        <div class="library-folder-recordings">
-                            {for pending.into_iter().map(|pending| self.pending_row(ctx, pending))}
-                            {for recordings.into_iter().map(|recording| self.row(ctx, recording))}
-                            if count == 0 {
-                                <p class="library-empty">{self.l10n.text("library-folder-empty")}</p>
-                            }
-                        </div>
-                    }
-                </section>
-            }
-        }).collect()
+        folders
+            .into_iter()
+            .map(|folder| {
+                let recordings = shown
+                    .iter()
+                    .copied()
+                    .filter(|recording| recording.folder == folder)
+                    .collect::<Vec<_>>();
+                let pending = shown_pending
+                    .iter()
+                    .copied()
+                    .filter(|pending| pending.folder == folder)
+                    .collect::<Vec<_>>();
+                let count = recordings.len() + pending.len();
+                let label = if folder.is_empty() {
+                    self.l10n.text("library-unfiled")
+                } else {
+                    AttrValue::from(folder.clone())
+                };
+                let expanded = !self.collapsed_folders.contains(&folder);
+                let choose = folder.clone();
+                let menu = folder.clone();
+                html! {
+                    <Folder
+                        key={folder.clone()}
+                        test="library"
+                        folder={folder.clone()}
+                        {label}
+                        {count}
+                        {expanded}
+                        selected={self.filter == folder}
+                        ontoggle={link.callback(move |()| Msg::ToggleFolder(choose.clone()))}
+                        onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
+                    >
+                        {for pending.into_iter().map(|pending| self.pending_row(ctx, pending))}
+                        {for recordings.into_iter().map(|recording| self.row(ctx, recording))}
+                    </Folder>
+                }
+            })
+            .collect()
     }
 
     fn folder_menu(&self, ctx: &Context<Self>) -> Html {
@@ -1661,14 +1424,15 @@ impl Library {
         let rename = folder.clone();
         let remove = folder.clone();
         html! {
-            <ContextMenu at={Some(*at)} on_close={ctx.link().callback(|()| Msg::FolderMenu(None))} prompt={folder.clone()}>
-                <MenuItem test="library-rename-folder" onclick={ctx.link().callback(move |_| Msg::EditFolder(rename.clone()))}>
-                    <icon name="pencil" />{self.l10n.text("library-rename-folder")}
-                </MenuItem>
-                <MenuItem test="library-remove-folder" title={self.l10n.text("library-remove-folder-hint")} onclick={ctx.link().callback(move |_| Msg::RemoveFolder(remove.clone()))}>
-                    <icon name="folder-minus" />{self.l10n.text("library-remove-folder")}
-                </MenuItem>
-            </ContextMenu>
+            <FolderMenu
+                test="library"
+                folder={folder.clone()}
+                at={*at}
+                remove_hint={self.l10n.text("library-remove-folder-hint")}
+                onrename={ctx.link().callback(move |()| Msg::EditFolder(rename.clone()))}
+                onremove={ctx.link().callback(move |()| Msg::RemoveFolder(remove.clone()))}
+                onclose={ctx.link().callback(|()| Msg::FolderMenu(None))}
+            />
         }
     }
 
@@ -1679,14 +1443,15 @@ impl Library {
             &self.folders(),
         );
         html! {
-            <form class="library-folder-editor" data-test="library-folder-editor" onsubmit={ctx.link().callback(|event: SubmitEvent| { event.prevent_default(); Msg::CreateFolder })}>
-                <icon name="folder-plus" />
-                <input class="input-text" type="text" data-test={if self.editing_folder.is_some() { "library-folder-name" } else { "library-new-folder" }} aria-label={self.l10n.text("library-folder-name")} placeholder={self.l10n.text("library-new-folder-placeholder")} value={self.new_folder.clone()} oninput={ctx.link().callback(|event: InputEvent| Msg::SetNewFolder(event.target_unchecked_into::<HtmlInputElement>().value()))} onkeydown={ctx.link().batch_callback(|event: KeyboardEvent| {
-                    if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); Some(Msg::CancelCreateFolder) } else { None }
-                })} />
-                <button type="submit" class={classes!("btn", "btn-primary", (!valid).then_some("disabled"))} disabled={!valid} data-test="library-create-folder" aria-label={self.l10n.text("library-folder-save")} title={self.l10n.text("library-folder-save")}><icon name="check" /></button>
-                <button type="button" class="btn" data-test="library-cancel-folder" aria-label={self.l10n.text("cancel")} title={self.l10n.text("cancel")} onclick={ctx.link().callback(|_: MouseEvent| Msg::CancelCreateFolder)}><icon name="x-mark" /></button>
-            </form>
+            <FolderEditor
+                test="library"
+                renaming={self.editing_folder.is_some()}
+                value={self.new_folder.clone()}
+                {valid}
+                oninput={ctx.link().callback(Msg::SetNewFolder)}
+                onsubmit={ctx.link().callback(|()| Msg::CreateFolder)}
+                oncancel={ctx.link().callback(|()| Msg::CancelCreateFolder)}
+            />
         }
     }
 
@@ -1808,11 +1573,6 @@ fn reconcile_imports(pending: &mut Vec<PendingImport>, recordings: &[api::Librar
         .map(|recording| recording.recording_id)
         .collect::<HashSet<_>>();
     pending.retain(|import| !import_is_reconciled(&import.stage, &arrived));
-}
-
-fn valid_folder_name(name: &str, previous: Option<&str>, folders: &[String]) -> bool {
-    let name = name.trim();
-    !name.is_empty() && previous != Some(name) && !folders.iter().any(|folder| folder == name)
 }
 
 fn operation_icon(name: &'static str, busy: bool) -> Html {
@@ -2046,23 +1806,6 @@ mod import_feedback_tests {
             "and reconciles into the completed list exactly once"
         );
     }
-
-    #[test]
-    fn folder_names_do_not_allow_empty_duplicate_or_noop_edits() {
-        let folders = vec!["Session one".to_string(), "Session two".to_string()];
-        assert!(!valid_folder_name("  ", None, &folders));
-        assert!(!valid_folder_name(" Session two ", None, &folders));
-        assert!(!valid_folder_name(
-            " Session one ",
-            Some("Session one"),
-            &folders
-        ));
-        assert!(valid_folder_name(
-            " Session three ",
-            Some("Session one"),
-            &folders
-        ));
-    }
 }
 
 impl Component for Library {
@@ -2082,8 +1825,6 @@ impl Component for Library {
             _player_loading: global.on_player_loading(ctx.link().callback(|()| Msg::Changed)),
             _recording_problems: global
                 .on_recording_problems(ctx.link().callback(|()| Msg::Changed)),
-            _tracks: global.on_tracks(ctx.link().callback(|_| Msg::TracksChanged)),
-            _projects: global.on_projects(ctx.link().callback(|()| Msg::RefreshProjects)),
             global,
             _global_handle,
             l10n,
@@ -2133,20 +1874,7 @@ impl Component for Library {
             menu: None,
             file_menu: false,
             file_anchor: NodeRef::default(),
-            projects: Rc::new(Vec::new()),
-            projects_loading: false,
-            projects_failed: false,
-            editing_project: None,
-            project_name: String::new(),
-            busy_projects: HashSet::new(),
-            confirm_open: None,
-            confirm_remove_project: None,
-            project_anchors: HashMap::new(),
-            project_problems: HashMap::new(),
-            recording: false,
         };
-
-        library.recording = library.lane_is_recording();
 
         if let Some((id, _)) = library.open_windows.history_of() {
             library.expanded_history.insert(id);
@@ -2155,19 +1883,12 @@ impl Component for Library {
             library.ask_history(ctx, id);
         }
         library.ask(ctx);
-        library.ask_projects(ctx);
         library
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::Changed => true,
-            Msg::TracksChanged => {
-                let recording = self.lane_is_recording();
-                let changed = self.recording != recording;
-                self.recording = recording;
-                changed
-            }
             Msg::OperationsChanged => {
                 let ids: Vec<_> = self
                     .expanded_history
@@ -2194,131 +1915,6 @@ impl Component for Library {
                     return false;
                 }
                 self.ask(ctx);
-                true
-            }
-            Msg::RefreshProjects => {
-                self.ask_projects(ctx);
-                true
-            }
-            Msg::Projects(response) => {
-                self.projects_loading = false;
-
-                match response {
-                    Some(response) => {
-                        self.project_anchors
-                            .retain(|id, _| response.projects.iter().any(|p| p.project_id == *id));
-                        self.project_problems
-                            .retain(|id, _| response.projects.iter().any(|p| p.project_id == *id));
-
-                        for project in &response.projects {
-                            self.project_anchors.entry(project.project_id).or_default();
-                        }
-
-                        self.projects = Rc::new(response.projects);
-                        self.projects_failed = false;
-                    }
-                    None => self.projects_failed = true,
-                }
-
-                true
-            }
-            Msg::ArmOpenProject(id) => {
-                self.confirm_open = id;
-                true
-            }
-            Msg::OpenProject(id) => {
-                self.confirm_open = None;
-                self.busy_projects.insert(id);
-                self.project_problems.remove(&id);
-                self.global.open_project(
-                    id,
-                    ctx.link()
-                        .callback(move |response| Msg::ProjectOpened(id, response)),
-                );
-                true
-            }
-            Msg::BeginRenameProject(id) => {
-                self.project_name = id
-                    .and_then(|id| self.projects.iter().find(|p| p.project_id == id))
-                    .map(|p| p.name.clone())
-                    .unwrap_or_default();
-                self.editing_project = id;
-                true
-            }
-            Msg::SetProjectName(name) => {
-                self.project_name = name;
-                true
-            }
-            Msg::CommitRenameProject => {
-                let Some(id) = self.editing_project.take() else {
-                    return false;
-                };
-
-                let name = self.project_name.trim().to_owned();
-
-                if name.is_empty() {
-                    return true;
-                }
-
-                self.busy_projects.insert(id);
-                self.project_problems.remove(&id);
-                self.global.rename_project(
-                    id,
-                    name,
-                    ctx.link()
-                        .callback(move |response| Msg::ProjectRenamed(id, response)),
-                );
-                true
-            }
-            Msg::ArmRemoveProject(id) => {
-                self.confirm_remove_project = id;
-                true
-            }
-            Msg::RemoveProject(id) => {
-                self.confirm_remove_project = None;
-                self.busy_projects.insert(id);
-                self.project_problems.remove(&id);
-                self.global.remove_project(
-                    id,
-                    ctx.link()
-                        .callback(move |response| Msg::ProjectRemoved(id, response)),
-                );
-                true
-            }
-            Msg::ProjectOpened(id, response) => {
-                self.busy_projects.remove(&id);
-
-                if !response.ok {
-                    let message = self.open_project_refusal_text(response.refusal);
-                    self.report_project_problem(id, message);
-                    return true;
-                }
-
-                self.ask_projects(ctx);
-                true
-            }
-            Msg::ProjectRenamed(id, response) => {
-                self.busy_projects.remove(&id);
-
-                if !response.ok {
-                    let message = self.rename_project_refusal_text(response.refusal);
-                    self.report_project_problem(id, message);
-                    return true;
-                }
-
-                self.ask_projects(ctx);
-                true
-            }
-            Msg::ProjectRemoved(id, response) => {
-                self.busy_projects.remove(&id);
-
-                if !response.ok {
-                    let message = self.remove_project_refusal_text(response.refusal);
-                    self.report_project_problem(id, message);
-                    return true;
-                }
-
-                self.ask_projects(ctx);
                 true
             }
             Msg::Recordings(response) => {
@@ -2986,7 +2582,6 @@ impl Component for Library {
                 {self.command_bar(ctx)}
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder { {self.folder_editor(ctx)} }
-                {self.projects_section(ctx)}
                 <div class="library-list">
                     if let Some(problem) = &self.import_problem {
                         <div class="library-import-alert">

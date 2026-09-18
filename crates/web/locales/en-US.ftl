@@ -1441,9 +1441,9 @@ toolbar-clear-solo-hint = Clear all solo selections
 
 # The tracks window: the transport across the top, then a lane per track.
 tracks-empty = No tracks. Arm a mixer strip to add one.
-# The project bar above the transport: which project this is, and the two ways
-# of saving it.
-tracks-project-hint = The project you are working in. Opens saving.
+# The project bar above the transport: which project this is, starting and
+# opening one, and the two ways of saving it.
+tracks-project-hint = The project you are working in. Opens starting, opening and saving projects.
 tracks-project-none = No project
 tracks-project-unnamed = Unnamed project
 tracks-project-prompt = Project
@@ -1454,6 +1454,14 @@ tracks-project-copy-name = New project name
 tracks-project-copy-placeholder = New project name
 tracks-project-copy-save = Save
 tracks-project-save-failed = Could not save the project. Give it a name and try again.
+tracks-project-new = New project
+tracks-project-new-prompt = Start a new project?
+tracks-project-new-cost = This clears everything on the timeline. Any changes you have not saved will be lost. Saved projects and recordings are kept.
+tracks-project-new-action = New project
+tracks-project-new-recording = Stop recording before starting a new project.
+tracks-project-new-refused-recording = Stop recording before starting a new project. Starting one now would take the timeline away from the take being recorded.
+tracks-project-new-refused-failed = Could not start a new project.
+tracks-project-open = Open project
 # The Edit and View menus standing beside the project in the same bar: the
 # commands that act on the whole timeline, rather than on whatever the pointer
 # is over. The short names are what the menu row reads; the sentences beside
@@ -2464,15 +2472,8 @@ library-unfiled = Unfiled
 library-unused = Not used
 library-channels-value = { $count } ch
 library-none = No recordings yet.
-library-folder-empty = Empty folder
 library-new-folder = New folder
 library-new-folder-hint = Make a folder to file recordings into.
-library-new-folder-placeholder = Folder name
-library-folder-name = Folder name
-library-folder-save = Save folder
-library-folder-actions = Folder actions
-library-rename-folder = Rename
-library-remove-folder = Remove folder
 library-remove-folder-hint = Move recordings to Unfiled. Audio files are kept.
 library-used-on = Used on { $tracks }
 library-refresh = Refresh library
@@ -2608,42 +2609,58 @@ library-relink-refused-rate = That file has a different sample rate from this re
 library-relink-refused-busy = Something else is already being done to this recording. Try again when it finishes.
 library-relink-refused-failed = Could not copy that file into the takes folder.
 
-# Projects: a saved copy of everything on the timeline, kept beside the
-# recordings rather than among them. A project names recordings; it does not
-# hold them.
-library-projects = Projects
-library-project-name = Project name
-library-project-unnamed = Untitled project
-library-project-summary = { $tracks ->
+## Folders (folders.rs), for recordings in the library and for projects.
+
+folder-empty = Empty folder
+folder-name = Folder name
+folder-save = Save folder
+folder-actions = Folder actions
+folder-rename = Rename
+folder-remove = Remove folder
+
+## Projects (projects.rs): a saved copy of everything on the timeline, opened
+## from the tracks editor's Project menu. A project names recordings; it does
+## not hold them.
+
+projects-title = Open project
+projects-unfiled = Unfiled
+projects-folder = Folder
+projects-new-folder = New folder
+projects-new-folder-hint = Make a folder to file projects into.
+projects-remove-folder-hint = Move its projects to Unfiled. The projects are kept.
+projects-none = No projects yet. Save what is on the timeline from the Project menu and it will be listed here.
+projects-load-failed = Could not read the projects.
+projects-loading = Reading the projects...
+project-name = Project name
+project-unnamed = Untitled project
+project-summary = { $tracks ->
         [one] 1 lane
        *[other] { $tracks } lanes
     }, { $takes ->
         [one] 1 take
        *[other] { $takes } takes
     }, saved { $saved }
-library-projects-none = No projects yet. Save what is on the timeline from the tracks editor and it will be listed here.
-library-projects-refresh = Refresh projects
-library-projects-refresh-hint = Read the saved projects again from the desk.
-library-projects-load-failed = Could not read the projects.
-library-project-open = Open
-library-project-open-recording = Stop recording before opening a project.
-library-project-open-action = Open project
-library-project-open-prompt = Open { $name }?
-library-project-open-cost = This replaces everything on the timeline. Any changes you have not saved will be lost.
-library-project-rename = Rename project
-library-project-rename-save = Save the new name
-library-project-remove = Delete project
-library-project-remove-action = Delete
-library-project-remove-prompt = Delete { $name }?
-library-project-remove-cost = The project is gone for good. The recordings it used stay in the library.
-library-project-open-refused-recording = Stop recording before opening a project. Opening one now would take the timeline away from the take being recorded.
-library-project-open-refused-missing = This project is no longer here. Refresh the list to see what is.
-library-project-open-refused-failed = Could not open this project.
-library-project-rename-refused-missing = This project is no longer here. Refresh the list to see what is.
-library-project-rename-refused-name = Give the project a name before saving it.
-library-project-rename-refused-failed = Could not rename this project.
-library-project-remove-refused-missing = This project is no longer here. Refresh the list to see what is.
-library-project-remove-refused-failed = Could not delete this project.
+project-open = Open
+project-open-recording = Stop recording before opening a project.
+project-open-action = Open project
+project-open-prompt = Open { $name }?
+project-open-cost = This replaces everything on the timeline. Any changes you have not saved will be lost.
+project-rename = Rename project
+project-rename-save = Save the new name
+project-remove = Delete project
+project-remove-action = Delete
+project-remove-prompt = Delete { $name }?
+project-remove-cost = The project is gone for good. The recordings it used stay in the library.
+project-open-refused-recording = Stop recording before opening a project. Opening one now would take the timeline away from the take being recorded.
+project-open-refused-missing = This project is no longer here. Close this window and open it again to see what is.
+project-open-refused-failed = Could not open this project.
+project-rename-refused-missing = This project is no longer here. Close this window and open it again to see what is.
+project-rename-refused-name = Give the project a name before saving it.
+project-rename-refused-failed = Could not rename this project.
+project-remove-refused-missing = This project is no longer here. Close this window and open it again to see what is.
+project-remove-refused-failed = Could not delete this project.
+project-file-refused-missing = This project is no longer here. Close this window and open it again to see what is.
+project-file-refused-failed = Could not move this project to another folder.
 
 # One mapping's own window: the form the row is too narrow to hold.
 tracks-fade-in = Fade in

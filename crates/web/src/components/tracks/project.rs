@@ -1,16 +1,21 @@
-//! The bar above the editor saying which project the timeline came from, and
-//! the two ways of writing it back.
+//! The bar above the editor saying which project the timeline came from, the
+//! ways of starting another or opening a saved one, and the two ways of
+//! writing it back.
 //!
 //! Saving used to mean going to the Library and typing a name every time, even
 //! to save the same project twice. Here, Save writes over what is open without
 //! asking anything, and Save a copy is the one that asks -- which is also what
 //! Save falls back to when nothing is open, since there is then nothing to
 //! write over.
+//!
+//! Opening lives here too, in a window over the page listing every project in
+//! its folder, rather than in the Library: what an open replaces is this
+//! timeline, and this is where somebody is looking at it.
 
 use web_sys::{HtmlInputElement, MouseEvent};
 use yew::prelude::*;
 
-use crate::components::RelatedItem;
+use crate::components::{Confirm, Projects, RelatedItem};
 use crate::error::{Error, Message};
 use crate::ui::{ContextMenu, MenuItem, MenuRow};
 
@@ -54,9 +59,15 @@ impl Tracks {
         }
     }
 
-    /// The two saves and the two exports. Save says so even where it will ask
-    /// for a name first: what it means is the same either way, and a second
-    /// wording for the empty desk would only be a second thing to learn.
+    /// Starting and opening, the two saves, and the two exports. Save says so
+    /// even where it will ask for a name first: what it means is the same
+    /// either way, and a second wording for the empty desk would only be a
+    /// second thing to learn.
+    ///
+    /// New project greys out while a lane is writing a take, because the desk
+    /// refuses to clear the timeline from under it then. Open stays live: the
+    /// window it opens says the same about each project, and is still the
+    /// place to rename or file one while recording.
     ///
     /// Exporting sits under the same word because it is the same question --
     /// what leaves this desk as a file -- and Export takes is left out rather
@@ -68,6 +79,7 @@ impl Tracks {
         }
 
         let link = ctx.link();
+        let recording = self.lane_is_recording();
 
         html! {
             <ContextMenu
@@ -76,6 +88,30 @@ impl Tracks {
                 anchor={self.project_anchor.clone()}
                 on_close={link.callback(|()| Msg::ProjectMenu(false))}
             >
+                <menu-group>
+                    <MenuItem
+                        test="tracks-project-new"
+                        opens=true
+                        disabled={recording}
+                        busy={self.starting_project}
+                        title={recording.then(|| self.l10n.text("tracks-project-new-recording"))}
+                        onclick={link.callback(|_: MouseEvent| Msg::ArmNewProject(true))}
+                    >
+                        <icon name="document-plus" class="menu-glyph" />
+                        <span>{self.l10n.text("tracks-project-new")}</span>
+                    </MenuItem>
+                    <MenuItem
+                        test="tracks-project-open"
+                        opens=true
+                        onclick={link.callback(|_: MouseEvent| Msg::OpenProjects(true))}
+                    >
+                        <icon name="folder-open" class="menu-glyph" />
+                        <span>{self.l10n.text("tracks-project-open")}</span>
+                    </MenuItem>
+                </menu-group>
+
+                <separator />
+
                 <menu-group>
                     <MenuItem
                         test="tracks-project-save"
@@ -121,6 +157,92 @@ impl Tracks {
                 </menu-group>
             </ContextMenu>
         }
+    }
+
+    /// **Whether any lane is still writing a take**, which is when the desk
+    /// refuses to clear the timeline.
+    fn lane_is_recording(&self) -> bool {
+        self.global
+            .tracks()
+            .borrow()
+            .values()
+            .any(|track| track.snippets.values().any(|snippet| snippet.recording))
+    }
+
+    /// The warning before a new project, hung from the project's place in the
+    /// bar because the menu that asked for it has closed. It is asked every
+    /// time, the way opening a project asks: the desk does not know what has
+    /// changed since the last save, so it cannot tell the times it is safe
+    /// from the times it is not.
+    pub(crate) fn new_project_confirm(&self, ctx: &Context<Self>) -> Html {
+        if !self.confirm_new_project {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+
+        html! {
+            <Confirm
+                icon="document-plus"
+                prompt={self.l10n.text("tracks-project-new-prompt")}
+                cost={self.l10n.text("tracks-project-new-cost")}
+                action={self.l10n.text("tracks-project-new-action")}
+                anchor={self.project_anchor.clone()}
+                onconfirm={link.callback(|()| Msg::NewProject)}
+                oncancel={link.callback(|()| Msg::ArmNewProject(false))}
+                test="tracks-project-new-confirm"
+            />
+        }
+    }
+
+    /// The window listing the projects to open, while it is standing open.
+    pub(crate) fn projects_window(&self, ctx: &Context<Self>) -> Html {
+        if !self.opening_projects {
+            return Html::default();
+        }
+
+        html! {
+            <Projects on_close={ctx.link().callback(|()| Msg::OpenProjects(false))} />
+        }
+    }
+
+    /// Clear the timeline for a new project, once the warning was agreed to.
+    pub(crate) fn new_project(&mut self, ctx: &Context<Self>) {
+        self.confirm_new_project = false;
+
+        if self.starting_project {
+            return;
+        }
+
+        self.starting_project = true;
+
+        self.global
+            .new_project(ctx.link().callback(Msg::NewProjectStarted));
+    }
+
+    /// What came back from starting a new project: nothing to do but ask
+    /// again which project the desk is on when it worked, and say why not when
+    /// it did not.
+    pub(crate) fn new_project_started(
+        &mut self,
+        ctx: &Context<Self>,
+        response: api::ProjectResponse,
+    ) {
+        self.starting_project = false;
+
+        if !response.ok {
+            let key = match response.refusal {
+                Some(api::ProjectRefusal::Recording) => "tracks-project-new-refused-recording",
+                Some(api::ProjectRefusal::Missing) | Some(api::ProjectRefusal::Name) | None => {
+                    "tracks-project-new-refused-failed"
+                }
+            };
+
+            self.errors
+                .emit(Error::new(Message::UpdatingProject, self.l10n.text(key)));
+        }
+
+        self.ask_current_project(ctx);
     }
 
     /// The name a copy is asked for. It opens empty rather than holding the

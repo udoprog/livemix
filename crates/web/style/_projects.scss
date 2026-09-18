@@ -1,0 +1,113 @@
+@use 'variables' as *;
+@use 'mixins' as *;
+
+projects-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: $layer-overlay;
+
+    @include center;
+    padding: $padding-xl;
+
+    background: $scrim-color;
+}
+
+.projects-panel {
+    gap: 0;
+
+    width: min(44rem, 100%);
+    height: min(36rem, 100%);
+    min-height: 0;
+
+    --input-background-color: var(--overlay-color);
+    --raised-color: var(--overlay-raised-color);
+
+    background: $overlay-color;
+    border-radius: $border-radius-lg;
+    outline: none;
+
+    @include raised($lifted: true);
+
+    > header {
+        display: flex;
+        align-items: center;
+        gap: $padding;
+        padding: $padding-lg $padding-xl;
+        border-bottom: 1px solid $border-color;
+
+        h2 {
+            margin: 0;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            color: $heading-color;
+        }
+    }
+}
+
+.projects-header-glyph {
+    --icon-color: #{$primary-color};
+    width: 1.25rem;
+    height: 1.25rem;
+    flex-shrink: 0;
+}
+
+.projects-list {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: $padding;
+}
+
+.project-card {
+    min-width: 0;
+    border-radius: $border-radius-lg;
+
+    + .project-card { border-top: 1px solid $border-color; }
+}
+
+.project-heading {
+    display: flex;
+    align-items: center;
+    gap: $padding-sm;
+    min-height: 3rem;
+    padding: $padding-sm;
+
+    &:hover { background: $hover-background-color; border-radius: $border-radius-lg; }
+    > icon { --icon-color: #{$primary-color}; width: 1.1rem; height: 1.1rem; flex-shrink: 0; }
+    > .btn { min-height: 2rem; }
+    > form { flex: 1; min-width: 0; padding: 0; border-bottom: none; }
+}
+
+.project-text {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+}
+
+.project-name {
+    font-weight: 550;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.project-summary {
+    color: $hint-color;
+    font-size: $text-sm;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.project-folder {
+    flex: 0 1 9rem;
+    min-width: 5rem;
+}
+
+@media (max-width: 36rem) {
+    .project-heading { flex-wrap: wrap; }
+    .project-text { flex-basis: calc(100% - 2rem); }
+    .project-folder { flex: 1 1 auto; }
+}
