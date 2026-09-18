@@ -1430,3 +1430,133 @@ pub async fn a_help_bubble_follows_the_window_it_belongs_to(
 
     Ok(())
 }
+
+/// The title bar's own squares, the float, maximize and close buttons that
+/// every window wears whatever its page is.
+const TITLE_BUTTON: &str = ".window-title .window-btn";
+
+/// **A window's title bar and its band stand on one scale, smaller than the
+/// page's own controls, and a strip's settings keeps its band on one line at
+/// docked width.**
+///
+/// The two are one row of chrome. They used to speak four spacings between
+/// them, and the band's words were larger than the title's, so the band read
+/// as the first line of the page under it. What holds that now is a handful
+/// of shared variables, and a window that grows its own rule for any of them
+/// drifts again without anybody reading a frame. So each window asked here
+/// is read for it: every band button as tall as the title's own squares, the
+/// band's gap the title's, and the band's words smaller than the page's.
+///
+/// A strip's settings is the densest band there is, and at the width a
+/// docked window stands at it used to wrap its window menu onto a line of
+/// its own. It is the one frame where the tighter scale is the difference
+/// between one line and two, so that is asked of it by position.
+#[tracing::instrument(skip_all)]
+pub async fn a_windows_title_and_band_stand_on_one_scale(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.wait_count(CONFIG, 1).await?;
+
+    driver.open_window("toolbar-midi-monitor").await?;
+    driver.wait_count(MONITOR, 1).await?;
+    driver.wait_count(CONFIG, 1).await?;
+
+    let narrow = driver.find_one_by(CONFIG).await?;
+    driver.set_style(&narrow, "width", "320px").await?;
+    driver.set_style(&narrow, "flex", "0 0 320px").await?;
+
+    for window in [MONITOR, CONFIG] {
+        let title = driver
+            .find_first(&format!("{window} {TITLE_BUTTON}"))
+            .await?
+            .rect()
+            .await?;
+
+        let buttons = driver
+            .find_all(e2e::prelude::By::Css(&format!(
+                "{window} {WINDOW_BAND} .related-button"
+            )))
+            .await?;
+
+        ensure!(
+            !buttons.is_empty(),
+            "the {window} window's band stands no button to measure"
+        );
+
+        for button in &buttons {
+            let test = button.attr("data-test").await?;
+            let at = button.rect().await?;
+
+            ensure!(
+                (at.height - title.height).abs() < 0.5,
+                "{window}'s {test} is {} tall in the band, but the title bar's own squares are {}",
+                at.height,
+                title.height
+            );
+        }
+
+        let title_row = driver
+            .find_one_by(&format!("{window} .window-title"))
+            .await?;
+        let band = driver
+            .find_one_by(&format!("{window} {WINDOW_BAND}"))
+            .await?;
+        let body = driver
+            .find_one_by(&format!("{window} {WINDOW_BODY}"))
+            .await?;
+
+        let title_gap = title_row.css("column-gap").await?;
+        let band_gap = band.css("column-gap").await?;
+
+        ensure!(
+            title_gap == band_gap,
+            "{window}'s title bar stands its pieces {title_gap} apart, but its band {band_gap}"
+        );
+
+        let band_text = px(&band.css("font-size").await?)?;
+        let page_text = px(&body.css("font-size").await?)?;
+
+        ensure!(
+            band_text < page_text,
+            "{window}'s band speaks at {band_text}px, no smaller than the page's {page_text}px, \
+             so it reads as the page's first line rather than as chrome"
+        );
+    }
+
+    let tops = driver
+        .find_all(e2e::prelude::By::Css(&format!(
+            "{CONFIG} {WINDOW_BAND} .related-button"
+        )))
+        .await?;
+
+    let mut lines = Vec::new();
+
+    for button in &tops {
+        let y = button.rect().await?.y.round() as i64;
+
+        if !lines.contains(&y) {
+            lines.push(y);
+        }
+    }
+
+    ensure!(
+        lines.len() == 1,
+        "a strip's settings stands its band on {} lines at 320px, at {lines:?}",
+        lines.len()
+    );
+
+    Ok(())
+}
+
+/// A computed length in pixels, which is how the browser reports every one.
+fn px(value: &str) -> Result<f64> {
+    value
+        .strip_suffix("px")
+        .with_context(|| format!("{value} is no length in pixels"))?
+        .parse()
+        .with_context(|| format!("{value} is no length in pixels"))
+}

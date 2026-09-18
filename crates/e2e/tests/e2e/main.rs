@@ -415,6 +415,7 @@ e2e::harness! {
         a_help_bubble_is_held_inside_the_window_that_raised_it,
         a_band_button_is_named_by_the_words_it_shows(desk),
         a_band_menu_wears_a_caret_and_nothing_else_does,
+        a_windows_title_and_band_stand_on_one_scale(desk),
         a_help_bubble_follows_the_window_it_belongs_to,
     },
     surface::{
