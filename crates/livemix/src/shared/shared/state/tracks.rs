@@ -751,15 +751,16 @@ impl Track {
         }
     }
 
-    /// This track's configuration, as it would be stored.
+    /// This track's configuration, as it would be stored. Answers for every
+    /// field [`Track::set_config`] takes, which a test in `state` holds.
     pub(crate) fn config(&self, field: ConfigField) -> Option<Value> {
-        if let ConfigField::Height = field {
-            return (self.height > 0).then(|| Value::i64(i64::from(self.height)));
-        }
-
         let value = match field {
             ConfigField::Name => self.name.clone(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
+            ConfigField::Height => return Some(Value::i64(i64::from(self.height))),
+            ConfigField::PlaybackInsertion => {
+                return Some(Value::i64(self.playback_insertion.to_stored()));
+            }
             _ => return None,
         };
 

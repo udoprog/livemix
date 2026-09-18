@@ -1318,13 +1318,10 @@ async fn handler(
                         continue;
                     };
 
-                    // `Track::config` answers for `ConfigField::TRACK` and
-                    // nothing else; the rest of what a track stores -- its
-                    // playback point among them -- it keeps as fields of its
-                    // own, and the track's own event is what carries those.
-                    // Asking `config` for one answers None the same way an
-                    // unset colour does, so the two are told apart here rather
-                    // than by what came back.
+                    // Only `ConfigField::TRACK` travels one key at a time; the
+                    // rest of what a track stores -- its playback point among
+                    // them -- is carried by the track's own event, so that is
+                    // what a change to one of those sends.
                     if !api::ConfigField::TRACK.contains(&field) {
                         server.broadcast(track_event(track_id, track))?;
                         continue;

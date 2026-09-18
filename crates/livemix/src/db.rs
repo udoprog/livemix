@@ -2356,7 +2356,6 @@ pub(crate) fn track_value(t: &crate::shared::Track, field: ConfigField) -> Optio
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(t.order)),
         ConfigField::Insertion => Value::i64(t.insertion.to_stored()),
-        ConfigField::PlaybackInsertion => Value::i64(t.playback_insertion.to_stored()),
         ConfigField::Channels => Value::i64(i64::from(t.channels.to_bits())),
         ConfigField::FeedInsertion => Value::i64(t.feed?.insertion.to_stored()),
         ConfigField::Fold => Value::i64(t.fold.to_stored()),
