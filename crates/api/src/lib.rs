@@ -1314,6 +1314,8 @@ pub enum RawTarget {
     Bus { id: BusId },
     #[musli(Text, name = "dca")]
     Dca { id: DcaId },
+    #[musli(Text, name = "controller")]
+    Controller { id: ControllerId },
     #[musli(Text, name = "send")]
     Send { bus: BusId, port: PortId },
     #[musli(Text, name = "bus-output")]

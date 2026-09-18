@@ -759,6 +759,9 @@ pub(super) fn raw_subject(target: api::RawTarget, global: &Global, l10n: &L10n) 
             .get(&id)
             .map(|d| d.name.clone())
             .unwrap_or_else(|| id.to_string()),
+        api::RawTarget::Controller { id } => crate::components::controllers::held(global, id)
+            .map(|held| held.label(id))
+            .unwrap_or_else(|| id.to_string()),
         api::RawTarget::Send { bus, port } => format!("{} → {}", port_name(port), bus_name(bus)),
         api::RawTarget::BusOutput { bus, port } => {
             format!("{} → {}", bus_name(bus), port_name(port))
@@ -809,6 +812,7 @@ pub(super) fn raw_token(target: api::RawTarget) -> String {
         api::RawTarget::Port { id } => format!("port:{id}"),
         api::RawTarget::Bus { id } => format!("bus:{id}"),
         api::RawTarget::Dca { id } => format!("dca:{id}"),
+        api::RawTarget::Controller { id } => format!("controller:{id}"),
         api::RawTarget::Send { bus, port } => format!("send:{bus}:{port}"),
         api::RawTarget::BusOutput { bus, port } => format!("bus-out:{bus}:{port}"),
         api::RawTarget::DirectOut { from, to } => format!("direct:{from}:{to}"),

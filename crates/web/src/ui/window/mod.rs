@@ -3599,6 +3599,9 @@ mod tests {
             api::RawTarget::Dca {
                 id: api::DcaId::new(6),
             },
+            api::RawTarget::Controller {
+                id: api::ControllerId::new(13),
+            },
             api::RawTarget::Send { bus, port },
             api::RawTarget::BusOutput { bus, port },
             api::RawTarget::DirectOut {

@@ -499,6 +499,7 @@ impl Raw {
             api::RawTarget::Port { id } => self.port(id, key, value),
             api::RawTarget::Bus { id } => self.bus(id, key, value),
             api::RawTarget::Dca { id } => self.dca(id, key, value),
+            api::RawTarget::Controller { id } => self.controller(id, key, value),
             api::RawTarget::Send { bus, port } => self.send(bus, port, key, value),
             api::RawTarget::BusOutput { bus, port } => {
                 let Some(ConfigField::Channels) = ConfigField::from_key(&key) else {
@@ -532,6 +533,20 @@ impl Raw {
             api::RawTarget::Track { id } => self.track(id, key, value),
             api::RawTarget::Snippet { .. } | api::RawTarget::Recording { .. } => false,
         }
+    }
+
+    /// One controller's row, which is the single payload its whole identity is
+    /// kept in rather than a field per setting. See [`Raw::dispatch`].
+    fn controller(&self, id: api::ControllerId, key: ConfigKey, value: Option<api::Value>) -> bool {
+        if key != api::Controller::key(id) {
+            return false;
+        }
+
+        if let Some(value) = value {
+            self.global.set_config(key, value, api::Controller::SCOPE);
+        }
+
+        true
     }
 
     /// One port's row. See [`Raw::dispatch`].

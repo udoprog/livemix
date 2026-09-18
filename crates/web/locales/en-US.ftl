@@ -1242,6 +1242,12 @@ config-related-feeds-hint = Open a mixer of the strips that feed this one
 config-related-sends-hint = Open a mixer of the strips this one sends to
 config-related-rules-hint = Open the connection rules about this { $noun }
 config-related-raw-hint = Inspect this { $noun }'s stored settings
+# The controller window's second stored-settings square, which opens the row of
+# the port rather than the row of the controller standing beside it. Control
+# port is the same words the controller's own menu uses for that row, and the
+# sentence ends on them: two hints differing by a word in the middle are two
+# squares nobody can pick between.
+config-related-raw-port-hint = Inspect the stored settings of this controller's control port
 config-related-edit-hint = Open this { $noun }'s own settings
 config-related-mappings-hint = Open the mappings of this controller
 # The controller window's own, rather than strip-watch-midi, which says

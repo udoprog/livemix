@@ -1,6 +1,6 @@
 //! What one keyed table's row actually holds.
 
-use api::{ConfigField, ConfigKey, RawEntry, RawTarget, SessionId, Value};
+use api::{ConfigField, ConfigKey, Controller, RawEntry, RawTarget, SessionId, Value};
 
 use crate::db;
 use crate::shared::SharedState;
@@ -86,6 +86,12 @@ pub(crate) fn entries(
                     push(&mut out, field.key(), value);
                 }
             }
+        }
+        RawTarget::Controller { id } => {
+            let key = Controller::key(id);
+            let config = state.config().lock();
+            let value = config.get(&key)?;
+            push(&mut out, key, value.clone());
         }
         RawTarget::Send { bus, port } => {
             let buses = state.buses().lock();
