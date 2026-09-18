@@ -1468,9 +1468,13 @@ impl WindowManager {
     /// the centre rather than squeezing it to nothing, and closing them shows
     /// the centre again. Only the drawing changes: they stay docked where they
     /// were, so a page widened again puts them back.
+    ///
+    /// Until the row is measured the viewport stands in for it, or a page
+    /// opened narrow draws its side docks docked for a frame and then moves
+    /// every one of them, remounting it, the moment the measurement lands.
     fn narrowed(&self) -> bool {
-        self.row_width
-            .is_some_and(|width| too_narrow_for_docks(width, self.occupied_sides()))
+        let width = self.row_width.unwrap_or_else(|| viewport_size().0);
+        too_narrow_for_docks(width, self.occupied_sides())
     }
 
     /// Whether this window is docked at a side and drawn maximized for it, per
