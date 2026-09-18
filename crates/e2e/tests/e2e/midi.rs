@@ -724,6 +724,41 @@ pub async fn each_windows_clear_confirm_is_found_by_its_own_selector(
     Ok(())
 }
 
+/// The controller picker in a mapping's own form, and the line any picker
+/// shows in place of rows when it has none.
+const CONFIG_CONTROLLER: &str = "[data-test='midi-config-controller']";
+const SELECT_EMPTY: &str = "menu [data-test='select-empty']";
+const SELECT_OPTION: &str = "menu [data-test='select-option']";
+
+/// **A picker with nothing to offer says so**, rather than opening onto its
+/// title alone. A mapping built by hand on a desk with no controllers is one
+/// that really has nothing to pick: its controller picker has no rows at all.
+#[tracing::instrument(skip_all)]
+pub async fn an_empty_picker_says_there_is_nothing_to_choose(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(MIDI_EMPTY, 1).await?;
+
+    driver.find_one_by(MIDI_ADD).await?.click().await?;
+    driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
+
+    driver.find_one_by(CONFIG_CONTROLLER).await?.click().await?;
+    driver.wait_count(SELECT_EMPTY, 1).await?;
+    driver.wait_count(SELECT_OPTION, 0).await?;
+
+    let line = driver.find_one_by(SELECT_EMPTY).await?.text().await?;
+    ensure!(
+        line == "Nothing to choose from yet.",
+        "the empty picker said {line:?}"
+    );
+
+    Ok(())
+}
+
 /// **The transport can be learned**, which is the case the whole address
 /// vocabulary was widened for: play, stop and the arm are what somebody reaches
 /// for without looking, and looking is what a pointer costs.
