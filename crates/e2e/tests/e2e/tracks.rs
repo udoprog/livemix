@@ -10255,15 +10255,11 @@ pub async fn import_failures_mark_both_upload_surfaces(
         .find_one_by("[data-test='config-import-problem']")
         .await?;
     ensure!(config_mark.attr("title").await?.contains(INVALID_REASON));
-    press_track_import(driver).await?;
-    driver
-        .find_one_by(CONFIG_FILE)
-        .await?
-        .send_keys(&invalid.display().to_string())
-        .await?;
-    driver
-        .wait_count("[data-test='config-import-problem']", 1)
-        .await?;
+    // A second identical failure cannot show a second mark: `import_problem` is an
+    // Option, and config.rs's own `repeated_config_import_failure_does_not_
+    // duplicate_state` already holds that natively. What only a browser shows is
+    // the mark coming BACK for a fresh failure, so the success goes first and the
+    // retry is asserted as a rise rather than as the count already on screen.
     press_track_import(driver).await?;
     driver
         .find_one_by(CONFIG_FILE)
@@ -10272,6 +10268,15 @@ pub async fn import_failures_mark_both_upload_surfaces(
         .await?;
     driver
         .wait_count("[data-test='config-import-problem']", 0)
+        .await?;
+    press_track_import(driver).await?;
+    driver
+        .find_one_by(CONFIG_FILE)
+        .await?
+        .send_keys(&invalid.display().to_string())
+        .await?;
+    driver
+        .wait_count("[data-test='config-import-problem']", 1)
         .await?;
 
     driver.open_window(LIBRARY).await?;
