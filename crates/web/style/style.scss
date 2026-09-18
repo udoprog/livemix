@@ -547,15 +547,15 @@ toggle.toolbar-item {
 }
 
 .window-tabs {
-    flex: 0 1 auto;
+    flex: 1 1 0;
+    min-width: 0;
     gap: $bar-gap;
     overflow-x: auto;
     scrollbar-width: none;
 
     > .tab {
         cursor: grab;
-        flex: 0 1 auto;
-        min-width: 0;
+        flex: none;
         height: $bar-control;
         padding: 0 $padding;
         border-radius: $border-radius;
@@ -581,6 +581,18 @@ toggle.toolbar-item {
 
         &.tab-dragging {
             @include carried;
+        }
+    }
+
+    &.tabs-front-named > .tab:not(.active),
+    &.tabs-glyphs > .tab {
+        justify-content: center;
+        width: $bar-control;
+        padding: 0;
+
+        > .tab-text,
+        > .tab-close {
+            display: none;
         }
     }
 }

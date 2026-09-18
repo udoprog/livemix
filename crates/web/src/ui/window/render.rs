@@ -1062,8 +1062,18 @@ impl WindowManager {
             tabs.extend(ghost);
         }
 
+        let front = front.or_else(|| stack.first().copied())?;
+        let fit = self.tab_rows.get(&front).map(|row| row.fit());
+
+        let strip = self.strip_ref(front);
+
         Some(html! {
-            <row class="window-tabs center" role="tablist">
+            <row
+                ref={strip.clone()}
+                class={classes!("window-tabs", "center", fit.and_then(|fit| fit.class()))}
+                role="tablist"
+                onwheel={super::tab_fit::onwheel(strip)}
+            >
                 { for tabs }
             </row>
         })

@@ -94,6 +94,9 @@ use geometry::{
 
 mod layout;
 
+mod tab_fit;
+use tab_fit::{Settle, TabRow};
+
 mod player;
 pub(crate) use player::PlayerItem;
 use player::PlayerOpen;
@@ -983,6 +986,7 @@ pub(crate) enum Msg {
     ShowWindowMenu(api::WindowId, MouseEvent),
     OpenWindowMenu(api::WindowId),
     HideWindowMenu,
+    RefitTabs,
     CloseOthers(api::WindowId),
     Close(WindowKind),
     WebSocketError(ws::Error),
@@ -1057,6 +1061,10 @@ pub(crate) struct WindowManager {
     windows: Windows,
     window_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
     tab_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
+    /// Each row of tabs, by the window that is up in its box.
+    strip_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
+    /// How far each row of tabs has given way; see [`tab_fit`].
+    tab_rows: HashMap<api::WindowId, TabRow>,
     title_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
     menu_refs: RefCell<HashMap<api::WindowId, NodeRef>>,
     /// One persistent, lazily-created `.window-body` element per window,
@@ -1240,6 +1248,37 @@ impl WindowManager {
 
     fn tab_ref(&self, id: api::WindowId) -> NodeRef {
         self.tab_refs.borrow_mut().entry(id).or_default().clone()
+    }
+
+    fn strip_ref(&self, front: api::WindowId) -> NodeRef {
+        self.strip_refs
+            .borrow_mut()
+            .entry(front)
+            .or_default()
+            .clone()
+    }
+
+    /// Look at every drawn row of tabs and let it give way a step if it
+    /// overflows; see [`tab_fit`].
+    fn fit_tabs(&mut self, ctx: &Context<Self>) {
+        self.strip_refs
+            .borrow_mut()
+            .retain(|_, node| node.get().is_some());
+
+        let strips = self.strip_refs.borrow();
+        self.tab_rows.retain(|front, _| strips.contains_key(front));
+
+        let mut redraw = false;
+
+        for (front, node) in strips.iter() {
+            let on_resize = ctx.link().callback(|_: f64| Msg::RefitTabs);
+            let row = self.tab_rows.entry(*front).or_insert_with(TabRow::new);
+            redraw |= row.look(node, on_resize) == Settle::Redraw;
+        }
+
+        if redraw {
+            ctx.link().send_message(Msg::RefitTabs);
+        }
     }
 
     /// One window's titlebar, which is what a drop offering to make a tab group
@@ -2111,6 +2150,8 @@ impl Component for WindowManager {
             windows: default.windows,
             window_refs: RefCell::new(HashMap::new()),
             tab_refs: RefCell::new(HashMap::new()),
+            strip_refs: RefCell::new(HashMap::new()),
+            tab_rows: HashMap::new(),
             title_refs: RefCell::new(HashMap::new()),
             menu_refs: RefCell::new(HashMap::new()),
             body_hosts: RefCell::new(HashMap::new()),
@@ -2182,6 +2223,8 @@ impl Component for WindowManager {
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
+        self.fit_tabs(ctx);
+
         if !first_render {
             return;
         }
@@ -3084,6 +3127,7 @@ impl Component for WindowManager {
                 true
             }
             Msg::HideWindowMenu => self.window_menu.take().is_some(),
+            Msg::RefitTabs => true,
             Msg::WebSocketError(error) => {
                 self.errors.emit(Error::from(error));
                 false

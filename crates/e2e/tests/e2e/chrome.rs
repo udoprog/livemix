@@ -1605,6 +1605,18 @@ pub async fn a_tab_keeps_its_glyph_and_its_name_whole_or_gone(
 
     tabs_hold(driver, "a docked box 242px wide").await?;
 
+    let strip = driver
+        .find_one_by(&format!("{STACKED} .window-tabs"))
+        .await?;
+    let travel: f64 = strip.prop("scrollWidth").await?.parse()?;
+    let room: f64 = strip.prop("clientWidth").await?.parse()?;
+
+    ensure!(
+        travel > room,
+        "eight glyphs fit a docked box 242px wide, {travel}px in {room}px, so nothing here \
+         asks the row to scroll"
+    );
+
     driver.set_window_size(640, 900).await?;
 
     driver
@@ -1619,11 +1631,62 @@ pub async fn a_tab_keeps_its_glyph_and_its_name_whole_or_gone(
 
     tabs_hold(driver, "a box filling a browser 640px wide").await?;
 
+    let named = names_shown(driver).await?;
+
+    ensure!(
+        named == ["mix:"],
+        "filling a browser 640px wide, the names shown are {named:?}, where only the \
+         tab that is up, the second mixer, has room for its own"
+    );
+
     driver.set_window_size(DOCKED.0, DOCKED.1).await?;
 
     tabs_hold(driver, "a box filling the whole browser").await?;
 
+    let named = names_shown(driver).await?;
+
+    ensure!(
+        named.len() == 8,
+        "filling the whole browser, only {named:?} of eight tabs show their names"
+    );
+
     Ok(())
+}
+
+/// The keys of the crowded box's tabs whose names are shown, cut after the
+/// colon for the ones a key alone would not name.
+async fn names_shown(driver: &TestDriver) -> Result<Vec<String>> {
+    let tabs = driver
+        .find_all(e2e::prelude::By::Css(&format!(
+            "{STACKED} .window-tabs > .tab"
+        )))
+        .await?;
+
+    let mut named = Vec::new();
+
+    for tab in &tabs {
+        let key = tab.attr("data-tab").await?;
+
+        let shown = driver
+            .find_one_by(&format!(
+                "{STACKED} .window-tabs > .tab[data-tab='{key}'] > .tab-text"
+            ))
+            .await?
+            .rect()
+            .await?
+            .width;
+
+        if shown > 0.5 {
+            let short = match key.split_once(':') {
+                Some((kind, _)) => format!("{kind}:"),
+                None => key,
+            };
+
+            named.push(short);
+        }
+    }
+
+    Ok(named)
 }
 
 /// Wait for the crowded box's tabs to settle into a shape that holds, and say
