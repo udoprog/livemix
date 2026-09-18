@@ -594,6 +594,7 @@ tracks-undo = Undo the last edit
 tracks-redo = Redo the last edit
 
 strip-watch-midi = Show this channel's MIDI messages in Traffic
+strip-watch-midi-bus = Show this bus's MIDI messages in Traffic
 strip-watch-midi-on = Watch in Traffic
 strip-watch-midi-off = Stop watching
 
@@ -1256,7 +1257,7 @@ config-related-raw-port-hint = Inspect the stored settings of this controller's 
 config-related-edit-hint = Open this { $noun }'s own settings
 config-related-mappings-hint = Open the mappings of this controller
 # The controller window's own, rather than strip-watch-midi, which says
-# "channel" for the strip menu and the port windows that share it.
+# "channel" or "bus" for the strip menu and the windows that share it.
 config-related-monitor-hint = Show this controller's MIDI messages in Traffic
 config-name = Name
 config-carries = Carries

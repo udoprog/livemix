@@ -2049,7 +2049,7 @@ impl Component for Strip {
             MenuRow::new(
                 "watch-midi",
                 WindowKind::MidiMonitor(None).icon(),
-                self.l10n.text("strip-watch-midi"),
+                self.l10n.text(watch_hint(watching)),
                 self.l10n.text(match watched {
                     true => "strip-watch-midi-off",
                     false => "strip-watch-midi-on",
@@ -3132,5 +3132,15 @@ impl StripPress {
             .icon(self.icon)
             .active(self.active)
             .onclick(self.onclick.clone())
+    }
+}
+
+/// **What a watch press says it listens to**: a channel for a port, a bus for
+/// a bus. A send or a direct strip watches the channel at its source, so it
+/// says channel too.
+pub(crate) fn watch_hint(watching: api::MidiWatchTarget) -> &'static str {
+    match watching {
+        api::MidiWatchTarget::Port { .. } => "strip-watch-midi",
+        api::MidiWatchTarget::Bus { .. } => "strip-watch-midi-bus",
     }
 }

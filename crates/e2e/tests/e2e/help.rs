@@ -1703,6 +1703,61 @@ pub async fn a_controller_windows_squares_name_the_controller_and_its_port(
     Ok(())
 }
 
+/// A bus that carries messages, made from the mixer's add-bus press.
+const ADD_BUS: &str = "[data-test='add-bus']";
+const ADD_MIDI: &str = "[data-test='add-signal-midi']";
+const MIDI_BUS_MENU: &str =
+    "strip[data-target-type='bus'][data-signal='midi'] [data-test='strip-menu']";
+
+/// The watch row of a strip's menu and the watch square of a settings window.
+const WATCH_ROW: &str = "[data-test='watch-midi']";
+const WATCH_SQUARE: &str = "config-related-watch";
+
+/// What the watch says on a bus, and what it says on a channel.
+const WATCHES_THE_BUS: &str = "Show this bus's MIDI messages in Traffic";
+
+/// **A bus's watch press calls the bus a bus**, in the strip's menu and on the
+/// bus's own settings window alike. The sentence was shared with a channel's
+/// and said "this channel" on a bus too, which is not what a bus is called
+/// anywhere else.
+#[tracing::instrument(skip_all)]
+pub async fn a_buss_watch_press_calls_it_a_bus(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_BUS).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
+    driver.wait_count(MIDI_BUS_MENU, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.context_press_nth(MIDI_BUS_MENU, 0).await?;
+    driver.wait_count(WATCH_ROW, 1).await?;
+
+    let row = driver.find_one_by(WATCH_ROW).await?.attr("title").await?;
+
+    ensure!(
+        row == WATCHES_THE_BUS,
+        "a bus's menu watch row says {row:?} rather than {WATCHES_THE_BUS:?}"
+    );
+
+    driver.press_key(Key::Escape).await?;
+    driver.strip_menu(MIDI_BUS_MENU, 0, "config").await?;
+    driver.wait_count(CONFIG_WINDOW, 1).await?;
+
+    let square = hint_of(driver, WATCH_SQUARE).await?;
+
+    ensure!(
+        square == WATCHES_THE_BUS,
+        "a bus window's watch square says {square:?} rather than {WATCHES_THE_BUS:?}"
+    );
+
+    Ok(())
+}
+
 /// The File button in a settings window's band, which is a menu rather than a
 /// press, and what its two menus say.
 const FILE: &str = "config-file";

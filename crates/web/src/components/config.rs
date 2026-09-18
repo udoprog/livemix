@@ -15,7 +15,7 @@ use crate::components::{
     NumberField, Point, ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Select,
     StripKey, StripLayoutConfig, TapSelect, TemplateView, Toggle, Wired, capture_offers,
     channel_name, channel_short_name, controllers, feed_choices, form, nodes, player_feed_past_tap,
-    point_has_audio, strip_source_name, tap_width,
+    point_has_audio, strip, strip_source_name, tap_width,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
@@ -2023,7 +2023,7 @@ impl Config {
             RelatedItem {
                 test: "config-related-watch",
                 icon: WindowKind::MidiMonitor(None).icon(),
-                tooltip: self.l10n.text("strip-watch-midi").into(),
+                tooltip: self.l10n.text(strip::watch_hint(watching)).into(),
                 onpress: Callback::from(move |_: MouseEvent| {
                     let key = api::MidiWatch::key(watching);
 
@@ -2100,8 +2100,8 @@ impl Config {
         };
 
         // Only a controller window stands this, so it says controller. The
-        // watch toggle above shares `strip-watch-midi` with the strip menu,
-        // whose subject is a channel.
+        // watch toggle above shares its sentence with the strip menu, which
+        // names a channel or a bus; see `strip::watch_hint`.
         let monitor = |subject: api::MidiSubject| {
             let open_windows = self.open_windows.clone();
             let window = WindowKind::MidiMonitor(Some(subject));
