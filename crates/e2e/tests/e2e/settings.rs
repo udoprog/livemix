@@ -979,8 +979,8 @@ pub async fn a_satellite_is_stored_and_waits_for_a_restart(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.choose(SETTINGS_TAB, SERVER_PAGE).await?;
 
-    driver.wait_count(SERVER_APPLY, 0).await?;
     wait_pressed(driver, false).await?;
+    driver.wait_count(SERVER_APPLY, 0).await?;
 
     driver.find_one_by(SATELLITE).await?.click().await?;
 

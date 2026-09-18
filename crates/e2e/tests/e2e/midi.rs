@@ -1825,6 +1825,9 @@ pub async fn a_udp_address_that_cannot_be_opened_says_so(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.choose(SETTINGS_TAB, NETWORK_PAGE).await?;
 
+    driver
+        .wait_count(&format!("{UDP_PORT}:disabled"), 1)
+        .await?;
     driver.wait_count(UDP_UNBOUND, 0).await?;
 
     driver.find_one_by(UDP).await?.click().await?;

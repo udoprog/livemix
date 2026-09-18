@@ -127,6 +127,7 @@ pub async fn a_grid_can_be_any_interval_in_seconds(
     driver.open_window(TRACKS_ENTRY).await?;
 
     driver.find_one_by(GRID_BUTTON).await?.click().await?;
+    driver.wait_count(GRID_SPACING, 1).await?;
     driver.wait_count(GRID_STOP, 0).await?;
 
     driver.press_nth(GRID_SPACING, 0).await?;

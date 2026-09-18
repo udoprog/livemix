@@ -34,6 +34,10 @@ pub async fn the_analyzer_opens_when_a_strip_is_analyzed(
     driver.wait_count(PORT_STRIP, 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
+    ensure!(
+        !driver.find_one_by(PORT_ANALYZE).await?.pressed().await?,
+        "a new strip's analyzer press is already on"
+    );
     driver.wait_count(RTA_WINDOW, 0).await?;
 
     driver.find_one_by(PORT_ANALYZE).await?.click().await?;
