@@ -1956,7 +1956,8 @@ const MENU_ROW: &str = "menu:not(.page-menu) menu-item:not(.menu-form)";
 ///
 /// The strip's menu also carries a record button, polarity and knobs, which
 /// keep the page's control sizes so they stay easy to hit, and that is asked
-/// of the record button here too.
+/// of the record button here too. Its section headings speak at the page's
+/// small text, which is smaller than the rows but no smaller than anywhere else.
 #[tracing::instrument(skip_all)]
 pub async fn every_menu_speaks_at_the_bands_size(
     driver: &mut TestDriver,
@@ -1981,6 +1982,7 @@ pub async fn every_menu_speaks_at_the_bands_size(
     driver.context_press_nth(PORT_MENU, 0).await?;
     driver.wait_count("menu [data-test='config']", 1).await?;
     menu_rows_stand_on_the_band(driver, "a strip's menu", &band_text, band_button).await?;
+    menu_labels_speak_small(driver, "a strip's menu").await?;
 
     let record = driver
         .find_one_by("menu [data-test='strip-arm']")
@@ -2007,6 +2009,34 @@ pub async fn every_menu_speaks_at_the_bands_size(
         .await?;
     menu_rows_stand_on_the_band(driver, "a picker", &band_text, band_button).await?;
     driver.close_menu().await?;
+
+    Ok(())
+}
+
+/// The page's small text, which a menu's section headings speak at although
+/// the menu's own rows are larger.
+const SMALL_TEXT: &str = "12px";
+
+/// Every section heading of whatever menus are up at the page's small text.
+async fn menu_labels_speak_small(driver: &TestDriver, what: &str) -> Result<()> {
+    let labels = driver
+        .find_all(e2e::prelude::By::Css("menu menu-label"))
+        .await?;
+
+    ensure!(
+        !labels.is_empty(),
+        "{what} stands no section heading to measure"
+    );
+
+    for label in &labels {
+        let text = label.css("font-size").await?;
+        let name = label.text().await?;
+
+        ensure!(
+            text == SMALL_TEXT,
+            "{what}'s {name:?} heading speaks at {text}, not the page's small {SMALL_TEXT}"
+        );
+    }
 
     Ok(())
 }
