@@ -427,7 +427,6 @@ impl ControlMenu {
                 <ContextMenu
                     key={address.to_string()}
                     icon="arrows-pointing-out"
-                    class="control-menu"
                     prompt={self.l10n.text("control-midi-range")}
                     label={label}
                     {help}
@@ -466,7 +465,6 @@ impl ControlMenu {
             <ContextMenu
                 key={address.to_string()}
                 icon="squares-2x2"
-                class="control-menu"
                 test="control-menu"
                 prompt={self.l10n.text("control-menu")}
                 label={label}

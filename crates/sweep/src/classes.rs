@@ -37,11 +37,6 @@ const ALLOWED: &[(&str, &str)] = &[
          beside it",
     ),
     (
-        "control-menu",
-        "a test hook: `menu.control-menu` is how the surface reaches its own \
-         menu",
-    ),
-    (
         "form-actions",
         "the only class on its element (`settings.rs`), so the name is the \
          element's identity rather than a spare word",
