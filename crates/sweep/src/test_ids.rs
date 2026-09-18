@@ -35,13 +35,6 @@ const SHARED: &[(&str, &[&str], &str)] = &[
          lane head or note editor it sits in",
     ),
     (
-        "record",
-        &["src/components/strip.rs", "src/components/transport.rs"],
-        "a strip's own arm and the transport's record, each read by e2e only \
-         under its strip, menu or transport container; whether the strip's \
-         should be renamed is a question of its own, not settled here",
-    ),
-    (
         "solo",
         &["src/components/strip.rs", "src/components/tracks/lane.rs"],
         "the same switch on a mixer strip and on a track's lane head, like mute",

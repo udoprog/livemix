@@ -88,7 +88,7 @@ const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu'
 async fn arm(driver: &TestDriver, index: usize) -> Result<()> {
     driver.context_press_nth(STRIP_MENU, index).await?;
     driver
-        .press_nth("menu block[data-test='record']", 0)
+        .press_nth("menu block[data-test='strip-arm']", 0)
         .await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count("menu", 0).await
@@ -6359,7 +6359,7 @@ async fn set_gate(driver: &mut TestDriver, gate: Gate, open: bool) -> Result<()>
             driver.windows_run("toolbar-mixers", "mixers-open").await?;
             driver.context_press_nth(MIDI_BUS_MENU, 0).await?;
             driver
-                .press_nth("menu block[data-test='record']", 0)
+                .press_nth("menu block[data-test='strip-arm']", 0)
                 .await?;
             driver.press_key(Key::Escape).await?;
             driver.wait_count("menu", 0).await?;
@@ -6565,7 +6565,7 @@ pub async fn capture_rejects_lane_removal(driver: &mut TestDriver, _: &mut Sessi
     driver.context_press_nth(MIDI_BUS_MENU, 0).await?;
     ensure!(
         !driver
-            .find_one_by("menu block[data-test='record']")
+            .find_one_by("menu block[data-test='strip-arm']")
             .await?
             .pressed()
             .await?,
@@ -6721,7 +6721,7 @@ async fn bare_midi_lane(driver: &mut TestDriver) -> Result<()> {
     // strip it is on is the only difference.
     driver.context_press_nth(MIDI_BUS_MENU, 0).await?;
     driver
-        .press_nth("menu block[data-test='record']", 0)
+        .press_nth("menu block[data-test='strip-arm']", 0)
         .await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count("menu", 0).await?;
@@ -7353,7 +7353,7 @@ pub async fn a_bus_lane_capture_picker_changes_and_restores_every_kind(
         .context_press_nth("strip[data-target-type='bus'] [data-test='strip-menu']", 0)
         .await?;
     driver
-        .press_nth("menu block[data-test='record']", 0)
+        .press_nth("menu block[data-test='strip-arm']", 0)
         .await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count("menu", 0).await?;

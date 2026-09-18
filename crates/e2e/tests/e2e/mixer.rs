@@ -2511,7 +2511,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
         "sends",
         "polarity",
         "rotary",
-        "record",
+        "strip-arm",
     ];
 
     /// The tap point, which is drawn as the settings widget in a menu rather
@@ -3035,7 +3035,7 @@ pub async fn the_arrows_walk_a_menu_by_rows_not_by_buttons(
 const A_STRIP: &str = "strip[data-target-type='port']";
 const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 const STRIP_ROWS: &str = "strip[data-target-type='port'] .strip-row";
-const ON_STRIP_ARM: &str = "strip[data-target-type='port'] block[data-test='record']";
+const ON_STRIP_ARM: &str = "strip[data-target-type='port'] block[data-test='strip-arm']";
 const ON_STRIP_POLARITY: &str = "strip[data-target-type='port'] block[data-test='polarity']";
 const ON_STRIP_ROTARY: &str = "strip[data-target-type='port'] [data-test='rotary']";
 const STRIP_WIDTH: &str = "[data-test='config-width']";
@@ -3363,7 +3363,7 @@ pub async fn a_part_left_off_the_strip_is_still_in_its_menu(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const IN_MENU_ARM: &str = "menu block[data-test='record']";
+    const IN_MENU_ARM: &str = "menu block[data-test='strip-arm']";
     const IN_MENU_POLARITY: &str = "menu block[data-test='polarity']";
     const IN_MENU_ROTARY: &str = "menu [data-test='rotary']";
 

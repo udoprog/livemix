@@ -2205,7 +2205,7 @@ impl Component for Strip {
                 nothing_reaches.clone()
             };
 
-            Block::new("record", "record", title)
+            Block::new("record", "strip-arm", title)
                 .icon("record-circle")
                 .pressed(record && usable)
                 .unavailable(!usable)
