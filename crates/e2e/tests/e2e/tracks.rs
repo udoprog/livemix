@@ -10392,19 +10392,6 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
         .await?;
     ensure!(!first.is_empty(), "the library row's mark names no reason");
 
-    // Retrying the identical failure must not add a second mark.
-    driver.find_one_by(LIBRARY_REBUILD).await?.click().await?;
-    driver.wait_count(LIBRARY_PROBLEM, 1).await?;
-    let second = driver
-        .find_one_by(LIBRARY_PROBLEM)
-        .await?
-        .attr("title")
-        .await?;
-    ensure!(
-        second == first,
-        "the same failure read differently on a retry: {first:?} then {second:?}"
-    );
-
     // **A failed check (245e219a) marks the row the same way**, through the
     // same shared store: the library's check button used to leave nothing
     // but a tooltip on the check button itself.
@@ -10415,6 +10402,20 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
         .await?;
     driver.wait_count("menu", 1).await?;
     driver.find_one_by(LIBRARY_CHECK).await?.click().await?;
+    // The row is already marked, so its count answers nothing about whether the
+    // check ran -- waiting for the mark to carry the check's own wording is what
+    // does. Only then does the count staying at 1 say the mark was replaced
+    // rather than added to.
+    driver
+        .wait_until("the mark to name the failed check instead", async || {
+            Ok(driver
+                .find_one_by(LIBRARY_PROBLEM)
+                .await?
+                .attr("title")
+                .await?
+                != first)
+        })
+        .await?;
     driver.wait_count(LIBRARY_PROBLEM, 1).await?;
     let checked = driver
         .find_one_by(LIBRARY_PROBLEM)
@@ -10425,6 +10426,22 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
         !checked.is_empty(),
         "the library row's mark names no reason after a failed check"
     );
+
+    // Retrying the identical failure must not add a second mark. Pressed after
+    // the check so the wording has to come back to the rebuild's own, which is
+    // the only thing that says the retry was attempted at all.
+    driver.find_one_by(LIBRARY_REBUILD).await?.click().await?;
+    driver
+        .wait_until("the mark to name the failed rebuild again", async || {
+            Ok(driver
+                .find_one_by(LIBRARY_PROBLEM)
+                .await?
+                .attr("title")
+                .await?
+                == first)
+        })
+        .await?;
+    driver.wait_count(LIBRARY_PROBLEM, 1).await?;
 
     driver.find_one_by(LIBRARY_PROBLEM).await?.click().await?;
     driver.wait_count("[data-window='library']", 1).await?;
