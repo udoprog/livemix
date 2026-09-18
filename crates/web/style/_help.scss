@@ -42,6 +42,11 @@ help-overlay {
     }
 }
 
+.help-answers {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
 .help-search {
     flex: 0 0 auto;
 

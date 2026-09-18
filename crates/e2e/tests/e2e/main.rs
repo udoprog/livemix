@@ -642,6 +642,7 @@ e2e::harness! {
         the_introduction_is_shown_over_the_workspace(tutorial),
         closing_is_for_now_and_answering_is_for_good(tutorial),
         the_introduction_can_be_asked_for_again(tutorial),
+        the_introductions_answers_fit_a_phone_narrow_page(tutorial),
         the_manual_is_a_rail_of_pages_that_link_to_each_other(tutorial),
         control_surface_help_is_reached_from_the_rail_links_and_search(tutorial),
         a_search_crosses_the_manual_and_marks_what_it_found(tutorial),

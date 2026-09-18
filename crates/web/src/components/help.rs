@@ -30,7 +30,9 @@ const STANDING_ABOVE: f64 = 44.0 * 16.0;
 /// **The manual is read beside its rail, or over it.** Which one is a matter of
 /// how much room the panel actually got, not of what asked for it: the same
 /// pages, the same names, the same keys, standing where there is room for them
-/// and folded into one button where there is not.
+/// and folded into one button where there is not. The answers along the
+/// bottom wrap onto a further line when they do not fit, since a squeezed
+/// button cuts its own label off.
 #[function_component]
 pub(crate) fn Help(props: &Props) -> Html {
     let l10n = use_ctx::<L10n>();
@@ -386,7 +388,7 @@ pub(crate) fn Help(props: &Props) -> Html {
                     </help-body>
                 </row>
 
-                <row class="center">
+                <row class="center help-answers">
                     {pager}
 
                     <span class="fill" />

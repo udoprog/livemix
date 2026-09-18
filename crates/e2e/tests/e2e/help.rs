@@ -149,6 +149,62 @@ pub async fn the_introduction_can_be_asked_for_again(
     Ok(())
 }
 
+/// A page as narrow as a phone held upright, which is narrower than either
+/// browser will open a window.
+const PHONE: f64 = 320.0;
+
+/// **At a phone-narrow page both answers to the introduction stay on screen,
+/// with nothing cut off either label.**
+/// The page is held to the width, and so is the overlay, since a fixed overlay
+/// spans the window rather than the page.
+#[tracing::instrument(skip_all)]
+pub async fn the_introductions_answers_fit_a_phone_narrow_page(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(HELP, 1).await?;
+
+    let page = driver.find_one_by("html").await?;
+    driver
+        .set_style(&page, "width", &format!("{PHONE}px"))
+        .await?;
+
+    let overlay = driver.find_one_by(HELP).await?;
+    driver
+        .set_style(&overlay, "width", &format!("{PHONE}px"))
+        .await?;
+
+    let width = overlay.rect().await?.width;
+
+    ensure!(
+        (width - PHONE).abs() < 1.0,
+        "the overlay came out {width}px wide when held to {PHONE}px"
+    );
+
+    for answer in [DONE, LATER] {
+        let button = driver.find_one_by(answer).await?;
+        let rect = button.rect().await?;
+
+        ensure!(
+            rect.x >= -0.5 && rect.x + rect.width <= width + 0.5,
+            "{answer} runs {}..{} on a {width}px page",
+            rect.x,
+            rect.x + rect.width
+        );
+
+        let whole = button.prop("scrollWidth").await?.parse::<f64>()?;
+        let shown = button.prop("clientWidth").await?.parse::<f64>()?;
+
+        ensure!(
+            whole <= shown,
+            "{answer} shows {shown}px of a {whole}px label on a {width}px page"
+        );
+    }
+
+    Ok(())
+}
+
 /// The rail down the side of the manual: a standing `<menu>` of pages where the
 /// panel is wide enough for one, and one button with the pages behind it where
 /// it is not. Either way there is exactly one of it, so a count says the manual
