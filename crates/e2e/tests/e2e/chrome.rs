@@ -1560,3 +1560,177 @@ fn px(value: &str) -> Result<f64> {
         .parse()
         .with_context(|| format!("{value} is no length in pixels"))
 }
+
+/// The box of windows the test crowds, eight of them taking turns behind one
+/// row of tabs.
+const STACKED: &str = ".window:has(.window-tabs > [data-tab='tracks'])";
+
+/// **A tab never gives up its glyph, and its name is shown whole or not at
+/// all.**
+///
+/// A row of tabs used to share out whatever room it had, so in a narrow box
+/// every tab shrank past its own glyph and the glyphs piled up on each other,
+/// and in a wide one every name was cut to a letter and an ellipsis, which
+/// names nothing. The row now gives way in steps: every name, then only the
+/// name of the window that is up, then glyphs alone, and when even the glyphs
+/// do not fit it scrolls sideways, keeping the tab that is up in sight.
+///
+/// Asked of a box of eight at the width a docked window stands at, and
+/// again filling a small browser, where the names no longer all fit.
+#[tracing::instrument(skip_all)]
+pub async fn a_tab_keeps_its_glyph_and_its_name_whole_or_gone(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    for window in [
+        "toolbar-midi-monitor",
+        "toolbar-tracks",
+        "toolbar-routing",
+        "toolbar-rules",
+        "toolbar-controllers",
+        "toolbar-logs",
+    ] {
+        driver.open_window(window).await?;
+    }
+
+    driver.add_mixer().await?;
+    driver.wait_count(TABS, 8).await?;
+    driver.wait_count(STACKED, 1).await?;
+
+    let window = driver.find_one_by(STACKED).await?;
+    driver.set_style(&window, "width", "242px").await?;
+    driver.set_style(&window, "flex", "0 0 242px").await?;
+
+    tabs_hold(driver, "a docked box 242px wide").await?;
+
+    driver.set_window_size(640, 900).await?;
+
+    driver
+        .find_one_by(&format!("{STACKED} [data-test='window-maximize']"))
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count(&format!("{STACKED}.window-maximized"), 1)
+        .await?;
+
+    tabs_hold(driver, "a box filling a browser 640px wide").await?;
+
+    driver.set_window_size(DOCKED.0, DOCKED.1).await?;
+
+    tabs_hold(driver, "a box filling the whole browser").await?;
+
+    Ok(())
+}
+
+/// Wait for the crowded box's tabs to settle into a shape that holds, and say
+/// what is wrong with them if they never do.
+async fn tabs_hold(driver: &TestDriver, what: &str) -> Result<()> {
+    let mut wrong = None;
+
+    let settled = driver
+        .wait_until(format!("the tabs of {what} to hold"), async || {
+            wrong = tab_trouble(driver).await?;
+            Ok(wrong.is_none())
+        })
+        .await;
+
+    if let Some(wrong) = wrong {
+        bail!("in {what}, {wrong}");
+    }
+
+    settled
+}
+
+/// What is wrong with the crowded box's row of tabs, if anything.
+async fn tab_trouble(driver: &TestDriver) -> Result<Option<String>> {
+    let strip = driver
+        .find_one_by(&format!("{STACKED} .window-tabs"))
+        .await?
+        .rect()
+        .await?;
+
+    let tabs = driver
+        .find_all(e2e::prelude::By::Css(&format!(
+            "{STACKED} .window-tabs > .tab"
+        )))
+        .await?;
+
+    let mut before = None::<(String, f64)>;
+
+    for tab in &tabs {
+        let key = tab.attr("data-tab").await?;
+        let at = tab.rect().await?;
+        let tab_of = format!("{STACKED} .window-tabs > .tab[data-tab='{key}']");
+
+        let glyph = driver
+            .find_one_by(&format!("{tab_of} > icon"))
+            .await?
+            .rect()
+            .await?;
+
+        if glyph.width + 0.5 < glyph.height {
+            return Ok(Some(format!(
+                "the {key} tab's glyph is squeezed to {} wide, {} tall",
+                glyph.width, glyph.height
+            )));
+        }
+
+        if glyph.x + 0.5 < at.x || glyph.x + glyph.width > at.x + at.width + 0.5 {
+            return Ok(Some(format!(
+                "the {key} tab is {} wide, narrower than the glyph standing in it",
+                at.width
+            )));
+        }
+
+        if let Some((left, right)) = &before
+            && at.x + 0.5 < *right
+        {
+            return Ok(Some(format!(
+                "the {key} tab starts at {}, inside the {left} tab ending at {right}",
+                at.x
+            )));
+        }
+
+        before = Some((key.clone(), at.x + at.width));
+
+        let text = driver.find_one_by(&format!("{tab_of} > .tab-text")).await?;
+        let shown = text.rect().await?.width;
+
+        if shown > 0.5 {
+            let whole: f64 = text
+                .prop("scrollWidth")
+                .await?
+                .parse()
+                .context("a tab's name has no width of its own")?;
+
+            if shown + 0.5 < whole {
+                return Ok(Some(format!(
+                    "the {key} tab's name is cut to {shown}px of its {whole}px: {:?}",
+                    text.text().await?
+                )));
+            }
+        }
+    }
+
+    let up = driver
+        .find_one_by(&format!("{STACKED} .window-tabs > .tab.active"))
+        .await?
+        .rect()
+        .await?;
+
+    if up.x + 0.5 < strip.x || up.x + up.width > strip.x + strip.width + 0.5 {
+        return Ok(Some(format!(
+            "the tab that is up stands at {}..{}, outside the row's {}..{}",
+            up.x,
+            up.x + up.width,
+            strip.x,
+            strip.x + strip.width
+        )));
+    }
+
+    Ok(None)
+}
