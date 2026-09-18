@@ -338,6 +338,9 @@ pub async fn the_chain_takes_the_spare_height_and_not_the_fader(
     Ok(())
 }
 
+/// **A short strip's filled chain stays usable.** While it is arranged the
+/// chain grows and the mixer scrolls to its last slot; put away, it scrolls
+/// in its own box.
 #[tracing::instrument(skip_all)]
 pub async fn short_strips_keep_a_usable_plugin_rail(
     driver: &mut TestDriver,
@@ -389,6 +392,17 @@ pub async fn short_strips_keep_a_usable_plugin_rail(
         driver.find_one_by(EQ_PICK).await?.click().await?;
         driver.wait_count(BUS_SLOT, placed + 1).await?;
     }
+
+    let groups = driver.find_one_by(".groups").await?;
+    let slots = driver.find_all(By::Css(BUS_SLOT)).await?;
+    let last = slots.last().context("last plugin")?;
+    last.scroll_into_view().await?;
+    inside_vertically(last, &groups).await?;
+
+    driver.find_one_by(BUS_FX).await?.click().await?;
+    driver
+        .wait_count("strip[data-target-type='bus'] .chain.adding", 0)
+        .await?;
 
     let rail = driver
         .find_one_by("strip[data-target-type='bus'] .chain")
