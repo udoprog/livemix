@@ -4,6 +4,7 @@
 //! the variable `directories_next` reads there and nowhere else.
 #![cfg(target_os = "linux")]
 
+use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -57,4 +58,61 @@ fn a_bad_argument_is_reported_without_a_log_being_opened() {
     );
 
     assert!(!home.path().join("livemix").exists());
+}
+
+/// **Dumping a session is a question too, and it is asked from further in.**
+/// `--dump-session` returns from `run()` instead of exiting inside clap's parse,
+/// so parsing before the log is started never reaches it and it has to be named
+/// a query in its own right. Until it was, one dump pushed every kept run down a
+/// slot, dropped the oldest and truncated the file the running desk was writing
+/// to -- the record somebody dumps a session in order to go and read.
+#[test]
+fn dumping_a_session_leaves_the_kept_logs_alone() {
+    let home = tempfile::tempdir().expect("a temporary directory");
+    let logs = home.path().join("livemix").join("logs");
+    fs::create_dir_all(&logs).expect("a log directory");
+
+    let mut seeded = Vec::new();
+
+    for name in [
+        "livemix.log",
+        "livemix.1.log",
+        "livemix.2.log",
+        "livemix.3.log",
+        "livemix.4.log",
+        "livemix.5.log",
+    ] {
+        let path = logs.join(name);
+        let body = format!("{name} as it was");
+        fs::write(&path, &body).expect("seeding a kept run");
+        seeded.push((path, body));
+    }
+
+    let db = home.path().join("desk.db");
+    let db = db.to_str().expect("a database path that is UTF-8");
+
+    let output = run(home.path(), &["--db", db, "--dump-session", "1"]);
+
+    assert!(
+        output.status.success(),
+        "--dump-session must answer and exit 0, got {:?}",
+        output.status
+    );
+
+    for (path, body) in &seeded {
+        assert_eq!(
+            fs::read_to_string(path).ok().as_deref(),
+            Some(body.as_str()),
+            "{} must come through a dump untouched",
+            path.display()
+        );
+    }
+
+    assert_eq!(
+        fs::read_dir(&logs)
+            .expect("reading the log directory")
+            .count(),
+        seeded.len(),
+        "a dump must not add a log either"
+    );
 }
