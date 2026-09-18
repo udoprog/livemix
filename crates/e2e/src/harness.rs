@@ -150,10 +150,8 @@ impl Suite {
                 seconds => Some(Duration::from_secs(u64::from(seconds))),
             };
 
-            Some(crate::run_lock::acquire(
-                &crate::dist::workspace_root()?,
-                wait,
-            )?)
+            let directory = crate::run_lock::directory(options.lock)?;
+            crate::run_lock::acquire(directory.as_deref(), wait)?
         };
 
         let picked = match (options.last_session, options.session.as_deref()) {
@@ -972,10 +970,25 @@ struct Options {
     #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_TIMEOUT)]
     timeout: u16,
 
-    /// How long to wait for another runner in this project to finish. Zero
-    /// waits for ever.
+    /// How long to wait for another runner holding the same lock to finish.
+    /// Zero waits for ever.
     #[arg(long, value_name = "SECONDS", default_value_t = DEFAULT_LOCK_WAIT)]
     lock_wait: u16,
+
+    /// Which other runs this one is held apart from: `target` for the ones
+    /// sharing its build directory, `project` for every worktree of this Git
+    /// project, `none` for nothing.
+    ///
+    /// `project` is what every run took before 2026-09-18, and the hazard it
+    /// was guarding was never the tests: ports are taken rather than agreed,
+    /// browser profiles and downloads are per session, and the desk opens no
+    /// audio or MIDI device. It guarded the files a run writes -- `e2e-dist`,
+    /// `e2e-sessions`, the fetched driver -- and those all live under the build
+    /// directory, which `target` is. Ask for `project` to keep two cold `trunk`
+    /// builds off the machine at once, or when a wasm-bindgen bump leaves them
+    /// racing to fill the shared `~/.cache/trunk` for the first time.
+    #[arg(long, value_name = "SCOPE", default_value = "target")]
+    lock: crate::run_lock::Scope,
 
     #[arg(long, hide = true)]
     nocapture: bool,
