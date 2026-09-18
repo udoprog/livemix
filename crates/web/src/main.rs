@@ -16,6 +16,7 @@ mod query;
 mod session;
 mod state;
 mod stored;
+mod test_ids;
 mod theme;
 mod toolbar;
 mod travel;

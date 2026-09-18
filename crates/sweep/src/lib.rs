@@ -2,9 +2,10 @@
 //! a class the markup writes that no rule styles and a rule that styles a
 //! class the markup does not write, a localized string the code asks for that
 //! the catalog does not define and one the catalog defines that nothing asks
-//! for. Both are pure reading - they are handed the directories to walk and
+//! for. A third reads one way only: a test id two different files write. All
+//! are pure reading - they are handed the directories to walk and
 //! report what they found, so that one body of code answers both
-//! `cargo test -p web` and `cargo run -p tools -- check-classes`.
+//! `cargo test -p web` and `cargo run -p tools -- check-...`.
 //!
 //! Nothing here panics and nothing asserts. A sweep that cannot finish says so
 //! as an error, because the caller that has somewhere to print it is the binary
@@ -18,7 +19,9 @@ mod classes;
 mod colours;
 mod l10n;
 mod sources;
+mod test_ids;
 
 pub use self::classes::{Classes, check_classes};
 pub use self::colours::{Colours, check_colours};
 pub use self::l10n::{Strings, asked_for, check_l10n, keys};
+pub use self::test_ids::{TestIds, check_test_ids};

@@ -76,6 +76,9 @@ enum Command {
     /// Report every localized key the code asks for and the catalog has not
     /// got, and every key the catalog has that nothing asks for.
     CheckL10n,
+    /// Report every test id two different files write that the allowance
+    /// list does not answer for, and every allowance nothing shares any more.
+    CheckTestIds,
 }
 
 fn main() -> Result<()> {
@@ -107,6 +110,7 @@ fn main() -> Result<()> {
         }
         Some(Command::CheckClasses) => check_classes(&root)?,
         Some(Command::CheckL10n) => check_l10n(&root)?,
+        Some(Command::CheckTestIds) => check_test_ids(&root)?,
     }
 
     Ok(())
@@ -447,6 +451,38 @@ fn check_classes(root: &Path) -> Result<()> {
     }
 
     println!("Nothing dangling.");
+    Ok(())
+}
+
+/// The test id sweep with somewhere to print. The verdict is the one
+/// `web::test_ids` asserts; what this adds is the files behind each finding.
+fn check_test_ids(root: &Path) -> Result<()> {
+    let report = sweep::check_test_ids(&root.join(WEB_SRC_DIR))?;
+
+    println!(
+        "{} test ids written, in {} places.",
+        report.written, report.writes
+    );
+
+    for (id, files) in &report.shared {
+        println!("{id} is written by {}", files.join(", "));
+    }
+
+    for id in &report.unneeded {
+        println!("{id} is on the allowance list and no two files write it any more");
+    }
+
+    if !report.is_clean() {
+        bail!(
+            "{} test ids more than one file writes, and {} allowances nothing needs. \
+             Rename one side, give the id an entry on the allowance list with a \
+             reason, or take the entry off.",
+            report.shared.len(),
+            report.unneeded.len(),
+        );
+    }
+
+    println!("No test id is shared.");
     Ok(())
 }
 
