@@ -5468,6 +5468,10 @@ pub async fn a_sweep_draws_the_marquee_it_is_picking_by(
 /// the pointer is cancelled under it, which is what a browser does when the
 /// gesture is taken away mid-drag, and the mouse-up that eventually arrives must
 /// not put the mark back.
+///
+/// The pane then sweeps again and draws a band, which is the proof the mouse-up
+/// did arrive: a button still held from the first sweep cannot be pressed a
+/// second time, so the second sweep would never begin.
 #[tracing::instrument(skip_all)]
 pub async fn a_cancelled_sweep_takes_its_marquee_with_it(
     driver: &mut TestDriver,
@@ -5484,6 +5488,12 @@ pub async fn a_cancelled_sweep_takes_its_marquee_with_it(
 
     driver.wait_count(EDITOR_BAND, 0).await?;
     driver.wait_count(LANE_BAND, 0).await?;
+
+    driver.drop_held().await?;
+    driver.wait_count(EDITOR_BAND, 0).await?;
+
+    sweep_the_pane(driver).await?;
+    driver.wait_count(EDITOR_BAND, 1).await?;
 
     driver.drop_held().await?;
     driver.wait_count(EDITOR_BAND, 0).await?;
