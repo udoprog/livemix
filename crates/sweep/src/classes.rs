@@ -42,11 +42,6 @@ const ALLOWED: &[(&str, &str)] = &[
          element's identity rather than a spare word",
     ),
     (
-        "demo-band",
-        "the only class on its element (`demo.rs`); `.demo-bands` lays the \
-         children out from the container",
-    ),
-    (
         "open",
         "a test hook: `dsp.rs` counts `.expander.open` at 0, 1 and 2",
     ),
@@ -190,12 +185,17 @@ pub struct Classes {
     /// because deleting the block that opens with the first is what actually
     /// takes it out.
     pub dead: Vec<(String, String)>,
+    /// The allowances nothing needs: an entry on the allowance list naming a
+    /// class no markup writes. An allowance only ever answers for a written
+    /// class, so once the last writer goes the entry and its reason are all
+    /// that is left, and nothing else would say so.
+    pub unneeded: Vec<String>,
 }
 
 impl Classes {
     /// Whether the sweep found nothing to answer for, in either direction.
     pub fn is_clean(&self) -> bool {
-        self.unaccounted.is_empty() && self.dead.is_empty()
+        self.unaccounted.is_empty() && self.dead.is_empty() && self.unneeded.is_empty()
     }
 }
 
@@ -250,6 +250,12 @@ pub fn check_classes(style_dir: &Path, src_dir: &Path) -> Result<Classes> {
     let bound = bound_classes(src_dir)?;
     let dead = dead(&sites, &written, &bound, &templates, &generated, &e2e);
 
+    let unneeded = ALLOWED
+        .iter()
+        .filter(|(class, _)| !written.contains_key(*class))
+        .map(|(class, _)| (*class).to_owned())
+        .collect::<Vec<_>>();
+
     let unaccounted = written
         .into_iter()
         .filter(|(class, _)| {
@@ -272,6 +278,7 @@ pub fn check_classes(style_dir: &Path, src_dir: &Path) -> Result<Classes> {
         styled: styled.len() + generated.len(),
         unaccounted,
         dead,
+        unneeded,
     })
 }
 

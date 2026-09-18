@@ -415,17 +415,22 @@ fn check_classes(root: &Path) -> Result<()> {
         println!("{at}: {selector} is a rule and nothing writes it");
     }
 
+    for class in &report.unneeded {
+        println!("{class} is on the allowance list and nothing writes it");
+    }
+
     for (call, at) in &colours.legacy {
         println!("{at}: {call} hands a custom property to a legacy call; use theme.alpha()");
     }
 
     if !report.is_clean() || !colours.is_clean() {
         bail!(
-            "{} classes nothing accounts for, {} rules nothing writes, and {} legacy \
-             colour calls. Give one a rule or a writer, an entry on the allowance list \
-             with a reason, or delete it.",
+            "{} classes nothing accounts for, {} rules nothing writes, {} allowances \
+             nothing needs, and {} legacy colour calls. Give one a rule or a writer, an \
+             entry on the allowance list with a reason, or delete it.",
             report.unaccounted.len(),
             report.dead.len(),
+            report.unneeded.len(),
             colours.legacy.len()
         );
     }

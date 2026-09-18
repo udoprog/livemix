@@ -71,4 +71,20 @@ mod tests {
              entry on the allowance list with a reason, or delete the rule",
         );
     }
+
+    /// **And every allowance answers for a class the markup still writes.**
+    /// The list is consulted only for a written class, so an entry whose class
+    /// lost its last writer never fails anything by itself - it just sits
+    /// there with a reason nobody checks.
+    #[test]
+    fn every_allowance_is_for_a_written_class() {
+        let report = classes();
+
+        assert!(
+            report.unneeded.is_empty(),
+            "allowances nothing needs: {:?} - nothing writes the class any \
+             more, so take the entry off the allowance list",
+            report.unneeded,
+        );
+    }
 }

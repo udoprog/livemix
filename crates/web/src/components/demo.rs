@@ -648,7 +648,6 @@ fn MidiBandsDemo() -> Html {
                         html! {
                             <Channel
                                 key={n}
-                                class="demo-band"
                                 source={SampleSource::Port(id)}
                                 midi={signal.is_midi()}
                             >
