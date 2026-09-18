@@ -46,6 +46,9 @@
 }
 
 .chain-slot-glyph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     height: 80%;
     aspect-ratio: 1;
     opacity: 1;
