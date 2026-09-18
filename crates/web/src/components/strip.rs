@@ -2553,6 +2553,9 @@ impl Component for Strip {
                 }
             });
 
+            // While arranging, the widened gaps grow the chain's row rather
+            // than scroll the chain: a classic scrollbar would take its width
+            // from every slot and cut the tags short.
             html! {
                 <>
                     {col_with(

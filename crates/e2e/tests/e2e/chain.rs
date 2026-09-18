@@ -262,6 +262,50 @@ pub async fn a_chain_slot_draws_its_whole_tag(
     Ok(())
 }
 
+/// **Arranging a chain grows it rather than scrolling it.** Opening the chain
+/// for arranging widens every gap between its slots, and in a short window that
+/// used to overrun the chain's box. Chrome then drew a scrollbar inside the
+/// strip that took a quarter of its width from every slot and cut the tags
+/// short again. Headless Firefox draws its scrollbars over the content and never
+/// narrows a slot, so the tags alone cannot show it here: the box is held to
+/// not scroll at all.
+#[tracing::instrument(skip_all)]
+pub async fn arranging_a_chain_grows_it_rather_than_scroll(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SHORT: (u32, u32) = (1280, 700);
+    const KINDS: [&str; 3] = ["builtin:compressor", EQ, "builtin:compressor"];
+    const ARRANGED: &str = "strip[data-target-type='port'] .chain.adding";
+
+    driver.wait_page("page-mix").await?;
+    driver.set_window_size(SHORT.0, SHORT.1).await?;
+    add_input(driver).await?;
+
+    driver.press_nth(PORT_FX, 0).await?;
+
+    for (n, kind) in KINDS.into_iter().enumerate() {
+        driver.press_nth(GAP, 0).await?;
+        let pick = format!("[data-test='plugin-pick'][data-kind='{kind}']");
+        driver.wait_count(&pick, 1).await?;
+        driver.find_one_by(&pick).await?.click().await?;
+        driver
+            .wait_count("[data-test='plugin-slot']", n + 1)
+            .await?;
+    }
+
+    let chain = driver.find_one_by(ARRANGED).await?;
+    let shown = chain.prop("clientHeight").await?.parse::<f64>()?;
+    let whole = chain.prop("scrollHeight").await?.parse::<f64>()?;
+    ensure!(
+        whole <= shown,
+        "the chain being arranged scrolls: {shown}px of its {whole}px are shown"
+    );
+
+    tags_drawn_whole(driver, "while the chain is arranged").await?;
+    Ok(())
+}
+
 /// **A plugin given a width of its own has to be wired to the strip.** Following
 /// the strip there is one crossing each way and the in-chain switch already is
 /// it; at a width of its own there is a choice, so the crossings are drawn.
