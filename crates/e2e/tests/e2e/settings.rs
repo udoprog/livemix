@@ -1312,21 +1312,26 @@ pub async fn the_toolbar_fits_a_phone_narrow_page(
     Ok(())
 }
 
-/// **At a phone-narrow page a window docked on the right stays on screen**,
-/// close button and all. The dock's least width is the width of a phone, so
-/// it used to take all of that and leave the page's own padding and the gap to
-/// the centre hanging off the right edge, where the hidden overflow cut the
-/// close button in half.
+/// **At a phone-narrow page a window that would dock at the side opens
+/// maximized over the mixer instead**, and closing it shows the mixer again.
+/// A side dock and a usable mixer cannot both fit that wide, and a docked one
+/// used to take the whole page and leave the mixer zero wide.
+///
+/// The arrangement is left as it was: widening the page puts the window back
+/// in its dock, and narrowing it again maximizes it again, which is a phone
+/// being turned on its side and back.
 ///
 /// The page is held narrow by the width of `html` rather than of the browser,
-/// as for the toolbar above; the dock is laid out in the page, so it is squeezed
-/// exactly as a real phone would squeeze it.
+/// as for the toolbar above; the workspace is laid out in the page, so it is
+/// squeezed exactly as a real phone would squeeze it.
 #[tracing::instrument(skip_all)]
-pub async fn a_window_docked_right_fits_a_phone_narrow_page(
+pub async fn a_side_window_opens_maximized_on_a_phone_narrow_page(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
     const WINDOW: &str = "[data-window='settings']";
+    const MIX: &str = "[data-window^='mix:']";
+    const SIDE_DOCKS: &str = ".window-dock-left, .window-dock-right";
 
     driver.wait_page("page-mix").await?;
 
@@ -1344,11 +1349,11 @@ pub async fn a_window_docked_right_fits_a_phone_narrow_page(
 
     driver.open_window(SETTINGS_ENTRY).await?;
     driver
-        .wait_count(&format!("{RIGHT_DOCK} > .window{WINDOW}"), 1)
+        .wait_count(&format!("{WINDOW}.window-maximized"), 1)
         .await?;
+    driver.wait_count(SIDE_DOCKS, 0).await?;
 
     for (what, selector) in [
-        ("the dock", RIGHT_DOCK.to_owned()),
         ("the window", WINDOW.to_owned()),
         (
             "the close button",
@@ -1364,6 +1369,36 @@ pub async fn a_window_docked_right_fits_a_phone_narrow_page(
             rect.x + rect.width
         );
     }
+
+    driver.set_style(&page, "width", "").await?;
+    driver
+        .wait_count(&format!("{RIGHT_DOCK} > .window{WINDOW}"), 1)
+        .await?;
+    driver.wait_count(".window-maximized", 0).await?;
+
+    driver
+        .set_style(&page, "width", &format!("{PHONE}px"))
+        .await?;
+    driver
+        .wait_count(&format!("{WINDOW}.window-maximized"), 1)
+        .await?;
+    driver.wait_count(SIDE_DOCKS, 0).await?;
+
+    driver
+        .find_one_by(&format!("{WINDOW} [data-test='window-close']"))
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(WINDOW, 0).await?;
+    driver.wait_count(".window-maximized", 0).await?;
+
+    let mix = driver.find_one_by(MIX).await?.rect().await?;
+
+    ensure!(
+        mix.width >= width / 2.0,
+        "the mixer came back {}px wide on a {width}px page",
+        mix.width
+    );
 
     Ok(())
 }

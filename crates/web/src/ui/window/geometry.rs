@@ -277,6 +277,11 @@ pub(super) const MIN_FLOATING_WIDTH: f64 = 352.0;
 pub(super) const MIN_FLOATING_HEIGHT: f64 = 192.0;
 pub(super) const MIN_DOCK_WIDTH: f64 = 320.0;
 const MIN_MAIN_WIDTH: f64 = 240.0;
+
+/// The workspace's own padding, on each side, and the gap it leaves between a
+/// side dock and the centre. Both are `$padding` in the stylesheet.
+const WORKSPACE_PADDING: f64 = 6.0;
+const DOCK_GAP: f64 = 6.0;
 pub(super) const DRAG_THRESHOLD: f64 = 3.0;
 
 /// `MouseEvent::button` for the middle button, which closes a tab.
@@ -326,6 +331,16 @@ pub(super) fn resized_dock(
     };
 
     (start_percent + moved / width * 100.0).clamp(minimum, maximum)
+}
+
+/// Whether a workspace `width` wide, padding included, is too narrow to stand
+/// `sides` side docks at their least width beside a centre that can still be
+/// used. One side needs 578px and both need 904px; below that a side dock can
+/// only be had by taking the centre's width, so its windows are shown
+/// maximized instead.
+pub(super) fn too_narrow_for_docks(width: f64, sides: usize) -> bool {
+    let needed = sides as f64 * (MIN_DOCK_WIDTH + DOCK_GAP) + MIN_MAIN_WIDTH;
+    sides > 0 && width < needed + 2.0 * WORKSPACE_PADDING
 }
 
 /// How a side dock is divided between the stacks in it, as percentages in the

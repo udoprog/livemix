@@ -51,10 +51,9 @@ async fn resize(session: &Session, snippet_id: api::SnippetId, len: u64) -> Resu
     result
 }
 
-/// **Close the config window `import_take_of` leaves open.** A docked lane is
-/// only ~320px wide in this suite, and at that width the open config window
-/// -- not the tracks pane -- is what gets the space (see
-/// `a_take_covered_by_the_one_in_front_is_shadowed`'s own note on this).
+/// **Close the config window `import_take_of` leaves open.** It takes width
+/// from the tracks pane beside it, and at a phone-narrow page is drawn
+/// maximized over it.
 async fn close_import_config(driver: &TestDriver) -> Result<()> {
     driver
         .find_one_by("[data-window='config'] [data-test='window-close']")
@@ -869,12 +868,21 @@ pub async fn a_waveform_canvas_covered_at_mount_still_matches_its_box(
 
     driver.snapshot("waveform-canvas-uncovered").await?;
 
-    // The one path that can leave `css_size` at zero while the box ends up
+    // The path that used to leave `css_size` at zero while the box ends up
     // real, which is the shape of the sighting: `SizeWatch`'s observer drops
     // every report of a zero-sized box, so a canvas that mounts with no width
-    // is measured only if a later report arrives. Docked at 320px an open
-    // config window -- not the tracks pane -- is what gets the width (see
-    // `close_import_config`), so mounting in that state is how to reach it.
+    // is measured only if a later report arrives. A config window docked at
+    // 320px once took all the width from the tracks pane; it is now drawn
+    // maximized over the pane instead, so the lane mounts covered at its full
+    // width, and this checks it is still measured once uncovered. Settings is
+    // put away first, since at 320px it too is maximized over the lane head.
+    driver
+        .find_one_by("[data-window='settings'] [data-test='window-close']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count("[data-window='settings']", 0).await?;
+
     driver.set_window_size(320, 700).await?;
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;

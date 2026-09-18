@@ -34,7 +34,7 @@ use crate::state::{
 };
 use crate::theme::ThemeConfig;
 use crate::toolbar::ToolbarConfig;
-use crate::ui::{ContextMenu, MenuItem, TakeFolder, TakeLocation, Ticker, now_ms};
+use crate::ui::{ContextMenu, MenuItem, SizeWatch, TakeFolder, TakeLocation, Ticker, now_ms};
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
 /// content in [`WindowManager::view`]) to host another panel.
@@ -89,7 +89,7 @@ use geometry::{
     MIN_DOCK_WIDTH, MIN_FLOATING_HEIGHT, MIN_FLOATING_WIDTH, Resize, ResizeEdges, SECONDARY_BUTTON,
     StackResize, Windows, bring_to_front, decode_dock, dock_insertion_index, dock_window_at,
     docked_ids, encode_dock, new_window_id, order_in_stack, resized_dock, resized_stack,
-    sort_for_render, stack_shares, viewport_size,
+    sort_for_render, stack_shares, too_narrow_for_docks, viewport_size,
 };
 
 mod layout;
@@ -945,6 +945,7 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     Changed,
     ViewportResized,
+    WorkspaceResized(f64),
     SetOpenWindows(OpenWindows),
     SetMixView(MixView),
     SetSurfaceView(SurfaceView),
@@ -1107,6 +1108,10 @@ pub(crate) struct WindowManager {
     on_settings_tab: Callback<SettingsTab>,
     on_reset_layout: Callback<()>,
     row_ref: NodeRef,
+    /// How wide the workspace row is, once it has been measured. What decides
+    /// whether a side dock is drawn at all; see [`WindowManager::narrowed`].
+    row_width: Option<f64>,
+    row_size: SizeWatch,
     dock_widths: [f64; 2],
     layout_payload: Option<api::Value>,
     stored: RefCell<HashMap<api::WindowId, api::Value>>,
@@ -1447,6 +1452,31 @@ impl WindowManager {
         }
 
         stacks.into_iter().map(|(_, stack)| stack).collect()
+    }
+
+    /// How many of the two side docks have a window docked in them, whether or
+    /// not they are being drawn.
+    fn occupied_sides(&self) -> usize {
+        [DockSide::Left, DockSide::Right]
+            .into_iter()
+            .filter(|side| !self.docked_stacks(*side, None).is_empty())
+            .count()
+    }
+
+    /// **Whether the workspace is too narrow for its side docks**, as on a
+    /// phone. The windows docked at the sides are then drawn maximized over
+    /// the centre rather than squeezing it to nothing, and closing them shows
+    /// the centre again. Only the drawing changes: they stay docked where they
+    /// were, so a page widened again puts them back.
+    fn narrowed(&self) -> bool {
+        self.row_width
+            .is_some_and(|width| too_narrow_for_docks(width, self.occupied_sides()))
+    }
+
+    /// Whether this window is docked at a side and drawn maximized for it, per
+    /// [`WindowManager::narrowed`].
+    fn shown_narrowed(&self, ui: &WinUi) -> bool {
+        !ui.floating && !ui.maximized && ui.dock.width_index().is_some() && self.narrowed()
     }
 
     /// The window showing in a stack, which is whichever of them was last
@@ -2170,6 +2200,8 @@ impl Component for WindowManager {
             on_settings_tab: link.callback(Msg::SetSettingsTab),
             on_reset_layout: link.callback(|()| Msg::ResetLayout),
             row_ref: NodeRef::default(),
+            row_width: None,
+            row_size: SizeWatch::new(),
             dock_widths: default.dock_widths,
             layout_payload: None,
             stored: RefCell::new(HashMap::new()),
@@ -2226,6 +2258,9 @@ impl Component for WindowManager {
     fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
         self.fit_tabs(ctx);
 
+        self.row_size
+            .measure(&self.row_ref, ctx.link().callback(Msg::WorkspaceResized));
+
         if !first_render {
             return;
         }
@@ -2244,6 +2279,8 @@ impl Component for WindowManager {
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
+        self.row_size.disconnect();
+
         let (Some(listener), Some(window)) = (self.viewport_listener.take(), web_sys::window())
         else {
             return;
@@ -2288,6 +2325,10 @@ impl Component for WindowManager {
 
                 let viewport_width = viewport_size().0;
 
+                if too_narrow_for_docks(viewport_width, self.occupied_sides()) {
+                    return changed;
+                }
+
                 for side in DockSide::ALL {
                     let Some(index) = side.width_index() else {
                         continue;
@@ -2302,6 +2343,11 @@ impl Component for WindowManager {
                 }
 
                 changed
+            }
+            Msg::WorkspaceResized(width) => {
+                let before = self.narrowed();
+                self.row_width = Some(width);
+                self.narrowed() != before
             }
             Msg::Changed => {
                 let active = self.rta_active();
@@ -3186,10 +3232,26 @@ impl Component for WindowManager {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
+        let narrowed = self.narrowed();
+
         let mut floating = Vec::new();
         let mut maximized = Vec::new();
 
-        for (group, stack) in self.loose_groups() {
+        let mut loose = self.loose_groups();
+
+        if narrowed {
+            for side in [DockSide::Left, DockSide::Right] {
+                for stack in self.docked_stacks(side, None) {
+                    let Some(&first) = stack.first() else {
+                        continue;
+                    };
+
+                    loose.push((Group::of(first, &self.ui(first)), stack));
+                }
+            }
+        }
+
+        for (group, stack) in loose {
             let Some(front) = self.front_of(&stack) else {
                 continue;
             };
@@ -3209,7 +3271,7 @@ impl Component for WindowManager {
             let tabs = self.render_tabs(ctx, &stack, Some(front), dropping);
             let node = self.render_window(ctx, front, window, tabs, None);
 
-            if window.ui.maximized {
+            if window.ui.maximized || narrowed && !window.ui.floating {
                 maximized.push(node);
             } else {
                 floating.push(node);
@@ -3266,7 +3328,11 @@ impl Component for WindowManager {
         };
 
         let mut docks = DockSide::ALL.into_iter().map(|side| {
-            let stacks = self.docked_stacks(side, None);
+            let stacks = if narrowed && side.width_index().is_some() {
+                Vec::new()
+            } else {
+                self.docked_stacks(side, None)
+            };
 
             let slots = match self.dock_target {
                 Some(DockTarget::Stack {
@@ -3490,6 +3556,7 @@ mod tests {
         WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, decode_dock, decode_layout,
         decode_window, dock_insertion_index, dock_window_at, encode_dock, encode_layout,
         order_in_stack, resized_dock, resized_stack, sort_for_render, stack_shares,
+        too_narrow_for_docks,
     };
 
     /// A stored payload, as the column holds it. Written as JSON because that is
@@ -4295,6 +4362,19 @@ mod tests {
             resized_dock(DockSide::Right, 30.0, -1920.0, 1920.0),
             (1920.0 - 240.0) / 1920.0 * 100.0
         );
+    }
+
+    /// A phone is too narrow for any side dock beside a usable centre, and a
+    /// page that fits one side dock can still be too narrow for two. Nothing
+    /// docked at the sides is never too narrow.
+    #[test]
+    fn side_docks_give_way_where_they_and_the_centre_do_not_fit() {
+        assert!(too_narrow_for_docks(320.0, 1));
+        assert!(too_narrow_for_docks(577.0, 1));
+        assert!(!too_narrow_for_docks(578.0, 1));
+        assert!(too_narrow_for_docks(800.0, 2));
+        assert!(!too_narrow_for_docks(904.0, 2));
+        assert!(!too_narrow_for_docks(320.0, 0));
     }
 
     /// The share is the stored quantity, so the same number means a narrower

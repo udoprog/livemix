@@ -45,20 +45,22 @@ impl WindowManager {
                 }
             };
 
-        let maximize = row(
-            "window-menu-maximize",
-            if ui.maximized {
-                "arrows-pointing-in"
-            } else {
-                "arrows-pointing-out"
-            },
-            self.l10n.text(if ui.maximized {
-                "window-restore"
-            } else {
-                "window-maximize"
-            }),
-            |aim| Msg::ToggleMaximize(aim.id),
-        );
+        let maximize = (!self.shown_narrowed(&ui)).then(|| {
+            row(
+                "window-menu-maximize",
+                if ui.maximized {
+                    "arrows-pointing-in"
+                } else {
+                    "arrows-pointing-out"
+                },
+                self.l10n.text(if ui.maximized {
+                    "window-restore"
+                } else {
+                    "window-maximize"
+                }),
+                |aim| Msg::ToggleMaximize(aim.id),
+            )
+        });
 
         let float = row(
             "window-menu-float",
@@ -367,6 +369,10 @@ impl WindowManager {
     /// Render one window (docked or floating) with its chrome; its body is
     /// rendered separately by [`WindowManager::window_body`] and portaled
     /// into the placeholder this leaves at `.window-body`.
+    ///
+    /// A side window on a page too narrow for its dock is drawn maximized and
+    /// offers no maximize of its own, since there is nothing smaller for it to
+    /// be restored to until the page is wider.
     pub(super) fn render_window(
         &self,
         ctx: &Context<Self>,
@@ -378,6 +384,8 @@ impl WindowManager {
         let link = ctx.link();
         let Window { kind, ui, .. } = window;
         let (kind, ui) = (*kind, ui.clone());
+
+        let narrowed = self.shown_narrowed(&ui);
 
         let on_toggle_float = link.callback(move |_| Msg::ToggleFloat(id));
         let on_focus = link.callback(move |_: MouseEvent| Msg::Focus(id));
@@ -398,6 +406,11 @@ impl WindowManager {
 
             if e.detail() >= 2 {
                 e.prevent_default();
+
+                if narrowed {
+                    return Msg::Nothing;
+                }
+
                 return Msg::ToggleMaximize(id);
             }
 
@@ -444,7 +457,7 @@ impl WindowManager {
             Some(DockTarget::Tab { group, .. }) if group == Group::of(id, &ui)
         );
 
-        let (class, style) = if ui.maximized {
+        let (class, style) = if ui.maximized || narrowed {
             (
                 classes!(
                     "window",
@@ -555,6 +568,7 @@ impl WindowManager {
                             >
                                 <icon name={toggle_icon} />
                             </InlineToggle>
+                            if !narrowed {
                             <InlineToggle
                                 class={classes!("window-btn", ui.maximized.then_some("active"))}
                                 pressed={ui.maximized}
@@ -570,6 +584,7 @@ impl WindowManager {
                                     name={if ui.maximized { "arrows-pointing-in" } else { "arrows-pointing-out" }}
                                 />
                             </InlineToggle>
+                            }
                             {close}
                         </span>
                     </row>
