@@ -14,6 +14,9 @@ macro_rules! fields {
         }
 
         impl ConfigField {
+            /// Every field there is, in declaration order.
+            pub const ALL: &'static [ConfigField] = &[$(ConfigField::$variant),*];
+
             /// The canonical text of this field.
             #[inline]
             pub const fn as_str(self) -> &'static str {
