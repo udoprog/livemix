@@ -1525,6 +1525,23 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
         )
         .await?;
 
+    // And both presses reached the desk. The client's row is the one that must
+    // not repeat, so counting it says nothing about whether the retry happened
+    // -- one press satisfies it just as well. The backend reads the file afresh
+    // per press and names it, so its own lines count the attempts.
+    let search = driver.find_one_by("[data-test='logs-search']").await?;
+    search.clear().await?;
+    search.send_keys(&file).await?;
+
+    driver
+        .wait_until_within(
+            std::time::Duration::from_secs(12),
+            "the log to name this take's file once per rebuild press, so the \
+             retry is known to have been attempted at all",
+            async || Ok(driver.find_all(By::Css(".log-line")).await?.len() == 2),
+        )
+        .await?;
+
     Ok(())
 }
 
