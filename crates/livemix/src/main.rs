@@ -50,6 +50,23 @@ struct Args {
     dump_session: Option<u64>,
 }
 
+impl Args {
+    /// Whether these arguments only ask the desk something and leave it exactly
+    /// as they found it, which means the log must not be started for them:
+    /// starting it rotates the kept runs down one, drops the oldest and
+    /// truncates the file a running desk is writing to, so asking a question
+    /// would destroy the record the question was asked in order to go and read.
+    ///
+    /// `--version` and `--help` are the same shape and are not named here only
+    /// because they never reach this far: clap answers them by exiting from
+    /// inside `parse()`. `--install` and `--uninstall` are deliberately not
+    /// queries. They write to the desktop's menu, and a failure there is exactly
+    /// what somebody comes back to the log to understand, so they keep logging.
+    fn is_query(&self) -> bool {
+        self.dump_session.is_some()
+    }
+}
+
 /// Log every panic with the thread it happened on, before the default hook runs.
 fn report_panics() {
     let default = std::panic::take_hook();
@@ -72,7 +89,9 @@ fn report_panics() {
 /// `--version` and `--help`, and reports a bad argument, by exiting from inside
 /// `parse()`. Starting the log first means asking which build this is rotates
 /// the kept runs and truncates the file the desk is writing to; nothing reached
-/// during parsing logs, so clap still reports its own errors in full.
+/// during parsing logs, so clap still reports its own errors in full. An
+/// argument that answers a question from further in than clap can reach skips
+/// starting the log for the same reason; [`Args::is_query`] names them.
 fn main() -> Result<()> {
     if env::var_os("LIVEMIX_RESTART_WAIT").is_some() {
         wait_restart_parent(&mut std::io::stdin()).context("Waiting for the previous process")?;
@@ -80,7 +99,10 @@ fn main() -> Result<()> {
 
     let args = Args::parse();
 
-    let logs = livemix::logging::init();
+    let logs = match args.is_query() {
+        true => None,
+        false => livemix::logging::init(),
+    };
 
     report_panics();
 
