@@ -340,7 +340,7 @@ pub async fn the_chain_takes_the_spare_height_and_not_the_fader(
 
 /// **A short strip's filled chain stays usable.** While it is arranged the
 /// chain grows and the mixer scrolls to its last slot; put away, it scrolls
-/// in its own box.
+/// in its own box and leaves the rows below it in line with the other strips.
 #[tracing::instrument(skip_all)]
 pub async fn short_strips_keep_a_usable_plugin_rail(
     driver: &mut TestDriver,
@@ -351,22 +351,7 @@ pub async fn short_strips_keep_a_usable_plugin_rail(
     for height in [TALL.1, SHORT.1] {
         driver.set_window_size(TALL.0, height).await?;
         rail_floors(driver).await?;
-        for selector in ["[data-test='mute']", "[data-test='readouts']"] {
-            let elements = driver
-                .find_all(By::Css(&format!("strip {selector}")))
-                .await?;
-            ensure!(elements.len() == 5, "every strip retains {selector}");
-            let first = elements[0].rect().await?;
-            for element in &elements[1..] {
-                let rect = element.rect().await?;
-                ensure!(
-                    (rect.y - first.y).abs() < 2.0,
-                    "{selector} lost alignment at window height {height}: {} versus {}",
-                    rect.y,
-                    first.y
-                );
-            }
-        }
+        shared_rows_in_line(driver, &format!("at window height {height}")).await?;
     }
 
     driver.find_one_by(BUS_FX).await?.click().await?;
@@ -411,6 +396,7 @@ pub async fn short_strips_keep_a_usable_plugin_rail(
         extent(&rail, "scrollHeight").await? > extent(&rail, "clientHeight").await? + 1.0,
         "the filled short rail must have actual scrollable content"
     );
+    shared_rows_in_line(driver, "beside a filled rail at rest").await?;
     let slots = driver.find_all(By::Css(BUS_SLOT)).await?;
     let last = slots.last().context("last plugin")?;
     last.scroll_into_view().await?;
@@ -517,6 +503,28 @@ async fn add_rail_strips(driver: &mut TestDriver) -> Result<()> {
     driver
         .wait_count("strip .chain.empty [data-test='plugin-drop-zone']", 0)
         .await?;
+    Ok(())
+}
+
+/// Fail unless every strip's mute and readouts stand at one height, saying
+/// `when`.
+async fn shared_rows_in_line(driver: &TestDriver, when: &str) -> Result<()> {
+    for selector in ["[data-test='mute']", "[data-test='readouts']"] {
+        let elements = driver
+            .find_all(By::Css(&format!("strip {selector}")))
+            .await?;
+        ensure!(elements.len() == 5, "every strip retains {selector}");
+        let first = elements[0].rect().await?;
+        for element in &elements[1..] {
+            let rect = element.rect().await?;
+            ensure!(
+                (rect.y - first.y).abs() < 2.0,
+                "{selector} lost alignment {when}: {} versus {}",
+                rect.y,
+                first.y
+            );
+        }
+    }
     Ok(())
 }
 

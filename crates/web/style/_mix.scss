@@ -115,10 +115,11 @@ strip {
     }
 
     >.strip-row[data-grow='fill'] {
-        flex: 1 1 auto;
+        flex: 1 1 0;
         min-height: calc(#{$input-height} + #{$chain-height-min});
 
         &:has(> .strip-cell > .chain.adding) {
+            flex-basis: auto;
             flex-shrink: 0;
         }
     }
