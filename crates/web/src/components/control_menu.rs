@@ -467,13 +467,14 @@ impl ControlMenu {
                 key={address.to_string()}
                 icon="squares-2x2"
                 class="control-menu"
+                test="control-menu"
                 prompt={self.l10n.text("control-menu")}
                 label={label}
                 {help}
                 at={(aim.x, aim.y)}
                 on_close={link.callback(|()| Msg::Close)}
             >
-                <menu-group data-test="control-menu">
+                <menu-group>
                     {for add}
 
                     <MenuItem
