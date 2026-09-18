@@ -1618,6 +1618,7 @@ midi-mappings-empty = No mappings. Right-click a mixer control, choose Learn, th
 # The heading over a run of mappings whose controller this desk no longer holds.
 midi-filtered = Showing only
 midi-group-gone = No controller
+midi-group-unchosen = No controller chosen yet
 midi-reads-controller = controller { $number } on channel { $channel }
 midi-reads-note = note { $number } on channel { $channel }
 # What a mapping listens for, set by hand. Learning needs the device to hand;
@@ -1673,7 +1674,10 @@ midi-configure-hint = Open this mapping's settings.
 # control is drawn against.
 midi-narrowed = { $low } to { $high }
 midi-narrowed-hint = Limited control range. Right-click the control and choose Edit range to adjust it.
-midi-orphaned = { $count } mappings to a device that is no longer here ({ $device })
+midi-orphaned = { $count ->
+        [one] One mapping to a device that is no longer here ({ $device })
+       *[other] { $count } mappings to a device that is no longer here ({ $device })
+    }
 midi-orphaned-hint = Some mappings refer to a missing controller.
 midi-orphaned-hint-detail = Choose a replacement controller for each group to reconnect its mappings.
 midi-reattach = Assign to
@@ -1815,6 +1819,7 @@ routing-void = These endpoints cannot be connected.
 routing-void-signal = Audio and MIDI cannot connect here. Use a bus with a synthesizer to turn MIDI into audio.
 # One mark with one meaning: nothing will ever arrive on this mapping. The
 # three reasons differ; what to do about them does not.
+midi-deaf-unchosen = No controller chosen yet. Click to choose one in this mapping's settings.
 midi-deaf-gone = Controller removed. Create or select a replacement in Controllers, then reassign these mappings.
 midi-deaf-unjoined = No MIDI input connected. Connect one in Controllers.
 midi-deaf-protocol = No connection uses this mapping's protocol. Check the controller's settings.

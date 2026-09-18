@@ -9,7 +9,7 @@ use crate::components::{
     LineMeter, Note, Select, Switch, controllers, mcu, midi_mapping_config,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{FluentValue, L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{OpenWindows, Ticker, WindowKind};
 
@@ -376,7 +376,7 @@ impl Component for MidiMappings {
                     <controllers::ControllerName
                         {controller}
                         class="midi-group-name"
-                        fallback={self.l10n.text("midi-group-gone")}
+                        fallback={self.l10n.text(missing_key(controller))}
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::Narrow(Some(controller))
                         })}
@@ -390,7 +390,9 @@ impl Component for MidiMappings {
                             )))
                         })}
                     />
-                    <controllers::ControllerMeters {controller} line=true class="stacked" />
+                    if !controller.is_empty() {
+                        <controllers::ControllerMeters {controller} line=true class="stacked" />
+                    }
                 </span>
             };
 
@@ -420,6 +422,8 @@ impl Component for MidiMappings {
 
             let enabled = mapping.enabled;
 
+            let unchosen = mapping.controller.is_empty();
+
             html! {
                 <div
                     class="entity-row midi-row"
@@ -446,7 +450,10 @@ impl Component for MidiMappings {
                                 class="btn"
                                 data-test="midi-deaf"
                                 title={self.l10n.text(why)}
-                                onclick={link.callback(|_: MouseEvent| Msg::ShowController)}
+                                onclick={link.callback(move |_: MouseEvent| match unchosen {
+                                    true => Msg::Configure(id),
+                                    false => Msg::ShowController,
+                                })}
                             >
                                 <icon name="exclamation-triangle" class="danger" />
                             </button>
@@ -536,8 +543,8 @@ impl Component for MidiMappings {
                             self.l10n.msg(
                                 "midi-orphaned",
                                 &args([
-                                    ("device", dead.to_string()),
-                                    ("count", count.to_string()),
+                                    ("device", FluentValue::from(dead.to_string())),
+                                    ("count", FluentValue::from(count)),
                                 ]),
                             )
                         }</div>
@@ -566,7 +573,7 @@ impl Component for MidiMappings {
                     >
                         <controllers::ControllerName
                             controller={only}
-                            fallback={self.l10n.text("midi-group-gone")}
+                            fallback={self.l10n.text(missing_key(only))}
                             oncontextmenu={link.callback(move |e: MouseEvent| {
                                 e.prevent_default();
 
@@ -620,6 +627,10 @@ impl MidiMappings {
 
     /// Why this mapping can never receive anything, or `None` where it can.
     fn deaf(&self, mapping: &api::MidiMapping) -> Option<&'static str> {
+        if mapping.controller.is_empty() {
+            return Some("midi-deaf-unchosen");
+        }
+
         let Some(held) = controllers::controllers(&self.global)
             .into_iter()
             .find(|&(id, _)| id == mapping.controller)
@@ -657,7 +668,8 @@ impl MidiMappings {
     }
 
     /// The removed control ports mappings still name, each with how many name
-    /// it.
+    /// it. A mapping never pointed at a controller names none, so it is
+    /// unfinished rather than orphaned and is left out.
     fn orphans(&self) -> Vec<(api::ControllerId, usize)> {
         let ports = self.control_ports();
 
@@ -665,6 +677,7 @@ impl MidiMappings {
             .mappings()
             .into_iter()
             .map(|(_, mapping)| mapping.controller)
+            .filter(|held| !held.is_empty())
             .filter(|held| !ports.iter().any(|(id, _)| id == held))
             .fold(
                 std::collections::BTreeMap::<api::ControllerId, usize>::new(),
@@ -734,6 +747,16 @@ impl MidiMappings {
 
                 state.value as f32 / full.max(1) as f32
             })
+    }
+}
+
+/// **What to call a controller this desk does not hold.** The empty id is the
+/// one a mapping added by hand carries until somebody chooses a controller for
+/// it: nothing has gone, so it is not said to have.
+fn missing_key(controller: api::ControllerId) -> &'static str {
+    match controller.is_empty() {
+        true => "midi-group-unchosen",
+        false => "midi-group-gone",
     }
 }
 

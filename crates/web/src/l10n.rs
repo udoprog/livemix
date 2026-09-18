@@ -434,6 +434,28 @@ mod tests {
         assert!(text.contains('3'), "{text}");
     }
 
+    /// **One orphaned mapping is not "1 mappings".**
+    #[test]
+    fn orphaned_mappings_are_counted_in_the_right_number() {
+        let l10n = L10n::new(Locale::EN_US);
+
+        let say = |count: usize| {
+            l10n.msg(
+                "midi-orphaned",
+                &args([
+                    ("device", FluentValue::from("pad")),
+                    ("count", FluentValue::from(count)),
+                ]),
+            )
+        };
+
+        let one = say(1);
+        assert!(one.starts_with("One mapping "), "{one}");
+
+        let two = say(2);
+        assert!(two.contains("2") && two.contains("mappings"), "{two}");
+    }
+
     #[test]
     fn detect_matches_the_primary_subtag() {
         assert_eq!(detect("en-GB"), Locale::EN_US);
