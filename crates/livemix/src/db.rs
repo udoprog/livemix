@@ -80,6 +80,8 @@ struct Read {
     select_cache: TypedStatement<(), (ConfigKey, Vec<u8>)>,
     #[sql = "SELECT id FROM sessions"]
     select_sessions: TypedStatement<(), (SessionId,)>,
+    #[sql = "SELECT id FROM sessions WHERE id = ?1"]
+    select_session: TypedStatement<(SessionId,), (SessionId,)>,
     #[sql = "SELECT session_id, key, value FROM session_config"]
     select_session_config: TypedStatement<(), (SessionId, ConfigKey, String)>,
     #[sql = "SELECT key, value FROM session_config WHERE session_id = ?1 ORDER BY 1"]
@@ -1036,6 +1038,28 @@ impl Db {
         .await??;
 
         Ok(rows)
+    }
+
+    /// Whether this desk has a session with that id at all.
+    ///
+    /// A different question from the one [`session_settings`](Self::session_settings)
+    /// answers, and telling them apart is the whole reason this exists. A
+    /// session is a row in `sessions`; what it holds is rows in `session_config`
+    /// carrying that id. So a session that was never created and a session that
+    /// exists and holds nothing both read back as no settings at all, and
+    /// nothing about the settings can separate them. The default session is
+    /// seeded by the first migration and cannot be removed, so a desk always has
+    /// at least this one.
+    pub async fn session_exists(&self, session_id: SessionId) -> Result<bool> {
+        let mut r = self.pool.clone().shared().await?;
+
+        let found = blocking::spawn("db-session-exists", move || {
+            let mut q = r.select_session.bind((session_id,))?;
+            Ok::<_, anyhow::Error>(q.next()?.is_some())
+        })
+        .await??;
+
+        Ok(found)
     }
 
     /// The stored address to listen on, if there is one this build can read.
@@ -6230,6 +6254,45 @@ mod tests {
             c.prepare("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?")?;
         q.bind("dcas")?;
         assert_eq!(q.next::<i64>()?, Some(1), "the base schema declares dcas");
+
+        Ok(())
+    }
+
+    /// **A session that holds nothing is still a session.** Whether one exists
+    /// is a row in `sessions`, and what it holds is rows in `session_config`, so
+    /// the settings cannot answer the first question: a session that was never
+    /// created reads back exactly as one that has had nothing stored for it.
+    #[tokio::test]
+    async fn a_session_that_holds_nothing_still_exists() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        db.load().await?;
+
+        let empty = SessionId::new(7);
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(&mut w, vec![Op::UpsertSession(empty)])?;
+        }
+
+        assert!(
+            db.session_settings(empty).await?.is_empty(),
+            "nothing was stored for it, so it holds nothing"
+        );
+
+        assert!(
+            db.session_exists(empty).await?,
+            "a session with no settings is still there"
+        );
+
+        assert!(
+            !db.session_exists(SessionId::new(9)).await?,
+            "a session nobody made is not there, and reads back the same way"
+        );
+
+        assert!(
+            db.session_exists(SessionId::DEFAULT).await?,
+            "the session the first migration seeds is always there"
+        );
 
         Ok(())
     }

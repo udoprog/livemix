@@ -347,9 +347,18 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
 /// so asking about a desk nobody has configured invented a whole default one
 /// and then answered about it, silently, at exit 0. A database that is not
 /// there is now said out loud and reported as a failure, because a question
-/// about a thing that does not exist has an answer and it is not silence. A
-/// database that is there and holds nothing for this session is unchanged: an
-/// empty answer at exit 0, which is the truth about it.
+/// about a thing that does not exist has an answer and it is not silence.
+///
+/// A session that is not there is the same rule one level down again, and it is
+/// the reason the id is checked against the `sessions` table rather than read
+/// off the settings that come back. A desk carries the session the migration
+/// seeded and whichever the user has made since; ask it for session 99 and
+/// there are no settings under that id, exactly as there are none for a session
+/// that exists and has had nothing stored for it. Those two answered
+/// identically, in silence at exit 0, so the reply to an id nobody ever used
+/// was indistinguishable from the truth about a real one. A session that IS
+/// there and holds nothing is unchanged and must stay so: an empty answer at
+/// exit 0, which is what it honestly holds.
 ///
 /// The session arrives as the number that was typed rather than as a
 /// [`api::SessionId`] because the message has to name it back: an id displays
@@ -366,8 +375,22 @@ async fn dump_session(path: &Path, session_id: u64) -> Result<()> {
         ));
     };
 
+    let session = api::SessionId::new(session_id);
+
+    let exists = db
+        .session_exists(session)
+        .await
+        .with_context(|| anyhow!("Reading {}", path.display()))?;
+
+    if !exists {
+        return Err(anyhow!(
+            "The desk at {} has no session {session_id} to dump",
+            path.display()
+        ));
+    }
+
     let settings = db
-        .session_settings(api::SessionId::new(session_id))
+        .session_settings(session)
         .await
         .with_context(|| anyhow!("Reading {}", path.display()))?;
 
