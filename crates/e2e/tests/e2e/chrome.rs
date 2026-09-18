@@ -1266,6 +1266,79 @@ pub async fn a_band_button_is_named_by_the_words_it_shows(
     Ok(())
 }
 
+/// **Every band button that opens a menu wears a caret after its name, and
+/// no other button does.** The traffic monitor is the window asked, because
+/// its band stands both kinds of button that show words: menus, and the
+/// `Raw MIDI` and `Follow` toggles, which wear their names by judgement and
+/// open nothing. A caret on one of those would promise a menu that is not
+/// there.
+///
+/// Asked again at the width a docked window stands at, where the names give
+/// way first: the caret has to stay whole inside its button rather than be
+/// the part that is clipped.
+#[tracing::instrument(skip_all)]
+pub async fn a_band_menu_wears_a_caret_and_nothing_else_does(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.open_window("toolbar-midi-monitor").await?;
+    driver.wait_count(MONITOR, 1).await?;
+
+    let narrow = driver.find_one_by(MONITOR).await?;
+    driver.set_style(&narrow, "width", "320px").await?;
+    driver.set_style(&narrow, "flex", "0 0 320px").await?;
+
+    let buttons = format!("{MONITOR} .related-button");
+    let menus = driver
+        .find_all_attrs(&format!("{buttons}[aria-haspopup='menu']"), "data-test")
+        .await?;
+    let careted = driver
+        .find_all_attrs(&format!("{buttons}:has(> .related-caret)"), "data-test")
+        .await?;
+    let worded = driver
+        .find_all_attrs(&format!("{buttons}:has(> .related-label)"), "data-test")
+        .await?;
+
+    ensure!(
+        !menus.is_empty(),
+        "the traffic monitor's band opens no menu, so there is no caret to ask about"
+    );
+
+    ensure!(
+        worded.iter().any(|test| !menus.contains(test)),
+        "no button in the traffic monitor's band shows words without opening a menu, \
+         so this is no longer the case that tells the two apart: {worded:?}"
+    );
+
+    ensure!(
+        careted == menus,
+        "the buttons wearing a caret are {careted:?}, but the ones opening a menu are {menus:?}"
+    );
+
+    for test in &menus {
+        let button = format!("{MONITOR} [data-test='{test}']");
+        let at = driver.find_one_by(&button).await?.rect().await?;
+        let caret = driver
+            .find_one_by(&format!("{button} > .related-caret"))
+            .await?
+            .rect()
+            .await?;
+
+        ensure!(
+            caret.width > 0.0 && caret.x >= at.x && caret.x + caret.width <= at.x + at.width + 0.5,
+            "{test}'s caret runs {}..{} against its button's {}..{} at docked width",
+            caret.x,
+            caret.x + caret.width,
+            at.x,
+            at.x + at.width
+        );
+    }
+
+    Ok(())
+}
+
 /// **A bubble that is already open follows the window it belongs to.**
 ///
 /// Holding it inside that window when it is placed is not enough on its own,
