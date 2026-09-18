@@ -1278,6 +1278,8 @@ impl<'a> SharedState<'a> {
     /// loaded with, so that a take plays back through the processing it was
     /// recorded through.
     pub(crate) fn set_track_config(&self, track_id: TrackId, key: ConfigKey, value: Value) {
+        let mut resolved = false;
+
         {
             let mut tracks = self.inner.tracks.lock();
 
@@ -1289,6 +1291,7 @@ impl<'a> SharedState<'a> {
                 Some(ConfigField::PlaybackInsertion)
                     if value.as_i64().map(Insertion::from_stored) == Some(Insertion::Unknown) =>
                 {
+                    resolved = true;
                     let insertion = self.resolve_insertion(track.insertion, track.target);
                     Value::i64(insertion.to_stored())
                 }
@@ -1300,7 +1303,8 @@ impl<'a> SharedState<'a> {
             }
         }
 
-        self.notify(ClientEvent::TrackConfigChanged(track_id, key));
+        self.answering(resolved)
+            .notify(ClientEvent::TrackConfigChanged(track_id, key));
     }
 
     /// Point a track at a different strip, or a different point on one.
@@ -1311,6 +1315,7 @@ impl<'a> SharedState<'a> {
         insertion: Insertion,
         channels: ChannelMap,
     ) {
+        let resolved = insertion == Insertion::Unknown;
         let insertion = self.resolve_insertion(insertion, target);
 
         let was = {
@@ -1333,7 +1338,8 @@ impl<'a> SharedState<'a> {
             was
         };
 
-        self.notify(ClientEvent::TrackUpdated(track_id));
+        self.answering(resolved)
+            .notify(ClientEvent::TrackUpdated(track_id));
 
         if was != target {
             if let Some(was) = was {
@@ -1393,6 +1399,8 @@ impl<'a> SharedState<'a> {
 
     /// Point a track's playback somewhere other than the strip it taps.
     pub(crate) fn set_track_feed(&self, track_id: TrackId, feed: Option<api::TrackFeed>) {
+        let resolved = feed.is_some_and(|feed| feed.insertion == Insertion::Unknown);
+
         let feed = feed.map(|feed| api::TrackFeed {
             insertion: self.resolve_insertion(feed.insertion, Some(feed.target)),
             ..feed
@@ -1412,7 +1420,8 @@ impl<'a> SharedState<'a> {
             track.feed = feed;
         }
 
-        self.notify(ClientEvent::TrackUpdated(track_id));
+        self.answering(resolved)
+            .notify(ClientEvent::TrackUpdated(track_id));
     }
 
     /// Say what a track does with a take that does not fit where it feeds.

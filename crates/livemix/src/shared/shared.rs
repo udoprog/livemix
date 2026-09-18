@@ -461,6 +461,24 @@ impl<'a> SharedState<'a> {
         SharedState::new(self.inner, ChannelId::NONE)
     }
 
+    /// **[`as_desk`] when a request left the answer to the desk, and whoever
+    /// asked otherwise.** A write that named its own value is already on the
+    /// asking client's screen and stays attributed, so its echo goes on being
+    /// suppressed; a sentinel is the one the client held back, so the point
+    /// resolved for it has to arrive as the desk's.
+    ///
+    /// [`as_desk`]: SharedState::as_desk
+    #[inline]
+    pub(crate) fn answering(&self, resolved: bool) -> SharedState<'_> {
+        let origin = if resolved {
+            ChannelId::NONE
+        } else {
+            self.origin
+        };
+
+        SharedState::new(self.inner, origin)
+    }
+
     /// Get application-level JSON configuration.
     #[inline]
     pub(crate) fn config(&self) -> &Mutex<BTreeMap<ConfigKey, Value>> {
