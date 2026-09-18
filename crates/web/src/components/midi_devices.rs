@@ -691,6 +691,7 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                 prompt={l10n.text("midi-add-device")}
                 help={l10n.text("midi-add-device-hint")}
                 anchor={anchor.clone()}
+                test={format!("{}-menu", props.test)}
                 on_close={on_close.clone()}
             >
                 <menu-group data-test={format!("{}-menu", props.test)}>
