@@ -1095,8 +1095,15 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
     let btn = tall(driver, &format!("{BAR} .window-btn")).await?;
 
     ensure!(
-        tab == btn,
-        "a tab is not the height of a control: tab {tab}, button {btn}"
+        tab > btn,
+        "a tab is no taller than a control, so it reads as one more menu: tab {tab}, button {btn}"
+    );
+
+    let band = ground(driver, ".window-panel:has(.window-tabs) > .related-toolbar").await?;
+
+    ensure!(
+        active == band,
+        "the tab that is up does not stand on its window's menu bar: tab {active:?}, bar {band:?}"
     );
 
     let row = tall(driver, BAR).await?;

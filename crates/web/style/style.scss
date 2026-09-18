@@ -543,11 +543,11 @@ toggle.toolbar-item {
     --tabs-fade-end: 0px;
 
     &.tabs-hidden-start {
-        --tabs-fade-start: #{$bar-control};
+        --tabs-fade-start: #{$tab-height};
     }
 
     &.tabs-hidden-end {
-        --tabs-fade-end: #{$bar-control};
+        --tabs-fade-end: #{$tab-height};
     }
 
     &.tabs-hidden-start,
@@ -564,9 +564,9 @@ toggle.toolbar-item {
     > .tab {
         cursor: grab;
         flex: none;
-        height: $bar-control;
+        height: $tab-height;
         padding: 0 $padding;
-        border-radius: $border-radius;
+        border-radius: $border-radius $border-radius 0 0;
         box-shadow: none;
 
         &:has(> .tab-close) {
@@ -582,7 +582,7 @@ toggle.toolbar-item {
         }
 
         &.active {
-            background: $raised-color;
+            background: $background-color;
             color: $light-text-color;
             box-shadow: none;
         }
@@ -595,7 +595,7 @@ toggle.toolbar-item {
     &.tabs-front-named > .tab:not(.active),
     &.tabs-glyphs > .tab {
         justify-content: center;
-        width: $bar-control;
+        width: $tab-height;
         padding: 0;
 
         > .tab-text,
