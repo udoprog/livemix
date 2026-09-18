@@ -1325,12 +1325,17 @@ pub async fn the_solo_lamp_arrives_on_a_press_and_leaves_on_one(
 const RELATED_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='related-toolbar']";
 const RELATED_BUTTON: &str =
     "[data-test='help-body'] .help-demo[data-demo='related-toolbar'] .related-button";
+const RELATED_SQUARE: &str = "[data-test='help-body'] .help-demo[data-demo='related-toolbar'] \
+     .related-button:not(.related-labelled)";
 const RELATED_PRESSED: &str = "[data-test='help-body'] .help-demo[data-demo='related-toolbar'] \
      [data-test='demo-related-pressed']";
 
-/// **The related-things toolbar is the real component, and a press answers with
-/// the window it stands for.** Three squares stand in the demo; each carries the
-/// same words a real window's square carries, and pressing one says them back.
+/// **The related-things toolbar is the real component, standing as a real
+/// settings window's band does, and a press answers with what the button is
+/// for.** The band opens with the File menu and ends with the Window menu,
+/// each wearing its name and a caret, with three squares between them; each
+/// carries the same words a real window's button carries, and pressing one
+/// says them back.
 #[tracing::instrument(skip_all)]
 pub async fn a_settings_windows_toolbar_stands_in_the_manual(
     driver: &mut TestDriver,
@@ -1349,12 +1354,53 @@ pub async fn a_settings_windows_toolbar_stands_in_the_manual(
 
     driver.wait_texts(TITLE, ["The mixer"]).await?;
     driver.wait_count(RELATED_DEMO, 1).await?;
-    driver.wait_count(RELATED_BUTTON, 3).await?;
+    driver.wait_count(RELATED_BUTTON, 5).await?;
+    driver.wait_count(RELATED_SQUARE, 3).await?;
+
+    // A real band begins with the page's own menu and ends with the window's,
+    // and every menu in it wears a caret, so the picture does too.
+    let order = driver.find_all_attrs(RELATED_BUTTON, "data-test").await?;
+    let menus = driver
+        .find_all_attrs(
+            &format!("{RELATED_BUTTON}[aria-haspopup='menu']"),
+            "data-test",
+        )
+        .await?;
+    let careted = driver
+        .find_all_attrs(
+            &format!("{RELATED_BUTTON}:has(> .related-caret)"),
+            "data-test",
+        )
+        .await?;
+
+    ensure!(
+        order.first().map(String::as_str) == Some("demo-related-file")
+            && order.last().map(String::as_str) == Some("demo-related-window"),
+        "the manual's band does not run from the File menu to the Window menu: {order:?}"
+    );
+    ensure!(
+        menus == ["demo-related-file", "demo-related-window"],
+        "the manual's band opens menus from {menus:?}, not from File and Window"
+    );
+    ensure!(
+        careted == menus,
+        "the buttons wearing a caret are {careted:?}, but the ones opening a menu are {menus:?}"
+    );
+
+    // Every button says something whole on hover: a message missing its
+    // subject shows its placeholder instead, which a reader would see.
+    let tooltips = driver.find_all_attrs(RELATED_BUTTON, "title").await?;
+    ensure!(
+        tooltips
+            .iter()
+            .all(|tip| !tip.is_empty() && !tip.contains('{')),
+        "a button in the manual's band says something unfinished on hover: {tooltips:?}"
+    );
 
     // A square is square: as wide as it is tall, whatever the glyph inside.
     // The first of the three stands for all of them; asking for "the one"
-    // related button would refuse, since three is what the row is.
-    let button = driver.find_first(By::Css(RELATED_BUTTON)).await?;
+    // related square would refuse, since three is what the row has.
+    let button = driver.find_first(By::Css(RELATED_SQUARE)).await?;
     let drawn = button.rect().await?;
     ensure!(
         (drawn.width - drawn.height).abs() <= 1.0,
