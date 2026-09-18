@@ -710,6 +710,7 @@ e2e::harness! {
         a_row_says_what_it_moves_and_the_address_it_moves(graph, mapped),
         a_mapping_is_silenced_without_being_forgotten(graph, mapped),
         forgetting_a_mapping_is_asked_about_first(graph, mapped),
+        each_windows_clear_confirm_is_found_by_its_own_selector(graph, mapped),
         a_transport_control_can_be_learned(controllers),
         a_ranged_control_carries_a_strip_and_an_unmapped_one_does_not(controllers),
         a_range_is_edited_only_when_it_is_asked_for(controllers),
