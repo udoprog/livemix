@@ -32,6 +32,8 @@
     &-left,
     &-right {
         flex: 0 0 auto;
+        min-width: min(var(--dock-least, 0px), 100% - #{$padding});
+        max-width: calc(100% - #{$padding});
     }
 
     overflow: hidden;

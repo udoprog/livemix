@@ -3382,11 +3382,14 @@ impl Component for WindowManager {
 
             let reserved = !occupied && self.dock_reserved(side);
 
+            // The least width is handed to the stylesheet rather than set, which
+            // holds it inside the page less the gap to the centre, so a page
+            // narrower than it is filled instead of overrun.
             let style = self
                 .dock_width(side)
                 .map(|percent| {
                     format!(
-                        "flex: 0 0 {percent}%; width: {percent}%; min-width: {MIN_DOCK_WIDTH}px;"
+                        "flex: 0 0 {percent}%; width: {percent}%; --dock-least: {MIN_DOCK_WIDTH}px;"
                     )
                 });
 

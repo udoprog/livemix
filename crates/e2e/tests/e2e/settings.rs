@@ -1312,6 +1312,62 @@ pub async fn the_toolbar_fits_a_phone_narrow_page(
     Ok(())
 }
 
+/// **At a phone-narrow page a window docked on the right stays on screen**,
+/// close button and all. The dock's least width is the width of a phone, so
+/// it used to take all of that and leave the page's own padding and the gap to
+/// the centre hanging off the right edge, where the hidden overflow cut the
+/// close button in half.
+///
+/// The page is held narrow by the width of `html` rather than of the browser,
+/// as for the toolbar above; the dock is laid out in the page, so it is squeezed
+/// exactly as a real phone would squeeze it.
+#[tracing::instrument(skip_all)]
+pub async fn a_window_docked_right_fits_a_phone_narrow_page(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const WINDOW: &str = "[data-window='settings']";
+
+    driver.wait_page("page-mix").await?;
+
+    let page = driver.find_one_by("html").await?;
+    driver
+        .set_style(&page, "width", &format!("{PHONE}px"))
+        .await?;
+
+    let width = driver.find_one_by("body").await?.rect().await?.width;
+
+    ensure!(
+        (width - PHONE).abs() < 1.0,
+        "the page came out {width}px wide when held to {PHONE}px"
+    );
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver
+        .wait_count(&format!("{RIGHT_DOCK} > .window{WINDOW}"), 1)
+        .await?;
+
+    for (what, selector) in [
+        ("the dock", RIGHT_DOCK.to_owned()),
+        ("the window", WINDOW.to_owned()),
+        (
+            "the close button",
+            format!("{WINDOW} [data-test='window-close']"),
+        ),
+    ] {
+        let rect = driver.find_one_by(selector.as_str()).await?.rect().await?;
+
+        ensure!(
+            rect.x >= -0.5 && rect.x + rect.width <= width + 0.5,
+            "{what} runs {}..{} on a {width}px page",
+            rect.x,
+            rect.x + rect.width
+        );
+    }
+
+    Ok(())
+}
+
 /// The page listing what the reaping pass has set aside, and the presses that
 /// remove them for good.
 pub(crate) const RETIRED_PAGE: &str = "retired";
