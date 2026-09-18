@@ -419,6 +419,14 @@ fn check_classes(root: &Path) -> Result<()> {
         println!("{class} is on the allowance list and nothing writes it");
     }
 
+    for class in &report.unstyled {
+        println!("{class} is on the STYLED_ONLY list and no rule names it any more");
+    }
+
+    for class in &report.now_written {
+        println!("{class} is on the STYLED_ONLY list and the sweep now sees it written directly");
+    }
+
     for (call, at) in &colours.legacy {
         println!("{at}: {call} hands a custom property to a legacy call; use theme.alpha()");
     }
@@ -426,11 +434,14 @@ fn check_classes(root: &Path) -> Result<()> {
     if !report.is_clean() || !colours.is_clean() {
         bail!(
             "{} classes nothing accounts for, {} rules nothing writes, {} allowances \
-             nothing needs, and {} legacy colour calls. Give one a rule or a writer, an \
-             entry on the allowance list with a reason, or delete it.",
+             nothing needs, {} STYLED_ONLY entries no rule names, {} STYLED_ONLY entries \
+             now written directly, and {} legacy colour calls. Give one a rule or a \
+             writer, an entry on the allowance list with a reason, or delete it.",
             report.unaccounted.len(),
             report.dead.len(),
             report.unneeded.len(),
+            report.unstyled.len(),
+            report.now_written.len(),
             colours.legacy.len()
         );
     }

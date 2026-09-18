@@ -87,4 +87,36 @@ mod tests {
             report.unneeded,
         );
     }
+
+    /// **And every STYLED_ONLY entry answers for a class a rule still
+    /// names.** The list is consulted only inside `dead()` for a class some
+    /// rule names, so an entry whose class lost its last rule never fails
+    /// anything by itself - it just sits there with a reason nobody checks.
+    #[test]
+    fn every_styled_only_entry_is_for_a_styled_class() {
+        let report = classes();
+
+        assert!(
+            report.unstyled.is_empty(),
+            "STYLED_ONLY entries nothing styles: {:?} - no rule names the \
+             class any more, so take the entry off the STYLED_ONLY list",
+            report.unstyled,
+        );
+    }
+
+    /// **And every STYLED_ONLY entry is still the only reason its class is
+    /// accounted for.** An entry whose class the ordinary `written` reading
+    /// now reaches directly no longer needs the carve-out.
+    #[test]
+    fn every_styled_only_entry_is_still_invisible_to_written() {
+        let report = classes();
+
+        assert!(
+            report.now_written.is_empty(),
+            "STYLED_ONLY entries the sweep now sees written: {:?} - the \
+             carve-out is redundant, so take the entry off the STYLED_ONLY \
+             list",
+            report.now_written,
+        );
+    }
 }

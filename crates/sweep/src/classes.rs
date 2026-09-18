@@ -93,21 +93,17 @@ const STYLED_ONLY: &[(&str, &str)] = &[
          other arm",
     ),
     (
-        "control-plain",
-        "`control.rs`'s `face()` returns `Face { class: \"control-plain\", .. \
-         }`, read back as `Block::new(face.class, ...)` - a struct field, not \
-         one of the literal shapes the sweep resolves",
-    ),
-    (
         "monitor",
-        "the same `Face { class: \"monitor\", .. }` indirection as \
-         `control-plain` above, for `StripControl::Monitor`'s glyph",
+        "`control.rs`'s `face()` returns `Face { class: \"monitor\", .. }` for \
+         `StripControl::Monitor`'s glyph, read back as `Block::new(face.class, \
+         ...)` - a struct field, not one of the literal shapes the sweep \
+         resolves",
     ),
     (
         "strip-press",
         "`strip.rs`'s `StripPress { purpose: \"strip-press\", .. }`, read back \
          as `Block::new(self.purpose, ...)` in `StripPress::block` - the same \
-         struct-field indirection as `control-plain` above",
+         struct-field indirection as `monitor` above",
     ),
     (
         "source-tap",
@@ -120,7 +116,7 @@ const STYLED_ONLY: &[(&str, &str)] = &[
         "the same `TapSelect` `purpose`-prop indirection as `source-tap` \
          above, from `strip.rs`'s own meter tap; also written by `control.rs`'s \
          `Face { class: \"meter-tap\", .. }` for `StripControl::Tap`'s glyph, \
-         the same struct-field indirection as `control-plain`",
+         the same struct-field indirection as `monitor`",
     ),
     (
         "window-bar-menus",
@@ -190,12 +186,27 @@ pub struct Classes {
     /// class, so once the last writer goes the entry and its reason are all
     /// that is left, and nothing else would say so.
     pub unneeded: Vec<String>,
+    /// The STYLED_ONLY entries nothing needs: an entry naming a class no
+    /// stylesheet rule names any more. `dead()` only ever consults STYLED_ONLY
+    /// for a class some rule still names, so once the last rule goes the
+    /// entry and its reason are all that is left - the mirror of `unneeded`
+    /// for this list.
+    pub unstyled: Vec<String>,
+    /// The STYLED_ONLY entries the ordinary `written` reading has learned to
+    /// see for itself: an entry whose class an ANCHORS literal now writes
+    /// directly, so the carve-out is no longer what keeps the rule
+    /// accounted for.
+    pub now_written: Vec<String>,
 }
 
 impl Classes {
     /// Whether the sweep found nothing to answer for, in either direction.
     pub fn is_clean(&self) -> bool {
-        self.unaccounted.is_empty() && self.dead.is_empty() && self.unneeded.is_empty()
+        self.unaccounted.is_empty()
+            && self.dead.is_empty()
+            && self.unneeded.is_empty()
+            && self.unstyled.is_empty()
+            && self.now_written.is_empty()
     }
 }
 
@@ -256,6 +267,18 @@ pub fn check_classes(style_dir: &Path, src_dir: &Path) -> Result<Classes> {
         .map(|(class, _)| (*class).to_owned())
         .collect::<Vec<_>>();
 
+    let unstyled = STYLED_ONLY
+        .iter()
+        .filter(|(class, _)| !styled.contains(*class))
+        .map(|(class, _)| (*class).to_owned())
+        .collect::<Vec<_>>();
+
+    let now_written = STYLED_ONLY
+        .iter()
+        .filter(|(class, _)| written.contains_key(*class))
+        .map(|(class, _)| (*class).to_owned())
+        .collect::<Vec<_>>();
+
     let unaccounted = written
         .into_iter()
         .filter(|(class, _)| {
@@ -279,6 +302,8 @@ pub fn check_classes(style_dir: &Path, src_dir: &Path) -> Result<Classes> {
         unaccounted,
         dead,
         unneeded,
+        unstyled,
+        now_written,
     })
 }
 
