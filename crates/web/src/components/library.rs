@@ -18,9 +18,8 @@ use crate::Global;
 use crate::components::folders::{
     Folder, FolderEditor, FolderMenu, folder_names, valid_folder_name,
 };
-use crate::components::{
-    BarHost, Confirm, RelatedItem, RelatedToolbar, TextInput, track_name, when,
-};
+use crate::components::name_editor::NameEditor;
+use crate::components::{BarHost, Confirm, RelatedItem, RelatedToolbar, track_name, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{FluentValue, L10n, args};
@@ -82,6 +81,10 @@ pub(crate) enum Msg {
     ShowHistory(RecordingId),
     HistoryPage(RecordingId, usize),
     SetName(RecordingId, String),
+    /// Rename a recording where its name is shown, or stop renaming.
+    BeginRename(Option<RecordingId>),
+    SetRenameText(String),
+    CommitRename,
     SetFolder(RecordingId, String),
     ToggleFolder(String),
     FolderMenu(Option<(String, (f64, f64))>),
@@ -259,7 +262,8 @@ pub(crate) struct Library {
     collapsed_folders: HashSet<String>,
     folder_menu: Option<(String, (f64, f64))>,
     editing_folder: Option<String>,
-    focus_folder: bool,
+    renaming: Option<RecordingId>,
+    rename_text: String,
     created_folders: Vec<String>,
     new_folder: String,
     creating_folder: bool,
@@ -838,7 +842,6 @@ impl Library {
         let playable =
             !recording.signal.is_midi() && recording_player_target(&self.global, id).is_some();
         let placeable = recording.frames > 0 && !recording.file.is_empty();
-        let onname = link.callback(move |name| Msg::SetName(id, name));
 
         let problem = self
             .global
@@ -951,7 +954,7 @@ impl Library {
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
                 .is_some_and(|target| {
                     target
-                        .closest(".library-recording-details")
+                        .closest(".library-recording-details, .name-editor")
                         .ok()
                         .flatten()
                         .is_some()
@@ -972,7 +975,7 @@ impl Library {
                     .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
                     .is_some_and(|target| {
                         target
-                            .closest(".library-recording-details")
+                            .closest(".library-recording-details, .name-editor")
                             .ok()
                             .flatten()
                             .is_some()
@@ -1041,16 +1044,33 @@ impl Library {
         let history_page_rows = &history_completed[history_start..history_end];
 
         html! {
-            <article class={classes!("library-card", expanded.then_some("expanded"))} data-test="library-row" data-recording-id={id.to_string()} tabindex="0" key={id.to_string()} {oncontextmenu} onkeydown={onmenukey}>
+            <article class={classes!("library-card", expanded.then_some("expanded"))} data-test="library-row" data-recording-id={id.to_string()} data-file={recording.file.clone()} tabindex="0" key={id.to_string()} {oncontextmenu} onkeydown={onmenukey}>
                 <div class="library-card-heading">
                     <button type="button" class={classes!("btn", "library-play", (!playable || busy || playing).then_some("disabled"))} disabled={!playable || busy || playing} aria-busy={playing.to_string()} data-test="library-play" title={self.l10n.text("library-play")} aria-label={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
                         {operation_icon(if recording.signal.is_midi() { "musical-note" } else { "play" }, playing)}
                     </button>
-                    <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-description={drag_hint} draggable="true" {ondragstart} aria-expanded={expanded.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleRecording(id))} onkeydown={press()}>
-                        <span class="library-recording-name" data-test="library-recording-title">{name}</span>
-                        <span class="library-duration">{duration}</span>
-                        <icon name={if expanded { "chevron-down" } else { "chevron-right" }} />
-                    </button>
+                    if self.renaming == Some(id) {
+                        <NameEditor
+                            test="library-rename-editor"
+                            field="library-rename-field"
+                            save="library-rename-save"
+                            cancel="library-rename-cancel"
+                            label={self.l10n.text("library-name")}
+                            save_label={self.l10n.text("library-rename-save")}
+                            placeholder={AttrValue::from(recording.file.clone())}
+                            value={self.rename_text.clone()}
+                            valid=true
+                            oninput={link.callback(Msg::SetRenameText)}
+                            onsubmit={link.callback(|()| Msg::CommitRename)}
+                            oncancel={link.callback(|()| Msg::BeginRename(None))}
+                        />
+                    } else {
+                        <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-description={drag_hint} draggable="true" {ondragstart} aria-expanded={expanded.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleRecording(id))} onkeydown={press()}>
+                            <span class="library-recording-name" data-test="library-recording-title">{name}</span>
+                            <span class="library-duration">{duration}</span>
+                            <icon name={if expanded { "chevron-down" } else { "chevron-right" }} />
+                        </button>
+                    }
                     if let Some(problem) = problem.clone() {
                         <ProblemMark message={AttrValue::from(problem)} test="library-problem" history=true onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
                     }
@@ -1061,12 +1081,6 @@ impl Library {
                 <RecordingProgress recording_id={id} />
                 if expanded {
                     <section class="library-recording-details" data-test="library-recording-details">
-                        <div class="library-properties">
-                            <label>
-                                <span>{self.l10n.text("library-name")}</span>
-                                <TextInput value={recording.name.clone()} test="library-name" title={self.l10n.text("library-name")} placeholder={AttrValue::from(recording.file.clone())} onchange={onname} />
-                            </label>
-                        </div>
                         <span class="library-card-meta" data-test="library-detail">{self.detail(recording)}</span>
                         <span class="library-card-usage" data-test="library-uses">
                             {if recording.uses.is_empty() { self.l10n.text("library-unused").to_string() } else { self.l10n.msg("library-used-on", &args([("tracks", uses.clone())])) }}
@@ -1328,6 +1342,7 @@ impl Library {
                 <RecordingProgress recording_id={id} />
                 <menu-group>
                     <MenuItem test="library-menu-details" onclick={link.callback(move |_| Msg::ToggleRecording(id))}>{menu_icon("adjustments-horizontal", false, false)}{self.l10n.text("library-recording-details")}</MenuItem>
+                    <MenuItem test="library-menu-rename" onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::BeginRename(Some(id))])}>{menu_icon("pencil-square", false, false)}{self.l10n.text("library-rename")}</MenuItem>
                     if !recording.signal.is_midi() {
                         <MenuItem test="library-menu-rebuild" disabled={busy} busy={rebuilding} title={self.l10n.text("library-rebuild")} onclick={link.callback(move |_| Msg::RebuildPeaks(id))}>{menu_icon("arrow-path", rebuilding, false)}{self.l10n.text("library-rebuild-action")}</MenuItem>
                         <MenuItem test="library-menu-check" disabled={busy} busy={checking} title={self.l10n.text("library-check")} onclick={link.callback(move |_| Msg::Check(id))}>{menu_icon("check", checking, false)}{self.l10n.text("library-check-action")}</MenuItem>
@@ -1401,6 +1416,7 @@ impl Library {
                         selected={self.filter == folder}
                         ontoggle={link.callback(move |()| Msg::ToggleFolder(choose.clone()))}
                         onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
+                        renaming={(self.editing_folder.as_deref() == Some(folder.as_str())).then(|| self.folder_editor(ctx))}
                         carries={CARRIES}
                         onfile={link.batch_callback(move |carried: String| {
                             carried.parse().ok().map(|id| Msg::SetFolder(id, file.clone()))
@@ -1851,7 +1867,8 @@ impl Component for Library {
             collapsed_folders: HashSet::new(),
             folder_menu: None,
             editing_folder: None,
-            focus_folder: false,
+            renaming: None,
+            rename_text: String::new(),
             created_folders: Vec::new(),
             new_folder: String::new(),
             creating_folder: false,
@@ -1979,6 +1996,35 @@ impl Component for Library {
                 self.history_page.insert(id, page);
                 true
             }
+            Msg::BeginRename(id) => {
+                self.rename_text = id
+                    .and_then(|id| self.recordings.iter().find(|r| r.recording_id == id))
+                    .map(|r| r.name.clone())
+                    .unwrap_or_default();
+                self.renaming = id;
+                true
+            }
+            Msg::SetRenameText(text) => {
+                self.rename_text = text;
+                true
+            }
+            Msg::CommitRename => {
+                let Some(id) = self.renaming.take() else {
+                    return false;
+                };
+
+                let name = self.rename_text.trim().to_owned();
+
+                if self
+                    .recordings
+                    .iter()
+                    .any(|r| r.recording_id == id && r.name != name)
+                {
+                    ctx.link().send_message(Msg::SetName(id, name));
+                }
+
+                true
+            }
             Msg::SetName(id, name) => {
                 self.global.rename_recording(id, name.clone());
                 self.edit(id, |r| r.name = name);
@@ -2016,7 +2062,6 @@ impl Component for Library {
                 self.new_folder = folder.clone();
                 self.editing_folder = Some(folder);
                 self.creating_folder = true;
-                self.focus_folder = true;
                 true
             }
             Msg::SetNewFolder(folder) => {
@@ -2027,7 +2072,6 @@ impl Component for Library {
                 self.new_folder.clear();
                 self.editing_folder = None;
                 self.creating_folder = true;
-                self.focus_folder = true;
                 true
             }
             Msg::CancelCreateFolder => {
@@ -2562,17 +2606,6 @@ impl Component for Library {
         self.size
             .measure(&self.root, ctx.link().callback(Msg::SetWidth));
 
-        if self.focus_folder
-            && let Some(root) = self.root.cast::<HtmlElement>()
-            && let Ok(Some(input)) =
-                root.query_selector("[data-test='library-folder-editor'] input")
-            && let Ok(input) = input.dyn_into::<HtmlInputElement>()
-        {
-            _ = input.focus();
-            input.select();
-            self.focus_folder = false;
-        }
-
         if let Some(relink) = self.relink.as_mut().filter(|r| r.focus)
             && let Some(root) = self.root.cast::<HtmlElement>()
             && let Ok(Some(input)) = root.query_selector("[data-test='library-relink-path']")
@@ -2601,7 +2634,7 @@ impl Component for Library {
             <column class={classes!("library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
                 {self.command_bar(ctx)}
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
-                if self.creating_folder { {self.folder_editor(ctx)} }
+                if self.creating_folder && self.editing_folder.is_none() { {self.folder_editor(ctx)} }
                 <div class="library-list">
                     if let Some(problem) = &self.import_problem {
                         <div class="library-import-alert">

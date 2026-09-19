@@ -12,9 +12,10 @@
 //! a reading of the projects' folders too.
 
 use wasm_bindgen::JsCast;
-use web_sys::{DragEvent, HtmlInputElement, KeyboardEvent, MouseEvent};
+use web_sys::{DragEvent, MouseEvent};
 use yew::prelude::*;
 
+use crate::components::name_editor::NameEditor;
 use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 use crate::ui::{ContextMenu, MenuItem};
@@ -66,6 +67,10 @@ pub(crate) struct FolderProps {
     /// What was carried onto the folder, as the row that started the drag
     /// wrote it.
     pub(crate) onfile: Callback<String>,
+    /// The folder's name being edited in its place, standing where the
+    /// heading's name and menu are.
+    #[prop_or_default]
+    pub(crate) renaming: Option<Html>,
     pub(crate) children: Children,
 }
 
@@ -167,6 +172,10 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
     html! {
         <section ref={section} class={classes!("folder", props.selected.then_some("selected"), over.then_some("drop-target"))} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()} {ondragover} {ondragleave} {ondrop}>
             <div class="folder-heading">
+                if let Some(editor) = props.renaming.clone() {
+                    <icon name="folder" class="folder-glyph" aria-hidden="true" />
+                    {editor}
+                } else {
                 <button type="button" class="folder-toggle" data-test={select} aria-expanded={props.expanded.to_string()} onclick={ontoggle}>
                     <icon name={if props.expanded { "chevron-down" } else { "chevron-right" }} />
                     <icon name={if props.expanded { "folder-open" } else { "folder" }} />
@@ -177,6 +186,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                     <button type="button" class="btn folder-more" data-test={format!("{test}-folder-menu")} aria-label={l10n.text("folder-actions")} title={l10n.text("folder-actions")} aria-haspopup="menu" onclick={onmenu}>
                         <icon name="ellipsis-horizontal" />
                     </button>
+                }
                 }
             </div>
             if props.expanded {
@@ -236,62 +246,24 @@ pub(crate) fn FolderMenu(props: &FolderMenuProps) -> Html {
 #[derive(Properties, PartialEq)]
 pub(crate) struct FolderEditorProps {
     pub(crate) test: AttrValue,
-    /// Whether this renames a folder rather than making one, which the suite
-    /// tells apart by the field's handle.
+    /// Whether this renames a folder, in its place, rather than making one
+    /// above the list. The suite tells the two apart by the field's handle.
     pub(crate) renaming: bool,
     pub(crate) value: AttrValue,
     pub(crate) valid: bool,
-    /// The field's text whenever it changes, typed or not: a field the host
-    /// has not heard from is put back to the host's value on its next redraw.
+    /// The field's text whenever it changes, typed or not.
     pub(crate) oninput: Callback<String>,
     pub(crate) onsubmit: Callback<()>,
     pub(crate) oncancel: Callback<()>,
 }
 
-/// **The field a folder is named in**, for making one or renaming one.
-/// Escape leaves it without naming anything.
+/// **The field a folder is named in**, for making one or renaming one. A
+/// folder being renamed is renamed where its name is shown; a new one is
+/// named in a band above the list, there being no place for it yet.
 #[function_component]
 pub(crate) fn FolderEditor(props: &FolderEditorProps) -> Html {
     let l10n = use_ctx::<L10n>();
     let test = &props.test;
-
-    let onsubmit = {
-        let onsubmit = props.onsubmit.clone();
-        Callback::from(move |event: SubmitEvent| {
-            event.prevent_default();
-            onsubmit.emit(());
-        })
-    };
-
-    let oninput = {
-        let oninput = props.oninput.clone();
-        Callback::from(move |event: InputEvent| {
-            oninput.emit(event.target_unchecked_into::<HtmlInputElement>().value())
-        })
-    };
-
-    let onchange = {
-        let oninput = props.oninput.clone();
-        Callback::from(move |event: Event| {
-            oninput.emit(event.target_unchecked_into::<HtmlInputElement>().value())
-        })
-    };
-
-    let onkeydown = {
-        let oncancel = props.oncancel.clone();
-        Callback::from(move |event: KeyboardEvent| {
-            if event.key() == "Escape" {
-                event.prevent_default();
-                event.stop_propagation();
-                oncancel.emit(());
-            }
-        })
-    };
-
-    let oncancel = {
-        let oncancel = props.oncancel.clone();
-        Callback::from(move |_: MouseEvent| oncancel.emit(()))
-    };
 
     let field = if props.renaming {
         format!("{test}-folder-name")
@@ -299,13 +271,27 @@ pub(crate) fn FolderEditor(props: &FolderEditorProps) -> Html {
         format!("{test}-new-folder")
     };
 
-    html! {
-        <form class="folder-editor" data-test={format!("{test}-folder-editor")} {onsubmit}>
-            <icon name="folder-plus" />
-            <input class="input-text" type="text" data-test={field} aria-label={l10n.text("folder-name")} placeholder={l10n.text("folder-name")} value={props.value.clone()} {oninput} {onchange} {onkeydown} />
-            <button type="submit" class={classes!("btn", "btn-primary", (!props.valid).then_some("disabled"))} disabled={!props.valid} data-test={format!("{test}-create-folder")} aria-label={l10n.text("folder-save")} title={l10n.text("folder-save")}><icon name="check" /></button>
-            <button type="button" class="btn" data-test={format!("{test}-cancel-folder")} aria-label={l10n.text("cancel")} title={l10n.text("cancel")} onclick={oncancel}><icon name="x-mark" /></button>
-        </form>
+    let editor = html! {
+        <NameEditor
+            test={AttrValue::from(format!("{test}-folder-editor"))}
+            field={AttrValue::from(field)}
+            save={AttrValue::from(format!("{test}-create-folder"))}
+            cancel={AttrValue::from(format!("{test}-cancel-folder"))}
+            icon={(!props.renaming).then_some(AttrValue::from("folder-plus"))}
+            label={l10n.text("folder-name")}
+            save_label={l10n.text("folder-save")}
+            value={props.value.clone()}
+            valid={props.valid}
+            oninput={props.oninput.clone()}
+            onsubmit={props.onsubmit.clone()}
+            oncancel={props.oncancel.clone()}
+        />
+    };
+
+    if props.renaming {
+        editor
+    } else {
+        html! { <div class="folder-editor">{editor}</div> }
     }
 }
 

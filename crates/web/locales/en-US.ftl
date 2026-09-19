@@ -2464,6 +2464,8 @@ retired-remove-all-prompt = Remove all { $count } set-aside takes from disk?
 ## Library (library.rs)
 
 library-name = Name
+library-rename = Rename
+library-rename-save = Save the new name
 library-recording-details = Details
 cancel = Cancel
 library-unfiled = /
@@ -2644,7 +2646,8 @@ project-open-recording = Stop recording before opening a project.
 project-open-action = Open project
 project-open-prompt = Open { $name }?
 project-open-cost = This replaces everything on the timeline. Any changes you have not saved will be lost.
-project-rename = Rename project
+project-menu = Project actions
+project-menu-rename = Rename
 project-rename-save = Save the new name
 project-remove = Delete project
 project-remove-action = Delete

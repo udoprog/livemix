@@ -11,18 +11,20 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::ProjectId;
-use web_sys::{DragEvent, HtmlElement, HtmlInputElement, KeyboardEvent, MouseEvent};
+use wasm_bindgen::JsCast;
+use web_sys::{DragEvent, HtmlElement, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::folders::{
     Folder, FolderEditor, FolderMenu, folder_names, valid_folder_name,
 };
+use crate::components::name_editor::NameEditor;
 use crate::components::{Confirm, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{FluentValue, L10n, args};
-use crate::ui::{PortalHost, ProblemMark};
+use crate::ui::{ContextMenu, MenuItem, PortalHost, ProblemMark};
 
 /// The kind of drag a project row starts, carrying the project's id, which
 /// is what a folder here takes.
@@ -40,6 +42,9 @@ pub(crate) enum Msg {
     Refresh,
     Projects(Option<api::ProjectsResponse>),
     TracksChanged,
+    /// A project's menu, at the pointer or, from the keyboard, at the row's
+    /// menu button.
+    Menu(Option<(ProjectId, Option<(f64, f64)>)>),
     ArmOpen(Option<ProjectId>),
     Open(ProjectId),
     Opened(ProjectId, api::ProjectResponse),
@@ -84,7 +89,8 @@ pub(crate) struct Projects {
     busy: HashSet<ProjectId>,
     confirm_open: Option<ProjectId>,
     confirm_remove: Option<ProjectId>,
-    anchors: HashMap<ProjectId, (NodeRef, NodeRef)>,
+    anchors: HashMap<ProjectId, (NodeRef, NodeRef, NodeRef)>,
+    menu: Option<(ProjectId, Option<(f64, f64)>)>,
     problems: HashMap<ProjectId, AttrValue>,
     recording: bool,
     collapsed: HashSet<String>,
@@ -93,7 +99,6 @@ pub(crate) struct Projects {
     made_folders: Vec<String>,
     new_folder: String,
     creating_folder: bool,
-    focus_folder: bool,
 }
 
 impl Projects {
@@ -145,6 +150,7 @@ impl Projects {
     fn escape_is_ours(&self) -> bool {
         self.confirm_open.is_none()
             && self.confirm_remove.is_none()
+            && self.menu.is_none()
             && self.folder_menu.is_none()
             && self.editing.is_none()
             && !self.creating_folder
@@ -235,7 +241,8 @@ impl Projects {
     fn row(&self, ctx: &Context<Self>, project: &api::LibraryProject) -> Html {
         let link = ctx.link();
         let id = project.project_id;
-        let (open_anchor, remove_anchor) = self.anchors.get(&id).cloned().unwrap_or_default();
+        let (open_anchor, remove_anchor, menu_anchor) =
+            self.anchors.get(&id).cloned().unwrap_or_default();
         let busy = self.busy.contains(&id);
         let open_blocked = busy || self.recording;
         let open_label = self.l10n.text(if self.recording {
@@ -295,34 +302,48 @@ impl Projects {
             }
         });
 
-        let onname = link.callback(|event: InputEvent| {
-            Msg::SetName(event.target_unchecked_into::<HtmlInputElement>().value())
+        let oncontextmenu = link.callback(move |event: MouseEvent| {
+            event.prevent_default();
+            Msg::Menu(Some((
+                id,
+                Some((event.client_x() as f64, event.client_y() as f64)),
+            )))
         });
 
-        let onnamechange = link.callback(|event: Event| {
-            Msg::SetName(event.target_unchecked_into::<HtmlInputElement>().value())
-        });
+        let onmenukey = link.batch_callback(move |event: KeyboardEvent| {
+            let editing = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                .is_some_and(|target| target.closest(".name-editor").ok().flatten().is_some());
 
-        let onnamekey = link.batch_callback(|event: KeyboardEvent| {
-            if event.key() == "Escape" {
+            if !editing
+                && (event.key() == "ContextMenu" || (event.shift_key() && event.key() == "F10"))
+            {
                 event.prevent_default();
-                event.stop_propagation();
-                Some(Msg::BeginRename(None))
+                Some(Msg::Menu(Some((id, None))))
             } else {
                 None
             }
         });
 
         html! {
-            <article class="project-card" data-test="project" data-project-id={id.to_string()} key={id.to_string()}>
+            <article class="project-card" data-test="project" data-project-id={id.to_string()} key={id.to_string()} tabindex="0" {oncontextmenu} onkeydown={onmenukey}>
                 <div class="project-heading">
                     <icon name="rectangle-stack" aria-hidden="true" />
                     if editing {
-                        <form class="folder-editor" data-test="project-editor" onsubmit={link.callback(|event: SubmitEvent| { event.prevent_default(); Msg::CommitRename })}>
-                            <input class="input-text" type="text" data-test="project-rename-field" aria-label={self.l10n.text("project-name")} value={self.name.clone()} oninput={onname} onchange={onnamechange} onkeydown={onnamekey} />
-                            <button type="submit" class={classes!("btn", "btn-primary", self.name.trim().is_empty().then_some("disabled"))} disabled={self.name.trim().is_empty()} data-test="project-rename-save" aria-label={self.l10n.text("project-rename-save")} title={self.l10n.text("project-rename-save")}><icon name="check" /></button>
-                            <button type="button" class="btn" data-test="project-rename-cancel" aria-label={self.l10n.text("cancel")} title={self.l10n.text("cancel")} onclick={link.callback(|_: MouseEvent| Msg::BeginRename(None))}><icon name="x-mark" /></button>
-                        </form>
+                        <NameEditor
+                            test="project-editor"
+                            field="project-rename-field"
+                            save="project-rename-save"
+                            cancel="project-rename-cancel"
+                            label={self.l10n.text("project-name")}
+                            save_label={self.l10n.text("project-rename-save")}
+                            value={self.name.clone()}
+                            valid={!self.name.trim().is_empty()}
+                            oninput={link.callback(Msg::SetName)}
+                            onsubmit={link.callback(|()| Msg::CommitRename)}
+                            oncancel={link.callback(|()| Msg::BeginRename(None))}
+                        />
                     } else {
                         <span class="project-text" draggable={(!busy).to_string()} title={self.l10n.text("projects-drag-hint")} {ondragstart}>
                             <span class="project-name" data-test="project-name">{name.clone()}</span>
@@ -334,17 +355,56 @@ impl Projects {
                         <button ref={open_anchor.clone()} type="button" class={classes!("btn", "btn-primary", open_blocked.then_some("disabled"))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
                             {busy_icon("arrow-up-tray", busy)}
                         </button>
-                        <button type="button" class={classes!("btn", busy.then_some("disabled"))} disabled={busy} data-test="project-rename" title={self.l10n.text("project-rename")} aria-label={self.l10n.text("project-rename")} onclick={link.callback(move |_: MouseEvent| Msg::BeginRename(Some(id)))}>
-                            <icon name="pencil-square" />
-                        </button>
                         <button ref={remove_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} disabled={busy} data-test="project-remove" title={self.l10n.text("project-remove")} aria-label={self.l10n.text("project-remove")} onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}>
                             <icon name="trash" />
+                        </button>
+                        <button ref={menu_anchor.clone()} type="button" class="btn project-more" data-test="project-menu" title={self.l10n.text("project-menu")} aria-label={self.l10n.text("project-menu")} aria-haspopup="menu" onclick={link.callback(move |event: MouseEvent| Msg::Menu(Some((id, Some((event.client_x() as f64, event.client_y() as f64))))))}>
+                            <icon name="ellipsis-horizontal" />
                         </button>
                     }
                 </div>
                 {open_confirm}
                 {remove_confirm}
             </article>
+        }
+    }
+
+    /// **What can be done to one project**, the way a file manager offers it
+    /// on a right-click: open it, rename it where its name is shown, or
+    /// delete it behind the same warning the row's own button gives.
+    fn project_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some((id, at)) = self.menu else {
+            return Html::default();
+        };
+
+        let Some(project) = self.projects.iter().find(|p| p.project_id == id) else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+        let busy = self.busy.contains(&id);
+        let open_blocked = busy || self.recording;
+        let (_, _, menu_anchor) = self.anchors.get(&id).cloned().unwrap_or_default();
+
+        html! {
+            <ContextMenu icon="rectangle-stack" {at} anchor={menu_anchor} prompt={AttrValue::from(self.title(project))} on_close={link.callback(|()| Msg::Menu(None))}>
+                <menu-group>
+                    <MenuItem test="project-menu-open" disabled={open_blocked} title={self.l10n.text(if self.recording { "project-open-recording" } else { "project-open" })} onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::ArmOpen(Some(id))])}>
+                        <icon name="arrow-up-tray" class="menu-glyph" aria-hidden="true" />{self.l10n.text("project-open")}
+                    </MenuItem>
+                    <MenuItem test="project-menu-rename" disabled={busy} onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::BeginRename(Some(id))])}>
+                        <icon name="pencil-square" class="menu-glyph" aria-hidden="true" />{self.l10n.text("project-menu-rename")}
+                    </MenuItem>
+                </menu-group>
+
+                <separator />
+
+                <menu-group>
+                    <MenuItem test="project-menu-remove" danger=true disabled={busy} onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::ArmRemove(Some(id))])}>
+                        <icon name="trash" class="menu-glyph danger" aria-hidden="true" />{self.l10n.text("project-remove-action")}
+                    </MenuItem>
+                </menu-group>
+            </ContextMenu>
         }
     }
 
@@ -384,6 +444,7 @@ impl Projects {
                         selected=false
                         ontoggle={link.callback(move |()| Msg::ToggleFolder(toggle.clone()))}
                         onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
+                        renaming={(self.editing_folder.as_deref() == Some(folder.as_str())).then(|| self.folder_editor(ctx))}
                         carries={CARRIES}
                         onfile={link.batch_callback(move |carried: String| {
                             carried.parse().ok().map(|id| Msg::File(id, file.clone()))
@@ -482,7 +543,7 @@ impl Component for Projects {
             made_folders: Vec::new(),
             new_folder: String::new(),
             creating_folder: false,
-            focus_folder: false,
+            menu: None,
         };
 
         projects.recording = projects.lane_is_recording();
@@ -536,6 +597,10 @@ impl Component for Projects {
                 let changed = self.recording != recording;
                 self.recording = recording;
                 changed
+            }
+            Msg::Menu(menu) => {
+                self.menu = menu;
+                true
             }
             Msg::ArmOpen(id) => {
                 self.confirm_open = id;
@@ -667,7 +732,6 @@ impl Component for Projects {
                 self.new_folder = folder.clone();
                 self.editing_folder = Some(folder);
                 self.creating_folder = true;
-                self.focus_folder = true;
                 true
             }
             Msg::SetNewFolder(folder) => {
@@ -678,7 +742,6 @@ impl Component for Projects {
                 self.new_folder.clear();
                 self.editing_folder = None;
                 self.creating_folder = true;
-                self.focus_folder = true;
                 true
             }
             Msg::CancelCreateFolder => {
@@ -756,8 +819,7 @@ impl Component for Projects {
         }
     }
 
-    /// Put the hand in the window as it opens, so Escape reaches it, and in
-    /// the folder field whenever one is asked for.
+    /// Put the hand in the window as it opens, so Escape reaches it.
     fn rendered(&mut self, _: &Context<Self>, first: bool) {
         let Some(panel) = self.panel.cast::<HtmlElement>() else {
             return;
@@ -765,16 +827,6 @@ impl Component for Projects {
 
         if first {
             _ = panel.focus();
-        }
-
-        if self.focus_folder
-            && let Ok(Some(input)) =
-                panel.query_selector("[data-test='projects-folder-editor'] input")
-            && let Ok(input) = wasm_bindgen::JsCast::dyn_into::<HtmlInputElement>(input)
-        {
-            _ = input.focus();
-            input.select();
-            self.focus_folder = false;
         }
     }
 
@@ -823,7 +875,7 @@ impl Component for Projects {
                             <icon name="x-mark" />
                         </button>
                     </header>
-                    if self.creating_folder {
+                    if self.creating_folder && self.editing_folder.is_none() {
                         {self.folder_editor(ctx)}
                     }
                     <div class="projects-list" data-test="projects-list">
@@ -839,6 +891,7 @@ impl Component for Projects {
                     </div>
                 </column>
                 {self.folder_menu(ctx)}
+                {self.project_menu(ctx)}
             </projects-overlay>
         })
     }

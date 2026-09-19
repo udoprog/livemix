@@ -256,6 +256,7 @@ pub(crate) use self::number_field::{Number, NumberField};
 mod value_field;
 pub(crate) use self::value_field::ValueField;
 
+pub(crate) mod name_editor;
 mod name_field;
 pub(crate) use self::name_field::NameField;
 
