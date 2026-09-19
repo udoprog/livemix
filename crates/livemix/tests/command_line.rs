@@ -35,12 +35,16 @@ fn seed_empty_session(path: &Path, session_id: u64) {
         .expect("adding a session that holds nothing");
 }
 
-/// Run the mixer with its data directory pointed somewhere nothing else writes.
+/// Run the mixer with every directory it could derive pointed somewhere nothing
+/// else writes, so that no test here can reach the real desk's.
 fn run(home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_livemix"))
         .args(args)
         .env("HOME", home)
         .env("XDG_DATA_HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_STATE_HOME", home.join("state"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
         .env_remove("LIVEMIX_RESTART_WAIT")
         .env_remove("RUST_LOG")
         .output()
