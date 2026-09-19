@@ -17,14 +17,14 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::folders::{
-    Folder, FolderEditor, FolderMenu, folder_names, valid_folder_name,
+    Folder, FolderEditor, FolderMenu, folder_names, move_to_rows, valid_folder_name,
 };
 use crate::components::name_editor::NameEditor;
 use crate::components::{Confirm, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{FluentValue, L10n, args};
-use crate::ui::{ContextMenu, MenuItem, PortalHost, ProblemMark};
+use crate::ui::{ContextMenu, MenuItem, PortalHost, ProblemMark, at_item, walk_rows};
 
 /// The kind of drag a project row starts, carrying the project's id, which
 /// is what a folder here takes.
@@ -277,6 +277,7 @@ impl Projects {
                     onconfirm={link.callback(move |()| Msg::Open(id))}
                     oncancel={link.callback(|()| Msg::ArmOpen(None))}
                     test="project-open-confirm"
+                    restore_focus=true
                 />
             }
         });
@@ -291,6 +292,7 @@ impl Projects {
                     onconfirm={link.callback(move |()| Msg::Remove(id))}
                     oncancel={link.callback(|()| Msg::ArmRemove(None))}
                     test="project-remove-confirm"
+                    restore_focus=true
                 />
             }
         });
@@ -316,18 +318,47 @@ impl Projects {
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
                 .is_some_and(|target| target.closest(".name-editor").ok().flatten().is_some());
 
-            if !editing
-                && (event.key() == "ContextMenu" || (event.shift_key() && event.key() == "F10"))
-            {
-                event.prevent_default();
-                Some(Msg::Menu(Some((id, None))))
-            } else {
-                None
+            if editing {
+                return None;
             }
+
+            if event.key() == "ContextMenu" || (event.shift_key() && event.key() == "F10") {
+                event.prevent_default();
+                return Some(Msg::Menu(Some((id, None))));
+            }
+
+            if at_item(&event).is_none() {
+                return None;
+            }
+
+            let msg = match event.key().as_str() {
+                "F2" if !busy => Msg::BeginRename(Some(id)),
+                "Enter" if !open_blocked => Msg::ArmOpen(Some(id)),
+                "Delete" if !busy => Msg::ArmRemove(Some(id)),
+                _ => {
+                    if walk_rows(&event) {
+                        event.prevent_default();
+                    }
+
+                    return None;
+                }
+            };
+
+            event.prevent_default();
+            Some(msg)
+        });
+
+        let ondblclick = link.batch_callback(move |event: MouseEvent| {
+            let on_control = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                .is_some_and(|target| target.closest("button, form").ok().flatten().is_some());
+
+            (!on_control && !open_blocked).then_some(Msg::ArmOpen(Some(id)))
         });
 
         html! {
-            <article class="project-card" data-test="project" data-project-id={id.to_string()} key={id.to_string()} tabindex="0" {oncontextmenu} onkeydown={onmenukey}>
+            <article class="project-card" data-test="project" data-project-id={id.to_string()} key={id.to_string()} tabindex="0" data-row="" {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
                 <div class="project-heading">
                     <icon name="rectangle-stack" aria-hidden="true" />
                     if editing {
@@ -396,6 +427,15 @@ impl Projects {
                         <icon name="pencil-square" class="menu-glyph" aria-hidden="true" />{self.l10n.text("project-menu-rename")}
                     </MenuItem>
                 </menu-group>
+
+                {move_to_rows(
+                    &self.l10n,
+                    "project-move-to",
+                    &project.folder,
+                    &self.folders(),
+                    self.l10n.text("projects-unfiled"),
+                    link.batch_callback(move |folder| vec![Msg::Menu(None), Msg::File(id, folder)]),
+                )}
 
                 <separator />
 
@@ -878,7 +918,7 @@ impl Component for Projects {
                     if self.creating_folder && self.editing_folder.is_none() {
                         {self.folder_editor(ctx)}
                     }
-                    <div class="projects-list" data-test="projects-list">
+                    <div class="projects-list" data-test="projects-list" data-rows="">
                         if self.failed {
                             <p class="folder-empty" role="alert" data-test="projects-failed">{self.l10n.text("projects-load-failed")}</p>
                         } else if self.loading && self.projects.is_empty() {

@@ -20,6 +20,10 @@ pub(crate) struct Props {
     /// away.
     #[prop_or(AttrValue::Static("trash"))]
     pub(crate) icon: AttrValue,
+    /// Whether answering puts the hand back where it was, as
+    /// [`ContextMenu`]'s own `restore_focus` does.
+    #[prop_or_default]
+    pub(crate) restore_focus: bool,
 }
 
 /// **Ask before something that cannot be pressed again to undo it.**
@@ -39,6 +43,7 @@ pub(crate) fn Confirm(props: &Props) -> Html {
             anchor={props.anchor.clone()}
             on_close={props.oncancel.clone()}
             danger=true
+            restore_focus={props.restore_focus}
         >
             <menu-note data-test="confirm-cost">{props.cost.clone()}</menu-note>
 

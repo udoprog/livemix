@@ -2618,6 +2618,7 @@ folder-save = Save folder
 folder-actions = Folder actions
 folder-rename = Rename
 folder-remove = Remove folder
+folder-move-to = Move to { $folder }
 
 ## Projects (projects.rs): a saved copy of everything on the timeline, opened
 ## from the tracks editor's Project menu. A project names recordings; it does

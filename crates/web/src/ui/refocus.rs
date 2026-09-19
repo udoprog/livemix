@@ -72,3 +72,72 @@ pub(crate) fn homes_of(from: &Element) -> Vec<Element> {
 
     homes
 }
+
+/// **Move the hand along a list of items the way a file manager does**:
+/// up and down a row at a time, Home and End to either end, and left from an
+/// item to the heading of the folder it is in. Every item carries `data-row`
+/// and the list around them carries `data-rows`; a folder that is closed
+/// draws none of its items, so they are passed over.
+///
+/// Answers whether the key was one of these, arriving at an item, so the
+/// caller can keep it from doing anything else.
+pub(crate) fn walk_rows(event: &web_sys::KeyboardEvent) -> bool {
+    let Some(from) = at_item(event) else {
+        return false;
+    };
+
+    let key = event.key();
+
+    let target = if key == "ArrowLeft" {
+        if from.matches(".folder-toggle").unwrap_or(false) {
+            return false;
+        }
+
+        from.closest(".folder")
+            .ok()
+            .flatten()
+            .and_then(|folder| folder.query_selector(".folder-toggle").ok().flatten())
+    } else {
+        let Some(rows) = from
+            .closest("[data-rows]")
+            .ok()
+            .flatten()
+            .and_then(|list| list.query_selector_all("[data-row]").ok())
+        else {
+            return false;
+        };
+
+        let rows = (0..rows.length())
+            .filter_map(|n| rows.item(n))
+            .filter_map(|row| row.dyn_into::<Element>().ok())
+            .collect::<Vec<_>>();
+
+        let at = rows.iter().position(|row| *row == from);
+
+        let to = match (key.as_str(), at) {
+            ("ArrowDown", Some(at)) => at + 1,
+            ("ArrowUp", Some(at)) if at > 0 => at - 1,
+            ("ArrowUp", _) => return true,
+            ("Home", _) => 0,
+            ("End", _) => rows.len().saturating_sub(1),
+            _ => return false,
+        };
+
+        rows.get(to).cloned()
+    };
+
+    if let Some(target) = target.and_then(|t| t.dyn_into::<HtmlElement>().ok()) {
+        _ = target.focus();
+    }
+
+    true
+}
+
+/// The item a key arrived at, when it arrived at the item itself rather than
+/// at a control inside it, which answers its own keys.
+pub(crate) fn at_item(event: &web_sys::KeyboardEvent) -> Option<Element> {
+    event
+        .target()
+        .and_then(|target| target.dyn_into::<Element>().ok())
+        .filter(|target| target.matches("[data-row]").unwrap_or(false))
+}

@@ -12,13 +12,13 @@
 //! a reading of the projects' folders too.
 
 use wasm_bindgen::JsCast;
-use web_sys::{DragEvent, MouseEvent};
+use web_sys::{DragEvent, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::name_editor::NameEditor;
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
-use crate::ui::{ContextMenu, MenuItem};
+use crate::l10n::{L10n, args};
+use crate::ui::{ContextMenu, MenuItem, walk_rows};
 
 /// Whether `name` can be given to a folder: not blank, not the name it
 /// already has, and not the name of another folder.
@@ -156,6 +156,21 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
         Callback::from(move |_: MouseEvent| ontoggle.emit(()))
     };
 
+    let onkeydown = {
+        let ontoggle = props.ontoggle.clone();
+        let expanded = props.expanded;
+        Callback::from(move |event: KeyboardEvent| {
+            let key = event.key();
+
+            if (key == "ArrowRight" && !expanded) || (key == "ArrowLeft" && expanded) {
+                event.prevent_default();
+                ontoggle.emit(());
+            } else if walk_rows(&event) {
+                event.prevent_default();
+            }
+        })
+    };
+
     let onmenu = {
         let onmenu = props.onmenu.clone();
         Callback::from(move |event: MouseEvent| {
@@ -176,7 +191,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                     <icon name="folder" class="folder-glyph" aria-hidden="true" />
                     {editor}
                 } else {
-                <button type="button" class="folder-toggle" data-test={select} aria-expanded={props.expanded.to_string()} onclick={ontoggle}>
+                <button type="button" class="folder-toggle" data-row="" data-test={select} {onkeydown} aria-expanded={props.expanded.to_string()} onclick={ontoggle}>
                     <icon name={if props.expanded { "chevron-down" } else { "chevron-right" }} />
                     <icon name={if props.expanded { "folder-open" } else { "folder" }} />
                     <span class="folder-label">{props.label.clone()}</span>
@@ -198,6 +213,49 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                 </div>
             }
         </section>
+    }
+}
+
+/// **Move to another folder, from an item's own menu**: the keyboard's way
+/// of doing what carrying the item onto a folder does. One row per folder it
+/// is not already in, the top folder included, and nothing at all when there
+/// is nowhere else to go.
+pub(crate) fn move_to_rows(
+    l10n: &L10n,
+    test: &'static str,
+    current: &str,
+    folders: &[String],
+    top: AttrValue,
+    onmove: Callback<String>,
+) -> Html {
+    let mut destinations = vec![(String::new(), top)];
+    destinations.extend(
+        folders
+            .iter()
+            .map(|folder| (folder.clone(), AttrValue::from(folder.clone()))),
+    );
+    destinations.retain(|(folder, _)| folder != current);
+
+    if destinations.is_empty() {
+        return Html::default();
+    }
+
+    html! {
+        <>
+            <separator />
+            <menu-group>
+                {for destinations.into_iter().map(|(folder, label)| {
+                    let onmove = onmove.clone();
+                    let choice = AttrValue::from(folder.clone());
+                    html! {
+                        <MenuItem test={AttrValue::from(test)} choice={choice} onclick={Callback::from(move |_: MouseEvent| onmove.emit(folder.clone()))}>
+                            <icon name="folder-arrow-down" class="menu-glyph" aria-hidden="true" />
+                            {l10n.msg("folder-move-to", &args([("folder", label.to_string())]))}
+                        </MenuItem>
+                    }
+                })}
+            </menu-group>
+        </>
     }
 }
 

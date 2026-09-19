@@ -65,6 +65,8 @@ projects-overlay {
     border-radius: $border-radius-lg;
 
     + .project-card { border-top: 1px solid $border-color; }
+
+    &:focus-visible { outline: 2px solid $primary-color; outline-offset: -2px; }
 }
 
 .project-heading {

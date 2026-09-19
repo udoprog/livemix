@@ -16,7 +16,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::folders::{
-    Folder, FolderEditor, FolderMenu, folder_names, valid_folder_name,
+    Folder, FolderEditor, FolderMenu, folder_names, move_to_rows, valid_folder_name,
 };
 use crate::components::name_editor::NameEditor;
 use crate::components::{BarHost, Confirm, RelatedItem, RelatedToolbar, track_name, when};
@@ -25,7 +25,8 @@ use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{FluentValue, L10n, args};
 use crate::state::recording_player_target;
 use crate::ui::{
-    ContextMenu, MenuItem, MenuRow, OpenWindows, ProblemMark, RecordingProgress, SizeWatch, press,
+    ContextMenu, MenuItem, MenuRow, OpenWindows, ProblemMark, RecordingProgress, SizeWatch,
+    at_item, press, walk_rows,
 };
 
 /// Below this, the entity table's columns cannot hold what they are asked to
@@ -282,6 +283,9 @@ pub(crate) struct Library {
     confirm_repair: Option<RecordingId>,
     confirm_repair_loss: Option<RecordingId>,
     anchors: HashMap<RecordingId, (NodeRef, NodeRef, NodeRef)>,
+    /// Each row's menu button, where a menu or a warning asked for from the
+    /// keyboard stands.
+    more_anchors: HashMap<RecordingId, NodeRef>,
     removing: HashSet<RecordingId>,
     revealing: HashSet<RecordingId>,
     confirm_remove: Option<RecordingId>,
@@ -837,6 +841,7 @@ impl Library {
         let id = recording.recording_id;
         let (repair_anchor, remove_anchor, repair_loss_anchor) =
             self.anchors.get(&id).cloned().unwrap_or_default();
+        let more_anchor = self.more_anchors.get(&id).cloned().unwrap_or_default();
         let uses = self.uses(&recording.uses);
 
         let playable =
@@ -940,10 +945,11 @@ impl Library {
                     prompt={self.l10n.msg("library-remove-prompt", &args([("name", name)]))}
                     {cost}
                     action={self.l10n.text("library-remove")}
-                    anchor={remove_anchor.clone()}
+                    anchor={if self.menu.is_some() { remove_anchor.clone() } else { more_anchor.clone() }}
                     onconfirm={link.callback(move |()| Msg::RemoveRecording(id))}
                     oncancel={link.callback(|()| Msg::ArmRemove(None))}
                     test="library-remove-confirm"
+                    restore_focus=true
                 />
             }
         });
@@ -968,8 +974,30 @@ impl Library {
                 (event.client_x() as f64, event.client_y() as f64),
             ))))
         });
+        let key_busy = self.busy(id);
         let onmenukey = link.batch_callback(move |event: KeyboardEvent| {
-            if event.key() == "ContextMenu" || (event.shift_key() && event.key() == "F10") {
+            let menu_key =
+                event.key() == "ContextMenu" || (event.shift_key() && event.key() == "F10");
+
+            if !menu_key && at_item(&event).is_some() {
+                let msg = match event.key().as_str() {
+                    "F2" => Msg::BeginRename(Some(id)),
+                    "Enter" if playable && !key_busy => Msg::Play(id),
+                    "Delete" if !key_busy => Msg::ArmRemove(Some(id)),
+                    _ => {
+                        if walk_rows(&event) {
+                            event.prevent_default();
+                        }
+
+                        return None;
+                    }
+                };
+
+                event.prevent_default();
+                return Some(msg);
+            }
+
+            if menu_key {
                 if event
                     .target()
                     .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
@@ -988,6 +1016,20 @@ impl Library {
             } else {
                 None
             }
+        });
+        let ondblclick = link.batch_callback(move |event: MouseEvent| {
+            let on_control = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                .is_some_and(|target| {
+                    target
+                        .closest(".library-recording-details, .name-editor, .btn")
+                        .ok()
+                        .flatten()
+                        .is_some()
+                });
+
+            (!on_control && playable && !key_busy).then_some(Msg::Play(id))
         });
         let ondragstart = Callback::from(move |event: DragEvent| {
             if let Some(data) = event.data_transfer() {
@@ -1044,7 +1086,7 @@ impl Library {
         let history_page_rows = &history_completed[history_start..history_end];
 
         html! {
-            <article class={classes!("library-card", expanded.then_some("expanded"))} data-test="library-row" data-recording-id={id.to_string()} data-file={recording.file.clone()} tabindex="0" key={id.to_string()} {oncontextmenu} onkeydown={onmenukey}>
+            <article class={classes!("library-card", expanded.then_some("expanded"))} data-test="library-row" data-recording-id={id.to_string()} data-file={recording.file.clone()} tabindex="0" data-row="" key={id.to_string()} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
                 <div class="library-card-heading">
                     <button type="button" class={classes!("btn", "library-play", (!playable || busy || playing).then_some("disabled"))} disabled={!playable || busy || playing} aria-busy={playing.to_string()} data-test="library-play" title={self.l10n.text("library-play")} aria-label={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
                         {operation_icon(if recording.signal.is_midi() { "musical-note" } else { "play" }, playing)}
@@ -1074,7 +1116,7 @@ impl Library {
                     if let Some(problem) = problem.clone() {
                         <ProblemMark message={AttrValue::from(problem)} test="library-problem" history=true onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
                     }
-                    <button type="button" class="btn library-more" data-test="library-menu" title={self.l10n.text("library-menu")} aria-label={self.l10n.text("library-menu")} aria-haspopup="menu" onclick={link.callback(move |event: MouseEvent| Msg::Menu(Some((id, (event.client_x() as f64, event.client_y() as f64)))))}>
+                    <button ref={more_anchor.clone()} type="button" class="btn library-more" data-test="library-menu" title={self.l10n.text("library-menu")} aria-label={self.l10n.text("library-menu")} aria-haspopup="menu" onclick={link.callback(move |event: MouseEvent| Msg::Menu(Some((id, (event.client_x() as f64, event.client_y() as f64)))))}>
                         <icon name="ellipsis-horizontal" />
                     </button>
                 </div>
@@ -1338,7 +1380,7 @@ impl Library {
                 .recording_running(id, api::RecordingHistoryAction::Retired);
         let revealing = self.revealing.contains(&id);
         html! {
-            <ContextMenu icon="musical-note" restore_focus=true at={Some(at)} on_close={link.callback(|()| Msg::Menu(None))} prompt={self.l10n.text("library-menu")}>
+            <ContextMenu icon="musical-note" restore_focus=true at={(at != (0.0, 0.0)).then_some(at)} anchor={self.more_anchors.get(&id).cloned().unwrap_or_default()} on_close={link.callback(|()| Msg::Menu(None))} prompt={self.l10n.text("library-menu")}>
                 <RecordingProgress recording_id={id} />
                 <menu-group>
                     <MenuItem test="library-menu-details" onclick={link.callback(move |_| Msg::ToggleRecording(id))}>{menu_icon("adjustments-horizontal", false, false)}{self.l10n.text("library-recording-details")}</MenuItem>
@@ -1353,6 +1395,15 @@ impl Library {
                     <MenuItem test="library-copy-path" label={self.l10n.text("tracks-take-copy-path")} title={self.l10n.text("tracks-take-copy-path")} onclick={link.callback({ let path = self.path(&recording.file); move |_| { crate::ui::copy(&path); Msg::Menu(None) } })}>{menu_icon("clipboard-document", false, false)}{self.l10n.text("library-copy-path-action")}</MenuItem>
                     <MenuItem test="library-reveal" disabled={revealing} busy={revealing} title={self.l10n.text("tracks-take-reveal")} onclick={link.callback(move |_| Msg::Reveal(id))}>{menu_icon("folder-open", revealing, false)}{self.l10n.text("library-reveal-action")}</MenuItem>
                 </menu-group>
+
+                {move_to_rows(
+                    &self.l10n,
+                    "library-move-to",
+                    &recording.folder,
+                    &self.folders(),
+                    self.l10n.text("library-unfiled"),
+                    link.batch_callback(move |folder| vec![Msg::Menu(None), Msg::SetFolder(id, folder)]),
+                )}
 
                 <separator />
 
@@ -1887,6 +1938,7 @@ impl Component for Library {
             confirm_repair: None,
             confirm_repair_loss: None,
             anchors: HashMap::new(),
+            more_anchors: HashMap::new(),
             removing: HashSet::new(),
             revealing: HashSet::new(),
             confirm_remove: None,
@@ -1949,6 +2001,7 @@ impl Component for Library {
                 self.recordings = recordings;
                 for recording in self.recordings.iter() {
                     self.anchors.entry(recording.recording_id).or_default();
+                    self.more_anchors.entry(recording.recording_id).or_default();
                 }
                 if let Some(id) = self.selected_history {
                     self.reveal_recording(id);
@@ -2642,7 +2695,7 @@ impl Component for Library {
                             <span>{self.l10n.text("library-import-problem-summary")}</span>
                         </div>
                     }
-                    <div class="library-browser" data-test="library-table">
+                    <div class="library-browser" data-test="library-table" data-rows="">
                         if self.load_failed {
                             <p class="library-empty" role="alert">{self.l10n.text("library-load-failed")}</p>
                         } else if self.loading && self.recordings.is_empty() && self.pending_imports.is_empty() {
