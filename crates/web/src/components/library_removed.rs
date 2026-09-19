@@ -4,9 +4,10 @@
 //! time or as a selection, and the whole list emptied; deleting always asks
 //! first, since it cannot be undone.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
+use api::RecordingId;
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
@@ -45,6 +46,8 @@ pub(crate) enum Msg {
     /// The desk said a recording changed, which may be one removed or
     /// restored on another client.
     RecordingsChanged,
+    /// A burst of those has passed; look once at what is in Trash now.
+    CheckTrashed,
 }
 
 pub(crate) struct LibraryRemoved {
@@ -58,11 +61,36 @@ pub(crate) struct LibraryRemoved {
     problems: HashMap<String, &'static str>,
     anchor: NodeRef,
     _recordings: crate::state::Listener<crate::state::Change<api::TrackId>>,
+    /// The recordings the desk last said were in Trash, so only a change to
+    /// which ones are reads the list again.
+    trashed: BTreeSet<RecordingId>,
+    /// A read is on its way, and whether another is wanted once it lands.
+    asking: bool,
+    again: bool,
+    /// Whether a look at what is in Trash is already put off.
+    check_armed: bool,
 }
 
 impl LibraryRemoved {
-    fn ask(&self, ctx: &Context<Self>) {
+    /// Read the list, or ask for it again once the read on its way lands.
+    fn ask(&mut self, ctx: &Context<Self>) {
+        if self.asking {
+            self.again = true;
+            return;
+        }
+
+        self.asking = true;
         self.global.retired_takes(ctx.link().callback(Msg::Takes));
+    }
+
+    fn trashed_now(&self) -> BTreeSet<RecordingId> {
+        self.global
+            .recordings()
+            .borrow()
+            .values()
+            .filter(|recording| recording.removed)
+            .map(|recording| recording.id)
+            .collect()
     }
 
     /// The files an action on `file` reaches: every picked one when it is
@@ -106,7 +134,7 @@ impl Component for LibraryRemoved {
             matches!(change, crate::state::Change::All).then_some(Msg::RecordingsChanged)
         }));
 
-        let removed = Self {
+        let mut removed = Self {
             global,
             _global_handle,
             l10n,
@@ -117,8 +145,13 @@ impl Component for LibraryRemoved {
             problems: HashMap::new(),
             anchor: NodeRef::default(),
             _recordings,
+            trashed: BTreeSet::new(),
+            asking: false,
+            again: false,
+            check_armed: false,
         };
 
+        removed.trashed = removed.trashed_now();
         removed.ask(ctx);
         removed
     }
@@ -130,10 +163,31 @@ impl Component for LibraryRemoved {
                 true
             }
             Msg::RecordingsChanged => {
-                self.ask(ctx);
+                if !self.check_armed {
+                    self.check_armed = true;
+                    crate::ui::later(50, ctx.link().callback(|()| Msg::CheckTrashed));
+                }
+
+                false
+            }
+            Msg::CheckTrashed => {
+                self.check_armed = false;
+                let trashed = self.trashed_now();
+
+                if trashed != self.trashed {
+                    self.trashed = trashed;
+                    self.ask(ctx);
+                }
+
                 false
             }
             Msg::Takes(response) => {
+                self.asking = false;
+
+                if std::mem::take(&mut self.again) {
+                    self.ask(ctx);
+                }
+
                 let takes = Rc::new(response.takes);
                 self.picked
                     .retain(|file| takes.iter().any(|take| &take.file == file));

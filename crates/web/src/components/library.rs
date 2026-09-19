@@ -84,6 +84,8 @@ pub(crate) enum Msg {
     OperationsChanged,
     /// The desk said a recording changed, on this client or another.
     RecordingsSynced,
+    /// A burst of those has passed; take the desk's word once for all of it.
+    SyncRecordings,
     /// A look through the takes folder finished, and may have added some.
     Scanned,
     SetL10n(L10n),
@@ -283,6 +285,8 @@ pub(crate) struct Library {
     settling_folders: HashSet<String>,
     /// A Refresh pressed here that the list has not been read back after.
     refreshing: bool,
+    /// Whether a sync with the desk's recordings is already put off.
+    sync_armed: bool,
     _recordings: crate::state::Listener<crate::state::Change<api::TrackId>>,
     _recording_problems: crate::state::Listener<()>,
     global: Global,
@@ -363,6 +367,10 @@ pub(crate) struct Library {
 
 /// What the desk's answer to moving a recording comes to: the list read again
 /// when it moved, and the reason shown when it did not.
+/// How long a burst of recording updates is let run before the rows are
+/// brought in line with them, once.
+const SYNC_AFTER_MS: i32 = 50;
+
 fn moved(refusal: Option<api::LibraryRefusal>) -> Msg {
     match refusal {
         Some(refusal) => Msg::MoveRefused(refusal),
@@ -1733,8 +1741,8 @@ impl Library {
     /// here too. When the recordings the desk would list -- those with a file
     /// and not in Trash -- are not the ones shown, something was removed,
     /// restored or added elsewhere, and the list is read again; not while an
-    /// import of this client's own is on its way, which reads it again once it
-    /// lands.
+    /// import of this client's own is on its way, nor while the look through
+    /// the takes folder runs, each of which reads it again once it lands.
     fn sync_recordings(&mut self, ctx: &Context<Self>) -> bool {
         let global = self.global.recordings().borrow();
 
@@ -1748,7 +1756,9 @@ impl Library {
             .count();
 
         let mut rows = None;
-        let mut stale = listed != self.recordings.len() && self.pending_imports.is_empty();
+        let mut stale = listed != self.recordings.len()
+            && self.pending_imports.is_empty()
+            && !self.global.library_scan().running;
 
         for (at, row) in self.recordings.iter().enumerate() {
             let Some(known) = global.get(&row.recording_id).filter(|known| !known.removed) else {
@@ -1777,7 +1787,7 @@ impl Library {
                 self.recordings = Rc::new(rows);
                 true
             }
-            None => stale,
+            None => false,
         }
     }
 
@@ -2199,6 +2209,7 @@ impl Component for Library {
             settling: HashSet::new(),
             settling_folders: HashSet::new(),
             refreshing: false,
+            sync_armed: false,
             _recordings: global.on_tracks(ctx.link().callback(|_| Msg::RecordingsSynced)),
             _recording_problems: global
                 .on_recording_problems(ctx.link().callback(|()| Msg::Changed)),
@@ -2278,7 +2289,18 @@ impl Component for Library {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::Changed => true,
-            Msg::RecordingsSynced => self.sync_recordings(ctx),
+            Msg::RecordingsSynced => {
+                if !self.sync_armed {
+                    self.sync_armed = true;
+                    crate::ui::later(SYNC_AFTER_MS, ctx.link().callback(|()| Msg::SyncRecordings));
+                }
+
+                false
+            }
+            Msg::SyncRecordings => {
+                self.sync_armed = false;
+                self.sync_recordings(ctx)
+            }
             Msg::OperationsChanged => {
                 let ids: Vec<_> = self
                     .expanded_history
