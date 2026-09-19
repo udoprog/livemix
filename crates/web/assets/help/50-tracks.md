@@ -43,7 +43,9 @@ A take whose format differs from its destination is marked:
 ## Library and Player
 
 The **Library** groups recordings in folders. Click a folder to expand it;
-the Import button names the folder new audio will enter. Use **New folder**
+the Import button names the folder new recordings will enter. It takes WAV audio
+and livemix MIDI takes (.lmid), and MIDI recordings are listed with a note in
+place of the play button. Use **New folder**
 to add a folder, and its menu to rename or remove it. The Library's folders
 are real folders inside the takes folder, and a recording's name is its file's
 name, so filing or renaming a recording moves or renames its file. Only an
@@ -200,7 +202,7 @@ The fade at the start or end of a take has its own adjustable length.
 
 ## Import and export
 
-Use **Import** on a track to place a WAV at the playhead. Its sample rate and
+Use **Import** on a track to place a WAV or a livemix MIDI take at the playhead. Its sample rate and
 format are preserved.
 
 **Export tracks** renders selected tracks as they play. **Export takes** writes

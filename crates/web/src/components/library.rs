@@ -3272,7 +3272,7 @@ impl Component for Library {
         html! {
             <column class={classes!("library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
                 {self.command_bar(ctx)}
-                <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
+                <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
                 <div class="library-list">
                     if let Some(problem) = &self.import_problem {

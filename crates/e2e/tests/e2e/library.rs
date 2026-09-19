@@ -472,6 +472,47 @@ pub async fn a_change_waiting_on_the_desk_shows_a_spinner(
     Ok(())
 }
 
+/// **A MIDI take is imported into the Library the way audio is**, and is
+/// listed beside the audio with the MIDI glyph where audio has its play
+/// button.
+#[tracing::instrument(skip_all)]
+pub async fn a_midi_take_is_imported_into_the_library(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const ROW: &str = "[data-test='library-row']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    let accepts = driver
+        .find_one_by("[data-test='library-import-file']")
+        .await?
+        .attr("accept")
+        .await?;
+    ensure!(
+        accepts.split(',').any(|kind| kind == ".lmid"),
+        "the Library's import does not offer MIDI takes: {accepts:?}"
+    );
+
+    let wav = session.write_wav("beside.wav", 44_100, 32)?;
+    let midi = session.write_midi("notes.lmid", 2)?;
+    driver
+        .library_import(&format!("{}\n{}", wav.display(), midi.display()))
+        .await?;
+    driver.wait_count(ROW, 2).await?;
+    driver
+        .wait_count(
+            &format!("{ROW}[data-file$='.lmid'] icon[name='musical-note']"),
+            1,
+        )
+        .await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 async fn synchronized_rebuild(
     driver: &mut TestDriver,
     session: &mut Session,
