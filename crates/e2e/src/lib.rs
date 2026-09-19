@@ -1057,6 +1057,44 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **Every box inside an element that has more to show than it has room
+    /// for**, one line each: a scroller with something to scroll, or a box
+    /// that clips what it holds. Empty when everything in it fits. A box a
+    /// pixel or less across is passed over, since that is how a control is
+    /// hidden from sight while staying reachable, and it clips by design.
+    pub async fn overflowing(&self, element: &TestElement) -> Result<Vec<String>> {
+        tracing::trace!("Finding what overflows inside an element");
+
+        let script = "const out = []; \
+             for (const el of [arguments[0], ...arguments[0].querySelectorAll('*')]) { \
+                 if (el.clientHeight <= 1 || el.clientWidth <= 1) continue; \
+                 const cs = getComputedStyle(el); \
+                 const y = el.scrollHeight - el.clientHeight; \
+                 const x = el.scrollWidth - el.clientWidth; \
+                 const shows = v => v === 'auto' || v === 'scroll' || v === 'hidden' || v === 'clip'; \
+                 if ((y > 1 && shows(cs.overflowY)) || (x > 1 && shows(cs.overflowX))) { \
+                     const test = el.getAttribute('data-test'); \
+                     out.push(el.localName + (el.className ? '.' + String(el.className).trim().split(/\\s+/).join('.') : '') \
+                         + (test ? `[data-test=${test}]` : '') \
+                         + ` ${cs.overflowX}/${cs.overflowY} over by ${x}x${y}`); \
+                 } \
+             } \
+             return out;";
+
+        let found = self
+            .inner
+            .execute(script, vec![element.inner.to_json()?])
+            .await?;
+
+        Ok(found
+            .json()
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|line| line.as_str().map(str::to_owned))
+            .collect())
+    }
+
     /// Turn the wheel over an element.
     /// **Turn the wheel and report whether anything consumed it.**
     pub async fn wheel_consumed(&self, element: &TestElement, delta: f64) -> Result<bool> {

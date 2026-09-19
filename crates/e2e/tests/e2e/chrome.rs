@@ -2188,3 +2188,193 @@ async fn menu_rows_stand_on_the_band(
 
     Ok(())
 }
+
+/// **Every window kind shows its content without scrolling at the size it
+/// floats at by default**, with nothing but the one strip, effect and mapping
+/// this test adds to fill them. Each window is floated and then held at its
+/// kind's default size, since a window floated out of a dock keeps whatever
+/// larger size the dock gave it; the default is the least it is ever handed.
+/// The sizes are `WindowKind::default_ui`'s, copied, and have to move with it.
+/// Writes a frame of each. See `E2E_SHOTS`.
+#[tracing::instrument(skip_all)]
+pub async fn each_window_fits_its_default_size(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.press_nth(PORT_FX, 0).await?;
+    driver.press_nth(GAP, 0).await?;
+    driver.wait_count(PICK, 1).await?;
+    driver.find_one_by(PICK).await?.click().await?;
+    driver.wait_count(SLOT, 1).await?;
+
+    let mut found = Vec::new();
+
+    for (entry, window, size) in [
+        ("toolbar-settings", SETTINGS, (768, 672)),
+        ("toolbar-dsp-window", "[data-window='dsp']", (480, 640)),
+        ("toolbar-routing", ROUTING, (1024, 640)),
+        ("toolbar-rules", RULES, (640, 640)),
+        ("toolbar-inspector", INSPECTOR, (560, 720)),
+        ("toolbar-logs", "[data-window='logs']", (896, 560)),
+        ("toolbar-keyboard", "[data-window='keyboard']", (720, 280)),
+        ("toolbar-midi-monitor", MONITOR, (896, 640)),
+        ("toolbar-controllers", CONTROLLERS, (720, 560)),
+        ("toolbar-raw", "[data-window^='raw:']", (672, 720)),
+        ("toolbar-tracks", "[data-window='tracks']", (1024, 480)),
+        ("toolbar-player", "[data-window='player']", (480, 512)),
+        ("toolbar-library", "[data-window='library']", (720, 560)),
+    ] {
+        driver.open_window(entry).await?;
+        driver.wait_count(window, 1).await?;
+        fits(driver, window, size, &mut found).await?;
+        close(driver, window).await?;
+    }
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.wait_count(CONFIG, 1).await?;
+    fits(driver, CONFIG, (520, 640), &mut found).await?;
+    close(driver, CONFIG).await?;
+
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.find_one_by(SESSION_CONFIGURE).await?.click().await?;
+    driver.wait_count(SESSION, 1).await?;
+    fits(driver, SESSION, (480, 560), &mut found).await?;
+    close(driver, SESSION).await?;
+
+    driver.find_one_by(SLOT).await?.click().await?;
+    driver.wait_count(PLUGIN, 1).await?;
+    fits(driver, PLUGIN, (560, 608), &mut found).await?;
+    close(driver, PLUGIN).await?;
+
+    driver
+        .press_nth("strip[data-target-type='port'] [data-test='analyze']", 0)
+        .await?;
+    driver.wait_count("[data-window='rta']", 1).await?;
+    fits(driver, "[data-window='rta']", (672, 608), &mut found).await?;
+    close(driver, "[data-window='rta']").await?;
+
+    driver.open_window("toolbar-midi").await?;
+    driver.wait_count(MAPPINGS, 1).await?;
+    fits(driver, MAPPINGS, (896, 480), &mut found).await?;
+    driver.press_nth("[data-test='midi-add']", 0).await?;
+    driver
+        .wait_count("[data-window^='midi-mapping:']", 1)
+        .await?;
+    fits(
+        driver,
+        "[data-window^='midi-mapping:']",
+        (480, 640),
+        &mut found,
+    )
+    .await?;
+    close(driver, "[data-window^='midi-mapping:']").await?;
+    close(driver, MAPPINGS).await?;
+
+    driver.press_nth("[data-test='mix-settings']", 0).await?;
+    driver
+        .wait_count("[data-window^='mix-settings:']", 1)
+        .await?;
+    fits(
+        driver,
+        "[data-window^='mix-settings:']",
+        (480, 400),
+        &mut found,
+    )
+    .await?;
+    close(driver, "[data-window^='mix-settings:']").await?;
+
+    driver.add_surface().await?;
+    driver.wait_count(SURFACE, 1).await?;
+    driver
+        .press_nth(&format!("{SURFACE} [data-test='surface-settings']"), 0)
+        .await?;
+    driver
+        .wait_count("[data-window^='surface-settings:']", 1)
+        .await?;
+    fits(
+        driver,
+        "[data-window^='surface-settings:']",
+        (480, 400),
+        &mut found,
+    )
+    .await?;
+    close(driver, "[data-window^='surface-settings:']").await?;
+    fits(driver, SURFACE, (720, 560), &mut found).await?;
+    close(driver, SURFACE).await?;
+
+    fits(driver, MIX, (1024, 720), &mut found).await?;
+
+    ensure!(
+        found.is_empty(),
+        "these windows have more to show than their default size holds:\n{}",
+        found.join("\n")
+    );
+
+    Ok(())
+}
+
+/// Windows meant to scroll at their default size, which are still floated
+/// and framed. A strip's settings and an effect's editor, with its routing
+/// under the controls, are forms longer than any default could hold, and were
+/// before the window chrome grew. The log is a list of lines that only grows,
+/// and it is the server's, so it is longer for whatever ran before this test.
+const SCROLLS_BY_DESIGN: [&str; 3] = ["config", "plugin:", "logs"];
+
+/// Float `window`, hold it at `size`, and note down everything inside it that
+/// overflows.
+async fn fits(
+    driver: &TestDriver,
+    window: &str,
+    (width, height): (u32, u32),
+    found: &mut Vec<String>,
+) -> Result<()> {
+    let floating = format!("{window}.window-floating");
+
+    if driver.count(&floating).await? == 0 {
+        driver
+            .press_nth(&format!("{window} [data-test='window-float']"), 0)
+            .await?;
+        driver.wait_count(&floating, 1).await?;
+    }
+
+    let el = driver.find_one_by(&floating).await?;
+    driver
+        .set_style(&el, "width", &format!("{width}px"))
+        .await?;
+    driver
+        .set_style(&el, "height", &format!("{height}px"))
+        .await?;
+
+    driver
+        .wait_until("the window to take its default size", async || {
+            let rect = driver.find_one_by(&floating).await?.rect().await?;
+            Ok(rect.width.round() as u32 == width && rect.height.round() as u32 == height)
+        })
+        .await?;
+
+    let key = el.attr("data-window").await?;
+    driver
+        .snapshot(&format!("default-size-{}", key.replace(':', "-")))
+        .await?;
+
+    if SCROLLS_BY_DESIGN
+        .iter()
+        .any(|prefix| key.starts_with(prefix))
+    {
+        return Ok(());
+    }
+
+    for line in driver.overflowing(&el).await? {
+        tracing::warn!(window = key, "{line}");
+        found.push(format!("{key}: {line}"));
+    }
+
+    Ok(())
+}
