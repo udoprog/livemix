@@ -944,6 +944,112 @@ pub async fn library_logical_folders_can_be_managed(
     Ok(())
 }
 
+/// **The Library answers the keyboard the way a file manager does**, and the
+/// same way the projects window does: the arrow keys walk recordings and
+/// folder headings, F2 renames in place and leaves the hand on the recording,
+/// the menu key's Move to files it, and Delete asks before removing.
+#[tracing::instrument(skip_all)]
+pub async fn the_library_answers_the_keyboard_like_a_file_manager(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const ROW: &str = "[data-test='library-row']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    for name in ["keys-one.wav", "keys-two.wav"] {
+        let wav = session.write_wav(name, 44_100, 32)?;
+        driver.library_import(&wav.display().to_string()).await?;
+    }
+
+    driver.wait_count(ROW, 2).await?;
+    driver
+        .library_file_command("[data-test='library-new-folder-action']")
+        .await?;
+    driver
+        .find_one_by("[data-test='library-new-folder']")
+        .await?
+        .send_keys("Set two")
+        .await?;
+    driver.press_key(Key::Enter).await?;
+    driver
+        .wait_count("[data-test='library-folder-item']", 2)
+        .await?;
+
+    let ids = driver.find_all_attrs(ROW, "data-recording-id").await?;
+    ensure!(ids.len() == 2, "two recordings to walk: {ids:?}");
+    let row = |id: &str| format!("[data-recording-id='{id}']");
+
+    let focused = async |attr: &str, expected: &str| -> Result<()> {
+        driver
+            .wait_until(
+                format_args!("{attr} {expected} to have the keyboard"),
+                async || Ok(driver.focused_attr(attr).await?.as_deref() == Some(expected)),
+            )
+            .await
+    };
+
+    driver.find_one_by(&row(&ids[0])).await?.focus().await?;
+    driver.press_key(Key::Down).await?;
+    focused("data-recording-id", &ids[1]).await?;
+    driver.press_key(Key::Down).await?;
+    focused("data-test", "library-select-folder").await?;
+    driver.press_key(Key::Home).await?;
+    focused("data-test", "library-select-unfiled").await?;
+    driver.press_key(Key::Down).await?;
+    focused("data-recording-id", &ids[0]).await?;
+    driver.press_key(Key::Left).await?;
+    focused("data-test", "library-select-unfiled").await?;
+
+    driver.find_one_by(&row(&ids[0])).await?.focus().await?;
+    driver.press_key(Key::F2).await?;
+    driver
+        .wait_count("[data-test='library-rename-field']", 1)
+        .await?;
+    let field = driver
+        .find_one_by("[data-test='library-rename-field']")
+        .await?;
+    field.clear().await?;
+    field.send_keys("Kick").await?;
+    driver.press_key(Key::Enter).await?;
+    driver
+        .wait_count("[data-test='library-rename-field']", 0)
+        .await?;
+    driver
+        .wait_texts(
+            &format!("{} [data-test='library-recording-title']", row(&ids[0])),
+            ["Kick"],
+        )
+        .await?;
+    focused("data-recording-id", &ids[0]).await?;
+
+    driver.press_key_on(&row(&ids[0]), "ContextMenu").await?;
+    let set_two = "[data-test='library-move-to'][data-choice='Set two']";
+    driver.wait_count(set_two, 1).await?;
+    driver.find_one_by(set_two).await?.focus().await?;
+    driver.press_key(Key::Enter).await?;
+    driver
+        .wait_count(&format!("[data-folder='Set two'] {}", row(&ids[0])), 1)
+        .await?;
+
+    driver.find_one_by(&row(&ids[0])).await?.focus().await?;
+    driver.press_key(Key::Delete).await?;
+    driver
+        .wait_count("[data-test='library-remove-confirm']", 1)
+        .await?;
+    driver.press_key(Key::Escape).await?;
+    driver
+        .wait_count("[data-test='library-remove-confirm']", 0)
+        .await?;
+    driver.wait_count(ROW, 2).await?;
+    focused("data-recording-id", &ids[0]).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **Each selected file appears under its own name while concurrent uploads
 /// are still waiting for their responses**, then gives way to the server's
 /// authoritative recording rather than briefly disappearing.

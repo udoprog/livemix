@@ -2640,7 +2640,7 @@ impl TestDriver {
         self.focused_attr("data-control").await
     }
 
-    async fn focused_attr(&self, name: &str) -> Result<Option<String>> {
+    pub async fn focused_attr(&self, name: &str) -> Result<Option<String>> {
         let found = self
             .inner
             .execute(

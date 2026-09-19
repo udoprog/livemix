@@ -644,6 +644,7 @@ e2e::harness! {
         a_project_refused_mid_recording_says_so_on_its_row(internal_audio),
         a_new_project_clears_the_timeline_after_a_warning,
         projects_are_filed_in_folders,
+        projects_answer_the_keyboard_like_a_file_manager,
         the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_one,
         the_editor_still_names_the_open_project_after_a_restart,
         the_timeline_commands_are_reached_from_the_file_edit_and_view_menus,
@@ -701,7 +702,7 @@ e2e::harness! {
         a_waveform_rebuild_progress_survives_reload_and_reaches_other_clients,
         a_failed_waveform_rebuild_settles_in_every_client,
         floating_a_window_keeps_what_it_had_open,
-        a_library_check_surfaces_and_repairs_a_wav_header, a_library_check_offers_a_quantified_loss_preview_before_repairing, a_library_recording_shows_check_history, library_cards_are_responsive_and_have_an_accessible_menu, library_imports_are_visible_while_responses_are_delayed, library_logical_folders_can_be_managed, the_library_reads_like_its_siblings, library_history_pages_a_long_log_and_keeps_it_readable,
+        a_library_check_surfaces_and_repairs_a_wav_header, a_library_check_offers_a_quantified_loss_preview_before_repairing, a_library_recording_shows_check_history, library_cards_are_responsive_and_have_an_accessible_menu, library_imports_are_visible_while_responses_are_delayed, library_logical_folders_can_be_managed, the_library_answers_the_keyboard_like_a_file_manager, the_library_reads_like_its_siblings, library_history_pages_a_long_log_and_keeps_it_readable,
     },
     logs::{
         a_line_logged_while_the_window_is_open_arrives_in_it,

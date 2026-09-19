@@ -3625,6 +3625,124 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     Ok(())
 }
 
+/// **The projects window answers the keyboard the way a file manager
+/// does.** The arrow keys walk the projects and the folder headings, Home and
+/// End go to either end, Left goes up to a project's folder and Left and
+/// Right close and open it. F2 renames in place and leaves the hand on the
+/// project, the menu key's Move to files it, Delete asks before deleting and
+/// Enter asks before opening.
+#[tracing::instrument(skip_all)]
+pub async fn projects_answer_the_keyboard_like_a_file_manager(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const UNFILED: &str = "projects-select-unfiled";
+    const FOLDER: &str = "projects-select-folder";
+
+    one_lane(driver).await?;
+    save_project_as(driver, "Early set").await?;
+    save_project_as(driver, "Late set").await?;
+
+    open_projects(driver).await?;
+    driver.wait_count(PROJECT_CARD, 2).await?;
+    driver
+        .find_one_by("[data-test='projects-new-folder-action']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='projects-new-folder']")
+        .await?
+        .send_keys("Gigs")
+        .await?;
+    driver.press_key(Key::Enter).await?;
+    driver
+        .wait_count("[data-test='projects-folder-item']", 2)
+        .await?;
+
+    let ids = driver
+        .find_all_attrs(PROJECT_CARD, "data-project-id")
+        .await?;
+    ensure!(ids.len() == 2, "two projects to walk: {ids:?}");
+    let row = |id: &str| format!("[data-project-id='{id}']");
+
+    let focused = async |attr: &str, expected: &str| -> Result<()> {
+        driver
+            .wait_until(
+                format_args!("{attr} {expected} to have the keyboard"),
+                async || Ok(driver.focused_attr(attr).await?.as_deref() == Some(expected)),
+            )
+            .await
+    };
+
+    driver.find_one_by(&row(&ids[0])).await?.focus().await?;
+    driver.press_key(Key::Down).await?;
+    focused("data-project-id", &ids[1]).await?;
+    driver.press_key(Key::Down).await?;
+    focused("data-test", FOLDER).await?;
+    driver.press_key(Key::Home).await?;
+    focused("data-test", UNFILED).await?;
+    driver.press_key(Key::End).await?;
+    focused("data-test", FOLDER).await?;
+    driver.press_key(Key::Up).await?;
+    focused("data-project-id", &ids[1]).await?;
+    driver.press_key(Key::Left).await?;
+    focused("data-test", UNFILED).await?;
+    driver.press_key(Key::Left).await?;
+    driver
+        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 0)
+        .await?;
+    driver.press_key(Key::Right).await?;
+    driver
+        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 2)
+        .await?;
+
+    // F2 renames where the name is, and the hand comes back to the project.
+    driver.find_one_by(&row(&ids[0])).await?.focus().await?;
+    driver.press_key(Key::F2).await?;
+    driver.wait_count(PROJECT_RENAME_FIELD, 1).await?;
+    let field = driver.find_one_by(PROJECT_RENAME_FIELD).await?;
+    field.clear().await?;
+    field.send_keys("Opener").await?;
+    driver.press_key(Key::Enter).await?;
+    driver.wait_count(PROJECT_RENAME_FIELD, 0).await?;
+    driver
+        .wait_texts(&format!("{} {PROJECT_NAME}", row(&ids[0])), ["Opener"])
+        .await?;
+    focused("data-project-id", &ids[0]).await?;
+
+    // The menu key's Move to files it without a pointer.
+    driver.press_key_on(&row(&ids[0]), "ContextMenu").await?;
+    let gigs = "[data-test='project-move-to'][data-choice='Gigs']";
+    driver.wait_count(gigs, 1).await?;
+    driver
+        .wait_count("[data-test='project-move-to'][data-choice='']", 0)
+        .await?;
+    driver.find_one_by(gigs).await?.focus().await?;
+    driver.press_key(Key::Enter).await?;
+    driver
+        .wait_texts(&format!("[data-folder='Gigs'] {PROJECT_NAME}"), ["Opener"])
+        .await?;
+
+    // Delete and Enter ask the same questions the row's own buttons do.
+    driver.find_one_by(&row(&ids[0])).await?.focus().await?;
+    driver.press_key(Key::Delete).await?;
+    driver.wait_count(PROJECT_REMOVE_CONFIRM, 1).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(PROJECT_REMOVE_CONFIRM, 0).await?;
+    driver.wait_count(PROJECT_CARD, 2).await?;
+    focused("data-project-id", &ids[0]).await?;
+
+    driver.press_key(Key::Enter).await?;
+    driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(PROJECT_OPEN_CONFIRM, 0).await?;
+    driver.wait_count(PROJECTS, 1).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **The Edit menu's one destructive row carries the app's danger cue.** It is
 /// said in the colour rather than as a fill, this being a row of a list.
 #[tracing::instrument(skip_all)]
