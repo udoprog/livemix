@@ -1253,6 +1253,39 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **Rename the library's `index`th recording** the way somebody would:
+    /// Rename on its right-click menu, the new name typed where the old one
+    /// was, and Enter. Waits for the row to read the new name.
+    pub async fn library_rename(&self, index: usize, name: &str) -> Result<()> {
+        tracing::trace!(index, name, "Renaming a library recording");
+
+        self.find_nth("[data-test='library-recording-toggle']", index)
+            .await?
+            .context_click()
+            .await?;
+        self.wait_count("[data-test='library-menu-rename']", 1)
+            .await?;
+        self.press_nth("[data-test='library-menu-rename']", 0)
+            .await?;
+        self.wait_count("[data-test='library-rename-field']", 1)
+            .await?;
+        let field = self
+            .find_one_by("[data-test='library-rename-field']")
+            .await?;
+        field.clear().await?;
+        field.send_keys(&format!("{name}\u{e007}")).await?;
+        self.wait_count("[data-test='library-rename-field']", 0)
+            .await?;
+
+        let title = self
+            .find_nth("[data-test='library-recording-title']", index)
+            .await?;
+        self.wait_until("the rename to take", async || {
+            Ok(title.text().await? == name)
+        })
+        .await
+    }
+
     /// **Hold the library's File menu open**, for a test that needs to look
     /// at one of its commands rather than press it: any press closes the menu
     /// behind it.

@@ -1674,7 +1674,6 @@ pub async fn a_library_recording_plays_in_the_take_player(
     session: &mut Session,
 ) -> Result<()> {
     const LIBRARY_ROW: &str = "[data-test='library-row']";
-    const LIBRARY_NAME: &str = "[data-test='library-name']";
     const LIBRARY_USES: &str = "[data-test='library-uses']";
     const LIBRARY_PLAY: &str = "[data-test='library-play']";
     const PLAYER_NAME: &str = "[data-test='take-player-name']";
@@ -1713,16 +1712,14 @@ pub async fn a_library_recording_plays_in_the_take_player(
         "the recording still reads as used by a track after its lane went: {uses}"
     );
 
-    let name = driver.find_one_by(LIBRARY_NAME).await?;
-    let file = name.attr("placeholder").await?;
+    let file = driver
+        .find_one_by(LIBRARY_ROW)
+        .await?
+        .attr("data-file")
+        .await?;
     ensure!(!file.is_empty(), "the library row names no file");
 
-    name.send_keys(&format!("{NAME}\u{e007}")).await?;
-    driver
-        .wait_until("the rename to take", async || {
-            Ok(name.value().await? == NAME)
-        })
-        .await?;
+    driver.library_rename(0, NAME).await?;
 
     driver.delay_websocket_sends(1_500).await?;
     driver.press_nth(LIBRARY_PLAY, 0).await?;
@@ -1881,7 +1878,6 @@ pub async fn the_take_players_playlist_plays_through_only_when_switched_on(
     const CURRENT_ROW: &str = "[data-test='take-playlist-row'][aria-current='true']";
     const ADD_LOADED: &str = "[data-test='take-playlist-add']";
     const PLAY_THROUGH: &str = "[data-test='take-playlist-play-through']";
-    const LIBRARY_NAME: &str = "[data-test='library-name']";
     const LIBRARY_PLAY: &str = "[data-test='library-play']";
 
     const TAKE_RATE: u32 = 48_000;
@@ -1913,17 +1909,16 @@ pub async fn the_take_players_playlist_plays_through_only_when_switched_on(
     driver.open_window("toolbar-library").await?;
     driver.wait_count("[data-test='library-row']", 2).await?;
     driver.expand_library_recordings().await?;
-    driver.wait_count(LIBRARY_NAME, 2).await?;
 
     let mut library = None;
 
-    for (index, name) in driver
-        .find_all(By::Css(LIBRARY_NAME))
+    for (index, row) in driver
+        .find_all(By::Css("[data-test='library-row']"))
         .await?
         .iter()
         .enumerate()
     {
-        let file = name.attr("placeholder").await?;
+        let file = row.attr("data-file").await?;
 
         if file != first {
             library = Some((index, file));

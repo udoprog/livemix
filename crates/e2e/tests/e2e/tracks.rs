@@ -3070,7 +3070,7 @@ const PROJECT_SUMMARY: &str = "[data-test='project-summary']";
 const PROJECT_NONE: &str = "[data-test='projects-none']";
 const PROJECT_OPEN: &str = "[data-test='project-open']";
 const PROJECT_OPEN_CONFIRM: &str = "[data-test='project-open-confirm']";
-const PROJECT_RENAME: &str = "[data-test='project-rename']";
+const PROJECT_MENU_RENAME: &str = "[data-test='project-menu-rename']";
 const PROJECT_RENAME_FIELD: &str = "[data-test='project-rename-field']";
 const PROJECT_RENAME_SAVE: &str = "[data-test='project-rename-save']";
 const PROJECT_REMOVE: &str = "[data-test='project-remove']";
@@ -3188,11 +3188,25 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
     driver.wait_count(TAKE, 1).await?;
     driver.snapshot("projects-opened").await?;
 
-    // Renaming reaches the desk: the row comes back from the desk's own list
-    // rather than from what was typed into it.
+    // Renaming, from the row's right-click menu and in its place, reaches the
+    // desk: the row comes back from the desk's own list rather than from what
+    // was typed into it.
     open_projects(driver).await?;
-    driver.find_one_by(PROJECT_RENAME).await?.click().await?;
+    driver.wait_count("[data-test='project-rename']", 0).await?;
+    driver
+        .find_one_by(PROJECT_NAME)
+        .await?
+        .context_click()
+        .await?;
+    driver.wait_count(PROJECT_MENU_RENAME, 1).await?;
+    driver.press_nth(PROJECT_MENU_RENAME, 0).await?;
     driver.wait_count(PROJECT_RENAME_FIELD, 1).await?;
+    driver
+        .wait_count(
+            &format!("{PROJECT_CARD} [data-test='project-editor'] {PROJECT_RENAME_FIELD}"),
+            1,
+        )
+        .await?;
     let field = driver.find_one_by(PROJECT_RENAME_FIELD).await?;
     field.clear().await?;
     field.send_keys("Second set").await?;
@@ -3584,6 +3598,9 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
 
     driver.press_nth(FOLDER_MENU, 0).await?;
     driver.press_nth(RENAME_FOLDER, 0).await?;
+    driver
+        .wait_count(&format!("[data-folder='Gigs'] {FOLDER_NAME}"), 1)
+        .await?;
     let field = driver.find_one_by(FOLDER_NAME).await?;
     field.clear().await?;
     field.send_keys("Tours").await?;
@@ -10714,7 +10731,7 @@ pub async fn the_library_lists_an_imported_recording(
     const LIBRARY_ENTRY: &str = "toolbar-library";
     const LIBRARY_WINDOW: &str = "[data-window='library']";
     const LIBRARY_ROW: &str = "[data-test='library-row']";
-    const LIBRARY_NAME: &str = "[data-test='library-name']";
+    const LIBRARY_TITLE: &str = "[data-test='library-recording-title']";
     const LIBRARY_FILED: &str = "[data-folder='Session one'] [data-test='library-row']";
     const LIBRARY_UNUSED: &str = "Not used";
 
@@ -10725,9 +10742,13 @@ pub async fn the_library_lists_an_imported_recording(
     driver.wait_count(LIBRARY_ROW, 1).await?;
     driver.expand_library_recordings().await?;
 
-    let name = driver.find_one_by(LIBRARY_NAME).await?;
     ensure!(
-        !name.attr("placeholder").await?.is_empty(),
+        !driver
+            .find_one_by(LIBRARY_ROW)
+            .await?
+            .attr("data-file")
+            .await?
+            .is_empty(),
         "the library's one row does not name the file it holds"
     );
 
@@ -10741,12 +10762,7 @@ pub async fn the_library_lists_an_imported_recording(
         "the library does not say the imported take still plays this recording"
     );
 
-    name.send_keys("Guitar take\u{e007}").await?;
-    driver
-        .wait_until("the rename to take", async || {
-            Ok(name.value().await? == "Guitar take")
-        })
-        .await?;
+    driver.library_rename(0, "Guitar take").await?;
 
     driver
         .library_file_command("[data-test='library-new-folder-action']")
@@ -10769,10 +10785,10 @@ pub async fn the_library_lists_an_imported_recording(
     driver.wait_count(LIBRARY_ROW, 1).await?;
     driver.expand_library_recordings().await?;
 
-    let name = driver.find_one_by(LIBRARY_NAME).await?;
+    let name = driver.find_one_by(LIBRARY_TITLE).await?.text().await?;
     ensure!(
-        name.value().await? == "Guitar take",
-        "the recording's name did not survive a reload"
+        name == "Guitar take",
+        "the recording's name did not survive a reload: {name:?}"
     );
 
     ensure!(
@@ -10804,7 +10820,6 @@ pub async fn the_librarys_import_creates_no_take(
     const LIBRARY_ENTRY: &str = "toolbar-library";
     const LIBRARY_WINDOW: &str = "[data-window='library']";
     const LIBRARY_ROW: &str = "[data-test='library-row']";
-    const LIBRARY_NAME: &str = "[data-test='library-name']";
 
     one_lane(driver).await?;
     driver.wait_count(TAKE, 0).await?;
@@ -10820,9 +10835,13 @@ pub async fn the_librarys_import_creates_no_take(
     driver.wait_count(LIBRARY_ROW, 1).await?;
     driver.expand_library_recordings().await?;
 
-    let name = driver.find_one_by(LIBRARY_NAME).await?;
     ensure!(
-        !name.attr("placeholder").await?.is_empty(),
+        !driver
+            .find_one_by(LIBRARY_ROW)
+            .await?
+            .attr("data-file")
+            .await?
+            .is_empty(),
         "the imported row does not name the file it holds"
     );
 
@@ -11008,7 +11027,6 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
     const LIBRARY_ENTRY: &str = "toolbar-library";
     const LIBRARY_WINDOW: &str = "[data-window='library']";
     const LIBRARY_ROW: &str = "[data-test='library-row']";
-    const LIBRARY_NAME: &str = "[data-test='library-name']";
     const LIBRARY_REBUILD: &str = "[data-test='library-rebuild']";
     const LIBRARY_CHECK: &str = "[data-test='library-menu-check']";
     const LIBRARY_PROBLEM: &str = "[data-test='library-problem']";
@@ -11025,9 +11043,9 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
     driver.wait_count(LIBRARY_PROBLEM, 0).await?;
 
     let file = driver
-        .find_one_by(LIBRARY_NAME)
+        .find_one_by(LIBRARY_ROW)
         .await?
-        .attr("placeholder")
+        .attr("data-file")
         .await?;
 
     // The same broken RIFF/WAVE header
@@ -11140,7 +11158,6 @@ pub async fn a_rebuild_failure_mark_survives_a_rename(
     use livemix::Storage;
 
     const LIBRARY_ENTRY: &str = "toolbar-library";
-    const LIBRARY_NAME: &str = "[data-test='library-name']";
 
     import_take(driver, session).await?;
 
@@ -11178,13 +11195,7 @@ pub async fn a_rebuild_failure_mark_survives_a_rename(
             driver.wait_count("[data-test='library-row']", 1).await?;
             driver.expand_library_recordings().await?;
 
-            let name = driver.find_one_by(LIBRARY_NAME).await?;
-            name.send_keys("Renamed while broken\u{e007}").await?;
-            driver
-                .wait_until("the rename to take", async || {
-                    Ok(name.value().await? == "Renamed while broken")
-                })
-                .await
+            driver.library_rename(0, "Renamed while broken").await
         })
         .await?;
 

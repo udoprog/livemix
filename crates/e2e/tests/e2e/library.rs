@@ -154,9 +154,9 @@ pub async fn file_history_tracks_check_and_repair_while_they_run(
     driver.wait_count("[data-test='library-row']", 1).await?;
     driver.expand_library_recordings().await?;
     let file = driver
-        .find_one_by("[data-test='library-name']")
+        .find_one_by("[data-test='library-row']")
         .await?
-        .attr("placeholder")
+        .attr("data-file")
         .await?;
     let path = std::path::Path::new(livemix::testing::TRACKS).join(file);
     driver
@@ -221,9 +221,9 @@ async fn synchronized_rebuild(
         .press_nth("[data-test='library-recording-toggle']", 0)
         .await?;
     let file = driver
-        .find_one_by("[data-test='library-name']")
+        .find_one_by("[data-test='library-row']")
         .await?
-        .attr("placeholder")
+        .attr("data-file")
         .await?;
     let path = std::path::Path::new(livemix::testing::TRACKS).join(file);
     let length = session.storage().read(&path)?.len() as u64;
@@ -877,6 +877,12 @@ pub async fn library_logical_folders_can_be_managed(
     driver
         .press_nth("[data-test='library-rename-folder']", 0)
         .await?;
+    driver
+        .wait_count(
+            "[data-folder='Session one'] [data-test='library-folder-name']",
+            1,
+        )
+        .await?;
     let folder_name = driver
         .find_one_by("[data-test='library-folder-name']")
         .await?;
@@ -1135,9 +1141,9 @@ pub async fn a_library_check_surfaces_and_repairs_a_wav_header(
         .press_nth("[data-test='library-recording-toggle']", 0)
         .await?;
     let file = driver
-        .find_one_by("[data-test='library-name']")
+        .find_one_by("[data-test='library-row']")
         .await?
-        .attr("placeholder")
+        .attr("data-file")
         .await?;
     driver
         .find_one_by(".library-card-heading")
@@ -1289,9 +1295,9 @@ pub async fn a_library_check_offers_a_quantified_loss_preview_before_repairing(
         .press_nth("[data-test='library-recording-toggle']", 0)
         .await?;
     let file = driver
-        .find_one_by("[data-test='library-name']")
+        .find_one_by("[data-test='library-row']")
         .await?
-        .attr("placeholder")
+        .attr("data-file")
         .await?;
 
     driver.press_nth("[data-test='library-check']", 0).await?;
@@ -1422,9 +1428,9 @@ pub async fn library_history_pages_a_long_log_and_keeps_it_readable(
     driver.wait_count("[data-test='library-row']", 1).await?;
     driver.expand_library_recordings().await?;
     let file = driver
-        .find_one_by("[data-test='library-name']")
+        .find_one_by("[data-test='library-row']")
         .await?
-        .attr("placeholder")
+        .attr("data-file")
         .await?;
     let path = std::path::Path::new(livemix::testing::TRACKS).join(&file);
 
