@@ -1076,18 +1076,15 @@ impl Library {
                         }
                         <div class="library-card-maintenance">
                             if !recording.signal.is_midi() {
-                                <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-check" title={self.l10n.text("library-check")} disabled={busy} aria-busy={checking.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Check(id))}>
+                                <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-check" title={self.l10n.text("library-check")} aria-label={self.l10n.text("library-check-action")} disabled={busy} aria-busy={checking.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Check(id))}>
                                     {operation_icon("check", checking)}
-                                    <span>{self.l10n.text("library-check-action")}</span>
                                 </button>
-                                <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-rebuild" title={self.l10n.text("library-rebuild")} disabled={busy} aria-busy={rebuilding.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::RebuildPeaks(id))}>
+                                <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-rebuild" title={self.l10n.text("library-rebuild")} aria-label={self.l10n.text("library-rebuild-action")} disabled={busy} aria-busy={rebuilding.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::RebuildPeaks(id))}>
                                     {operation_icon("arrow-path", rebuilding)}
-                                    <span>{self.l10n.text("library-rebuild-action")}</span>
                                 </button>
                             }
-                            <button type="button" class={classes!("btn", "library-history-toggle", history_loading.then_some("disabled"))} data-test="library-history-toggle" disabled={history_loading} aria-busy={history_loading.to_string()} aria-expanded={history_open.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleHistory(id))}>
+                            <button type="button" class={classes!("btn", "library-history-toggle", history_loading.then_some("disabled"))} data-test="library-history-toggle" title={self.l10n.text("library-history")} aria-label={self.l10n.text("library-history")} disabled={history_loading} aria-busy={history_loading.to_string()} aria-expanded={history_open.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleHistory(id))}>
                                 {operation_icon("clock", history_loading)}
-                                <span>{self.l10n.text("library-history")}</span>
                             </button>
                         </div>
                         if let Some(check) = check {
@@ -1099,14 +1096,12 @@ impl Library {
                                     <span class="library-check-summary">{self.check_summary(recording, check)}</span>
                                 }
                                 if check.needs_rewrite {
-                                    <button ref={repair_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} data-test="library-repair" title={self.l10n.text("library-repair-hint")} disabled={busy} aria-busy={repairing.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepair(Some(id)))}>
+                                    <button ref={repair_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} data-test="library-repair" title={self.l10n.text("library-repair-hint")} aria-label={self.l10n.text("library-repair")} disabled={busy} aria-busy={repairing.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepair(Some(id)))}>
                                         {operation_icon("exclamation-triangle", repairing)}
-                                        <span>{self.l10n.text("library-repair")}</span>
                                     </button>
                                 } else if check.repairable {
-                                    <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-fix" title={self.l10n.text("library-fix-hint")} disabled={busy} aria-busy={repairing.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Repair(id))}>
-                                        {operation_icon("check", repairing)}
-                                        <span>{self.l10n.text("library-fix-action")}</span>
+                                    <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-fix" title={self.l10n.text("library-fix-hint")} aria-label={self.l10n.text("library-fix-action")} disabled={busy} aria-busy={repairing.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Repair(id))}>
+                                        {operation_icon("wrench", repairing)}
                                     </button>
                                 }
                                 if let Some((items, discarded_bytes, _)) = loss_preview(check) {
@@ -1122,9 +1117,8 @@ impl Library {
                                                 })}
                                             </ul>
                                         </details>
-                                        <button ref={repair_loss_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} data-test="library-repair-loss" title={self.l10n.text("library-repair-loss-hint")} disabled={busy} aria-busy={repairing.to_string()} onkeydown={press()} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepairLoss(Some(id)))}>
-                                            {operation_icon("exclamation-triangle", repairing)}
-                                            <span>{self.l10n.text("library-repair-loss-action")}</span>
+                                        <button ref={repair_loss_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} data-test="library-repair-loss" title={self.l10n.text("library-repair-loss-hint")} aria-label={self.l10n.text("library-repair-loss-action")} disabled={busy} aria-busy={repairing.to_string()} onkeydown={press()} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepairLoss(Some(id)))}>
+                                            {operation_icon("scissors", repairing)}
                                         </button>
                                     </div>
                                 }
@@ -1157,8 +1151,8 @@ impl Library {
                             </section>
                         }
                         if removing {
-                            <button type="button" class="btn btn-danger disabled" disabled=true aria-busy="true" data-test="library-removing">
-                                {operation_icon("trash", true)}<span>{self.l10n.text("library-remove-running")}</span>
+                            <button type="button" class="btn btn-danger disabled" disabled=true aria-busy="true" data-test="library-removing" title={self.l10n.text("library-remove-running")} aria-label={self.l10n.text("library-remove-running")}>
+                                {operation_icon("trash", true)}
                             </button>
                         }
                     </section>
@@ -1330,19 +1324,19 @@ impl Library {
                 .recording_running(id, api::RecordingHistoryAction::Retired);
         let revealing = self.revealing.contains(&id);
         html! {
-            <ContextMenu at={Some(at)} on_close={link.callback(|()| Msg::Menu(None))} prompt={self.l10n.text("library-menu")}>
+            <ContextMenu icon="musical-note" at={Some(at)} on_close={link.callback(|()| Msg::Menu(None))} prompt={self.l10n.text("library-menu")}>
                 <RecordingProgress recording_id={id} />
                 <menu-group>
-                    <MenuItem test="library-menu-details" onclick={link.callback(move |_| Msg::ToggleRecording(id))}><icon name="adjustments-horizontal" />{self.l10n.text("library-recording-details")}</MenuItem>
+                    <MenuItem test="library-menu-details" onclick={link.callback(move |_| Msg::ToggleRecording(id))}>{menu_icon("adjustments-horizontal", false, false)}{self.l10n.text("library-recording-details")}</MenuItem>
                     if !recording.signal.is_midi() {
-                        <MenuItem test="library-menu-rebuild" disabled={busy} busy={rebuilding} title={self.l10n.text("library-rebuild")} onclick={link.callback(move |_| Msg::RebuildPeaks(id))}>{operation_icon("arrow-path", rebuilding)}{self.l10n.text("library-rebuild-action")}</MenuItem>
-                        <MenuItem test="library-menu-check" disabled={busy} busy={checking} title={self.l10n.text("library-check")} onclick={link.callback(move |_| Msg::Check(id))}>{operation_icon("check", checking)}{self.l10n.text("library-check-action")}</MenuItem>
+                        <MenuItem test="library-menu-rebuild" disabled={busy} busy={rebuilding} title={self.l10n.text("library-rebuild")} onclick={link.callback(move |_| Msg::RebuildPeaks(id))}>{menu_icon("arrow-path", rebuilding, false)}{self.l10n.text("library-rebuild-action")}</MenuItem>
+                        <MenuItem test="library-menu-check" disabled={busy} busy={checking} title={self.l10n.text("library-check")} onclick={link.callback(move |_| Msg::Check(id))}>{menu_icon("check", checking, false)}{self.l10n.text("library-check-action")}</MenuItem>
                     }
                     if self.file_missing(id) {
-                        <MenuItem test="library-menu-relink" disabled={busy} title={self.l10n.text("library-relink-hint")} onclick={link.callback(move |_| Msg::BeginRelink(Some(id)))}><icon name="link" />{self.l10n.text("library-relink-action")}</MenuItem>
+                        <MenuItem test="library-menu-relink" disabled={busy} title={self.l10n.text("library-relink-hint")} onclick={link.callback(move |_| Msg::BeginRelink(Some(id)))}>{menu_icon("link", false, false)}{self.l10n.text("library-relink-action")}</MenuItem>
                     }
-                    <MenuItem test="library-copy-path" label={self.l10n.text("tracks-take-copy-path")} title={self.l10n.text("tracks-take-copy-path")} onclick={link.callback({ let path = self.path(&recording.file); move |_| { crate::ui::copy(&path); Msg::Menu(None) } })}><icon name="clipboard-document" />{self.l10n.text("library-copy-path-action")}</MenuItem>
-                    <MenuItem test="library-reveal" disabled={revealing} busy={revealing} title={self.l10n.text("tracks-take-reveal")} onclick={link.callback(move |_| Msg::Reveal(id))}>{operation_icon("folder-open", revealing)}{self.l10n.text("library-reveal-action")}</MenuItem>
+                    <MenuItem test="library-copy-path" label={self.l10n.text("tracks-take-copy-path")} title={self.l10n.text("tracks-take-copy-path")} onclick={link.callback({ let path = self.path(&recording.file); move |_| { crate::ui::copy(&path); Msg::Menu(None) } })}>{menu_icon("clipboard-document", false, false)}{self.l10n.text("library-copy-path-action")}</MenuItem>
+                    <MenuItem test="library-reveal" disabled={revealing} busy={revealing} title={self.l10n.text("tracks-take-reveal")} onclick={link.callback(move |_| Msg::Reveal(id))}>{menu_icon("folder-open", revealing, false)}{self.l10n.text("library-reveal-action")}</MenuItem>
                 </menu-group>
 
                 <separator />
@@ -1350,15 +1344,15 @@ impl Library {
                 <menu-group>
                     if let Some(check) = self.checks.get(&id) {
                         if check.needs_rewrite {
-                            <MenuItem node_ref={repair_anchor.clone()} danger=true test="library-menu-repair" disabled={busy} busy={repairing} onclick={link.callback(move |_| Msg::ArmRepair(Some(id)))}>{operation_icon("exclamation-triangle", repairing)}{self.l10n.text("library-repair")}</MenuItem>
+                            <MenuItem node_ref={repair_anchor.clone()} danger=true test="library-menu-repair" disabled={busy} busy={repairing} onclick={link.callback(move |_| Msg::ArmRepair(Some(id)))}>{menu_icon("exclamation-triangle", repairing, true)}{self.l10n.text("library-repair")}</MenuItem>
                         } else if check.repairable {
-                            <MenuItem test="library-menu-fix" disabled={busy} busy={repairing} onclick={link.callback(move |_| Msg::Repair(id))}>{operation_icon("check", repairing)}{self.l10n.text("library-fix-action")}</MenuItem>
+                            <MenuItem test="library-menu-fix" disabled={busy} busy={repairing} onclick={link.callback(move |_| Msg::Repair(id))}>{menu_icon("wrench", repairing, false)}{self.l10n.text("library-fix-action")}</MenuItem>
                         }
                         if loss_preview(check).is_some() {
-                            <MenuItem node_ref={repair_loss_anchor.clone()} danger=true test="library-menu-repair-loss" disabled={busy} busy={repairing} title={self.l10n.text("library-repair-loss-hint")} onclick={link.callback(move |_| Msg::ArmRepairLoss(Some(id)))}>{operation_icon("exclamation-triangle", repairing)}{self.l10n.text("library-repair-loss-action")}</MenuItem>
+                            <MenuItem node_ref={repair_loss_anchor.clone()} danger=true test="library-menu-repair-loss" disabled={busy} busy={repairing} title={self.l10n.text("library-repair-loss-hint")} onclick={link.callback(move |_| Msg::ArmRepairLoss(Some(id)))}>{menu_icon("scissors", repairing, true)}{self.l10n.text("library-repair-loss-action")}</MenuItem>
                         }
                     }
-                    <MenuItem node_ref={remove_anchor.clone()} danger=true test="library-remove" disabled={busy} busy={removing} title={self.l10n.text("library-remove-hint")} onclick={link.callback(move |_| Msg::ArmRemove(Some(id)))}>{operation_icon("trash", removing)}{self.l10n.text("library-remove")}</MenuItem>
+                    <MenuItem node_ref={remove_anchor.clone()} danger=true test="library-remove" disabled={busy} busy={removing} title={self.l10n.text("library-remove-hint")} onclick={link.callback(move |_| Msg::ArmRemove(Some(id)))}>{menu_icon("trash", removing, true)}{self.l10n.text("library-remove")}</MenuItem>
                 </menu-group>
             </ContextMenu>
         }
@@ -1576,6 +1570,12 @@ fn reconcile_imports(pending: &mut Vec<PendingImport>, recordings: &[api::Librar
         .map(|recording| recording.recording_id)
         .collect::<HashSet<_>>();
     pending.retain(|import| !import_is_reconciled(&import.stage, &arrived));
+}
+
+/// A glyph standing in a menu row, turning into the spinner while what it
+/// stands for runs.
+fn menu_icon(name: &'static str, busy: bool, danger: bool) -> Html {
+    html! { <icon name={if busy { "arrow-path" } else { name }} class={classes!("menu-glyph", danger.then_some("danger"), busy.then_some("library-spinner"))} aria-hidden="true" /> }
 }
 
 fn operation_icon(name: &'static str, busy: bool) -> Html {
