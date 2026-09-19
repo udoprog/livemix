@@ -2851,7 +2851,6 @@ impl Component for Library {
         html! {
             <column class={classes!("library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
                 {self.command_bar(ctx)}
-                <LibraryActivity onfinished={link.callback(|()| Msg::Scanned)} names={self.activity_names()} imports={self.activity_imports()} />
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() { {self.folder_editor(ctx)} }
                 <div class="library-list">
@@ -2877,6 +2876,7 @@ impl Component for Library {
                         }
                     </div>
                 </div>
+                <LibraryActivity onfinished={link.callback(|()| Msg::Scanned)} names={self.activity_names()} imports={self.activity_imports()} />
                 {self.card_menu(ctx)}
                 {self.folder_menu(ctx)}
             </column>

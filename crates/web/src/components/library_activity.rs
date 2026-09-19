@@ -1,5 +1,8 @@
 //! **The Library's activity area**: the one place that says what file work
-//! is under way for the Library, and what just failed and why. Everything in
+//! is under way for the Library, and what just failed and why. It stands
+//! below the list rather than above it, so a line arriving or going only
+//! shortens or lengthens the list's view: the rows stay where they are
+//! under the pointer. Everything in
 //! it is read from what the desk reports, so a refresh, a reload or a second
 //! client shows the same: the look through the takes folder, and every
 //! operation the desk runs on a recording (rebuild, check, repair, relink,
