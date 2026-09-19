@@ -331,8 +331,27 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
     // A rebuild is there while the desk runs it, across a reload.
     let gate = session.storage().hold_reads(&path, length / 3);
     driver.expand_library_recordings().await?;
+    let row = driver
+        .find_one_by(".library-card-heading")
+        .await?
+        .rect()
+        .await?;
     driver.press_nth("[data-test='library-rebuild']", 0).await?;
     driver.wait_count(RUNNING, 1).await?;
+
+    // A line arriving in the area leaves the rows where they were: a press
+    // aimed at one a moment ago still lands on it.
+    let moved = driver
+        .find_one_by(".library-card-heading")
+        .await?
+        .rect()
+        .await?;
+    ensure!(
+        moved.y == row.y,
+        "the running line moved the row from {} to {}",
+        row.y,
+        moved.y
+    );
     let line = driver
         .find_one_by(&format!("{RUNNING} .library-activity-file"))
         .await?
@@ -357,8 +376,24 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
         .write(&path, b"RIFF\x04\0\0\0WAVE")
         .context("breaking the recording's file")?;
     driver.expand_library_recordings().await?;
+    let row = driver
+        .find_one_by(".library-card-heading")
+        .await?
+        .rect()
+        .await?;
     driver.press_nth("[data-test='library-rebuild']", 0).await?;
     driver.wait_count(FAILED, 1).await?;
+    let moved = driver
+        .find_one_by(".library-card-heading")
+        .await?
+        .rect()
+        .await?;
+    ensure!(
+        moved.y == row.y,
+        "the failed line moved the row from {} to {}",
+        row.y,
+        moved.y
+    );
     ensure!(
         !driver
             .find_one_by(&format!("{FAILED} [data-test='library-activity-reason']"))

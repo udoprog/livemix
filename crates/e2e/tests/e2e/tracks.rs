@@ -11375,7 +11375,12 @@ pub async fn a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why(
 
     // Retrying the identical failure must not add a second mark. Pressed after
     // the check so the wording has to come back to the rebuild's own, which is
-    // the only thing that says the retry was attempted at all.
+    // the only thing that says the retry was attempted at all. The check's
+    // answer can arrive a moment before the desk's own word that the check
+    // has ended, and the press is withheld until then.
+    driver
+        .wait_count(&format!("{LIBRARY_REBUILD}:not([disabled])"), 1)
+        .await?;
     driver.find_one_by(LIBRARY_REBUILD).await?.click().await?;
     driver
         .wait_until("the mark to name the failed rebuild again", async || {
