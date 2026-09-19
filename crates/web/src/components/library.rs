@@ -276,6 +276,13 @@ pub(crate) struct Library {
     _operations: crate::state::Listener<()>,
     _player_loading: crate::state::Listener<()>,
     _folders: crate::state::Listener<()>,
+    _scan: crate::state::Listener<()>,
+    /// Recordings moved or renamed here that the desk has not answered for
+    /// yet, and the folders that changes are still on their way to.
+    settling: HashSet<RecordingId>,
+    settling_folders: HashSet<String>,
+    /// A Refresh pressed here that the list has not been read back after.
+    refreshing: bool,
     _recordings: crate::state::Listener<crate::state::Change<api::TrackId>>,
     _recording_problems: crate::state::Listener<()>,
     global: Global,
@@ -1266,6 +1273,9 @@ impl Library {
                     } else {
                         <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-description={drag_hint} draggable="true" {ondragstart} ondragend={Callback::from(|_: DragEvent| carry_recording(None))} aria-expanded={expanded.to_string()} onclick={link.batch_callback(move |event: MouseEvent| (!(event.ctrl_key() || event.meta_key() || event.shift_key())).then_some(Msg::ToggleRecording(id)))} onkeydown={press()}>
                             <span class="library-recording-name" data-test="library-recording-title">{name}</span>
+                            if self.settling.contains(&id) {
+                                <icon name="arrow-path" class="library-spinner" data-test="library-settling" title={self.l10n.text("library-settling")} />
+                            }
                             <span class="library-duration">{duration}</span>
                             <icon name={if expanded { "chevron-down" } else { "chevron-right" }} />
                         </button>
@@ -1681,6 +1691,7 @@ impl Library {
                 {count}
                 {expanded}
                 selected={self.filter == folder}
+                busy={self.refreshing || self.settling_folders.contains(&folder) || self.global.library_scan().running}
                 ontoggle={link.callback(move |()| Msg::ToggleFolder(choose.clone()))}
                 onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
                 onadd={Some(link.callback(move |()| Msg::BeginAddFolder(add.clone())))}
@@ -2184,6 +2195,10 @@ impl Component for Library {
                 .on_recording_operations(ctx.link().callback(|()| Msg::OperationsChanged)),
             _player_loading: global.on_player_loading(ctx.link().callback(|()| Msg::Changed)),
             _folders: global.on_library_folders(ctx.link().callback(|()| Msg::Scanned)),
+            _scan: global.on_library_scan(ctx.link().callback(|()| Msg::Changed)),
+            settling: HashSet::new(),
+            settling_folders: HashSet::new(),
+            refreshing: false,
             _recordings: global.on_tracks(ctx.link().callback(|_| Msg::RecordingsSynced)),
             _recording_problems: global
                 .on_recording_problems(ctx.link().callback(|()| Msg::Changed)),
@@ -2286,9 +2301,10 @@ impl Component for Library {
                 true
             }
             Msg::Refresh => {
+                self.refreshing = true;
                 self.global.scan_library();
                 if self.loading {
-                    return false;
+                    return true;
                 }
                 self.ask(ctx);
                 true
@@ -2308,6 +2324,9 @@ impl Component for Library {
                 };
                 let recordings = Rc::new(response.recordings);
                 self.created_folders = response.folders;
+                self.settling.clear();
+                self.settling_folders.clear();
+                self.refreshing = false;
                 reconcile_imports(&mut self.pending_imports, &recordings);
                 self.selection
                     .retain(|id| recordings.iter().any(|r| r.recording_id == id));
@@ -2409,6 +2428,7 @@ impl Component for Library {
                         None => Msg::Scanned,
                     }),
                 );
+                self.settling.insert(id);
                 self.edit(id, |r| r.name = name);
                 true
             }
@@ -2477,6 +2497,11 @@ impl Component for Library {
                 self.move_problem = None;
                 self.global
                     .set_recording_folder(id, folder.clone(), ctx.link().callback(moved));
+                self.settling.insert(id);
+                self.settling_folders.insert(folder.clone());
+                if let Some(from) = self.recordings.iter().find(|r| r.recording_id == id) {
+                    self.settling_folders.insert(from.folder.clone());
+                }
                 self.collapsed_folders.remove(&folder);
                 self.edit(id, |r| r.folder = folder);
                 true
@@ -2590,6 +2615,7 @@ impl Component for Library {
                         .send_message(Msg::RenameFolder(old, folder.clone()));
                 } else {
                     self.created_folders.push(folder.clone());
+                    self.settling_folders.insert(folder.clone());
                     self.filter = folder.clone();
                     self.collapsed_folders.remove(&folder);
                     let sent = folder.clone();
@@ -2619,6 +2645,7 @@ impl Component for Library {
                 let name = new.rsplit_once('/').map_or(new.as_str(), |(_, name)| name);
                 let sent = name.to_owned();
                 let editing = old.clone();
+                self.settling_folders.insert(new.clone());
                 self.global.rename_library_folder(
                     old.clone(),
                     name.to_owned(),
@@ -3210,7 +3237,10 @@ impl Component for Library {
                         } else if self.load_failed {
                             <p class="library-empty" role="alert">{self.l10n.text("library-load-failed")}</p>
                         } else if self.loading && self.recordings.is_empty() && self.pending_imports.is_empty() {
-                            <p class="library-empty" role="status">{self.l10n.text("library-loading")}</p>
+                            <p class="library-empty library-loading" role="status" data-test="library-loading">
+                                <icon name="arrow-path" class="library-spinner" aria-hidden="true" />
+                                {self.l10n.text("library-loading")}
+                            </p>
                         } else if shown.is_empty() && shown_pending.is_empty() && self.folders().is_empty() {
                             <div class="library-empty-state" data-test="library-none">
                                 <icon name="musical-note" />

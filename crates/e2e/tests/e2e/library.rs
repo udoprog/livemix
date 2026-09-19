@@ -424,6 +424,54 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
     Ok(())
 }
 
+/// **A change the desk has not answered yet turns a spinner**: a renamed
+/// recording wears one beside its name, and the folder it is in wears one
+/// where its count stands, until the desk's answer is back and the list has
+/// been read again.
+#[tracing::instrument(skip_all)]
+pub async fn a_change_waiting_on_the_desk_shows_a_spinner(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const ROW: &str = "[data-test='library-row']";
+    const SETTLING: &str = "[data-test='library-settling']";
+    const FOLDER_BUSY: &str = "[data-test='library-folder-busy']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    let wav = session.write_wav("settling.wav", 44_100, 32)?;
+    driver.library_import(&wav.display().to_string()).await?;
+    driver.wait_count(ROW, 1).await?;
+    driver.wait_count(SETTLING, 0).await?;
+    driver.wait_count(FOLDER_BUSY, 0).await?;
+
+    driver.delay_websocket_sends(1_500).await?;
+    driver.find_one_by(ROW).await?.focus().await?;
+    driver.press_key(Key::F2).await?;
+    let field = driver
+        .find_one_by("[data-test='library-rename-field']")
+        .await?;
+    field.clear().await?;
+    field.send_keys("Settled").await?;
+    driver.press_key(Key::Enter).await?;
+
+    driver.wait_count(SETTLING, 1).await?;
+    driver
+        .wait_texts("[data-test='library-recording-title']", ["Settled"])
+        .await?;
+
+    driver.wait_count(SETTLING, 0).await?;
+    driver.stop_delaying_websocket_sends().await?;
+    driver
+        .wait_texts("[data-test='library-recording-title']", ["Settled"])
+        .await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 async fn synchronized_rebuild(
     driver: &mut TestDriver,
     session: &mut Session,

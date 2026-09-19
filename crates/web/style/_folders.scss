@@ -36,6 +36,7 @@
 
 .folder-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .folder-count { color: $hint-color; font-size: $text-sm; font-variant-numeric: tabular-nums; }
+.folder-toggle > .folder-busy { --icon-color: #{$hint-color}; width: 0.9rem; height: 0.9rem; }
 .folder-more { color: $hint-color; }
 .folder-add { color: $hint-color; }
 .folder.selected > .folder-heading { box-shadow: inset 2px 0 $primary-color; }

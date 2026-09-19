@@ -181,6 +181,10 @@ pub(crate) struct FolderProps {
     /// its name.
     pub(crate) label: AttrValue,
     pub(crate) count: usize,
+    /// Whether what the folder holds is still being read or changed, which
+    /// turns a glyph where its count stands.
+    #[prop_or_default]
+    pub(crate) busy: bool,
     pub(crate) expanded: bool,
     pub(crate) selected: bool,
     pub(crate) ontoggle: Callback<()>,
@@ -323,7 +327,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
     };
 
     html! {
-        <section ref={section} class={classes!("folder", props.selected.then_some("selected"), over.then_some("drop-target"))} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()} {ondragover} {ondragleave} {ondrop}>
+        <section ref={section} class={classes!("folder", props.selected.then_some("selected"), over.then_some("drop-target"))} aria-busy={props.busy.then_some("true")} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()} {ondragover} {ondragleave} {ondrop}>
             <div class="folder-heading">
                 if let Some(editor) = props.renaming.clone() {
                     <icon name="folder" class="folder-glyph" aria-hidden="true" />
@@ -333,7 +337,11 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                     <icon name={if props.expanded { "chevron-down" } else { "chevron-right" }} />
                     <icon name={if props.expanded { "folder-open" } else { "folder" }} />
                     <span class="folder-label">{props.label.clone()}</span>
-                    <span class="folder-count">{props.count}</span>
+                    if props.busy {
+                        <icon name="arrow-path" class="folder-busy library-spinner" data-test={format!("{test}-folder-busy")} title={l10n.text("folder-busy")} />
+                    } else {
+                        <span class="folder-count">{props.count}</span>
+                    }
                 </button>
                 <span class="segmented">
                     if let Some(onadd) = onadd {
