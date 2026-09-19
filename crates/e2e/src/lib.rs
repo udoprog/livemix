@@ -1521,6 +1521,51 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **Carry one element over another with the pointer, the way a hand
+    /// does, and keep hold**: press on it, move off in small steps so the
+    /// browser starts its own drag, and come to rest over the target. Unlike
+    /// [`Self::drag_over`] nothing is dispatched, so whatever stops the browser
+    /// starting a drag, or a target taking one, stops this too. Let go with
+    /// [`Self::native_release`].
+    pub async fn native_drag_over(&self, from: &TestElement, to: &TestElement) -> Result<()> {
+        tracing::trace!("Carrying one element over another with the pointer");
+
+        from.inner.scroll_into_view().await?;
+
+        self.inner
+            .action_chain()
+            .move_to_element_center(&from.inner)
+            .click_and_hold()
+            .move_by_offset(4, 0)
+            .move_by_offset(8, 2)
+            .move_by_offset(16, 4)
+            .move_to_element_center(&to.inner)
+            .move_by_offset(2, 0)
+            .perform()
+            .await?;
+
+        Ok(())
+    }
+
+    /// Let go of every key and button the actions above hold, the WebDriver
+    /// way, which also puts down a drag an engine would otherwise keep
+    /// carrying into the next test.
+    pub async fn release_all_input(&self) -> Result<()> {
+        self.inner.action_chain().reset_actions().await?;
+        Ok(())
+    }
+
+    /// Let go of what [`Self::native_drag_over`] is holding, where it is.
+    pub async fn native_release(&self) -> Result<()> {
+        self.inner
+            .action_chain()
+            .move_by_offset(1, 0)
+            .release()
+            .perform()
+            .await?;
+        Ok(())
+    }
+
     /// Observe native selection and recording drags without manufacturing either.
     pub async fn watch_text_selection(&self) -> Result<()> {
         self.inner.execute(

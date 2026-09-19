@@ -11078,6 +11078,53 @@ pub async fn the_librarys_import_creates_no_take(
 /// **A recording imported into the Library can be placed on a lane and undone**
 /// without removing the recording from the Library.
 #[tracing::instrument(skip_all)]
+/// **A recording carried onto a lane's timeline with the pointer lands
+/// there**, driven by real pointer actions rather than dispatched events, so
+/// anything that stops the browser starting the drag, or the lane taking it,
+/// fails here. Chrome keeps a drag's data back until the drop, which is what
+/// broke this on 2026-09-19 (de74f2ad) while the dispatched test above kept
+/// passing: its made-up events carry readable data.
+#[tracing::instrument(skip_all)]
+pub async fn a_library_recording_is_carried_onto_a_lanes_timeline_with_the_pointer(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    let wav = session.write_wav("library-pointer.wav", 44_100, 44_100)?;
+    driver.open_window("toolbar-library").await?;
+    driver.wait_count("[data-window='library']", 1).await?;
+    driver.library_import(&wav.display().to_string()).await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+
+    let card = driver
+        .find_one_by("[data-test='library-recording-toggle']")
+        .await?;
+    let timeline = driver
+        .find_one_by("[data-test='lane'] .tracks-timeline")
+        .await?;
+    driver.native_drag_over(&card, &timeline).await?;
+    driver
+        .wait_count("[data-test='library-take-ghost']", 1)
+        .await?;
+
+    // geckodriver starts a real drag and carries it, which is what the ghost
+    // above says, but never lets go of one: no drop and no dragend arrive,
+    // before or after a release. Only chromedriver can finish the landing.
+    if e2e::harness::engine() == e2e::Engine::Firefox {
+        driver.release_all_input().await?;
+        return Ok(());
+    }
+
+    driver.native_release().await?;
+    driver
+        .wait_count("[data-test='library-take-ghost']", 0)
+        .await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 pub async fn a_library_recording_can_be_dragged_onto_a_lane_and_undone(
     driver: &mut TestDriver,
     session: &mut Session,

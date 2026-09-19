@@ -59,7 +59,7 @@ pub(crate) fn headed() -> bool {
 }
 
 /// Which browser this run drives.
-pub(crate) fn engine() -> Engine {
+pub fn engine() -> Engine {
     match ENGINE.get() {
         Some(&engine) => engine,
         None => Engine::detect().unwrap_or(Engine::Firefox),
