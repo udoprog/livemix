@@ -643,6 +643,87 @@ pub async fn the_library_reads_like_its_siblings(
 
 /// **A checked file leaves a visible, localized history entry on its own row.**
 #[tracing::instrument(skip_all)]
+/// **An open recording holds all of its details inside its card**, with room
+/// to spare below them, docked and floating, with a check result and the
+/// file history showing. The details' own bottom margin used to fall through
+/// the card's edge, so the card's tint stopped where the details did and they
+/// read as spilling out of it.
+#[tracing::instrument(skip_all)]
+pub async fn an_open_recording_holds_all_of_its_details(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+
+    for name in ["held-one.wav", "held-two.wav"] {
+        let wav = session.write_wav(name, 44_100, 32)?;
+        driver.library_import(&wav.display().to_string()).await?;
+    }
+
+    driver.wait_count("[data-test='library-row']", 2).await?;
+    driver
+        .find_nth(".library-card-heading", 0)
+        .await?
+        .context_click()
+        .await?;
+    driver
+        .press_nth("[data-test='library-menu-details']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-recording-details']", 1)
+        .await?;
+    driver
+        .find_nth(".library-card-heading", 0)
+        .await?
+        .context_click()
+        .await?;
+    driver
+        .press_nth("[data-test='library-menu-check']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-check-result']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-history-toggle']:not([disabled])", 1)
+        .await?;
+    let toggle = driver
+        .find_one_by("[data-test='library-history-toggle']")
+        .await?;
+    if toggle.attr("aria-expanded").await? != "true" {
+        toggle.click().await?;
+    }
+    driver
+        .wait_count("[data-test='library-history-entry']", 1)
+        .await?;
+
+    for floating in [false, true] {
+        if floating {
+            driver.press_nth(LIBRARY_FLOAT, 0).await?;
+            driver.wait_count(".window-floating", 1).await?;
+        }
+
+        driver
+            .wait_until("the open card to hold its details", async || {
+                let card = driver
+                    .find_one_by(".library-card.expanded")
+                    .await?
+                    .rect()
+                    .await?;
+                let details = driver
+                    .find_one_by("[data-test='library-recording-details']")
+                    .await?
+                    .rect()
+                    .await?;
+                Ok(details.y >= card.y && card.y + card.height >= details.y + details.height + 4.0)
+            })
+            .await?;
+    }
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 pub async fn a_library_recording_shows_check_history(
     driver: &mut TestDriver,
     session: &mut Session,
