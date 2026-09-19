@@ -593,3 +593,71 @@ pub async fn a_link_is_stored_and_comes_back(
 
     Ok(())
 }
+
+/// **An input keyed off an earlier effect in the same chain.** Only the
+/// effects before it are offered, choosing one takes the input off the chain,
+/// and the choice is stored and comes back.
+#[tracing::instrument(skip_all)]
+pub async fn an_input_is_keyed_off_an_earlier_effect(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const KEY_ROW: &str = "[data-test='plugin-port-row'][data-side='input'][data-port='1']";
+    const OTHER: &str = "[data-test='select-option']:not([data-choice='none'])";
+
+    let listen = format!("{KEY_ROW} [data-test='plugin-key-plugin']");
+
+    driver.wait_page("page-mix").await?;
+
+    add_inputs(driver, 1).await?;
+    press_effects(driver).await?;
+
+    add_plugin(driver, EQ).await?;
+    driver.wait_count(GAP, 3).await?;
+
+    driver.press_nth(GAP, 1).await?;
+    let compressor = pick(COMPRESSOR);
+    driver.wait_count(&compressor, 1).await?;
+    driver.find_one_by(&compressor).await?.click().await?;
+
+    open_plugin(driver, COMPRESSOR).await?;
+    driver.wait_count(EDITOR, 1).await?;
+    driver.wait_count(&listen, 1).await?;
+
+    driver.find_one_by(&listen).await?.click().await?;
+    driver.wait_count(TAP, 2).await?;
+    driver.find_one_by(OTHER).await?.click().await?;
+    driver.wait_count(TAP, 0).await?;
+
+    let reads_eq = async |driver: &TestDriver| -> Result<bool> {
+        let text = driver
+            .find_one_by(&listen)
+            .await?
+            .prop("textContent")
+            .await?;
+        Ok(text.contains("EQ"))
+    };
+
+    driver
+        .wait_until("the key input to listen to the EQ", async || {
+            reads_eq(driver).await
+        })
+        .await?;
+
+    driver
+        .wait_count(&format!("{KEY_ROW} {PORT_CHAIN}[aria-pressed='false']"), 1)
+        .await?;
+
+    driver.reload().await?;
+
+    open_plugin(driver, COMPRESSOR).await?;
+    driver.wait_count(EDITOR, 1).await?;
+
+    driver
+        .wait_until("the key to come back from storage", async || {
+            reads_eq(driver).await
+        })
+        .await?;
+
+    Ok(())
+}

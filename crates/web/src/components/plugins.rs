@@ -78,6 +78,7 @@ pub(crate) enum Msg {
     SetSamples(GlobalSamples),
     SetParam(PluginId, &'static ParamDesc, Setting),
     SetKeyTap(PluginId, Insertion),
+    SetKeyPlugin(PluginId, u8, Option<PluginId>),
     SetName(PluginId, String),
     SetWidth(PluginId, api::PluginWidth),
     ToggleChainPort(PluginId, Direction, u8),
@@ -272,6 +273,24 @@ impl Component for Plugins {
                     insertion,
                     current.channels,
                 );
+
+                self.global.set_plugin_key(host, plugin_id, key);
+                true
+            }
+            Msg::SetKeyPlugin(plugin_id, input, source) => {
+                let Some(plugin) = self.plugin(host, plugin_id) else {
+                    return false;
+                };
+
+                let current = plugin.key(usize::from(input)).unwrap_or_default();
+
+                let key = match source {
+                    Some(source) => PluginKey::from_plugin(input, source, current.channels),
+                    None if current.source_plugin().is_some() => PluginKey::default(),
+                    None => return false,
+                };
+
+                let key = PluginKey { input, ..key };
 
                 self.global.set_plugin_key(host, plugin_id, key);
                 true
@@ -893,8 +912,17 @@ impl Plugins {
         };
 
         let chips = match side {
-            Direction::Input => self.key_chips(ctx, plugin, port),
+            Direction::Input => {
+                let mut chips = self.key_chips(ctx, plugin, port);
+                chips.extend(self.key_plugin_select(ctx, plugin, port));
+                chips
+            }
             Direction::Output => self.tap_chips(ctx, plugin, port),
+        };
+
+        let silent = match side {
+            Direction::Input => self.key_plugin_silent(ctx, plugin, port),
+            Direction::Output => Html::default(),
         };
 
         html! {
@@ -925,6 +953,7 @@ impl Plugins {
                     </InlineToggle>
                     {row_with("wrap gap-sm", chips)}
                 </row>
+                {silent}
                 {self.chain_map(ctx, plugin, side, port)}
             </column>
         }
@@ -1037,7 +1066,10 @@ impl Plugins {
     /// matrix makes and breaks the key itself; the tap point is a property of
     /// the key rather than a crossing, so it is chosen here.
     fn key_chips(&self, ctx: &Context<Self>, plugin: &Plugin, input: u8) -> Vec<Html> {
-        let Some(key) = plugin.key(usize::from(input)).filter(|key| key.is_keyed()) else {
+        let Some(key) = plugin
+            .key(usize::from(input))
+            .filter(|key| key.is_keyed() && key.source_plugin().is_none())
+        else {
             return Vec::new();
         };
 
@@ -1076,6 +1108,94 @@ impl Plugins {
                     onchange={link.callback(move |insertion| Msg::SetKeyTap(id, insertion))} />
             },
         ]
+    }
+
+    /// **Which earlier effect in this chain one of the plugin's inputs listens
+    /// to.** Only the effects that run before it on the same side of the fader
+    /// are offered, named as the chain names them; choosing one takes the input
+    /// off the chain, and choosing none puts it back. Offered on an audio input
+    /// only, and only where there is an earlier effect to choose or a choice
+    /// already standing.
+    fn key_plugin_select(&self, ctx: &Context<Self>, plugin: &Plugin, input: u8) -> Option<Html> {
+        let host = ctx.props().host;
+        let id = plugin.id;
+
+        if plugin
+            .port_signal(Direction::Input, usize::from(input))
+            .is_midi()
+        {
+            return None;
+        }
+
+        let plugins = self.global.plugins().borrow();
+        let chain = plugins.chain(host);
+
+        let current = plugin
+            .key(usize::from(input))
+            .and_then(|key| key.source_plugin());
+
+        let earlier = chain
+            .iter()
+            .filter(|other| api::key_standing(chain, id, other.id) == api::KeyStanding::Earlier)
+            .map(|other| {
+                Choice::new(Some(other.id), other.tag(&self.l10n)).key(other.id.to_string())
+            })
+            .collect::<Vec<_>>();
+
+        if earlier.is_empty() && current.is_none() {
+            return None;
+        }
+
+        let options =
+            core::iter::once(Choice::new(None, self.l10n.text("fx-key-plugin-none")).key("none"))
+                .chain(earlier)
+                .collect::<Vec<_>>();
+
+        let current_label = current.map(|source| {
+            chain.iter().find(|other| other.id == source).map_or_else(
+                || self.l10n.text("fx-key-plugin-gone"),
+                |other| other.tag(&self.l10n),
+            )
+        });
+
+        let link = ctx.link();
+
+        Some(html! {
+            <Select<Option<PluginId>>
+                {current}
+                {options}
+                {current_label}
+                prompt={self.l10n.text("fx-key-plugin")}
+                help={self.l10n.text("fx-key-plugin-hint")}
+                test="plugin-key-plugin"
+                onchange={link.callback(move |source| Msg::SetKeyPlugin(id, input, source))} />
+        })
+    }
+
+    /// **Why an input keyed off another effect hears nothing**, where it does:
+    /// the effect was removed, or no longer runs before this one.
+    fn key_plugin_silent(&self, ctx: &Context<Self>, plugin: &Plugin, input: u8) -> Html {
+        let Some(source) = plugin
+            .key(usize::from(input))
+            .and_then(|key| key.source_plugin())
+        else {
+            return Html::default();
+        };
+
+        let plugins = self.global.plugins().borrow();
+        let chain = plugins.chain(ctx.props().host);
+
+        let why = match api::key_standing(chain, plugin.id, source) {
+            api::KeyStanding::Earlier => return Html::default(),
+            api::KeyStanding::NotBefore => "fx-key-plugin-after",
+            api::KeyStanding::Missing => "fx-key-plugin-missing",
+        };
+
+        html! {
+            <p class="form-hint" data-test="plugin-key-plugin-silent" data-why={why}>
+                {self.l10n.text(why)}
+            </p>
+        }
     }
 
     /// Everywhere one of the plugin's outputs is delivered.
