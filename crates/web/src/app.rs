@@ -1,7 +1,7 @@
 //! The application root: the `App` component that owns the global state
 //! wiring and renders the workspace, and the messages that drive it.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use api::{BusId, ConfigKey, PortId, SessionId, TutorialConfig};
@@ -104,30 +104,6 @@ enum Changed {
     SharedDevices,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReapUiChange {
-    Report,
-    Clear,
-    None,
-}
-
-fn update_reap_problems(
-    problems: &mut HashSet<String>,
-    file: String,
-    failed: bool,
-) -> ReapUiChange {
-    if failed {
-        problems
-            .insert(file)
-            .then_some(ReapUiChange::Report)
-            .unwrap_or(ReapUiChange::None)
-    } else if problems.remove(&file) && problems.is_empty() {
-        ReapUiChange::Clear
-    } else {
-        ReapUiChange::None
-    }
-}
-
 impl Changed {
     fn of(event: &api::StateEvent) -> Self {
         match event {
@@ -139,7 +115,6 @@ impl Changed {
             api::StateEvent::RecordingUpdated(_) | api::StateEvent::RecordingRemoved(_) => {
                 Changed::Track(Change::All)
             }
-            api::StateEvent::RecordingReapUpdated(_) => Changed::Everything,
             api::StateEvent::ProjectUpdated(_)
             | api::StateEvent::ProjectRemoved(_)
             | api::StateEvent::CurrentProjectUpdated(_) => Changed::Projects,
@@ -270,7 +245,6 @@ pub(crate) struct App {
     ever_ready: bool,
     bump_when_ready: bool,
     error: Option<RcError>,
-    reap_problems: HashSet<String>,
     global: Global,
     samples: GlobalSamples,
     l10n: L10n,
@@ -634,7 +608,6 @@ impl Component for App {
             ever_ready: false,
             bump_when_ready: false,
             error: None,
-            reap_problems: HashSet::new(),
             global,
             samples: GlobalSamples::new(),
             l10n: L10n::new(crate::l10n::load()),
@@ -1695,34 +1668,6 @@ impl Component for App {
                         }
                         self.global.set_recording_operations(snapshot);
                     }
-                    api::StateEvent::RecordingReapUpdated(api::RecordingReapEvent {
-                        file,
-                        problem: Some(_),
-                    }) => {
-                        if update_reap_problems(&mut self.reap_problems, file, true)
-                            == ReapUiChange::Report
-                        {
-                            self.errors
-                                .emit(crate::error::Error::bare(Message::ReapingRecordings));
-                        }
-                    }
-                    api::StateEvent::RecordingReapUpdated(api::RecordingReapEvent {
-                        file,
-                        problem: None,
-                    }) => {
-                        if update_reap_problems(&mut self.reap_problems, file, false)
-                            == ReapUiChange::Clear
-                        {
-                            if self
-                                .error
-                                .as_ref()
-                                .is_some_and(|error| error.message == Message::ReapingRecordings)
-                            {
-                                self.error = None;
-                                return true;
-                            }
-                        }
-                    }
                     api::StateEvent::TransportUpdated(api::TransportEvent {
                         transport,
                         directory,
@@ -2242,37 +2187,6 @@ impl Component for App {
                 </ContextProvider<GlobalSamples>>
             </ContextProvider<Global>>
         }
-    }
-}
-
-#[cfg(test)]
-mod reap_tests {
-    use super::{ReapUiChange, update_reap_problems};
-    use std::collections::HashSet;
-
-    #[test]
-    fn reap_failures_report_once_and_clear_only_after_last_file() {
-        let mut problems = HashSet::new();
-        assert_eq!(
-            update_reap_problems(&mut problems, "one.wav".to_owned(), true),
-            ReapUiChange::Report
-        );
-        assert_eq!(
-            update_reap_problems(&mut problems, "one.wav".to_owned(), true),
-            ReapUiChange::None
-        );
-        assert_eq!(
-            update_reap_problems(&mut problems, "two.wav".to_owned(), true),
-            ReapUiChange::Report
-        );
-        assert_eq!(
-            update_reap_problems(&mut problems, "one.wav".to_owned(), false),
-            ReapUiChange::None
-        );
-        assert_eq!(
-            update_reap_problems(&mut problems, "two.wav".to_owned(), false),
-            ReapUiChange::Clear
-        );
     }
 }
 

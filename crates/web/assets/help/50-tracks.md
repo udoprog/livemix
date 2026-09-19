@@ -204,11 +204,13 @@ Set the recording directory in **Settings > Tracks**. Audio recordings are
 events separately. All sessions share these recordings.
 
 Edits change which parts of a recording play, not the source file. Removing
-takes keeps their recordings while another take or undo history uses them.
+a take, a track or a project never removes its recordings: livemix never sets
+a recording aside by itself. A recording stays in the Library until you remove
+it there.
 
-Once unused, recordings move to **Settings > Removed takes**. Restore an entry
-to place it on a new track. **Remove from disk** permanently deletes it.
+A recording you remove from the Library moves to **Settings > Removed takes**.
+Restore an entry to place it on a new track. **Remove from disk** permanently
+deletes it.
 
-If many recordings unexpectedly appear there, check the recording directory
-and database path before deleting them. livemix only manages files it created;
-unrelated files in the directory are left alone.
+livemix only manages files it created; unrelated files in the directory are
+left alone.

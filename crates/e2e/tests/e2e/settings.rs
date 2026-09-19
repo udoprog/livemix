@@ -1403,8 +1403,8 @@ pub async fn a_side_window_opens_maximized_on_a_phone_narrow_page(
     Ok(())
 }
 
-/// The page listing what the reaping pass has set aside, and the presses that
-/// remove them for good.
+/// The page listing what has been set aside, and the presses that remove them
+/// for good.
 pub(crate) const RETIRED_PAGE: &str = "retired";
 const RETIRED_TABLE: &str = "[data-test='retired-table']";
 const RETIRED_ROW: &str = "[data-test='retired-row']";

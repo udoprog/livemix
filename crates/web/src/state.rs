@@ -6465,8 +6465,8 @@ impl Global {
         });
     }
 
-    /// Forget a project. Its takes' recordings are left where they are; the
-    /// desk's next reap is what notices nothing names them any more.
+    /// Forget a project. Its takes' recordings stay in the library until
+    /// somebody removes them there.
     pub(crate) fn remove_project(
         &self,
         project_id: api::ProjectId,
@@ -6590,7 +6590,7 @@ impl Global {
         });
     }
 
-    /// **Ask for every take the reaping pass has set aside.**
+    /// **Ask for every recording the desk has set aside.**
     pub(crate) fn retired_takes(&self, on_takes: Callback<api::RetiredTakesResponse>) {
         self.when_open(move |state| {
             let key = state.next_request.get();

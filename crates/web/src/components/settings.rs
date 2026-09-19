@@ -2486,7 +2486,7 @@ impl Settings {
         self.global.retired_takes(on_takes);
     }
 
-    /// **Every take the reaping pass set aside, and what took it.**
+    /// **Every recording set aside, and what set it aside.**
     fn retired_page(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 

@@ -1343,8 +1343,8 @@ config-remove-hint = Remove this { $noun }
 config-remove-cascade = This also removes the { $noun }'s routes and effects.
 config-remove-cascade-track = { $count ->
         [0] This removes the empty track.
-        [one] This also removes its take. Unused recordings are kept in Removed takes once undo history releases them.
-       *[other] This also removes its { $count } takes. Unused recordings are kept in Removed takes once undo history releases them.
+        [one] This also removes its take. The recording stays in the Library until you remove it there.
+       *[other] This also removes its { $count } takes. Their recordings stay in the Library until you remove them there.
     }
 config-trim-reset = Click to reset to 0 dB
 config-balance-reset = Click to reset to the centre
@@ -1508,9 +1508,9 @@ tracks-remove-takes-prompt = { $count ->
        *[other] Remove { $count } takes?
     }
 tracks-remove-takes-cascade = { $count ->
-        [0] Recordings stay available through undo history or Removed takes.
-        [one] One selected take uses an unshared recording. The file stays available through undo history or Removed takes.
-       *[other] { $count } selected takes use unshared recordings. The files stay available through undo history or Removed takes.
+        [0] The recordings stay in the Library.
+        [one] One selected take is the only one using its recording. The recording stays in the Library until you remove it there.
+       *[other] { $count } selected takes are the only ones using their recordings. The recordings stay in the Library until you remove them there.
     }
 tracks-export = Export tracks
 tracks-export-takes = Export takes
@@ -1565,7 +1565,7 @@ tracks-feed-tap = Recording source
 tracks-take-mismatch = Recorded with { $take } channels, played into { $name } with { $feed }
 tracks-take-rate-mismatch = Recorded at { $take } Hz; playback is { $graph } Hz. This take is silent because livemix does not resample recordings.
 tracks-take-users-hint = { $count ->
-        [one] Only this take uses the recording. After removal and undo history expiry, the file moves to Removed takes.
+        [one] Only this take uses the recording. Removing this take keeps the file in the Library until you remove it there.
        *[other] { $count } takes use this recording. Removing this take keeps the file.
     }
 tracks-take-copy-path = Copy recording path on the server
@@ -2302,7 +2302,6 @@ err-updating-library = Updating the library
 err-midi-learn-timeout = MIDI Learn timed out: check that a controller is connected and sending, then try again
 err-renaming-recording = Could not rename the recording: it may no longer exist or the name was rejected
 err-moving-recording = Could not move the recording: it may no longer exist or the folder was rejected
-err-reaping-recordings = Could not set aside an unreferenced recording; check the recordings folder permissions and try again
 tracks-snap = Snap to grid lines, take edges and the playhead
 tracks-follow = Follow the playhead, paging the view to keep it in sight
 tracks-grid = Grid
@@ -2445,7 +2444,7 @@ window-close-others = Close other windows
 ## Set-aside takes (settings.rs)
 
 retired-title = Removed takes
-retired-hint = Recordings no longer used by tracks or undo history.
+retired-hint = Recordings you removed from the Library.
 retired-hint-detail = Removed recordings are kept here until you delete them from disk. Restore a recording to place it on a new track.
 retired-directory = Kept in
 retired-none = No removed recordings.

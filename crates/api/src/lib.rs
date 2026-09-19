@@ -4617,13 +4617,12 @@ mod tests {
         MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage, MixId, PEAK_BUCKET, PEAK_LEVELS,
         ParseRawIdError, PluginId, PortId, PortUpdatedEvent, RawId, RecordingHistoryAction,
         RecordingHistoryDetail, RecordingHistoryEntry, RecordingHistoryOutcome,
-        RecordingHistoryResponse, RecordingReapEvent, RemoveRetiredTake, RemoveRetiredTakes,
-        RemoveSessionResponse, RestoreRetiredTake, RetiredTakeResponse, RevealRefusal,
-        RevealResponse, Rule, SendToSessionResponse, SessionId, SessionItem, SessionRefusal,
-        SetAutostartResponse, SetSessionConfigResponse, Signal, StateEvent, Style, SurfaceId,
-        TrackActionRefusal, TrackActionResponse, TrackBatchResponse, TrackCapture, TrackTarget,
-        ValueExt, WaveformOutcome, WindowId, peak_bucket, peak_level, spectrum_band,
-        value_from_json,
+        RecordingHistoryResponse, RemoveRetiredTake, RemoveRetiredTakes, RemoveSessionResponse,
+        RestoreRetiredTake, RetiredTakeResponse, RevealRefusal, RevealResponse, Rule,
+        SendToSessionResponse, SessionId, SessionItem, SessionRefusal, SetAutostartResponse,
+        SetSessionConfigResponse, Signal, StateEvent, Style, SurfaceId, TrackActionRefusal,
+        TrackActionResponse, TrackBatchResponse, TrackCapture, TrackTarget, ValueExt,
+        WaveformOutcome, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
     };
 
     #[test]
@@ -5147,21 +5146,6 @@ mod tests {
             let back: RetiredTakeResponse =
                 musli::descriptive::from_slice(&bytes).expect("response decodes");
             assert_eq!(back.refusal, refusal);
-        }
-    }
-
-    #[test]
-    fn recording_reap_events_survive_descriptive_wire() {
-        for problem in [None, Some(ActionRefusal::Failed)] {
-            let event = StateEvent::RecordingReapUpdated(RecordingReapEvent {
-                file: "take.wav".to_owned(),
-                problem,
-            });
-            let bytes = musli::descriptive::to_vec(&event).expect("event encodes");
-            let back: StateEvent = musli::descriptive::from_slice(&bytes).expect("event decodes");
-            assert!(
-                matches!(back, StateEvent::RecordingReapUpdated(RecordingReapEvent { problem: got, .. }) if got == problem)
-            );
         }
     }
 
