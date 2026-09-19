@@ -282,7 +282,7 @@ pub async fn a_running_rebuild_or_check_still_spins_after_a_refresh(
 }
 
 /// **The Library's activity area says what file work is under way and what
-/// just failed**, in one place: an import while its file goes up, a rebuild
+/// just failed**, in the Activity menu: an import while its file goes up, a rebuild
 /// while the desk runs it -- still there after the page is loaded again, the
 /// desk being what says so -- and a rebuild that failed, with why, until it
 /// is put away.
@@ -294,8 +294,8 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
     use livemix::Storage;
 
     const IMPORTING: &str = "[data-test='library-activity-import']";
-    const RUNNING: &str = "[data-test='library-activity-operation'][data-running]";
-    const FAILED: &str = "[data-test='library-activity-operation']:not([data-running])";
+    const RUNNING: &str = "[data-test='library-activity-operation'][aria-busy='true']";
+    const FAILED: &str = "[data-test='library-activity-operation']:not([aria-busy])";
 
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
@@ -309,6 +309,7 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
         .await?
         .send_keys(&wav.display().to_string())
         .await?;
+    driver.open_library_activity().await?;
     driver.wait_count(IMPORTING, 1).await?;
     driver
         .wait_texts(
@@ -318,6 +319,7 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
         .await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
     driver.wait_count(IMPORTING, 0).await?;
+    driver.close_menu().await?;
     driver.delay_library_import_responses(0).await?;
 
     let file = driver
@@ -337,9 +339,13 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
         .rect()
         .await?;
     driver.press_nth("[data-test='library-rebuild']", 0).await?;
+    driver
+        .wait_count("[data-test='library-activity'][aria-busy='true']", 1)
+        .await?;
+    driver.open_library_activity().await?;
     driver.wait_count(RUNNING, 1).await?;
 
-    // A line arriving in the area leaves the rows where they were: a press
+    // A line arriving in the menu leaves the rows where they were: a press
     // aimed at one a moment ago still lands on it.
     let moved = driver
         .find_one_by(".library-card-heading")
@@ -364,11 +370,13 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
 
     driver.reload().await?;
     driver.wait_window("library").await?;
+    driver.open_library_activity().await?;
     driver.wait_count(RUNNING, 1).await?;
 
     gate.allow_through(u64::MAX);
     driver.wait_count(RUNNING, 0).await?;
     driver.wait_count(FAILED, 0).await?;
+    driver.close_menu().await?;
 
     // A rebuild that fails says so, and why, until it is put away.
     session
@@ -382,6 +390,10 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
         .rect()
         .await?;
     driver.press_nth("[data-test='library-rebuild']", 0).await?;
+    driver
+        .wait_count("[data-test='library-activity'].btn-danger", 1)
+        .await?;
+    driver.open_library_activity().await?;
     driver.wait_count(FAILED, 1).await?;
     let moved = driver
         .find_one_by(".library-card-heading")
@@ -403,10 +415,11 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
             .is_empty(),
         "the failed rebuild gives no reason"
     );
-    driver
-        .press_nth("[data-test='library-activity-dismiss-operation']", 0)
-        .await?;
+    driver.press_nth(FAILED, 0).await?;
     driver.wait_count(FAILED, 0).await?;
+    driver
+        .wait_count("[data-test='library-activity'].btn-danger", 0)
+        .await?;
 
     Ok(())
 }

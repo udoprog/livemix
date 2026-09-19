@@ -117,11 +117,7 @@
     .library-spinner { animation-duration: 2.5s; }
 }
 
-.library-activity {
-    border-top: 1px solid $border-color;
-    padding: $padding-sm $padding-lg;
-    font-size: $text-sm;
-}
+.library-activity { width: min(24rem, calc(100vw - 2rem)); }
 
 .library-activity-row {
     display: flex;
@@ -129,14 +125,14 @@
     min-height: 2rem;
     align-items: center;
 
-    > icon { flex: 0 0 auto; height: 1rem; --icon-color: #{$hint-color}; }
-    > .btn { flex: 0 0 auto; margin-inline-start: auto; }
-
-    &.failed > icon { --icon-color: #{$danger-color}; }
     progress { width: 100%; height: 0.4rem; }
 }
 
-.library-activity-row + .library-activity-row { border-top: 1px solid $border-color; }
+.library-activity-found {
+    padding: $padding-sm $padding;
+
+    > icon { flex: 0 0 auto; --icon-color: #{$hint-color}; }
+}
 
 .library-activity-text {
     flex: 1;
@@ -147,14 +143,13 @@
 }
 
 .library-activity-skipped {
-    color: $hint-color;
-
-    ul { margin: $padding-sm 0 0; padding-inline-start: $padding-lg; }
+    summary { cursor: pointer; }
+    ul { margin: $padding-sm 0 0; padding-inline-start: $padding-lg; font-size: $text-sm; }
     li { display: flex; gap: $padding; min-width: 0; }
 }
 
 .library-activity-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.library-activity-reason { flex: 0 0 auto; }
+.library-activity-reason { flex: 0 0 auto; color: $hint-color; font-size: $text-sm; white-space: normal; }
 
 .library-removed { display: flex; flex-direction: column; gap: $padding; min-width: 0; }
 .library-removed-heading { display: flex; align-items: center; gap: $padding; min-height: 2.6rem; }

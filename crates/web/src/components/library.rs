@@ -1429,6 +1429,7 @@ impl Library {
                     host={ctx.props().menus.clone()}
                     {items}
                 />
+                <LibraryActivity host={ctx.props().menus.clone()} onfinished={link.callback(|()| Msg::Scanned)} names={self.activity_names()} imports={self.activity_imports()} />
                 {self.file_menu(ctx)}
             </>
         }
@@ -3232,7 +3233,6 @@ impl Component for Library {
                         }
                     </div>
                 </div>
-                <LibraryActivity onfinished={link.callback(|()| Msg::Scanned)} names={self.activity_names()} imports={self.activity_imports()} />
                 {self.card_menu(ctx)}
                 {self.folder_menu(ctx)}
             </column>

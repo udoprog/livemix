@@ -1329,6 +1329,25 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **Open the library's Activity menu**, where file work under way and
+    /// what failed are listed; nothing to do when it is already open.
+    pub async fn open_library_activity(&self) -> Result<()> {
+        if self
+            .find_all(By::Css("[data-test='library-activity-menu']"))
+            .await?
+            .is_empty()
+        {
+            self.find_one_by("[data-test='library-activity']")
+                .await?
+                .click()
+                .await?;
+        }
+
+        self.wait_count("[data-test='library-activity-menu']", 1)
+            .await?;
+        Ok(())
+    }
+
     /// **Import files into the library**, reached from the File menu the
     /// import command now lives in. Several paths are separated by newlines,
     /// the way a file input takes them.

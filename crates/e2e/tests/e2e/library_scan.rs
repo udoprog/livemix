@@ -6,7 +6,7 @@ const LIBRARY_ENTRY: &str = "toolbar-library";
 const LIBRARY_WINDOW: &str = "[data-window='library']";
 const LIBRARY_ROW: &str = "[data-test='library-row']";
 const SCAN: &str = "[data-test='library-scan']";
-const SCAN_RUNNING: &str = "[data-test='library-scan'][data-running]";
+const SCAN_RUNNING: &str = "[data-test='library-scan'][aria-busy='true']";
 
 /// **A file dropped into the takes folder by hand is found on Refresh**, and
 /// the look is seen going while it runs: the read of the file is held, so the
@@ -29,6 +29,7 @@ pub async fn a_recording_dropped_into_the_takes_folder_is_found_on_refresh(
     driver.open_library_file_menu().await?;
     driver.press_nth("[data-test='library-refresh']", 0).await?;
 
+    driver.open_library_activity().await?;
     driver.wait_count(SCAN_RUNNING, 1).await?;
     driver
         .wait_until(format_args!("the look to count the file"), async || {

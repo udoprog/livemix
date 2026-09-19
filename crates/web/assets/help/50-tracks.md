@@ -51,6 +51,11 @@ empty folder can be removed, and the desk asks before it does; move out what a
 folder holds first. Audio files you
 put in the takes folder yourself appear when you press **Refresh**.
 
+**Activity**, beside **File**, lists what the Library is working on: imports,
+waveform rebuilds, checks and the look through the takes folder. Its button
+turns while something runs and turns red when something fails; open it to
+read why, and press **Clear finished** to put finished lines away.
+
 Click a recording's name to show its details, change its name or folder, check
 its file, rebuild its waveform, or view its history. Rebuild progress stays
 visible across views and page reloads; playback can continue while it runs.

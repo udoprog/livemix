@@ -78,6 +78,8 @@ pub(crate) struct RelatedItem {
     /// button then wears a caret after its name, and says so to assistive
     /// technology as `aria-haspopup`.
     pub(crate) opens: bool,
+    /// Whether work the square stands for is under way, which turns its glyph.
+    pub(crate) busy: bool,
     /// Where a popover the press arms -- a [`Confirm`](super::Confirm) --
     /// anchors itself. Unused by a plain press.
     pub(crate) node_ref: NodeRef,
@@ -98,6 +100,7 @@ impl Default for RelatedItem {
             disabled: false,
             label: None,
             opens: false,
+            busy: false,
             node_ref: NodeRef::default(),
         }
     }
@@ -189,10 +192,11 @@ fn related_button(item: &RelatedItem) -> Html {
             aria-label={(!named).then(|| item.tooltip.clone())}
             aria-pressed={item.pressed.map(said)}
             aria-haspopup={item.opens.then_some(AttrValue::from("menu"))}
+            aria-busy={item.busy.then(|| said(true))}
             onclick={live.then_some(onpress)}
             onkeydown={live.then(press)}
         >
-            <icon name={item.icon} />
+            <icon name={item.icon} class={classes!(item.busy.then_some("action-spinner"))} />
             if let Some(label) = item.label.clone() {
                 <span
                     class="related-label"

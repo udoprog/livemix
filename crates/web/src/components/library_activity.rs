@@ -1,13 +1,13 @@
-//! **The Library's activity area**: the one place that says what file work
-//! is under way for the Library, and what just failed and why. It stands
-//! below the list rather than above it, so a line arriving or going only
-//! shortens or lengthens the list's view: the rows stay where they are
-//! under the pointer. Everything in
-//! it is read from what the desk reports, so a refresh, a reload or a second
-//! client shows the same: the look through the takes folder, and every
-//! operation the desk runs on a recording (rebuild, check, repair, relink,
-//! remove, restore, rename). An import is the one exception while its file
-//! is still on its way up, which only this page knows about.
+//! **The Library's activity menu**: the one place that says what file work
+//! is under way for the Library, and what just failed and why. It is a menu
+//! in the window's bar rather than a band of the page, so a line arriving or
+//! going never moves the list under the pointer, and its button says at a
+//! glance whether something is running or has failed. Everything in it is read
+//! from what the desk reports, so a refresh, a reload or a second client shows
+//! the same: the look through the takes folder, and every operation the desk
+//! runs on a recording (rebuild, check, repair, relink, remove, restore,
+//! rename). An import is the one exception while its file is still on its way
+//! up, which only this page knows about.
 //!
 //! **Adding a kind of file work** is adding a source to [`LibraryActivity`]'s
 //! `entries`: work the desk runs on one recording registers with the desk's
@@ -23,8 +23,10 @@ use api::RecordingId;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::{BarHost, RelatedItem, RelatedToolbar};
 use crate::ctx::link_ctx;
 use crate::l10n::{FluentValue, L10n, args};
+use crate::ui::{ContextMenu, MenuItem};
 
 /// How long an operation that failed is still said here, after it started:
 /// long enough to be read on coming back to the window, short enough that
@@ -52,6 +54,9 @@ pub(crate) struct Props {
     pub(crate) names: Rc<HashMap<RecordingId, AttrValue>>,
     #[prop_or_default]
     pub(crate) imports: Rc<Vec<ImportActivity>>,
+    /// The window's bar, where the menu's button stands.
+    #[prop_or_default]
+    pub(crate) host: BarHost,
 }
 
 pub(crate) enum Msg {
@@ -60,6 +65,7 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     Dismiss,
     DismissOperation(u64),
+    Open(bool),
 }
 
 /// One line of the area: something running, with how far it has got where
@@ -73,7 +79,6 @@ pub(crate) struct Entry {
     /// The desk operation a failed line stands for, which putting it away
     /// remembers.
     pub(crate) operation: Option<u64>,
-    pub(crate) recording: Option<RecordingId>,
 }
 
 /// What the desk is doing to a recording, or did, in plain words.
@@ -143,6 +148,8 @@ pub(crate) struct LibraryActivity {
     dismissed_operations: HashSet<u64>,
     /// The look whose result was put away, by the revision it ended on.
     dismissed: Option<u64>,
+    open: bool,
+    anchor: NodeRef,
 }
 
 impl Component for LibraryActivity {
@@ -164,6 +171,8 @@ impl Component for LibraryActivity {
             l10n,
             _l10n_handle,
             dismissed: None,
+            open: false,
+            anchor: NodeRef::default(),
         }
     }
 
@@ -193,66 +202,131 @@ impl Component for LibraryActivity {
             }
             Msg::Dismiss => {
                 self.dismissed = Some(self.scan.revision);
+
+                for id in self.failed_operations() {
+                    self.dismissed_operations.insert(id);
+                }
+
+                true
+            }
+            Msg::Open(open) => {
+                self.open = open;
                 true
             }
         }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let scan = self.scan_view(ctx);
+        let link = ctx.link();
+        let scan = self.scan_row();
         let entries = self.entries(ctx);
 
-        if scan.is_none() && entries.is_empty() {
-            return html! {};
-        }
+        let failed = entries.iter().any(|entry| entry.failed.is_some());
+        let running = self.scan.running || entries.iter().any(|entry| entry.failed.is_none());
+        let finished = failed || scan.as_ref().is_some_and(|(_, finished)| *finished);
+        let count = entries.len() + usize::from(scan.is_some());
 
-        let link = ctx.link();
+        let item = RelatedItem {
+            test: "library-activity",
+            icon: match (failed, running) {
+                (true, _) => "exclamation-triangle",
+                (false, true) => "arrow-path",
+                (false, false) => "bell",
+            },
+            tooltip: self.l10n.text("library-activity-hint"),
+            label: Some(AttrValue::from(self.l10n.msg(
+                "library-activity",
+                &args([("count", FluentValue::from(count))]),
+            ))),
+            danger: failed,
+            busy: running && !failed,
+            opens: true,
+            node_ref: self.anchor.clone(),
+            onpress: link.callback(|_: MouseEvent| Msg::Open(true)),
+            ..Default::default()
+        };
+
+        let menu = self.open.then(|| {
+            let rows = entries.into_iter().map(|entry| {
+                let failed = entry.failed.is_some();
+
+                let (title, onclick) = match entry.operation {
+                    Some(id) => (
+                        Some(self.l10n.text("library-activity-dismiss")),
+                        link.callback(move |_: MouseEvent| Msg::DismissOperation(id)),
+                    ),
+                    None => (None, Callback::noop()),
+                };
+
+                html! {
+                    <MenuItem
+                        key={entry.key.clone()}
+                        class="library-activity-row"
+                        test={entry.test}
+                        busy={!failed}
+                        danger={failed}
+                        {title}
+                        {onclick}
+                    >
+                        if failed {
+                            <icon name="exclamation-triangle" class="menu-glyph danger" aria-hidden="true" />
+                        } else {
+                            <icon name="arrow-path" class="menu-glyph library-spinner" aria-hidden="true" />
+                        }
+                        <div class="library-activity-text">
+                            <span class="library-activity-file">{entry.label}</span>
+                            if let Some(reason) = entry.failed {
+                                <span class="library-activity-reason" data-test="library-activity-reason">{reason}</span>
+                            }
+                            if let Some(progress) = entry.progress {
+                                <progress max="100" value={format!("{progress:.0}")} aria-label={self.l10n.text("library-activity-progress")} />
+                            }
+                        </div>
+                    </MenuItem>
+                }
+            });
+
+            html! {
+                <ContextMenu
+                    icon="bell"
+                    prompt={self.l10n.text("library-activity-title")}
+                    anchor={self.anchor.clone()}
+                    restore_focus=true
+                    class="library-activity"
+                    test="library-activity-menu"
+                    on_close={link.callback(|()| Msg::Open(false))}
+                >
+                    if count == 0 {
+                        <menu-note data-test="library-activity-none">{self.l10n.text("library-activity-none")}</menu-note>
+                    }
+                    <menu-group>
+                        {for scan.map(|(row, _)| row)}
+                        {for rows}
+                    </menu-group>
+                    if finished {
+                        <separator />
+                        <MenuItem
+                            test="library-activity-dismiss"
+                            title={self.l10n.text("library-activity-clear-hint")}
+                            onclick={link.callback(|_: MouseEvent| Msg::Dismiss)}
+                        >
+                            <icon name="check" class="menu-glyph" aria-hidden="true" />
+                            <span>{self.l10n.text("library-activity-clear")}</span>
+                        </MenuItem>
+                    }
+                </ContextMenu>
+            }
+        });
 
         html! {
-            <div class="library-activity" data-test="library-activity" role="status">
-                {for scan}
-                {for entries.into_iter().map(|entry| {
-                    let failed = entry.failed.is_some();
-                    let dismiss = entry.operation.map(|id| html! {
-                        <button
-                            type="button"
-                            class="btn"
-                            data-test="library-activity-dismiss-operation"
-                            title={self.l10n.text("library-activity-dismiss")}
-                            aria-label={self.l10n.text("library-activity-dismiss")}
-                            onclick={link.callback(move |_: MouseEvent| Msg::DismissOperation(id))}
-                        >
-                            <icon name="x-mark" />
-                        </button>
-                    });
-
-                    html! {
-                        <div
-                            key={entry.key.clone()}
-                            class={classes!("library-activity-row", failed.then_some("failed"))}
-                            data-test={entry.test}
-                            data-recording-id={entry.recording.map(|id| id.to_string())}
-                            data-running={(!failed).then_some("")}
-                        >
-                            if failed {
-                                <icon name="exclamation-triangle" class="danger" aria-hidden="true" />
-                            } else {
-                                <icon name="arrow-path" class="library-spinner" aria-hidden="true" />
-                            }
-                            <div class="library-activity-text">
-                                <span class="library-activity-file">{entry.label}</span>
-                                if let Some(reason) = entry.failed {
-                                    <span class="library-activity-reason" data-test="library-activity-reason">{reason}</span>
-                                }
-                                if let Some(progress) = entry.progress {
-                                    <progress max="100" value={format!("{progress:.0}")} aria-label={self.l10n.text("library-activity-progress")} />
-                                }
-                            </div>
-                            {for dismiss}
-                        </div>
-                    }
-                })}
-            </div>
+            <>
+                <RelatedToolbar
+                    label={self.l10n.text("library-activity-title")}
+                    host={ctx.props().host.clone()}
+                    items={vec![item]}
+                />
+                {for menu}
+            </>
         }
     }
 }
@@ -281,7 +355,6 @@ impl LibraryActivity {
                 progress: None,
                 failed: import.failed.clone(),
                 operation: None,
-                recording: None,
             });
         }
 
@@ -331,16 +404,27 @@ impl LibraryActivity {
                 progress,
                 operation: failed.is_some().then_some(op.id),
                 failed,
-                recording: Some(op.recording_id),
             });
         }
 
         entries
     }
 
+    /// The failed operations still said here, which clearing puts away.
+    fn failed_operations(&self) -> Vec<u64> {
+        self.operations
+            .iter()
+            .filter(|op| {
+                matches!(&op.outcome, Some(outcome) if *outcome != api::RecordingHistoryOutcome::Succeeded)
+            })
+            .map(|op| op.id)
+            .collect()
+    }
+
     /// The look through the takes folder: running, or what it found and left
-    /// out, until that is put away.
-    fn scan_view(&self, ctx: &Context<Self>) -> Option<Html> {
+    /// out, until that is put away. Answers whether it is finished, which is
+    /// what clearing can put away.
+    fn scan_row(&self) -> Option<(Html, bool)> {
         let scan = &self.scan;
 
         if scan.running {
@@ -355,12 +439,15 @@ impl LibraryActivity {
                 ),
             };
 
-            return Some(html! {
-                <div class="library-activity-row" data-test="library-scan" data-running="">
-                    <icon name="arrow-path" class="library-spinner" aria-hidden="true" />
-                    <span>{line}</span>
-                </div>
-            });
+            return Some((
+                html! {
+                    <MenuItem key="scan" class="library-activity-row" test="library-scan" busy=true>
+                        <icon name="arrow-path" class="menu-glyph library-spinner" aria-hidden="true" />
+                        <span class="library-activity-file">{line}</span>
+                    </MenuItem>
+                },
+                false,
+            ));
         }
 
         let finished = scan.revision > 0
@@ -425,25 +512,18 @@ impl LibraryActivity {
             }
         });
 
-        Some(html! {
-                <div class="library-activity-row" data-test="library-scan">
-                    <icon name="magnifying-glass" aria-hidden="true" />
+        Some((
+            html! {
+                <div key="scan" class="library-activity-row library-activity-found" data-test="library-scan">
+                    <icon name="magnifying-glass" class="menu-glyph" aria-hidden="true" />
                     <div class="library-activity-text">
                         {for found}
                         {for skipped}
                         {for unmoved}
                     </div>
-                    <button
-                        type="button"
-                        class="btn"
-                        data-test="library-activity-dismiss"
-                        title={self.l10n.text("library-activity-dismiss")}
-                        aria-label={self.l10n.text("library-activity-dismiss")}
-                        onclick={ctx.link().callback(|_: MouseEvent| Msg::Dismiss)}
-                    >
-                        <icon name="x-mark" />
-                    </button>
                 </div>
-        })
+            },
+            true,
+        ))
     }
 }
