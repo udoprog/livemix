@@ -3438,6 +3438,17 @@ impl Session {
         Ok(path)
     }
 
+    /// **Put a WAV straight into the desk's takes folder**, as somebody would
+    /// drop one there by hand, and answer where it is. `name` may name a
+    /// subfolder.
+    pub fn put_take(&self, name: &str, rate: u32, frames: u32) -> Result<std::path::PathBuf> {
+        use livemix::Storage;
+
+        let path = std::path::Path::new(livemix::testing::TRACKS).join(name);
+        self.storage.write(&path, &Self::wav(rate, frames))?;
+        Ok(path)
+    }
+
     /// **A MIDI take of `notes` notes, five seconds apart**, written where the
     /// import picker can reach it. Struck harder as they climb, so a test can
     /// tell which note it is looking at from its velocity as well as from its

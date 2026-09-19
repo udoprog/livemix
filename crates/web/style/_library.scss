@@ -129,7 +129,7 @@
     min-height: 2rem;
     align-items: center;
 
-    > icon { flex: 0 0 auto; color: $hint-color; }
+    > icon { flex: 0 0 auto; height: 1rem; --icon-color: #{$hint-color}; }
     > .btn { flex: 0 0 auto; margin-inline-start: auto; }
 }
 

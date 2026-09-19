@@ -70,6 +70,7 @@ mod keyboard;
 mod keys;
 mod language;
 mod library;
+mod library_scan;
 mod logs;
 mod matrix;
 mod meters;
@@ -705,6 +706,9 @@ e2e::harness! {
         a_failed_waveform_rebuild_settles_in_every_client,
         floating_a_window_keeps_what_it_had_open,
         a_library_check_surfaces_and_repairs_a_wav_header, a_library_check_offers_a_quantified_loss_preview_before_repairing, a_library_recording_shows_check_history, library_cards_are_responsive_and_have_an_accessible_menu, library_imports_are_visible_while_responses_are_delayed, library_logical_folders_can_be_managed, the_library_answers_the_keyboard_like_a_file_manager, several_recordings_are_selected_and_acted_on_together, the_library_reads_like_its_siblings, library_history_pages_a_long_log_and_keeps_it_readable,
+    },
+    library_scan::{
+        a_recording_dropped_into_the_takes_folder_is_found_on_refresh,
     },
     logs::{
         a_line_logged_while_the_window_is_open_arrives_in_it,
