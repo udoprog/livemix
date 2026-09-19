@@ -7294,9 +7294,14 @@ impl Global {
         self.recordings().borrow().get(&recording_id).cloned()
     }
 
-    /// Give a recording a friendly display name, independent of its file.
-    /// Empty clears it, falling back to showing the file.
-    pub(crate) fn rename_recording(&self, recording_id: RecordingId, name: String) {
+    /// Give a recording another name, which renames its file on the desk.
+    /// `on_answer` hears that it did, or why it would not.
+    pub(crate) fn rename_recording(
+        &self,
+        recording_id: RecordingId,
+        name: String,
+        on_answer: Callback<Option<api::LibraryRefusal>>,
+    ) {
         // A recording the client has never been pushed one -- an orphan, or
         // simply one the library found before any snippet named it -- has no
         // row here to compare against, so absence is never grounds to skip
@@ -7321,12 +7326,24 @@ impl Global {
             r.name = name.clone();
         }
 
-        self.send_recording_config(recording_id, api::ConfigField::Name, name, previous);
+        self.send_recording_config(
+            recording_id,
+            api::ConfigField::Name,
+            name,
+            previous,
+            on_answer,
+        );
     }
 
     /// File a recording under a library folder, or empty to take it out of
-    /// one.
-    pub(crate) fn set_recording_folder(&self, recording_id: RecordingId, folder: String) {
+    /// one, which moves its file on the desk. `on_answer` hears that it did,
+    /// or why it would not.
+    pub(crate) fn set_recording_folder(
+        &self,
+        recording_id: RecordingId,
+        folder: String,
+        on_answer: Callback<Option<api::LibraryRefusal>>,
+    ) {
         // See rename_recording: absence here means the client just never had
         // this recording pushed to it, not that the request is a no-op.
         let unchanged = self
@@ -7349,7 +7366,78 @@ impl Global {
             r.folder = folder.clone();
         }
 
-        self.send_recording_config(recording_id, api::ConfigField::Folder, folder, previous);
+        self.send_recording_config(
+            recording_id,
+            api::ConfigField::Folder,
+            folder,
+            previous,
+            on_answer,
+        );
+    }
+
+    /// Make a folder in the takes folder, answering why not when it was not.
+    pub(crate) fn create_library_folder(
+        &self,
+        folder: String,
+        done: Callback<Option<api::LibraryRefusal>>,
+    ) {
+        self.library_folder_request(api::CreateLibraryFolderRequest { folder }, done);
+    }
+
+    /// Give a folder another name where it is.
+    pub(crate) fn rename_library_folder(
+        &self,
+        folder: String,
+        name: String,
+        done: Callback<Option<api::LibraryRefusal>>,
+    ) {
+        self.library_folder_request(api::RenameLibraryFolderRequest { folder, name }, done);
+    }
+
+    /// Remove a folder, moving what it holds up a level.
+    pub(crate) fn remove_library_folder(
+        &self,
+        folder: String,
+        done: Callback<Option<api::LibraryRefusal>>,
+    ) {
+        self.library_folder_request(api::RemoveLibraryFolderRequest { folder }, done);
+    }
+
+    fn library_folder_request<T>(&self, body: T, done: Callback<Option<api::LibraryRefusal>>)
+    where
+        T: musli_web::api::Request + 'static,
+    {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+            let weak = Rc::downgrade(state);
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(body)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else { return };
+                        state.requests.borrow_mut().remove(&key);
+                        match result
+                            .and_then(|packet| packet.decode::<api::LibraryFolderResponse>())
+                        {
+                            Ok(response) => done.emit(response.refusal),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::UpdatingLibrary, error));
+                                done.emit(Some(api::LibraryRefusal::Failed));
+                            }
+                        }
+                    },
+                ))
+                .send();
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
     }
 
     /// Send an optimistic library edit and restore its old value when the
@@ -7360,6 +7448,7 @@ impl Global {
         field: api::ConfigField,
         value: String,
         previous: Option<String>,
+        on_answer: Callback<Option<api::LibraryRefusal>>,
     ) {
         self.when_open(move |state| {
             let key = state.next_request.get();
@@ -7396,13 +7485,15 @@ impl Global {
                         match result
                             .and_then(|packet| packet.decode::<api::SetRecordingConfigResponse>())
                         {
-                            Ok(response) if response.changed => {}
+                            Ok(response) if response.changed => on_answer.emit(None),
                             Ok(response) => {
                                 rollback();
-                                let _ = response.refusal;
-                                state
-                                    .errors
-                                    .emit(Error::new(message, "The desk refused this change"));
+                                match response.library {
+                                    Some(refusal) => on_answer.emit(Some(refusal)),
+                                    None => state
+                                        .errors
+                                        .emit(Error::new(message, "The desk refused this change")),
+                                }
                             }
                             Err(error) => {
                                 rollback();

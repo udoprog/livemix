@@ -20,6 +20,9 @@ use crate::components::folders::{
     valid_folder_name,
 };
 use crate::components::library_activity::{ImportActivity, operation_label, outcome_text};
+use crate::components::library_names::{
+    folder_refusal, library_refusal, name_refusal, sibling_folder,
+};
 use crate::components::name_editor::NameEditor;
 use crate::components::{
     BarHost, Confirm, LibraryActivity, RelatedItem, RelatedToolbar, track_name, when,
@@ -111,6 +114,13 @@ pub(crate) enum Msg {
     CreateFolder,
     RenameFolder(String, String),
     RemoveFolder(String),
+    /// The desk would not rename a recording to the name it was sent.
+    NameRefused(RecordingId, String, api::LibraryRefusal),
+    /// The desk would not move a recording into a folder.
+    MoveRefused(api::LibraryRefusal),
+    /// The desk answered a change to a folder: what the field held and which
+    /// folder it was renaming, and why it was refused if it was.
+    FolderAnswered(String, Option<String>, Option<api::LibraryRefusal>),
     SetWidth(f64),
     SetOpenWindows(OpenWindows),
     Play(RecordingId),
@@ -291,6 +301,12 @@ pub(crate) struct Library {
     pending_imports: Vec<PendingImport>,
     transfers: HashMap<u64, ImportTransfer>,
     import_problem: Option<AttrValue>,
+    /// Why the desk would not take the name in the rename field.
+    rename_problem: Option<AttrValue>,
+    /// Why the desk would not take the name in the folder field.
+    folder_problem: Option<AttrValue>,
+    /// Why the desk would not move a recording into a folder.
+    move_problem: Option<AttrValue>,
     rebuilding_peaks: HashSet<RecordingId>,
     checking: HashSet<RecordingId>,
     checks: HashMap<RecordingId, api::CheckRecordingResponse>,
@@ -314,6 +330,15 @@ pub(crate) struct Library {
     menu: Option<(RecordingId, (f64, f64))>,
     file_menu: bool,
     file_anchor: NodeRef,
+}
+
+/// What the desk's answer to moving a recording comes to: the list read again
+/// when it moved, and the reason shown when it did not.
+fn moved(refusal: Option<api::LibraryRefusal>) -> Msg {
+    match refusal {
+        Some(refusal) => Msg::MoveRefused(refusal),
+        None => Msg::Scanned,
+    }
 }
 
 impl Library {
@@ -1182,6 +1207,7 @@ impl Library {
                             placeholder={AttrValue::from(recording.file.clone())}
                             value={self.rename_text.clone()}
                             valid=true
+                            problem={self.rename_problem.clone()}
                             oninput={link.callback(Msg::SetRenameText)}
                             onsubmit={link.callback(|()| Msg::CommitRename)}
                             oncancel={link.callback(|()| Msg::BeginRename(None))}
@@ -1592,17 +1618,18 @@ impl Library {
     }
 
     fn folder_editor(&self, ctx: &Context<Self>) -> Html {
-        let valid = valid_folder_name(
-            &self.new_folder,
-            self.editing_folder.as_deref(),
-            &self.folders(),
-        );
+        let folder = match self.editing_folder.as_deref() {
+            Some(old) => sibling_folder(old, self.new_folder.trim()),
+            None => self.new_folder.trim().to_owned(),
+        };
+        let valid = valid_folder_name(&folder, self.editing_folder.as_deref(), &self.folders());
         html! {
             <FolderEditor
                 test="library"
                 renaming={self.editing_folder.is_some()}
                 value={self.new_folder.clone()}
                 {valid}
+                problem={self.folder_problem.clone()}
                 oninput={ctx.link().callback(Msg::SetNewFolder)}
                 onsubmit={ctx.link().callback(|()| Msg::CreateFolder)}
                 oncancel={ctx.link().callback(|()| Msg::CancelCreateFolder)}
@@ -2022,6 +2049,9 @@ impl Component for Library {
             pending_imports: Vec::new(),
             transfers: HashMap::new(),
             import_problem: None,
+            rename_problem: None,
+            folder_problem: None,
+            move_problem: None,
             rebuilding_peaks: HashSet::new(),
             checking: HashSet::new(),
             checks: HashMap::new(),
@@ -2098,7 +2128,7 @@ impl Component for Library {
                     return true;
                 };
                 let recordings = Rc::new(response.recordings);
-                self.created_folders = self.folders();
+                self.created_folders = response.folders;
                 reconcile_imports(&mut self.pending_imports, &recordings);
                 self.selection
                     .retain(|id| recordings.iter().any(|r| r.recording_id == id));
@@ -2159,10 +2189,12 @@ impl Component for Library {
                     .map(|r| r.name.clone())
                     .unwrap_or_default();
                 self.renaming = id;
+                self.rename_problem = None;
                 true
             }
             Msg::SetRenameText(text) => {
                 self.rename_text = text;
+                self.rename_problem = None;
                 true
             }
             Msg::CommitRename => {
@@ -2171,6 +2203,12 @@ impl Component for Library {
                 };
 
                 let name = self.rename_text.trim().to_owned();
+
+                if let Some(refusal) = name_refusal(&name) {
+                    self.renaming = Some(id);
+                    self.rename_problem = Some(library_refusal(&self.l10n, refusal));
+                    return true;
+                }
 
                 if self
                     .recordings
@@ -2183,8 +2221,38 @@ impl Component for Library {
                 true
             }
             Msg::SetName(id, name) => {
-                self.global.rename_recording(id, name.clone());
+                let sent = name.clone();
+                self.global.rename_recording(
+                    id,
+                    name.clone(),
+                    ctx.link().callback(move |refusal| match refusal {
+                        Some(refusal) => Msg::NameRefused(id, sent.clone(), refusal),
+                        None => Msg::Scanned,
+                    }),
+                );
                 self.edit(id, |r| r.name = name);
+                true
+            }
+            Msg::NameRefused(id, name, refusal) => {
+                self.renaming = Some(id);
+                self.rename_text = name;
+                self.rename_problem = Some(library_refusal(&self.l10n, refusal));
+                self.ask(ctx);
+                true
+            }
+            Msg::MoveRefused(refusal) => {
+                self.move_problem = Some(library_refusal(&self.l10n, refusal));
+                self.ask(ctx);
+                true
+            }
+            Msg::FolderAnswered(text, editing, refusal) => {
+                if let Some(refusal) = refusal {
+                    self.creating_folder = true;
+                    self.editing_folder = editing;
+                    self.new_folder = text;
+                    self.folder_problem = Some(library_refusal(&self.l10n, refusal));
+                }
+                self.ask(ctx);
                 true
             }
             Msg::Pick(id, toggle, extend) => {
@@ -2227,7 +2295,9 @@ impl Component for Library {
                 }
 
                 self.created_folders = self.folders();
-                self.global.set_recording_folder(id, folder.clone());
+                self.move_problem = None;
+                self.global
+                    .set_recording_folder(id, folder.clone(), ctx.link().callback(moved));
                 self.collapsed_folders.remove(&folder);
                 self.edit(id, |r| r.folder = folder);
                 true
@@ -2246,31 +2316,46 @@ impl Component for Library {
             }
             Msg::EditFolder(folder) => {
                 self.folder_menu = None;
-                self.new_folder = folder.clone();
+                self.new_folder = folder
+                    .rsplit_once('/')
+                    .map_or(folder.as_str(), |(_, name)| name)
+                    .to_owned();
                 self.editing_folder = Some(folder);
                 self.creating_folder = true;
+                self.folder_problem = None;
                 true
             }
             Msg::SetNewFolder(folder) => {
                 self.new_folder = folder;
+                self.folder_problem = None;
                 true
             }
             Msg::BeginCreateFolder => {
                 self.new_folder.clear();
                 self.editing_folder = None;
                 self.creating_folder = true;
+                self.folder_problem = None;
                 true
             }
             Msg::CancelCreateFolder => {
                 self.creating_folder = false;
                 self.editing_folder = None;
                 self.new_folder.clear();
+                self.folder_problem = None;
                 true
             }
             Msg::CreateFolder => {
-                let folder = self.new_folder.trim().to_string();
+                let text = self.new_folder.trim().to_string();
+                let folder = match self.editing_folder.as_deref() {
+                    Some(old) => sibling_folder(old, &text),
+                    None => text.clone(),
+                };
                 if !valid_folder_name(&folder, self.editing_folder.as_deref(), &self.folders()) {
                     return false;
+                }
+                if let Some(refusal) = folder_refusal(&folder) {
+                    self.folder_problem = Some(library_refusal(&self.l10n, refusal));
+                    return true;
                 }
                 if let Some(old) = self.editing_folder.take() {
                     ctx.link()
@@ -2279,9 +2364,17 @@ impl Component for Library {
                     self.created_folders.push(folder.clone());
                     self.filter = folder.clone();
                     self.collapsed_folders.remove(&folder);
+                    let sent = folder.clone();
+                    self.global.create_library_folder(
+                        folder,
+                        ctx.link().callback(move |refusal| {
+                            Msg::FolderAnswered(sent.clone(), None, refusal)
+                        }),
+                    );
                 }
                 self.new_folder.clear();
                 self.creating_folder = false;
+                self.folder_problem = None;
                 true
             }
             Msg::RenameFolder(old, new) => {
@@ -2294,32 +2387,46 @@ impl Component for Library {
                 {
                     return false;
                 }
+                let name = new.rsplit_once('/').map_or(new.as_str(), |(_, name)| name);
+                let sent = name.to_owned();
+                let editing = old.clone();
+                self.global.rename_library_folder(
+                    old.clone(),
+                    name.to_owned(),
+                    ctx.link().callback(move |refusal| {
+                        Msg::FolderAnswered(sent.clone(), Some(editing.clone()), refusal)
+                    }),
+                );
+                let moved = |folder: &str| {
+                    (folder == old).then(|| new.clone()).or_else(|| {
+                        folder
+                            .strip_prefix(&format!("{old}/"))
+                            .map(|rest| format!("{new}/{rest}"))
+                    })
+                };
                 for recording in self
                     .recordings
                     .iter()
-                    .filter(|recording| recording.folder == old)
-                    .map(|recording| recording.recording_id)
+                    .filter_map(|recording| {
+                        moved(&recording.folder).map(|to| (recording.recording_id, to))
+                    })
                     .collect::<Vec<_>>()
                 {
-                    self.global.set_recording_folder(recording, new.clone());
-                    self.edit(recording, |recording| recording.folder = new.clone());
+                    let (id, to) = recording;
+                    self.edit(id, |recording| recording.folder = to);
                 }
                 for pending in &mut self.pending_imports {
-                    if pending.folder == old {
-                        pending.folder = new.clone();
+                    if let Some(to) = moved(&pending.folder) {
+                        pending.folder = to;
                     }
                 }
-                if let Some(folder) = self
-                    .created_folders
-                    .iter_mut()
-                    .find(|folder| **folder == old)
-                {
-                    *folder = new.clone();
-                } else {
-                    self.created_folders.push(new.clone());
+                for folder in &mut self.created_folders {
+                    if let Some(to) = moved(folder) {
+                        *folder = to;
+                    }
                 }
-                if self.filter == old {
-                    self.filter = new.clone();
+                if let Some(to) = moved(&self.filter) {
+                    self.filter = to;
                 }
                 if self.collapsed_folders.remove(&old) {
                     self.collapsed_folders.insert(new);
@@ -2334,6 +2441,17 @@ impl Component for Library {
                 if folder.is_empty() {
                     return false;
                 }
+                let parent = folder
+                    .rsplit_once('/')
+                    .map_or(String::new(), |(parent, _)| parent.to_owned());
+                self.global.remove_library_folder(
+                    folder.clone(),
+                    ctx.link()
+                        .callback(|refusal: Option<api::LibraryRefusal>| match refusal {
+                            Some(refusal) => Msg::MoveRefused(refusal),
+                            None => Msg::Scanned,
+                        }),
+                );
                 for recording in self
                     .recordings
                     .iter()
@@ -2341,17 +2459,17 @@ impl Component for Library {
                     .map(|recording| recording.recording_id)
                     .collect::<Vec<_>>()
                 {
-                    self.global.set_recording_folder(recording, String::new());
-                    self.edit(recording, |recording| recording.folder.clear());
+                    let parent = parent.clone();
+                    self.edit(recording, |recording| recording.folder = parent);
                 }
                 for pending in &mut self.pending_imports {
                     if pending.folder == folder {
-                        pending.folder.clear();
+                        pending.folder = parent.clone();
                     }
                 }
                 self.created_folders.retain(|existing| existing != &folder);
                 if self.filter == folder {
-                    self.filter.clear();
+                    self.filter = parent;
                 }
                 true
             }
@@ -2448,7 +2566,11 @@ impl Component for Library {
                 {
                     pending.stage = ImportStage::Awaiting(id);
                     if !pending.folder.is_empty() {
-                        self.global.set_recording_folder(id, pending.folder.clone());
+                        self.global.set_recording_folder(
+                            id,
+                            pending.folder.clone(),
+                            ctx.link().callback(moved),
+                        );
                     }
                 }
                 set_import_problem(
@@ -2858,6 +2980,11 @@ impl Component for Library {
                         <div class="library-import-alert">
                             <ProblemMark message={problem.clone()} test="library-import-problem" />
                             <span>{self.l10n.text("library-import-problem-summary")}</span>
+                        </div>
+                    }
+                    if let Some(problem) = &self.move_problem {
+                        <div class="library-import-alert" role="alert" data-test="library-move-problem">
+                            <span>{self.l10n.text("library-move-problem-summary")}{" "}{problem.clone()}</span>
                         </div>
                     }
                     <div class="library-browser" data-test="library-table" data-rows="" onkeydown={onlistkey}>

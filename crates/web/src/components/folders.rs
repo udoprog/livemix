@@ -433,6 +433,9 @@ pub(crate) struct FolderEditorProps {
     pub(crate) renaming: bool,
     pub(crate) value: AttrValue,
     pub(crate) valid: bool,
+    /// Why the name was refused, in plain words.
+    #[prop_or_default]
+    pub(crate) problem: Option<AttrValue>,
     /// The field's text whenever it changes, typed or not.
     pub(crate) oninput: Callback<String>,
     pub(crate) onsubmit: Callback<()>,
@@ -464,6 +467,7 @@ pub(crate) fn FolderEditor(props: &FolderEditorProps) -> Html {
             save_label={l10n.text("folder-save")}
             value={props.value.clone()}
             valid={props.valid}
+            problem={props.problem.clone()}
             oninput={props.oninput.clone()}
             onsubmit={props.onsubmit.clone()}
             oncancel={props.oncancel.clone()}

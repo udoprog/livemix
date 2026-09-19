@@ -363,7 +363,8 @@ impl LibraryActivity {
             });
         }
 
-        let finished = scan.revision > 0 && (scan.found > 0 || !scan.skipped.is_empty());
+        let finished = scan.revision > 0
+            && (scan.found > 0 || !scan.skipped.is_empty() || !scan.unmoved.is_empty());
 
         if !finished || self.dismissed == Some(scan.revision) {
             return None;
@@ -402,12 +403,35 @@ impl LibraryActivity {
             }
         });
 
+        let unmoved = (!scan.unmoved.is_empty()).then(|| {
+            let count = FluentValue::from(scan.unmoved.len());
+
+            html! {
+                <details class="library-activity-skipped" data-test="library-unmoved">
+                    <summary>{self.l10n.msg("library-unmoved", &args([("count", count)]))}</summary>
+                    <ul>
+                        {for scan.unmoved.iter().map(|unmoved| {
+                            html! {
+                                <li data-test="library-unmoved-file" title={unmoved.wanted.clone()}>
+                                    <span class="library-activity-file">{unmoved.file.clone()}</span>
+                                    <span class="library-activity-reason">
+                                        {crate::components::library_names::library_refusal(&self.l10n, unmoved.refusal)}
+                                    </span>
+                                </li>
+                            }
+                        })}
+                    </ul>
+                </details>
+            }
+        });
+
         Some(html! {
                 <div class="library-activity-row" data-test="library-scan">
                     <icon name="magnifying-glass" aria-hidden="true" />
                     <div class="library-activity-text">
                         {for found}
                         {for skipped}
+                        {for unmoved}
                     </div>
                     <button
                         type="button"

@@ -1063,7 +1063,7 @@ pub async fn a_takes_menu_opens_the_library_on_that_takes_own_recording(
     driver.wait_count("[data-window='library']", 1).await?;
     driver.wait_count(LIBRARY_HISTORY, 1).await?;
     driver
-        .wait_texts(LIBRARY_OPENED_ON, [files[1].as_str()])
+        .wait_texts(LIBRARY_OPENED_ON, [files[1].trim_end_matches(".wav")])
         .await?;
     driver.snapshot("library-opened-on-take").await?;
 

@@ -2589,6 +2589,21 @@ library-activity-operation = { $action }: { $name }
 library-activity-importing = Importing { $name }
 library-activity-import-failed = Could not import { $name }
 library-activity-progress = Progress
+library-unmoved = { $count ->
+        [one] One recording could not be moved into its folder or given its name on disk.
+       *[other] { $count } recordings could not be moved into their folders or given their names on disk.
+    }
+library-move-problem-summary = The recording was not moved.
+library-refusal-empty = Type a name.
+library-refusal-reserved = A name cannot start with a dot or hold any of / \ < > : " | ? *
+library-refusal-too-long = That name is too long for a file.
+library-refusal-exists = Something with that name is already in this folder.
+library-refusal-missing = It is not there any more. Refresh the library.
+library-refusal-not-empty = The folder still holds files that are not recordings, so it was kept.
+library-refusal-busy = It is being recorded right now. Try again when recording stops.
+library-refusal-permission = The disk does not allow changes here.
+library-refusal-read-only = The disk can only be read, so nothing can be changed on it.
+library-refusal-failed = The disk refused the change.
 library-remove-hint = Remove this recording from the library.
 library-remove-running = Removing this recording from the library...
 library-remove = Remove

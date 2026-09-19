@@ -33,6 +33,9 @@ pub(crate) struct NameEditorProps {
     pub(crate) placeholder: Option<AttrValue>,
     pub(crate) value: AttrValue,
     pub(crate) valid: bool,
+    /// Why the name was refused, in plain words, shown under the field.
+    #[prop_or_default]
+    pub(crate) problem: Option<AttrValue>,
     /// The field's text whenever it changes, typed or not: a field the host
     /// has not heard from is put back to the host's value on its next redraw.
     pub(crate) oninput: Callback<String>,
@@ -117,6 +120,9 @@ pub(crate) fn NameEditor(props: &NameEditorProps) -> Html {
             <input ref={input} class="input-text" type="text" data-test={props.field.clone()} aria-label={props.label.clone()} {placeholder} value={props.value.clone()} {oninput} {onchange} {onkeydown} />
             <button type="submit" class={classes!("btn", "btn-primary", (!props.valid).then_some("disabled"))} disabled={!props.valid} data-test={props.save.clone()} aria-label={props.save_label.clone()} title={props.save_label.clone()}><icon name="check" /></button>
             <button type="button" class="btn" data-test={props.cancel.clone()} aria-label={l10n.text("cancel")} title={l10n.text("cancel")} onclick={oncancel}><icon name="x-mark" /></button>
+            if let Some(problem) = &props.problem {
+                <p class="name-editor-problem" role="alert" data-test={format!("{}-problem", props.test)}>{problem.clone()}</p>
+            }
         </form>
     }
 }

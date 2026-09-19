@@ -44,8 +44,11 @@ A take whose format differs from its destination is marked:
 
 The **Library** groups recordings in folders. Click a folder to expand it;
 the Import button names the folder new audio will enter. Use **New folder**
-to add a folder, and its menu to rename or remove it. Folders organize the
-library without moving audio files. Empty folders last until the window closes.
+to add a folder, and its menu to rename or remove it. The Library's folders
+are real folders inside the takes folder, and a recording's name is its file's
+name, so filing or renaming a recording moves or renames its file. Removing a
+folder moves what it holds up one level; no audio is deleted. Audio files you
+put in the takes folder yourself appear when you press **Refresh**.
 
 Click a recording's name to show its details, change its name or folder, check
 its file, rebuild its waveform, or view its history. Rebuild progress stays

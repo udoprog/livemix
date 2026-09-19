@@ -131,6 +131,8 @@ pub(crate) use self::library::Library;
 pub(crate) mod library_activity;
 pub(crate) use self::library_activity::LibraryActivity;
 
+mod library_names;
+
 pub(crate) mod folders;
 
 mod projects;

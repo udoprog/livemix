@@ -42,7 +42,8 @@
 .folder-items { padding: $padding-sm 0 $padding-sm $padding-lg; }
 .folder-empty { margin: 0; padding: $padding-xl; color: $hint-color; font-size: $text-sm; }
 
-.name-editor { display: flex; flex: 1; align-items: center; gap: $padding; min-width: 0; }
+.name-editor { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: $padding; min-width: 0; }
+.name-editor-problem { flex-basis: 100%; margin: 0; color: $danger-color; font-size: $text-sm; }
 .name-editor > icon { --icon-color: #{$primary-color}; width: 1.1rem; height: 1.1rem; flex-shrink: 0; }
 .name-editor input { min-width: 0; flex: 1; }
 
