@@ -224,8 +224,8 @@ impl Projects {
     /// **One saved project, and what can be done to it.** Opening is behind a
     /// warning because it replaces the timeline; deleting is behind one
     /// because it cannot be taken back. Filing is carrying the project's
-    /// name onto a folder, Unfiled included, the same as a recording in the
-    /// Library.
+    /// name onto a folder, the top folder / included, the same as a
+    /// recording in the Library.
     ///
     /// Open greys out while any lane is writing a take, because the desk
     /// refuses the open outright then. Saying so on the control beats letting
