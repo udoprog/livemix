@@ -466,7 +466,7 @@ impl WindowKind {
             WindowKind::Rta => (672.0, 608.0),
             WindowKind::Tracks => (1024.0, 480.0),
             WindowKind::Plugin(..) => (560.0, 608.0),
-            WindowKind::Player => (480.0, 480.0),
+            WindowKind::Player => (480.0, 512.0),
             WindowKind::Library => (720.0, 560.0),
         };
 
