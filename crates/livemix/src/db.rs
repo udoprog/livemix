@@ -117,6 +117,8 @@ struct Read {
     select_port_plugins: TypedStatement<(), (PluginId, PortId, String)>,
     #[sql = "SELECT plugin_id, input, source_port, insertion, channels FROM port_plugin_keys"]
     select_port_plugin_keys: TypedStatement<(), (PluginId, i64, PortId, Insertion, ChannelMap)>,
+    #[sql = "SELECT plugin_id, input, source_plugin, channels FROM port_plugin_chain_keys"]
+    select_port_plugin_chain_keys: TypedStatement<(), (PluginId, i64, PluginId, ChannelMap)>,
     #[sql = "SELECT plugin_id, output, to_port, channels FROM port_plugin_taps"]
     select_port_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
     #[sql = "SELECT plugin_id, output, to_bus, channels FROM port_plugin_bus_taps"]
@@ -128,6 +130,8 @@ struct Read {
     select_bus_plugins: TypedStatement<(), (PluginId, BusId, String)>,
     #[sql = "SELECT plugin_id, input, source_port, insertion, channels FROM bus_plugin_keys"]
     select_bus_plugin_keys: TypedStatement<(), (PluginId, i64, PortId, Insertion, ChannelMap)>,
+    #[sql = "SELECT plugin_id, input, source_plugin, channels FROM bus_plugin_chain_keys"]
+    select_bus_plugin_chain_keys: TypedStatement<(), (PluginId, i64, PluginId, ChannelMap)>,
     #[sql = "SELECT plugin_id, output, to_port, channels FROM bus_plugin_taps"]
     select_bus_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
     #[sql = "SELECT plugin_id, key, value FROM bus_plugin_config"]
@@ -328,6 +332,13 @@ struct Write {
     upsert_port_plugin_key: TypedStatement<(PluginId, i64, PortId, Insertion, ChannelMap), ()>,
     #[sql = "DELETE FROM port_plugin_keys WHERE plugin_id = ?"]
     delete_port_plugin_keys: TypedStatement<(PluginId,), ()>,
+    #[sql = "INSERT INTO port_plugin_chain_keys (plugin_id, input, source_plugin, channels)"]
+    #[sql = "VALUES (?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(plugin_id, input) DO UPDATE SET source_plugin = excluded.source_plugin,"]
+    #[sql = "channels = excluded.channels"]
+    upsert_port_plugin_chain_key: TypedStatement<(PluginId, i64, PluginId, ChannelMap), ()>,
+    #[sql = "DELETE FROM port_plugin_chain_keys WHERE plugin_id = ?"]
+    delete_port_plugin_chain_keys: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO port_plugin_config (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
     upsert_port_plugin_setting: TypedStatement<(PluginId, String, String), ()>,
@@ -350,6 +361,13 @@ struct Write {
     upsert_bus_plugin_key: TypedStatement<(PluginId, i64, PortId, Insertion, ChannelMap), ()>,
     #[sql = "DELETE FROM bus_plugin_keys WHERE plugin_id = ?"]
     delete_bus_plugin_keys: TypedStatement<(PluginId,), ()>,
+    #[sql = "INSERT INTO bus_plugin_chain_keys (plugin_id, input, source_plugin, channels)"]
+    #[sql = "VALUES (?, ?, ?, ?)"]
+    #[sql = "ON CONFLICT(plugin_id, input) DO UPDATE SET source_plugin = excluded.source_plugin,"]
+    #[sql = "channels = excluded.channels"]
+    upsert_bus_plugin_chain_key: TypedStatement<(PluginId, i64, PluginId, ChannelMap), ()>,
+    #[sql = "DELETE FROM bus_plugin_chain_keys WHERE plugin_id = ?"]
+    delete_bus_plugin_chain_keys: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO bus_plugin_config (plugin_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
     upsert_bus_plugin_setting: TypedStatement<(PluginId, String, String), ()>,
@@ -2200,8 +2218,19 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             Op::ReplacePluginKeys { host, id, keys } => match host {
                 ChainHost::Port { .. } => {
                     w.delete_port_plugin_keys.execute((id,))?;
+                    w.delete_port_plugin_chain_keys.execute((id,))?;
 
                     for key in keys {
+                        if let Some(source) = key.source_plugin() {
+                            w.upsert_port_plugin_chain_key.execute((
+                                id,
+                                i64::from(key.input),
+                                source,
+                                key.channels,
+                            ))?;
+                            continue;
+                        }
+
                         w.upsert_port_plugin_key.execute((
                             id,
                             i64::from(key.input),
@@ -2213,8 +2242,19 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 }
                 ChainHost::Bus { .. } => {
                     w.delete_bus_plugin_keys.execute((id,))?;
+                    w.delete_bus_plugin_chain_keys.execute((id,))?;
 
                     for key in keys {
+                        if let Some(source) = key.source_plugin() {
+                            w.upsert_bus_plugin_chain_key.execute((
+                                id,
+                                i64::from(key.input),
+                                source,
+                                key.channels,
+                            ))?;
+                            continue;
+                        }
+
                         w.upsert_bus_plugin_key.execute((
                             id,
                             i64::from(key.input),
@@ -3178,6 +3218,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut port_settings = load_settings(r.select_port_plugin_config.query()?)?;
     let mut port_keys = load_keys(r.select_port_plugin_keys.query()?)?;
+    load_chain_keys(r.select_port_plugin_chain_keys.query()?, &mut port_keys)?;
     let mut port_taps = load_taps(r.select_port_plugin_taps.query()?)?;
     load_bus_taps(r.select_port_plugin_bus_taps.query()?, &mut port_taps)?;
     let mut plugins: BTreeMap<ChainHost, Vec<Plugin>> = BTreeMap::new();
@@ -3203,6 +3244,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut bus_settings = load_settings(r.select_bus_plugin_config.query()?)?;
     let mut bus_keys = load_keys(r.select_bus_plugin_keys.query()?)?;
+    load_chain_keys(r.select_bus_plugin_chain_keys.query()?, &mut bus_keys)?;
     let mut bus_taps = load_taps(r.select_bus_plugin_taps.query()?)?;
     let mut q = r.select_bus_plugins.query()?;
 
@@ -3226,6 +3268,10 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     for chain in plugins.values_mut() {
         chain.sort_by_key(|p| (p.order, p.id));
+    }
+
+    for (host, chain) in &plugins {
+        check_chain_keys(*host, chain);
     }
 
     let mut tracks = BTreeMap::new();
@@ -3733,6 +3779,57 @@ fn load_keys(
     }
 
     Ok(links)
+}
+
+/// Add a chain-key table to the keys standing on each plugin. A strip key on
+/// the same input wins, which only a hand-edited database can have.
+fn load_chain_keys(
+    mut q: sqll::BoundStatement<'_, (), (PluginId, i64, PluginId, ChannelMap)>,
+    links: &mut BTreeMap<PluginId, Vec<PluginKey>>,
+) -> Result<()> {
+    while let Some((plugin_id, input, source, channels)) = q.next()? {
+        let Ok(input) = u8::try_from(input) else {
+            tracing::warn!(?plugin_id, input, "Skipping key on an impossible input");
+            continue;
+        };
+
+        let keys = links.entry(plugin_id).or_default();
+
+        if keys.iter().any(|key| key.input == input) {
+            tracing::warn!(?plugin_id, input, "Skipping a second key on one input");
+            continue;
+        }
+
+        keys.push(PluginKey::from_plugin(input, source, channels));
+    }
+
+    Ok(())
+}
+
+/// **Say which keys off another plugin will hear nothing.** A key whose source
+/// is gone, or no longer runs before the plugin listening, is kept as written
+/// -- the plugin's panel says why it is silent -- but it is worth a line in the
+/// log when a desk comes up that way.
+fn check_chain_keys(host: ChainHost, chain: &[Plugin]) {
+    for plugin in chain {
+        for key in &plugin.keys {
+            let Some(source) = key.source_plugin() else {
+                continue;
+            };
+
+            let standing = api::key_standing(chain, plugin.id, source);
+
+            if standing != api::KeyStanding::Earlier {
+                tracing::warn!(
+                    ?host,
+                    plugin = ?plugin.id,
+                    ?source,
+                    ?standing,
+                    "Plugin key off a plugin that does not run before it hears nothing"
+                );
+            }
+        }
+    }
 }
 
 /// Collect a tap table into the set of links each plugin has.
@@ -7093,6 +7190,79 @@ mod tests {
         assert_eq!(bus_chain[0].order, 3);
         assert!(!bus_chain[0].enabled);
         assert!(bus_chain[0].settings.is_empty());
+
+        Ok(())
+    }
+
+    /// **A key off an earlier plugin survives a round trip on both kinds of
+    /// host**, next to a strip key on another plugin, and moving a key back
+    /// onto a strip takes the plugin one away rather than leaving both. A key
+    /// whose source is gone still loads: it hears nothing and says why.
+    #[tokio::test]
+    async fn plugin_chain_keys_roundtrip() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+
+        let port_host = ChainHost::Port {
+            id: PortId::new(10),
+        };
+        let bus_host = ChainHost::Bus { id: BusId::new(5) };
+
+        let plugin = |host: ChainHost, id: u64, order: i64, keys: Vec<PluginKey>| {
+            vec![
+                Op::UpsertPlugin {
+                    host,
+                    id: PluginId::new(id),
+                    kind: PluginKind::Compressor,
+                },
+                plugin_setting(host, id, "ord", Value::i64(order)),
+                Op::ReplacePluginKeys {
+                    host,
+                    id: PluginId::new(id),
+                    keys,
+                },
+            ]
+        };
+
+        let heard = PluginKey::from_plugin(1, PluginId::new(100), ChannelMap::from_bits(0b1));
+        let strip = PluginKey::new(1, PortId::new(20), Insertion::PreFader, ChannelMap::AUTO);
+        let gone = PluginKey::from_plugin(1, PluginId::new(999), ChannelMap::AUTO);
+        let bus_heard = PluginKey::from_plugin(1, PluginId::new(300), ChannelMap::AUTO);
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            let mut ops = vec![test_port(10), test_port(20), test_bus(5)];
+            ops.extend(plugin(port_host, 100, 0, Vec::new()));
+            ops.extend(plugin(port_host, 101, 1, vec![heard]));
+            ops.extend(plugin(port_host, 102, 2, vec![strip]));
+            ops.extend(plugin(port_host, 103, 3, vec![gone]));
+            ops.extend(plugin(bus_host, 300, 0, Vec::new()));
+            ops.extend(plugin(bus_host, 301, 1, vec![bus_heard]));
+            apply_ops(&mut w, ops)?;
+        }
+
+        let config = db.load().await?;
+        let chain = &config.plugins[&port_host];
+
+        assert_eq!(chain[1].keys, vec![heard]);
+        assert_eq!(chain[2].keys, vec![strip]);
+        assert_eq!(chain[3].keys, vec![gone]);
+        assert_eq!(config.plugins[&bus_host][1].keys, vec![bus_heard]);
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(&mut w, plugin(port_host, 101, 1, vec![strip]))?;
+        }
+
+        let config = db.load().await?;
+        assert_eq!(config.plugins[&port_host][1].keys, vec![strip]);
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(&mut w, plugin(port_host, 101, 1, vec![heard]))?;
+        }
+
+        let config = db.load().await?;
+        assert_eq!(config.plugins[&port_host][1].keys, vec![heard]);
 
         Ok(())
     }

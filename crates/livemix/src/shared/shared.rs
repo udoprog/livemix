@@ -3064,6 +3064,82 @@ mod tests {
         );
     }
 
+    /// **A key off another plugin is taken only from one that runs before
+    /// the plugin listening**, it stays written when its source moves after,
+    /// and it does not follow its plugin to another strip.
+    #[test]
+    fn a_plugin_key_is_taken_only_from_an_earlier_plugin() {
+        let mut config = crate::config::Config::new();
+        let bus_id = *config.buses.keys().next().unwrap();
+        let host = ChainHost::Bus { id: bus_id };
+        let mut second = config.buses[&bus_id].clone();
+        second.id = api::BusId::new(77);
+        config.buses.insert(second.id, second);
+        let other = ChainHost::Bus {
+            id: api::BusId::new(77),
+        };
+
+        let [a, b, c] = [PluginId::new(1), PluginId::new(2), PluginId::new(3)];
+
+        let stored = |id, insertion, order| crate::config::Plugin {
+            id,
+            kind: PluginKind::Compressor,
+            name: String::new(),
+            insertion,
+            order,
+            enabled: true,
+            width: api::PluginWidth::FOLLOW,
+            settings: std::collections::BTreeMap::new(),
+            keys: Vec::new(),
+            ports: api::ChainPorts::DEFAULT,
+            taps: Vec::new(),
+        };
+
+        config.plugins.insert(
+            host,
+            vec![
+                stored(a, Insertion::PreFader, 0),
+                stored(b, Insertion::PreFader, 1),
+                stored(c, Insertion::PostFader, 2),
+            ],
+        );
+
+        let shared =
+            super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
+        let state = shared.shared();
+
+        let keys = |id: PluginId| {
+            state.inner.plugins.lock()[&host]
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.keys.clone())
+                .unwrap_or_default()
+        };
+
+        let key = |source| api::PluginKey::from_plugin(1, source, ChannelMap::AUTO);
+
+        state.set_plugin_key(host, a, key(b));
+        assert!(keys(a).is_empty(), "a later plugin is refused");
+
+        state.set_plugin_key(host, c, key(a));
+        assert!(keys(c).is_empty(), "a plugin across the fader is refused");
+
+        state.set_plugin_key(host, b, key(b));
+        assert!(keys(b).is_empty(), "a plugin is never its own key");
+
+        state.set_plugin_key(host, b, key(a));
+        assert_eq!(keys(b), vec![key(a)]);
+
+        state.place_plugin(host, a, host, Insertion::PreFader, 2, api::Transfer::Move);
+        assert_eq!(keys(b), vec![key(a)], "a reorder leaves the key written");
+
+        state.place_plugin(host, b, other, Insertion::PreFader, 0, api::Transfer::Copy);
+
+        let copied = state.inner.plugins.lock()[&other][0].keys.clone();
+        assert!(copied.is_empty(), "a key off a plugin stays in its chain");
+    }
+
     #[test]
     fn plugin_drop_gaps_reorder_and_cross_the_fader() {
         let [a, b, c, d] = std::array::from_fn(|_| PluginId::random());

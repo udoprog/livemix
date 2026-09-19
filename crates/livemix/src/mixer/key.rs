@@ -23,12 +23,13 @@ impl Keys {
         self.wanted.is_empty()
     }
 
-    /// Declare the complete set of links anything is keyed by.
+    /// Declare the complete set of links anything is keyed by. A key off an
+    /// earlier plugin is its chain's to carry, so only strips are kept here.
     pub(crate) fn want(&mut self, links: impl IntoIterator<Item = KeySource>) {
         self.wanted.clear();
 
         for link in links {
-            if !link.is_keyed() || self.wanted.contains(&link) {
+            if link.port.is_empty() || self.wanted.contains(&link) {
                 continue;
             }
 
@@ -83,7 +84,7 @@ impl Keys {
     /// The most recent copy of one link, for a detector to read.
     #[inline]
     pub(crate) fn signal(&self, link: KeySource) -> Option<Signal<'_>> {
-        if !link.is_keyed() {
+        if link.port.is_empty() {
             return None;
         }
 

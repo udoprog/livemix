@@ -428,9 +428,7 @@ impl<'a> SharedState<'a> {
                         return;
                     };
 
-                    plugin
-                        .keys
-                        .retain(|key| keyable(to, key.source()).is_keyed());
+                    plugin.keys.retain(|key| carried(from, to, *key));
                     plugin.taps.retain(|tap| tappable(to, *tap, landing));
 
                     let destination = plugins.entry(to).or_default();
@@ -455,7 +453,7 @@ impl<'a> SharedState<'a> {
                     };
 
                     let mut copy = original.duplicate(copy_id);
-                    copy.keys.retain(|key| keyable(to, key.source()).is_keyed());
+                    copy.keys.retain(|key| carried(from, to, *key));
                     copy.taps.retain(|tap| tappable(to, *tap, landing));
 
                     let destination = plugins.entry(to).or_default();
@@ -499,18 +497,33 @@ impl<'a> SharedState<'a> {
     /// again.** Keying an input takes it off the chain in the same move, since
     /// the chain wins wherever it is joined and a key that changed nothing would
     /// be a switch thrown twice for one decision.
+    ///
+    /// **A key off another plugin is taken only from one earlier in the same
+    /// chain**, which is the one that has run by the time this one does; any
+    /// other is a feedback path or a block from a cycle ago, and is refused.
     pub(crate) fn set_plugin_key(&self, host: ChainHost, plugin_id: PluginId, key: PluginKey) {
-        let source = keyable(host, key.source());
-
-        let key = PluginKey::new(key.input, source.port, source.insertion, source.channels);
+        let key = PluginKey::with_source(key.input, keyable(host, key.source()));
 
         {
             let mut plugins = self.inner.plugins.lock();
 
-            let Some(plugin) = plugins
-                .get_mut(&host)
-                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
-            else {
+            let Some(chain) = plugins.get_mut(&host) else {
+                return;
+            };
+
+            if let Some(source) = key.source_plugin()
+                && api::key_standing(chain, plugin_id, source) != api::KeyStanding::Earlier
+            {
+                tracing::warn!(
+                    ?host,
+                    ?plugin_id,
+                    ?source,
+                    "Refusing a key off a plugin that does not run before it"
+                );
+                return;
+            }
+
+            let Some(plugin) = chain.iter_mut().find(|p| p.id == plugin_id) else {
                 return;
             };
 
@@ -909,5 +922,15 @@ impl<'a> SharedState<'a> {
         }
 
         self.notify(ClientEvent::PluginOutViewRemoved { client_id, view_id });
+    }
+}
+
+/// **Whether a key survives its plugin moving from `from` to `to`.** A key off
+/// a strip does wherever the strip may still be keyed from; a key off another
+/// plugin names one in the chain it came from, so it stays only in that chain.
+fn carried(from: ChainHost, to: ChainHost, key: PluginKey) -> bool {
+    match key.source_plugin() {
+        Some(..) => from == to,
+        None => keyable(to, key.source()).is_keyed(),
     }
 }

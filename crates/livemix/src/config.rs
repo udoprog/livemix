@@ -798,6 +798,30 @@ pub(crate) struct Plugin {
     pub(crate) taps: Vec<PluginTap>,
 }
 
+/// The same chain rules as the live plugin, so a stored chain can be asked where
+/// a key's source stands before anything is running.
+impl api::ChainPlugin for Plugin {
+    #[inline]
+    fn plugin_id(&self) -> PluginId {
+        self.id
+    }
+
+    #[inline]
+    fn insertion(&self) -> Insertion {
+        self.insertion
+    }
+
+    #[inline]
+    fn set_insertion(&mut self, insertion: Insertion) {
+        self.insertion = insertion;
+    }
+
+    #[inline]
+    fn set_order(&mut self, order: u32) {
+        self.order = order;
+    }
+}
+
 impl Plugin {
     #[inline]
     pub(crate) fn to_shared(&self) -> shared::Plugin {

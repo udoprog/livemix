@@ -2036,12 +2036,17 @@ pub enum Insertion {
     PostFaderEffects,
 }
 
-/// Where a plugin's detector reads, when it is keyed off another strip.
+/// Where a plugin's detector reads, when it is keyed off another strip or off
+/// an earlier plugin in its own chain.
+///
+/// A source is one or the other: `plugin` names a plugin in the same chain,
+/// and then `port` is empty and `insertion` means nothing.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub struct KeySource {
     pub port: PortId,
     pub insertion: Insertion,
     pub channels: ChannelMap,
+    pub plugin: PluginId,
 }
 
 impl KeySource {
@@ -2050,6 +2055,7 @@ impl KeySource {
         port: PortId::EMPTY,
         insertion: Insertion::PostFader,
         channels: ChannelMap::AUTO,
+        plugin: PluginId::EMPTY,
     };
 
     /// A key from `port`, tapped at `insertion`, folded by `channels`.
@@ -2059,13 +2065,35 @@ impl KeySource {
             port,
             insertion,
             channels,
+            plugin: PluginId::EMPTY,
+        }
+    }
+
+    /// A key from what leaves `plugin`, an earlier plugin in the same chain,
+    /// folded by `channels`.
+    #[inline]
+    pub const fn from_plugin(plugin: PluginId, channels: ChannelMap) -> Self {
+        Self {
+            port: PortId::EMPTY,
+            insertion: Insertion::PostFader,
+            channels,
+            plugin,
         }
     }
 
     /// Whether this names a source at all.
     #[inline]
     pub const fn is_keyed(self) -> bool {
-        !self.port.is_empty()
+        !self.port.is_empty() || !self.plugin.is_empty()
+    }
+
+    /// The plugin in the same chain this reads, where it reads one.
+    #[inline]
+    pub const fn source_plugin(self) -> Option<PluginId> {
+        match self.plugin.is_empty() {
+            true => None,
+            false => Some(self.plugin),
+        }
     }
 }
 
@@ -2078,6 +2106,9 @@ pub struct PluginKey {
     pub port: PortId,
     pub insertion: Insertion,
     pub channels: ChannelMap,
+    /// The earlier plugin in the same chain this input reads, or empty where
+    /// it reads a strip.
+    pub plugin: PluginId,
 }
 
 impl PluginKey {
@@ -2089,20 +2120,51 @@ impl PluginKey {
             port,
             insertion,
             channels,
+            plugin: PluginId::EMPTY,
+        }
+    }
+
+    /// A key on `input` reading what leaves `plugin`, folded by `channels`.
+    #[inline]
+    pub const fn from_plugin(input: u8, plugin: PluginId, channels: ChannelMap) -> Self {
+        Self {
+            input,
+            port: PortId::EMPTY,
+            insertion: Insertion::PostFader,
+            channels,
+            plugin,
+        }
+    }
+
+    /// A key on `input` reading `source`.
+    #[inline]
+    pub const fn with_source(input: u8, source: KeySource) -> Self {
+        match source.source_plugin() {
+            Some(plugin) => Self::from_plugin(input, plugin, source.channels),
+            None => Self::new(input, source.port, source.insertion, source.channels),
         }
     }
 
     /// Whether this names a source at all.
     #[inline]
     pub const fn is_keyed(self) -> bool {
-        !self.port.is_empty()
+        self.source().is_keyed()
+    }
+
+    /// The plugin in the same chain this reads, where it reads one.
+    #[inline]
+    pub const fn source_plugin(self) -> Option<PluginId> {
+        self.source().source_plugin()
     }
 
     /// The source alone, which is what the mixer keeps one copy of however many
     /// inputs read it.
     #[inline]
     pub const fn source(self) -> KeySource {
-        KeySource::new(self.port, self.insertion, self.channels)
+        match self.plugin.is_empty() {
+            true => KeySource::new(self.port, self.insertion, self.channels),
+            false => KeySource::from_plugin(self.plugin, self.channels),
+        }
     }
 }
 
@@ -2640,6 +2702,42 @@ pub trait ChainPlugin {
     fn insertion(&self) -> Insertion;
     fn set_insertion(&mut self, insertion: Insertion);
     fn set_order(&mut self, order: u32);
+}
+
+/// **Where the plugin an input listens to stands, seen from the plugin
+/// listening.** Only a plugin earlier on the same side of the fader has run by
+/// the time the listener does, so that is the one standing a key is heard in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyStanding {
+    /// Earlier in the same chain: the key hears it.
+    Earlier,
+    /// Still in the chain, but not before the listener: the key hears nothing.
+    NotBefore,
+    /// No longer in the chain at all: the key hears nothing.
+    Missing,
+}
+
+/// Where `source` stands relative to `listener` in one host's `chain`.
+pub fn key_standing<P>(chain: &[P], listener: PluginId, source: PluginId) -> KeyStanding
+where
+    P: ChainPlugin,
+{
+    let find = |id: PluginId| chain.iter().position(|plugin| plugin.plugin_id() == id);
+
+    let Some(from) = find(source) else {
+        return KeyStanding::Missing;
+    };
+
+    let Some(to) = find(listener) else {
+        return KeyStanding::NotBefore;
+    };
+
+    let side = |index: usize| chain[index].insertion().is_post_fader();
+
+    match from < to && side(from) == side(to) {
+        true => KeyStanding::Earlier,
+        false => KeyStanding::NotBefore,
+    }
 }
 
 /// Number a chain by its own order, which is what `ord` means.

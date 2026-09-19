@@ -11,6 +11,7 @@ use api::{
 use crate::audio_math as math;
 use crate::meter::PeakMeter;
 use crate::mixer::{Keys, Scratch, SpectrumTap, TapRoute, Taps};
+use crate::plugins::Signal;
 use crate::shared::{AtomicChainMeters, AtomicPluginLevels, AtomicPluginMeters, AtomicSpectrum};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
@@ -38,6 +39,11 @@ struct Slot {
     /// cannot allocate one.
     work: Scratch,
     taps: Vec<PluginTap>,
+    /// **Whether a later plugin in this chain is keyed off this one.** Where it
+    /// is, what leaves this slot is copied into `said` every cycle, provisioned
+    /// on the control plane like `work`.
+    heard: bool,
+    said: Scratch,
     settings: BTreeMap<ConfigKey, Value>,
     configured: bool,
     rate: f32,
@@ -73,6 +79,8 @@ impl Slot {
             metered: false,
             work: Scratch::preallocated(),
             taps,
+            heard: false,
+            said: Scratch::default(),
             engaged: GainSmoother::new(if enabled { 1.0 } else { 0.0 }),
             plugin: super::instantiate(kind),
             settings,
@@ -318,6 +326,91 @@ impl ChainMeters {
     }
 }
 
+/// **What leaves a slot, kept for a later plugin keyed off it.** The strip's
+/// own block after the slot has had its say, which is the plugin's output while
+/// it is engaged, what passed through it while it is bypassed, and the blend of
+/// the two while it is being switched.
+fn remember(said: &mut Scratch, audio: &Blocks<'_>, frames: usize) {
+    said.begin_overwrite(audio.channels(), frames);
+
+    for channel in 0..said.len {
+        let (Some(to), Some(from)) = (said.channels.get_mut(channel), audio.get(channel)) else {
+            continue;
+        };
+
+        let len = to.len().min(from.len());
+        to[..len].copy_from_slice(&from[..len]);
+    }
+}
+
+/// **What a key off an earlier plugin in the same chain hears this cycle**:
+/// what left that plugin, through the key's channel map, copied into `into`.
+/// Nothing where the plugin is not among `before`, which is a plugin removed or
+/// moved to after the one listening -- never a feedback path and never what it
+/// said on some earlier cycle.
+fn hear<'a>(
+    before: &[Slot],
+    source: KeySource,
+    into: &'a mut Scratch,
+    frames: usize,
+) -> Option<Signal<'a>> {
+    let id = source.source_plugin()?;
+    let said = &before.iter().find(|slot| slot.id == id && slot.heard)?.said;
+
+    let count = said.len;
+
+    if count == 0 {
+        return None;
+    }
+
+    let delivery = source.channels.resolve(count, count);
+
+    into.begin(count, frames);
+
+    for from in 0..count {
+        let Some(block) = said.get(from) else {
+            continue;
+        };
+
+        for to in 0..count {
+            if !delivery.get(from, to) {
+                continue;
+            }
+
+            let Some(out) = into.channels.get_mut(to) else {
+                continue;
+            };
+
+            let len = out.len().min(block.len());
+
+            for (out, sample) in out[..len].iter_mut().zip(&block[..len]) {
+                *out += *sample;
+            }
+        }
+    }
+
+    Some(Signal::new(
+        into.channels[..into.len].iter().map(|c| c.as_slice()),
+    ))
+}
+
+/// What one input of a slot reads where the chain is not feeding it: a strip
+/// through the mixer's copies, or an earlier plugin through `into`.
+fn resolve<'a>(
+    source: Option<KeySource>,
+    keys: &'a Keys,
+    before: &[Slot],
+    into: &'a mut Scratch,
+    frames: usize,
+) -> Option<Signal<'a>> {
+    let source = source?;
+
+    match source.source_plugin() {
+        Some(..) => hear(before, source, into, frames),
+        None => keys.signal(source),
+    }
+}
+
 /// An ordered run of plugins at one insertion point.
 #[derive(Default)]
 pub(crate) struct Chain {
@@ -325,6 +418,9 @@ pub(crate) struct Chain {
     active: bool,
     metered: bool,
     meters: ChainMeters,
+    /// Where a key off an earlier plugin is folded for the slot reading it, one
+    /// for the detector and one for a main input taken off the chain.
+    listen: [Scratch; 2],
 }
 
 impl Chain {
@@ -540,16 +636,36 @@ impl Chain {
         bypass: &mut Bypass,
         spectrum: &SpectrumConfig,
     ) {
-        if self.metered {
-            self.meters.read(Direction::Input, audio);
+        let Chain {
+            slots,
+            metered: chain_metered,
+            meters: chain_meters,
+            listen,
+            ..
+        } = self;
+
+        if *chain_metered {
+            chain_meters.read(Direction::Input, audio);
         }
 
-        for slot in &mut self.slots {
+        for index in 0..slots.len() {
+            let (before, rest) = slots.split_at_mut(index);
+
+            let Some(slot) = rest.first_mut() else {
+                continue;
+            };
+
             let (start, end) = (slot.engaged.previous(), slot.engaged.current());
 
             if start == 0.0 && end == 0.0 {
+                if slot.heard {
+                    remember(&mut slot.said, audio, ctx.frames);
+                }
+
                 continue;
             }
+
+            let [key_listen, audio_listen] = &mut *listen;
 
             let crossfading = start != 1.0 || end != 1.0;
 
@@ -602,7 +718,13 @@ impl Chain {
             let aux = if slot.ports.joined(Direction::Input, dsp::INPUT_KEY) {
                 Aux::default()
             } else {
-                match slot.key(dsp::INPUT_KEY).and_then(|k| keys.signal(k)) {
+                match resolve(
+                    slot.key(dsp::INPUT_KEY),
+                    keys,
+                    before,
+                    key_listen,
+                    ctx.frames,
+                ) {
                     Some(signal) => Aux::keyed(signal),
                     None => Aux::silent(),
                 }
@@ -641,7 +763,13 @@ impl Chain {
                     &mut levels,
                 );
             } else {
-                let key = slot.key(dsp::INPUT_AUDIO).and_then(|k| keys.signal(k));
+                let key = resolve(
+                    slot.key(dsp::INPUT_AUDIO),
+                    keys,
+                    before,
+                    audio_listen,
+                    ctx.frames,
+                );
 
                 let Slot {
                     plugin,
@@ -745,10 +873,14 @@ impl Chain {
 
                 slot.levels.store(input, output, detector, curve_out);
             }
+
+            if slot.heard {
+                remember(&mut slot.said, audio, ctx.frames);
+            }
         }
 
-        if self.metered {
-            self.meters.read(Direction::Output, audio);
+        if *chain_metered {
+            chain_meters.read(Direction::Output, audio);
         }
     }
 
@@ -821,7 +953,41 @@ impl Chain {
             self.slots.push(slot);
         }
 
+        self.provision_keys();
+
         self.active = self.slots.iter().any(Slot::engaged);
+    }
+
+    /// **Say which slots a later one is keyed off, and provision what that
+    /// takes**: a copy of what leaves each slot heard, and the folds a slot
+    /// listening reads through. All on the control plane, so the audio thread
+    /// only ever resizes within what is reserved here.
+    fn provision_keys(&mut self) {
+        let mut listening = false;
+
+        for index in 0..self.slots.len() {
+            let id = self.slots[index].id;
+
+            let heard = self.slots[index + 1..]
+                .iter()
+                .flat_map(|slot| &slot.keys)
+                .any(|key| key.source_plugin() == Some(id));
+
+            let slot = &mut self.slots[index];
+            slot.heard = heard;
+
+            if heard {
+                slot.said.reserve_limit();
+            }
+
+            listening |= slot.keys.iter().any(|key| key.source_plugin().is_some());
+        }
+
+        if listening {
+            for scratch in &mut self.listen {
+                scratch.reserve_limit();
+            }
+        }
     }
 }
 
@@ -1264,5 +1430,232 @@ mod tests {
             decayed, 0.0,
             "meter cell should fall to silence without `process` running"
         );
+    }
+
+    /// Scales what it is handed, which is a signal a key can tell from the one
+    /// that reached it.
+    struct Scale(f32);
+
+    impl crate::plugins::Plugin for Scale {
+        fn reconfigure(&mut self, _: &BTreeMap<ConfigKey, Value>, _: &Ctx) {}
+
+        fn process(
+            &mut self,
+            audio: &mut Blocks<'_>,
+            _: &crate::plugins::Aux<'_>,
+            _: &mut crate::plugins::Outs<'_>,
+            _: &Ctx,
+            _: &mut crate::plugins::Levels,
+        ) {
+            for channel in 0..audio.channels() {
+                if let Some(block) = audio.get_mut(channel) {
+                    block.iter_mut().for_each(|sample| *sample *= self.0);
+                }
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// Hands on exactly what its detector hears, and nothing of the chain.
+    struct Listen;
+
+    impl crate::plugins::Plugin for Listen {
+        fn reconfigure(&mut self, _: &BTreeMap<ConfigKey, Value>, _: &Ctx) {}
+
+        fn process(
+            &mut self,
+            audio: &mut Blocks<'_>,
+            aux: &crate::plugins::Aux<'_>,
+            _: &mut crate::plugins::Outs<'_>,
+            _: &Ctx,
+            _: &mut crate::plugins::Levels,
+        ) {
+            let signal = aux.signal(dsp::INPUT_KEY).unwrap_or_default();
+
+            for channel in 0..audio.channels() {
+                let Some(block) = audio.get_mut(channel) else {
+                    continue;
+                };
+
+                match signal.get(channel) {
+                    Some(heard) => block.copy_from_slice(&heard[..block.len()]),
+                    None => block.fill(0.0),
+                }
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// A slot running `plugin`, engaged or not, with its detector keyed off
+    /// `source` where there is one.
+    fn test_slot(
+        id: PluginId,
+        plugin: Box<dyn crate::plugins::Plugin>,
+        enabled: bool,
+        source: Option<PluginId>,
+    ) -> Slot {
+        let keys = source
+            .map(|source| {
+                api::PluginKey::from_plugin(dsp::INPUT_KEY as u8, source, api::ChannelMap::AUTO)
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+
+        let ports = ChainPorts::DEFAULT.join(Direction::Input, dsp::INPUT_KEY, false);
+
+        let mut slot = Slot::new(
+            id,
+            PluginKind::Compressor,
+            enabled,
+            keys,
+            ports,
+            PluginWidth::FOLLOW,
+            Vec::new(),
+            BTreeMap::new(),
+            AtomicPluginLevels::shared(),
+            AtomicPluginMeters::shared(),
+            AtomicSpectrum::shared(),
+        );
+
+        slot.plugin = plugin;
+        slot.configured = true;
+        slot
+    }
+
+    /// Run `slots` as one chain, provisioned as a rebuild provisions it, over
+    /// two channels of a ramp that differs sample by sample, and answer what
+    /// the chain carries away and what went in.
+    fn run_chain(slots: Vec<Slot>) -> ([Vec<f32>; 2], [Vec<f32>; 2]) {
+        let mut chain = Chain {
+            slots,
+            active: true,
+            ..Chain::default()
+        };
+
+        chain.provision_keys();
+
+        let input: [Vec<f32>; 2] = [
+            (0..16).map(|n| n as f32 * 0.01).collect(),
+            (0..16).map(|n| -(n as f32) * 0.02).collect(),
+        ];
+
+        let mut channels = input.clone();
+        let (first, second) = channels.split_at_mut(1);
+
+        let mut audio =
+            Blocks::new([first[0].as_mut_slice(), second[0].as_mut_slice()].into_iter());
+
+        let ctx = Ctx {
+            rate: 48_000.0,
+            frames: 16,
+        };
+
+        let mut bypass = Bypass::default();
+        bypass.reserve_limit();
+
+        let mut engine = crate::spectrum::SpectrumEngine::new();
+        let spectrum = engine.config(48_000);
+
+        chain.process(
+            ChainHost::Port {
+                id: api::PortId::new(1),
+            },
+            &mut audio,
+            Messages::default(),
+            &Keys::default(),
+            &mut Taps::default(),
+            &ctx,
+            &mut bypass,
+            &spectrum,
+        );
+
+        (channels, input)
+    }
+
+    /// **A later plugin keyed off an earlier one hears what left it, sample for
+    /// sample, in the same cycle.**
+    #[test]
+    fn a_key_off_an_earlier_plugin_hears_its_output_sample_for_sample() {
+        let (source, listener) = (PluginId::new(1), PluginId::new(2));
+
+        let (out, input) = run_chain(vec![
+            test_slot(source, Box::new(Scale(0.5)), true, None),
+            test_slot(listener, Box::new(Listen), true, Some(source)),
+        ]);
+
+        for channel in 0..2 {
+            let expected = input[channel].iter().map(|s| s * 0.5).collect::<Vec<_>>();
+            assert_eq!(out[channel], expected, "channel {channel}");
+        }
+    }
+
+    /// **A bypassed source passes what reached it, and that is what the key
+    /// hears.**
+    #[test]
+    fn a_key_off_a_bypassed_plugin_hears_what_passes_through_it() {
+        let (source, listener) = (PluginId::new(1), PluginId::new(2));
+
+        let (out, input) = run_chain(vec![
+            test_slot(source, Box::new(Scale(0.5)), false, None),
+            test_slot(listener, Box::new(Listen), true, Some(source)),
+        ]);
+
+        assert_eq!(out, input);
+    }
+
+    /// **A source moved after the plugin listening is never heard**: that would
+    /// be a feedback path, or last cycle's block. The key hears nothing.
+    #[test]
+    fn a_key_off_a_later_plugin_hears_nothing() {
+        let (source, listener) = (PluginId::new(1), PluginId::new(2));
+
+        let (out, _) = run_chain(vec![
+            test_slot(listener, Box::new(Listen), true, Some(source)),
+            test_slot(source, Box::new(Scale(0.5)), true, None),
+        ]);
+
+        assert!(out.iter().flatten().all(|sample| *sample == 0.0));
+    }
+
+    /// **A source removed from the chain leaves the key hearing nothing.**
+    #[test]
+    fn a_key_off_a_removed_plugin_hears_nothing() {
+        let (out, _) = run_chain(vec![test_slot(
+            PluginId::new(2),
+            Box::new(Listen),
+            true,
+            Some(PluginId::new(1)),
+        )]);
+
+        assert!(out.iter().flatten().all(|sample| *sample == 0.0));
+    }
+
+    /// **Only what is heard is provisioned.** A slot nothing listens to keeps
+    /// no copy, and one keyed off a later slot does not make it heard.
+    #[test]
+    fn only_a_heard_slot_keeps_a_copy() {
+        let (a, b, c) = (PluginId::new(1), PluginId::new(2), PluginId::new(3));
+
+        let mut chain = Chain {
+            slots: vec![
+                test_slot(a, Box::new(Scale(1.0)), true, None),
+                test_slot(b, Box::new(Listen), true, Some(c)),
+                test_slot(c, Box::new(Listen), true, Some(a)),
+            ],
+            ..Chain::default()
+        };
+
+        chain.provision_keys();
+
+        let heard = chain
+            .slots
+            .iter()
+            .map(|slot| slot.heard)
+            .collect::<Vec<_>>();
+        assert_eq!(heard, vec![true, false, false]);
+        assert!(chain.slots[1].said.channels[0].capacity() == 0);
+        assert!(chain.slots[0].said.channels[0].capacity() >= crate::MAX_BLOCK_FRAMES);
     }
 }
