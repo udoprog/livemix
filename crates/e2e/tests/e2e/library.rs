@@ -112,12 +112,14 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
         .await?
         .click()
         .await?;
-    driver
-        .press_nth("[data-test='library-recording-toggle']", 0)
+    let recording = driver
+        .find_one_by("[data-test='library-recording-toggle']")
         .await?;
-    let folder = driver.find_one_by("[data-test='library-folder']").await?;
-    folder.send_keys("Set two").await?;
-    driver.press_key(Key::Tab).await?;
+    let folder = driver.find_one_by("[data-folder='Set two']").await?;
+    driver.drag_onto(&recording, &folder).await?;
+    driver
+        .wait_count("[data-folder='Set two'] [data-test='library-row']", 1)
+        .await?;
     driver.open_library_file_menu().await?;
     driver
         .wait_texts("[data-test='library-import-target']", ["Set two"])
@@ -733,6 +735,7 @@ pub async fn a_library_recording_shows_check_history(
 
 /// **Logical folders can be created, assigned, filtered, renamed, and removed**
 /// without touching the recording itself or implying a filesystem directory.
+/// A recording is filed by carrying its name onto a folder, the top folder / included.
 #[tracing::instrument(skip_all)]
 pub async fn library_logical_folders_can_be_managed(
     driver: &mut TestDriver,
@@ -815,12 +818,34 @@ pub async fn library_logical_folders_can_be_managed(
     driver
         .press_nth("[data-test='library-recording-toggle']", 0)
         .await?;
-    let assignment = driver.find_one_by("[data-test='library-folder']").await?;
-    assignment.send_keys("Session one").await?;
-    driver.press_key(Key::Tab).await?;
-    driver
-        .wait_count("[data-folder='Session one'] [data-test='library-row']", 1)
-        .await?;
+    driver.wait_count("[data-test='library-folder']", 0).await?;
+
+    // Filing is carrying the name onto a folder, and back out onto the top folder, /.
+    for (folder, other) in [
+        ("Session one", ""),
+        ("", "Session one"),
+        ("Session one", ""),
+    ] {
+        let recording = driver
+            .find_one_by("[data-test='library-recording-toggle']")
+            .await?;
+        let target = driver
+            .find_one_by(&format!("[data-folder='{folder}']"))
+            .await?;
+        driver.drag_onto(&recording, &target).await?;
+        driver
+            .wait_count(
+                &format!("[data-folder='{folder}'] [data-test='library-row']"),
+                1,
+            )
+            .await?;
+        driver
+            .wait_count(
+                &format!("[data-folder='{other}'] [data-test='library-row']"),
+                0,
+            )
+            .await?;
+    }
     driver.open_library_file_menu().await?;
     driver
         .wait_texts("[data-test='library-import-target']", ["Session one"])
@@ -909,15 +934,6 @@ pub async fn library_logical_folders_can_be_managed(
     driver
         .wait_count("[data-folder=''] [data-test='library-row']", 1)
         .await?;
-    ensure!(
-        driver
-            .find_one_by("[data-test='library-folder']")
-            .await?
-            .value()
-            .await?
-            .is_empty(),
-        "removing the folder did not clear the assignment"
-    );
 
     Ok(())
 }

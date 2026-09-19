@@ -3484,11 +3484,12 @@ pub async fn a_new_project_clears_the_timeline_after_a_warning(
     Ok(())
 }
 
-/// **Projects are filed in folders the way recordings are**, and the filing
-/// is the desk's rather than the window's: it is still there when the window
-/// is opened again. A folder made here holds nothing until something is filed
-/// in it; renaming it moves what is filed along, and removing it unfiles what
-/// was in it rather than deleting anything.
+/// **Projects are filed in folders the way recordings are**, by carrying one
+/// onto a folder, and the filing is the desk's rather than the window's: it is
+/// still there when the window is opened again. Carrying one onto the top
+/// folder, /, takes it back out. A folder made here holds nothing until
+/// something is filed in it; renaming it moves what is filed along, and
+/// removing it unfiles what was in it rather than deleting anything.
 #[tracing::instrument(skip_all)]
 pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     const NEW_FOLDER: &str = "[data-test='projects-new-folder-action']";
@@ -3499,7 +3500,6 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     const RENAME_FOLDER: &str = "[data-test='projects-rename-folder']";
     const FOLDER_NAME: &str = "[data-test='projects-folder-name']";
     const REMOVE_FOLDER: &str = "[data-test='projects-remove-folder']";
-    const PROJECT_FOLDER: &str = "[data-test='project-folder']";
 
     one_lane(driver).await?;
     save_project_as(driver, "Early set").await?;
@@ -3508,8 +3508,20 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     open_projects(driver).await?;
     driver.wait_count(PROJECT_CARD, 2).await?;
     driver.wait_count(FOLDER_ITEM, 1).await?;
+    driver.wait_count("[data-test='project-folder']", 0).await?;
 
-    driver.find_one_by(NEW_FOLDER).await?.click().await?;
+    // New folder is a glyph that still says what it is to a screen reader.
+    let new_folder = driver.find_one_by(NEW_FOLDER).await?;
+    ensure!(
+        new_folder.text().await?.trim().is_empty(),
+        "New folder still carries words"
+    );
+    ensure!(
+        new_folder.attr("aria-label").await? == "New folder",
+        "New folder has no accessible name"
+    );
+
+    new_folder.click().await?;
     driver.wait_count(NEW_FOLDER_FIELD, 1).await?;
     driver
         .find_one_by(NEW_FOLDER_FIELD)
@@ -3522,22 +3534,44 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
         .wait_count(&format!("[data-folder='Gigs'] {PROJECT_CARD}"), 0)
         .await?;
 
-    let row = project_row(driver, "Early set").await?;
-    let choice = driver.find_all(By::Css(PROJECT_FOLDER)).await?;
-    let choice = choice.get(row).context("no folder choice on the row")?;
-    choice.send_keys("Gigs").await?;
-    driver.press_key(Key::Tab).await?;
+    for (filed, name) in [(1, "Early set"), (2, "Late set")] {
+        let row = project_row(driver, name).await?;
+        let project = driver.find_nth(PROJECT_NAME, row).await?;
+        let gigs = driver.find_one_by("[data-folder='Gigs']").await?;
+        driver.drag_onto(&project, &gigs).await?;
+        driver
+            .wait_count(&format!("[data-folder='Gigs'] {PROJECT_CARD}"), filed)
+            .await?;
+    }
 
     driver
-        .wait_count(&format!("[data-folder='Gigs'] {PROJECT_CARD}"), 1)
+        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 0)
+        .await?;
+
+    let row = project_row(driver, "Late set").await?;
+    let project = driver.find_nth(PROJECT_NAME, row).await?;
+    let unfiled = driver.find_one_by("[data-folder='']").await?;
+    driver.drag_onto(&project, &unfiled).await?;
+
+    driver
+        .wait_texts(
+            &format!("[data-folder='Gigs'] {PROJECT_NAME}"),
+            ["Early set"],
+        )
         .await?;
     driver
-        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 1)
+        .wait_texts(&format!("[data-folder=''] {PROJECT_NAME}"), ["Late set"])
         .await?;
     driver.snapshot("projects-filed").await?;
 
     // Escape puts the window away, and opening it again asks the desk, which
-    // is what says the filing was kept.
+    // is what says the filing was kept. A drag moves no focus, and the folder
+    // field that had it is gone, so the window is pressed first.
+    driver
+        .find_one_by(".projects-panel h2")
+        .await?
+        .click()
+        .await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count(PROJECTS, 0).await?;
     open_projects(driver).await?;
@@ -10681,7 +10715,7 @@ pub async fn the_library_lists_an_imported_recording(
     const LIBRARY_WINDOW: &str = "[data-window='library']";
     const LIBRARY_ROW: &str = "[data-test='library-row']";
     const LIBRARY_NAME: &str = "[data-test='library-name']";
-    const LIBRARY_FOLDER: &str = "[data-test='library-folder']";
+    const LIBRARY_FILED: &str = "[data-folder='Session one'] [data-test='library-row']";
     const LIBRARY_UNUSED: &str = "Not used";
 
     import_take(driver, session).await?;
@@ -10723,13 +10757,12 @@ pub async fn the_library_lists_an_imported_recording(
         .send_keys("Session one")
         .await?;
     driver.press_key(Key::Enter).await?;
-    let folder = driver.find_one_by(LIBRARY_FOLDER).await?;
-    folder.send_keys("Session one\u{e007}").await?;
-    driver
-        .wait_until("the folder to take", async || {
-            Ok(driver.find_one_by(LIBRARY_FOLDER).await?.value().await? == "Session one")
-        })
+    let recording = driver
+        .find_one_by("[data-test='library-recording-toggle']")
         .await?;
+    let folder = driver.find_one_by("[data-folder='Session one']").await?;
+    driver.drag_onto(&recording, &folder).await?;
+    driver.wait_count(LIBRARY_FILED, 1).await?;
 
     driver.reload().await?;
     driver.open_window(LIBRARY_ENTRY).await?;
@@ -10742,9 +10775,8 @@ pub async fn the_library_lists_an_imported_recording(
         "the recording's name did not survive a reload"
     );
 
-    let folder = driver.find_one_by(LIBRARY_FOLDER).await?;
     ensure!(
-        folder.value().await? == "Session one",
+        driver.find_all(By::Css(LIBRARY_FILED)).await?.len() == 1,
         "the recording's folder did not survive a reload"
     );
 
