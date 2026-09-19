@@ -244,10 +244,22 @@ impl Suite {
             .enable_all()
             .build()?;
 
-        runtime.block_on(async move {
+        let sandbox = crate::sandbox::Sandbox::enter()?;
+
+        let ok = runtime.block_on(async move {
             crate::dist::build().await?;
             drive(chosen, &options).await
-        })
+        })?;
+
+        if let Err(error) = sandbox.finish() {
+            println!(
+                "
+error: {error:?}"
+            );
+            return Ok(false);
+        }
+
+        Ok(ok)
     }
 }
 

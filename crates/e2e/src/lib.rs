@@ -20,6 +20,7 @@ pub mod harness;
 #[cfg(test)]
 mod lib_tests;
 mod run_lock;
+mod sandbox;
 mod sessions;
 
 pub use self::driver::Engine;
@@ -317,6 +318,10 @@ pub(crate) async fn run_one(
             writeln!(errors, "  Caused by: {e}")?;
             source = e.source();
         }
+    }
+
+    if let Err(error) = crate::sandbox::escapes() {
+        writeln!(errors, "Sandbox error: {error}")?;
     }
 
     if !errors.is_empty() {
