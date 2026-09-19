@@ -131,9 +131,15 @@
 
     > icon { flex: 0 0 auto; height: 1rem; --icon-color: #{$hint-color}; }
     > .btn { flex: 0 0 auto; margin-inline-start: auto; }
+
+    &.failed > icon { --icon-color: #{$danger-color}; }
+    progress { width: 100%; height: 0.4rem; }
 }
 
+.library-activity-row + .library-activity-row { border-top: 1px solid $border-color; }
+
 .library-activity-text {
+    flex: 1;
     display: flex;
     flex-direction: column;
     gap: $padding-sm;

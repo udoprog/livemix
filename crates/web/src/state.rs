@@ -2159,6 +2159,12 @@ impl Global {
             .cloned()
     }
 
+    /// Every recording operation the desk last reported, running or ended,
+    /// oldest first.
+    pub(crate) fn recording_operations(&self) -> Vec<api::RecordingOperation> {
+        self.state.recording_operations.borrow().operations.clone()
+    }
+
     pub(crate) fn rebuilding_recordings(&self) -> HashSet<RecordingId> {
         self.state
             .recording_operations

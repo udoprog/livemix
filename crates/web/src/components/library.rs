@@ -19,6 +19,7 @@ use crate::components::folders::{
     Folder, FolderEditor, FolderMenu, Selection, carried, folder_names, move_to_rows, uncarried,
     valid_folder_name,
 };
+use crate::components::library_activity::{ImportActivity, operation_label, outcome_text};
 use crate::components::name_editor::NameEditor;
 use crate::components::{
     BarHost, Confirm, LibraryActivity, RelatedItem, RelatedToolbar, track_name, when,
@@ -334,6 +335,37 @@ impl Library {
         self.global.recording_history(id, callback);
     }
 
+    /// What each recording is called, for the activity area to say which one
+    /// work is on.
+    fn activity_names(&self) -> Rc<HashMap<RecordingId, AttrValue>> {
+        Rc::new(
+            self.recordings
+                .iter()
+                .map(|r| {
+                    let name = if r.name.is_empty() { &r.file } else { &r.name };
+                    (r.recording_id, AttrValue::from(name.clone()))
+                })
+                .collect(),
+        )
+    }
+
+    /// The imports this page is sending up, for the activity area.
+    fn activity_imports(&self) -> Rc<Vec<ImportActivity>> {
+        Rc::new(
+            self.pending_imports
+                .iter()
+                .map(|pending| ImportActivity {
+                    key: pending.token,
+                    name: pending.name.clone(),
+                    failed: match &pending.stage {
+                        ImportStage::Failed(reason) => Some(reason.clone()),
+                        ImportStage::Importing | ImportStage::Awaiting(_) => None,
+                    },
+                })
+                .collect(),
+        )
+    }
+
     fn busy(&self, id: RecordingId) -> bool {
         self.rebuilding(id)
             || self.checking.contains(&id)
@@ -435,54 +467,11 @@ impl Library {
     }
 
     fn history_action(&self, action: &api::RecordingHistoryAction, running: bool) -> AttrValue {
-        if running {
-            return self.l10n.text(match action {
-                api::RecordingHistoryAction::Checked => "recording-operation-checking",
-                api::RecordingHistoryAction::Repaired => "recording-operation-repairing",
-                api::RecordingHistoryAction::Rebuilt => "recording-operation-rebuilding",
-                api::RecordingHistoryAction::Renamed => "recording-operation-renaming",
-                api::RecordingHistoryAction::Retired => "recording-operation-removing",
-                api::RecordingHistoryAction::Restored => "recording-operation-restoring",
-                api::RecordingHistoryAction::Relinked => "recording-operation-relinking",
-            });
-        }
-        self.l10n.text(match action {
-            api::RecordingHistoryAction::Checked => "library-history-checked",
-            api::RecordingHistoryAction::Repaired => "library-history-repaired",
-            api::RecordingHistoryAction::Rebuilt => "library-history-rebuilt",
-            api::RecordingHistoryAction::Renamed => "library-history-renamed",
-            api::RecordingHistoryAction::Retired => "library-history-retired",
-            api::RecordingHistoryAction::Restored => "library-history-restored",
-            api::RecordingHistoryAction::Relinked => "library-history-relinked",
-        })
+        operation_label(&self.l10n, action, running)
     }
 
     fn history_outcome(&self, outcome: &api::RecordingHistoryOutcome) -> AttrValue {
-        self.l10n.text(match outcome {
-            api::RecordingHistoryOutcome::Succeeded => "library-history-succeeded",
-            api::RecordingHistoryOutcome::Failed => "library-history-failed",
-            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Recording) => {
-                "library-history-recording"
-            }
-            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Missing) => {
-                "library-history-missing"
-            }
-            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Removed) => {
-                "library-history-removed"
-            }
-            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Unreadable) => {
-                "library-history-unreadable"
-            }
-            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Busy) => {
-                "library-history-busy"
-            }
-            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Failed) => {
-                "library-history-failed"
-            }
-            api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Stale) => {
-                "library-history-stale"
-            }
-        })
+        outcome_text(&self.l10n, outcome)
     }
 
     fn history_status(outcome: &api::RecordingHistoryOutcome) -> &'static str {
@@ -2862,7 +2851,7 @@ impl Component for Library {
         html! {
             <column class={classes!("library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
                 {self.command_bar(ctx)}
-                <LibraryActivity onfinished={link.callback(|()| Msg::Scanned)} />
+                <LibraryActivity onfinished={link.callback(|()| Msg::Scanned)} names={self.activity_names()} imports={self.activity_imports()} />
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() { {self.folder_editor(ctx)} }
                 <div class="library-list">
