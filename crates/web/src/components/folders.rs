@@ -4,9 +4,8 @@
 //! owns the list of names and what is in each; these are the pieces that draw
 //! one folder, the menu on it, and the field that names one.
 //!
-//! Something is filed by carrying it onto a folder as well as by choosing a
-//! folder on its row: the host names the kind of drag its rows start, and a
-//! folder takes only that kind.
+//! Something is filed by carrying it onto a folder: the host names the kind
+//! of drag its rows start, and a folder takes only that kind.
 //!
 //! Every handle the suite takes hold of is the host's `test` prefix followed by
 //! the same suffix in both windows, so one reading of the Library's folders is
