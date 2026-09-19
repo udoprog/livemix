@@ -1,4 +1,5 @@
 @use 'variables' as *;
+@use 'theme';
 @use 'mixins' as *;
 
 projects-overlay {
@@ -67,6 +68,8 @@ projects-overlay {
     + .project-card { border-top: 1px solid $border-color; }
 
     &:focus-visible { outline: 2px solid $primary-color; outline-offset: -2px; }
+    &.selected { background: theme.fade($primary-color, 88%); }
+    &.selected > .project-heading:hover { background: none; }
 }
 
 .project-heading {

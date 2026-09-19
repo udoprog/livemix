@@ -2578,6 +2578,9 @@ library-remove = Remove
 library-remove-prompt = Remove { $name } from the library?
 library-remove-cost = Its audio file stays where it is, and it can be restored from Settings.
 library-remove-cost-used = Still used by { $uses }. Those takes will show as broken on their lanes until this recording is restored from Settings.
+library-remove-many-prompt = Remove { $count } recordings from the library?
+library-remove-many-cost = Their audio files stay where they are, and they can be restored from Settings.
+library-remove-many-cost-used = Some of them are still used by takes. Those takes will show as broken on their lanes until the recordings are restored from Settings.
 library-remove-refused-recording = Stop recording before removing this recording.
 library-remove-refused-missing = Could not find this recording.
 library-remove-refused-removed = Already removed from the library.
@@ -2619,6 +2622,7 @@ folder-actions = Folder actions
 folder-rename = Rename
 folder-remove = Remove folder
 folder-move-to = Move to { $folder }
+selection-count = { $count } selected
 
 ## Projects (projects.rs): a saved copy of everything on the timeline, opened
 ## from the tracks editor's Project menu. A project names recordings; it does
@@ -2654,6 +2658,8 @@ project-remove = Delete project
 project-remove-action = Delete
 project-remove-prompt = Delete { $name }?
 project-remove-cost = The project is gone for good. The recordings it used stay in the library.
+project-remove-many-prompt = Delete { $count } projects?
+project-remove-many-cost = They are gone for good. The recordings they used stay in the library.
 project-open-refused-recording = Stop recording before opening a project. Opening one now would take the timeline away from the take being recorded.
 project-open-refused-missing = This project is no longer here. Close this window and open it again to see what is.
 project-open-refused-failed = Could not open this project.

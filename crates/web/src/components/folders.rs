@@ -46,6 +46,130 @@ pub(crate) fn folder_names<'a>(
     folders
 }
 
+/// **Which items are selected**, the way a file manager keeps it: a click
+/// picks one, Ctrl or Cmd with it adds or takes one away, and Shift with a
+/// click or an arrow picks the run from where the last pick was made. What is
+/// carried, moved or deleted is the whole selection when the item acted on
+/// is in it, and that item alone when it is not.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Selection<T> {
+    picked: Vec<T>,
+    anchor: Option<T>,
+}
+
+impl<T> Default for Selection<T> {
+    fn default() -> Self {
+        Self {
+            picked: Vec::new(),
+            anchor: None,
+        }
+    }
+}
+
+impl<T: Copy + PartialEq> Selection<T> {
+    pub(crate) fn contains(&self, item: T) -> bool {
+        self.picked.contains(&item)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.picked.is_empty()
+    }
+
+    /// Pick `item` alone.
+    pub(crate) fn only(&mut self, item: T) {
+        self.picked = vec![item];
+        self.anchor = Some(item);
+    }
+
+    /// Add `item`, or take it away if it is already picked.
+    pub(crate) fn toggle(&mut self, item: T) {
+        if let Some(at) = self.picked.iter().position(|picked| *picked == item) {
+            self.picked.remove(at);
+        } else {
+            self.picked.push(item);
+        }
+
+        self.anchor = Some(item);
+    }
+
+    /// Pick every item from the last one picked to `item`, in the order they
+    /// are shown, in place of what was picked.
+    pub(crate) fn extend(&mut self, item: T, shown: &[T]) {
+        let Some(from) = self
+            .anchor
+            .and_then(|anchor| shown.iter().position(|s| *s == anchor))
+        else {
+            self.only(item);
+            return;
+        };
+
+        let Some(to) = shown.iter().position(|s| *s == item) else {
+            return;
+        };
+
+        let (low, high) = (from.min(to), from.max(to));
+        self.picked = shown[low..=high].to_vec();
+    }
+
+    /// A press on `item`, with what was held while pressing.
+    pub(crate) fn press(&mut self, item: T, toggle: bool, extend: bool, shown: &[T]) {
+        if extend {
+            self.extend(item, shown);
+        } else if toggle {
+            self.toggle(item);
+        } else {
+            self.only(item);
+        }
+    }
+
+    pub(crate) fn all(&mut self, shown: &[T]) {
+        self.picked = shown.to_vec();
+        self.anchor = shown.first().copied();
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.picked.clear();
+        self.anchor = None;
+    }
+
+    /// Forget whatever is no longer there.
+    pub(crate) fn retain(&mut self, keep: impl Fn(T) -> bool) {
+        self.picked.retain(|item| keep(*item));
+
+        if self.anchor.is_some_and(|anchor| !keep(anchor)) {
+            self.anchor = None;
+        }
+    }
+
+    /// What acting on `item` acts on: the whole selection when `item` is in
+    /// it, in the order it was picked, and `item` alone when it is not.
+    pub(crate) fn acting_on(&self, item: T) -> Vec<T> {
+        if self.contains(item) {
+            self.picked.clone()
+        } else {
+            vec![item]
+        }
+    }
+}
+
+/// Several carried items written down as one drag: their ids, comma
+/// separated.
+pub(crate) fn carried<T: std::fmt::Display>(items: &[T]) -> String {
+    items
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Read back what [`carried`] wrote, leaving out anything unreadable.
+pub(crate) fn uncarried<T: std::str::FromStr>(carried: &str) -> Vec<T> {
+    carried
+        .split(',')
+        .filter_map(|item| item.trim().parse().ok())
+        .collect()
+}
+
 #[derive(Properties, PartialEq)]
 pub(crate) struct FolderProps {
     /// The host's prefix for every handle the suite takes hold of.
@@ -372,6 +496,40 @@ mod tests {
             Some("Session one"),
             &folders
         ));
+    }
+
+    #[test]
+    fn a_selection_picks_toggles_and_extends_like_a_file_manager() {
+        let shown = [1, 2, 3, 4, 5];
+        let mut selection = Selection::default();
+
+        selection.press(2, false, false, &shown);
+        assert_eq!(selection.acting_on(2), [2]);
+
+        selection.press(4, false, true, &shown);
+        assert_eq!(selection.acting_on(3), [2, 3, 4]);
+
+        selection.press(3, true, false, &shown);
+        assert_eq!(selection.acting_on(2), [2, 4]);
+        assert_eq!(selection.acting_on(5), [5]);
+
+        selection.press(5, false, true, &shown);
+        assert_eq!(selection.acting_on(5), [3, 4, 5]);
+
+        selection.retain(|item| item != 4);
+        assert_eq!(selection.acting_on(3), [3, 5]);
+
+        selection.all(&shown);
+        assert_eq!(selection.acting_on(1), shown);
+
+        selection.clear();
+        assert!(selection.is_empty());
+    }
+
+    #[test]
+    fn carried_items_read_back() {
+        assert_eq!(carried(&[1, 22, 3]), "1,22,3");
+        assert_eq!(uncarried::<u32>("1,22,x,3"), [1, 22, 3]);
     }
 
     #[test]

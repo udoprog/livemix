@@ -1,4 +1,5 @@
 @use 'variables' as *;
+@use 'theme';
 
 .library-page {
     height: 100%;
@@ -45,6 +46,8 @@
 }
 .library-card { min-width: 0; border-radius: $border-radius-lg; }
 .library-card.expanded { background: $raised-color; }
+.library-card.selected { background: theme.fade($primary-color, 88%); }
+.library-card.selected > .library-card-heading:hover { background: none; }
 .library-card + .library-card { border-top: 1px solid $border-color; }
 .library-card-heading { display: flex; align-items: center; gap: $padding-sm; min-height: 3rem; padding: $padding-sm; }
 .library-card-heading:hover { background: $hover-background-color; border-radius: $border-radius-lg; }

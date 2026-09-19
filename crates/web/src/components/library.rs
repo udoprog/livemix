@@ -16,7 +16,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::folders::{
-    Folder, FolderEditor, FolderMenu, folder_names, move_to_rows, valid_folder_name,
+    Folder, FolderEditor, FolderMenu, Selection, carried, folder_names, move_to_rows, uncarried,
+    valid_folder_name,
 };
 use crate::components::name_editor::NameEditor;
 use crate::components::{BarHost, Confirm, RelatedItem, RelatedToolbar, track_name, when};
@@ -26,7 +27,7 @@ use crate::l10n::{FluentValue, L10n, args};
 use crate::state::recording_player_target;
 use crate::ui::{
     ContextMenu, MenuItem, MenuRow, OpenWindows, ProblemMark, RecordingProgress, SizeWatch,
-    at_item, press, walk_rows,
+    at_item, focused_item, follow_item, hold_item, is_typing, press, walk_rows,
 };
 
 /// Below this, the entity table's columns cannot hold what they are asked to
@@ -82,6 +83,14 @@ pub(crate) enum Msg {
     ShowHistory(RecordingId),
     HistoryPage(RecordingId, usize),
     SetName(RecordingId, String),
+    /// A press on a recording, with whether it adds or takes away and
+    /// whether it picks the run to it.
+    Pick(RecordingId, bool, bool),
+    PickAll,
+    ClearPicks,
+    FileMany(Vec<RecordingId>, String),
+    /// Remove everything the warning was asked about.
+    RemoveMany,
     /// Rename a recording where its name is shown, or stop renaming.
     BeginRename(Option<RecordingId>),
     SetRenameText(String),
@@ -289,6 +298,12 @@ pub(crate) struct Library {
     removing: HashSet<RecordingId>,
     revealing: HashSet<RecordingId>,
     confirm_remove: Option<RecordingId>,
+    /// What the remove warning is about: the recording it was asked from, or
+    /// every selected one when that recording is among them.
+    remove_set: Vec<RecordingId>,
+    selection: Selection<RecordingId>,
+    /// A recording just filed, whose row the hand follows to its new folder.
+    follow: Option<RecordingId>,
     relink: Option<Relink>,
     menu: Option<(RecordingId, (f64, f64))>,
     file_menu: bool,
@@ -365,6 +380,24 @@ impl Library {
         }
 
         format!("{}/{}", directory.trim_end_matches('/'), file)
+    }
+
+    /// Every recording as it is shown, top to bottom, leaving out those in a
+    /// closed folder: the order a run of picks is taken in.
+    fn shown(&self) -> Vec<RecordingId> {
+        let mut folders = vec![String::new()];
+        folders.extend(self.folders());
+
+        folders
+            .iter()
+            .filter(|folder| !self.collapsed_folders.contains(*folder))
+            .flat_map(|folder| {
+                self.recordings
+                    .iter()
+                    .filter(move |r| r.folder == *folder)
+                    .map(|r| r.recording_id)
+            })
+            .collect()
     }
 
     /// Every folder a recording is filed under, for the filter offered above
@@ -931,7 +964,19 @@ impl Library {
                 recording.name.clone()
             };
 
-            let cost = if recording.uses.is_empty() {
+            let many = self.remove_set.len();
+
+            let cost = if many > 1 {
+                let used = self.recordings.iter().any(|r| {
+                    self.remove_set.contains(&r.recording_id) && !r.uses.is_empty()
+                });
+
+                self.l10n.text(if used {
+                    "library-remove-many-cost-used"
+                } else {
+                    "library-remove-many-cost"
+                })
+            } else if recording.uses.is_empty() {
                 self.l10n.text("library-remove-cost")
             } else {
                 AttrValue::from(
@@ -940,13 +985,21 @@ impl Library {
                 )
             };
 
+            let prompt = if many > 1 {
+                self.l10n
+                    .msg("library-remove-many-prompt", &args([("count", many)]))
+            } else {
+                self.l10n
+                    .msg("library-remove-prompt", &args([("name", name)]))
+            };
+
             html! {
                 <Confirm
-                    prompt={self.l10n.msg("library-remove-prompt", &args([("name", name)]))}
+                    {prompt}
                     {cost}
                     action={self.l10n.text("library-remove")}
                     anchor={if self.menu.is_some() { remove_anchor.clone() } else { more_anchor.clone() }}
-                    onconfirm={link.callback(move |()| Msg::RemoveRecording(id))}
+                    onconfirm={link.callback(|()| Msg::RemoveMany)}
                     oncancel={link.callback(|()| Msg::ArmRemove(None))}
                     test="library-remove-confirm"
                     restore_focus=true
@@ -984,6 +1037,13 @@ impl Library {
                     "F2" => Msg::BeginRename(Some(id)),
                     "Enter" if playable && !key_busy => Msg::Play(id),
                     "Delete" if !key_busy => Msg::ArmRemove(Some(id)),
+                    "ArrowUp" | "ArrowDown" => {
+                        walk_rows(&event);
+                        event.prevent_default();
+
+                        let to = focused_item("data-recording-id")?.parse().ok()?;
+                        return Some(Msg::Pick(to, false, event.shift_key()));
+                    }
                     _ => {
                         if walk_rows(&event) {
                             event.prevent_default();
@@ -1017,6 +1077,30 @@ impl Library {
                 None
             }
         });
+        let selected = self.selection.contains(id);
+        let onclick = link.batch_callback(move |event: MouseEvent| {
+            let on_control = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                .is_some_and(|target| {
+                    target
+                        .closest(".library-recording-details, .name-editor, .btn")
+                        .ok()
+                        .flatten()
+                        .is_some()
+                });
+
+            if on_control {
+                return None;
+            }
+
+            hold_item(event.target());
+            Some(Msg::Pick(
+                id,
+                event.ctrl_key() || event.meta_key(),
+                event.shift_key(),
+            ))
+        });
         let ondblclick = link.batch_callback(move |event: MouseEvent| {
             let on_control = event
                 .target()
@@ -1031,9 +1115,10 @@ impl Library {
 
             (!on_control && playable && !key_busy).then_some(Msg::Play(id))
         });
+        let carrying = carried(&self.selection.acting_on(id));
         let ondragstart = Callback::from(move |event: DragEvent| {
             if let Some(data) = event.data_transfer() {
-                _ = data.set_data(CARRIES, &id.to_string());
+                _ = data.set_data(CARRIES, &carrying);
 
                 if placeable {
                     _ = data.set_data("application/x-livemix-recording", &id.to_string());
@@ -1086,7 +1171,7 @@ impl Library {
         let history_page_rows = &history_completed[history_start..history_end];
 
         html! {
-            <article class={classes!("library-card", expanded.then_some("expanded"))} data-test="library-row" data-recording-id={id.to_string()} data-file={recording.file.clone()} tabindex="0" data-row="" key={id.to_string()} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
+            <article class={classes!("library-card", expanded.then_some("expanded"), selected.then_some("selected"))} aria-selected={selected.to_string()} {onclick} data-test="library-row" data-recording-id={id.to_string()} data-file={recording.file.clone()} tabindex="0" data-row="" key={id.to_string()} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
                 <div class="library-card-heading">
                     <button type="button" class={classes!("btn", "library-play", (!playable || busy || playing).then_some("disabled"))} disabled={!playable || busy || playing} aria-busy={playing.to_string()} data-test="library-play" title={self.l10n.text("library-play")} aria-label={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
                         {operation_icon(if recording.signal.is_midi() { "musical-note" } else { "play" }, playing)}
@@ -1107,7 +1192,7 @@ impl Library {
                             oncancel={link.callback(|()| Msg::BeginRename(None))}
                         />
                     } else {
-                        <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-description={drag_hint} draggable="true" {ondragstart} aria-expanded={expanded.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleRecording(id))} onkeydown={press()}>
+                        <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-description={drag_hint} draggable="true" {ondragstart} aria-expanded={expanded.to_string()} onclick={link.batch_callback(move |event: MouseEvent| (!(event.ctrl_key() || event.meta_key() || event.shift_key())).then_some(Msg::ToggleRecording(id)))} onkeydown={press()}>
                             <span class="library-recording-name" data-test="library-recording-title">{name}</span>
                             <span class="library-duration">{duration}</span>
                             <icon name={if expanded { "chevron-down" } else { "chevron-right" }} />
@@ -1379,8 +1464,17 @@ impl Library {
                 .global
                 .recording_running(id, api::RecordingHistoryAction::Retired);
         let revealing = self.revealing.contains(&id);
+        let acting = self.selection.acting_on(id);
+        let prompt = if acting.len() > 1 {
+            AttrValue::from(
+                self.l10n
+                    .msg("selection-count", &args([("count", acting.len())])),
+            )
+        } else {
+            self.l10n.text("library-menu")
+        };
         html! {
-            <ContextMenu icon="musical-note" restore_focus=true at={(at != (0.0, 0.0)).then_some(at)} anchor={self.more_anchors.get(&id).cloned().unwrap_or_default()} on_close={link.callback(|()| Msg::Menu(None))} prompt={self.l10n.text("library-menu")}>
+            <ContextMenu icon="musical-note" restore_focus=true at={(at != (0.0, 0.0)).then_some(at)} anchor={self.more_anchors.get(&id).cloned().unwrap_or_default()} on_close={link.callback(|()| Msg::Menu(None))} {prompt}>
                 <RecordingProgress recording_id={id} />
                 <menu-group>
                     <MenuItem test="library-menu-details" onclick={link.callback(move |_| Msg::ToggleRecording(id))}>{menu_icon("adjustments-horizontal", false, false)}{self.l10n.text("library-recording-details")}</MenuItem>
@@ -1402,7 +1496,9 @@ impl Library {
                     &recording.folder,
                     &self.folders(),
                     self.l10n.text("library-unfiled"),
-                    link.batch_callback(move |folder| vec![Msg::Menu(None), Msg::SetFolder(id, folder)]),
+                    link.batch_callback(move |folder| {
+                        vec![Msg::Menu(None), Msg::FileMany(acting.clone(), folder)]
+                    }),
                 )}
 
                 <separator />
@@ -1469,8 +1565,8 @@ impl Library {
                         onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
                         renaming={(self.editing_folder.as_deref() == Some(folder.as_str())).then(|| self.folder_editor(ctx))}
                         carries={CARRIES}
-                        onfile={link.batch_callback(move |carried: String| {
-                            carried.parse().ok().map(|id| Msg::SetFolder(id, file.clone()))
+                        onfile={link.callback(move |carried: String| {
+                            Msg::FileMany(uncarried(&carried), file.clone())
                         })}
                     >
                         {for pending.into_iter().map(|pending| self.pending_row(ctx, pending))}
@@ -1942,6 +2038,9 @@ impl Component for Library {
             removing: HashSet::new(),
             revealing: HashSet::new(),
             confirm_remove: None,
+            remove_set: Vec::new(),
+            selection: Selection::default(),
+            follow: None,
             relink: None,
             menu: None,
             file_menu: false,
@@ -1998,6 +2097,8 @@ impl Component for Library {
                 let recordings = Rc::new(response.recordings);
                 self.created_folders = self.folders();
                 reconcile_imports(&mut self.pending_imports, &recordings);
+                self.selection
+                    .retain(|id| recordings.iter().any(|r| r.recording_id == id));
                 self.recordings = recordings;
                 for recording in self.recordings.iter() {
                     self.anchors.entry(recording.recording_id).or_default();
@@ -2081,6 +2182,36 @@ impl Component for Library {
             Msg::SetName(id, name) => {
                 self.global.rename_recording(id, name.clone());
                 self.edit(id, |r| r.name = name);
+                true
+            }
+            Msg::Pick(id, toggle, extend) => {
+                let shown = self.shown();
+                self.selection.press(id, toggle, extend, &shown);
+                true
+            }
+            Msg::PickAll => {
+                let shown = self.shown();
+                self.selection.all(&shown);
+                true
+            }
+            Msg::ClearPicks => {
+                self.selection.clear();
+                true
+            }
+            Msg::FileMany(ids, folder) => {
+                self.follow = ids.first().copied();
+                ctx.link().send_message_batch(
+                    ids.into_iter()
+                        .map(|id| Msg::SetFolder(id, folder.clone()))
+                        .collect(),
+                );
+                false
+            }
+            Msg::RemoveMany => {
+                let ids = std::mem::take(&mut self.remove_set);
+                ctx.link()
+                    .send_message_batch(ids.into_iter().map(Msg::RemoveRecording).collect());
+                self.confirm_remove = None;
                 true
             }
             Msg::SetFolder(id, folder) => {
@@ -2544,6 +2675,9 @@ impl Component for Library {
                 true
             }
             Msg::ArmRemove(id) => {
+                self.remove_set = id
+                    .map(|id| self.selection.acting_on(id))
+                    .unwrap_or_default();
                 self.confirm_remove = id;
                 true
             }
@@ -2656,6 +2790,12 @@ impl Component for Library {
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+        if let Some(id) = self.follow.take()
+            && let Some(root) = self.root.cast::<web_sys::Element>()
+        {
+            follow_item(&root, &format!("[data-recording-id='{id}']"));
+        }
+
         self.size
             .measure(&self.root, ctx.link().callback(Msg::SetWidth));
 
@@ -2682,6 +2822,28 @@ impl Component for Library {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
         let shown = self.recordings.iter().collect::<Vec<_>>();
+        let escape_clears = !self.selection.is_empty()
+            && self.menu.is_none()
+            && self.confirm_remove.is_none()
+            && self.renaming.is_none();
+        let onlistkey = link.batch_callback(move |event: KeyboardEvent| {
+            if is_typing(event.target()) {
+                return None;
+            }
+
+            match event.key().as_str() {
+                "a" | "A" if event.ctrl_key() || event.meta_key() => {
+                    event.prevent_default();
+                    Some(Msg::PickAll)
+                }
+                "Escape" if escape_clears => {
+                    event.prevent_default();
+                    event.stop_propagation();
+                    Some(Msg::ClearPicks)
+                }
+                _ => None,
+            }
+        });
         let shown_pending = self.pending_imports.iter().collect::<Vec<_>>();
         html! {
             <column class={classes!("library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
@@ -2695,7 +2857,7 @@ impl Component for Library {
                             <span>{self.l10n.text("library-import-problem-summary")}</span>
                         </div>
                     }
-                    <div class="library-browser" data-test="library-table" data-rows="">
+                    <div class="library-browser" data-test="library-table" data-rows="" onkeydown={onlistkey}>
                         if self.load_failed {
                             <p class="library-empty" role="alert">{self.l10n.text("library-load-failed")}</p>
                         } else if self.loading && self.recordings.is_empty() && self.pending_imports.is_empty() {

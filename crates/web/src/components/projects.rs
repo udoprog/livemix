@@ -17,14 +17,18 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::folders::{
-    Folder, FolderEditor, FolderMenu, folder_names, move_to_rows, valid_folder_name,
+    Folder, FolderEditor, FolderMenu, Selection, carried, folder_names, move_to_rows, uncarried,
+    valid_folder_name,
 };
 use crate::components::name_editor::NameEditor;
 use crate::components::{Confirm, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{FluentValue, L10n, args};
-use crate::ui::{ContextMenu, MenuItem, PortalHost, ProblemMark, at_item, walk_rows};
+use crate::ui::{
+    ContextMenu, MenuItem, PortalHost, ProblemMark, at_item, focused_item, follow_item, is_typing,
+    walk_rows,
+};
 
 /// The kind of drag a project row starts, carrying the project's id, which
 /// is what a folder here takes.
@@ -54,8 +58,15 @@ pub(crate) enum Msg {
     Renamed(ProjectId, api::ProjectResponse),
     ArmRemove(Option<ProjectId>),
     Remove(ProjectId),
+    /// Delete everything the warning was asked about.
+    RemoveMany,
+    /// A press on a project, with whether it adds or takes away and whether
+    /// it picks the run to it.
+    Pick(ProjectId, bool, bool),
+    PickAll,
+    ClearPicks,
+    FileMany(Vec<ProjectId>, String),
     Removed(ProjectId, api::ProjectResponse),
-    File(ProjectId, String),
     Filed(ProjectId, api::ProjectResponse),
     ToggleFolder(String),
     FolderMenu(Option<(String, (f64, f64))>),
@@ -89,6 +100,12 @@ pub(crate) struct Projects {
     busy: HashSet<ProjectId>,
     confirm_open: Option<ProjectId>,
     confirm_remove: Option<ProjectId>,
+    /// What the delete warning is about: the project it was asked from, or
+    /// every selected one when that project is among them.
+    remove_set: Vec<ProjectId>,
+    selection: Selection<ProjectId>,
+    /// A project just filed, whose row the hand follows to its new folder.
+    follow: Option<ProjectId>,
     anchors: HashMap<ProjectId, (NodeRef, NodeRef, NodeRef)>,
     menu: Option<(ProjectId, Option<(f64, f64)>)>,
     problems: HashMap<ProjectId, AttrValue>,
@@ -117,6 +134,24 @@ impl Projects {
             self.projects.iter().map(|p| p.folder.as_str()),
             &self.made_folders,
         )
+    }
+
+    /// Every project as it is shown, top to bottom, leaving out those in a
+    /// closed folder: the order a run of picks is taken in.
+    fn shown(&self) -> Vec<ProjectId> {
+        let mut folders = vec![String::new()];
+        folders.extend(self.folders());
+
+        folders
+            .iter()
+            .filter(|folder| !self.collapsed.contains(*folder))
+            .flat_map(|folder| {
+                self.projects
+                    .iter()
+                    .filter(move |p| p.folder == *folder)
+                    .map(|p| p.project_id)
+            })
+            .collect()
     }
 
     /// What a project is called, falling back to a placeholder rather than
@@ -283,13 +318,29 @@ impl Projects {
         });
 
         let remove_confirm = (self.confirm_remove == Some(id)).then(|| {
+            let many = self.remove_set.len();
+
+            let (prompt, cost) = if many > 1 {
+                (
+                    self.l10n
+                        .msg("project-remove-many-prompt", &args([("count", many)])),
+                    self.l10n.text("project-remove-many-cost"),
+                )
+            } else {
+                (
+                    self.l10n
+                        .msg("project-remove-prompt", &args([("name", name.clone())])),
+                    self.l10n.text("project-remove-cost"),
+                )
+            };
+
             html! {
                 <Confirm
-                    prompt={self.l10n.msg("project-remove-prompt", &args([("name", name.clone())]))}
-                    cost={self.l10n.text("project-remove-cost")}
+                    {prompt}
+                    {cost}
                     action={self.l10n.text("project-remove-action")}
                     anchor={remove_anchor.clone()}
-                    onconfirm={link.callback(move |()| Msg::Remove(id))}
+                    onconfirm={link.callback(|()| Msg::RemoveMany)}
                     oncancel={link.callback(|()| Msg::ArmRemove(None))}
                     test="project-remove-confirm"
                     restore_focus=true
@@ -297,9 +348,10 @@ impl Projects {
             }
         });
 
+        let carrying = carried(&self.selection.acting_on(id));
         let ondragstart = Callback::from(move |event: DragEvent| {
             if let Some(data) = event.data_transfer() {
-                _ = data.set_data(CARRIES, &id.to_string());
+                _ = data.set_data(CARRIES, &carrying);
                 data.set_effect_allowed("move");
             }
         });
@@ -335,6 +387,13 @@ impl Projects {
                 "F2" if !busy => Msg::BeginRename(Some(id)),
                 "Enter" if !open_blocked => Msg::ArmOpen(Some(id)),
                 "Delete" if !busy => Msg::ArmRemove(Some(id)),
+                "ArrowUp" | "ArrowDown" => {
+                    walk_rows(&event);
+                    event.prevent_default();
+
+                    let to = focused_item("data-project-id")?.parse().ok()?;
+                    return Some(Msg::Pick(to, false, event.shift_key()));
+                }
                 _ => {
                     if walk_rows(&event) {
                         event.prevent_default();
@@ -357,8 +416,20 @@ impl Projects {
             (!on_control && !open_blocked).then_some(Msg::ArmOpen(Some(id)))
         });
 
+        let onclick = link.batch_callback(move |event: MouseEvent| {
+            let on_control = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                .is_some_and(|target| target.closest("button, form").ok().flatten().is_some());
+
+            (!on_control)
+                .then(|| Msg::Pick(id, event.ctrl_key() || event.meta_key(), event.shift_key()))
+        });
+
+        let selected = self.selection.contains(id);
+
         html! {
-            <article class="project-card" data-test="project" data-project-id={id.to_string()} key={id.to_string()} tabindex="0" data-row="" {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
+            <article class={classes!("project-card", selected.then_some("selected"))} data-test="project" data-project-id={id.to_string()} key={id.to_string()} tabindex="0" data-row="" aria-selected={selected.to_string()} {onclick} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
                 <div class="project-heading">
                     <icon name="rectangle-stack" aria-hidden="true" />
                     if editing {
@@ -416,9 +487,19 @@ impl Projects {
         let busy = self.busy.contains(&id);
         let open_blocked = busy || self.recording;
         let (_, _, menu_anchor) = self.anchors.get(&id).cloned().unwrap_or_default();
+        let acting = self.selection.acting_on(id);
+
+        let prompt = if acting.len() > 1 {
+            AttrValue::from(
+                self.l10n
+                    .msg("selection-count", &args([("count", acting.len())])),
+            )
+        } else {
+            AttrValue::from(self.title(project))
+        };
 
         html! {
-            <ContextMenu icon="rectangle-stack" restore_focus=true {at} anchor={menu_anchor} prompt={AttrValue::from(self.title(project))} on_close={link.callback(|()| Msg::Menu(None))}>
+            <ContextMenu icon="rectangle-stack" restore_focus=true {at} anchor={menu_anchor} prompt={prompt} on_close={link.callback(|()| Msg::Menu(None))}>
                 <menu-group>
                     <MenuItem test="project-menu-open" disabled={open_blocked} title={self.l10n.text(if self.recording { "project-open-recording" } else { "project-open" })} onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::ArmOpen(Some(id))])}>
                         <icon name="arrow-up-tray" class="menu-glyph" aria-hidden="true" />{self.l10n.text("project-open")}
@@ -434,7 +515,9 @@ impl Projects {
                     &project.folder,
                     &self.folders(),
                     self.l10n.text("projects-unfiled"),
-                    link.batch_callback(move |folder| vec![Msg::Menu(None), Msg::File(id, folder)]),
+                    link.batch_callback(move |folder| {
+                        vec![Msg::Menu(None), Msg::FileMany(acting.clone(), folder)]
+                    }),
                 )}
 
                 <separator />
@@ -486,8 +569,8 @@ impl Projects {
                         onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
                         renaming={(self.editing_folder.as_deref() == Some(folder.as_str())).then(|| self.folder_editor(ctx))}
                         carries={CARRIES}
-                        onfile={link.batch_callback(move |carried: String| {
-                            carried.parse().ok().map(|id| Msg::File(id, file.clone()))
+                        onfile={link.callback(move |carried: String| {
+                            Msg::FileMany(uncarried(&carried), file.clone())
                         })}
                     >
                         {for projects.into_iter().map(|project| self.row(ctx, project))}
@@ -574,6 +657,9 @@ impl Component for Projects {
             busy: HashSet::new(),
             confirm_open: None,
             confirm_remove: None,
+            remove_set: Vec::new(),
+            selection: Selection::default(),
+            follow: None,
             anchors: HashMap::new(),
             problems: HashMap::new(),
             recording: false,
@@ -624,6 +710,8 @@ impl Component for Projects {
                         }
 
                         self.made_folders = self.folders();
+                        self.selection
+                            .retain(|id| response.projects.iter().any(|p| p.project_id == id));
                         self.projects = Rc::new(response.projects);
                         self.failed = false;
                     }
@@ -715,6 +803,9 @@ impl Component for Projects {
                 true
             }
             Msg::ArmRemove(id) => {
+                self.remove_set = id
+                    .map(|id| self.selection.acting_on(id))
+                    .unwrap_or_default();
                 self.confirm_remove = id;
                 true
             }
@@ -741,10 +832,36 @@ impl Component for Projects {
                 self.ask(ctx);
                 true
             }
-            Msg::File(id, folder) => {
+            Msg::RemoveMany => {
+                let ids = std::mem::take(&mut self.remove_set);
+                ctx.link()
+                    .send_message_batch(ids.into_iter().map(Msg::Remove).collect());
+                self.confirm_remove = None;
+                true
+            }
+            Msg::Pick(id, toggle, extend) => {
+                let shown = self.shown();
+                self.selection.press(id, toggle, extend, &shown);
+                true
+            }
+            Msg::PickAll => {
+                let shown = self.shown();
+                self.selection.all(&shown);
+                true
+            }
+            Msg::ClearPicks => {
+                self.selection.clear();
+                true
+            }
+            Msg::FileMany(ids, folder) => {
+                self.follow = ids.first().copied();
                 self.made_folders = self.folders();
                 self.collapsed.remove(&folder);
-                self.file(ctx, id, folder);
+
+                for id in ids {
+                    self.file(ctx, id, folder.clone());
+                }
+
                 true
             }
             Msg::Filed(id, response) => {
@@ -868,6 +985,10 @@ impl Component for Projects {
         if first {
             _ = panel.focus();
         }
+
+        if let Some(id) = self.follow.take() {
+            follow_item(&panel, &format!("[data-project-id='{id}']"));
+        }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
@@ -902,6 +1023,30 @@ impl Component for Projects {
             Callback::from(move |_: MouseEvent| on_close.emit(()))
         };
 
+        let escape_clears = !self.selection.is_empty()
+            && self.menu.is_none()
+            && self.confirm_open.is_none()
+            && self.confirm_remove.is_none();
+
+        let onlistkey = link.batch_callback(move |event: KeyboardEvent| {
+            if is_typing(event.target()) {
+                return None;
+            }
+
+            match event.key().as_str() {
+                "a" | "A" if event.ctrl_key() || event.meta_key() => {
+                    event.prevent_default();
+                    Some(Msg::PickAll)
+                }
+                "Escape" if escape_clears => {
+                    event.prevent_default();
+                    event.stop_propagation();
+                    Some(Msg::ClearPicks)
+                }
+                _ => None,
+            }
+        });
+
         self.portal.draw(html! {
             <projects-overlay ref={self.overlay.clone()} data-test="projects" onclick={onscrim}>
                 <column ref={self.panel.clone()} class="projects-panel" role="dialog" aria-modal="true" aria-label={self.l10n.text("projects-title")} tabindex="-1" {onkeydown}>
@@ -918,7 +1063,7 @@ impl Component for Projects {
                     if self.creating_folder && self.editing_folder.is_none() {
                         {self.folder_editor(ctx)}
                     }
-                    <div class="projects-list" data-test="projects-list" data-rows="">
+                    <div class="projects-list" data-test="projects-list" data-rows="" onkeydown={onlistkey}>
                         if self.failed {
                             <p class="folder-empty" role="alert" data-test="projects-failed">{self.l10n.text("projects-load-failed")}</p>
                         } else if self.loading && self.projects.is_empty() {

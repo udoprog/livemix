@@ -141,3 +141,61 @@ pub(crate) fn at_item(event: &web_sys::KeyboardEvent) -> Option<Element> {
         .and_then(|target| target.dyn_into::<Element>().ok())
         .filter(|target| target.matches("[data-row]").unwrap_or(false))
 }
+
+/// What the item holding the hand names itself by, read off `attr`: which
+/// item an arrow key has just moved to.
+pub(crate) fn focused_item(attr: &str) -> Option<String> {
+    web_sys::window()?
+        .document()?
+        .active_element()?
+        .get_attribute(attr)
+}
+
+/// **Give the hand to the item a press landed in**, so the list's own keys
+/// -- the arrows, Escape, Ctrl+A -- reach it: they answer the item, not a
+/// button inside it, and a press on a button in some browsers leaves the hand
+/// on the button or nowhere at all.
+pub(crate) fn hold_item(target: Option<web_sys::EventTarget>) {
+    let item = target
+        .and_then(|target| target.dyn_into::<Element>().ok())
+        .and_then(|target| target.closest("[data-row]").ok().flatten())
+        .and_then(|item| item.dyn_into::<HtmlElement>().ok());
+
+    if let Some(item) = item {
+        _ = item.focus();
+    }
+}
+
+/// **Follow an item that moved** to wherever it is drawn now: filing an item
+/// draws it afresh under its new folder, and the hand it had, or that the
+/// page had lost to the body, goes with it. Nothing happens when the hand is
+/// somewhere else on purpose.
+pub(crate) fn follow_item(root: &Element, selector: &str) {
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+
+    let free = match document.active_element() {
+        None => true,
+        Some(active) => {
+            let node: &web_sys::Node = active.as_ref();
+            document.body().is_some_and(|body| {
+                let body: &Element = body.as_ref();
+                *body == active
+            }) || root.contains(Some(node))
+        }
+    };
+
+    if !free {
+        return;
+    }
+
+    if let Some(item) = root
+        .query_selector(selector)
+        .ok()
+        .flatten()
+        .and_then(|item| item.dyn_into::<HtmlElement>().ok())
+    {
+        _ = item.focus();
+    }
+}

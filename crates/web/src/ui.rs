@@ -54,7 +54,9 @@ mod relocate;
 pub(crate) use self::relocate::{current_host, current_scheme, follow};
 
 mod refocus;
-pub(crate) use self::refocus::{at_item, homes_of, refocus_later, walk_rows};
+pub(crate) use self::refocus::{
+    at_item, focused_item, follow_item, hold_item, homes_of, refocus_later, walk_rows,
+};
 
 mod carry;
 pub(crate) use self::carry::{Carried, Carry, Over};
