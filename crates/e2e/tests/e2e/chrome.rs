@@ -1,6 +1,6 @@
 //! A way to look at a window's own chrome: the title bar and the window's bar
-//! under it, carrying the window's own menu and, where the page has been moved
-//! across, the page's menus standing ahead of it in that same band. The windows
+//! under it, carrying the page's menus where the page has been moved across,
+//! and drawn not at all where the page stands none. The windows
 //! not moved across yet still stand a second band inside the body, and the
 //! question these frames answer is the same for both: whether a band reads as
 //! part of the window or as a strip floating inside its content. Only a picture
@@ -21,7 +21,7 @@ const WIDE: (u32, u32) = (2400, 1000);
 
 /// A strip's own settings, the densest window that stands a toolbar. Its
 /// page's menus were moved into the window's band, so its File menu stands in
-/// the chrome beside the window's own menu, and the confirm arms from there.
+/// the chrome, and the confirm arms from there.
 /// The removal it used to stand as a danger square of its own is a row inside
 /// that File menu now, so no band in the app draws a danger square.
 const CONFIG: &str = "[data-window='config']";
@@ -122,8 +122,12 @@ const WINDOW_PANEL: &str = ".window-panel";
 const WINDOW_BODY: &str = ".window-body";
 
 const MENU: &str = "menu";
+/// A window's titlebar, which a right-click on puts up the window's menu.
+const TITLE: &str = ".window-title";
+
+/// The Window button a window's bar used to carry, asked for only to say it
+/// is gone.
 const BAR_MENU: &str = "[data-test='window-bar-menu']";
-const BAR_MENU_LABEL: &str = "[data-test='window-bar-menu-label']";
 const MAXIMIZE: &str = "[data-test='window-menu-maximize']";
 const FLOAT: &str = "[data-test='window-menu-float']";
 const RESTORE: &str = "[data-test='window-menu-restore']";
@@ -299,31 +303,30 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
     Ok(())
 }
 
-/// **Every window's menu is reached from the window's own bar**, and its rows
-/// are gone rather than dead where they do not apply.
+/// **Every window's menu is reached from its titlebar, by the mouse and by
+/// the keyboard, and its rows are gone rather than dead where they do not
+/// apply.**
 ///
-/// The menu itself is not new and neither is its gating; what is new is that
-/// somebody who does not know to right-click a titlebar can find it. So this
-/// asks the bar for it, and then asks the same two questions the right-click
-/// route is already asked: that the rows which only apply sometimes are absent
-/// when they do not, and that pressing one still does the thing.
+/// The window's bar used to carry a Window button for this menu. Everything
+/// in it but Close others is a titlebar button, and Close others only applies
+/// to a row of tabs, so the button went and the right-click stayed. What has
+/// to hold is that the menu is still there for somebody without a mouse: the
+/// menu key on a focused tab, or on a focused titlebar button, puts it up
+/// under whatever held the focus.
 #[tracing::instrument(skip_all)]
-pub async fn the_window_menu_is_reached_from_the_window_bar(
+pub async fn the_window_menu_is_reached_from_the_titlebar(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    let bar_menu = format!("{MIX} {BAR_MENU}");
+    driver.wait_count(&format!("{MIX} {BAR_MENU}"), 0).await?;
 
-    driver.wait_count(&bar_menu, 1).await?;
     driver
-        .wait_count(&format!("{MIX} {BAR_MENU_LABEL}"), 1)
+        .context_press_nth(&format!("{MIX} {TITLE}"), 0)
         .await?;
-
-    driver.press_nth(&bar_menu, 0).await?;
     driver.wait_count(MENU, 1).await?;
-    driver.snapshot("window-bar-menu-open").await?;
+    driver.snapshot("window-menu-titlebar").await?;
 
     driver.wait_count(MAXIMIZE, 1).await?;
     driver.wait_count(FLOAT, 1).await?;
@@ -336,42 +339,141 @@ pub async fn the_window_menu_is_reached_from_the_window_bar(
     driver.wait_count(".window-maximized", 1).await?;
     driver.wait_count(MENU, 0).await?;
 
-    driver
-        .press_nth(&format!("{MIX} [data-test='window-maximize']"), 0)
-        .await?;
+    let maximize = format!("{MIX} [data-test='window-maximize']");
+
+    driver.press_nth(&maximize, 0).await?;
     driver.wait_count(".window-maximized", 0).await?;
+
+    driver.press_key_on(&maximize, "ContextMenu").await?;
+    driver.wait_count(MENU, 1).await?;
+    menu_hangs_under(driver, &maximize).await?;
+    driver.close_menu().await?;
 
     driver.add_mixer().await?;
     driver.wait_count(TABS, 2).await?;
 
-    driver.press_nth(&bar_menu, 0).await?;
+    let tab = format!("{TABS}:not(.active)");
+
+    driver.press_key_on(&tab, "ContextMenu").await?;
     driver.wait_count(MENU, 1).await?;
+    menu_hangs_under(driver, &tab).await?;
+    driver.snapshot("window-menu-tab-key").await?;
     driver.wait_count(OTHERS, 1).await?;
     driver.press_nth(OTHERS, 0).await?;
     driver.wait_count(MENU, 0).await?;
     driver.wait_count(TABS, 0).await?;
 
+    Ok(())
+}
+
+/// That the one menu that is up hangs below `from`, which is where a menu put
+/// up by the keyboard belongs: there is no pointer for it to stand at.
+async fn menu_hangs_under(driver: &TestDriver, from: &str) -> Result<()> {
+    let anchor = driver.find_one_by(from).await?.rect().await?;
+    let menu = driver.find_one_by(MENU).await?.rect().await?;
+
+    ensure!(
+        menu.y >= anchor.y + anchor.height - 1.0
+            && menu.x < anchor.x + anchor.width
+            && menu.x + menu.width > anchor.x,
+        "the menu put up by the key on {from} stands at {},{} {}x{}, not under it at {},{} {}x{}",
+        menu.x,
+        menu.y,
+        menu.width,
+        menu.height,
+        anchor.x,
+        anchor.y,
+        anchor.width,
+        anchor.height
+    );
+
+    Ok(())
+}
+
+/// **A window whose page stands no menus wears no bar at all**, and one whose
+/// page does wears it as before. The tab that is up stands on the bar's colour
+/// when there is one, so with none it takes the page's instead.
+///
+/// Which windows those are is read off the page rather than listed here: a
+/// page's menus come and go with what it is showing, and a window added later
+/// has to fall on the right side of this without being named. So every window
+/// in the box is raised in turn and asked the same question, and the run has
+/// to have met both kinds for the answer to mean anything.
+#[tracing::instrument(skip_all)]
+pub async fn a_window_with_no_menus_wears_no_bar(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
     driver.open_window("toolbar-controllers").await?;
     driver.wait_count(CONTROLLERS, 1).await?;
-    driver
-        .wait_count(&format!("{CONTROLLERS} {BAR_MENU}"), 1)
-        .await?;
-    driver
-        .wait_count(&format!("{CONTROLLERS} {PAGE_BAR}"), 0)
-        .await?;
 
     let narrow = driver.find_one_by(CONTROLLERS).await?;
     driver.set_style(&narrow, "width", "320px").await?;
     driver.set_style(&narrow, "flex", "0 0 320px").await?;
 
-    driver.snapshot("window-bar-docked-closed").await?;
-    driver
-        .press_nth(&format!("{CONTROLLERS} {BAR_MENU}"), 0)
-        .await?;
-    driver.wait_count(MENU, 1).await?;
-    driver.snapshot("window-bar-docked-open").await?;
+    driver.snapshot("window-bar-docked").await?;
+
+    let mut kinds = (0, 0);
+
+    for key in driver.find_all_attrs(TABS, "data-tab").await? {
+        driver.raise_tab_key(&key).await?;
+
+        let window = format!("[data-window='{key}']");
+        driver.wait_count(&window, 1).await?;
+
+        if band_is_empty(driver, &window).await? {
+            let tab = driver
+                .find_one_by(&format!("{window} .window-tabs > .tab.active"))
+                .await?
+                .css("background-color")
+                .await?;
+            let page = driver
+                .find_one_by(&format!("{window} {WINDOW_PANEL}"))
+                .await?
+                .css("background-color")
+                .await?;
+
+            ensure!(
+                tab == page,
+                "{window}'s tab that is up stands on {tab}, but with no bar under it the page \
+                 it opens onto is {page}, so the tab reads as cut off from its window"
+            );
+
+            kinds.0 += 1;
+        } else {
+            kinds.1 += 1;
+        }
+    }
+
+    ensure!(
+        kinds.0 > 0 && kinds.1 > 0,
+        "of the windows open, {} stand no menus and {} do; both kinds are needed for this \
+         to say anything, so open a window of the missing kind here",
+        kinds.0,
+        kinds.1
+    );
 
     Ok(())
+}
+
+/// Whether `window`'s page stands no menus in its bar, having checked that the
+/// bar is drawn exactly when it does.
+async fn band_is_empty(driver: &TestDriver, window: &str) -> Result<bool> {
+    let band = format!("{window} {WINDOW_BAND}");
+    let menus = driver
+        .count(format!("{band} > .window-bar-menus > *").as_str())
+        .await?;
+    let shown = driver.find_one_by(&band).await?.css("display").await?;
+
+    ensure!(
+        (menus == 0) == (shown == "none"),
+        "{window}'s bar stands {menus} menus from its page and is drawn as {shown:?}; a bar \
+         is drawn exactly when its page stands something in it"
+    );
+
+    Ok(menus == 0)
 }
 
 /// **A raise that raises nothing says so, and names the tabs it did find.**
@@ -693,7 +795,9 @@ const SLACK: i64 = 2;
 /// is blank, and the mixer's first body row crosses a strip's head a hundred
 /// columns in while every strip below it starts at the page's own inset.
 ///
-/// Both insets are counted from the window's own left edge, so the two are
+/// A window whose page stands no menus has no band drawn at all, so there is
+/// nothing to line up; that is checked instead, by [`band_is_empty`].
+///
 /// Both insets are counted from the window's own left edge, so the two are
 /// comparable and the numbers are small enough to read. An inset of a single
 /// column cannot be told from none, since a row's ground is read at the column
@@ -708,6 +812,17 @@ async fn edges(
     theme: &str,
     width: &str,
 ) -> Result<()> {
+    if band_is_empty(driver, window).await? {
+        tracing::info!(
+            window = name,
+            theme,
+            width,
+            "No band drawn, since the page stands no menus in it"
+        );
+
+        return Ok(());
+    }
+
     let frame_of = driver
         .find_one_by(&format!("{window} {WINDOW_PANEL}"))
         .await?;
@@ -1199,9 +1314,9 @@ pub async fn a_help_bubble_is_held_inside_the_window_that_raised_it(
     Ok(())
 }
 
-/// The two buttons in a strip settings window's band that show words -- the
-/// page's File menu and the window's own -- and one that shows none.
-const SHOWS_WORDS: [&str; 2] = ["config-file", "window-bar-menu"];
+/// The button in a strip settings window's band that shows words -- the
+/// page's File menu -- and one that shows none.
+const SHOWS_WORDS: [&str; 1] = ["config-file"];
 const SHOWS_NO_WORDS: &str = "config-related-raw";
 
 /// **A band button is named by the words it shows, and only a bare glyph is
@@ -1448,7 +1563,7 @@ const TITLE_BUTTON: &str = ".window-title .window-btn";
 /// band's gap the title's, and the band's words smaller than the page's.
 ///
 /// A strip's settings is the densest band there is, and at the width a
-/// docked window stands at it used to wrap its window menu onto a line of
+/// docked window stands at it used to wrap its last menu onto a line of
 /// its own. It is the one frame where the tighter scale is the difference
 /// between one line and two, so that is asked of it by position.
 #[tracing::instrument(skip_all)]
@@ -1950,7 +2065,7 @@ const MENU_ROW: &str = "menu:not(.page-menu) menu-item:not(.menu-form)";
 /// rows than the button that opened it, and pickers and entity rows stood two
 /// further row heights of their own. The menus are all one element under one
 /// set of rules now, so this opens one of each kind that a mixing session has
-/// at hand -- a window's own menu from its band, a strip's right-click menu,
+/// at hand -- a window's own menu from its titlebar, a strip's right-click menu,
 /// and a picker from a page -- and asks every row of each for the band's text
 /// and the band button's height.
 ///
@@ -1968,13 +2083,15 @@ pub async fn every_menu_speaks_at_the_bands_size(
     let band = driver.find_one_by(&format!("{MIX} {WINDOW_BAND}")).await?;
     let band_text = band.css("font-size").await?;
     let band_button = driver
-        .find_one_by(&format!("{MIX} {BAR_MENU}"))
+        .find_first(&format!("{MIX} {WINDOW_BAND} .related-button"))
         .await?
         .rect()
         .await?
         .height;
 
-    driver.press_nth(&format!("{MIX} {BAR_MENU}"), 0).await?;
+    driver
+        .context_press_nth(&format!("{MIX} {TITLE}"), 0)
+        .await?;
     driver.wait_count(MAXIMIZE, 1).await?;
     menu_rows_stand_on_the_band(driver, "a window's menu", &band_text, band_button).await?;
     driver.close_menu().await?;

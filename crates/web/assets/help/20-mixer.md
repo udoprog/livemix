@@ -38,9 +38,9 @@ In a strip's menu, **Links in** and **Links out** open Routing.
 ## Related windows
 
 A settings window offers the same destinations as the strip's menu, as a row of
-square buttons at its top. The row starts with the window's **File** menu and
-ends with its **Window** menu; a small arrow after a name means it opens a menu.
-Hovering any button says what it does.
+square buttons at its top. The row starts with the window's **File** menu; a
+small arrow after a name means it opens a menu. Hovering any button says what
+it does.
 
 ```livemix
 related-toolbar

@@ -240,10 +240,8 @@ pub(crate) struct RelatedToolbarProps {
     #[prop_or_default]
     pub(crate) host: BarHost,
     /// A place inside this row for buttons drawn somewhere else: what a
-    /// window's chrome leaves for its page's menus, so the two stand in the
-    /// one band. It comes before the items, so a page's own menus read first
-    /// and the window's own menu stands after them, the way a desktop
-    /// program's menu bar ends rather than begins with Window.
+    /// window's chrome leaves for its page's menus, so they stand in the
+    /// window's band. It comes before the items.
     #[prop_or_default]
     pub(crate) slot: Option<Html>,
 }

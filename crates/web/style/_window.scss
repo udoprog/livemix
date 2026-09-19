@@ -302,6 +302,17 @@ $resize-cursors: (
     background: $background-color;
 }
 
+.window-panel > .related-toolbar:not(:has(> .window-bar-menus > *)) {
+    display: none;
+}
+
+.window-panel:not(:has(> .related-toolbar > .window-bar-menus > *))
+    > .window-title
+    .window-tabs
+    > .tab.active {
+    background: $input-background-color;
+}
+
 .window-bar-menus {
     display: contents;
 }

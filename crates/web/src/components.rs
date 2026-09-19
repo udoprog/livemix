@@ -213,7 +213,7 @@ mod reset_button;
 pub(crate) use self::reset_button::reset_button;
 
 mod readout;
-pub(crate) use self::readout::PressReadout;
+pub(crate) use self::readout::{PressReadout, menu_key};
 
 mod related_toolbar;
 pub(crate) use self::related_toolbar::{BarHost, RelatedItem, RelatedToolbar};

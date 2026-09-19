@@ -673,9 +673,9 @@ fn CompressorDemo() -> Html {
 }
 
 /// The band of a settings window, standing on the same desk as the vocal
-/// channel's would: the File menu it opens with, a few of the squares for
-/// what is related to the channel, and the window's own Window menu it ends with, so
-/// a reader meets the same row here as in the window. The presses are
+/// channel's would: the File menu it opens with and a few of the squares for
+/// what is related to the channel, so a reader meets the same row here as in
+/// the window. The presses are
 /// readouts only - a demo window cannot open another window or a menu - so
 /// pressing one lights it and says what it is for, which is what a demo
 /// teaches without pretending. Stacks the toolbar over the line naming what
@@ -729,12 +729,6 @@ fn RelatedToolbarDemo() -> Html {
             "demo-related-rules",
             "bolt",
             l10n.msg("config-related-rules-hint", &noun).into(),
-        ),
-        menu(
-            "demo-related-window",
-            "window",
-            "window-menu",
-            l10n.text("window-menu-hint"),
         ),
     ];
 

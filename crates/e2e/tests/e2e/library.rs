@@ -29,7 +29,7 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
 
-    // One band, the window's own, with File standing in it ahead of Window.
+    // One band, the window's own, with File standing in it.
     driver
         .wait_count(&format!("{LIBRARY_WINDOW} .related-toolbar"), 1)
         .await?;

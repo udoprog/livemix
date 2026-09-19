@@ -71,7 +71,9 @@ pub(crate) fn press_readout(props: &Props) -> Html {
     }
 }
 
-fn menu_key(key: &str, shift: bool, other_modifier: bool) -> bool {
+/// Whether a key press is the keyboard's way of asking for a context menu:
+/// the menu key, or Shift+F10, with no other modifier held.
+pub(crate) fn menu_key(key: &str, shift: bool, other_modifier: bool) -> bool {
     !other_modifier && (key == "ContextMenu" || key == "F10" && shift)
 }
 

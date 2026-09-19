@@ -9,15 +9,13 @@ use super::{
     MidiMonitor, Mix, MixSettings, MouseEvent, Msg, Plugins, Press, Raw, Rc, RelatedItem,
     RelatedToolbar, ResizeEdges, Routing, Rta, Rules, SECONDARY_BUTTON, SessionConfig, SessionId,
     Settings, StripKey, Surface, SurfaceSettings, Tracks, Window, WindowKind, WindowManager, args,
-    classes, controllers, html, nodes,
+    classes, controllers, html, menu_key, nodes,
 };
 
 impl WindowManager {
-    /// The window's own menu, reached from the Window button in the window's
-    /// bar, or put up by a right-click on its titlebar or on a tab naming it.
-    ///
-    /// Opened from the bar it hangs under the button that opened it; opened by
-    /// a right-click it stands where the click landed. Same rows either way.
+    /// The window's own menu, put up by a right-click on its titlebar or on a
+    /// tab naming it, or by the menu key pressed on either. It stands where
+    /// the click landed, or under whatever held the focus for the key.
     pub(super) fn window_menu(&self, ctx: &Context<Self>) -> Option<Html> {
         let Some((id, at)) = self.window_menu else {
             return None;
@@ -107,8 +105,7 @@ impl WindowManager {
                 key="context-menu"
                 icon={kind.icon()}
                 prompt={self.window_title(kind)}
-                at={at}
-                anchor={self.menu_ref(id)}
+                at={Some(at)}
                 on_close={link.callback(|()| Msg::HideWindowMenu)}
             >
                 <menu-group>
@@ -126,23 +123,22 @@ impl WindowManager {
     }
 
     /// **The window's bar**: the one band under the titlebar carrying every
-    /// menu that belongs to this window. The Window menu, which is the same in
-    /// all of them, is drawn here. A page with menus of its own portals them
-    /// into the place this leaves at [`WindowManager::bar_host`], where they
-    /// stand ahead of Window in this same band rather than in a second band
-    /// directly under it -- every menu in both belonged to the same window,
-    /// and one band is what a reader was being shown two of.
+    /// menu that belongs to this window. The chrome draws the band and leaves
+    /// a place in it at [`WindowManager::bar_host`] for a page to portal its
+    /// menus into, so a page's menus stand in the window's chrome rather than
+    /// in a second band inside the page.
     ///
-    /// Every window already had this menu and almost nobody could find it: it
-    /// answered a right-click on the titlebar and nothing else. A desktop
-    /// program puts the same commands in a named menu somebody can read, and
-    /// this is where livemix puts them.
+    /// The chrome puts nothing of its own in the band: everything the window's
+    /// own menu offers is a titlebar button or a right-click away. So a page
+    /// that stands no menus leaves the band empty, and the stylesheet puts no
+    /// empty strip up for it. That is decided by what the page actually
+    /// portaled rather than by the window's kind, since a page's menus can come
+    /// and go with what it is showing.
     ///
     /// The bar is drawn here, with the window's chrome, rather than by the
     /// window's page. A page is portaled into a host this function only leaves
     /// a place for, so chrome cannot reach into it; and a page that scrolls
-    /// would carry its own bar away from the window the bar is about. Drawing
-    /// it here is also what gives a bar to the windows whose page stands none.
+    /// would carry its own bar away from the window the bar is about.
     ///
     /// That is why a page's menus come up to the band rather than the band
     /// going down into the page: the place left for them is a plain element
@@ -157,8 +153,8 @@ impl WindowManager {
     /// ground, and the padding is reached back out of the page's own by
     /// `--window-bleed`, which is not set out here and so falls to nothing. It
     /// is given the window body's own inset instead, which is where every
-    /// page's content starts, so the button lines up with the first square of
-    /// whatever the page stands directly beneath it.
+    /// page's content starts, so the first button lines up with the first
+    /// square of whatever the page stands directly beneath it.
     ///
     /// That alignment holds only while no page pads itself on top of that
     /// inset, and a page that does cannot be followed from out here: the band
@@ -170,25 +166,12 @@ impl WindowManager {
     /// tour and fails with the two figures side by side when they part, which
     /// is how a page rule that moves its own content inline is heard about now
     /// rather than by somebody reading a screenshot.
-    fn window_bar(&self, ctx: &Context<Self>, id: api::WindowId) -> Html {
-        let items = vec![RelatedItem {
-            test: "window-bar-menu",
-            icon: "window",
-            tooltip: self.l10n.text("window-menu-hint"),
-            label: Some(self.l10n.text("window-menu")),
-            opens: true,
-            node_ref: self.menu_ref(id),
-            onpress: ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::OpenWindowMenu(id)),
-            ..Default::default()
-        }];
-
+    fn window_bar(&self, id: api::WindowId) -> Html {
         html! {
             <RelatedToolbar
                 label={self.l10n.text("window-bar-label")}
                 slot={Html::VRef(self.bar_host(id).into())}
-                {items}
+                items={Vec::new()}
             />
         }
     }
@@ -417,6 +400,10 @@ impl WindowManager {
             Msg::DragStart(id, DragFrom::Titlebar, e)
         });
 
+        let on_menu_key = link.batch_callback(move |e: KeyboardEvent| {
+            take_menu_key(&e).then(|| Msg::WindowMenuKey(id, e))
+        });
+
         let on_aux_close = link.batch_callback(move |e: MouseEvent| {
             (e.button() == MIDDLE_BUTTON).then(|| {
                 e.prevent_default();
@@ -547,6 +534,7 @@ impl WindowManager {
                         oncontextmenu={link.callback(move |e: MouseEvent| {
                             Msg::ShowWindowMenu(id, e)
                         })}
+                        onkeydown={on_menu_key}
                         onmouseup={on_release}
                     >
                         {title}
@@ -588,7 +576,7 @@ impl WindowManager {
                             {close}
                         </span>
                     </row>
-                    {self.window_bar(ctx, id)}
+                    {self.window_bar(id)}
                     {Html::VRef(self.body_host(id).into())}
                     {resize_handles}
                 </column>
@@ -1020,6 +1008,10 @@ impl WindowManager {
             let onrelease = ctx.link().callback(|_: MouseEvent| Msg::DragEnd(true));
 
             let onkeydown = ctx.link().batch_callback(move |e: KeyboardEvent| {
+                if take_menu_key(&e) {
+                    return Some(Msg::WindowMenuKey(id, e));
+                }
+
                 matches!(e.key().as_str(), "Enter" | " ").then(|| {
                     e.prevent_default();
                     Msg::Focus(id)
@@ -1101,4 +1093,23 @@ impl WindowManager {
             </row>
         })
     }
+}
+
+/// Whether a key press on a titlebar or a tab asks for the window's menu, the
+/// keyboard's way to what a right-click there puts up.
+/// A press that does is taken here, so a tab's press never also reaches the
+/// titlebar around it.
+fn take_menu_key(e: &KeyboardEvent) -> bool {
+    let menu = menu_key(
+        &e.key(),
+        e.shift_key(),
+        e.ctrl_key() || e.alt_key() || e.meta_key(),
+    );
+
+    if menu {
+        e.prevent_default();
+        e.stop_propagation();
+    }
+
+    menu
 }

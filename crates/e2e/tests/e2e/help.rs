@@ -1388,10 +1388,9 @@ const RELATED_PRESSED: &str = "[data-test='help-body'] .help-demo[data-demo='rel
 
 /// **The related-things toolbar is the real component, standing as a real
 /// settings window's band does, and a press answers with what the button is
-/// for.** The band opens with the File menu and ends with the Window menu,
-/// each wearing its name and a caret, with three squares between them; each
-/// carries the same words a real window's button carries, and pressing one
-/// says them back.
+/// for.** The band opens with the File menu, wearing its name and a caret,
+/// with three squares after it; each carries the same words a real window's
+/// button carries, and pressing one says them back.
 #[tracing::instrument(skip_all)]
 pub async fn a_settings_windows_toolbar_stands_in_the_manual(
     driver: &mut TestDriver,
@@ -1410,11 +1409,11 @@ pub async fn a_settings_windows_toolbar_stands_in_the_manual(
 
     driver.wait_texts(TITLE, ["The mixer"]).await?;
     driver.wait_count(RELATED_DEMO, 1).await?;
-    driver.wait_count(RELATED_BUTTON, 5).await?;
+    driver.wait_count(RELATED_BUTTON, 4).await?;
     driver.wait_count(RELATED_SQUARE, 3).await?;
 
-    // A real band begins with the page's own menu and ends with the window's,
-    // and every menu in it wears a caret, so the picture does too.
+    // A real band begins with the page's own menu, and every menu in it wears
+    // a caret, so the picture does too.
     let order = driver.find_all_attrs(RELATED_BUTTON, "data-test").await?;
     let menus = driver
         .find_all_attrs(
@@ -1430,13 +1429,12 @@ pub async fn a_settings_windows_toolbar_stands_in_the_manual(
         .await?;
 
     ensure!(
-        order.first().map(String::as_str) == Some("demo-related-file")
-            && order.last().map(String::as_str) == Some("demo-related-window"),
-        "the manual's band does not run from the File menu to the Window menu: {order:?}"
+        order.first().map(String::as_str) == Some("demo-related-file"),
+        "the manual's band does not open with the File menu: {order:?}"
     );
     ensure!(
-        menus == ["demo-related-file", "demo-related-window"],
-        "the manual's band opens menus from {menus:?}, not from File and Window"
+        menus == ["demo-related-file"],
+        "the manual's band opens menus from {menus:?}, not from File alone"
     );
     ensure!(
         careted == menus,
