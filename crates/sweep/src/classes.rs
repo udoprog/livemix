@@ -37,11 +37,6 @@ const ALLOWED: &[(&str, &str)] = &[
          beside it",
     ),
     (
-        "form-actions",
-        "the only class on its element (`settings.rs`), so the name is the \
-         element's identity rather than a spare word",
-    ),
-    (
         "open",
         "a test hook: `dsp.rs` counts `.expander.open` at 0, 1 and 2",
     ),

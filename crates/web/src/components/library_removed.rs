@@ -1,0 +1,340 @@
+//! **The Library's Removed view**, its trash: every recording removed from the
+//! Library, and any an earlier desk moved into the takes folder's `removed`
+//! folder. Each can be restored or deleted from the disk for good, one at a
+//! time or as a selection, and the whole list emptied; deleting always asks
+//! first, since it cannot be undone.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use web_sys::MouseEvent;
+use yew::prelude::*;
+
+use crate::Global;
+use crate::components::Confirm;
+use crate::components::moment::when;
+use crate::components::settings::size;
+use crate::ctx::link_ctx;
+use crate::l10n::{L10n, args};
+use crate::ui::{ProblemMark, TakeFolder, TakeLocation};
+
+#[derive(Properties, PartialEq)]
+pub(crate) struct Props {
+    /// Back to the recordings.
+    pub(crate) onback: Callback<()>,
+    /// Something was restored or deleted, so the Library is read again.
+    pub(crate) onchanged: Callback<()>,
+}
+
+/// What a delete is about to reach.
+#[derive(Clone, PartialEq)]
+pub(crate) enum Deleting {
+    Picked(Vec<String>),
+    All,
+}
+
+pub(crate) enum Msg {
+    SetL10n(L10n),
+    Takes(api::RetiredTakesResponse),
+    Pick(String, bool),
+    Restore(String),
+    ArmDelete(Option<Deleting>),
+    Delete,
+    Answered(String, api::RetiredTakeResponse),
+    Emptied,
+}
+
+pub(crate) struct LibraryRemoved {
+    global: Global,
+    _global_handle: Option<ContextHandle<Global>>,
+    l10n: L10n,
+    _l10n_handle: Option<ContextHandle<L10n>>,
+    takes: Option<Rc<Vec<api::RetiredTake>>>,
+    picked: HashSet<String>,
+    deleting: Option<Deleting>,
+    problems: HashMap<String, &'static str>,
+    anchor: NodeRef,
+}
+
+impl LibraryRemoved {
+    fn ask(&self, ctx: &Context<Self>) {
+        self.global.retired_takes(ctx.link().callback(Msg::Takes));
+    }
+
+    /// The files an action on `file` reaches: every picked one when it is
+    /// among them, and that one alone when it is not.
+    fn acting_on(&self, file: &str) -> Vec<String> {
+        match self.picked.contains(file) {
+            true => self.picked.iter().cloned().collect(),
+            false => vec![file.to_owned()],
+        }
+    }
+}
+
+fn refusal_key(refusal: api::ActionRefusal) -> &'static str {
+    match refusal {
+        api::ActionRefusal::Missing => "retired-error-missing",
+        api::ActionRefusal::Busy => "retired-error-busy",
+        _ => "retired-error-failed",
+    }
+}
+
+/// A file's name without its folder or its ending, which is how the Library
+/// names a recording.
+fn shown(file: &str) -> &str {
+    let name = file.rsplit_once('/').map_or(file, |(_, name)| name);
+
+    match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => name,
+    }
+}
+
+impl Component for LibraryRemoved {
+    type Message = Msg;
+    type Properties = Props;
+
+    fn create(ctx: &Context<Self>) -> Self {
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
+
+        let removed = Self {
+            global,
+            _global_handle,
+            l10n,
+            _l10n_handle,
+            takes: None,
+            picked: HashSet::new(),
+            deleting: None,
+            problems: HashMap::new(),
+            anchor: NodeRef::default(),
+        };
+
+        removed.ask(ctx);
+        removed
+    }
+
+    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+        match msg {
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                true
+            }
+            Msg::Takes(response) => {
+                let takes = Rc::new(response.takes);
+                self.picked
+                    .retain(|file| takes.iter().any(|take| &take.file == file));
+                self.takes = Some(takes);
+                true
+            }
+            Msg::Pick(file, toggle) => {
+                if toggle {
+                    if !self.picked.remove(&file) {
+                        self.picked.insert(file);
+                    }
+                } else {
+                    self.picked.clear();
+                    self.picked.insert(file);
+                }
+                true
+            }
+            Msg::Restore(file) => {
+                for file in self.acting_on(&file) {
+                    let global = self.global.clone();
+                    let restored = file.clone();
+
+                    let done = ctx
+                        .link()
+                        .callback(move |response: api::RetiredTakeResponse| {
+                            if response.refusal.is_none()
+                                && let Some(id) = global
+                                    .recordings()
+                                    .borrow()
+                                    .values()
+                                    .find(|recording| recording.file == restored)
+                                    .map(|recording| recording.id)
+                            {
+                                global.clear_recording_problem(id);
+                            }
+
+                            Msg::Answered(restored.clone(), response)
+                        });
+
+                    self.global.restore_retired_take(file, done);
+                }
+
+                self.picked.clear();
+                true
+            }
+            Msg::ArmDelete(deleting) => {
+                self.deleting = deleting;
+                true
+            }
+            Msg::Delete => {
+                match self.deleting.take() {
+                    Some(Deleting::Picked(files)) => {
+                        for file in files {
+                            let deleted = file.clone();
+                            let done = ctx
+                                .link()
+                                .callback(move |response| Msg::Answered(deleted.clone(), response));
+                            self.global.remove_retired_take(file, done);
+                        }
+                    }
+                    Some(Deleting::All) => {
+                        self.global
+                            .remove_retired_takes(ctx.link().callback(|_| Msg::Emptied));
+                    }
+                    None => return false,
+                }
+
+                self.picked.clear();
+                true
+            }
+            Msg::Answered(file, response) => {
+                match response.refusal {
+                    Some(refusal) => {
+                        self.problems.insert(file, refusal_key(refusal));
+                    }
+                    None => {
+                        self.problems.remove(&file);
+                    }
+                }
+
+                ctx.props().onchanged.emit(());
+                self.ask(ctx);
+                true
+            }
+            Msg::Emptied => {
+                ctx.props().onchanged.emit(());
+                self.ask(ctx);
+                true
+            }
+        }
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        let takes = self.takes.clone().unwrap_or_default();
+
+        let confirm = self.deleting.clone().map(|deleting| {
+            let prompt = match &deleting {
+                Deleting::Picked(files) if files.len() == 1 => self
+                    .l10n
+                    .msg("retired-remove-prompt", &args([("name", shown(&files[0]))])),
+                Deleting::Picked(files) => self.l10n.msg(
+                    "library-removed-delete-many-prompt",
+                    &args([("count", files.len())]),
+                ),
+                Deleting::All => self
+                    .l10n
+                    .msg("retired-remove-all-prompt", &args([("count", takes.len())])),
+            };
+
+            html! {
+                <Confirm
+                    {prompt}
+                    cost={self.l10n.text("retired-remove-cost")}
+                    action={self.l10n.text(match deleting {
+                        Deleting::All => "retired-remove-all-action",
+                        Deleting::Picked(_) => "retired-remove-action",
+                    })}
+                    anchor={self.anchor.clone()}
+                    onconfirm={link.callback(|()| Msg::Delete)}
+                    oncancel={link.callback(|()| Msg::ArmDelete(None))}
+                    test="library-removed-confirm"
+                />
+            }
+        });
+
+        let rows = takes.iter().map(|take| {
+            let file = take.file.clone();
+            let picked = self.picked.contains(&file);
+
+            let onpick = {
+                let file = file.clone();
+                link.callback(move |event: MouseEvent| {
+                    Msg::Pick(file.clone(), event.ctrl_key() || event.meta_key())
+                })
+            };
+
+            let restore = {
+                let file = file.clone();
+                link.callback(move |_: MouseEvent| Msg::Restore(file.clone()))
+            };
+
+            let delete = {
+                let files = self.acting_on(&file);
+                link.callback(move |_: MouseEvent| {
+                    Msg::ArmDelete(Some(Deleting::Picked(files.clone())))
+                })
+            };
+
+            let pass = self.l10n.text(match take.pass {
+                api::RetiredPass::Startup => "retired-pass-startup",
+                api::RetiredPass::AfterRecording => "retired-pass-after-recording",
+                api::RetiredPass::Forgotten => "retired-pass-forgotten",
+                api::RetiredPass::LibraryRemoved => "retired-pass-library-removed",
+            });
+
+            let restore_label = self.l10n.text(match take.pass {
+                api::RetiredPass::LibraryRemoved => "retired-restore-library-action",
+                _ => "retired-restore-action",
+            });
+
+            html! {
+                <div class={classes!("library-removed-row", picked.then_some("selected"))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
+                    <button type="button" class="library-removed-name" data-test="library-removed-name" title={take.path.clone()} onclick={onpick}>
+                        <span class="library-recording-name">{shown(&file)}</span>
+                        <span class="library-removed-meta">
+                            {pass}{" \u{b7} "}{when(take.at * 1000, self.l10n.text("retired-when-unknown"))}{" \u{b7} "}{size(take.bytes)}
+                        </span>
+                    </button>
+                    if let Some(key) = self.problems.get(&file) {
+                        <ProblemMark message={self.l10n.text(key)} test="library-removed-problem" />
+                    }
+                    <TakeLocation
+                        path={AttrValue::from(take.path.clone())}
+                        folder={TakeFolder::Retired}
+                        copy_test="library-removed-copy-path"
+                        reveal_test="library-removed-reveal"
+                    />
+                    <button type="button" class="btn" data-test="library-removed-restore" title={restore_label.clone()} aria-label={restore_label} onclick={restore}>
+                        <icon name="arrow-uturn-left" />
+                    </button>
+                    <button type="button" class="btn btn-danger" data-test="library-removed-delete" title={self.l10n.text("retired-remove-action")} aria-label={self.l10n.text("retired-remove-action")} onclick={delete}>
+                        <icon name="x-circle" />
+                    </button>
+                </div>
+            }
+        });
+
+        html! {
+            <section class="library-removed" data-test="library-removed">
+                <div class="library-removed-heading">
+                    <button type="button" class="btn" data-test="library-removed-back" title={self.l10n.text("library-removed-back")} aria-label={self.l10n.text("library-removed-back")} onclick={ctx.props().onback.reform(|_: MouseEvent| ())}>
+                        <icon name="arrow-left" />
+                    </button>
+                    <icon name="trash" class="library-removed-glyph" aria-hidden="true" />
+                    <strong class="library-removed-title">{self.l10n.text("library-removed")}</strong>
+                    <span class="folder-count">{takes.len()}</span>
+                    if !takes.is_empty() {
+                        <button type="button" ref={self.anchor.clone()} class="btn btn-danger" data-test="library-removed-empty" onclick={link.callback(|_: MouseEvent| Msg::ArmDelete(Some(Deleting::All)))}>
+                            <icon name="x-circle" />
+                            <span>{self.l10n.text("library-removed-empty")}</span>
+                        </button>
+                    }
+                </div>
+                <p class="library-removed-hint">{self.l10n.text("library-removed-hint")}</p>
+                {for confirm}
+                if takes.is_empty() {
+                    if self.takes.is_some() {
+                        <p class="folder-empty" data-test="library-removed-none">{self.l10n.text("retired-none")}</p>
+                    }
+                } else {
+                    <div class="library-removed-list">{for rows}</div>
+                }
+            </section>
+        }
+    }
+}

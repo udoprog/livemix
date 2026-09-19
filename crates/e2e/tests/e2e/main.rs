@@ -71,6 +71,7 @@ mod keys;
 mod language;
 mod library;
 mod library_disk;
+mod library_removed;
 mod library_scan;
 mod logs;
 mod matrix;
@@ -346,9 +347,6 @@ e2e::harness! {
         solo_listening_settings_persist_without_retired_modes,
         solo_explains_whether_it_can_be_heard_as_monitors_change,
         every_settings_page_is_read_in_a_dock(graph),
-        the_set_aside_takes_are_listed_and_say_so_when_there_are_none,
-        a_set_aside_take_is_listed_with_the_way_to_remove_it(retired),
-        a_set_aside_take_is_put_back_onto_a_lane(retired),
         a_satellite_is_stored_and_waits_for_a_restart,
         a_note_keeps_its_paragraph_behind_the_mark,
         a_binary_setting_is_one_button_that_says_its_state,
@@ -711,6 +709,10 @@ e2e::harness! {
     library_disk::{
         library_folders_and_names_are_the_takes_folders_own,
         a_folder_is_made_inside_a_folder_from_its_own_button,
+    },
+    library_removed::{
+        a_set_aside_take_is_listed_in_removed_and_put_back_onto_a_lane(retired),
+        recordings_are_deleted_from_the_disk_from_the_library,
     },
     library_scan::{
         a_recording_dropped_into_the_takes_folder_is_found_on_refresh,

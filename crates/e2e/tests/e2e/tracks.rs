@@ -1776,7 +1776,7 @@ pub async fn a_takes_file_going_while_the_desk_runs_marks_it_broken(
         "the take's mark does not say its file is missing: {reason:?}"
     );
     ensure!(
-        !reason.contains("retired list"),
+        !reason.contains("Removed in the library"),
         "a file gone from the takes folder reads as a removed recording: {reason:?}"
     );
     driver.close_menu().await?;
@@ -11582,25 +11582,26 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
     driver.wait_count(TAKE_PROBLEM, 1).await?;
     let reason = driver.find_one_by(TAKE_PROBLEM).await?.text().await?;
     ensure!(
-        reason.contains("retired list"),
+        reason.contains("Removed in the library"),
         "the take's mark reads as a plain missing file rather than naming \
-         the retired list a removed recording is actually found in: {reason:?}"
+         the Removed list a removed recording is actually found in: {reason:?}"
     );
     driver.close_menu().await?;
 
-    // Restored from the same retired list the mark just named: the mark
-    // clears, since restoring is exactly what it said would fix this.
-    const SETTINGS_ENTRY: &str = "toolbar-settings";
-    const SETTINGS_TAB: &str = "settings-tab";
-    const RETIRED_PAGE: &str = "retired";
-    const RETIRED_ROW: &str = "[data-test='retired-row']";
-    const RETIRED_RESTORE: &str = "[data-test='retired-restore']";
-
-    driver.open_window(SETTINGS_ENTRY).await?;
-    driver.choose(SETTINGS_TAB, RETIRED_PAGE).await?;
-    driver.wait_count(RETIRED_ROW, 1).await?;
-    driver.find_one_by(RETIRED_RESTORE).await?.click().await?;
-    driver.wait_count(RETIRED_ROW, 0).await?;
+    // Restored from the Library's Removed list the mark just named: the
+    // mark clears, since restoring is exactly what it said would fix this.
+    driver
+        .press_nth("[data-test='library-removed-open']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-removed-row']", 1)
+        .await?;
+    driver
+        .press_nth("[data-test='library-removed-restore']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-removed-row']", 0)
+        .await?;
 
     driver.wait_count(&format!("{TAKE}.no-audio"), 0).await?;
 

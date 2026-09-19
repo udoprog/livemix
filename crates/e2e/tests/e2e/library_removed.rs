@@ -1,0 +1,143 @@
+//! The Library's Removed view: restoring removed recordings, and deleting
+//! them from the disk, where Settings used to do it.
+
+use std::path::Path;
+
+use e2e::prelude::*;
+use livemix::Storage;
+
+const LIBRARY_ENTRY: &str = "toolbar-library";
+const LIBRARY_WINDOW: &str = "[data-window='library']";
+const LIBRARY_ROW: &str = "[data-test='library-row']";
+const REMOVED_OPEN: &str = "[data-test='library-removed-open']";
+const REMOVED_ROW: &str = "[data-test='library-removed-row']";
+const REMOVED_NONE: &str = "[data-test='library-removed-none']";
+const CONFIRM: &str = "[data-test='library-removed-confirm']";
+
+/// **A take an earlier desk set aside is listed in Removed, with where it is,
+/// and comes back onto a lane of its own when restored.**
+#[tracing::instrument(skip_all)]
+pub async fn a_set_aside_take_is_listed_in_removed_and_put_back_onto_a_lane(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    driver.press_nth(REMOVED_OPEN, 0).await?;
+    driver.wait_count(REMOVED_ROW, 1).await?;
+
+    let name = driver
+        .find_one_by("[data-test='library-removed-name']")
+        .await?;
+    let path = name.attr("title").await?;
+    ensure!(
+        path.starts_with('/') && path.ends_with(&format!("/removed/{}", Session::RETIRED)),
+        "the row does not say where the file is: {path:?}"
+    );
+
+    driver.capture_clipboard().await?;
+    driver
+        .press_nth("[data-test='library-removed-copy-path']", 0)
+        .await?;
+    driver.wait_copied(&path).await?;
+
+    driver
+        .press_nth("[data-test='library-removed-restore']", 0)
+        .await?;
+    driver.wait_count(REMOVED_ROW, 0).await?;
+    driver.wait_count(REMOVED_NONE, 1).await?;
+
+    driver.open_window("toolbar-tracks").await?;
+    driver.wait_count("[data-test='lane-head']", 1).await?;
+    driver.wait_count("[data-test='take']", 1).await?;
+
+    Ok(())
+}
+
+/// **Delete from disk works from a recording's own menu and from Removed**:
+/// a recording goes straight from the Library to deleted once confirmed, and
+/// removed ones picked together are deleted together, their files gone from
+/// the takes folder.
+#[tracing::instrument(skip_all)]
+pub async fn recordings_are_deleted_from_the_disk_from_the_library(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    let takes = Path::new(livemix::testing::TRACKS);
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    for name in ["one.wav", "two.wav", "three.wav"] {
+        session.put_take(name, 44_100, 441)?;
+    }
+
+    driver.open_library_file_menu().await?;
+    driver.press_nth("[data-test='library-refresh']", 0).await?;
+    driver.wait_count(LIBRARY_ROW, 3).await?;
+
+    let row = |name: &str| format!("{LIBRARY_ROW}[data-file='{name}']");
+
+    driver
+        .press_nth(&format!("{} [data-test='library-menu']", row("one.wav")), 0)
+        .await?;
+    driver.press_nth("[data-test='library-delete']", 0).await?;
+    driver
+        .press_nth("[data-test='library-delete-confirm']", 0)
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 2).await?;
+    driver
+        .wait_until("the first file to be deleted", async || {
+            Ok(!session.storage().exists(&takes.join("one.wav")))
+        })
+        .await?;
+
+    for name in ["two.wav", "three.wav"] {
+        driver
+            .press_nth(&format!("{} [data-test='library-menu']", row(name)), 0)
+            .await?;
+        driver.press_nth("[data-test='library-remove']", 0).await?;
+        driver
+            .press_nth("[data-test='library-remove-confirm']", 0)
+            .await?;
+    }
+
+    driver.wait_count(LIBRARY_ROW, 0).await?;
+    ensure!(
+        session.storage().exists(&takes.join("two.wav")),
+        "removing a recording took its file off the disk"
+    );
+
+    driver.press_nth(REMOVED_OPEN, 0).await?;
+    driver.wait_count(REMOVED_ROW, 2).await?;
+
+    driver
+        .press_nth("[data-test='library-removed-name']", 0)
+        .await?;
+    let second = driver
+        .find_nth("[data-test='library-removed-name']", 1)
+        .await?;
+    second.extend_click().await?;
+    driver
+        .wait_count(&format!("{REMOVED_ROW}.selected"), 2)
+        .await?;
+
+    driver
+        .press_nth("[data-test='library-removed-delete']", 0)
+        .await?;
+    driver.wait_count(CONFIRM, 1).await?;
+    driver.press_nth(CONFIRM, 0).await?;
+
+    driver.wait_count(REMOVED_ROW, 0).await?;
+    driver
+        .wait_until("both removed files to be deleted", async || {
+            let disk = session.storage();
+            Ok(!disk.exists(&takes.join("two.wav")) && !disk.exists(&takes.join("three.wav")))
+        })
+        .await?;
+
+    Ok(())
+}

@@ -133,6 +133,8 @@ pub(crate) use self::library_activity::LibraryActivity;
 
 mod library_names;
 
+mod library_removed;
+
 pub(crate) mod folders;
 
 mod projects;

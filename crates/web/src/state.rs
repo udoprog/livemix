@@ -6694,6 +6694,21 @@ impl Global {
         );
     }
 
+    /// Delete one recording's file from the disk for good, from the Library
+    /// or from among the removed.
+    #[inline]
+    pub(crate) fn delete_recording(
+        &self,
+        recording_id: RecordingId,
+        done: Callback<api::RetiredTakeResponse>,
+    ) {
+        self.retired_remove_result(
+            api::DeleteRecordingRequest { recording_id },
+            Message::RemovingRetiredTake,
+            done,
+        );
+    }
+
     /// Remove every one of them.
     #[inline]
     pub(crate) fn remove_retired_takes(&self, done: Callback<api::RetiredTakeResponse>) {

@@ -1,7 +1,6 @@
 //! The settings window: everything about livemix that is a setting rather than
 //! a mix.
 
-use std::collections::HashMap;
 use std::mem;
 use std::rc::Rc;
 
@@ -27,7 +26,7 @@ use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, BarHost,
     Choice, Confirm, EntityTable, Face, LayoutEditor, Note, Number, PageMenu, RelatedItem,
     RelatedToolbar, Select, Shortcuts, StripLayout, StripTemplate, Switch, TapSelect, TemplateView,
-    TextInput, Toggle, form, include_current, when,
+    TextInput, Toggle, form, include_current,
 };
 
 use crate::l10n::{L10n, args};
@@ -35,10 +34,7 @@ use crate::state::GlobalAutostart;
 use crate::state::Listener;
 use crate::theme::{Theme, ThemeConfig};
 use crate::toolbar::{ToolbarConfig, ToolbarItem};
-use crate::ui::{
-    ContextMenu, Help, MenuRow, OpenWindows, ProblemMark, SizeWatch, TakeFolder, TakeLocation,
-    WindowKind,
-};
+use crate::ui::{ContextMenu, Help, MenuRow, OpenWindows, SizeWatch, WindowKind};
 
 /// Which page of the settings window is showing.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
@@ -52,7 +48,6 @@ pub(crate) enum SettingsTab {
     Startup,
     Server,
     Tracks,
-    RetiredTakes,
     Appearance,
     Strips,
     Network,
@@ -60,13 +55,12 @@ pub(crate) enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 11] = [
         Self::Meters,
         Self::Analyzer,
         Self::Solo,
         Self::Audio,
         Self::Tracks,
-        Self::RetiredTakes,
         Self::Server,
         Self::Network,
         Self::Startup,
@@ -87,7 +81,6 @@ impl SettingsTab {
             Self::Server => "server-title",
             Self::Network => "network-title",
             Self::Tracks => "tracks-title",
-            Self::RetiredTakes => "retired-title",
             Self::Appearance => "appearance-title",
             Self::Strips => "strip-templates-title",
             Self::Shortcuts => "shortcuts-title",
@@ -105,7 +98,6 @@ impl SettingsTab {
             Self::Server => "server",
             Self::Network => "network",
             Self::Tracks => "tracks",
-            Self::RetiredTakes => "retired",
             Self::Appearance => "appearance",
             Self::Strips => "strip-templates",
             Self::Shortcuts => "shortcuts",
@@ -124,7 +116,6 @@ impl SettingsTab {
             Self::Server => "globe-alt",
             Self::Network => "link",
             Self::Tracks => "film",
-            Self::RetiredTakes => "trash",
             Self::Appearance => "swatch",
             Self::Strips => "view-columns",
             Self::Shortcuts => "cursor-arrow-rays",
@@ -204,19 +195,6 @@ pub(crate) enum Msg {
     OpenLogs,
     FileMenu(bool),
     ResetLayout,
-    RetiredTakes(Rc<Vec<api::RetiredTake>>, Rc<str>),
-    ArmRemoveRetired(Option<RetiredTarget>),
-    RemoveRetired(RetiredTarget),
-    RestoreRetired(String),
-    RetiredResult(String, api::RetiredTakeResponse),
-    RetiredAllResult(api::RetiredTakeResponse),
-}
-
-/// Which of the set-aside takes a removal is about.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RetiredTarget {
-    One(String),
-    All,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -279,11 +257,6 @@ pub(crate) struct Settings {
     peer_adding: bool,
     confirm_peer: Option<api::PeerId>,
     peer_anchor: NodeRef,
-    retired: Option<Rc<Vec<api::RetiredTake>>>,
-    retired_directory: Rc<str>,
-    confirm_retired: Option<RetiredTarget>,
-    retired_anchor: NodeRef,
-    retired_problems: HashMap<String, &'static str>,
     templates: TemplateView,
     _templates_handle: Option<ContextHandle<TemplateView>>,
     template_open: Option<api::StripTemplateId>,
@@ -388,11 +361,6 @@ impl Component for Settings {
             peer_draft: PeerDraft::default(),
             peer_adding: false,
             confirm_peer: None,
-            retired: None,
-            retired_directory: Rc::from(""),
-            confirm_retired: None,
-            retired_anchor: NodeRef::default(),
-            retired_problems: HashMap::new(),
             templates,
             _templates_handle,
             template_open: None,
@@ -409,11 +377,6 @@ impl Component for Settings {
     /// endpoint every time anything else on the page moved. What is compared is
     /// therefore the *change*, exactly as the inspector compares its `reveal`.
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        if ctx.props().tab != old.tab && !matches!(ctx.props().tab, SettingsTab::RetiredTakes) {
-            self.retired = None;
-            self.confirm_retired = None;
-        }
-
         if ctx.props().device != old.device
             && let Some(device) = ctx.props().device.as_deref()
         {
@@ -425,14 +388,9 @@ impl Component for Settings {
         true
     }
 
-    fn rendered(&mut self, ctx: &Context<Self>, first: bool) {
+    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
         self.size
             .measure(&self.root, ctx.link().callback(Msg::SetWidth));
-
-        if matches!(ctx.props().tab, SettingsTab::RetiredTakes) && (first || self.retired.is_none())
-        {
-            self.ask_retired(ctx);
-        }
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
@@ -942,72 +900,6 @@ impl Component for Settings {
                 props.onresetlayout.emit(());
                 false
             }
-            Msg::RetiredTakes(takes, directory) => {
-                self.retired = Some(takes);
-                self.retired_directory = directory;
-                true
-            }
-            Msg::ArmRemoveRetired(target) => {
-                self.confirm_retired = target;
-                true
-            }
-            Msg::RestoreRetired(file) => {
-                let global = self.global.clone();
-                let requested_file = file.clone();
-                let done = ctx
-                    .link()
-                    .callback(move |response: api::RetiredTakeResponse| {
-                        if response.refusal.is_some() {
-                            return Msg::RetiredResult(requested_file.clone(), response);
-                        }
-                        // The restore update is attributed to this request and
-                        // is not echoed to this browser. Clear the local mark
-                        // for the recording whose file was restored.
-                        if let Some(id) = global
-                            .recordings()
-                            .borrow()
-                            .values()
-                            .find(|recording| recording.file == requested_file)
-                            .map(|recording| recording.id)
-                        {
-                            global.clear_recording_problem(id);
-                        }
-                        Msg::RetiredResult(requested_file.clone(), response)
-                    });
-                self.global.restore_retired_take(file, done);
-                true
-            }
-            Msg::RetiredResult(file, response) => {
-                update_retired_problem(&mut self.retired_problems, &file, response.refusal);
-                self.ask_retired(ctx);
-                true
-            }
-            Msg::RetiredAllResult(response) => {
-                let _ = response;
-                self.ask_retired(ctx);
-                true
-            }
-            Msg::RemoveRetired(target) => {
-                let callback_target = target.clone();
-                let done = ctx
-                    .link()
-                    .callback(
-                        move |response: api::RetiredTakeResponse| match &callback_target {
-                            RetiredTarget::One(file) => Msg::RetiredResult(file.clone(), response),
-                            RetiredTarget::All => Msg::RetiredAllResult(response),
-                        },
-                    );
-
-                match &target {
-                    RetiredTarget::One(file) => {
-                        self.global.remove_retired_take(file.clone(), done);
-                    }
-                    RetiredTarget::All => self.global.remove_retired_takes(done),
-                }
-
-                self.confirm_retired = None;
-                true
-            }
         }
     }
 
@@ -1060,7 +952,6 @@ impl Component for Settings {
             SettingsTab::Server => self.server_page(ctx),
             SettingsTab::Network => self.network_page(ctx),
             SettingsTab::Tracks => self.tracks_page(ctx),
-            SettingsTab::RetiredTakes => self.retired_page(ctx),
             SettingsTab::Appearance => self.appearance_page(ctx),
             SettingsTab::Strips => self.strip_templates_page(ctx),
             SettingsTab::Shortcuts => html! { <Shortcuts narrow={self.narrow} /> },
@@ -1094,27 +985,6 @@ impl Component for Settings {
                 <div class="settings-page">{page}</div>
             </div>
         }
-    }
-}
-
-fn update_retired_problem(
-    map: &mut HashMap<String, &'static str>,
-    file: &str,
-    refusal: Option<api::ActionRefusal>,
-) -> bool {
-    if let Some(refusal) = refusal {
-        map.insert(file.to_owned(), retired_refusal_key(refusal))
-            .is_none()
-    } else {
-        map.remove(file).is_some()
-    }
-}
-
-fn retired_refusal_key(refusal: api::ActionRefusal) -> &'static str {
-    match refusal {
-        api::ActionRefusal::Missing => "retired-error-missing",
-        api::ActionRefusal::Busy => "retired-error-busy",
-        _ => "retired-error-failed",
     }
 }
 
@@ -2470,189 +2340,6 @@ impl Settings {
                 ), Some(link.callback(move |()| Msg::SetSoloLevel(fresh.level_db.round() as i32))))}
 
                 {self.field("solo-monitors", "solo-monitors-hint", monitors)}
-            </div>
-        }
-    }
-
-    /// Ask the server what it has set aside.
-    fn ask_retired(&self, ctx: &Context<Self>) {
-        let on_takes = ctx.link().callback(|response: api::RetiredTakesResponse| {
-            Msg::RetiredTakes(
-                Rc::new(response.takes),
-                Rc::from(response.directory.as_str()),
-            )
-        });
-
-        self.global.retired_takes(on_takes);
-    }
-
-    /// **Every recording set aside, and what set it aside.**
-    fn retired_page(&self, ctx: &Context<Self>) -> Html {
-        let link = ctx.link();
-
-        let takes = self.retired.clone().unwrap_or_default();
-        let empty = takes.is_empty();
-
-        let asked = self.retired.is_some();
-
-        let rows = takes.iter().map(|take| {
-            let file = take.file.clone();
-            let path = take.path.clone();
-            let armed = self.confirm_retired == Some(RetiredTarget::One(file.clone()));
-
-            let confirm = armed.then(|| {
-                let file = file.clone();
-
-                html! {
-                    <Confirm
-                        prompt={self.l10n.msg(
-                            "retired-remove-prompt",
-                            &args([("name", file.as_str())]),
-                        )}
-                        cost={self.l10n.text("retired-remove-cost")}
-                        action={self.l10n.text("retired-remove-action")}
-                        anchor={self.retired_anchor.clone()}
-                        onconfirm={link.callback(move |()| {
-                            Msg::RemoveRetired(RetiredTarget::One(file.clone()))
-                        })}
-                        oncancel={link.callback(|()| Msg::ArmRemoveRetired(None))}
-                        test="retired-remove-confirm"
-                    />
-                }
-            });
-
-            let arm = {
-                let file = file.clone();
-
-                link.callback(move |_: MouseEvent| {
-                    Msg::ArmRemoveRetired(Some(RetiredTarget::One(file.clone())))
-                })
-            };
-
-            let restore = {
-                let file = file.clone();
-                link.callback(move |_: MouseEvent| Msg::RestoreRetired(file.clone()))
-            };
-
-            html! {
-                <div class="entity-row" data-test="retired-row">
-                    <span class="entity-name" data-test="retired-file" title={path.clone()}>
-                        {take.file.clone()}
-                        if let Some(key) = self.retired_problems.get(&take.file) {
-                            <ProblemMark message={self.l10n.text(key)} test="retired-problem" />
-                        }
-                    </span>
-
-                    <span class="entity-cell" data-test="retired-pass">
-                        {self.l10n.text(match take.pass {
-                            api::RetiredPass::Startup => "retired-pass-startup",
-                            api::RetiredPass::AfterRecording => "retired-pass-after-recording",
-                            api::RetiredPass::Forgotten => "retired-pass-forgotten",
-                            api::RetiredPass::LibraryRemoved => "retired-pass-library-removed",
-                        })}
-                    </span>
-
-                    <span class="entity-cell" data-test="retired-when">
-                        {when(take.at * 1000, self.l10n.text("retired-when-unknown"))}
-                    </span>
-
-                    <span class="entity-cell" data-test="retired-size">{size(take.bytes)}</span>
-
-                    <span class="actions entity-actions">
-                        <TakeLocation
-                            {path}
-                            folder={TakeFolder::Retired}
-                            button_class={classes!("entity-action")}
-                            copy_test="retired-copy-path"
-                            reveal_test="retired-reveal"
-                        />
-                        <button
-                            type="button"
-                            class="entity-action"
-                            data-test="retired-restore"
-                            title={self.l10n.text(if take.pass == api::RetiredPass::LibraryRemoved {
-                                "retired-restore-library-action"
-                            } else {
-                                "retired-restore-action"
-                            })}
-                            onclick={restore}
-                        >
-                            <icon name="arrow-uturn-left" />
-                        </button>
-
-                        <button
-                            type="button"
-                            class="entity-action"
-                            data-test="retired-remove"
-                            ref={self.retired_anchor.clone()}
-                            title={self.l10n.text("retired-remove-action")}
-                            onclick={arm}
-                        >
-                            <icon name="trash" />
-                        </button>
-                    </span>
-
-                    {confirm}
-                </div>
-            }
-        });
-
-        let all_armed = self.confirm_retired == Some(RetiredTarget::All);
-
-        let confirm_all = all_armed.then(|| {
-            html! {
-                <Confirm
-                    prompt={self.l10n.msg(
-                        "retired-remove-all-prompt",
-                        &args([("count", takes.len())]),
-                    )}
-                    cost={self.l10n.text("retired-remove-cost")}
-                    action={self.l10n.text("retired-remove-all-action")}
-                    anchor={self.retired_anchor.clone()}
-                    onconfirm={link.callback(|()| Msg::RemoveRetired(RetiredTarget::All))}
-                    oncancel={link.callback(|()| Msg::ArmRemoveRetired(None))}
-                    test="retired-remove-all-confirm"
-                />
-            }
-        });
-
-        html! {
-            <div class={self.form_class()}>
-                <Note
-                    text={self.l10n.text("retired-hint")}
-                    detail={self.l10n.text("retired-hint-detail")}
-                />
-
-                if !self.retired_directory.is_empty() {
-                    {self.reading("retired-directory", self.retired_directory.to_string())}
-                }
-
-                <EntityTable
-                    test="retired-table"
-                    columns="minmax(0, 1fr) auto auto auto auto"
-                    empty={(empty && asked).then(|| self.l10n.text("retired-none"))}
-                >
-                    {for rows}
-                </EntityTable>
-
-                if !empty {
-                    <div class="form-actions">
-                        <button
-                            type="button"
-                            class="btn btn-danger"
-                            data-test="retired-remove-all"
-                            ref={self.retired_anchor.clone()}
-                            onclick={link.callback(|_: MouseEvent| {
-                                Msg::ArmRemoveRetired(Some(RetiredTarget::All))
-                            })}
-                        >
-                            <icon name="trash" />
-                            <span>{self.l10n.text("retired-remove-all-action")}</span>
-                        </button>
-
-                        {confirm_all}
-                    </div>
-                }
             </div>
         }
     }
@@ -4118,57 +3805,5 @@ pub(crate) fn size(bytes: u64) -> String {
     match unit {
         0 => format!("{bytes} B"),
         _ => format!("{value:.1} {}", UNITS[unit]),
-    }
-}
-
-#[cfg(test)]
-mod retired_problem_tests {
-    use super::{retired_refusal_key, update_retired_problem};
-    use std::collections::HashMap;
-
-    #[test]
-    fn retired_problem_is_deduplicated_and_cleared() {
-        let mut map = HashMap::new();
-        assert!(update_retired_problem(
-            &mut map,
-            "a.wav",
-            Some(api::ActionRefusal::Missing)
-        ));
-        assert!(!update_retired_problem(
-            &mut map,
-            "a.wav",
-            Some(api::ActionRefusal::Missing)
-        ));
-        assert_eq!(map.get("a.wav"), Some(&"retired-error-missing"));
-        assert!(update_retired_problem(&mut map, "a.wav", None));
-        assert!(map.is_empty());
-    }
-
-    #[test]
-    fn every_retired_refusal_has_a_localized_key() {
-        assert_eq!(
-            retired_refusal_key(api::ActionRefusal::Missing),
-            "retired-error-missing"
-        );
-        assert_eq!(
-            retired_refusal_key(api::ActionRefusal::Busy),
-            "retired-error-busy"
-        );
-        assert_eq!(
-            retired_refusal_key(api::ActionRefusal::Failed),
-            "retired-error-failed"
-        );
-        assert_eq!(
-            retired_refusal_key(api::ActionRefusal::Unreadable),
-            "retired-error-failed"
-        );
-        assert_eq!(
-            retired_refusal_key(api::ActionRefusal::Recording),
-            "retired-error-failed"
-        );
-        assert_eq!(
-            retired_refusal_key(api::ActionRefusal::Removed),
-            "retired-error-failed"
-        );
     }
 }

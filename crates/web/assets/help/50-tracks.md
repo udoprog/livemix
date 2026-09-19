@@ -211,9 +211,11 @@ a take, a track or a project never removes its recordings: livemix never sets
 a recording aside by itself. A recording stays in the Library until you remove
 it there.
 
-A recording you remove from the Library is listed in **Settings > Removed
-takes**, and its audio file stays where it was recorded. Restore an entry to
-bring it back. **Remove from disk** permanently deletes it.
+A recording you remove from the Library goes to **Removed**, at the foot of
+the Library, and its audio file stays where it was recorded. Restore an entry
+there to bring it back. **Delete from disk**, there or on any recording's
+menu, deletes the audio for good; **Empty** deletes everything in Removed.
+Pick several with Ctrl-click to restore or delete them together.
 
 livemix only manages files it created; unrelated files in the directory are
 left alone.

@@ -23,6 +23,7 @@ use crate::components::library_activity::{ImportActivity, operation_label, outco
 use crate::components::library_names::{
     folder_refusal, library_refusal, name_refusal, sibling_folder,
 };
+use crate::components::library_removed::LibraryRemoved;
 use crate::components::name_editor::NameEditor;
 use crate::components::{
     BarHost, Confirm, LibraryActivity, RelatedItem, RelatedToolbar, track_name, when,
@@ -116,6 +117,12 @@ pub(crate) enum Msg {
     RemoveFolder(String),
     /// Name a new folder in place, inside the folder given.
     BeginAddFolder(String),
+    /// Show the Removed view, or the recordings again.
+    ShowRemoved(bool),
+    /// Ask before deleting a recording, and what it acts on, from the disk.
+    ArmDelete(Option<RecordingId>),
+    DeleteMany,
+    Deleted(RecordingId, api::RetiredTakeResponse),
     /// The desk would not rename a recording to the name it was sent.
     NameRefused(RecordingId, String, api::LibraryRefusal),
     /// The desk would not move a recording into a folder.
@@ -303,6 +310,12 @@ pub(crate) struct Library {
     pending_imports: Vec<PendingImport>,
     transfers: HashMap<u64, ImportTransfer>,
     import_problem: Option<AttrValue>,
+    /// Whether the Removed view stands where the recordings do.
+    showing_removed: bool,
+    /// The recording a delete from the disk is being asked about.
+    confirm_delete: Option<RecordingId>,
+    /// What that delete reaches: the selection, or that one alone.
+    delete_set: Vec<RecordingId>,
     /// The folder a new folder is being named inside, from the +folder on
     /// it; `None` for one named from the File menu, above the list.
     adding_in: Option<String>,
@@ -1031,6 +1044,35 @@ impl Library {
             }
         });
 
+        let delete_confirm = (self.confirm_delete == Some(id)).then(|| {
+            let many = self.delete_set.len();
+            let used = self.recordings.iter().any(|r| {
+                self.delete_set.contains(&r.recording_id) && !r.uses.is_empty()
+            });
+
+            let prompt = if many > 1 {
+                self.l10n
+                    .msg("library-delete-many-prompt", &args([("count", many)]))
+            } else {
+                self.l10n
+                    .msg("library-delete-prompt", &args([("name", recording.name.clone())]))
+            };
+
+            html! {
+                <Confirm
+                    {prompt}
+                    cost={self.l10n.text(if used { "library-delete-cost-used" } else { "library-delete-cost" })}
+                    action={self.l10n.text("library-delete")}
+                    anchor={more_anchor.clone()}
+                    onconfirm={link.callback(|()| Msg::DeleteMany)}
+                    oncancel={link.callback(|()| Msg::ArmDelete(None))}
+                    test="library-delete-confirm"
+                    icon="x-circle"
+                    restore_focus=true
+                />
+            }
+        });
+
         let oncontextmenu = link.batch_callback(move |event: MouseEvent| {
             if event
                 .target()
@@ -1327,6 +1369,7 @@ impl Library {
                 {confirm}
                 {repair_loss_confirm}
                 {remove_confirm}
+                {delete_confirm}
             </article>
         }
     }
@@ -1541,6 +1584,7 @@ impl Library {
                         }
                     }
                     <MenuItem node_ref={remove_anchor.clone()} danger=true test="library-remove" disabled={busy} busy={removing} title={self.l10n.text("library-remove-hint")} onclick={link.callback(move |_| Msg::ArmRemove(Some(id)))}>{menu_icon("trash", removing, true)}{self.l10n.text("library-remove")}</MenuItem>
+                    <MenuItem danger=true test="library-delete" disabled={busy} title={self.l10n.text("library-delete-hint")} onclick={link.callback(move |_| Msg::ArmDelete(Some(id)))}>{menu_icon("x-circle", false, true)}{self.l10n.text("library-delete")}</MenuItem>
                 </menu-group>
             </ContextMenu>
         }
@@ -2109,6 +2153,9 @@ impl Component for Library {
             transfers: HashMap::new(),
             import_problem: None,
             adding_in: None,
+            showing_removed: false,
+            confirm_delete: None,
+            delete_set: Vec::new(),
             rename_problem: None,
             folder_problem: None,
             move_problem: None,
@@ -2396,6 +2443,47 @@ impl Component for Library {
                 self.adding_in = None;
                 self.creating_folder = true;
                 self.folder_problem = None;
+                true
+            }
+            Msg::ShowRemoved(showing) => {
+                self.showing_removed = showing;
+                if !showing {
+                    self.ask(ctx);
+                }
+                true
+            }
+            Msg::ArmDelete(id) => {
+                self.menu = None;
+                self.delete_set = id
+                    .map(|id| self.selection.acting_on(id))
+                    .unwrap_or_default();
+                self.confirm_delete = id;
+                true
+            }
+            Msg::DeleteMany => {
+                self.confirm_delete = None;
+                for id in std::mem::take(&mut self.delete_set) {
+                    if self.busy(id) {
+                        continue;
+                    }
+                    self.removing.insert(id);
+                    self.global.delete_recording(
+                        id,
+                        ctx.link()
+                            .callback(move |response| Msg::Deleted(id, response)),
+                    );
+                }
+                true
+            }
+            Msg::Deleted(id, response) => {
+                self.removing.remove(&id);
+                if let Some(refusal) = response.refusal {
+                    self.errors.emit(Error::new(
+                        Message::RemovingRetiredTake,
+                        format!("The desk would not delete this recording: {refusal:?}"),
+                    ));
+                }
+                self.ask(ctx);
                 true
             }
             Msg::BeginAddFolder(parent) => {
@@ -3057,7 +3145,12 @@ impl Component for Library {
                         </div>
                     }
                     <div class="library-browser" data-test="library-table" data-rows="" onkeydown={onlistkey}>
-                        if self.load_failed {
+                        if self.showing_removed {
+                            <LibraryRemoved
+                                onback={link.callback(|()| Msg::ShowRemoved(false))}
+                                onchanged={link.callback(|()| Msg::Scanned)}
+                            />
+                        } else if self.load_failed {
                             <p class="library-empty" role="alert">{self.l10n.text("library-load-failed")}</p>
                         } else if self.loading && self.recordings.is_empty() && self.pending_imports.is_empty() {
                             <p class="library-empty" role="status">{self.l10n.text("library-loading")}</p>
@@ -3069,6 +3162,17 @@ impl Component for Library {
                             </div>
                         } else {
                             {for self.browser_folders(ctx, &shown, &shown_pending)}
+                        }
+                        if !self.showing_removed {
+                            <section class="folder">
+                                <div class="folder-heading">
+                                    <button type="button" class="folder-toggle" data-row="" data-test="library-removed-open" onclick={link.callback(|_: MouseEvent| Msg::ShowRemoved(true))}>
+                                        <icon name="chevron-right" />
+                                        <icon name="trash" />
+                                        <span class="folder-label">{self.l10n.text("library-removed")}</span>
+                                    </button>
+                                </div>
+                            </section>
                         }
                     </div>
                 </div>

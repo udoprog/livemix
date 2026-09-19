@@ -57,13 +57,12 @@ pub(crate) const STRIP_TEMPLATES_PAGE: &str = "strip-templates";
 /// import. This is the one place the suite says which pages it believes in,
 /// and [`the_rail_offers_exactly_the_pages_the_suite_presses`] is where the
 /// frontend has to agree.
-pub(crate) const ALL_PAGES: [&str; 12] = [
+pub(crate) const ALL_PAGES: [&str; 11] = [
     METERS_PAGE,
     ANALYZER_PAGE,
     SOLO_PAGE,
     AUDIO_PAGE,
     TRACKS_PAGE,
-    RETIRED_PAGE,
     SERVER_PAGE,
     NETWORK_PAGE,
     STARTUP_PAGE,
@@ -1068,7 +1067,7 @@ pub async fn the_settings_pages_stand_open_when_there_is_room(
             1,
         )
         .await?;
-    driver.wait_count("[data-test='select-option']", 12).await?;
+    driver.wait_count("[data-test='select-option']", 11).await?;
     driver.close_menu().await?;
     driver
         .wait_count("button.settings-page-select[aria-expanded='false']", 1)
@@ -1399,97 +1398,6 @@ pub async fn a_side_window_opens_maximized_on_a_phone_narrow_page(
         "the mixer came back {}px wide on a {width}px page",
         mix.width
     );
-
-    Ok(())
-}
-
-/// The page listing what has been set aside, and the presses that remove them
-/// for good.
-pub(crate) const RETIRED_PAGE: &str = "retired";
-const RETIRED_TABLE: &str = "[data-test='retired-table']";
-const RETIRED_ROW: &str = "[data-test='retired-row']";
-const RETIRED_EMPTY: &str = "[data-test='retired-table'] .entity-empty";
-const RETIRED_REMOVE_ALL: &str = "[data-test='retired-remove-all']";
-
-/// **A desk that has set nothing aside says so, rather than drawing nothing.**
-#[tracing::instrument(skip_all)]
-pub async fn the_set_aside_takes_are_listed_and_say_so_when_there_are_none(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-    driver.open_window(SETTINGS_ENTRY).await?;
-    driver.choose(SETTINGS_TAB, RETIRED_PAGE).await?;
-
-    driver.wait_count(RETIRED_TABLE, 1).await?;
-
-    driver.wait_count(RETIRED_EMPTY, 1).await?;
-    driver.wait_count(RETIRED_ROW, 0).await?;
-    driver.wait_count(RETIRED_REMOVE_ALL, 0).await?;
-
-    Ok(())
-}
-
-/// **A set-aside take can be put back**, which is the half of the list that
-/// makes it more than a record of what went: the audio comes back onto a lane of
-/// its own, and the row goes.
-#[tracing::instrument(skip_all)]
-pub async fn a_set_aside_take_is_put_back_onto_a_lane(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    const RESTORE: &str = "[data-test='retired-restore']";
-    const TRACKS_ENTRY: &str = "toolbar-tracks";
-    const LANE: &str = "[data-test='lane-head']";
-    const TAKE: &str = "[data-test='take']";
-
-    driver.wait_page("page-mix").await?;
-    driver.open_window(SETTINGS_ENTRY).await?;
-    driver.choose(SETTINGS_TAB, RETIRED_PAGE).await?;
-
-    driver.wait_count(RETIRED_ROW, 1).await?;
-    driver.find_one_by(RESTORE).await?.click().await?;
-
-    driver.wait_count(RETIRED_ROW, 0).await?;
-    driver.wait_count(RETIRED_EMPTY, 1).await?;
-
-    driver.open_window(TRACKS_ENTRY).await?;
-    driver.wait_count(LANE, 1).await?;
-    driver.wait_count(TAKE, 1).await?;
-
-    Ok(())
-}
-
-/// **A desk that has set one aside lists it, and offers the press that clears
-/// the lot.** The empty word and the row are the same claim from both sides,
-/// which is what makes the count-zero half above worth asserting.
-#[tracing::instrument(skip_all)]
-pub async fn a_set_aside_take_is_listed_with_the_way_to_remove_it(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-    driver.open_window(SETTINGS_ENTRY).await?;
-    driver.choose(SETTINGS_TAB, RETIRED_PAGE).await?;
-
-    driver.wait_count(RETIRED_TABLE, 1).await?;
-
-    driver.wait_count(RETIRED_ROW, 1).await?;
-    driver.wait_count(RETIRED_REMOVE_ALL, 1).await?;
-    driver.wait_count(RETIRED_EMPTY, 0).await?;
-
-    let name = driver.find_one_by("[data-test='retired-file']").await?;
-    let path = name.attr("title").await?;
-    ensure!(path.starts_with('/') && path.ends_with(&format!("/removed/{}", name.text().await?)));
-    driver.capture_clipboard().await?;
-    driver
-        .find_one_by("[data-test='retired-copy-path']")
-        .await?
-        .click()
-        .await?;
-    driver.wait_copied(&path).await?;
-
-    driver.snapshot("retired-page").await?;
 
     Ok(())
 }
