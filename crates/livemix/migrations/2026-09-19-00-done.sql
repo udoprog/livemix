@@ -1,0 +1,3 @@
+CREATE TABLE done (
+    name TEXT PRIMARY KEY
+) STRICT;

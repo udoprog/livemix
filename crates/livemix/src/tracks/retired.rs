@@ -65,11 +65,12 @@ pub(crate) fn retire(
     pass: api::RetiredPass,
     db: Option<&Db>,
 ) -> Result<()> {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+    let Some(relative) = super::tree::relative(tracks, path) else {
         return Ok(());
     };
 
-    let here = tracks.join(name);
+    let name = relative.as_str();
+    let here = path.to_owned();
 
     let at = now();
 
@@ -108,7 +109,7 @@ pub(crate) fn retire(
 }
 
 /// The note that belongs beside one retired file.
-fn note_path(path: &Path) -> PathBuf {
+pub(crate) fn note_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".{NOTE}"));
     path.with_file_name(name)
@@ -148,10 +149,14 @@ fn locate(
     name: &str,
     known: &HashMap<String, (api::RetiredPass, u64)>,
 ) -> Option<PathBuf> {
-    let here = tracks.join(name);
+    let here = super::tree::resolve(tracks, name)?;
 
     if storage.exists(&here) && marked(storage, &here, name, known) {
         return Some(here);
+    }
+
+    if name.contains('/') {
+        return None;
     }
 
     let moved = directory(tracks).join(name);
@@ -159,20 +164,14 @@ fn locate(
     storage.exists(&moved).then_some(moved)
 }
 
-/// A name from a request, refused unless it is a bare file name.
+/// A name from a request, refused unless it is a plain path down from the
+/// takes folder.
 fn bare(file_name: &str) -> Result<&str> {
-    let Some(name) = Path::new(file_name)
-        .file_name()
-        .and_then(|name| name.to_str())
-    else {
-        anyhow::bail!("a set-aside take has to be named");
-    };
-
-    if name != file_name {
+    if super::tree::resolve(Path::new("/"), file_name).is_none() {
         anyhow::bail!("{file_name} is not the name of a set-aside take");
     }
 
-    Ok(name)
+    Ok(file_name)
 }
 
 /// **Every take that has been set aside**, newest first: those marked removed
@@ -188,29 +187,39 @@ pub(crate) fn list(
 ) -> Result<Vec<api::RetiredTake>> {
     let known = read_known(db);
 
-    let here = storage
-        .list(tracks)
-        .with_context(|| anyhow::anyhow!("Reading {}", tracks.display()))?;
+    let mut here = Vec::new();
+
+    super::tree::walk(
+        storage,
+        tracks,
+        &mut |path, relative| here.push((path.to_owned(), relative)),
+        &mut |_, _| {},
+    )?;
 
     let moved = directory(tracks);
 
     let aside = storage
         .list(&moved)
-        .with_context(|| anyhow::anyhow!("Reading {}", moved.display()))?;
+        .with_context(|| anyhow::anyhow!("Reading {}", moved.display()))?
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?.to_owned();
+            Some((path, name))
+        });
 
     let mut seen = HashSet::new();
     let mut takes = Vec::new();
 
-    for (path, in_place) in here
+    for ((path, name), in_place) in here
         .into_iter()
-        .map(|path| (path, true))
-        .chain(aside.into_iter().map(|path| (path, false)))
+        .map(|entry| (entry, true))
+        .chain(aside.map(|entry| (entry, false)))
     {
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
+        let name = name.as_str();
 
-        if !is_take(name) || (in_place && !marked(storage, &path, name, &known)) {
+        if !is_take(super::tree::file_name_of(name))
+            || (in_place && !marked(storage, &path, name, &known))
+        {
             continue;
         }
 
@@ -352,7 +361,9 @@ pub(crate) fn unmark(
 
     let known = read_known(db);
 
-    let here = tracks.join(name);
+    let Some(here) = super::tree::resolve(tracks, name) else {
+        return Ok(false);
+    };
 
     if locate(storage, tracks, name, &known).as_deref() != Some(here.as_path()) {
         return Ok(false);
@@ -477,29 +488,43 @@ pub(crate) async fn forget_leftovers(shared: &SharedState<'_>) -> Result<Vec<api
     let tracks = files.directory().to_owned();
     let storage = files.storage.clone();
 
+    let removed = shared
+        .recordings()
+        .lock()
+        .values()
+        .filter(|r| r.removed)
+        .map(|r| r.file.clone())
+        .collect::<Vec<_>>();
+
     let present = blocking::spawn("forget-leftover-recordings", move || -> Result<_> {
-        let mut present = HashSet::new();
+        let mut any = false;
 
-        for directory in [tracks.clone(), directory(&tracks)] {
-            let entries = storage
-                .list(&directory)
-                .with_context(|| anyhow::anyhow!("Reading {}", directory.display()))?;
+        super::tree::walk(&*storage, &tracks, &mut |_, _| any = true, &mut |_, _| {})?;
 
-            present.extend(
-                entries
-                    .iter()
-                    .filter_map(|path| path.file_name()?.to_str())
-                    .map(str::to_owned),
-            );
+        any |= !storage
+            .list(&directory(&tracks))
+            .with_context(|| anyhow::anyhow!("Reading {}", tracks.display()))?
+            .is_empty();
+
+        if !any {
+            return Ok(None);
         }
 
-        Ok(present)
+        let present = removed
+            .into_iter()
+            .filter(|file| {
+                super::tree::resolve(&tracks, file).is_some_and(|path| storage.exists(&path))
+                    || storage.exists(&directory(&tracks).join(super::tree::file_name_of(file)))
+            })
+            .collect::<HashSet<_>>();
+
+        Ok(Some(present))
     })
     .await??;
 
-    if present.is_empty() {
+    let Some(present) = present else {
         return Ok(Vec::new());
-    }
+    };
 
     Ok(shared.forget_recordings(|r| r.removed && !present.contains(&r.file)))
 }

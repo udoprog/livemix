@@ -186,6 +186,9 @@ struct Read {
 
     #[sql = "SELECT file, pass, at FROM retired_takes"]
     select_retired_takes: TypedStatement<(), (String, String, i64)>,
+
+    #[sql = "SELECT name FROM done"]
+    select_done: TypedStatement<(), (String,)>,
 }
 
 /// Every configuration row a session carries. A session is a view rather than
@@ -439,6 +442,9 @@ struct Write {
     upsert_retired_take: TypedStatement<(String, String, i64), ()>,
     #[sql = "DELETE FROM retired_takes WHERE file = ?"]
     delete_retired_take: TypedStatement<(String,), ()>,
+
+    #[sql = "INSERT OR IGNORE INTO done (name) VALUES (?)"]
+    insert_done: TypedStatement<(String,), ()>,
 }
 
 /// One saved take, as the rows that hold it: the `project_snippets` row and one
@@ -1170,6 +1176,36 @@ impl Db {
 
         blocking::spawn("db-forget-retired-take", move || {
             w.delete_retired_take.execute((file,))
+        })
+        .await??;
+
+        Ok(())
+    }
+
+    /// Whether the one-off job `name` has been done on this desk.
+    pub(crate) async fn is_done(&self, name: &'static str) -> Result<bool> {
+        let mut r = self.pool.clone().shared().await?;
+
+        blocking::spawn("db-is-done", move || {
+            let mut q = r.select_done.query()?;
+
+            while let Some((done,)) = q.next()? {
+                if done == name {
+                    return Ok::<_, anyhow::Error>(true);
+                }
+            }
+
+            Ok(false)
+        })
+        .await?
+    }
+
+    /// Write down that the one-off job `name` has been done on this desk.
+    pub(crate) async fn set_done(&self, name: &'static str) -> Result<()> {
+        let mut w = self.pool.clone().exclusive().await?;
+
+        blocking::spawn("db-set-done", move || {
+            w.insert_done.execute((name.to_owned(),))
         })
         .await??;
 

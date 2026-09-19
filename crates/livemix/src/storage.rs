@@ -26,6 +26,19 @@ pub trait Storage: Send + Sync + 'static {
     /// Every directory directly in `directory`, not following links.
     fn directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>>;
 
+    /// Whether `path` is a directory.
+    fn is_dir(&self, path: &Path) -> bool;
+
+    /// Make the directory `path`, and any it needs on the way.
+    fn create_dir(&self, path: &Path) -> io::Result<()>;
+
+    /// Remove the directory `path`, which has to be empty.
+    fn remove_dir(&self, path: &Path) -> io::Result<()>;
+
+    /// Move the directory `from` and everything in it to `to`, which must not
+    /// be there already: nothing is ever replaced.
+    fn rename_dir(&self, from: &Path, to: &Path) -> io::Result<()>;
+
     /// Remove `path`.
     fn remove(&self, path: &Path) -> io::Result<()>;
 
@@ -80,6 +93,26 @@ where
     #[inline]
     fn directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
         (**self).directories(directory)
+    }
+
+    #[inline]
+    fn is_dir(&self, path: &Path) -> bool {
+        (**self).is_dir(path)
+    }
+
+    #[inline]
+    fn create_dir(&self, path: &Path) -> io::Result<()> {
+        (**self).create_dir(path)
+    }
+
+    #[inline]
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        (**self).remove_dir(path)
+    }
+
+    #[inline]
+    fn rename_dir(&self, from: &Path, to: &Path) -> io::Result<()> {
+        (**self).rename_dir(from, to)
     }
 
     #[inline]
@@ -163,6 +196,39 @@ impl Storage for Disk {
             .collect())
     }
 
+    fn is_dir(&self, path: &Path) -> bool {
+        confined(path).is_ok()
+            && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+    }
+
+    fn create_dir(&self, path: &Path) -> io::Result<()> {
+        confined(path)?;
+        std::fs::create_dir_all(path)
+    }
+
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        confined(path)?;
+        std::fs::remove_dir(path)
+    }
+
+    fn rename_dir(&self, from: &Path, to: &Path) -> io::Result<()> {
+        confined(from)?;
+        confined(to)?;
+
+        if std::fs::symlink_metadata(to).is_ok() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} is already there", to.display()),
+            ));
+        }
+
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        std::fs::rename(from, to)
+    }
+
     fn remove(&self, path: &Path) -> io::Result<()> {
         confined(path)?;
         std::fs::remove_file(path)
@@ -184,6 +250,9 @@ impl Storage for Disk {
 #[derive(Debug, Default)]
 pub struct Memory {
     files: Mutex<BTreeMap<PathBuf, Arc<Mutex<Vec<u8>>>>>,
+    /// Directories made on purpose, which are there even with nothing in
+    /// them; every file's own ancestors are directories besides.
+    dirs: Mutex<std::collections::BTreeSet<PathBuf>>,
     read_gates: Mutex<BTreeMap<PathBuf, std::sync::Weak<ReadGateState>>>,
 }
 
@@ -278,12 +347,15 @@ impl Storage for Memory {
     fn directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
         let files = self.files.lock().unwrap_or_else(|e| e.into_inner());
 
+        let dirs = self.dirs.lock().unwrap_or_else(|e| e.into_inner());
+
         let mut found = files
             .keys()
+            .chain(dirs.iter())
             .filter_map(|path| {
                 path.ancestors()
-                    .skip(1)
                     .find(|ancestor| ancestor.parent() == Some(directory))
+                    .filter(|ancestor| *ancestor != path.as_path() || dirs.contains(*ancestor))
             })
             .map(Path::to_owned)
             .collect::<Vec<_>>();
@@ -291,6 +363,111 @@ impl Storage for Memory {
         found.sort();
         found.dedup();
         Ok(found)
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        let files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let dirs = self.dirs.lock().unwrap_or_else(|e| e.into_inner());
+
+        dirs.contains(path)
+            || files
+                .keys()
+                .chain(dirs.iter())
+                .any(|file| file != path && file.starts_with(path))
+    }
+
+    fn create_dir(&self, path: &Path) -> io::Result<()> {
+        let files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+
+        if files.contains_key(path) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} is a file", path.display()),
+            ));
+        }
+
+        drop(files);
+
+        self.dirs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path.to_owned());
+
+        Ok(())
+    }
+
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        if !self.is_dir(path) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} not found", path.display()),
+            ));
+        }
+
+        let files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let mut dirs = self.dirs.lock().unwrap_or_else(|e| e.into_inner());
+
+        if files
+            .keys()
+            .chain(dirs.iter())
+            .any(|inside| inside != path && inside.starts_with(path))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::DirectoryNotEmpty,
+                format!("{} is not empty", path.display()),
+            ));
+        }
+
+        dirs.remove(path);
+        Ok(())
+    }
+
+    fn rename_dir(&self, from: &Path, to: &Path) -> io::Result<()> {
+        if !self.is_dir(from) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} not found", from.display()),
+            ));
+        }
+
+        if self.is_dir(to) || self.exists(to) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} is already there", to.display()),
+            ));
+        }
+
+        let mut files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let mut dirs = self.dirs.lock().unwrap_or_else(|e| e.into_inner());
+
+        let moving = files
+            .keys()
+            .filter(|path| path.starts_with(from))
+            .cloned()
+            .collect::<Vec<_>>();
+
+        for path in moving {
+            if let (Some(bytes), Ok(rest)) = (files.remove(&path), path.strip_prefix(from)) {
+                files.insert(to.join(rest), bytes);
+            }
+        }
+
+        let moving = dirs
+            .iter()
+            .filter(|path| path.starts_with(from))
+            .cloned()
+            .collect::<Vec<_>>();
+
+        for path in moving {
+            dirs.remove(&path);
+
+            if let Ok(rest) = path.strip_prefix(from) {
+                dirs.insert(to.join(rest));
+            }
+        }
+
+        dirs.insert(to.to_owned());
+        Ok(())
     }
 
     fn remove(&self, path: &Path) -> io::Result<()> {

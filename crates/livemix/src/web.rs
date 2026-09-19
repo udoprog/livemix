@@ -165,7 +165,8 @@ async fn restore_with_history(
     cache: &crate::tracks::peaks::Cache,
     file: String,
 ) -> api::RetiredTakeResponse {
-    let old_id = crate::tracks::file::stem_recording_id(retired_file_stem(&file));
+    let old_id = retired_recording(shared, &file)
+        .or_else(|| crate::tracks::file::stem_recording_id(retired_file_stem(&file)));
     let operation = if let Some(id) = old_id {
         let Some(operation) =
             begin_recording_operation(shared, cache, id, api::RecordingHistoryAction::Restored)
@@ -3420,20 +3421,73 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
+                let field = api::ConfigField::from_key(&request.key);
+
+                if matches!(
+                    field,
+                    Some(api::ConfigField::Name | api::ConfigField::Folder)
+                ) {
+                    let server = self.client.server();
+                    let recording_id = request.recording_id;
+                    let value = api::ValueExt::as_string(&request.value).unwrap_or_default();
+                    let renaming = field == Some(api::ConfigField::Name);
+
+                    let placed = blocking::spawn("place-recording", move || {
+                        let state = server.shared();
+                        let value = value.trim();
+
+                        match renaming {
+                            true => crate::tracks::library_files::place(
+                                &state,
+                                recording_id,
+                                None,
+                                Some(value),
+                            ),
+                            false => crate::tracks::library_files::place(
+                                &state,
+                                recording_id,
+                                Some(value),
+                                None,
+                            ),
+                        }
+                    })
+                    .await
+                    .unwrap_or(Err(api::LibraryRefusal::Failed));
+
+                    if renaming {
+                        shared.add_recording_history(
+                            recording_id,
+                            api::RecordingHistoryAction::Renamed,
+                            match placed {
+                                Ok(_) => api::RecordingHistoryOutcome::Succeeded,
+                                Err(_) => history_outcome(Some(api::ActionRefusal::Failed)),
+                            },
+                            None,
+                        );
+                    }
+
+                    outgoing.write(match placed {
+                        Ok(_) => api::SetRecordingConfigResponse {
+                            changed: true,
+                            refusal: None,
+                            library: None,
+                        },
+                        Err(refusal) => api::SetRecordingConfigResponse {
+                            changed: false,
+                            refusal: Some(match refusal {
+                                api::LibraryRefusal::Missing => api::ActionRefusal::Missing,
+                                _ => api::ActionRefusal::Failed,
+                            }),
+                            library: Some(refusal),
+                        },
+                    });
+
+                    return Ok(());
+                }
+
                 let changed =
                     shared.set_recording_config(request.recording_id, request.key, request.value);
-                if request.key == api::ConfigField::Name.key() {
-                    shared.add_recording_history(
-                        request.recording_id,
-                        api::RecordingHistoryAction::Renamed,
-                        if changed {
-                            api::RecordingHistoryOutcome::Succeeded
-                        } else {
-                            history_outcome(Some(api::ActionRefusal::Failed))
-                        },
-                        None,
-                    );
-                }
+
                 outgoing.write(api::SetRecordingConfigResponse {
                     changed,
                     refusal: if changed {
@@ -3444,15 +3498,76 @@ impl ws::Handler for MyHandler {
                             .map(|_| api::ActionRefusal::Failed)
                             .or(Some(api::ActionRefusal::Missing))
                     },
+                    library: None,
                 });
+            }
+            api::Request::CreateLibraryFolder => {
+                let Some(request) = incoming.read::<api::CreateLibraryFolderRequest>() else {
+                    return Ok(());
+                };
+
+                let server = self.client.server();
+                let folder = request.folder.trim().to_owned();
+
+                let refusal = blocking::spawn("create-library-folder", move || {
+                    crate::tracks::library_files::create_folder(&server.shared(), &folder)
+                })
+                .await
+                .unwrap_or(Err(api::LibraryRefusal::Failed))
+                .err();
+
+                outgoing.write(api::LibraryFolderResponse { refusal });
+            }
+            api::Request::RenameLibraryFolder => {
+                let Some(request) = incoming.read::<api::RenameLibraryFolderRequest>() else {
+                    return Ok(());
+                };
+
+                let server = self.client.server();
+                let folder = request.folder.to_owned();
+                let name = request.name.trim().to_owned();
+
+                let refusal = blocking::spawn("rename-library-folder", move || {
+                    crate::tracks::library_files::rename_folder(&server.shared(), &folder, &name)
+                })
+                .await
+                .unwrap_or(Err(api::LibraryRefusal::Failed))
+                .err();
+
+                outgoing.write(api::LibraryFolderResponse { refusal });
+            }
+            api::Request::RemoveLibraryFolder => {
+                let Some(request) = incoming.read::<api::RemoveLibraryFolderRequest>() else {
+                    return Ok(());
+                };
+
+                let server = self.client.server();
+                let folder = request.folder.to_owned();
+
+                let refusal = blocking::spawn("remove-library-folder", move || {
+                    crate::tracks::library_files::remove_folder(&server.shared(), &folder)
+                })
+                .await
+                .unwrap_or(Err(api::LibraryRefusal::Failed))
+                .err();
+
+                outgoing.write(api::LibraryFolderResponse { refusal });
             }
             api::Request::LibraryRecordings => {
                 if incoming.read::<api::LibraryRecordingsRequest>().is_none() {
                     return Ok(());
                 }
 
+                let server = self.client.server();
+                let folders = blocking::spawn("library-folders", move || {
+                    crate::tracks::library_files::folders(&server.shared())
+                })
+                .await
+                .unwrap_or_default();
+
                 outgoing.write(api::LibraryRecordingsResponse {
                     recordings: shared.library_recordings(),
+                    folders,
                 });
             }
             api::Request::AddGraphLink => {
@@ -4990,6 +5105,17 @@ async fn relink_recording(
 
 /// The stem a set-aside file's own name is built from, which is its name
 /// without whatever extension [`crate::tracks::import::store`] gave it back.
+/// The recording row that still names the set-aside file `file`, if one does:
+/// a file renamed onto the disk no longer carries its id in its name.
+fn retired_recording(shared: &shared::SharedState<'_>, file: &str) -> Option<api::RecordingId> {
+    shared
+        .recordings()
+        .lock()
+        .values()
+        .find(|recording| recording.file == file)
+        .map(|recording| recording.id)
+}
+
 fn retired_file_stem(file: &str) -> &str {
     std::path::Path::new(file)
         .file_stem()
@@ -5037,8 +5163,10 @@ async fn restore_retired_take(
         .await?
     };
 
-    let stem_id = crate::tracks::file::stem_recording_id(retired_file_stem(&file));
-    let held = stem_id.is_some_and(|id| shared.recording(id).is_some_and(|r| r.file == file));
+    let named = retired_recording(shared, &file);
+    let held = named.is_some();
+    let stem_id =
+        named.or_else(|| crate::tracks::file::stem_recording_id(retired_file_stem(&file)));
 
     if pass == api::RetiredPass::LibraryRemoved || held {
         let Some(recording_id) = stem_id else {

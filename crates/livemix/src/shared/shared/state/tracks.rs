@@ -1803,6 +1803,54 @@ impl<'a> SharedState<'a> {
         true
     }
 
+    /// **Point a recording at where its file now is**, `file` relative to the
+    /// takes folder: its folder and its name follow, since both are the
+    /// file's own. Answers whether the row was there to change.
+    pub(crate) fn relocate_recording(&self, recording_id: RecordingId, file: String) -> bool {
+        {
+            let mut recordings = self.inner.recordings.lock();
+
+            let Some(recording) = recordings.get_mut(&recording_id) else {
+                return false;
+            };
+
+            recording.folder = crate::tracks::tree::folder_of(&file).to_owned();
+            recording.name =
+                crate::tracks::tree::stem_of(crate::tracks::tree::file_name_of(&file)).to_owned();
+            recording.file = file;
+        }
+
+        self.notify(ClientEvent::RecordingUpdated(recording_id));
+        true
+    }
+
+    /// Point every recording under the folder `from` at the same place under
+    /// `to`, which is where the folder now is.
+    pub(crate) fn relocate_folder(&self, from: &str, to: &str) {
+        let prefix = format!("{from}/");
+
+        let moved = {
+            let mut recordings = self.inner.recordings.lock();
+            let mut moved = Vec::new();
+
+            for recording in recordings.values_mut() {
+                let Some(rest) = recording.file.strip_prefix(&prefix) else {
+                    continue;
+                };
+
+                recording.file = format!("{to}/{rest}");
+                recording.folder = crate::tracks::tree::folder_of(&recording.file).to_owned();
+                moved.push(recording.id);
+            }
+
+            moved
+        };
+
+        for recording_id in moved {
+            self.notify(ClientEvent::RecordingUpdated(recording_id));
+        }
+    }
+
     /// **A MIDI take with nothing in it, on a lane**, which is what the paint
     /// tool draws out and the piano roll then fills.
     ///
@@ -4461,8 +4509,9 @@ impl<'a> SharedState<'a> {
             .map(|r| api::LibraryRecording {
                 recording_id: r.id,
                 file: r.file.clone(),
-                name: r.name.clone(),
-                folder: r.folder.clone(),
+                name: crate::tracks::tree::stem_of(crate::tracks::tree::file_name_of(&r.file))
+                    .to_owned(),
+                folder: crate::tracks::tree::folder_of(&r.file).to_owned(),
                 rate: r.rate,
                 signal: r.signal,
                 channels: r.channels,
@@ -4701,6 +4750,22 @@ mod tests {
             self.inner.directories(directory)
         }
 
+        fn is_dir(&self, path: &Path) -> bool {
+            self.inner.is_dir(path)
+        }
+
+        fn create_dir(&self, path: &Path) -> io::Result<()> {
+            self.inner.create_dir(path)
+        }
+
+        fn remove_dir(&self, path: &Path) -> io::Result<()> {
+            self.inner.remove_dir(path)
+        }
+
+        fn rename_dir(&self, from: &Path, to: &Path) -> io::Result<()> {
+            self.inner.rename_dir(from, to)
+        }
+
         fn remove(&self, path: &Path) -> io::Result<()> {
             let mut failure = self.remove_failure.lock().unwrap();
             if failure.as_deref() == Some(path) {
@@ -4794,6 +4859,22 @@ mod tests {
 
         fn directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
             self.inner.directories(directory)
+        }
+
+        fn is_dir(&self, path: &Path) -> bool {
+            self.inner.is_dir(path)
+        }
+
+        fn create_dir(&self, path: &Path) -> io::Result<()> {
+            self.inner.create_dir(path)
+        }
+
+        fn remove_dir(&self, path: &Path) -> io::Result<()> {
+            self.inner.remove_dir(path)
+        }
+
+        fn rename_dir(&self, from: &Path, to: &Path) -> io::Result<()> {
+            self.inner.rename_dir(from, to)
         }
 
         fn remove(&self, path: &Path) -> io::Result<()> {

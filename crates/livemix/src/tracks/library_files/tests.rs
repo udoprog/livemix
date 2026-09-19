@@ -1,0 +1,402 @@
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use api::{LibraryRefusal, RecordingId};
+
+use super::{create_folder, migrate, place, remove_folder, rename_folder};
+use crate::shared::Shared;
+use crate::storage::{Handle, Memory, Storage};
+use crate::tracks::{file, import::Imported, retired};
+
+const TRACKS: &str = "/takes";
+
+const IMPORTED: Imported = Imported {
+    rate: 48_000,
+    channels: 1,
+    format: api::SampleFormat::Float32,
+    frames: 5,
+    signal: api::Signal::Audio,
+};
+
+/// A desk keeping its takes in `storage`, under [`TRACKS`].
+fn desk(storage: Arc<dyn Storage>) -> Shared {
+    let config = crate::config::Config::new();
+    let shared = Shared::from_config(&config, storage).expect("a desk");
+    shared.shared().set_tracks_directory(PathBuf::from(TRACKS));
+    shared
+}
+
+/// A recording in the Library, its file and summary on `memory`.
+fn recording(shared: &Shared, memory: &Memory, started: u64) -> RecordingId {
+    let id = RecordingId::random();
+    let state = shared.shared();
+    state.add_library_recording(id, &IMPORTED, started);
+
+    let name = state.recording(id).expect("the row").file;
+    let path = Path::new(TRACKS).join(&name);
+    memory.write(&path, b"audio").expect("a write");
+    memory
+        .write(&path.with_extension(file::PEAKS), b"summary")
+        .expect("a write");
+    id
+}
+
+fn at(relative: &str) -> PathBuf {
+    Path::new(TRACKS).join(relative)
+}
+
+/// **A rename renames the file, keeps its ending and takes its summary
+/// along**, and the Library shows the name without the ending.
+#[test]
+fn a_rename_renames_the_file_and_its_summary() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(memory.clone());
+    let state = shared.shared();
+    let id = recording(&shared, &memory, 1_000);
+
+    assert_eq!(place(&state, id, None, Some("Take 3")), Ok(true));
+
+    let row = state.recording(id).expect("the row");
+    assert_eq!(row.file, "Take 3.wav");
+    assert_eq!(memory.read(&at("Take 3.wav")).unwrap(), b"audio");
+    assert_eq!(memory.read(&at("Take 3.peaks")).unwrap(), b"summary");
+    assert_eq!(memory.list(Path::new(TRACKS)).unwrap().len(), 2);
+
+    let listed = state.library_recordings();
+    assert_eq!(listed[0].name, "Take 3");
+    assert_eq!(listed[0].folder, "");
+
+    assert_eq!(place(&state, id, None, Some("Take 3")), Ok(false));
+}
+
+/// **Filing moves the file into the folder, making it on the way**, however
+/// deep, and back out again.
+#[test]
+fn filing_moves_the_file_into_a_real_folder() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(memory.clone());
+    let state = shared.shared();
+    let id = recording(&shared, &memory, 1_000);
+    let name = state.recording(id).unwrap().file;
+
+    assert_eq!(place(&state, id, Some("Drums/Kit"), None), Ok(true));
+
+    let row = state.recording(id).unwrap();
+    assert_eq!(row.file, format!("Drums/Kit/{name}"));
+    assert_eq!(state.library_recordings()[0].folder, "Drums/Kit");
+    assert!(memory.exists(&at(&row.file)));
+    assert!(memory.is_dir(&at("Drums")));
+
+    assert_eq!(place(&state, id, Some(""), None), Ok(true));
+    assert_eq!(state.recording(id).unwrap().file, name);
+    assert!(memory.exists(&at(&name)));
+}
+
+/// **Nothing is ever replaced**: a name already taken is refused, and the
+/// file and the row are left as they were.
+#[test]
+fn a_name_already_there_is_refused() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(memory.clone());
+    let state = shared.shared();
+    let first = recording(&shared, &memory, 1_000);
+    let second = recording(&shared, &memory, 2_000);
+
+    assert_eq!(place(&state, first, None, Some("Kick")), Ok(true));
+
+    let before = state.recording(second).unwrap().file;
+    assert_eq!(
+        place(&state, second, None, Some("Kick")),
+        Err(LibraryRefusal::Exists)
+    );
+    assert_eq!(state.recording(second).unwrap().file, before);
+    assert!(memory.exists(&at(&before)));
+
+    memory.write(&at("Stray.wav"), b"not ours").unwrap();
+    assert_eq!(
+        place(&state, second, None, Some("Stray")),
+        Err(LibraryRefusal::Exists)
+    );
+    assert_eq!(memory.read(&at("Stray.wav")).unwrap(), b"not ours");
+}
+
+/// Names a file cannot have are refused before the disk is asked.
+#[test]
+fn a_name_a_file_cannot_have_is_refused() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(memory.clone());
+    let state = shared.shared();
+    let id = recording(&shared, &memory, 1_000);
+
+    for (name, refusal) in [
+        ("", LibraryRefusal::Empty),
+        ("   ", LibraryRefusal::Empty),
+        ("a/b", LibraryRefusal::Reserved),
+        (".hidden", LibraryRefusal::Reserved),
+        ("what?", LibraryRefusal::Reserved),
+        ("tab\there", LibraryRefusal::Reserved),
+        (&"x".repeat(300), LibraryRefusal::TooLong),
+    ] {
+        assert_eq!(
+            place(&state, id, None, Some(name)),
+            Err(refusal),
+            "{name:?}"
+        );
+    }
+
+    for folder in ["../out", "a//b", "removed", "removed/x"] {
+        assert!(place(&state, id, Some(folder), None).is_err(), "{folder:?}");
+    }
+
+    assert_eq!(memory.list(Path::new(TRACKS)).unwrap().len(), 2);
+}
+
+/// Storage that refuses every rename, the way a read-only disk does.
+struct ReadOnly(Arc<Memory>);
+
+impl Storage for ReadOnly {
+    fn open(&self, path: &Path) -> io::Result<Box<dyn Handle>> {
+        self.0.open(path)
+    }
+
+    fn create(&self, path: &Path) -> io::Result<Box<dyn Handle>> {
+        self.0.create(path)
+    }
+
+    fn list(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+        self.0.list(directory)
+    }
+
+    fn directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+        self.0.directories(directory)
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        self.0.is_dir(path)
+    }
+
+    fn create_dir(&self, path: &Path) -> io::Result<()> {
+        self.0.create_dir(path)
+    }
+
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        self.0.remove_dir(path)
+    }
+
+    fn rename_dir(&self, _: &Path, _: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::ReadOnlyFilesystem.into())
+    }
+
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        self.0.remove(path)
+    }
+
+    fn rename(&self, _: &Path, _: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::ReadOnlyFilesystem.into())
+    }
+}
+
+/// **A change the disk refuses changes nothing**, and says what the disk said.
+#[test]
+fn a_refused_move_leaves_the_row_and_the_file_as_they_were() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(Arc::new(ReadOnly(memory.clone())));
+    let state = shared.shared();
+    let id = recording(&shared, &memory, 1_000);
+    let before = state.recording(id).unwrap();
+
+    assert_eq!(
+        place(&state, id, None, Some("Take 3")),
+        Err(LibraryRefusal::ReadOnly)
+    );
+
+    let after = state.recording(id).unwrap();
+    assert_eq!(after.file, before.file);
+    assert_eq!(after.name, before.name);
+    assert!(memory.exists(&at(&before.file)));
+    assert!(!memory.exists(&at("Take 3.wav")));
+
+    assert_eq!(create_folder(&state, "Drums"), Ok(()));
+    assert_eq!(
+        rename_folder(&state, "Drums", "Perc"),
+        Err(LibraryRefusal::ReadOnly)
+    );
+    assert!(memory.is_dir(&at("Drums")));
+}
+
+/// A take being recorded into is not moved out from under the recorder.
+#[test]
+fn a_recording_being_made_is_not_moved() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(memory.clone());
+    let state = shared.shared();
+
+    let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+    let (id, _) = state
+        .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 1, 1_000)
+        .unwrap();
+
+    assert_eq!(
+        place(&state, id, None, Some("Take")),
+        Err(LibraryRefusal::Missing),
+        "a take with no file yet is not in the Library to be moved"
+    );
+
+    let stem = file::stem(1_000, id);
+    memory.write(&at(&file::wav_name(&stem)), b"audio").unwrap();
+    assert!(state.relocate_recording(id, file::wav_name(&stem)));
+
+    assert_eq!(
+        place(&state, id, None, Some("Take")),
+        Err(LibraryRefusal::Busy)
+    );
+}
+
+/// **Folders are directories**: made, renamed with everything in them, and
+/// removed by moving what they hold up a level first.
+#[test]
+fn a_folder_is_made_renamed_and_removed_on_the_disk() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(memory.clone());
+    let state = shared.shared();
+    let deep = recording(&shared, &memory, 1_000);
+    let shallow = recording(&shared, &memory, 2_000);
+
+    assert_eq!(create_folder(&state, "Drums"), Ok(()));
+    assert_eq!(create_folder(&state, "Drums"), Err(LibraryRefusal::Exists));
+    assert!(memory.is_dir(&at("Drums")));
+    assert_eq!(super::folders(&state), ["Drums"]);
+
+    place(&state, deep, Some("Drums/Kit"), Some("Snare")).unwrap();
+    place(&state, shallow, Some("Drums"), Some("Kick")).unwrap();
+
+    assert_eq!(rename_folder(&state, "Drums", "Perc"), Ok(()));
+    assert_eq!(state.recording(deep).unwrap().file, "Perc/Kit/Snare.wav");
+    assert_eq!(state.recording(shallow).unwrap().file, "Perc/Kick.wav");
+    assert!(memory.exists(&at("Perc/Kit/Snare.peaks")));
+    assert!(!memory.is_dir(&at("Drums")));
+
+    memory.write(&at("Kick.wav"), b"in the way").unwrap();
+    assert_eq!(remove_folder(&state, "Perc"), Err(LibraryRefusal::Exists));
+    assert_eq!(state.recording(shallow).unwrap().file, "Perc/Kick.wav");
+    memory.remove(&at("Kick.wav")).unwrap();
+
+    assert_eq!(remove_folder(&state, "Perc"), Ok(()));
+    assert_eq!(state.recording(shallow).unwrap().file, "Kick.wav");
+    assert_eq!(state.recording(deep).unwrap().file, "Kit/Snare.wav");
+    assert!(!memory.is_dir(&at("Perc")));
+    assert_eq!(super::folders(&state), ["Kit"]);
+
+    memory.write(&at("Kit/notes.txt"), b"mine").unwrap();
+    place(&state, deep, Some(""), None).unwrap();
+    assert_eq!(remove_folder(&state, "Kit"), Err(LibraryRefusal::NotEmpty));
+    assert_eq!(memory.read(&at("Kit/notes.txt")).unwrap(), b"mine");
+}
+
+/// **The once-only move onto the disk** files and names every recording as
+/// the Library showed it, carries a removed one's mark along, and leaves
+/// alone -- and answers -- one whose place is taken, one whose name the disk
+/// cannot hold, and one whose file is not there.
+#[test]
+fn the_move_onto_the_disk_leaves_what_it_cannot_do_and_says_so() {
+    let memory = Arc::new(Memory::new());
+    let shared = desk(memory.clone());
+    let state = shared.shared();
+
+    let set = |id, folder: &str, name: &str| {
+        let key = |field: api::ConfigField| field.key();
+        state.set_recording_config(
+            id,
+            key(api::ConfigField::Folder),
+            api::Value::from(folder.to_owned()),
+        );
+        state.set_recording_config(
+            id,
+            key(api::ConfigField::Name),
+            api::Value::from(name.to_owned()),
+        );
+    };
+
+    let filed = recording(&shared, &memory, 1_000);
+    set(filed, "Drums", "Kick");
+
+    let taken = recording(&shared, &memory, 2_000);
+    set(taken, "Drums", "Kick");
+
+    let refused = recording(&shared, &memory, 3_000);
+    set(refused, "", "a: b");
+
+    let gone = recording(&shared, &memory, 4_000);
+    set(gone, "Old", "Gone");
+    memory
+        .remove(&at(&state.recording(gone).unwrap().file))
+        .unwrap();
+
+    let removed = recording(&shared, &memory, 5_000);
+    set(removed, "Out", "");
+    let removed_file = state.recording(removed).unwrap().file;
+    retired::retire(
+        &*memory,
+        Path::new(TRACKS),
+        &at(&removed_file),
+        api::RetiredPass::LibraryRemoved,
+        None,
+    )
+    .unwrap();
+    state.set_recording_removed(removed, true);
+
+    let untouched = recording(&shared, &memory, 6_000);
+    let untouched_file = state.recording(untouched).unwrap().file;
+
+    let taken_file = state.recording(taken).unwrap().file;
+    let refused_file = state.recording(refused).unwrap().file;
+
+    let mut unmoved = migrate(&state);
+    unmoved.sort_by(|a, b| a.file.cmp(&b.file));
+
+    assert_eq!(state.recording(filed).unwrap().file, "Drums/Kick.wav");
+    assert!(memory.exists(&at("Drums/Kick.peaks")));
+
+    let moved = state.recording(removed).unwrap().file;
+    assert_eq!(moved, format!("Out/{removed_file}"));
+    assert!(memory.exists(&retired::note_path(&at(&moved))));
+    assert_eq!(
+        retired::list(&*memory, Path::new(TRACKS), None).unwrap()[0].file,
+        moved,
+        "still marked removed, where it went"
+    );
+
+    assert_eq!(state.recording(untouched).unwrap().file, untouched_file);
+    assert_eq!(state.recording(taken).unwrap().file, taken_file);
+    assert_eq!(state.recording(refused).unwrap().file, refused_file);
+    assert!(memory.exists(&at(&taken_file)));
+    assert!(memory.exists(&at(&refused_file)));
+
+    let mut expected = vec![
+        (
+            taken_file.clone(),
+            "Drums/Kick.wav".to_owned(),
+            LibraryRefusal::Exists,
+        ),
+        (
+            refused_file.clone(),
+            "a: b.wav".to_owned(),
+            LibraryRefusal::Reserved,
+        ),
+        (
+            state.recording(gone).unwrap().file,
+            "Old/Gone.wav".to_owned(),
+            LibraryRefusal::Missing,
+        ),
+    ];
+    expected.sort();
+
+    let mut got = unmoved
+        .into_iter()
+        .map(|unmoved| (unmoved.file, unmoved.wanted, unmoved.refusal))
+        .collect::<Vec<_>>();
+    got.sort();
+
+    assert_eq!(got, expected);
+}

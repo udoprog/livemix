@@ -761,7 +761,7 @@ where
             tracing::warn!(?error, "Could not forget recordings whose audio is gone");
         }
 
-        crate::tracks::scan::start(&shared);
+        crate::tracks::scan::start_at_startup(&shared);
 
         let mut was_recording = false;
 

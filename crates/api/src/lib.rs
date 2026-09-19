@@ -787,6 +787,24 @@ api::define! {
         impl Event for SpectraBody;
     }
 
+    pub type CreateLibraryFolder;
+    impl Endpoint for CreateLibraryFolder {
+        impl Request for CreateLibraryFolderRequest;
+        type Response<'de> = LibraryFolderResponse;
+    }
+
+    pub type RenameLibraryFolder;
+    impl Endpoint for RenameLibraryFolder {
+        impl Request for RenameLibraryFolderRequest;
+        type Response<'de> = LibraryFolderResponse;
+    }
+
+    pub type RemoveLibraryFolder;
+    impl Endpoint for RemoveLibraryFolder {
+        impl Request for RemoveLibraryFolderRequest;
+        type Response<'de> = LibraryFolderResponse;
+    }
+
     pub type ScanLibrary;
     impl Endpoint for ScanLibrary {
         impl Request for ScanLibraryRequest;

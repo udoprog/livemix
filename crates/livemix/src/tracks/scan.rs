@@ -8,7 +8,7 @@
 //! reaches past its sandbox.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
@@ -16,11 +16,7 @@ use parking_lot::Mutex;
 use crate::shared::{Shared, SharedState};
 use crate::storage::Storage;
 
-use super::{file, import, midi, retired};
-
-/// How deep into the takes folder a look goes, so a folder that loops back on
-/// itself through the filesystem cannot keep it going forever.
-const DEPTH: usize = 16;
+use super::{file, import, midi, retired, tree};
 
 /// The look through the takes folder, and how the last one went.
 #[derive(Default)]
@@ -50,6 +46,7 @@ impl Scanner {
         *state = api::LibraryScanEvent {
             revision: state.revision + 1,
             running: true,
+            unmoved: std::mem::take(&mut state.unmoved),
             ..api::LibraryScanEvent::default()
         };
 
@@ -63,10 +60,24 @@ impl Scanner {
     }
 }
 
+/// The one-off job that moves recordings onto the disk as the Library shows
+/// them; see [`super::library_files::migrate`].
+const MIGRATION: &str = "library-on-disk";
+
 /// **Look through the takes folder in the background**, unless a look is
 /// already running -- a second request joins that one, since it is already
 /// telling every page how it goes. Answers whether this call started one.
 pub(crate) fn start(shared: &Shared) -> bool {
+    start_with(shared, false)
+}
+
+/// The same, at startup: first moving every recording onto the disk as the
+/// Library shows it, the once this desk has not done so yet.
+pub(crate) fn start_at_startup(shared: &Shared) -> bool {
+    start_with(shared, true)
+}
+
+fn start_with(shared: &Shared, migrating: bool) -> bool {
     let scanner = shared.shared().library_scan().clone();
 
     if !scanner.begin() {
@@ -76,6 +87,10 @@ pub(crate) fn start(shared: &Shared) -> bool {
     let shared = shared.clone();
 
     tokio::spawn(async move {
+        if migrating {
+            migrate(&shared, &scanner).await;
+        }
+
         let scanning = scanner.clone();
 
         let result =
@@ -91,6 +106,56 @@ pub(crate) fn start(shared: &Shared) -> bool {
     });
 
     true
+}
+
+/// Move every recording onto the disk as the Library shows it, unless this
+/// desk already has, and keep what could not be moved where the pages see it.
+async fn migrate(shared: &Shared, scanner: &Scanner) {
+    let Some(db) = shared.shared().db() else {
+        return;
+    };
+
+    match db.is_done(MIGRATION).await {
+        Ok(false) => {}
+        Ok(true) => return,
+        Err(error) => {
+            tracing::warn!(
+                ?error,
+                "Could not tell whether recordings were moved onto the disk"
+            );
+            return;
+        }
+    }
+
+    let moving = shared.clone();
+
+    let unmoved = match blocking::spawn("library-on-disk", move || {
+        super::library_files::migrate(&moving.shared())
+    })
+    .await
+    {
+        Ok(unmoved) => unmoved,
+        Err(error) => {
+            tracing::warn!(?error, "Moving recordings onto the disk");
+            return;
+        }
+    };
+
+    if let Err(error) = db.set_done(MIGRATION).await {
+        tracing::warn!(
+            ?error,
+            "Could not write down that recordings were moved onto the disk"
+        );
+    }
+
+    if !unmoved.is_empty() {
+        tracing::warn!(
+            count = unmoved.len(),
+            "Some recordings could not be moved onto the disk as the Library shows them"
+        );
+    }
+
+    scanner.update(|state| state.unmoved = unmoved);
 }
 
 /// What looking at one file came to.
@@ -121,7 +186,17 @@ fn scan(state: &SharedState<'_>, scanner: &Scanner) -> Result<()> {
         .collect::<HashSet<_>>();
 
     let mut candidates = Vec::new();
-    gather(storage, tracks, tracks, 0, &removed, &mut candidates)?;
+
+    tree::walk(
+        storage,
+        tracks,
+        &mut |path, relative| {
+            if is_candidate(tree::file_name_of(&relative)) && !removed.contains(&relative) {
+                candidates.push((path.to_owned(), relative));
+            }
+        },
+        &mut |_, _| {},
+    )?;
 
     scanner.update(|scan| scan.total = candidates.len() as u64);
 
@@ -143,71 +218,6 @@ fn scan(state: &SharedState<'_>, scanner: &Scanner) -> Result<()> {
     }
 
     Ok(())
-}
-
-/// Every take-shaped file under `directory`, with its path relative to the
-/// takes folder, leaving out what is marked removed, the folder earlier desks
-/// moved removed takes into, and anything hidden.
-fn gather(
-    storage: &dyn Storage,
-    tracks: &Path,
-    directory: &Path,
-    depth: usize,
-    removed: &HashSet<String>,
-    into: &mut Vec<(PathBuf, String)>,
-) -> Result<()> {
-    let entries = storage
-        .list(directory)
-        .with_context(|| anyhow::anyhow!("Reading {}", directory.display()))?;
-
-    let mut entries = entries
-        .into_iter()
-        .filter_map(|path| {
-            let relative = relative(tracks, &path)?;
-            let name = path.file_name()?.to_str()?;
-            (is_candidate(name) && !removed.contains(&relative)).then_some((path, relative))
-        })
-        .collect::<Vec<_>>();
-
-    entries.sort_by(|a, b| a.1.cmp(&b.1));
-    into.extend(entries);
-
-    if depth >= DEPTH {
-        return Ok(());
-    }
-
-    let mut directories = storage
-        .directories(directory)
-        .with_context(|| anyhow::anyhow!("Reading {}", directory.display()))?;
-
-    directories.sort();
-
-    for child in directories {
-        let Some(name) = child.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-
-        if name.starts_with('.') || (depth == 0 && name == retired::DIRECTORY) {
-            continue;
-        }
-
-        gather(storage, tracks, &child, depth + 1, removed, into)?;
-    }
-
-    Ok(())
-}
-
-/// `path` under `tracks`, spelled with `/` whatever the platform: what a
-/// recording row stores as its file.
-fn relative(tracks: &Path, path: &Path) -> Option<String> {
-    let parts = path
-        .strip_prefix(tracks)
-        .ok()?
-        .components()
-        .map(|part| part.as_os_str().to_str())
-        .collect::<Option<Vec<_>>>()?;
-
-    Some(parts.join("/"))
 }
 
 /// Whether a name is a take's audio or notes, rather than a waveform summary,

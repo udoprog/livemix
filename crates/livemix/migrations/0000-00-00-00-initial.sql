@@ -466,6 +466,10 @@ CREATE TABLE retired_takes (
     at INTEGER NOT NULL
 ) STRICT;
 
+CREATE TABLE done (
+    name TEXT PRIMARY KEY
+) STRICT;
+
 -- A project: a named, saved copy of the whole tracks state.
 --
 -- Its row is an **identifier alone**, as `recordings` and `sessions` are: what

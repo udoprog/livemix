@@ -2757,6 +2757,9 @@ pub struct LibraryScanEvent {
     /// Recordings added to the Library.
     pub found: u64,
     pub skipped: Vec<LibraryScanSkipped>,
+    /// Recordings the move of Library folders and names onto the disk could
+    /// not move, which stays until the desk restarts.
+    pub unmoved: Vec<LibraryUnmoved>,
 }
 
 /// An ordered snapshot, sent on connection and whenever file work changes.
@@ -3285,6 +3288,8 @@ pub struct SetRecordingConfigRequest {
 pub struct SetRecordingConfigResponse {
     pub changed: bool,
     pub refusal: Option<ActionRefusal>,
+    /// What the disk said, where renaming or moving the file was refused.
+    pub library: Option<LibraryRefusal>,
 }
 
 impl Default for SetRecordingConfigResponse {
@@ -3292,6 +3297,7 @@ impl Default for SetRecordingConfigResponse {
         Self {
             changed: false,
             refusal: Some(ActionRefusal::Failed),
+            library: None,
         }
     }
 }
@@ -3330,6 +3336,75 @@ pub struct LibraryRecording {
 #[derive(Debug, Encode, Decode)]
 pub struct LibraryRecordingsResponse {
     pub recordings: Vec<LibraryRecording>,
+    /// Every folder in the takes folder, as a path under it spelled with `/`,
+    /// empty ones included.
+    pub folders: Vec<String>,
+}
+
+/// **Why the desk would not rename or move a recording, or make, rename or
+/// remove a folder**: the filesystem's own answer where it gave one, in words
+/// somebody mixing can act on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum LibraryRefusal {
+    /// No name was given.
+    Empty,
+    /// The name holds a character a file name cannot, or is one no file may
+    /// have.
+    Reserved,
+    /// The name is longer than a file name can be.
+    TooLong,
+    /// Something of that name is already there.
+    Exists,
+    /// The recording or folder is not there any more.
+    Missing,
+    /// The folder still holds files that are not recordings.
+    NotEmpty,
+    /// The recording is being recorded or played into right now.
+    Busy,
+    /// The disk refused: this user may not change it.
+    PermissionDenied,
+    /// The disk can only be read.
+    ReadOnly,
+    /// The disk refused, for a reason with no plainer word.
+    Failed,
+}
+
+/// Make a folder in the takes folder: `folder` is its path under it.
+#[derive(Debug, Encode, Decode)]
+pub struct CreateLibraryFolderRequest {
+    pub folder: String,
+}
+
+/// Give the folder at `folder` the name `name`, where it is.
+#[derive(Debug, Encode, Decode)]
+pub struct RenameLibraryFolderRequest {
+    pub folder: String,
+    pub name: String,
+}
+
+/// Remove the folder at `folder`, moving what it holds up into the folder
+/// around it first. Nothing is deleted.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveLibraryFolderRequest {
+    pub folder: String,
+}
+
+/// Whether a folder change was made, and why not when it was not.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct LibraryFolderResponse {
+    pub refusal: Option<LibraryRefusal>,
+}
+
+/// One recording the move of Library folders and names onto the disk left
+/// where it was, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct LibraryUnmoved {
+    /// Where the file is.
+    pub file: String,
+    /// Where it was to go.
+    pub wanted: String,
+    pub refusal: LibraryRefusal,
 }
 
 /// **Remove one recording from the library**, warning first when

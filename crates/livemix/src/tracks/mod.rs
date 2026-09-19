@@ -31,6 +31,12 @@ pub(crate) mod retired;
 /// Finding recordings in the takes folder that nothing names.
 pub(crate) mod scan;
 
+/// The takes folder as a tree of folders and files.
+pub(crate) mod tree;
+
+/// Renaming and moving recordings and folders on the disk.
+pub(crate) mod library_files;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
