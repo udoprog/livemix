@@ -78,3 +78,134 @@ pub fn midi_take(rate: u32, messages: &[(u64, u32, &[u8])]) -> anyhow::Result<Ve
 /// The control kind a MIDI 1.0 message travels as, so a fixture can say which
 /// kind it is writing without the number being spelled out again.
 pub const MIDI_1_0: u32 = crate::tracks::midi::MIDI_1_0;
+
+/// **A desk's Library, on whatever storage the test gives it**, for a test of
+/// the once-only move of recordings onto the disk as the Library shows them:
+/// rows in `db`, files under `tracks`. Built the way a desk builds itself at
+/// startup, so what it writes is what a desk would have written.
+pub struct Library {
+    shared: crate::Shared,
+    client: crate::SharedClient,
+    db: Db,
+}
+
+/// One recording, as a [`Library`] test reads it back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub file: String,
+    pub removed: bool,
+}
+
+impl Library {
+    /// Load the desk in `db`, keeping its takes in `storage` under `tracks`.
+    pub async fn open(
+        db: Db,
+        storage: Arc<dyn crate::Storage>,
+        tracks: &std::path::Path,
+    ) -> anyhow::Result<Self> {
+        let config = db.load().await?;
+        let shared = crate::Shared::from_config(&config, storage)?;
+        shared.set_db(db.clone());
+        shared.shared().set_tracks_directory(tracks.to_owned());
+        let client = shared.notify_client();
+
+        Ok(Self { shared, client, db })
+    }
+
+    /// A recording whose file is already at `file`, filed under `folder` and
+    /// called `name` the way the Library held them before either was the
+    /// disk's own.
+    pub fn add(&self, file: &str, folder: &str, name: &str) -> api::RecordingId {
+        let id = api::RecordingId::random();
+        let state = self.shared.shared();
+
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 4,
+            signal: api::Signal::Audio,
+        };
+
+        state.add_found_recording(
+            id,
+            file.to_owned(),
+            String::new(),
+            String::new(),
+            &imported,
+            1,
+        );
+
+        let key = |field: api::ConfigField| field.key();
+        state.set_recording_config(
+            id,
+            key(api::ConfigField::Folder),
+            api::Value::from(folder.to_owned()),
+        );
+        state.set_recording_config(
+            id,
+            key(api::ConfigField::Name),
+            api::Value::from(name.to_owned()),
+        );
+        id
+    }
+
+    /// Remove `id` from the Library the way the Library does: its file
+    /// marked where it is.
+    pub async fn remove_in_place(&self, id: api::RecordingId) -> anyhow::Result<()> {
+        let files = self.shared.shared().track_files();
+        let file = self
+            .row(id)
+            .ok_or_else(|| anyhow::anyhow!("no recording {id}"))?
+            .file;
+        let db = self.db.clone();
+
+        blocking::spawn("test-remove-in-place", move || {
+            let path = files.directory().join(&file);
+            crate::tracks::retired::retire(
+                files.storage(),
+                files.directory(),
+                &path,
+                api::RetiredPass::LibraryRemoved,
+                Some(&db),
+            )
+        })
+        .await??;
+
+        self.shared.shared().set_recording_removed(id, true);
+        Ok(())
+    }
+
+    /// Write everything owed to the database.
+    pub async fn flush(&self) -> anyhow::Result<()> {
+        self.db.drain(&self.client);
+        self.db.flush(&self.client).await
+    }
+
+    /// The step a desk takes at startup: answers what could not be moved,
+    /// or `None` where this desk has already done it.
+    pub async fn move_onto_disk(&self) -> Option<Vec<api::LibraryUnmoved>> {
+        crate::tracks::scan::migrate_once(&self.shared).await
+    }
+
+    /// One recording as the desk holds it.
+    pub fn row(&self, id: api::RecordingId) -> Option<Row> {
+        self.shared.shared().recording(id).map(|recording| Row {
+            file: recording.file,
+            removed: recording.removed,
+        })
+    }
+
+    /// The files the desk counts as removed, as its removed list reads them.
+    pub async fn removed(&self) -> anyhow::Result<Vec<String>> {
+        let files = self.shared.shared().track_files();
+        let db = self.db.clone();
+
+        let takes = blocking::spawn("test-removed", move || {
+            crate::tracks::retired::list(files.storage(), files.directory(), Some(&db))
+        })
+        .await??;
+
+        Ok(takes.into_iter().map(|take| take.file).collect())
+    }
+}

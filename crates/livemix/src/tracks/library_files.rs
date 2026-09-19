@@ -16,6 +16,7 @@ use std::path::Path;
 use api::{LibraryRefusal, RecordingId};
 use parking_lot::Mutex;
 
+use crate::db::{FileMove, MoveFailure};
 use crate::shared::SharedState;
 use crate::storage::Storage;
 
@@ -140,7 +141,7 @@ pub(crate) fn place(
         return Ok(false);
     }
 
-    relocate(state, recording_id, current, &target)?;
+    relocate(state, recording_id, current, &target, false)?;
     Ok(true)
 }
 
@@ -158,14 +159,63 @@ fn with_ending(name: &str, like: &str) -> Result<String, LibraryRefusal> {
     Ok(named)
 }
 
+/// Where a recording's row says its file is, once it is at `file`.
+fn file_move(recording_id: RecordingId, file: &str) -> FileMove {
+    FileMove {
+        id: recording_id,
+        file: file.to_owned(),
+        folder: tree::folder_of(file).to_owned(),
+        name: tree::stem_of(tree::file_name_of(file)).to_owned(),
+    }
+}
+
+/// **Make one change on the disk and write the rows it moves in the same
+/// transaction** (see [`crate::Db::move_files`]): a change the disk refuses
+/// writes no row, and rows that will not commit after the disk changed have
+/// the change put back with `undo`. A desk with no database -- one a test
+/// builds -- makes the change alone.
+fn commit_move(
+    state: &SharedState<'_>,
+    moves: &[FileMove],
+    retired: &[(String, String)],
+    moving: impl FnOnce() -> io::Result<()>,
+    undo: impl FnOnce(),
+) -> Result<(), LibraryRefusal> {
+    let Some(db) = state.db() else {
+        return moving().map_err(|error| refusal(&error));
+    };
+
+    match db.move_files(moves, retired, moving) {
+        Ok(()) => Ok(()),
+        Err(MoveFailure::Moving(error)) => Err(refusal(&error)),
+        Err(MoveFailure::Database(error)) => {
+            tracing::warn!(
+                ?error,
+                "The database would not take a move of files; nothing moved"
+            );
+            Err(LibraryRefusal::Failed)
+        }
+        Err(MoveFailure::Commit(error)) => {
+            tracing::error!(
+                ?error,
+                "The database would not commit a move of files; putting them back"
+            );
+            undo();
+            Err(LibraryRefusal::Failed)
+        }
+    }
+}
+
 /// Move one recording's file from `current` to `target`, both relative to the
-/// takes folder, with what sits beside it; then point its row at the new
-/// place, putting the file back if the row went while it moved.
+/// takes folder, writing its row in the same transaction and carrying a
+/// removed-in-place mark along when `removed`; then what sits beside it
+/// follows.
 fn relocate(
     state: &SharedState<'_>,
     recording_id: RecordingId,
     current: &str,
     target: &str,
+    removed: bool,
 ) -> Result<(), LibraryRefusal> {
     let files = state.track_files();
 
@@ -187,25 +237,50 @@ fn relocate(
         return Err(LibraryRefusal::Exists);
     }
 
-    if let Some(parent) = to.parent()
-        && !storage.is_dir(parent)
-    {
-        storage
-            .create_dir(parent)
-            .map_err(|error| refusal(&error))?;
-    }
+    let made = to
+        .ancestors()
+        .skip(1)
+        .take_while(|folder| *folder != tracks && !storage.is_dir(folder))
+        .collect::<Vec<_>>();
 
-    storage
-        .rename(&from, &to)
-        .map_err(|error| refusal(&error))?;
+    let retired = match removed {
+        true => vec![(current.to_owned(), target.to_owned())],
+        false => Vec::new(),
+    };
+
+    commit_move(
+        state,
+        &[file_move(recording_id, target)],
+        &retired,
+        || {
+            if let Some(parent) = made.first() {
+                storage.create_dir(parent)?;
+            }
+
+            let renamed = storage.rename(&from, &to);
+
+            if renamed.is_err() {
+                unmake(storage, &made);
+            }
+
+            renamed
+        },
+        || {
+            if let Err(error) = storage.rename(&to, &from) {
+                tracing::error!(
+                    ?error,
+                    from = target,
+                    to = current,
+                    "Could not put a moved recording back"
+                );
+            }
+
+            unmake(storage, &made);
+        },
+    )?;
 
     move_beside(storage, &from, &to);
-
-    if !state.relocate_recording(recording_id, target.to_owned()) {
-        move_beside(storage, &to, &from);
-        _ = storage.rename(&to, &from);
-        return Err(LibraryRefusal::Missing);
-    }
+    state.relocate_recording(recording_id, target.to_owned());
 
     tracing::info!(
         from = current,
@@ -213,6 +288,14 @@ fn relocate(
         "Moved a recording in the takes folder"
     );
     Ok(())
+}
+
+/// Remove the folders a move made on its way, deepest first, now that it
+/// did not happen.
+fn unmake(storage: &dyn Storage, made: &[&Path]) {
+    for folder in made {
+        _ = storage.remove_dir(folder);
+    }
 }
 
 /// Move what belongs beside a take -- its waveform summary and its removed
@@ -312,9 +395,50 @@ fn move_folder(state: &SharedState<'_>, folder: &str, to: &str) -> Result<(), Li
         return Err(LibraryRefusal::Busy);
     }
 
-    storage
-        .rename_dir(&from, &into)
-        .map_err(|error| refusal(&error))?;
+    let prefix = format!("{folder}/");
+
+    let rows = state
+        .recordings()
+        .lock()
+        .values()
+        .filter_map(|recording| {
+            let rest = recording.file.strip_prefix(&prefix)?;
+            Some((
+                recording.id,
+                recording.file.clone(),
+                format!("{to}/{rest}"),
+                recording.removed,
+            ))
+        })
+        .collect::<Vec<_>>();
+
+    let moves = rows
+        .iter()
+        .map(|(id, _, file, _)| file_move(*id, file))
+        .collect::<Vec<_>>();
+
+    let retired = rows
+        .iter()
+        .filter(|(.., removed)| *removed)
+        .map(|(_, from, to, _)| (from.clone(), to.clone()))
+        .collect::<Vec<_>>();
+
+    commit_move(
+        state,
+        &moves,
+        &retired,
+        || storage.rename_dir(&from, &into),
+        || {
+            if let Err(error) = storage.rename_dir(&into, &from) {
+                tracing::error!(
+                    ?error,
+                    from = to,
+                    to = folder,
+                    "Could not put a moved folder back"
+                );
+            }
+        },
+    )?;
 
     state.relocate_folder(folder, to);
 
@@ -397,10 +521,7 @@ pub(crate) fn remove_folder(state: &SharedState<'_>, folder: &str) -> Result<(),
     for (id, file, removed) in &recordings {
         let target = tree::join(parent, tree::file_name_of(file));
 
-        match removed {
-            false => relocate(state, *id, file, &target)?,
-            true => relocate_removed(state, *id, file, &target)?,
-        }
+        relocate(state, *id, file, &target, *removed)?;
     }
 
     for child in &folders {
@@ -408,35 +529,6 @@ pub(crate) fn remove_folder(state: &SharedState<'_>, folder: &str) -> Result<(),
     }
 
     storage.remove_dir(&path).map_err(|error| refusal(&error))
-}
-
-/// Move a recording marked removed where it is, carrying its mark along.
-fn relocate_removed(
-    state: &SharedState<'_>,
-    recording_id: RecordingId,
-    current: &str,
-    target: &str,
-) -> Result<(), LibraryRefusal> {
-    relocate(state, recording_id, current, target)?;
-
-    if let Some(db) = state.db() {
-        let known = tokio::runtime::Handle::current().block_on(db.retired_takes());
-
-        if let Ok(known) = known
-            && let Some(&(pass, at)) = known.get(current)
-        {
-            let handle = tokio::runtime::Handle::current();
-
-            if handle
-                .block_on(db.retire_take(target.to_owned(), pass, at))
-                .is_ok()
-            {
-                _ = handle.block_on(db.forget_retired_take(current));
-            }
-        }
-    }
-
-    Ok(())
 }
 
 /// Every folder in the takes folder, as paths under it.
@@ -534,10 +626,7 @@ pub(crate) fn migrate(state: &SharedState<'_>) -> Vec<api::LibraryUnmoved> {
         let moved = check_folder(&folder).and(file_name).and_then(|file_name| {
             let target = tree::join(&folder, &file_name);
 
-            match removed {
-                false => relocate(state, id, &file, &target),
-                true => relocate_removed(state, id, &file, &target),
-            }
+            relocate(state, id, &file, &target, removed)
         });
 
         if let Err(refusal) = moved {

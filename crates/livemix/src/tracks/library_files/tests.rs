@@ -400,3 +400,99 @@ fn the_move_onto_the_disk_leaves_what_it_cannot_do_and_says_so() {
 
     assert_eq!(got, expected);
 }
+
+/// A desk with a database of its own in memory, its takes in `memory`, and one
+/// recording already written to the database.
+async fn desk_with_db(memory: &Arc<Memory>) -> (Shared, crate::Db, RecordingId) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+
+    let db = crate::Db::open(format!("file:library-files-{id}?mode=memory&cache=shared"))
+        .expect("a database")
+        .without_default_desk();
+    let config = db.load().await.expect("a load");
+    let shared = Shared::from_config(&config, memory.clone()).expect("a desk");
+    shared.set_db(db.clone());
+    shared.shared().set_tracks_directory(PathBuf::from(TRACKS));
+
+    let client = shared.notify_client();
+    let recording_id = recording(&shared, memory, 1_000);
+
+    assert!(db.drain(&client));
+    db.flush(&client).await.expect("a flush");
+
+    (shared, db, recording_id)
+}
+
+/// Where the database, read afresh, says a recording's file is.
+async fn stored_file(db: &crate::Db, memory: &Arc<Memory>, id: RecordingId) -> String {
+    let config = db.load().await.expect("a load");
+    let reloaded = Shared::from_config(&config, memory.clone()).expect("a desk");
+    let file = reloaded.shared().recording(id).expect("the row").file;
+    file
+}
+
+/// **A move is in the database the moment it is on the disk**, not whenever
+/// the next write of the desk's state comes round.
+#[tokio::test]
+async fn a_move_is_written_with_the_rename() {
+    let memory = Arc::new(Memory::new());
+    let (shared, db, id) = desk_with_db(&memory).await;
+
+    let moving = shared.clone();
+    let placed = blocking::spawn("test-place", move || {
+        place(&moving.shared(), id, Some("Drums"), Some("Kick"))
+    })
+    .await
+    .expect("the task");
+
+    assert_eq!(placed, Ok(true));
+    assert!(memory.exists(&at("Drums/Kick.wav")));
+    assert_eq!(stored_file(&db, &memory, id).await, "Drums/Kick.wav");
+}
+
+/// **A move whose rows will not commit is put back**: the file is where it
+/// was, and neither the desk nor the database says otherwise.
+#[tokio::test]
+async fn a_move_that_will_not_commit_is_put_back() {
+    let memory = Arc::new(Memory::new());
+    let (shared, db, id) = desk_with_db(&memory).await;
+    let before = shared.shared().recording(id).unwrap().file;
+
+    db.fail_next_commit();
+
+    let moving = shared.clone();
+    let placed = blocking::spawn("test-place", move || {
+        place(&moving.shared(), id, Some("Drums"), Some("Kick"))
+    })
+    .await
+    .expect("the task");
+
+    assert_eq!(placed, Err(LibraryRefusal::Failed));
+    assert!(memory.exists(&at(&before)), "the file was not put back");
+    assert!(memory.exists(&at(&before).with_extension(file::PEAKS)));
+    assert!(!memory.exists(&at("Drums/Kick.wav")));
+    assert_eq!(shared.shared().recording(id).unwrap().file, before);
+    assert_eq!(stored_file(&db, &memory, id).await, before);
+
+    let moving = shared.clone();
+    let folder = blocking::spawn("test-folder", move || {
+        let state = moving.shared();
+        create_folder(&state, "Drums")?;
+        place(&state, id, Some("Drums"), None)?;
+        state.db().expect("the database").fail_next_commit();
+        rename_folder(&state, "Drums", "Perc")
+    })
+    .await
+    .expect("the task");
+
+    assert_eq!(folder, Err(LibraryRefusal::Failed));
+    assert!(memory.is_dir(&at("Drums")));
+    assert!(!memory.is_dir(&at("Perc")));
+    assert_eq!(
+        stored_file(&db, &memory, id).await,
+        format!("Drums/{before}")
+    );
+}

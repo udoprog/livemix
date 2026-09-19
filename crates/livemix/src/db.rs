@@ -445,6 +445,9 @@ struct Write {
 
     #[sql = "INSERT OR IGNORE INTO done (name) VALUES (?)"]
     insert_done: TypedStatement<(String,), ()>,
+
+    #[sql = "UPDATE retired_takes SET file = ? WHERE file = ?"]
+    rename_retired_take: TypedStatement<(String, String), ()>,
 }
 
 /// One saved take, as the rows that hold it: the `project_snippets` row and one
@@ -864,6 +867,31 @@ pub struct Db {
     pending: Arc<Mutex<Pending>>,
     desk: bool,
     tutorial: bool,
+    /// Make the next [`Db::move_files`] fail at its commit, for a test of
+    /// what a move does when the database will not take it.
+    #[cfg(test)]
+    fail_commit: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Where one recording's file now is, as its row records it: the file under
+/// the takes folder, and the folder and name that are that file's own.
+pub(crate) struct FileMove {
+    pub(crate) id: RecordingId,
+    pub(crate) file: String,
+    pub(crate) folder: String,
+    pub(crate) name: String,
+}
+
+/// How a move of files written with [`Db::move_files`] went wrong.
+#[derive(Debug)]
+pub(crate) enum MoveFailure {
+    /// The database would not take the rows, so nothing was moved.
+    Database(anyhow::Error),
+    /// The disk refused the move, so the rows were rolled back.
+    Moving(std::io::Error),
+    /// The disk moved the files but the rows would not commit: the caller
+    /// puts the files back.
+    Commit(anyhow::Error),
 }
 
 impl Db {
@@ -958,6 +986,8 @@ impl Db {
             pending: Arc::new(Mutex::new(Pending::default())),
             desk: true,
             tutorial: true,
+            #[cfg(test)]
+            fail_commit: Arc::default(),
         })
     }
 
@@ -1180,6 +1210,95 @@ impl Db {
         .await??;
 
         Ok(())
+    }
+
+    /// **Record where recordings' files are going, in one transaction held
+    /// open around `moving`**, which moves them on the disk: the rows are
+    /// written first, then the files are moved, then the rows are committed.
+    /// A move the disk refuses rolls the rows back; rows that will not commit
+    /// after the files moved are answered as [`MoveFailure::Commit`] for the
+    /// caller to put the files back. `retired` re-keys removed-in-place marks
+    /// from the old path to the new one in the same transaction.
+    ///
+    /// Blocking: called from the thread already doing the file work.
+    pub(crate) fn move_files(
+        &self,
+        moves: &[FileMove],
+        retired: &[(String, String)],
+        moving: impl FnOnce() -> std::io::Result<()>,
+    ) -> Result<(), MoveFailure> {
+        let mut w = tokio::runtime::Handle::current()
+            .block_on(self.pool.clone().exclusive())
+            .map_err(|error| MoveFailure::Database(error.into()))?;
+
+        w.begin
+            .execute(())
+            .map_err(|error| MoveFailure::Database(error.into()))?;
+
+        let staged = (|| -> Result<()> {
+            for step in moves {
+                w.upsert_recording.execute((step.id,))?;
+
+                for (field, value) in [
+                    (ConfigField::File, &step.file),
+                    (ConfigField::Folder, &step.folder),
+                    (ConfigField::Name, &step.name),
+                ] {
+                    w.upsert_recording_config.execute((
+                        step.id,
+                        field.key(),
+                        json_value(&Value::from(value.clone())),
+                    ))?;
+                }
+            }
+
+            for (from, to) in retired {
+                w.rename_retired_take.execute((to.clone(), from.clone()))?;
+            }
+
+            Ok(())
+        })();
+
+        let roll_back = |w: &mut Write| {
+            if let Err(error) = w.rollback.execute(()) {
+                tracing::error!("Failed to roll back a move of files: {error}");
+            }
+        };
+
+        if let Err(error) = staged {
+            roll_back(&mut w);
+            return Err(MoveFailure::Database(error));
+        }
+
+        if let Err(error) = moving() {
+            roll_back(&mut w);
+            return Err(MoveFailure::Moving(error));
+        }
+
+        #[cfg(test)]
+        if self
+            .fail_commit
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            roll_back(&mut w);
+            return Err(MoveFailure::Commit(anyhow::anyhow!(
+                "the test refused the commit"
+            )));
+        }
+
+        if let Err(error) = w.commit.execute(()) {
+            roll_back(&mut w);
+            return Err(MoveFailure::Commit(error.into()));
+        }
+
+        Ok(())
+    }
+
+    /// Make the next [`Self::move_files`] fail at its commit.
+    #[cfg(test)]
+    pub(crate) fn fail_next_commit(&self) {
+        self.fail_commit
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Whether the one-off job `name` has been done on this desk.

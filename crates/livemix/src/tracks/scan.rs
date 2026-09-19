@@ -88,7 +88,9 @@ fn start_with(shared: &Shared, migrating: bool) -> bool {
 
     tokio::spawn(async move {
         if migrating {
-            migrate(&shared, &scanner).await;
+            if let Some(unmoved) = migrate_once(&shared).await {
+                scanner.update(|state| state.unmoved = unmoved);
+            }
         }
 
         let scanning = scanner.clone();
@@ -108,22 +110,21 @@ fn start_with(shared: &Shared, migrating: bool) -> bool {
     true
 }
 
-/// Move every recording onto the disk as the Library shows it, unless this
-/// desk already has, and keep what could not be moved where the pages see it.
-async fn migrate(shared: &Shared, scanner: &Scanner) {
-    let Some(db) = shared.shared().db() else {
-        return;
-    };
+/// **Move every recording onto the disk as the Library shows it, unless this
+/// desk already has**, answering what could not be moved -- or `None` when
+/// there was nothing to do.
+pub(crate) async fn migrate_once(shared: &Shared) -> Option<Vec<api::LibraryUnmoved>> {
+    let db = shared.shared().db()?;
 
     match db.is_done(MIGRATION).await {
         Ok(false) => {}
-        Ok(true) => return,
+        Ok(true) => return None,
         Err(error) => {
             tracing::warn!(
                 ?error,
                 "Could not tell whether recordings were moved onto the disk"
             );
-            return;
+            return None;
         }
     }
 
@@ -137,7 +138,7 @@ async fn migrate(shared: &Shared, scanner: &Scanner) {
         Ok(unmoved) => unmoved,
         Err(error) => {
             tracing::warn!(?error, "Moving recordings onto the disk");
-            return;
+            return None;
         }
     };
 
@@ -155,7 +156,7 @@ async fn migrate(shared: &Shared, scanner: &Scanner) {
         );
     }
 
-    scanner.update(|state| state.unmoved = unmoved);
+    Some(unmoved)
 }
 
 /// What looking at one file came to.
