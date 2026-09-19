@@ -7,6 +7,7 @@ use yew::prelude::*;
 
 use crate::ctx::use_ctx;
 use crate::l10n::L10n;
+use crate::ui::{homes_of, refocus_later};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct NameEditorProps {
@@ -41,7 +42,9 @@ pub(crate) struct NameEditorProps {
 
 /// **The field a name is typed in.** It takes the hand as it opens with the
 /// name already chosen, so typing replaces it; Enter accepts and Escape
-/// leaves without changing anything.
+/// leaves without changing anything. Either way the hand goes back to what
+/// the name belongs to -- the row, the folder, or the window -- so the
+/// window's own keys still reach it.
 #[function_component]
 pub(crate) fn NameEditor(props: &NameEditorProps) -> Html {
     let l10n = use_ctx::<L10n>();
@@ -50,10 +53,18 @@ pub(crate) fn NameEditor(props: &NameEditorProps) -> Html {
     {
         let input = input.clone();
         use_effect_with((), move |()| {
-            if let Some(input) = input.cast::<HtmlInputElement>() {
-                _ = input.focus();
-                input.select();
-            }
+            let homes = input
+                .cast::<HtmlInputElement>()
+                .and_then(|input| {
+                    _ = input.focus();
+                    input.select();
+                    input.parent_element()
+                })
+                .and_then(|form| form.parent_element())
+                .map(|around| homes_of(&around))
+                .unwrap_or_default();
+
+            move || refocus_later(homes)
         });
     }
 

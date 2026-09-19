@@ -232,7 +232,7 @@ pub(crate) fn FolderMenu(props: &FolderMenuProps) -> Html {
     };
 
     html! {
-        <ContextMenu icon="folder" at={Some(props.at)} on_close={props.onclose.clone()} prompt={props.folder.clone()}>
+        <ContextMenu icon="folder" restore_focus=true at={Some(props.at)} on_close={props.onclose.clone()} prompt={props.folder.clone()}>
             <MenuItem test={AttrValue::from(format!("{test}-rename-folder"))} onclick={onrename}>
                 <icon name="pencil" class="menu-glyph" aria-hidden="true" />{l10n.text("folder-rename")}
             </MenuItem>

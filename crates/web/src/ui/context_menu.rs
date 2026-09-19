@@ -10,7 +10,7 @@ use yew::prelude::*;
 
 use crate::ctx::link_ctx;
 use crate::error::ErrorSink;
-use crate::ui::{Help, PortalHost, is_typing, popover};
+use crate::ui::{Help, PortalHost, homes_of, is_typing, popover, refocus_later};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -44,6 +44,11 @@ pub(crate) struct Props {
     /// sets this to `false`; Escape still closes it either way.
     #[prop_or(true)]
     pub(crate) modal: bool,
+    /// Whether closing puts the hand back where it was when the menu
+    /// opened -- the row or button it was opened from -- rather than leaving
+    /// it on the page, where a window's own keys do not reach.
+    #[prop_or_default]
+    pub(crate) restore_focus: bool,
     pub(crate) on_close: Callback<()>,
     pub(crate) children: Children,
 }
@@ -59,6 +64,7 @@ pub(crate) struct ContextMenu {
     menu: NodeRef,
     pointer: NodeRef,
     placed: Option<(f64, f64, f64, f64)>,
+    homes: Vec<web_sys::Element>,
     errors: ErrorSink,
     portal: PortalHost,
 }
@@ -94,17 +100,39 @@ impl Component for ContextMenu {
             keydown
         });
 
+        let homes = ctx
+            .props()
+            .restore_focus
+            .then(|| document().and_then(|document| document.active_element()))
+            .flatten()
+            .map(|active| {
+                let mut homes = vec![active.clone()];
+                homes.extend(
+                    active
+                        .parent_element()
+                        .map(|p| homes_of(&p))
+                        .unwrap_or_default(),
+                );
+                homes
+            })
+            .unwrap_or_default();
+
         Self {
             keydown,
             menu: NodeRef::default(),
             pointer: NodeRef::default(),
             placed: None,
+            homes,
             errors,
             portal,
         }
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
+        if !self.homes.is_empty() {
+            refocus_later(std::mem::take(&mut self.homes));
+        }
+
         let (Some(keydown), Some(document)) = (self.keydown.take(), document()) else {
             return;
         };

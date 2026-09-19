@@ -387,7 +387,7 @@ impl Projects {
         let (_, _, menu_anchor) = self.anchors.get(&id).cloned().unwrap_or_default();
 
         html! {
-            <ContextMenu icon="rectangle-stack" {at} anchor={menu_anchor} prompt={AttrValue::from(self.title(project))} on_close={link.callback(|()| Msg::Menu(None))}>
+            <ContextMenu icon="rectangle-stack" restore_focus=true {at} anchor={menu_anchor} prompt={AttrValue::from(self.title(project))} on_close={link.callback(|()| Msg::Menu(None))}>
                 <menu-group>
                     <MenuItem test="project-menu-open" disabled={open_blocked} title={self.l10n.text(if self.recording { "project-open-recording" } else { "project-open" })} onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::ArmOpen(Some(id))])}>
                         <icon name="arrow-up-tray" class="menu-glyph" aria-hidden="true" />{self.l10n.text("project-open")}

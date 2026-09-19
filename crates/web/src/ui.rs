@@ -53,6 +53,9 @@ pub(crate) use self::ticker::{Ticker, now_ms};
 mod relocate;
 pub(crate) use self::relocate::{current_host, current_scheme, follow};
 
+mod refocus;
+pub(crate) use self::refocus::{homes_of, refocus_later};
+
 mod carry;
 pub(crate) use self::carry::{Carried, Carry, Over};
 

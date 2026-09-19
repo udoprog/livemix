@@ -3579,13 +3579,9 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     driver.snapshot("projects-filed").await?;
 
     // Escape puts the window away, and opening it again asks the desk, which
-    // is what says the filing was kept. A drag moves no focus, and the folder
-    // field that had it is gone, so the window is pressed first.
-    driver
-        .find_one_by(".projects-panel h2")
-        .await?
-        .click()
-        .await?;
+    // is what says the filing was kept. It reaches the window although the
+    // folder field that last held the hand is gone: the hand went back to
+    // the window with it.
     driver.press_key(Key::Escape).await?;
     driver.wait_count(PROJECTS, 0).await?;
     open_projects(driver).await?;
