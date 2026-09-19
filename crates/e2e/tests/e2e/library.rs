@@ -205,6 +205,67 @@ pub async fn file_history_tracks_check_and_repair_while_they_run(
     Ok(())
 }
 
+/// **A rebuild or a check still spins after the Library is refreshed or
+/// opened again**, because what is running is the desk's to say rather than
+/// something the window remembers pressing: a refresh or a new window knows
+/// nothing of the press, and asks the desk.
+#[tracing::instrument(skip_all)]
+pub async fn a_running_rebuild_or_check_still_spins_after_a_refresh(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    let wav = session.write_wav("spin-after-refresh.wav", 44_100, 131_072)?;
+    driver.library_import(&wav.display().to_string()).await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+    let file = driver
+        .find_one_by("[data-test='library-row']")
+        .await?
+        .attr("data-file")
+        .await?;
+    let path = std::path::Path::new(livemix::testing::TRACKS).join(file);
+    let length = session.storage().read(&path)?.len() as u64;
+
+    for (button, held) in [("library-rebuild", length / 3), ("library-check", 0)] {
+        let spinning = format!("[data-test='{button}'][aria-busy='true'] .library-spinner");
+        let gate = session.storage().hold_reads(&path, held);
+
+        driver.expand_library_recordings().await?;
+        driver
+            .press_nth(&format!("[data-test='{button}']"), 0)
+            .await?;
+        driver.wait_count(&spinning, 1).await?;
+
+        driver
+            .library_file_command("[data-test='library-refresh']")
+            .await?;
+        driver.wait_count("[data-test='library-row']", 1).await?;
+        driver.expand_library_recordings().await?;
+        driver.wait_count(&spinning, 1).await?;
+
+        driver
+            .press_nth("[data-window='library'] [data-test='window-close']", 0)
+            .await?;
+        driver.wait_count(LIBRARY_WINDOW, 0).await?;
+        driver.open_window(LIBRARY_ENTRY).await?;
+        driver.wait_count("[data-test='library-row']", 1).await?;
+        driver.expand_library_recordings().await?;
+        driver.wait_count(&spinning, 1).await?;
+
+        gate.allow_through(u64::MAX);
+        driver.wait_count(&spinning, 0).await?;
+        driver
+            .wait_count(&format!("[data-test='{button}'][aria-busy='false']"), 1)
+            .await?;
+    }
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 async fn synchronized_rebuild(
     driver: &mut TestDriver,
     session: &mut Session,
