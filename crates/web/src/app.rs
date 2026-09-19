@@ -311,34 +311,20 @@ impl App {
         self.global.join_session(session_id);
     }
 
-    /// **Why a rebuild, check, or repair refused, worded for whichever
-    /// surface `recording_id` actually belongs to.** [`Global::recording_problems`]
-    /// is one shared map keyed by recording, but the tracks lane and the
-    /// take player call a refusal "the take's" while the library row calls
-    /// the identical [`api::ActionRefusal`] "this recording's" --
-    /// [`crate::components::tracks::Tracks::rebuild_refusal_text`] and
-    /// [`crate::components::library::Library::rebuild_refusal_text`] each
-    /// have their own l10n keys for that reason. A write that is not made
-    /// through the surface itself -- a synced [`api::RecordingUpdatedEvent`],
-    /// or another client's [`api::StateEvent::RecordingOperations`] -- has
-    /// no direct caller to borrow wording from, so it asks
-    /// [`crate::state::Global::recording_is_a_take`] which surface's words
-    /// apply. `Global::report_recording_problem` dedups on this exact text,
-    /// so guessing wrong reads the identical failure as a fresh one on a
-    /// retry rather than the same fact confirmed again.
-    fn synced_recording_problem_text(
-        &self,
-        recording_id: api::RecordingId,
-        refusal: api::ActionRefusal,
-    ) -> AttrValue {
-        self.l10n
-            .text(self.rebuild_refusal_key(recording_id, refusal))
+    /// **What a synced [`api::RecordingUpdatedEvent::problem`] says, in the
+    /// Library row's words** -- the row shows [`Global::recording_problems`]
+    /// verbatim, while a take rewords a synced problem as its own
+    /// (`synced_take_problem_key` in the tracks lane), so there is no take
+    /// wording to pick here. A refusal an action meets later that says the
+    /// same thing logs nothing: see
+    /// [`crate::state::Global::report_recording_refusal`].
+    fn synced_recording_problem_text(&self, refusal: api::ActionRefusal) -> AttrValue {
+        self.l10n.text(library_rebuild_refusal_key(refusal))
     }
 
-    /// The l10n key [`Self::synced_recording_problem_text`] and the
-    /// [`api::StateEvent::RecordingOperations`] handler both resolve a
-    /// rebuild refusal to, so the two agree with each other and with
-    /// whichever surface's own direct response wrote first.
+    /// The l10n key the [`api::StateEvent::RecordingOperations`] handler
+    /// resolves a rebuild refusal it syncs from another client to, worded
+    /// for whichever surface's own direct response would have written first.
     fn rebuild_refusal_key(
         &self,
         recording_id: api::RecordingId,
@@ -356,16 +342,7 @@ impl App {
                 }
             }
         } else {
-            match refusal {
-                api::ActionRefusal::Removed => "library-rebuild-refused-removed",
-                api::ActionRefusal::Recording => "library-rebuild-refused-recording",
-                api::ActionRefusal::Missing => "library-rebuild-refused-missing",
-                api::ActionRefusal::Unreadable => "library-rebuild-refused-unreadable",
-                api::ActionRefusal::Busy => "library-rebuild-refused-busy",
-                api::ActionRefusal::Stale | api::ActionRefusal::Failed => {
-                    "library-rebuild-refused-failed"
-                }
-            }
+            library_rebuild_refusal_key(refusal)
         }
     }
 
@@ -1595,8 +1572,7 @@ impl Component for App {
                                 self.global.report_synced_recording_problem(
                                     recording_id,
                                     refusal,
-                                    self.synced_recording_problem_text(recording_id, refusal)
-                                        .to_string(),
+                                    self.synced_recording_problem_text(refusal).to_string(),
                                 );
                             }
                             None => {
@@ -1636,31 +1612,27 @@ impl Component for App {
                             {
                                 continue;
                             }
-                            // Resolved through the same `rebuild_refusal_key`
-                            // a synced `RecordingUpdatedEvent` uses: this same
-                            // map backs the take's mark and menu, the tracks
-                            // lane, and the library row alike, so a rebuild's
-                            // direct response and this cross-client sync of
-                            // it must speak the same surface's words, or a
-                            // retry that hits the identical refusal writes a
-                            // second, differently-worded row to the log
-                            // instead of only refreshing the mark.
-                            let key = match op.outcome {
+                            // This same map backs the take's mark and menu,
+                            // the tracks lane, and the library row alike, so a
+                            // rebuild's direct response and this cross-client
+                            // sync of it must speak the same surface's words,
+                            // or a retry that hits the identical refusal
+                            // writes a second, differently-worded row to the
+                            // log instead of only refreshing the mark.
+                            let refusal = match op.outcome {
                                 Some(api::RecordingHistoryOutcome::Failed) => {
-                                    Some(self.rebuild_refusal_key(
-                                        op.recording_id,
-                                        api::ActionRefusal::Failed,
-                                    ))
+                                    Some(api::ActionRefusal::Failed)
                                 }
-                                Some(api::RecordingHistoryOutcome::Refused(reason)) => {
-                                    Some(self.rebuild_refusal_key(op.recording_id, reason))
-                                }
+                                Some(api::RecordingHistoryOutcome::Refused(reason)) => Some(reason),
                                 _ => None,
                             };
-                            if let Some(key) = key {
-                                self.global.report_recording_problem(
+                            if let Some(refusal) = refusal {
+                                self.global.report_recording_refusal(
                                     op.recording_id,
-                                    self.l10n.text(key).to_string(),
+                                    Some(refusal),
+                                    self.l10n
+                                        .text(self.rebuild_refusal_key(op.recording_id, refusal))
+                                        .to_string(),
                                 );
                             } else {
                                 self.global.clear_recording_problem(op.recording_id);
@@ -2192,6 +2164,19 @@ impl Component for App {
 
 fn midi_learn_lapse(active: bool) -> Option<Message> {
     active.then_some(Message::MidiLearnTimedOut)
+}
+
+/// The Library row's words for why a rebuild of one of its recordings was
+/// refused, which is also how a synced problem is worded.
+fn library_rebuild_refusal_key(refusal: api::ActionRefusal) -> &'static str {
+    match refusal {
+        api::ActionRefusal::Removed => "library-rebuild-refused-removed",
+        api::ActionRefusal::Recording => "library-rebuild-refused-recording",
+        api::ActionRefusal::Missing => "library-rebuild-refused-missing",
+        api::ActionRefusal::Unreadable => "library-rebuild-refused-unreadable",
+        api::ActionRefusal::Busy => "library-rebuild-refused-busy",
+        api::ActionRefusal::Stale | api::ActionRefusal::Failed => "library-rebuild-refused-failed",
+    }
 }
 
 #[cfg(test)]

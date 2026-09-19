@@ -2283,7 +2283,10 @@ impl Component for Library {
                 if !response.rebuilt {
                     let message = self.rebuild_refusal_text(response.refusal).to_string();
 
-                    if self.global.report_recording_problem(id, message.clone()) {
+                    if self
+                        .global
+                        .report_recording_refusal(id, response.refusal, message.clone())
+                    {
                         self.errors
                             .emit(Error::new(Message::RebuildingPeaks, message));
                     }
@@ -2323,7 +2326,10 @@ impl Component for Library {
                 if !response.checked {
                     let message = self.check_refusal_text(response.refusal).to_string();
 
-                    if self.global.report_recording_problem(id, message.clone()) {
+                    if self
+                        .global
+                        .report_recording_refusal(id, response.refusal, message.clone())
+                    {
                         self.errors
                             .emit(Error::new(Message::CheckingRecording, message));
                     }
@@ -2415,7 +2421,10 @@ impl Component for Library {
                 if let Some(reason) = refusal {
                     let message = self.repair_refusal_text(reason).to_string();
 
-                    if self.global.report_recording_problem(id, message.clone()) {
+                    if self
+                        .global
+                        .report_recording_refusal(id, Some(reason), message.clone())
+                    {
                         self.errors
                             .emit(Error::new(Message::RepairingRecording, message));
                     }

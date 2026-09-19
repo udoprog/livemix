@@ -7152,6 +7152,33 @@ impl Global {
         self.set_recording_problem(recording_id, message, None)
     }
 
+    /// **[`Self::report_recording_problem`] for an action the desk refused
+    /// with `refusal`, which is no news when the recording last synced with
+    /// that same problem.** The synced entry already says it in the Library
+    /// row's words and is what offers the row its relink, so it is kept as it
+    /// is and the refusal logs nothing: a take's rebuild refused because its
+    /// file is gone is the same missing file the sync reported, worded as a
+    /// take's by the lane. `None` is a refusal with no reason, which only
+    /// ever dedups on its message.
+    pub(crate) fn report_recording_refusal(
+        &self,
+        recording_id: RecordingId,
+        refusal: Option<api::ActionRefusal>,
+        message: String,
+    ) -> bool {
+        if refusal.is_some()
+            && self
+                .recording_problems()
+                .borrow()
+                .get(&recording_id)
+                .is_some_and(|p| p.synced == refusal)
+        {
+            return false;
+        }
+
+        self.report_recording_problem(recording_id, message)
+    }
+
     /// Clear whatever [`Self::report_recording_problem`] last recorded for
     /// `recording_id`, on that action's success.
     pub(crate) fn clear_recording_problem(&self, recording_id: RecordingId) {
@@ -8428,6 +8455,44 @@ mod tests {
                 .recording_problems()
                 .borrow()
                 .contains_key(&recording_id)
+        );
+    }
+
+    /// **A rebuild refused because the file is gone is no news when the
+    /// recording last synced with its file gone** -- the lane words that
+    /// refusal as a take's, the synced mark is in the Library row's words,
+    /// and the two must still read as one fact: nothing new to log, and the
+    /// synced mark (which offers the row its relink) left as it was. A
+    /// different refusal is news and replaces it.
+    #[test]
+    fn a_refusal_the_recording_synced_with_logs_nothing() {
+        let global = global();
+        let recording_id = api::RecordingId::new(1);
+
+        global.report_synced_recording_problem(
+            recording_id,
+            api::ActionRefusal::Missing,
+            "This recording's audio file is no longer in the takes folder.".to_string(),
+        );
+
+        assert!(!global.report_recording_refusal(
+            recording_id,
+            Some(api::ActionRefusal::Missing),
+            "This take's recording is gone.".to_string(),
+        ));
+        assert_eq!(
+            global.recording_problems().borrow()[&recording_id].synced,
+            Some(api::ActionRefusal::Missing)
+        );
+
+        assert!(global.report_recording_refusal(
+            recording_id,
+            Some(api::ActionRefusal::Unreadable),
+            "Could not read this take's recording.".to_string(),
+        ));
+        assert_eq!(
+            global.recording_problems().borrow()[&recording_id].synced,
+            None
         );
     }
 

@@ -2932,11 +2932,14 @@ impl Component for Tracks {
                     // the take (here and in the take player) and answers the
                     // menu's "why", so a retry that hits the identical
                     // refusal only refreshes that mark rather than writing a
-                    // second, indistinguishable row to the log.
-                    if self
-                        .global
-                        .report_recording_problem(recording_id, message.clone())
-                    {
+                    // second, indistinguishable row to the log -- and neither
+                    // does a refusal the recording last synced with, such as
+                    // its file being gone.
+                    if self.global.report_recording_refusal(
+                        recording_id,
+                        response.refusal,
+                        message.clone(),
+                    ) {
                         self.errors
                             .emit(Error::new(Message::RebuildingPeaks, message));
                     }
