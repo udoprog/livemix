@@ -281,6 +281,101 @@ pub async fn a_running_rebuild_or_check_still_spins_after_a_refresh(
     Ok(())
 }
 
+/// **The Library's activity area says what file work is under way and what
+/// just failed**, in one place: an import while its file goes up, a rebuild
+/// while the desk runs it -- still there after the page is loaded again, the
+/// desk being what says so -- and a rebuild that failed, with why, until it
+/// is put away.
+#[tracing::instrument(skip_all)]
+pub async fn the_activity_area_shows_file_work_until_it_is_done(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+
+    const IMPORTING: &str = "[data-test='library-activity-import']";
+    const RUNNING: &str = "[data-test='library-activity-operation'][data-running]";
+    const FAILED: &str = "[data-test='library-activity-operation']:not([data-running])";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    // An import is there while its file is on its way, and gone once it is in.
+    driver.delay_library_import_responses(1_500).await?;
+    let wav = session.write_wav("activity.wav", 44_100, 131_072)?;
+    driver
+        .find_one_by("[data-test='library-import-file']")
+        .await?
+        .send_keys(&wav.display().to_string())
+        .await?;
+    driver.wait_count(IMPORTING, 1).await?;
+    driver
+        .wait_texts(
+            &format!("{IMPORTING} .library-activity-file"),
+            ["Importing activity.wav"],
+        )
+        .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+    driver.wait_count(IMPORTING, 0).await?;
+    driver.delay_library_import_responses(0).await?;
+
+    let file = driver
+        .find_one_by("[data-test='library-row']")
+        .await?
+        .attr("data-file")
+        .await?;
+    let path = std::path::Path::new(livemix::testing::TRACKS).join(file);
+    let length = session.storage().read(&path)?.len() as u64;
+
+    // A rebuild is there while the desk runs it, across a reload.
+    let gate = session.storage().hold_reads(&path, length / 3);
+    driver.expand_library_recordings().await?;
+    driver.press_nth("[data-test='library-rebuild']", 0).await?;
+    driver.wait_count(RUNNING, 1).await?;
+    let line = driver
+        .find_one_by(&format!("{RUNNING} .library-activity-file"))
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        line.starts_with("Rebuilding waveform: "),
+        "the running rebuild reads {line:?}"
+    );
+
+    driver.reload().await?;
+    driver.wait_window("library").await?;
+    driver.wait_count(RUNNING, 1).await?;
+
+    gate.allow_through(u64::MAX);
+    driver.wait_count(RUNNING, 0).await?;
+    driver.wait_count(FAILED, 0).await?;
+
+    // A rebuild that fails says so, and why, until it is put away.
+    session
+        .storage()
+        .write(&path, b"RIFF\x04\0\0\0WAVE")
+        .context("breaking the recording's file")?;
+    driver.expand_library_recordings().await?;
+    driver.press_nth("[data-test='library-rebuild']", 0).await?;
+    driver.wait_count(FAILED, 1).await?;
+    ensure!(
+        !driver
+            .find_one_by(&format!("{FAILED} [data-test='library-activity-reason']"))
+            .await?
+            .text()
+            .await?
+            .is_empty(),
+        "the failed rebuild gives no reason"
+    );
+    driver
+        .press_nth("[data-test='library-activity-dismiss-operation']", 0)
+        .await?;
+    driver.wait_count(FAILED, 0).await?;
+
+    Ok(())
+}
+
 async fn synchronized_rebuild(
     driver: &mut TestDriver,
     session: &mut Session,
