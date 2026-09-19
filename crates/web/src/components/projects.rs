@@ -84,7 +84,6 @@ pub(crate) struct Projects {
     problems: HashMap<ProjectId, AttrValue>,
     recording: bool,
     collapsed: HashSet<String>,
-    selected: String,
     folder_menu: Option<(String, (f64, f64))>,
     editing_folder: Option<String>,
     made_folders: Vec<String>,
@@ -380,7 +379,7 @@ impl Projects {
                         {label}
                         count={projects.len()}
                         expanded={!self.collapsed.contains(&folder)}
-                        selected={self.selected == folder}
+                        selected=false
                         ontoggle={link.callback(move |()| Msg::ToggleFolder(toggle.clone()))}
                         onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
                     >
@@ -472,7 +471,6 @@ impl Component for Projects {
             problems: HashMap::new(),
             recording: false,
             collapsed: HashSet::new(),
-            selected: String::new(),
             folder_menu: None,
             editing_folder: None,
             made_folders: Vec::new(),
@@ -649,10 +647,9 @@ impl Component for Projects {
             }
             Msg::ToggleFolder(folder) => {
                 if !self.collapsed.remove(&folder) {
-                    self.collapsed.insert(folder.clone());
+                    self.collapsed.insert(folder);
                 }
 
-                self.selected = folder;
                 true
             }
             Msg::FolderMenu(menu) => {
@@ -709,18 +706,13 @@ impl Component for Projects {
                             None => self.made_folders.push(folder.clone()),
                         }
 
-                        if self.selected == old {
-                            self.selected = folder.clone();
-                        }
-
                         if self.collapsed.remove(&old) {
                             self.collapsed.insert(folder);
                         }
                     }
                     None => {
-                        self.made_folders.push(folder.clone());
                         self.collapsed.remove(&folder);
-                        self.selected = folder;
+                        self.made_folders.push(folder);
                     }
                 }
 
@@ -745,10 +737,6 @@ impl Component for Projects {
                 }
 
                 self.made_folders.retain(|made| *made != folder);
-
-                if self.selected == folder {
-                    self.selected.clear();
-                }
 
                 true
             }
