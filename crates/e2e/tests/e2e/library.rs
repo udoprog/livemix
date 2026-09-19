@@ -255,6 +255,21 @@ pub async fn a_running_rebuild_or_check_still_spins_after_a_refresh(
         driver.expand_library_recordings().await?;
         driver.wait_count(&spinning, 1).await?;
 
+        // A second client joining while it runs is told so by the desk.
+        driver
+            .in_new_tab("library", async || {
+                driver.expand_library_recordings().await?;
+                driver.wait_count(&spinning, 1).await
+            })
+            .await?;
+
+        // And so is this one after the page is loaded again.
+        driver.reload().await?;
+        driver.wait_window("library").await?;
+        driver.wait_count("[data-test='library-row']", 1).await?;
+        driver.expand_library_recordings().await?;
+        driver.wait_count(&spinning, 1).await?;
+
         gate.allow_through(u64::MAX);
         driver.wait_count(&spinning, 0).await?;
         driver
