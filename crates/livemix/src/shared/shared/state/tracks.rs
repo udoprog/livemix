@@ -354,35 +354,6 @@ pub(crate) enum Undo {
     Batch(Vec<Undo>),
 }
 
-impl Undo {
-    // Both protection and eviction must name every recording a step needs,
-    // including all parts and whole lanes, not just single deleted snippets.
-    fn recordings(&self, into: &mut HashSet<RecordingId>) {
-        match self {
-            Self::RestoreSnippet { snippet, .. } => {
-                into.extend(snippet.parts.iter().map(|part| part.recording_id));
-            }
-            Self::RestoreTrack { track } => {
-                for snippet in &track.snippets {
-                    into.extend(snippet.parts.iter().map(|part| part.recording_id));
-                }
-            }
-            Self::Batch(steps) => {
-                for step in steps {
-                    step.recordings(into);
-                }
-            }
-            Self::PlaceSnippet { parts, .. } => {
-                into.extend(parts.iter().map(|part| part.recording_id));
-            }
-            Self::Notes { recording_id, .. } => {
-                into.insert(*recording_id);
-            }
-            Self::DropSnippet { .. } | Self::DropTrack { .. } => {}
-        }
-    }
-}
-
 /// **A rewrite of a MIDI take's file that a history step has asked for.**
 ///
 /// File work runs on a blocking task, with no tracks guard held. The returned
@@ -511,9 +482,8 @@ impl StoredTrack {
 /// in.
 ///
 /// The desk itself -- channels, faders, routing, plugins -- is deliberately not
-/// here, and neither are the recordings. A project names recordings and does
-/// not hold them, which is exactly why [`SharedState::recording_references`]
-/// has to count a saved project among the things keeping one alive.
+/// here, and neither are the recordings. A project names recordings in the
+/// Library and does not hold them.
 #[derive(Debug, Clone)]
 pub struct Project {
     pub(crate) id: ProjectId,
@@ -536,15 +506,6 @@ impl Project {
     /// How many takes this project holds, across every lane.
     pub(crate) fn takes(&self) -> usize {
         self.tracks.iter().map(|t| t.snippets.len()).sum()
-    }
-
-    /// Every recording a take of this project plays.
-    pub(crate) fn recordings(&self, into: &mut HashSet<RecordingId>) {
-        for track in &self.tracks {
-            for snippet in &track.snippets {
-                into.extend(snippet.parts.iter().map(|part| part.recording_id));
-            }
-        }
     }
 
     /// This project as the library lists it.
@@ -590,18 +551,6 @@ pub(crate) struct HistoryResult {
 }
 
 impl History {
-    /// Every recording the history could still bring back. **Every part of a
-    /// snippet, not its first**: a crossfaded take names one recording per part,
-    /// and `recording_id()` answers for the first of them.
-    fn recordings(&self, into: &mut std::collections::HashSet<RecordingId>) {
-        for step in &self.steps {
-            step.recordings(into);
-        }
-        if let Some(claim) = &self.claim {
-            claim.step.recordings(into);
-        }
-    }
-
     /// Whether there is a step either way.
     #[inline]
     fn can_undo(&self) -> bool {
@@ -2233,146 +2182,34 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::HistoryChanged);
     }
 
-    /// Remember one step, and give up whatever was ahead. Returns the
-    /// background retirements a forgotten recording started, which every
-    /// caller but a test is free to drop: `blocking::spawn` runs them to
-    /// completion regardless of whether the handle is awaited.
+    /// Remember one step, and give up whatever was ahead.
     ///
-    /// **Both ways a step dies report.** Falling off the end for depth is the
-    /// loud one; being thrown away because something new was done after an undo
-    /// is the quiet one, and it takes exactly as much with it.
-    pub(crate) fn remember(&self, step: Undo) -> Vec<tokio::task::JoinHandle<()>> {
-        let (ahead, dropped) = {
+    /// A step that goes, for depth or because something new was done after an
+    /// undo, takes nothing with it: a recording it named stays in the Library
+    /// until somebody removes it there.
+    pub(crate) fn remember(&self, step: Undo) {
+        {
             let mut undo = self.inner.undo.lock();
 
             let at = undo.at;
             if let Some(claim) = &mut undo.claim {
                 claim.index = claim.index.filter(|index| *index < at);
             }
-            let ahead = undo.steps.split_off(at);
+            undo.steps.truncate(at);
             undo.steps.push(step);
 
-            let dropped = (undo.steps.len() > UNDO_DEPTH).then(|| undo.steps.remove(0));
-            if dropped.is_some()
-                && let Some(claim) = &mut undo.claim
-            {
-                claim.index = claim.index.and_then(|index| index.checked_sub(1));
+            if undo.steps.len() > UNDO_DEPTH {
+                undo.steps.remove(0);
+
+                if let Some(claim) = &mut undo.claim {
+                    claim.index = claim.index.and_then(|index| index.checked_sub(1));
+                }
             }
+
             undo.at = undo.steps.len();
-            (ahead, dropped)
-        };
-
-        let mut handles = Vec::new();
-
-        for step in ahead.iter().chain(dropped.as_ref()) {
-            handles.extend(self.report_forgotten(step));
         }
 
         self.mark_history_dirty();
-
-        handles
-    }
-
-    /// **Retire what a step falling out of the history takes with it, right
-    /// now** rather than waiting on the next reap: once the step is gone, an
-    /// undo depth away is the only thing that would otherwise have found it
-    /// unnamed, and that is no longer a wait worth having.
-    fn report_forgotten(&self, dropped: &Undo) -> Vec<tokio::task::JoinHandle<()>> {
-        let mut forgotten = HashSet::new();
-        dropped.recordings(&mut forgotten);
-
-        if forgotten.is_empty() {
-            return Vec::new();
-        }
-
-        let named = self.recording_references();
-
-        let files = self.track_files();
-        let db = self.db();
-
-        if files.is_unset() {
-            return Vec::new();
-        }
-
-        let mut handles = Vec::new();
-
-        for recording_id in forgotten {
-            if named.contains(&recording_id) {
-                continue;
-            }
-
-            let Some(file) = self
-                .inner
-                .recordings
-                .lock()
-                .get(&recording_id)
-                .map(|recording| recording.file.clone())
-            else {
-                continue;
-            };
-
-            tracing::warn!(
-                ?recording_id,
-                file,
-                "The undo step that could have restored this take has fallen out \
-                 of the history, so nothing names its recording any more. \
-                 Retiring it now; it will be listed under removed takes."
-            );
-
-            let files = files.clone();
-            let db = db.clone();
-
-            handles.push(blocking::spawn("forget-take", move || {
-                let (path, peaks) = if let Some(stem) =
-                    file.strip_suffix(&format!(".{}", crate::tracks::file::WAV))
-                {
-                    (
-                        crate::tracks::file::wav_path(files.directory(), stem),
-                        Some(crate::tracks::file::peaks_path(files.directory(), stem)),
-                    )
-                } else if let Some(stem) =
-                    file.strip_suffix(&format!(".{}", crate::tracks::midi::MIDI))
-                {
-                    (crate::tracks::midi::path(files.directory(), stem), None)
-                } else {
-                    tracing::warn!(file, "Cannot retire an unrecognized recording format");
-                    return;
-                };
-
-                if let Err(error) = crate::tracks::retired::retire(
-                    files.storage(),
-                    files.directory(),
-                    &path,
-                    api::RetiredPass::Forgotten,
-                    db.as_ref(),
-                ) {
-                    tracing::warn!(?error, file, "Could not set a forgotten recording aside");
-                    return;
-                }
-
-                let Some(peaks) = peaks else { return };
-
-                if files.storage().open(&peaks).is_err() {
-                    return;
-                }
-
-                if let Err(error) = crate::tracks::retired::retire(
-                    files.storage(),
-                    files.directory(),
-                    &peaks,
-                    api::RetiredPass::Forgotten,
-                    db.as_ref(),
-                ) {
-                    tracing::warn!(
-                        ?error,
-                        file,
-                        "Could not set a forgotten recording's peaks aside"
-                    );
-                }
-            }));
-        }
-
-        handles
     }
 
     /// What a take is now, as the step that would put it back.
@@ -2464,18 +2301,18 @@ impl<'a> SharedState<'a> {
         let applied = back.is_some();
         let failed = retry.is_some();
         let mut attempted = None;
-        let (dropped, retryable, changed) = (|| {
+        let (retryable, changed) = (|| {
             let mut undo = self.inner.undo.lock();
             // Replacing/clearing history cancels its claim too. The file result
             // still answers the press, but cannot resurrect the cleared list.
             let Some(claim) = undo.claim.take() else {
-                return (None, false, false);
+                return (false, false);
             };
             if failed {
                 attempted = Some(claim.step);
             }
             let Some(back) = back else {
-                return (None, failed && claim.index.is_some(), false);
+                return (failed && claim.index.is_some(), false);
             };
             let retryable = failed && claim.index.is_some();
             if let Some(index) = claim.index {
@@ -2504,14 +2341,10 @@ impl<'a> SharedState<'a> {
                 if dropped < undo.at {
                     undo.at -= 1;
                 }
-                (Some(undo.steps.remove(dropped)), retryable, true)
-            } else {
-                (None, retryable, true)
+                undo.steps.remove(dropped);
             }
+            (retryable, true)
         })();
-        if let Some(dropped) = dropped {
-            self.report_forgotten(&dropped);
-        }
         if failed {
             let action = if redo { "redo" } else { "undo" };
             match (applied, retryable) {
@@ -4146,9 +3979,8 @@ impl<'a> SharedState<'a> {
     /// names.
     ///
     /// The edit history is dropped with the old timeline. A step naming lanes
-    /// and takes that are no longer there is not an undo anybody could take,
-    /// and leaving it would keep every recording those steps mention alive for
-    /// as long as the history did.
+    /// and takes that are no longer there is not an undo anybody could take.
+    /// The recordings the old timeline played stay in the Library.
     pub(crate) fn open_project(&self, project_id: ProjectId) -> Result<(), api::ProjectRefusal> {
         let Some(project) = self.inner.projects.lock().get(&project_id).cloned() else {
             return Err(api::ProjectRefusal::Missing);
@@ -4254,9 +4086,8 @@ impl<'a> SharedState<'a> {
         Ok(())
     }
 
-    /// **Forget a project.** The recordings its takes named are left exactly
-    /// where they are; the next reap is what notices nothing names them any
-    /// more, and only if nothing else does.
+    /// **Forget a project.** The recordings its takes named stay in the
+    /// Library.
     ///
     /// Removing the project the desk is on leaves the timeline alone and says
     /// the desk is on nothing: what is in front of somebody is still theirs to
@@ -4274,67 +4105,6 @@ impl<'a> SharedState<'a> {
 
         self.notify(ClientEvent::ProjectRemoved(project_id));
         Ok(())
-    }
-
-    /// **Every recording something still names**, which is what keeps its file
-    /// from being set aside by the next reap.
-    ///
-    /// Live takes and the edit history are the obvious two. Saved projects are
-    /// the third and are not optional: without them, saving a project and then
-    /// clearing the timeline would retire the audio that project is made of,
-    /// and the project would open to takes with nothing to play.
-    fn recording_references(&self) -> HashSet<RecordingId> {
-        let mut named = {
-            let tracks = self.inner.tracks.lock();
-            tracks
-                .values()
-                .flat_map(|t| t.snippets.values())
-                .flat_map(|s| s.parts.iter().map(|part| part.recording_id))
-                .collect()
-        };
-        self.inner.undo.lock().recordings(&mut named);
-
-        for project in self.inner.projects.lock().values() {
-            project.recordings(&mut named);
-        }
-
-        named
-    }
-
-    /// Whether any file under the tracks directory is still named by a take.
-    #[cfg(test)]
-    pub(crate) fn snippet_files(&self) -> std::collections::HashSet<String> {
-        let named = self.recording_references();
-
-        self.inner
-            .recordings
-            .lock()
-            .values()
-            .filter(|r| named.contains(&r.id))
-            .map(|r| r.file.clone())
-            .collect()
-    }
-
-    /// Every recording no take names any more, with the file each one is.
-    pub(crate) fn orphaned_recordings(&self) -> Vec<(RecordingId, String)> {
-        let named = self.recording_references();
-
-        self.inner
-            .recordings
-            .lock()
-            .values()
-            .filter(|r| !named.contains(&r.id) && !r.file.is_empty())
-            .map(|r| (r.id, r.file.clone()))
-            .collect()
-    }
-
-    /// Forget a recording, once nothing names it and its file has gone.
-    pub(crate) fn remove_recording(&self, recording_id: RecordingId) {
-        if self.inner.recordings.lock().remove(&recording_id).is_none() {
-            return;
-        }
-
-        self.notify(ClientEvent::RecordingRemoved(recording_id));
     }
 
     /// **Take a recording out of the library, or bring it back in** --
@@ -4654,7 +4424,6 @@ mod tests {
         writes: std::sync::Mutex<Vec<PathBuf>>,
         rename_failure: std::sync::Mutex<Option<PathBuf>>,
         remove_failure: std::sync::Mutex<Option<PathBuf>>,
-        retired: tokio::sync::Notify,
     }
 
     #[derive(Clone, Copy)]
@@ -4782,9 +4551,6 @@ mod tests {
                 }
             }
             self.inner.write(path, bytes)?;
-            if path.to_string_lossy().ends_with(".removed.json") {
-                self.retired.notify_one();
-            }
             Ok(())
         }
     }
@@ -5416,215 +5182,52 @@ mod tests {
         }
     }
 
+    /// **A deleted take or lane leaves its audio and notes on disk when the
+    /// step that could bring it back falls out of the history.** The desk
+    /// never sets a recording aside by itself; the Library keeps it.
     #[tokio::test]
-    async fn evicting_a_deleted_take_or_lane_retires_audio_and_midi_on_disk() {
-        use crate::tracks::retired;
+    async fn evicting_a_deleted_take_or_lane_keeps_audio_and_midi_on_disk() {
         for whole_lane in [false, true] {
             for signal in [api::Signal::Audio, api::Signal::Midi] {
-                let directory = tempfile::tempdir().unwrap();
-                let shared = crate::Shared::from_config(
-                    &crate::config::Config::new(),
-                    std::sync::Arc::new(crate::storage::Disk),
-                )
-                .unwrap();
+                let storage = Arc::new(Memory::new());
+                let shared =
+                    crate::Shared::from_config(&crate::config::Config::new(), storage.clone())
+                        .unwrap();
                 let state = shared.shared();
-                state.set_tracks_directory(directory.path().to_owned());
+                state.set_tracks_directory(PathBuf::from(DIRECTORY));
                 let (track, snippet, path) = retirement_take(&state, signal);
-                let files = state.track_files();
-                let original = files.storage().read(&path).unwrap();
+                let recording = state.tracks().lock()[&track].snippets[&snippet].recording_id();
+                let original = storage.read(&path).unwrap();
                 let peaks = path.with_extension(crate::tracks::file::PEAKS);
-                files.storage().write(&peaks, b"companion marker").unwrap();
+                storage.write(&peaks, b"companion marker").unwrap();
                 if whole_lane {
                     state.remove_track(track);
                 } else {
                     state.remove_snippet(snippet);
                 }
-                for _ in 0..UNDO_DEPTH - 1 {
-                    assert!(state.remember(Undo::Batch(Vec::new())).is_empty());
+                for _ in 0..UNDO_DEPTH {
+                    state.remember(Undo::Batch(Vec::new()));
                 }
-                assert_eq!(
-                    files.storage().read(&path).unwrap(),
-                    original,
-                    "the last surviving history reference still protects the recording"
-                );
-                let handles = state.remember(Undo::Batch(Vec::new()));
-                assert_eq!(handles.len(), 1, "one recording, one retirement task");
-                for handle in handles {
-                    handle.await.unwrap();
-                }
-                assert!(!path.exists());
-                let name = path.file_name().unwrap().to_str().unwrap();
-                let moved = retired::directory(directory.path()).join(name);
-                assert_eq!(files.storage().read(&moved).unwrap(), original);
-                let listed = retired::list(files.storage(), directory.path(), None).unwrap();
-                assert_eq!(listed.len(), 1);
-                assert_eq!(listed[0].file, name);
-                assert_eq!(listed[0].pass, api::RetiredPass::Forgotten);
-                assert!(listed[0].at > 0);
-                assert_eq!(listed[0].bytes, original.len() as u64);
-                let metadata = moved.with_file_name(format!("{name}.removed.json"));
+                assert!(state.inner.undo.lock().steps.iter().all(|step| matches!(
+                    step,
+                    Undo::Batch(steps) if steps.is_empty()
+                )));
+                tokio::task::yield_now().await;
+                assert_eq!(storage.read(&path).unwrap(), original, "{signal:?}");
+                assert_eq!(storage.read(&peaks).unwrap(), b"companion marker");
+                assert!(state.recording(recording).is_some(), "{signal:?}");
                 assert!(
-                    metadata.exists(),
-                    "retirement is recoverable without the database"
+                    crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
+                        .unwrap()
+                        .is_empty(),
+                    "{signal:?}: nothing is set aside"
                 );
-                assert_eq!(
-                    peaks.exists(),
-                    signal.is_midi(),
-                    "a MIDI recording must not take an audio summary sharing its stem"
-                );
-
-                if signal.is_midi() {
-                    let restored =
-                        retired::take_back(files.storage(), directory.path(), name, None).unwrap();
-                    assert_eq!(restored, original);
-                    let id = RecordingId::random();
-                    let stem = crate::tracks::file::stem(1, id);
-                    let imported = crate::tracks::import::store(&files, &stem, &restored).unwrap();
-                    assert_eq!(imported.signal, api::Signal::Midi);
-                    assert_eq!(imported.rate, RATE);
-                    let lane = state.add_track(None, api::Insertion::PostFader).unwrap();
-                    assert!(state.import_recording(id, lane, 0, &imported, 1).is_some());
-                    assert_eq!(
-                        midi::open(files.storage(), &midi::path(directory.path(), &stem))
-                            .unwrap()
-                            .notes(480),
-                        [note(0, 120, 60, 100)]
-                    );
-                    assert!(!metadata.exists());
-                    assert!(
-                        retired::list(files.storage(), directory.path(), None)
-                            .unwrap()
-                            .is_empty()
-                    );
-                }
             }
         }
     }
 
     #[tokio::test]
-    async fn forgotten_midi_is_protected_by_live_and_remaining_history_references() {
-        for live in [false, true] {
-            let storage = Arc::new(Memory::new());
-            let shared =
-                crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
-            let state = shared.shared();
-            state.set_tracks_directory(PathBuf::from(DIRECTORY));
-            let (track, snippet, path) = retirement_take(&state, api::Signal::Midi);
-            let held = Undo::RestoreSnippet {
-                track_id: track,
-                snippet: Box::new(state.tracks().lock()[&track].snippets[&snippet].clone()),
-            };
-            if live {
-                state.remember(held.clone());
-            } else {
-                state.remove_snippet(snippet);
-            }
-            for _ in 0..UNDO_DEPTH - 1 {
-                state.remember(Undo::Batch(Vec::new()));
-            }
-            let final_step = if live {
-                Undo::Batch(Vec::new())
-            } else {
-                Undo::Batch(vec![held])
-            };
-            assert!(state.remember(final_step).is_empty());
-            assert!(storage.open(&path).is_ok());
-            assert!(
-                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
-                    .unwrap()
-                    .is_empty()
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn forgetting_two_snippets_over_one_midi_file_moves_it_once() {
-        let storage = Arc::new(Memory::new());
-        let shared =
-            crate::Shared::from_config(&crate::config::Config::new(), storage.clone()).unwrap();
-        let state = shared.shared();
-        state.set_tracks_directory(PathBuf::from(DIRECTORY));
-        let (track, snippet, path) = retirement_take(&state, api::Signal::Midi);
-        let mut other = state.tracks().lock()[&track].snippets[&snippet].clone();
-        other.id = SnippetId::random();
-        state
-            .tracks()
-            .lock()
-            .get_mut(&track)
-            .unwrap()
-            .snippets
-            .insert(other.id, other);
-        state.remove_track(track);
-        for _ in 0..UNDO_DEPTH - 1 {
-            state.remember(Undo::Batch(Vec::new()));
-        }
-        let handles = state.remember(Undo::Batch(Vec::new()));
-        assert_eq!(
-            handles.len(),
-            1,
-            "shared recording must not race two rename tasks"
-        );
-        for handle in handles {
-            handle.await.unwrap();
-        }
-        assert!(storage.open(&path).is_err());
-        assert_eq!(
-            crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
-                .unwrap()
-                .len(),
-            1
-        );
-    }
-
-    #[tokio::test]
-    async fn reaping_keeps_every_live_crossfade_part_without_history() {
-        for signal in [api::Signal::Audio, api::Signal::Midi] {
-            let directory = tempfile::tempdir().unwrap();
-            let shared = crate::Shared::from_config(
-                &crate::config::Config::new(),
-                std::sync::Arc::new(crate::storage::Disk),
-            )
-            .unwrap();
-            let state = shared.shared();
-            state.set_tracks_directory(directory.path().to_owned());
-            let (track, first, first_path) = retirement_take(&state, signal);
-            let (_, second, second_path) = retirement_take(&state, signal);
-            state.move_snippet(second, 240, Some(track));
-            let joined = state
-                .join_snippets(first, second, api::FadeShape::default())
-                .unwrap();
-            let parts = state.tracks().lock()[&track].snippets[&joined]
-                .parts
-                .clone();
-            assert_eq!(parts.len(), 2);
-            state.restore_history(History::default());
-            let files = state.track_files();
-            let original = [
-                files.storage().read(&first_path).unwrap(),
-                files.storage().read(&second_path).unwrap(),
-            ];
-
-            crate::tracks::Store::new(shared.clone())
-                .reap(api::RetiredPass::AfterRecording)
-                .await
-                .unwrap();
-
-            for (path, bytes) in [first_path, second_path].iter().zip(original) {
-                assert_eq!(files.storage().read(path).unwrap(), bytes);
-            }
-            for part in parts {
-                assert!(state.recording(part.recording_id).is_some());
-            }
-            assert!(
-                crate::tracks::retired::list(files.storage(), directory.path(), None)
-                    .unwrap()
-                    .is_empty()
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn placed_parts_keep_their_files_on_both_sides_of_history_until_eviction() {
+    async fn placed_parts_keep_their_files_on_both_sides_of_history_and_after_eviction() {
         for signal in [api::Signal::Audio, api::Signal::Midi] {
             let storage = Arc::new(Memory::new());
             let shared =
@@ -5650,10 +5253,8 @@ mod tests {
                 at: 1,
                 claim: None,
             });
-            let store = crate::tracks::Store::new(shared.clone());
             let bytes = storage.read(&second_path).unwrap();
             for redo in [false, true] {
-                store.reap(api::RetiredPass::AfterRecording).await.unwrap();
                 assert_eq!(storage.read(&second_path).unwrap(), bytes);
                 assert!(state.recording(parts[1].recording_id).is_some());
                 if redo {
@@ -5670,25 +5271,20 @@ mod tests {
                     );
                 }
             }
-            store.reap(api::RetiredPass::AfterRecording).await.unwrap();
             assert_eq!(storage.read(&second_path).unwrap(), bytes);
-            for _ in 0..UNDO_DEPTH - 1 {
-                assert!(state.remember(Undo::Batch(Vec::new())).is_empty());
+            for _ in 0..UNDO_DEPTH {
+                state.remember(Undo::Batch(Vec::new()));
             }
-            let retired = state.remember(Undo::Batch(Vec::new()));
-            assert_eq!(retired.len(), 1);
-            for job in retired {
-                job.await.unwrap();
-            }
-            assert!(storage.open(&second_path).is_err());
+            tokio::task::yield_now().await;
+            assert_eq!(storage.read(&second_path).unwrap(), bytes);
             assert!(storage.open(&first_path).is_ok());
-            store.reap(api::RetiredPass::AfterRecording).await.unwrap();
             assert!(state.recording(parts[0].recording_id).is_some());
-            assert!(state.recording(parts[1].recording_id).is_none());
-            let listed =
-                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None).unwrap();
-            assert_eq!(listed.len(), 1);
-            assert_eq!(listed[0].pass, api::RetiredPass::Forgotten);
+            assert!(state.recording(parts[1].recording_id).is_some());
+            assert!(
+                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
+                    .unwrap()
+                    .is_empty()
+            );
         }
     }
 
@@ -5708,7 +5304,6 @@ mod tests {
             .recording_id();
         let added = note(0, 120, 60, 100);
         assert!(state.edit_notes(snippet, 0, &[], &[added]).await);
-        let store = crate::tracks::Store::new(shared.clone());
         let (entered, resume) = storage.pause_write(&path, false);
         let evict = async {
             tokio::time::timeout(Duration::from_secs(5), entered.notified())
@@ -5716,10 +5311,9 @@ mod tests {
                 .expect("undo reached its staged file write");
             state.remove_snippet(snippet);
             for _ in 0..UNDO_DEPTH {
-                assert!(state.remember(Undo::Batch(Vec::new())).is_empty());
+                state.remember(Undo::Batch(Vec::new()));
             }
             assert_eq!(state.inner.undo.lock().claim.as_ref().unwrap().index, None);
-            store.reap(api::RetiredPass::AfterRecording).await.unwrap();
             assert!(state.recording(recording).is_some());
             assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [added]);
             assert!(
@@ -5732,7 +5326,6 @@ mod tests {
         let (applied, ()) = tokio::join!(state.undo(), evict);
         assert!(applied);
         assert!(midi::open(&*storage, &path).unwrap().notes(480).is_empty());
-        store.reap(api::RetiredPass::AfterRecording).await.unwrap();
         assert!(
             state.redo().await,
             "the retained recording makes the inverse usable"
@@ -5740,19 +5333,18 @@ mod tests {
         assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [added]);
         assert!(state.undo().await);
         assert!(midi::open(&*storage, &path).unwrap().notes(480).is_empty());
-        let retired = state.remember(Undo::Batch(Vec::new()));
-        assert_eq!(
-            retired.len(),
-            1,
-            "discarding the last inverse must not leak its file"
+        state.remember(Undo::Batch(Vec::new()));
+        tokio::task::yield_now().await;
+        assert!(
+            storage.open(&path).is_ok(),
+            "discarding the last inverse leaves the recording's file"
         );
-        for job in retired {
-            job.await.unwrap();
-        }
-        assert!(storage.open(&path).is_err());
-        let listed = crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None).unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].pass, api::RetiredPass::Forgotten);
+        assert!(state.recording(recording).is_some());
+        assert!(
+            crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -6046,26 +5638,19 @@ mod tests {
             storage.fail_write(&takes[failed].1);
             assert!(history_press(&state, redo).await);
             assert_note_files(&storage, &takes, &[true, false]);
-            tokio::time::timeout(Duration::from_secs(5), storage.retired.notified())
-                .await
-                .unwrap();
-            assert_eq!(storage.read(&removed[0].1).unwrap(), b"recording marker");
+            tokio::task::yield_now().await;
+            for (_, path) in &removed {
+                assert_eq!(
+                    storage.read(path).unwrap(),
+                    b"recording marker",
+                    "an evicted step leaves its recording's file"
+                );
+            }
             assert!(
-                storage.open(&removed[1].1).is_err(),
-                "the far redo tail should have retired"
+                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
+                    .unwrap()
+                    .is_empty()
             );
-            let retired =
-                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None).unwrap();
-            assert_eq!(
-                retired.len(),
-                1,
-                "report_forgotten must receive only the evicted tail"
-            );
-            assert_eq!(
-                retired[0].file,
-                removed[1].1.file_name().unwrap().to_str().unwrap()
-            );
-            assert_eq!(retired[0].pass, api::RetiredPass::Forgotten);
             {
                 let history = state.inner.undo.lock();
                 assert_eq!((history.at, history.steps.len()), (1, UNDO_DEPTH));

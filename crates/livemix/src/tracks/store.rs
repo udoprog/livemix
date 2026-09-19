@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use api::{MAX_CHANNELS, SnippetId, TrackId};
 use tokio::time::{self, Interval, MissedTickBehavior};
 
@@ -260,14 +260,6 @@ impl Store {
             Ok(())
         })
         .await
-    }
-
-    /// Set aside recordings nothing names any more; see [`reap`]. `pass` is
-    /// which of the two callers this is, which is written into the note beside
-    /// every take the pass collects.
-    pub(crate) async fn reap(&self, pass: api::RetiredPass) -> Result<()> {
-        let shared = self.shared.clone();
-        blocking::spawn("track-reap", move || reap(&shared, pass)).await?
     }
 
     /// Run `f` over the lanes on a blocking thread, and take them back.
@@ -1479,96 +1471,6 @@ fn play_events(
     notes.read_to = reached;
 }
 
-/// **Set aside recordings nothing names any more.**
-///
-/// Only a file this desk still holds a recording row for is a candidate. A
-/// file in the takes folder that no row names was not made by this database
-/// -- another desk's, or one a fresh or restored database was pointed at -- and
-/// is left exactly where it is, whatever its name looks like.
-fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
-    let state = shared.shared();
-    let files = state.track_files();
-
-    if files.is_unset() {
-        return Ok(());
-    }
-
-    let orphaned = state.orphaned_recordings();
-    let unnamed = orphaned
-        .iter()
-        .map(|(_, file)| file.as_str())
-        .collect::<HashSet<_>>();
-    let db = state.db();
-
-    let entries = files
-        .storage()
-        .list(files.directory())
-        .with_context(|| anyhow::anyhow!("Reading {}", files.directory().display()))?;
-
-    let wav_suffix = format!(".{}", file::WAV);
-    let peaks_suffix = format!(".{}", file::PEAKS);
-    let midi_suffix = format!(".{}", super::midi::MIDI);
-    let mut failed = HashSet::new();
-    let mut kept = HashSet::new();
-
-    for path in entries {
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-
-        let (stem, take) = if let Some(stem) = name.strip_suffix(&peaks_suffix) {
-            (stem, format!("{stem}{wav_suffix}"))
-        } else if let Some(stem) = name.strip_suffix(&wav_suffix) {
-            (stem, name.to_owned())
-        } else if let Some(stem) = name.strip_suffix(&midi_suffix) {
-            (stem, name.to_owned())
-        } else {
-            continue;
-        };
-
-        if !file::is_livemix_stem(stem) {
-            continue;
-        }
-
-        if !unnamed.contains(take.as_str()) {
-            continue;
-        }
-
-        if let Err(error) =
-            super::retired::retire(files.storage(), files.directory(), &path, pass, db.as_ref())
-        {
-            failed.insert(name.to_owned());
-            kept.insert(take);
-            state.set_reap_problem(name, true);
-            tracing::warn!(
-                ?path,
-                ?error,
-                "Could not set an unreferenced recording aside"
-            );
-        } else {
-            state.set_reap_problem(name, false);
-        }
-    }
-
-    // Reconcile failures whose files were removed, moved, or newly referenced
-    // since the last pass, so stale failures stop replaying to new clients.
-    for file in state.reap_problems() {
-        if !failed.contains(&file) {
-            state.set_reap_problem(&file, false);
-        }
-    }
-
-    // A row whose file could not be set aside stays, so the next pass still
-    // knows the file is this desk's to retry.
-    for (recording_id, file) in orphaned {
-        if !kept.contains(&file) {
-            state.remove_recording(recording_id);
-        }
-    }
-
-    Ok(())
-}
-
 /// Where takes are written, resolved from what is stored and what the platform
 /// offers.
 pub(crate) fn resolve_directory(config: &api::TracksConfig) -> Option<PathBuf> {
@@ -1580,11 +1482,10 @@ mod tests {
     use api::{Insertion, TrackId, TrackTarget};
 
     use crate::config::Config;
-    use crate::shared::{ClientEvent, Shared};
-    use crate::storage::Storage;
+    use crate::shared::Shared;
 
     use super::super::{Format, Formats, RING_SECONDS, Ring, wav};
-    use super::{PeakWriter, Store, file};
+    use super::{Store, file};
 
     /// One part to render, with no fades on it: the ordinary take, and the
     /// thing the two sides of a crossing are built from below.
@@ -3059,242 +2960,6 @@ mod tests {
 
         assert_ne!(arrangement(first), was_first, "the lane it left");
         assert_ne!(arrangement(second), was_second, "and the one it arrived on");
-
-        Ok(())
-    }
-
-    /// **A file is kept while anything names it, and removed once nothing
-    /// does.**
-    #[tokio::test]
-    async fn a_file_nothing_names_is_reaped() -> anyhow::Result<()> {
-        let rig = Rig::new()?;
-        let (track_id, _producer) = rig.track()?;
-
-        let state = rig.shared.shared();
-        let files = state.track_files();
-
-        let lay_down = |stem: &str| -> anyhow::Result<()> {
-            drop(file::create(
-                files.storage(),
-                &file::wav_path(files.directory(), stem),
-                48_000,
-                2,
-            )?);
-
-            file::store_peaks(
-                files.storage(),
-                files.directory(),
-                stem,
-                &PeakWriter::new(2).finish(),
-            )
-        };
-
-        let (recording_id, _) = state
-            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
-            .expect("a recording");
-
-        let named = file::stem(0, recording_id);
-        state.name_recording(recording_id, file::wav_name(&named));
-        lay_down(&named)?;
-
-        let (orphan_track, _orphan_producer) = rig.track()?;
-        let (orphan_id, orphan_snippet) = state
-            .begin_recording(orphan_track, 0, 48_000, api::Signal::Audio, 2, 0)
-            .expect("a second recording");
-
-        let orphan = file::stem(0, orphan_id);
-        state.name_recording(orphan_id, file::wav_name(&orphan));
-        lay_down(&orphan)?;
-
-        state.finish_recording(orphan_id, orphan_snippet, 4_800);
-        assert!(state.remove_snippet(orphan_snippet));
-        state.restore_history(crate::shared::History::default());
-
-        assert_eq!(
-            files.storage().list(files.directory())?.len(),
-            4,
-            "two takes, audio and summary each"
-        );
-
-        rig.store.reap(api::RetiredPass::AfterRecording).await?;
-
-        let left = files.storage().list(files.directory())?;
-
-        assert_eq!(left.len(), 2, "the orphan's pair went and nothing else did");
-
-        assert!(
-            left.iter()
-                .all(|p| p.to_string_lossy().contains(named.as_str())),
-            "what is left is the take something names: {left:?}"
-        );
-
-        assert!(
-            state.recording(orphan_id).is_none(),
-            "the row goes once its file is set aside"
-        );
-
-        let retired = crate::tracks::retired::list(files.storage(), files.directory(), None)?;
-
-        assert_eq!(retired.len(), 1, "the orphan is kept: {retired:?}");
-        assert_eq!(retired[0].file, file::wav_name(&orphan));
-        assert_eq!(retired[0].pass, api::RetiredPass::AfterRecording);
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_reap_failure_emits_once_and_recovery_emits_clear() -> anyhow::Result<()> {
-        let config = Config::new();
-        let directory = tempfile::tempdir()?;
-        let storage = std::sync::Arc::new(crate::storage::Disk);
-        let shared = Shared::from_config(&config, storage.clone())?;
-        let state = shared.shared();
-        let tracks = directory.path().join("takes");
-        state.set_tracks_directory(tracks.clone());
-
-        let track_id = state
-            .add_track(None, api::Insertion::PostFader)
-            .expect("a lane");
-        let (recording_id, snippet_id) = state
-            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 2, 0)
-            .expect("a recording");
-        let stem = file::stem(0, recording_id);
-        let name = file::wav_name(&stem);
-        state.name_recording(recording_id, name.clone());
-        state.finish_recording(recording_id, snippet_id, 4_800);
-        assert!(state.remove_snippet(snippet_id));
-        state.restore_history(crate::shared::History::default());
-
-        let client = shared.notify_client();
-        storage.write(&file::wav_path(&tracks, &stem), b"audio")?;
-        std::fs::create_dir_all(crate::tracks::retired::directory(&tracks).join(&name))?;
-
-        Store::new(shared.clone())
-            .reap(api::RetiredPass::AfterRecording)
-            .await?;
-        assert!(matches!(
-            client.next().map(|(_, event)| event),
-            Some(ClientEvent::RecordingReapChanged(file, Some(api::ActionRefusal::Failed)))
-                if file == name
-        ));
-
-        Store::new(shared.clone())
-            .reap(api::RetiredPass::AfterRecording)
-            .await?;
-        assert!(
-            client.next().is_none(),
-            "repeated failures are reported once"
-        );
-        assert!(
-            state.recording(recording_id).is_some(),
-            "a row whose file could not be set aside is kept for the next pass"
-        );
-
-        storage.remove(&file::wav_path(&tracks, &stem))?;
-        Store::new(shared.clone())
-            .reap(api::RetiredPass::AfterRecording)
-            .await?;
-        assert!(matches!(
-            client.next().map(|(_, event)| event),
-            Some(ClientEvent::RecordingReapChanged(file, None)) if file == name
-        ));
-        assert!(
-            matches!(
-                client.next().map(|(_, event)| event),
-                Some(ClientEvent::RecordingRemoved(id)) if id == recording_id
-            ),
-            "the row goes once there is no file left to retry"
-        );
-        assert!(
-            client.next().is_none(),
-            "identical failures are reported once"
-        );
-
-        let late = shared.notify_client();
-        late.initialize(false);
-        assert!(
-            !std::iter::from_fn(|| late.next()).any(|(_, event)| matches!(
-                event,
-                ClientEvent::RecordingReapChanged(file, Some(api::ActionRefusal::Failed))
-                    if file == name
-            ))
-        );
-
-        Ok(())
-    }
-
-    /// **A takes folder this database never recorded into is not the pass's
-    /// to tidy.** A fresh or restored database pointed at a folder full of
-    /// another desk's takes -- named exactly the way this desk names its own
-    /// -- knows none of them, and the startup pass leaves every one where it
-    /// is: on 2026-09-19 a scratch desk moved a real 4.4 GB take aside this
-    /// way.
-    #[tokio::test]
-    async fn takes_this_database_never_made_are_left_alone() -> anyhow::Result<()> {
-        let rig = Rig::new()?;
-        let state = rig.shared.shared();
-        let files = state.track_files();
-
-        let mut laid = Vec::new();
-
-        for _ in 0..2 {
-            let stem = file::stem(0, api::RecordingId::random());
-            drop(file::create(
-                files.storage(),
-                &file::wav_path(files.directory(), &stem),
-                48_000,
-                2,
-            )?);
-            file::store_peaks(
-                files.storage(),
-                files.directory(),
-                &stem,
-                &PeakWriter::new(2).finish(),
-            )?;
-            laid.push(stem);
-        }
-
-        let midi = file::stem(0, api::RecordingId::random());
-        files
-            .storage()
-            .write(&files.directory().join(super::midi::name(&midi)), b"notes")?;
-
-        for pass in [api::RetiredPass::Startup, api::RetiredPass::AfterRecording] {
-            rig.store.reap(pass).await?;
-
-            let left = files.storage().list(files.directory())?;
-            assert_eq!(left.len(), 5, "another desk's takes were moved: {left:?}");
-
-            assert!(
-                crate::tracks::retired::list(files.storage(), files.directory(), None)?.is_empty(),
-                "nothing another desk made should have been set aside"
-            );
-        }
-
-        Ok(())
-    }
-
-    /// **Audio livemix did not write is not the pass's to touch.**
-    #[tokio::test]
-    async fn audio_livemix_did_not_write_is_left_alone() -> anyhow::Result<()> {
-        let rig = Rig::new()?;
-        let state = rig.shared.shared();
-        let files = state.track_files();
-
-        for name in ["mixdown.wav", "kick.wav", "20260829T120000-nonsense.wav"] {
-            files.storage().write(&files.directory().join(name), b"x")?;
-        }
-
-        rig.store.reap(api::RetiredPass::Startup).await?;
-
-        let left = files.storage().list(files.directory())?;
-
-        assert_eq!(left.len(), 3, "somebody else's audio was taken: {left:?}");
-
-        assert!(
-            crate::tracks::retired::list(files.storage(), files.directory(), None)?.is_empty(),
-            "nothing of somebody else's should have been set aside"
-        );
 
         Ok(())
     }

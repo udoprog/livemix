@@ -743,10 +743,6 @@ where
 
         let mut tracks = crate::tracks::Store::new(shared.clone());
 
-        if let Err(error) = tracks.reap(api::RetiredPass::Startup).await {
-            tracing::warn!("Could not tidy the recordings directory: {error}");
-        }
-
         let mut was_recording = false;
 
         let mut presence = pin!(crate::tracks::presence::watch(shared.clone()));
@@ -854,13 +850,6 @@ where
 
                     if recording && !was_recording && let Err(error) = tracks.begin().await {
                         tracing::error!("Could not start recording: {error}");
-                    }
-
-                    if !recording
-                        && was_recording
-                        && let Err(error) = tracks.reap(api::RetiredPass::AfterRecording).await
-                    {
-                        tracing::warn!("Could not tidy the recordings directory: {error}");
                     }
 
                     was_recording = recording;

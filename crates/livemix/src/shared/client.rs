@@ -145,8 +145,6 @@ pub enum ClientEvent {
     SnippetRemoved(TrackId, SnippetId),
     HistoryChanged,
     RecordingUpdated(RecordingId),
-    RecordingRemoved(RecordingId),
-    RecordingReapChanged(String, Option<api::ActionRefusal>),
     ProjectUpdated(ProjectId),
     ProjectRemoved(ProjectId),
     CurrentProjectChanged,
@@ -424,13 +422,6 @@ impl SharedClient {
             push(ClientEvent::RecordingUpdated(recording_id));
         }
 
-        for file in shared.reap_problems() {
-            push(ClientEvent::RecordingReapChanged(
-                file,
-                Some(api::ActionRefusal::Failed),
-            ));
-        }
-
         for track in shared.tracks().lock().values() {
             push(ClientEvent::TrackUpdated(track.id));
 
@@ -693,37 +684,6 @@ mod tests {
             .unwrap();
 
         assert!(bus < plugins);
-    }
-
-    #[test]
-    fn initialize_replays_unresolved_reap_failures() {
-        let config = crate::config::Config::new();
-        let shared =
-            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
-                .unwrap();
-        shared.shared().set_reap_problem("orphan.wav", true);
-
-        let client = shared.notify_client();
-        client.initialize(false);
-
-        assert!(
-            std::iter::from_fn(|| client.next()).any(|(_, event)| matches!(
-                event,
-                ClientEvent::RecordingReapChanged(file, Some(api::ActionRefusal::Failed))
-                    if file == "orphan.wav"
-            ))
-        );
-
-        shared.shared().set_reap_problem("orphan.wav", false);
-        let late = shared.notify_client();
-        late.initialize(false);
-        assert!(
-            !std::iter::from_fn(|| late.next()).any(|(_, event)| matches!(
-                event,
-                ClientEvent::RecordingReapChanged(file, Some(api::ActionRefusal::Failed))
-                    if file == "orphan.wav"
-            ))
-        );
     }
 
     /// Without a recording lane, Carries only changes the surface's controls

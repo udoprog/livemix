@@ -509,7 +509,6 @@ impl Bridge {
                 | ClientEvent::SnippetRemoved(..)
                 | ClientEvent::HistoryChanged
                 | ClientEvent::RecordingUpdated(_)
-                | ClientEvent::RecordingRemoved(_)
                 | ClientEvent::TrackConfigChanged(..)
                 | ClientEvent::TracksReordered => {}
                 ClientEvent::TransportChanged => {}

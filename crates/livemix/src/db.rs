@@ -762,11 +762,9 @@ impl Pending {
                 ClientEvent::SnippetRemoved(_, id) => (Key::Snippet(id), Tense::Removed),
                 ClientEvent::HistoryChanged => (Key::History, Tense::Present),
                 ClientEvent::RecordingUpdated(id) => (Key::Recording(id), Tense::Present),
-                ClientEvent::RecordingRemoved(id) => (Key::Recording(id), Tense::Removed),
                 ClientEvent::ProjectUpdated(id) => (Key::Project(id), Tense::Present),
                 ClientEvent::ProjectRemoved(id) => (Key::Project(id), Tense::Removed),
                 ClientEvent::CurrentProjectChanged
-                | ClientEvent::RecordingReapChanged(..)
                 | ClientEvent::PortCarriesChanged(_)
                 | ClientEvent::PortPlayerChanged(_)
                 | ClientEvent::BusPlayerChanged(_)
@@ -4827,10 +4825,6 @@ mod tests {
             "the recording came back with its file, or the load dropped it"
         );
 
-        crate::tracks::Store::new(restarted.clone())
-            .reap(api::RetiredPass::Startup)
-            .await?;
-
         let left = state
             .track_files()
             .storage()
@@ -4895,13 +4889,6 @@ mod tests {
         assert_eq!(project.saved, 1_234);
         assert_eq!(project.tracks.len(), 1);
         assert_eq!(project.takes(), 1);
-
-        let mut named = std::collections::HashSet::new();
-        project.recordings(&mut named);
-        assert!(
-            named.contains(&recording_id),
-            "the saved take still names its recording"
-        );
 
         let lane = project.tracks[0].to_track();
         assert_eq!(lane.name, "Horns");
@@ -5132,13 +5119,72 @@ mod tests {
         Ok(())
     }
 
-    /// **Saving a project and then clearing the timeline keeps the audio.**
-    ///
-    /// This is the whole point of counting a saved project among a recording's
-    /// references: without it the reap below sets the file aside, and the
-    /// project opens to a take with nothing to play.
+    /// **A recording imported into the Library alone survives a restart**,
+    /// row and file: no take, undo step or project names it, and that is not
+    /// a reason for the desk to set it aside.
     #[tokio::test]
-    async fn a_saved_project_keeps_its_recording_through_a_reap() -> Result<()> {
+    async fn a_library_import_survives_a_restart() -> Result<()> {
+        use crate::Storage;
+
+        const DIRECTORY: &str = "/takes";
+
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let recording_id = api::RecordingId::random();
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 2,
+            format: api::SampleFormat::Float32,
+            frames: 4_800,
+            signal: api::Signal::Audio,
+        };
+        state.add_library_recording(recording_id, &imported, 1);
+
+        let stem = crate::tracks::file::stem(1, recording_id);
+        let path = crate::tracks::file::wav_path(std::path::Path::new(DIRECTORY), &stem);
+        drop(crate::tracks::file::create(&*storage, &path, 48_000, 2)?);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        let restarted = Shared::from_config(&reloaded, storage.clone())?;
+        let state = restarted.shared();
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        assert!(
+            state.recording(recording_id).is_some(),
+            "the Library still lists the import after a restart"
+        );
+
+        assert!(
+            storage.open(&path).is_ok(),
+            "and its audio is still in the takes folder"
+        );
+
+        assert!(
+            crate::tracks::retired::list(&*storage, std::path::Path::new(DIRECTORY), None)?
+                .is_empty(),
+            "nothing was set aside"
+        );
+
+        Ok(())
+    }
+
+    /// **Opening a project keeps the recordings of the unsaved timeline it
+    /// replaces**, through a restart: the takes and their undo steps go with
+    /// the old timeline, and the audio stays in the Library.
+    #[tokio::test]
+    async fn opening_a_project_keeps_an_unsaved_timelines_recordings() -> Result<()> {
+        use crate::Storage;
+
         const DIRECTORY: &str = "/takes";
 
         let db = Db::open(memory_db())?.without_default_desk();
@@ -5151,6 +5197,8 @@ mod tests {
 
         state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
 
+        let empty = state.save_project("Empty", 1).expect("a project");
+
         let target = api::TrackTarget::Bus { id: bus_id };
         let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
@@ -5159,41 +5207,40 @@ mod tests {
             .unwrap();
         let stem = crate::tracks::file::stem(0, recording_id);
         state.name_recording(recording_id, crate::tracks::file::wav_name(&stem));
-        state.extend_take(recording_id, snippet_id, 4_800, false);
+        state.finish_recording(recording_id, snippet_id, 4_800);
 
-        let files = state.track_files();
-        drop(crate::tracks::file::create(
-            files.storage(),
-            &crate::tracks::file::wav_path(files.directory(), &stem),
-            48_000,
-            2,
-        )?);
+        let path = crate::tracks::file::wav_path(std::path::Path::new(DIRECTORY), &stem);
+        drop(crate::tracks::file::create(&*storage, &path, 48_000, 2)?);
 
-        state.save_project("Second set", 1).expect("a project");
+        state.open_project(empty).expect("the project opens");
 
-        // Clear the timeline the way a person does, edit history and all: what
-        // is left naming the recording is the project and nothing else.
-        state.remove_track(track_id);
-        state.restore_history(crate::shared::History::default());
+        assert!(
+            state.tracks().lock().is_empty(),
+            "the unsaved timeline was replaced"
+        );
 
-        crate::tracks::Store::new(shared.clone())
-            .reap(api::RetiredPass::Startup)
-            .await?;
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
 
-        let left = state
-            .track_files()
-            .storage()
-            .list(std::path::Path::new(DIRECTORY))?;
+        let reloaded = db.load().await?;
+        let restarted = Shared::from_config(&reloaded, storage.clone())?;
+        let state = restarted.shared();
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
 
-        assert_eq!(
-            left.len(),
-            1,
-            "the saved project's audio is still there: {left:?}"
+        assert!(
+            state.recording(recording_id).is_some(),
+            "the Library still lists the old timeline's recording"
         );
 
         assert!(
-            state.recordings().lock().contains_key(&recording_id),
-            "and its recording was not reaped"
+            storage.open(&path).is_ok(),
+            "and its audio is still in the takes folder"
+        );
+
+        assert!(
+            crate::tracks::retired::list(&*storage, std::path::Path::new(DIRECTORY), None)?
+                .is_empty(),
+            "nothing was set aside"
         );
 
         Ok(())

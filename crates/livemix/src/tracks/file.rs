@@ -383,11 +383,6 @@ pub(crate) fn stem_recording_id(stem: &str) -> Option<RecordingId> {
     id.parse().ok()
 }
 
-/// Whether a stem is one livemix wrote. See [`stem_recording_id`].
-pub(crate) fn is_livemix_stem(stem: &str) -> bool {
-    stem_recording_id(stem).is_some()
-}
-
 /// The stem a recording started at `started` is written under.
 pub(crate) fn stem(started: u64, id: RecordingId) -> String {
     let secs = started / 1000;

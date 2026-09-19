@@ -2860,18 +2860,22 @@ pub struct Spectrum {
     pub magnitudes: Vec<f32>,
 }
 
-/// **What set a take aside.** The three run under quite different
-/// circumstances, and telling them apart is the whole of the answer - *why* is
-/// the same for all of them and is said once, above the list: nothing named the
-/// audio any more.
+/// **What set a take aside.**
+///
+/// Only [`Self::LibraryRemoved`] is still written: the desk no longer sets a
+/// recording aside by itself. The other three name the automatic passes that
+/// earlier versions ran, and stay so that what they set aside is still listed,
+/// restorable and removable.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum RetiredPass {
+    /// Found unnamed when the desk started.
     #[default]
     Startup,
+    /// Found unnamed when a recording finished.
     AfterRecording,
-    /// Retired the moment the undo step that named it fell out of the
-    /// history, rather than found unnamed by a later sweep.
+    /// Set aside the moment the undo step that named it fell out of the
+    /// history.
     Forgotten,
     /// Removed straight from the library, by name, while a take may still
     /// have been playing it. Unlike the other three, restoring one of these

@@ -409,8 +409,8 @@ mod tests {
         assert_eq!(memory.read(path).expect("the file"), b"LENGTH!data");
     }
 
-    /// The reaper walks a directory and removes what nothing names, so a listing
-    /// has to answer with what is *in* one and nothing below it.
+    /// The set-aside takes are listed by walking a directory, so a listing has
+    /// to answer with what is *in* one and nothing below it.
     #[test]
     fn a_listing_is_one_directory_deep() {
         let memory = Memory::new();
@@ -432,9 +432,9 @@ mod tests {
         );
     }
 
-    /// Removing is what the reaper does with a file nothing names, and asking
-    /// for one that has gone has to say so — the summary beside a take is
-    /// removed with it, and may already have been.
+    /// Removing a set-aside take for good removes its file, and asking for one
+    /// that has gone has to say so — the summary beside a take is removed with
+    /// it, and may already have been.
     #[test]
     fn a_file_that_has_gone_is_not_found() {
         let memory = Memory::new();

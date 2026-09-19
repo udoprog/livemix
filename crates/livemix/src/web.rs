@@ -1372,16 +1372,6 @@ async fn handler(
 
                     server.broadcast(recording_event(&shared, &recording))?;
                 }
-                ClientEvent::RecordingRemoved(recording_id) => {
-                    server.broadcast(api::StateEvent::RecordingRemoved(
-                        api::RecordingRemovedEvent { recording_id },
-                    ))?;
-                }
-                ClientEvent::RecordingReapChanged(file, problem) => {
-                    server.broadcast(api::StateEvent::RecordingReapUpdated(
-                        api::RecordingReapEvent { file, problem },
-                    ))?;
-                }
                 ClientEvent::ProjectUpdated(project_id) => {
                     let Some(listed) = shared
                         .projects()
@@ -3897,8 +3887,8 @@ const DRAWN_RATE: u32 = 48_000;
 ///
 /// The file goes down before any row names it, the way an import does: a
 /// recording pointing at a `.lmid` that is not there is a take the roll can
-/// never read and never write, where a file nothing names is collected by the
-/// reaping pass.
+/// never read and never write, where a file nothing names is only a stray file
+/// in the takes folder.
 async fn draw_take(
     shared: &crate::shared::SharedState<'_>,
     request: &api::DrawTakeRequest,

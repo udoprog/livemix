@@ -8,9 +8,6 @@ pub(crate) use self::shared::{
     Shared, SharedState, Snippet, State, StoredPlugin, StoredTrack, Timings, Track, TrackState,
 };
 
-#[cfg(test)]
-pub(crate) use self::shared::History;
-
 /// What the clock livemix runs on will and will not do.
 pub(crate) use self::shared::ClockSettings;
 
