@@ -5,6 +5,7 @@
 //! Loaded on open or refresh. File history is requested when needed;
 //! playback and operation failures share the desk's live feedback.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -86,6 +87,8 @@ pub(crate) enum Msg {
     RecordingsSynced,
     /// A burst of those has passed; take the desk's word once for all of it.
     SyncRecordings,
+    /// Draw another pass of the recordings a large folder left out.
+    MoreRows,
     /// A look through the takes folder finished, and may have added some.
     Scanned,
     SetL10n(L10n),
@@ -287,6 +290,12 @@ pub(crate) struct Library {
     refreshing: bool,
     /// Whether a sync with the desk's recordings is already put off.
     sync_armed: bool,
+    /// How many of each folder's recordings are drawn; see [`ROWS_FIRST`].
+    row_limit: usize,
+    /// Whether the last draw left recordings out, and whether drawing more
+    /// is already put off.
+    cut_short: Cell<bool>,
+    more_armed: bool,
     _recordings: crate::state::Listener<crate::state::Change<api::TrackId>>,
     _recording_problems: crate::state::Listener<()>,
     global: Global,
@@ -367,6 +376,13 @@ pub(crate) struct Library {
 
 /// What the desk's answer to moving a recording comes to: the list read again
 /// when it moved, and the reason shown when it did not.
+/// How many of a folder's recordings are drawn at first, and how many more
+/// each pass after: a folder of thousands shows its top at once and fills in
+/// the rest a pass at a time, rather than holding the page until it is all
+/// drawn.
+const ROWS_FIRST: usize = 200;
+const ROWS_STEP: usize = 400;
+
 /// How long a burst of recording updates is let run before the rows are
 /// brought in line with them, once.
 const SYNC_AFTER_MS: i32 = 50;
@@ -446,6 +462,7 @@ impl Library {
 
     fn reveal_recording(&mut self, id: RecordingId) {
         self.expanded_recordings.insert(id);
+        self.row_limit = usize::MAX;
         if let Some(recording) = self.recordings.iter().find(|r| r.recording_id == id) {
             self.collapsed_folders.remove(&recording.folder);
         }
@@ -1682,6 +1699,9 @@ impl Library {
             )
         };
         let expanded = !self.collapsed_folders.contains(&folder);
+        if expanded && recordings.len() > self.row_limit {
+            self.cut_short.set(true);
+        }
         let choose = folder.clone();
         let menu = folder.clone();
         let file = folder.clone();
@@ -1712,7 +1732,7 @@ impl Library {
                 {for adding}
                 {for inside.iter().map(|child| self.folder_html(ctx, child, all, shown, shown_pending))}
                 {for pending.into_iter().map(|pending| self.pending_row(ctx, pending))}
-                {for recordings.into_iter().map(|recording| self.row(ctx, recording))}
+                {for recordings.into_iter().take(self.row_limit).map(|recording| self.row(ctx, recording))}
             </Folder>
         }
     }
@@ -2210,6 +2230,9 @@ impl Component for Library {
             settling_folders: HashSet::new(),
             refreshing: false,
             sync_armed: false,
+            row_limit: ROWS_FIRST,
+            cut_short: Cell::new(false),
+            more_armed: false,
             _recordings: global.on_tracks(ctx.link().callback(|_| Msg::RecordingsSynced)),
             _recording_problems: global
                 .on_recording_problems(ctx.link().callback(|()| Msg::Changed)),
@@ -2296,6 +2319,11 @@ impl Component for Library {
                 }
 
                 false
+            }
+            Msg::MoreRows => {
+                self.more_armed = false;
+                self.row_limit = self.row_limit.saturating_add(ROWS_STEP);
+                true
             }
             Msg::SyncRecordings => {
                 self.sync_armed = false;
@@ -2492,6 +2520,7 @@ impl Component for Library {
             }
             Msg::FileMany(ids, folder) => {
                 self.follow = ids.first().copied();
+                self.row_limit = usize::MAX;
                 ctx.link().send_message_batch(
                     ids.into_iter()
                         .map(|id| Msg::SetFolder(id, folder.clone()))
@@ -2531,6 +2560,8 @@ impl Component for Library {
             Msg::ToggleFolder(folder) => {
                 if !self.collapsed_folders.remove(&folder) {
                     self.collapsed_folders.insert(folder.clone());
+                } else {
+                    self.row_limit = ROWS_FIRST;
                 }
                 self.filter = folder;
                 true
@@ -3178,6 +3209,11 @@ impl Component for Library {
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+        if self.cut_short.take() && !self.more_armed {
+            self.more_armed = true;
+            crate::ui::later(0, ctx.link().callback(|()| Msg::MoreRows));
+        }
+
         if let Some(id) = self.follow.take()
             && let Some(root) = self.root.cast::<web_sys::Element>()
         {

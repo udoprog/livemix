@@ -44,7 +44,7 @@
     text-align: start;
     cursor: pointer;
 }
-.library-card { display: flow-root; min-width: 0; border-radius: $border-radius-lg; }
+.library-card { display: flow-root; min-width: 0; border-radius: $border-radius-lg; content-visibility: auto; contain-intrinsic-size: auto 3rem; }
 .library-card.expanded { background: $raised-color; }
 .library-card.selected { background: theme.fade($primary-color, 88%); }
 .library-card.selected > .library-card-heading:hover { background: none; }
