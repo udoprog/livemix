@@ -59,7 +59,7 @@ pub(crate) use self::refocus::{
 };
 
 mod carry;
-pub(crate) use self::carry::{Carried, Carry, Over};
+pub(crate) use self::carry::{Carried, Carry, Over, RECORDING, carried_recording, carry_recording};
 
 mod window;
 pub(crate) use self::window::{

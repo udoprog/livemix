@@ -26,8 +26,9 @@ use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{FluentValue, L10n, args};
 use crate::state::recording_player_target;
 use crate::ui::{
-    ContextMenu, MenuItem, MenuRow, OpenWindows, ProblemMark, RecordingProgress, SizeWatch,
-    at_item, focused_item, follow_item, hold_item, is_typing, press, walk_rows,
+    ContextMenu, MenuItem, MenuRow, OpenWindows, ProblemMark, RECORDING, RecordingProgress,
+    SizeWatch, at_item, carry_recording, focused_item, follow_item, hold_item, is_typing, press,
+    walk_rows,
 };
 
 /// Below this, the entity table's columns cannot hold what they are asked to
@@ -1121,7 +1122,8 @@ impl Library {
                 _ = data.set_data(CARRIES, &carrying);
 
                 if placeable {
-                    _ = data.set_data("application/x-livemix-recording", &id.to_string());
+                    _ = data.set_data(RECORDING, &id.to_string());
+                    carry_recording(Some(id));
                 }
             }
         });
@@ -1192,7 +1194,7 @@ impl Library {
                             oncancel={link.callback(|()| Msg::BeginRename(None))}
                         />
                     } else {
-                        <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-description={drag_hint} draggable="true" {ondragstart} aria-expanded={expanded.to_string()} onclick={link.batch_callback(move |event: MouseEvent| (!(event.ctrl_key() || event.meta_key() || event.shift_key())).then_some(Msg::ToggleRecording(id)))} onkeydown={press()}>
+                        <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-description={drag_hint} draggable="true" {ondragstart} ondragend={Callback::from(|_: DragEvent| carry_recording(None))} aria-expanded={expanded.to_string()} onclick={link.batch_callback(move |event: MouseEvent| (!(event.ctrl_key() || event.meta_key() || event.shift_key())).then_some(Msg::ToggleRecording(id)))} onkeydown={press()}>
                             <span class="library-recording-name" data-test="library-recording-title">{name}</span>
                             <span class="library-duration">{duration}</span>
                             <icon name={if expanded { "chevron-down" } else { "chevron-right" }} />

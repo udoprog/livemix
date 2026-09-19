@@ -100,3 +100,46 @@ impl PartialEq for Carry {
         self.carried == other.carried && Rc::ptr_eq(&self.set, &other.set)
     }
 }
+
+/// The kind of drag a Library recording with audio to place starts, carrying
+/// its id: what a lane takes.
+pub(crate) const RECORDING: &str = "application/x-livemix-recording";
+
+thread_local! {
+    static CARRIED_RECORDING: std::cell::Cell<Option<api::RecordingId>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Say which recording a drag from the Library is carrying, or that it has
+/// ended.
+///
+/// A browser keeps a drag's data back until the drop -- Chrome answers an
+/// empty string to every read before then -- so a lane that wants to draw
+/// where the take would land, and to say it takes the drop at all, cannot
+/// read the id off the drag while it is still moving. It reads it here.
+pub(crate) fn carry_recording(recording: Option<api::RecordingId>) {
+    CARRIED_RECORDING.with(|carried| carried.set(recording));
+}
+
+/// **The recording a drag is carrying, if it is carrying one**: read off the
+/// drag where the browser lets it be read, and otherwise from what the
+/// Library said when the drag began. A drag whose kinds do not include a
+/// recording carries none, whatever was said.
+pub(crate) fn carried_recording(event: &DragEvent) -> Option<api::RecordingId> {
+    let transfer = event.data_transfer()?;
+
+    let carries = transfer
+        .types()
+        .iter()
+        .any(|kind| kind.as_string().as_deref() == Some(RECORDING));
+
+    if !carries {
+        return None;
+    }
+
+    transfer
+        .get_data(RECORDING)
+        .ok()
+        .and_then(|raw| raw.parse().ok())
+        .or_else(|| CARRIED_RECORDING.with(std::cell::Cell::get))
+}

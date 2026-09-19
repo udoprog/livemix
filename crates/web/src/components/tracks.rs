@@ -547,14 +547,7 @@ impl LanePresses {
             library_over: {
                 let ruler = ruler.clone();
                 link.callback(move |e: DragEvent| {
-                    let Some(transfer) = e.data_transfer() else {
-                        return Msg::LibraryDragOff;
-                    };
-                    let Some(id) = transfer
-                        .get_data("application/x-livemix-recording")
-                        .ok()
-                        .and_then(|raw| raw.parse().ok())
-                    else {
+                    let Some(id) = crate::ui::carried_recording(&e) else {
                         return Msg::LibraryDragOff;
                     };
                     e.prevent_default();
@@ -567,13 +560,7 @@ impl LanePresses {
                 let ruler = ruler.clone();
                 link.callback(move |e: DragEvent| {
                     e.prevent_default();
-                    let Some(transfer) = e.data_transfer() else {
-                        return Msg::LibraryDrop(None, track_id, 0.0);
-                    };
-                    let id = transfer
-                        .get_data("application/x-livemix-recording")
-                        .ok()
-                        .and_then(|raw| raw.parse().ok());
+                    let id = crate::ui::carried_recording(&e);
                     let fraction = fraction_of_drag(&ruler, &e).unwrap_or_default();
                     Msg::LibraryDrop(id, track_id, fraction)
                 })
