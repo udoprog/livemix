@@ -1733,13 +1733,17 @@ pub async fn a_takes_recording_missing_from_disk_is_marked_broken_without_trying
 /// `a_takes_recording_missing_from_disk_is_marked_broken_without_trying_it`
 /// sees after a reload. The reason says the file is missing, in a take's
 /// words -- not the retired-list wording a removed recording gets in
-/// `removing_an_in_use_recording_warns_before_it_leaves_the_library`.
+/// `removing_an_in_use_recording_warns_before_it_leaves_the_library` -- and
+/// the Library row says the same in its own words, never the take's.
 #[tracing::instrument(skip_all)]
 pub async fn a_takes_file_going_while_the_desk_runs_marks_it_broken(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
     use livemix::Storage;
+
+    const LIBRARY_ROW: &str = "[data-test='library-row']";
+    const LIBRARY_PROBLEM: &str = "[data-test='library-problem']";
 
     import_take(driver, session).await?;
     driver.wait_count(&format!("{TAKE}.no-audio"), 0).await?;
@@ -1777,12 +1781,31 @@ pub async fn a_takes_file_going_while_the_desk_runs_marks_it_broken(
     );
     driver.close_menu().await?;
 
+    driver.open_window("toolbar-library").await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver.expand_library_recordings().await?;
+    driver.wait_count(LIBRARY_PROBLEM, 1).await?;
+    let row = driver
+        .find_one_by(LIBRARY_PROBLEM)
+        .await?
+        .attr("title")
+        .await?;
+    ensure!(
+        row.contains("recording's audio file") && row.contains("takes folder"),
+        "the Library row does not say the recording's file is missing: {row:?}"
+    );
+    ensure!(
+        !row.contains("take's"),
+        "the Library row words the missing file as a take's: {row:?}"
+    );
+
     session
         .storage()
         .write(&path, &audio)
         .context("putting the take's file back")?;
 
     driver.wait_count(&format!("{TAKE}.no-audio"), 0).await?;
+    driver.wait_count(LIBRARY_PROBLEM, 0).await?;
 
     ensure!(
         driver.error_seen().await?.is_none(),
