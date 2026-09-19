@@ -84,6 +84,8 @@ projects-overlay {
     display: grid;
     flex: 1;
     min-width: 0;
+
+    &[draggable=true] { cursor: grab; }
 }
 
 .project-name {
@@ -101,13 +103,7 @@ projects-overlay {
     white-space: nowrap;
 }
 
-.project-folder {
-    flex: 0 1 9rem;
-    min-width: 5rem;
-}
-
 @media (max-width: 36rem) {
     .project-heading { flex-wrap: wrap; }
     .project-text { flex-basis: calc(100% - 2rem); }
-    .project-folder { flex: 1 1 auto; }
 }

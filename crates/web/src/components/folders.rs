@@ -4,11 +4,16 @@
 //! owns the list of names and what is in each; these are the pieces that draw
 //! one folder, the menu on it, and the field that names one.
 //!
+//! Something is filed by carrying it onto a folder as well as by choosing a
+//! folder on its row: the host names the kind of drag its rows start, and a
+//! folder takes only that kind.
+//!
 //! Every handle the suite takes hold of is the host's `test` prefix followed by
 //! the same suffix in both windows, so one reading of the Library's folders is
 //! a reading of the projects' folders too.
 
-use web_sys::{HtmlInputElement, KeyboardEvent, MouseEvent};
+use wasm_bindgen::JsCast;
+use web_sys::{DragEvent, HtmlInputElement, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::ctx::use_ctx;
@@ -56,16 +61,91 @@ pub(crate) struct FolderProps {
     pub(crate) ontoggle: Callback<()>,
     /// Where the folder's menu was asked for. The unfiled folder has none.
     pub(crate) onmenu: Callback<(f64, f64)>,
+    /// The kind of drag the host's rows start, the only kind this folder
+    /// takes.
+    pub(crate) carries: &'static str,
+    /// What was carried onto the folder, as the row that started the drag
+    /// wrote it.
+    pub(crate) onfile: Callback<String>,
     pub(crate) children: Children,
 }
 
+/// Whether a drag carries `kind`. Read from the kinds rather than the data,
+/// which a browser keeps back until the drop.
+fn carries(event: &DragEvent, kind: &str) -> bool {
+    event.data_transfer().is_some_and(|data| {
+        data.types()
+            .iter()
+            .any(|carried| carried.as_string().as_deref() == Some(kind))
+    })
+}
+
 /// **One folder**: a heading that opens and closes it, a menu for renaming
-/// and removing it, and what is filed in it underneath.
+/// and removing it, and what is filed in it underneath. The whole of it takes
+/// a row carried onto it, open or closed, and says so while one is over it.
 #[function_component]
 pub(crate) fn Folder(props: &FolderProps) -> Html {
     let l10n = use_ctx::<L10n>();
     let test = &props.test;
     let unfiled = props.folder.is_empty();
+    let over = use_state_eq(|| false);
+    let section = use_node_ref();
+
+    let ondragover = {
+        let over = over.clone();
+        let kind = props.carries;
+        Callback::from(move |event: DragEvent| {
+            if carries(&event, kind) {
+                event.prevent_default();
+
+                if let Some(data) = event.data_transfer() {
+                    data.set_drop_effect("move");
+                }
+
+                over.set(true);
+            }
+        })
+    };
+
+    let ondragleave = {
+        let over = over.clone();
+        let section = section.clone();
+        Callback::from(move |event: DragEvent| {
+            let inside =
+                section
+                    .get()
+                    .zip(event.related_target())
+                    .is_some_and(|(section, target)| {
+                        section.contains(target.dyn_ref::<web_sys::Node>())
+                    });
+
+            if !inside {
+                over.set(false);
+            }
+        })
+    };
+
+    let ondrop = {
+        let over = over.clone();
+        let kind = props.carries;
+        let onfile = props.onfile.clone();
+        Callback::from(move |event: DragEvent| {
+            over.set(false);
+
+            if !carries(&event, kind) {
+                return;
+            }
+
+            event.prevent_default();
+
+            if let Some(carried) = event
+                .data_transfer()
+                .and_then(|data| data.get_data(kind).ok())
+            {
+                onfile.emit(carried);
+            }
+        })
+    };
 
     let ontoggle = {
         let ontoggle = props.ontoggle.clone();
@@ -86,7 +166,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
     };
 
     html! {
-        <section class={classes!("folder", props.selected.then_some("selected"))} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()}>
+        <section ref={section} class={classes!("folder", props.selected.then_some("selected"), over.then_some("drop-target"))} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()} {ondragover} {ondragleave} {ondrop}>
             <div class="folder-heading">
                 <button type="button" class="folder-toggle" data-test={select} aria-expanded={props.expanded.to_string()} onclick={ontoggle}>
                     <icon name={if props.expanded { "chevron-down" } else { "chevron-right" }} />

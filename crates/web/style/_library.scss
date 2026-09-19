@@ -64,10 +64,10 @@
     background: $sunken-color;
     border-radius: $border-radius-lg;
 }
-.library-properties { display: grid; grid-template-columns: 1fr 1fr; gap: $padding-lg; }
+.library-properties { display: grid; grid-template-columns: minmax(0, 1fr); gap: $padding-lg; }
 .library-properties label { display: grid; gap: $padding-sm; min-width: 0; }
 .library-properties label > span { color: $hint-color; font-size: $text-sm; }
-.library-properties .segmented, .library-properties input, .library-properties select { width: 100%; min-width: 0; }
+.library-properties .segmented, .library-properties input { width: 100%; min-width: 0; }
 .library-card-meta, .library-card-usage { color: $hint-color; font-size: $text-sm; line-height: $line-height-prose; overflow-wrap: anywhere; }
 .library-card-maintenance { display: flex; flex-wrap: wrap; gap: $padding; }
 .library-relink { display: grid; gap: $padding; }
@@ -109,7 +109,6 @@
 .library-spinner { animation: workspace-spin 1s linear infinite; }
 .library-page button:focus-visible, .library-card:focus-visible { outline: 2px solid $primary-color; outline-offset: -2px; }
 .library-page.narrow {
-    .library-properties { grid-template-columns: minmax(0, 1fr); }
     .library-recording-details { padding: $padding-lg; }
     .library-history-toggle { margin-inline-start: 0; }
     .library-history-entry { grid-template-columns: 1fr auto; }

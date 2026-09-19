@@ -1,4 +1,5 @@
 @use 'variables' as *;
+@use 'mixins' as *;
 
 .folder { min-width: 0; margin-bottom: $padding; }
 
@@ -37,6 +38,7 @@
 .folder-count { color: $hint-color; font-size: $text-sm; font-variant-numeric: tabular-nums; }
 .folder-more { color: $hint-color; }
 .folder.selected > .folder-heading { box-shadow: inset 2px 0 $primary-color; }
+.folder.drop-target { @include drop-target($offset: 0, $radius: $border-radius-lg); }
 .folder-items { padding: $padding-sm 0 $padding-sm $padding-lg; }
 .folder-empty { margin: 0; padding: $padding-xl; color: $hint-color; font-size: $text-sm; }
 

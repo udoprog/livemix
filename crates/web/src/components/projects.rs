@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::ProjectId;
-use web_sys::{HtmlElement, HtmlInputElement, KeyboardEvent, MouseEvent};
+use web_sys::{DragEvent, HtmlElement, HtmlInputElement, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
@@ -23,6 +23,10 @@ use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{FluentValue, L10n, args};
 use crate::ui::{PortalHost, ProblemMark};
+
+/// The kind of drag a project row starts, carrying the project's id, which
+/// is what a folder here takes.
+const CARRIES: &str = "application/x-livemix-project";
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -219,8 +223,9 @@ impl Projects {
 
     /// **One saved project, and what can be done to it.** Opening is behind a
     /// warning because it replaces the timeline; deleting is behind one
-    /// because it cannot be taken back. Filing is a choice of folder on the
-    /// row, the same one a recording's details offer in the Library.
+    /// because it cannot be taken back. Filing is carrying the project's
+    /// name onto a folder, Unfiled included, the same as a recording in the
+    /// Library.
     ///
     /// Open greys out while any lane is writing a take, because the desk
     /// refuses the open outright then. Saying so on the control beats letting
@@ -283,9 +288,11 @@ impl Projects {
             }
         });
 
-        let onfolder = link.callback(move |event: Event| {
-            let select: web_sys::HtmlSelectElement = event.target_unchecked_into();
-            Msg::File(id, select.value())
+        let ondragstart = Callback::from(move |event: DragEvent| {
+            if let Some(data) = event.data_transfer() {
+                _ = data.set_data(CARRIES, &id.to_string());
+                data.set_effect_allowed("move");
+            }
         });
 
         let onname = link.callback(|event: InputEvent| {
@@ -317,19 +324,13 @@ impl Projects {
                             <button type="button" class="btn" data-test="project-rename-cancel" aria-label={self.l10n.text("cancel")} title={self.l10n.text("cancel")} onclick={link.callback(|_: MouseEvent| Msg::BeginRename(None))}><icon name="x-mark" /></button>
                         </form>
                     } else {
-                        <span class="project-text">
+                        <span class="project-text" draggable={(!busy).to_string()} title={self.l10n.text("projects-drag-hint")} {ondragstart}>
                             <span class="project-name" data-test="project-name">{name.clone()}</span>
                             <span class="project-summary" data-test="project-summary" title={detail.clone()}>{detail}</span>
                         </span>
                         if let Some(problem) = problem {
                             <ProblemMark message={problem} test="project-problem" />
                         }
-                        <select class="input-text project-folder" data-test="project-folder" disabled={busy} aria-label={self.l10n.text("projects-folder")} title={self.l10n.text("projects-folder")} onchange={onfolder}>
-                            <option value="" selected={project.folder.is_empty()}>{self.l10n.text("projects-unfiled")}</option>
-                            {for self.folders().iter().map(|folder| html! {
-                                <option value={folder.clone()} selected={project.folder == *folder}>{folder}</option>
-                            })}
-                        </select>
                         <button ref={open_anchor.clone()} type="button" class={classes!("btn", "btn-primary", open_blocked.then_some("disabled"))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
                             {busy_icon("arrow-up-tray", busy)}
                         </button>
@@ -370,6 +371,7 @@ impl Projects {
 
                 let toggle = folder.clone();
                 let menu = folder.clone();
+                let file = folder.clone();
 
                 html! {
                     <Folder
@@ -382,6 +384,10 @@ impl Projects {
                         selected=false
                         ontoggle={link.callback(move |()| Msg::ToggleFolder(toggle.clone()))}
                         onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
+                        carries={CARRIES}
+                        onfile={link.batch_callback(move |carried: String| {
+                            carried.parse().ok().map(|id| Msg::File(id, file.clone()))
+                        })}
                     >
                         {for projects.into_iter().map(|project| self.row(ctx, project))}
                     </Folder>
@@ -810,9 +816,8 @@ impl Component for Projects {
                     <header>
                         <icon name="folder-open" class="projects-header-glyph" aria-hidden="true" />
                         <h2 class="fill">{self.l10n.text("projects-title")}</h2>
-                        <button type="button" class="btn" data-test="projects-new-folder-action" title={self.l10n.text("projects-new-folder-hint")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>
+                        <button type="button" class="btn" data-test="projects-new-folder-action" title={self.l10n.text("projects-new-folder-hint")} aria-label={self.l10n.text("projects-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>
                             <icon name="folder-plus" />
-                            <span>{self.l10n.text("projects-new-folder")}</span>
                         </button>
                         <button type="button" class="btn" data-test="projects-close" title={self.l10n.text("dismiss")} aria-label={self.l10n.text("dismiss")} onclick={onclose}>
                             <icon name="x-mark" />

@@ -40,6 +40,11 @@ const NARROW_BELOW: f64 = 30.0 * 16.0;
 /// an unbounded scroll.
 const HISTORY_PAGE_SIZE: usize = 10;
 
+/// The kind of drag every recording's name starts, carrying its id, which is
+/// what a folder here takes. A lane takes a different kind, which only a
+/// recording with audio to place also carries.
+const CARRIES: &str = "application/x-livemix-filed-recording";
+
 /// **What an explicit, loss-accepting repair would discard, and the token
 /// that binds accepting it to this exact check** -- `Some` only when the
 /// last check found a header worth rewriting but blocked on something an
@@ -982,13 +987,18 @@ impl Library {
             }
         });
         let ondragstart = Callback::from(move |event: DragEvent| {
-            if !placeable {
-                event.prevent_default();
-                return;
-            }
             if let Some(data) = event.data_transfer() {
-                _ = data.set_data("application/x-livemix-recording", &id.to_string());
+                _ = data.set_data(CARRIES, &id.to_string());
+
+                if placeable {
+                    _ = data.set_data("application/x-livemix-recording", &id.to_string());
+                }
             }
+        });
+        let drag_hint = self.l10n.text(if placeable {
+            "library-drag-hint"
+        } else {
+            "library-file-drag-hint"
         });
         let expanded = self.expanded_recordings.contains(&id);
         let rebuilding = self.rebuilding(id);
@@ -1036,7 +1046,7 @@ impl Library {
                     <button type="button" class={classes!("btn", "library-play", (!playable || busy || playing).then_some("disabled"))} disabled={!playable || busy || playing} aria-busy={playing.to_string()} data-test="library-play" title={self.l10n.text("library-play")} aria-label={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
                         {operation_icon(if recording.signal.is_midi() { "musical-note" } else { "play" }, playing)}
                     </button>
-                    <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-description={placeable.then(|| self.l10n.text("library-drag-hint"))} draggable={placeable.then_some(AttrValue::from("true"))} ondragstart={ondragstart} aria-expanded={expanded.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleRecording(id))} onkeydown={press()}>
+                    <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-description={drag_hint} draggable="true" {ondragstart} aria-expanded={expanded.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleRecording(id))} onkeydown={press()}>
                         <span class="library-recording-name" data-test="library-recording-title">{name}</span>
                         <span class="library-duration">{duration}</span>
                         <icon name={if expanded { "chevron-down" } else { "chevron-right" }} />
@@ -1055,18 +1065,6 @@ impl Library {
                             <label>
                                 <span>{self.l10n.text("library-name")}</span>
                                 <TextInput value={recording.name.clone()} test="library-name" title={self.l10n.text("library-name")} placeholder={AttrValue::from(recording.file.clone())} onchange={onname} />
-                            </label>
-                            <label>
-                                <span>{self.l10n.text("library-folder")}</span>
-                                <select class="input-text" data-test="library-folder" aria-label={self.l10n.text("library-folder")} onchange={link.callback(move |event: Event| {
-                                    let select: web_sys::HtmlSelectElement = event.target_unchecked_into();
-                                    Msg::SetFolder(id, select.value())
-                                })}>
-                                    <option value="" selected={recording.folder.is_empty()}>{self.l10n.text("library-unfiled")}</option>
-                                    {for self.folders().iter().map(|folder| html! {
-                                        <option value={folder.clone()} selected={recording.folder == *folder}>{folder}</option>
-                                    })}
-                                </select>
                             </label>
                         </div>
                         <span class="library-card-meta" data-test="library-detail">{self.detail(recording)}</span>
@@ -1397,6 +1395,7 @@ impl Library {
                 let expanded = !self.collapsed_folders.contains(&folder);
                 let choose = folder.clone();
                 let menu = folder.clone();
+                let file = folder.clone();
                 html! {
                     <Folder
                         key={folder.clone()}
@@ -1408,6 +1407,10 @@ impl Library {
                         selected={self.filter == folder}
                         ontoggle={link.callback(move |()| Msg::ToggleFolder(choose.clone()))}
                         onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
+                        carries={CARRIES}
+                        onfile={link.batch_callback(move |carried: String| {
+                            carried.parse().ok().map(|id| Msg::SetFolder(id, file.clone()))
+                        })}
                     >
                         {for pending.into_iter().map(|pending| self.pending_row(ctx, pending))}
                         {for recordings.into_iter().map(|recording| self.row(ctx, recording))}
@@ -1982,6 +1985,14 @@ impl Component for Library {
                 true
             }
             Msg::SetFolder(id, folder) => {
+                if self
+                    .recordings
+                    .iter()
+                    .any(|r| r.recording_id == id && r.folder == folder)
+                {
+                    return false;
+                }
+
                 self.created_folders = self.folders();
                 self.global.set_recording_folder(id, folder.clone());
                 self.collapsed_folders.remove(&folder);
