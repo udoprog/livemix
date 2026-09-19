@@ -86,15 +86,33 @@ where
 }
 
 /// The filesystem, which is what a mixer somebody is actually using has.
+///
+/// In a confined process every path is checked against the sandbox first, and
+/// one outside it is refused before the filesystem is asked anything; see
+/// [`crate::sandbox`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Disk;
 
+/// Refuse `path` when a confined process reaches outside its sandbox for it.
+fn confined(path: &Path) -> io::Result<()> {
+    match crate::sandbox::admit(path, "a take") {
+        true => Ok(()),
+        false => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is outside this process's sandbox", path.display()),
+        )),
+    }
+}
+
 impl Storage for Disk {
     fn open(&self, path: &Path) -> io::Result<Box<dyn Handle>> {
+        confined(path)?;
         Ok(Box::new(std::fs::File::open(path)?))
     }
 
     fn create(&self, path: &Path) -> io::Result<Box<dyn Handle>> {
+        confined(path)?;
+
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -110,6 +128,8 @@ impl Storage for Disk {
     }
 
     fn list(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+        confined(directory)?;
+
         let entries = match std::fs::read_dir(directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -120,10 +140,14 @@ impl Storage for Disk {
     }
 
     fn remove(&self, path: &Path) -> io::Result<()> {
+        confined(path)?;
         std::fs::remove_file(path)
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        confined(from)?;
+        confined(to)?;
+
         if let Some(parent) = to.parent() {
             std::fs::create_dir_all(parent)?;
         }

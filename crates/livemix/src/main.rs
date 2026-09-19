@@ -234,12 +234,10 @@ async fn install(install: bool) -> Result<()> {
 }
 
 async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
-    let dirs = directories_next::ProjectDirs::from("se", "tedro", "livemix")
-        .ok_or_else(|| anyhow!("Failed to determine configuration directory"))?;
-
     let db = match &args.db {
         Some(db) => db.clone(),
-        None => dirs.config_dir().join("livemix.db"),
+        None => livemix::sandbox::database()
+            .ok_or_else(|| anyhow!("Failed to determine configuration directory"))?,
     };
 
     if let Some(session_id) = args.dump_session {

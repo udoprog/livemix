@@ -25,7 +25,9 @@ struct Bound {
     task: JoinHandle<()>,
 }
 
-/// Take datagrams on whatever the settings say, for as long as this runs.
+/// Take datagrams on whatever the settings say, for as long as this runs -- in
+/// a confined process on a port the system picks rather than the one stored,
+/// and that is the port offered to links; see [`crate::sandbox`].
 pub(crate) async fn take(
     shared: Shared,
     engine: Arc<Engine>,
@@ -79,11 +81,18 @@ async fn reconcile(
         }
     }
 
-    let Some(socket) = super::bind(host.as_deref(), Some(port)).await else {
+    let taking = match crate::sandbox::is_confined() {
+        true => 0,
+        false => port,
+    };
+
+    let Some(socket) = super::bind(host.as_deref(), Some(taking)).await else {
         retire(bound.take(), Duration::ZERO);
         announce(offer, None);
         return;
     };
+
+    let taken = socket.local_addr().map_or(port, |address| address.port());
 
     let task = tokio::spawn({
         let engine = engine.clone();
@@ -97,7 +106,7 @@ async fn reconcile(
 
     let old = bound.replace(Bound { host, port, task });
 
-    announce(offer, Some(port));
+    announce(offer, Some(taken));
     retire(old, HANDOVER);
 }
 

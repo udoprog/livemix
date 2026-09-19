@@ -239,6 +239,10 @@ fn launch_restart_with(
 }
 
 fn launch_restart() -> anyhow::Result<std::process::ChildStdin> {
+    if crate::sandbox::is_confined() {
+        anyhow::bail!("A confined desk does not start another copy of the process it is in");
+    }
+
     launch_restart_with(std::env::current_exe()?, std::env::args_os().skip(1))
 }
 
@@ -3025,7 +3029,9 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 }
 
-                if let Some(dir) = crate::logging::directory() {
+                if let Some(dir) = crate::logging::directory()
+                    && !crate::sandbox::is_confined()
+                {
                     browser::reveal(&dir);
                 }
 

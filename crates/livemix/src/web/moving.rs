@@ -48,6 +48,11 @@ impl Moving {
             return false;
         }
 
+        if crate::sandbox::is_confined() {
+            crate::sandbox::escape(format!("asked to listen on {wanted}"));
+            return false;
+        }
+
         let previous = match self.inner.as_ref().map(TcpListener::local_addr) {
             Some(Ok(address)) => address.to_string(),
             _ => {

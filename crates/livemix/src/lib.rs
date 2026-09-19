@@ -17,6 +17,9 @@ mod mixer;
 #[cfg(test)]
 mod panic_ban;
 
+#[cfg(test)]
+mod sandbox_ban;
+
 /// The synthetic transport, for benchmarks that link this crate externally.
 #[cfg(feature = "bench")]
 #[doc(hidden)]
@@ -88,6 +91,9 @@ pub mod install;
 /// because `main` is what starts a tray, and generated because the same drawing
 /// is also the frontend's favicon.
 pub mod tray_icons;
+
+/// Where on the machine a desk may reach, and how a test holds it there.
+pub mod sandbox;
 
 /// Where livemix's log goes, and where to look for the last few runs of it.
 pub mod logging;

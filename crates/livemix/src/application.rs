@@ -438,8 +438,22 @@ where
     }
 
     pub async fn run(mut self) -> Result<Exit> {
-        let systray = self.systray;
-        let autostart = self.autostart;
+        let mut systray = self.systray;
+        let mut autostart = self.autostart;
+
+        if crate::sandbox::is_confined() {
+            if autostart.take().is_some() {
+                crate::sandbox::escape(
+                    "handed an autostart entry, which writes to the desktop's own autostart folder",
+                );
+            }
+
+            if systray.take().is_some() {
+                crate::sandbox::escape(
+                    "handed a tray icon, which shows on the machine's own desktop",
+                );
+            }
+        }
 
         let db = self.db;
 

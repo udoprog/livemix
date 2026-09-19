@@ -67,8 +67,11 @@ impl Files {
 
 /// Where takes are written when nothing has been chosen.
 pub(crate) fn default_directory() -> Option<std::path::PathBuf> {
-    let dirs = directories_next::ProjectDirs::from("se", "tedro", "livemix")?;
-    Some(dirs.data_dir().join(api::TracksConfig::DEFAULT_DIRECTORY))
+    Some(
+        crate::sandbox::project()?
+            .data
+            .join(api::TracksConfig::DEFAULT_DIRECTORY),
+    )
 }
 
 /// **What one direction of a track was made for**: the rate and width its

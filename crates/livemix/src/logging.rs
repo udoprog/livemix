@@ -54,8 +54,7 @@ static RELOAD: OnceLock<Box<dyn Fn(Targets) + Send + Sync>> = OnceLock::new();
 /// Where livemix writes its logs, or `None` where this user has no data
 /// directory to write them in.
 pub fn directory() -> Option<PathBuf> {
-    let dirs = directories_next::ProjectDirs::from("se", "tedro", "livemix")?;
-    Some(dirs.data_local_dir().join("logs"))
+    Some(crate::sandbox::project()?.data_local.join("logs"))
 }
 
 /// Start logging, and say where the file went.

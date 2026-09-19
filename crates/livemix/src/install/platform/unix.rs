@@ -389,19 +389,7 @@ fn service_exec(arg: &str) -> String {
 
 /// The data directory, per the XDG Base Directory specification.
 fn data_home() -> Result<PathBuf> {
-    if let Some(dir) = env::var_os("XDG_DATA_HOME") {
-        let dir = PathBuf::from(dir);
-
-        if dir.is_absolute() {
-            return Ok(dir);
-        }
-    }
-
-    let Some(home) = env::var_os("HOME") else {
-        bail!("Neither XDG_DATA_HOME nor HOME is set");
-    };
-
-    Ok(PathBuf::from(home).join(".local").join("share"))
+    crate::sandbox::data_home()
 }
 
 fn write(path: &Path, body: &[u8]) -> Result<()> {
