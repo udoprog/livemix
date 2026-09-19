@@ -3743,6 +3743,114 @@ pub async fn projects_answer_the_keyboard_like_a_file_manager(
     Ok(())
 }
 
+/// **Several projects are picked and acted on at once**, the way a file
+/// manager does it: a click picks one, Shift with a click or an arrow picks a
+/// run, Ctrl with a click adds or takes one away, Ctrl+A picks all and Escape
+/// lets go without closing the window. Carrying, Move to and Delete then act
+/// on the whole selection, and Delete asks once, naming how many.
+#[tracing::instrument(skip_all)]
+pub async fn several_projects_are_selected_and_acted_on_together(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SELECTED: &str = "[data-test='project'][aria-selected='true']";
+
+    one_lane(driver).await?;
+
+    for name in ["First", "Second", "Third"] {
+        save_project_as(driver, name).await?;
+    }
+
+    open_projects(driver).await?;
+    driver.wait_count(PROJECT_CARD, 3).await?;
+    driver
+        .find_one_by("[data-test='projects-new-folder-action']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='projects-new-folder']")
+        .await?
+        .send_keys("Gigs")
+        .await?;
+    driver.press_key(Key::Enter).await?;
+    driver
+        .wait_count("[data-test='projects-folder-item']", 2)
+        .await?;
+
+    let ids = driver
+        .find_all_attrs(PROJECT_CARD, "data-project-id")
+        .await?;
+    let row = |n: usize| format!("[data-project-id='{}']", ids[n]);
+    let summary = |n: usize| format!("{} {PROJECT_SUMMARY}", row(n));
+
+    driver.find_one_by(&summary(0)).await?.click().await?;
+    driver.wait_count(SELECTED, 1).await?;
+    driver.find_one_by(&summary(2)).await?.shift_click().await?;
+    driver.wait_count(SELECTED, 3).await?;
+    driver
+        .find_one_by(&summary(1))
+        .await?
+        .extend_click()
+        .await?;
+    driver.wait_count(SELECTED, 2).await?;
+    driver
+        .wait_count(&format!("{}[aria-selected='false']", row(1)), 1)
+        .await?;
+
+    // Escape lets go of the selection, and only a second one closes.
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(SELECTED, 0).await?;
+    driver.wait_count(PROJECTS, 1).await?;
+
+    driver.press_key_with_ctrl(&row(0), "a").await?;
+    driver.wait_count(SELECTED, 3).await?;
+
+    // Carrying one of them carries all three.
+    let project = driver
+        .find_one_by(&format!("{} {PROJECT_NAME}", row(0)))
+        .await?;
+    let gigs = driver.find_one_by("[data-folder='Gigs']").await?;
+    driver.drag_onto(&project, &gigs).await?;
+    driver
+        .wait_count(&format!("[data-folder='Gigs'] {PROJECT_CARD}"), 3)
+        .await?;
+
+    // Shift and an arrow pick a run; Move to moves the run.
+    driver.find_one_by(&summary(0)).await?.click().await?;
+    driver.wait_count(SELECTED, 1).await?;
+    driver.press_key_with_shift(&row(0), "ArrowDown").await?;
+    driver.wait_count(SELECTED, 2).await?;
+    driver.press_key_on(&row(0), "ContextMenu").await?;
+    driver.wait_texts(".menu-prompt", ["2 selected"]).await?;
+    let top = "[data-test='project-move-to'][data-choice='']";
+    driver.wait_count(top, 1).await?;
+    driver.find_one_by(top).await?.click().await?;
+    driver
+        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 2)
+        .await?;
+
+    // Delete asks once for both, naming how many.
+    driver.find_one_by(&row(0)).await?.focus().await?;
+    driver.press_key(Key::Delete).await?;
+    driver.wait_count(PROJECT_REMOVE_CONFIRM, 1).await?;
+    driver
+        .wait_texts(".menu-prompt", ["Delete 2 projects?"])
+        .await?;
+    driver
+        .find_one_by(PROJECT_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
+    driver
+        .wait_count(&format!("[data-folder='Gigs'] {PROJECT_CARD}"), 1)
+        .await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **The Edit menu's one destructive row carries the app's danger cue.** It is
 /// said in the colour rather than as a fill, this being a row of a list.
 #[tracing::instrument(skip_all)]

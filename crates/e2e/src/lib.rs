@@ -756,6 +756,25 @@ impl TestElement {
         Ok(())
     }
 
+    /// **Press the element with shift held**, which picks the run from the
+    /// last item picked to this one in a list that has an order.
+    pub async fn shift_click(&self) -> Result<()> {
+        tracing::trace!("Shift-clicking element");
+
+        self.inner.scroll_into_view().await?;
+
+        self.inner
+            .handle()
+            .action_chain()
+            .key_down(thirtyfour::Key::Shift)
+            .click_element(&self.inner)
+            .key_up(thirtyfour::Key::Shift)
+            .perform()
+            .await?;
+
+        Ok(())
+    }
+
     /// Rest the pointer on the element without pressing anything.
     pub async fn hover(&self) -> Result<()> {
         tracing::trace!("Hovering element");
@@ -2619,6 +2638,23 @@ impl TestDriver {
             "const at = document.querySelector({}); \
              if (at) {{ at.focus(); at.dispatchEvent(new KeyboardEvent('keydown', \
              {{ key: {}, ctrlKey: true, bubbles: true, cancelable: true }})); }}",
+            serde_json::to_string(selector)?,
+            serde_json::to_string(key)?,
+        );
+
+        self.inner.execute(script, Vec::new()).await?;
+        Ok(())
+    }
+
+    /// **Press a key on one element with shift held**, dispatched for the
+    /// same reason [`Self::press_key_with_ctrl`] is.
+    pub async fn press_key_with_shift(&self, selector: &str, key: &str) -> Result<()> {
+        tracing::trace!(selector, key, "Pressing a key with shift held");
+
+        let script = format!(
+            "const at = document.querySelector({}); \
+             if (at) {{ at.focus(); at.dispatchEvent(new KeyboardEvent('keydown', \
+             {{ key: {}, shiftKey: true, bubbles: true, cancelable: true }})); }}",
             serde_json::to_string(selector)?,
             serde_json::to_string(key)?,
         );

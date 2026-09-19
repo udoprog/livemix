@@ -1050,6 +1050,101 @@ pub async fn the_library_answers_the_keyboard_like_a_file_manager(
     Ok(())
 }
 
+/// **Several recordings are picked and acted on at once**, the same way as
+/// projects: click, Shift and Ctrl with a click, Shift with an arrow, Ctrl+A
+/// and Escape; carrying, Move to and Remove act on the whole selection, and
+/// Remove asks once, naming how many.
+#[tracing::instrument(skip_all)]
+pub async fn several_recordings_are_selected_and_acted_on_together(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const ROW: &str = "[data-test='library-row']";
+    const SELECTED: &str = "[data-test='library-row'][aria-selected='true']";
+    const CONFIRM: &str = "[data-test='library-remove-confirm']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    for name in ["pick-one.wav", "pick-two.wav", "pick-three.wav"] {
+        let wav = session.write_wav(name, 44_100, 32)?;
+        driver.library_import(&wav.display().to_string()).await?;
+    }
+
+    driver.wait_count(ROW, 3).await?;
+    driver
+        .library_file_command("[data-test='library-new-folder-action']")
+        .await?;
+    driver
+        .find_one_by("[data-test='library-new-folder']")
+        .await?
+        .send_keys("Set two")
+        .await?;
+    driver.press_key(Key::Enter).await?;
+    driver
+        .wait_count("[data-test='library-folder-item']", 2)
+        .await?;
+
+    let ids = driver.find_all_attrs(ROW, "data-recording-id").await?;
+    let row = |n: usize| format!("[data-recording-id='{}']", ids[n]);
+    let name = |n: usize| format!("{} [data-test='library-recording-toggle']", row(n));
+
+    driver.find_one_by(&name(0)).await?.extend_click().await?;
+    driver.wait_count(SELECTED, 1).await?;
+    driver.find_one_by(&name(2)).await?.shift_click().await?;
+    driver.wait_count(SELECTED, 3).await?;
+    driver.find_one_by(&name(1)).await?.extend_click().await?;
+    driver.wait_count(SELECTED, 2).await?;
+    driver
+        .wait_count("[data-test='library-recording-details']", 0)
+        .await?;
+
+    // Escape lets go; the hand is on the row the last press picked.
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(SELECTED, 0).await?;
+
+    driver.press_key_with_ctrl(&row(0), "a").await?;
+    driver.wait_count(SELECTED, 3).await?;
+
+    // Carrying one of them carries all three.
+    let recording = driver.find_one_by(&name(0)).await?;
+    let folder = driver.find_one_by("[data-folder='Set two']").await?;
+    driver.drag_onto(&recording, &folder).await?;
+    driver
+        .wait_count(&format!("[data-folder='Set two'] {ROW}"), 3)
+        .await?;
+
+    // Shift and an arrow pick a run; Move to moves the run.
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(SELECTED, 0).await?;
+    driver.find_one_by(&name(2)).await?.extend_click().await?;
+    driver.wait_count(SELECTED, 1).await?;
+    driver.press_key_with_shift(&row(2), "ArrowUp").await?;
+    driver.wait_count(SELECTED, 2).await?;
+    driver.press_key_on(&row(2), "ContextMenu").await?;
+    driver.wait_texts(".menu-prompt", ["2 selected"]).await?;
+    let top = "[data-test='library-move-to'][data-choice='']";
+    driver.wait_count(top, 1).await?;
+    driver.find_one_by(top).await?.click().await?;
+    driver
+        .wait_count(&format!("[data-folder=''] {ROW}"), 2)
+        .await?;
+
+    // Remove asks once for both, naming how many.
+    driver.find_one_by(&row(2)).await?.focus().await?;
+    driver.press_key(Key::Delete).await?;
+    driver.wait_count(CONFIRM, 1).await?;
+    driver
+        .wait_texts(".menu-prompt", ["Remove 2 recordings from the library?"])
+        .await?;
+    driver.find_one_by(CONFIRM).await?.click().await?;
+    driver.wait_count(ROW, 1).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **Each selected file appears under its own name while concurrent uploads
 /// are still waiting for their responses**, then gives way to the server's
 /// authoritative recording rather than briefly disappearing.
