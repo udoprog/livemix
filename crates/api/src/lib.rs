@@ -925,6 +925,12 @@ api::define! {
         type Response<'de> = RemoveRecordingResponse;
     }
 
+    pub type DeleteRecording;
+    impl Endpoint for DeleteRecording {
+        impl Request for DeleteRecordingRequest;
+        type Response<'de> = RetiredTakeResponse;
+    }
+
     pub type RelinkRecording;
     impl Endpoint for RelinkRecording {
         impl Request for RelinkRecordingRequest;

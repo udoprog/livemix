@@ -3419,6 +3419,15 @@ pub struct RemoveRecordingRequest {
     pub recording_id: RecordingId,
 }
 
+/// **Delete one recording's file from the disk, for good**: a recording in the
+/// Library, or one already removed from it. Its row goes too unless a take,
+/// an undo step or a saved project still names it. Answered as
+/// [`RetiredTakeResponse`].
+#[derive(Debug, Encode, Decode)]
+pub struct DeleteRecordingRequest {
+    pub recording_id: RecordingId,
+}
+
 /// Whether a removal ran, and why not when it did not.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveRecordingResponse {

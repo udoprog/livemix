@@ -160,6 +160,49 @@ async fn remove_with_history(
     response
 }
 
+/// **Delete a recording's file from the disk for good**, from the Library or
+/// from among the removed: it is removed where it is first if it was not
+/// already, then deleted the way a removed one is, so its row goes unless
+/// something still names it. A recording whose file is already gone has
+/// only its row to forget.
+async fn delete_recording(
+    shared: &shared::SharedState<'_>,
+    recording_id: api::RecordingId,
+) -> Option<api::ActionRefusal> {
+    let Some(recording) = shared.recording(recording_id) else {
+        return Some(api::ActionRefusal::Missing);
+    };
+
+    if recording_is_live(shared, recording_id) {
+        return Some(api::ActionRefusal::Recording);
+    }
+
+    if !recording.removed {
+        let removed = remove_recording(shared, recording_id).await;
+
+        if let Some(refusal) = removed.refusal {
+            return Some(refusal);
+        }
+    }
+
+    let files = shared.track_files();
+    let there = crate::tracks::tree::resolve(files.directory(), &recording.file)
+        .is_some_and(|path| files.storage().exists(&path));
+
+    if !there {
+        shared.forget_recordings(|r| r.id == recording_id);
+        return None;
+    }
+
+    match crate::tracks::retired::remove_for_good(shared, Some(recording.file)).await {
+        Ok(_) => None,
+        Err(error) => {
+            tracing::warn!(?error, "Deleting a removed recording");
+            Some(api::ActionRefusal::Failed)
+        }
+    }
+}
+
 async fn restore_with_history(
     shared: &shared::SharedState<'_>,
     cache: &crate::tracks::peaks::Cache,
@@ -249,6 +292,9 @@ fn launch_restart() -> anyhow::Result<std::process::ChildStdin> {
 
 #[cfg(test)]
 mod concurrent_take_tests;
+
+#[cfg(test)]
+mod delete_tests;
 
 async fn load_take_player(
     shared: &shared::SharedState<'_>,
@@ -3267,6 +3313,19 @@ impl ws::Handler for MyHandler {
                 .await
                 .unwrap_or_default();
                 outgoing.write(response);
+            }
+            api::Request::DeleteRecording => {
+                let Some(request) = incoming.read::<api::DeleteRecordingRequest>() else {
+                    return Ok(());
+                };
+
+                let refusal = delete_recording(&shared, request.recording_id).await;
+
+                if let Some(refusal) = refusal {
+                    tracing::warn!(?refusal, "Deleting a recording from the disk");
+                }
+
+                outgoing.write(api::RetiredTakeResponse { refusal });
             }
             api::Request::RemoveRecording => {
                 let Some(request) = incoming.read::<api::RemoveRecordingRequest>() else {
