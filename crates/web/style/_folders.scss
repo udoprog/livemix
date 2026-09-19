@@ -37,6 +37,7 @@
 .folder-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .folder-count { color: $hint-color; font-size: $text-sm; font-variant-numeric: tabular-nums; }
 .folder-more { color: $hint-color; }
+.folder-add { color: $hint-color; }
 .folder.selected > .folder-heading { box-shadow: inset 2px 0 $primary-color; }
 .folder.drop-target { @include drop-target($offset: 0, $radius: $border-radius-lg); }
 .folder-items { padding: $padding-sm 0 $padding-sm $padding-lg; }

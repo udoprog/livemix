@@ -195,6 +195,10 @@ pub(crate) struct FolderProps {
     /// heading's name and menu are.
     #[prop_or_default]
     pub(crate) renaming: Option<Html>,
+    /// Make a folder inside this one, where the host keeps folders on the
+    /// disk and so can nest them.
+    #[prop_or_default]
+    pub(crate) onadd: Option<Callback<()>>,
     pub(crate) children: Children,
 }
 
@@ -225,6 +229,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
         Callback::from(move |event: DragEvent| {
             if carries(&event, kind) {
                 event.prevent_default();
+                event.stop_propagation();
 
                 if let Some(data) = event.data_transfer() {
                     data.set_drop_effect("move");
@@ -265,6 +270,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
             }
 
             event.prevent_default();
+            event.stop_propagation();
 
             if let Some(carried) = event
                 .data_transfer()
@@ -302,6 +308,13 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
         })
     };
 
+    let onadd = props.onadd.clone().map(|onadd| {
+        Callback::from(move |event: MouseEvent| {
+            event.stop_propagation();
+            onadd.emit(());
+        })
+    });
+
     let select = if unfiled {
         format!("{test}-select-unfiled")
     } else {
@@ -321,6 +334,11 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                     <span class="folder-label">{props.label.clone()}</span>
                     <span class="folder-count">{props.count}</span>
                 </button>
+                if let Some(onadd) = onadd {
+                    <button type="button" class="btn folder-add" data-test={format!("{test}-folder-add")} aria-label={l10n.text("folder-add")} title={l10n.text("folder-add")} onclick={onadd}>
+                        <icon name="folder-plus" />
+                    </button>
+                }
                 if !unfiled {
                     <button type="button" class="btn folder-more" data-test={format!("{test}-folder-menu")} aria-label={l10n.text("folder-actions")} title={l10n.text("folder-actions")} aria-haspopup="menu" onclick={onmenu}>
                         <icon name="ellipsis-horizontal" />
@@ -331,7 +349,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
             if props.expanded {
                 <div class="folder-items">
                     {props.children.clone()}
-                    if props.count == 0 {
+                    if props.count == 0 && props.children.is_empty() {
                         <p class="folder-empty">{l10n.text("folder-empty")}</p>
                     }
                 </div>

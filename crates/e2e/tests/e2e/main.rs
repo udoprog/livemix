@@ -710,6 +710,7 @@ e2e::harness! {
     },
     library_disk::{
         library_folders_and_names_are_the_takes_folders_own,
+        a_folder_is_made_inside_a_folder_from_its_own_button,
     },
     library_scan::{
         a_recording_dropped_into_the_takes_folder_is_found_on_refresh,

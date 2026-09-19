@@ -114,6 +114,8 @@ pub(crate) enum Msg {
     CreateFolder,
     RenameFolder(String, String),
     RemoveFolder(String),
+    /// Name a new folder in place, inside the folder given.
+    BeginAddFolder(String),
     /// The desk would not rename a recording to the name it was sent.
     NameRefused(RecordingId, String, api::LibraryRefusal),
     /// The desk would not move a recording into a folder.
@@ -301,6 +303,9 @@ pub(crate) struct Library {
     pending_imports: Vec<PendingImport>,
     transfers: HashMap<u64, ImportTransfer>,
     import_problem: Option<AttrValue>,
+    /// The folder a new folder is being named inside, from the +folder on
+    /// it; `None` for one named from the File menu, above the list.
+    adding_in: Option<String>,
     /// Why the desk would not take the name in the rename field.
     rename_problem: Option<AttrValue>,
     /// Why the desk would not take the name in the folder field.
@@ -1547,55 +1552,101 @@ impl Library {
         shown: &[&api::LibraryRecording],
         shown_pending: &[&PendingImport],
     ) -> Vec<Html> {
-        let link = ctx.link();
-        let mut folders = vec![String::new()];
-        folders.extend(self.folders());
-        folders
-            .into_iter()
-            .map(|folder| {
-                let recordings = shown
-                    .iter()
-                    .copied()
-                    .filter(|recording| recording.folder == folder)
-                    .collect::<Vec<_>>();
-                let pending = shown_pending
-                    .iter()
-                    .copied()
-                    .filter(|pending| pending.folder == folder)
-                    .collect::<Vec<_>>();
-                let count = recordings.len() + pending.len();
-                let label = if folder.is_empty() {
-                    self.l10n.text("library-unfiled")
-                } else {
-                    AttrValue::from(folder.clone())
-                };
-                let expanded = !self.collapsed_folders.contains(&folder);
-                let choose = folder.clone();
-                let menu = folder.clone();
-                let file = folder.clone();
-                html! {
-                    <Folder
-                        key={folder.clone()}
-                        test="library"
-                        folder={folder.clone()}
-                        {label}
-                        {count}
-                        {expanded}
-                        selected={self.filter == folder}
-                        ontoggle={link.callback(move |()| Msg::ToggleFolder(choose.clone()))}
-                        onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
-                        renaming={(self.editing_folder.as_deref() == Some(folder.as_str())).then(|| self.folder_editor(ctx))}
-                        carries={CARRIES}
-                        onfile={link.callback(move |carried: String| {
-                            Msg::FileMany(uncarried(&carried), file.clone())
-                        })}
-                    >
-                        {for pending.into_iter().map(|pending| self.pending_row(ctx, pending))}
-                        {for recordings.into_iter().map(|recording| self.row(ctx, recording))}
-                    </Folder>
-                }
-            })
+        let all = self.folders();
+        let mut top = vec![String::new()];
+        top.extend(
+            all.iter()
+                .filter(|folder| {
+                    folder
+                        .rsplit_once('/')
+                        .is_none_or(|(parent, _)| !all.iter().any(|other| other == parent))
+                })
+                .cloned(),
+        );
+        top.into_iter()
+            .map(|folder| self.folder_html(ctx, &folder, &all, shown, shown_pending))
             .collect()
+    }
+
+    /// **One folder, and the folders inside it**, each nested in the one it
+    /// is in. The top folder, /, stands beside the others rather than around
+    /// them.
+    fn folder_html(
+        &self,
+        ctx: &Context<Self>,
+        folder: &str,
+        all: &[String],
+        shown: &[&api::LibraryRecording],
+        shown_pending: &[&PendingImport],
+    ) -> Html {
+        let link = ctx.link();
+        let folder = folder.to_owned();
+        let recordings = shown
+            .iter()
+            .copied()
+            .filter(|recording| recording.folder == folder)
+            .collect::<Vec<_>>();
+        let pending = shown_pending
+            .iter()
+            .copied()
+            .filter(|pending| pending.folder == folder)
+            .collect::<Vec<_>>();
+        let inside = match folder.as_str() {
+            "" => Vec::new(),
+            folder => all
+                .iter()
+                .filter(|other| {
+                    other
+                        .rsplit_once('/')
+                        .is_some_and(|(parent, _)| parent == folder)
+                })
+                .cloned()
+                .collect::<Vec<_>>(),
+        };
+        let count = recordings.len() + pending.len();
+        let label = if folder.is_empty() {
+            self.l10n.text("library-unfiled")
+        } else {
+            AttrValue::from(
+                folder
+                    .rsplit_once('/')
+                    .map_or(folder.as_str(), |(_, name)| name)
+                    .to_owned(),
+            )
+        };
+        let expanded = !self.collapsed_folders.contains(&folder);
+        let choose = folder.clone();
+        let menu = folder.clone();
+        let file = folder.clone();
+        let add = folder.clone();
+        let adding = (self.creating_folder
+            && self.editing_folder.is_none()
+            && self.adding_in.as_deref() == Some(folder.as_str()))
+        .then(|| self.folder_editor(ctx));
+        html! {
+            <Folder
+                key={folder.clone()}
+                test="library"
+                folder={folder.clone()}
+                {label}
+                {count}
+                {expanded}
+                selected={self.filter == folder}
+                ontoggle={link.callback(move |()| Msg::ToggleFolder(choose.clone()))}
+                onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
+                onadd={Some(link.callback(move |()| Msg::BeginAddFolder(add.clone())))}
+                renaming={(self.editing_folder.as_deref() == Some(folder.as_str())).then(|| self.folder_editor(ctx))}
+                carries={CARRIES}
+                onfile={link.callback(move |carried: String| {
+                    Msg::FileMany(uncarried(&carried), file.clone())
+                })}
+            >
+                {for adding}
+                {for inside.iter().map(|child| self.folder_html(ctx, child, all, shown, shown_pending))}
+                {for pending.into_iter().map(|pending| self.pending_row(ctx, pending))}
+                {for recordings.into_iter().map(|recording| self.row(ctx, recording))}
+            </Folder>
+        }
     }
 
     fn folder_menu(&self, ctx: &Context<Self>) -> Html {
@@ -1617,11 +1668,19 @@ impl Library {
         }
     }
 
+    /// Where the folder named `text` in the folder field would be: beside
+    /// the one being renamed, inside the one it is being made in, or at the
+    /// top.
+    fn new_folder_path(&self, text: &str) -> String {
+        match (self.editing_folder.as_deref(), self.adding_in.as_deref()) {
+            (Some(old), _) => sibling_folder(old, text),
+            (None, Some(parent)) if !parent.is_empty() => format!("{parent}/{text}"),
+            _ => text.to_owned(),
+        }
+    }
+
     fn folder_editor(&self, ctx: &Context<Self>) -> Html {
-        let folder = match self.editing_folder.as_deref() {
-            Some(old) => sibling_folder(old, self.new_folder.trim()),
-            None => self.new_folder.trim().to_owned(),
-        };
+        let folder = self.new_folder_path(self.new_folder.trim());
         let valid = valid_folder_name(&folder, self.editing_folder.as_deref(), &self.folders());
         html! {
             <FolderEditor
@@ -2049,6 +2108,7 @@ impl Component for Library {
             pending_imports: Vec::new(),
             transfers: HashMap::new(),
             import_problem: None,
+            adding_in: None,
             rename_problem: None,
             folder_problem: None,
             move_problem: None,
@@ -2333,6 +2393,16 @@ impl Component for Library {
             Msg::BeginCreateFolder => {
                 self.new_folder.clear();
                 self.editing_folder = None;
+                self.adding_in = None;
+                self.creating_folder = true;
+                self.folder_problem = None;
+                true
+            }
+            Msg::BeginAddFolder(parent) => {
+                self.new_folder.clear();
+                self.editing_folder = None;
+                self.collapsed_folders.remove(&parent);
+                self.adding_in = Some(parent);
                 self.creating_folder = true;
                 self.folder_problem = None;
                 true
@@ -2340,16 +2410,14 @@ impl Component for Library {
             Msg::CancelCreateFolder => {
                 self.creating_folder = false;
                 self.editing_folder = None;
+                self.adding_in = None;
                 self.new_folder.clear();
                 self.folder_problem = None;
                 true
             }
             Msg::CreateFolder => {
                 let text = self.new_folder.trim().to_string();
-                let folder = match self.editing_folder.as_deref() {
-                    Some(old) => sibling_folder(old, &text),
-                    None => text.clone(),
-                };
+                let folder = self.new_folder_path(&text);
                 if !valid_folder_name(&folder, self.editing_folder.as_deref(), &self.folders()) {
                     return false;
                 }
@@ -2374,6 +2442,7 @@ impl Component for Library {
                 }
                 self.new_folder.clear();
                 self.creating_folder = false;
+                self.adding_in = None;
                 self.folder_problem = None;
                 true
             }
@@ -2974,7 +3043,7 @@ impl Component for Library {
             <column class={classes!("library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
                 {self.command_bar(ctx)}
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
-                if self.creating_folder && self.editing_folder.is_none() { {self.folder_editor(ctx)} }
+                if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
                 <div class="library-list">
                     if let Some(problem) = &self.import_problem {
                         <div class="library-import-alert">

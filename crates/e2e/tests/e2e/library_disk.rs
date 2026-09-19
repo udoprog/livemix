@@ -143,3 +143,70 @@ pub async fn library_folders_and_names_are_the_takes_folders_own(
 
     Ok(())
 }
+
+/// Make a folder with the +folder on `inside`, naming it `name` in place.
+async fn add_folder(driver: &TestDriver, inside: &str, name: &str) -> Result<()> {
+    let folder = format!("[data-folder='{inside}']");
+
+    driver
+        .press_nth(
+            &format!("{folder} > .folder-heading [data-test='library-folder-add']"),
+            0,
+        )
+        .await?;
+    driver
+        .find_one_by(&format!("{folder} [data-test='library-new-folder']"))
+        .await?
+        .send_keys(name)
+        .await?;
+    driver
+        .press_nth(&format!("{folder} [data-test='library-create-folder']"), 0)
+        .await
+}
+
+/// **A folder's own +folder makes a folder inside it**, named where it will
+/// stand, and the new one is drawn inside its parent and made inside its
+/// directory. The top folder's makes one at the top, beside it.
+#[tracing::instrument(skip_all)]
+pub async fn a_folder_is_made_inside_a_folder_from_its_own_button(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    let takes = Path::new(livemix::testing::TRACKS);
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    session.put_take("dropped.wav", 44_100, 441)?;
+    driver.open_library_file_menu().await?;
+    driver.press_nth("[data-test='library-refresh']", 0).await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+
+    add_folder(driver, "", "Drums").await?;
+    wait_disk(driver, session, "the top folder's new folder", |disk| {
+        disk.is_dir(&takes.join("Drums"))
+    })
+    .await?;
+    driver.wait_count("[data-folder='Drums']", 1).await?;
+    driver
+        .wait_count("[data-folder=''] [data-folder='Drums']", 0)
+        .await?;
+
+    add_folder(driver, "Drums", "Kit").await?;
+    wait_disk(driver, session, "the folder made inside Drums", |disk| {
+        disk.is_dir(&takes.join("Drums/Kit"))
+    })
+    .await?;
+    driver
+        .wait_count("[data-folder='Drums'] [data-folder='Drums/Kit']", 1)
+        .await?;
+    driver
+        .wait_texts(
+            "[data-folder='Drums/Kit'] > .folder-heading .folder-label",
+            ["Kit"],
+        )
+        .await?;
+
+    Ok(())
+}
