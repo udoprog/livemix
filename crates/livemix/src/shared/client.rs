@@ -145,6 +145,7 @@ pub enum ClientEvent {
     SnippetRemoved(TrackId, SnippetId),
     HistoryChanged,
     RecordingUpdated(RecordingId),
+    RecordingRemoved(RecordingId),
     ProjectUpdated(ProjectId),
     ProjectRemoved(ProjectId),
     CurrentProjectChanged,

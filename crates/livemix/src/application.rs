@@ -743,6 +743,10 @@ where
 
         let mut tracks = crate::tracks::Store::new(shared.clone());
 
+        if let Err(error) = crate::tracks::retired::forget_leftovers(&shared.shared()).await {
+            tracing::warn!(?error, "Could not forget recordings whose audio is gone");
+        }
+
         let mut was_recording = false;
 
         let mut presence = pin!(crate::tracks::presence::watch(shared.clone()));

@@ -762,6 +762,7 @@ impl Pending {
                 ClientEvent::SnippetRemoved(_, id) => (Key::Snippet(id), Tense::Removed),
                 ClientEvent::HistoryChanged => (Key::History, Tense::Present),
                 ClientEvent::RecordingUpdated(id) => (Key::Recording(id), Tense::Present),
+                ClientEvent::RecordingRemoved(id) => (Key::Recording(id), Tense::Removed),
                 ClientEvent::ProjectUpdated(id) => (Key::Project(id), Tense::Present),
                 ClientEvent::ProjectRemoved(id) => (Key::Project(id), Tense::Removed),
                 ClientEvent::CurrentProjectChanged
@@ -5174,6 +5175,124 @@ mod tests {
                 .is_empty(),
             "nothing was set aside"
         );
+
+        Ok(())
+    }
+
+    /// **Deleting set-aside audio for good forgets the recording it was**,
+    /// through a restart -- unless the takes folder still has a file of that
+    /// name, or a take, an undo step or a saved project still names it.
+    #[tokio::test]
+    async fn deleting_set_aside_audio_for_good_forgets_only_what_nothing_names() -> Result<()> {
+        use std::path::Path;
+
+        const DIRECTORY: &str = "/takes";
+
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 2,
+            format: api::SampleFormat::Float32,
+            frames: 4_800,
+            signal: api::Signal::Audio,
+        };
+
+        let set_aside = |recording_id: api::RecordingId, keep_copy: bool| -> Result<()> {
+            let stem = crate::tracks::file::stem(1, recording_id);
+            let path = crate::tracks::file::wav_path(Path::new(DIRECTORY), &stem);
+            drop(crate::tracks::file::create(&*storage, &path, 48_000, 2)?);
+            crate::tracks::retired::retire(
+                &*storage,
+                Path::new(DIRECTORY),
+                &path,
+                api::RetiredPass::LibraryRemoved,
+                None,
+            )?;
+            if keep_copy {
+                drop(crate::tracks::file::create(&*storage, &path, 48_000, 2)?);
+            }
+            state.set_recording_removed(recording_id, true);
+            Ok(())
+        };
+
+        let empty = state.save_project("Empty", 1).expect("a project");
+
+        let in_project = api::RecordingId::random();
+        let track_id = state.add_track(None, Insertion::PostFader).unwrap();
+        state
+            .import_recording(in_project, track_id, 0, &imported, 1)
+            .expect("a take");
+        state.save_project("Kept", 2).expect("a project");
+        state.open_project(empty).expect("the project opens");
+        set_aside(in_project, false)?;
+
+        let alone = api::RecordingId::random();
+        state.add_library_recording(alone, &imported, 1);
+        set_aside(alone, false)?;
+
+        let copied = api::RecordingId::random();
+        state.add_library_recording(copied, &imported, 1);
+        set_aside(copied, true)?;
+
+        let on_lane = api::RecordingId::random();
+        let track_id = state.add_track(None, Insertion::PostFader).unwrap();
+        state
+            .import_recording(on_lane, track_id, 0, &imported, 1)
+            .expect("a take");
+        set_aside(on_lane, false)?;
+
+        let in_history = api::RecordingId::random();
+        let track_id = state.add_track(None, Insertion::PostFader).unwrap();
+        state
+            .import_recording(in_history, track_id, 0, &imported, 1)
+            .expect("a take");
+        state.remove_track(track_id);
+        set_aside(in_history, false)?;
+
+        assert_eq!(
+            crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)?.len(),
+            5
+        );
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let forgotten = crate::tracks::retired::remove_for_good(&state, None).await?;
+        assert_eq!(forgotten, [alone], "only the row nothing names goes");
+
+        assert!(
+            crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)?.is_empty(),
+            "every set-aside file was deleted"
+        );
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        let restarted = Shared::from_config(&reloaded, storage.clone())?;
+        let state = restarted.shared();
+
+        assert!(
+            state.recording(alone).is_none(),
+            "the forgotten row is gone from the database"
+        );
+
+        for (kept, why) in [
+            (copied, "its file is still in the takes folder"),
+            (on_lane, "a take names it"),
+            (in_history, "an undo step names it"),
+            (in_project, "a saved project names it"),
+        ] {
+            assert!(state.recording(kept).is_some(), "kept, since {why}");
+        }
 
         Ok(())
     }

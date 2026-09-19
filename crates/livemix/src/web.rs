@@ -1372,6 +1372,11 @@ async fn handler(
 
                     server.broadcast(recording_event(&shared, &recording))?;
                 }
+                ClientEvent::RecordingRemoved(recording_id) => {
+                    server.broadcast(api::StateEvent::RecordingRemoved(
+                        api::RecordingRemovedEvent { recording_id },
+                    ))?;
+                }
                 ClientEvent::ProjectUpdated(project_id) => {
                     let Some(listed) = shared
                         .projects()
@@ -3109,20 +3114,14 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let files = shared.track_files();
-                let directory = files.directory().to_owned();
-                let storage = files.storage.clone();
-                let file = request.file.to_owned();
-
-                let refusal = blocking::spawn("remove-retired-take", move || {
-                    crate::tracks::retired::remove(&*storage, &directory, &file)
-                })
-                .await?
-                .err()
-                .map(|error| {
-                    tracing::warn!(?error, "Removing retired take");
-                    api::ActionRefusal::Failed
-                });
+                let refusal =
+                    crate::tracks::retired::remove_for_good(&shared, Some(request.file.to_owned()))
+                        .await
+                        .err()
+                        .map(|error| {
+                            tracing::warn!(?error, "Removing retired take");
+                            api::ActionRefusal::Failed
+                        });
 
                 outgoing.write(api::RetiredTakeResponse { refusal });
             }
@@ -3131,19 +3130,13 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 }
 
-                let files = shared.track_files();
-                let directory = files.directory().to_owned();
-                let storage = files.storage.clone();
-
-                let refusal = blocking::spawn("remove-retired-takes", move || {
-                    crate::tracks::retired::remove_all(&*storage, &directory)
-                })
-                .await?
-                .err()
-                .map(|error| {
-                    tracing::warn!(?error, "Removing retired takes");
-                    api::ActionRefusal::Failed
-                });
+                let refusal = crate::tracks::retired::remove_for_good(&shared, None)
+                    .await
+                    .err()
+                    .map(|error| {
+                        tracing::warn!(?error, "Removing retired takes");
+                        api::ActionRefusal::Failed
+                    });
 
                 outgoing.write(api::RetiredTakeResponse { refusal });
             }

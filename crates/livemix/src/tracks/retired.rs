@@ -1,6 +1,6 @@
 //! **Takes that have been set aside, and why.**
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use musli::{Decode, Encode};
 
 use crate::Db;
+use crate::shared::SharedState;
 use crate::storage::Storage;
 use crate::tracks::file;
 
@@ -316,14 +317,95 @@ pub(crate) fn take_back(
     Ok(bytes)
 }
 
-/// Remove every one of them. Their database rows are untouched, exactly as a
-/// single [`remove`] leaves them — see its own doc comment.
-pub(crate) fn remove_all(storage: &dyn Storage, tracks: &Path) -> Result<()> {
+/// Remove every one of them, answering the names removed. Their database
+/// rows are untouched, exactly as a single [`remove`] leaves them — see its
+/// own doc comment.
+pub(crate) fn remove_all(storage: &dyn Storage, tracks: &Path) -> Result<Vec<String>> {
+    let mut removed = Vec::new();
+
     for take in list(storage, tracks, None)? {
         remove(storage, tracks, &take.file)?;
+        removed.push(take.file);
     }
 
-    Ok(())
+    Ok(removed)
+}
+
+/// **Delete set-aside files for good, and forget the recordings they were
+/// the audio of** — `file` names one, `None` every one of them. A recording
+/// whose file is also still in the takes folder keeps its row, and so does
+/// one a take, an undo step or a saved project still names; see
+/// [`SharedState::forget_recordings`].
+pub(crate) async fn remove_for_good(
+    shared: &SharedState<'_>,
+    file: Option<String>,
+) -> Result<Vec<api::RecordingId>> {
+    let files = shared.track_files();
+    let directory = files.directory().to_owned();
+    let storage = files.storage.clone();
+
+    let gone = blocking::spawn(
+        "remove-retired-takes",
+        move || -> Result<HashSet<String>> {
+            let removed = match file {
+                Some(file) => {
+                    remove(&*storage, &directory, &file)?;
+                    vec![file]
+                }
+                None => remove_all(&*storage, &directory)?,
+            };
+
+            Ok(removed
+                .into_iter()
+                .filter(|name| !storage.exists(&directory.join(name)))
+                .collect())
+        },
+    )
+    .await??;
+
+    Ok(shared.forget_recordings(|r| gone.contains(&r.file)))
+}
+
+/// **Forget recordings left behind by earlier desks**: removed from the
+/// Library, with a file in neither the takes folder nor the set-aside one,
+/// and named by nothing. Nothing is forgotten while both folders list empty,
+/// since that cannot be told apart from a takes folder on a disk that is
+/// not there.
+pub(crate) async fn forget_leftovers(shared: &SharedState<'_>) -> Result<Vec<api::RecordingId>> {
+    let files = shared.track_files();
+
+    if files.is_unset() {
+        return Ok(Vec::new());
+    }
+
+    let tracks = files.directory().to_owned();
+    let storage = files.storage.clone();
+
+    let present = blocking::spawn("forget-leftover-recordings", move || -> Result<_> {
+        let mut present = HashSet::new();
+
+        for directory in [tracks.clone(), directory(&tracks)] {
+            let entries = storage
+                .list(&directory)
+                .with_context(|| anyhow::anyhow!("Reading {}", directory.display()))?;
+
+            present.extend(
+                entries
+                    .iter()
+                    .filter_map(|path| path.file_name()?.to_str())
+                    .map(str::to_owned),
+            );
+        }
+
+        Ok(present)
+    })
+    .await??;
+
+    if present.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    Ok(shared.forget_recordings(|r| r.removed && !present.contains(&r.file)))
 }
 
 #[cfg(test)]
@@ -538,6 +620,70 @@ mod tests {
 
         remove_all(&memory, tracks).expect("a removal");
         assert!(list(&memory, tracks, None).expect("a listing").is_empty());
+    }
+
+    /// **A leftover row goes on startup only when its audio is gone from both
+    /// folders**, it was removed from the Library, and nothing names it. Two
+    /// empty folders forget nothing, since they look the same as a takes
+    /// folder on a disk that is not there.
+    #[tokio::test]
+    async fn only_removed_rows_whose_audio_is_gone_are_forgotten_on_startup() {
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).expect("a desk");
+        let state = shared.shared();
+        let tracks = Path::new(TRACKS);
+        state.set_tracks_directory(tracks.to_path_buf());
+
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 5,
+            signal: api::Signal::Audio,
+        };
+
+        let row = |removed: bool| {
+            let id = api::RecordingId::random();
+            state.add_library_recording(id, &imported, 1);
+            state.set_recording_removed(id, removed);
+            id
+        };
+        let name = |id| file::wav_name(&file::stem(1, id));
+
+        let gone = row(true);
+        let set_aside = row(true);
+        let in_takes = row(true);
+        let listed = row(false);
+
+        let on_lane = api::RecordingId::random();
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane");
+        state
+            .import_recording(on_lane, track_id, 0, &imported, 1)
+            .expect("a take");
+        state.set_recording_removed(on_lane, true);
+
+        assert!(
+            forget_leftovers(&state).await.expect("a pass").is_empty(),
+            "two empty folders forget nothing"
+        );
+
+        memory
+            .write(&directory(tracks).join(name(set_aside)), b"x")
+            .expect("a write");
+        memory
+            .write(&tracks.join(name(in_takes)), b"x")
+            .expect("a write");
+
+        let forgotten = forget_leftovers(&state).await.expect("a pass");
+        assert_eq!(forgotten, [gone]);
+
+        for kept in [set_aside, in_takes, listed, on_lane] {
+            assert!(state.recording(kept).is_some());
+        }
+        assert!(state.recording(gone).is_none());
     }
 
     /// **A name from a browser is a name.** One reaching out of the directory

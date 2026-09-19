@@ -354,6 +354,33 @@ pub(crate) enum Undo {
     Batch(Vec<Undo>),
 }
 
+impl Undo {
+    /// Every recording this step could bring back onto a lane, every part of
+    /// every take it holds included.
+    fn recordings(&self, into: &mut HashSet<RecordingId>) {
+        match self {
+            Self::RestoreSnippet { snippet, .. } => {
+                into.extend(snippet.parts.iter().map(|part| part.recording_id));
+            }
+            Self::RestoreTrack { track } => {
+                track.recordings(into);
+            }
+            Self::Batch(steps) => {
+                for step in steps {
+                    step.recordings(into);
+                }
+            }
+            Self::PlaceSnippet { parts, .. } => {
+                into.extend(parts.iter().map(|part| part.recording_id));
+            }
+            Self::Notes { recording_id, .. } => {
+                into.insert(*recording_id);
+            }
+            Self::DropSnippet { .. } | Self::DropTrack { .. } => {}
+        }
+    }
+}
+
 /// **A rewrite of a MIDI take's file that a history step has asked for.**
 ///
 /// File work runs on a blocking task, with no tracks guard held. The returned
@@ -400,6 +427,13 @@ fn colour_of([r, g, b, a]: [u8; 4]) -> api::Color {
 }
 
 impl StoredTrack {
+    /// Every recording a take on this lane plays.
+    fn recordings(&self, into: &mut HashSet<RecordingId>) {
+        for snippet in &self.snippets {
+            into.extend(snippet.parts.iter().map(|part| part.recording_id));
+        }
+    }
+
     pub(crate) fn of(track: &Track) -> Self {
         Self {
             id: track.id,
@@ -551,6 +585,17 @@ pub(crate) struct HistoryResult {
 }
 
 impl History {
+    /// Every recording a step either way, or the one in flight, still names.
+    fn recordings(&self, into: &mut HashSet<RecordingId>) {
+        for step in &self.steps {
+            step.recordings(into);
+        }
+
+        if let Some(claim) = &self.claim {
+            claim.step.recordings(into);
+        }
+    }
+
     /// Whether there is a step either way.
     #[inline]
     fn can_undo(&self) -> bool {
@@ -4107,9 +4152,63 @@ impl<'a> SharedState<'a> {
         Ok(())
     }
 
+    /// **Every recording something still names**: a take on the timeline, a
+    /// step of the edit history, or a take of a saved project.
+    fn recording_references(&self) -> HashSet<RecordingId> {
+        let mut named = {
+            let tracks = self.inner.tracks.lock();
+            tracks
+                .values()
+                .flat_map(|t| t.snippets.values())
+                .flat_map(|s| s.parts.iter().map(|part| part.recording_id))
+                .collect()
+        };
+
+        self.inner.undo.lock().recordings(&mut named);
+
+        for project in self.inner.projects.lock().values() {
+            for track in &project.tracks {
+                track.recordings(&mut named);
+            }
+        }
+
+        named
+    }
+
+    /// **Forget the recording rows `gone` picks**, of those nothing names --
+    /// see [`Self::recording_references`]. Meant for a row whose audio has
+    /// been deleted for good: a row something still names is kept, since the
+    /// take naming it would otherwise lose even its mark as broken. Answers
+    /// the ids forgotten.
+    pub(crate) fn forget_recordings(&self, gone: impl Fn(&Recording) -> bool) -> Vec<RecordingId> {
+        let named = self.recording_references();
+
+        let forgotten = {
+            let mut recordings = self.inner.recordings.lock();
+
+            let forgotten = recordings
+                .values()
+                .filter(|r| !named.contains(&r.id) && gone(r))
+                .map(|r| r.id)
+                .collect::<Vec<_>>();
+
+            for id in &forgotten {
+                recordings.remove(id);
+            }
+
+            forgotten
+        };
+
+        for &id in &forgotten {
+            self.notify(ClientEvent::RecordingRemoved(id));
+        }
+
+        forgotten
+    }
+
     /// **Take a recording out of the library, or bring it back in** --
     /// `crate::web::remove_recording` and a restore from the retired list,
-    /// respectively. Unlike [`Self::remove_recording`], nothing here is
+    /// respectively. Unlike [`Self::forget_recordings`], nothing here is
     /// deleted: a take still naming this id is left exactly where it is,
     /// still finding the row -- just not, once its file is really set aside,
     /// a file still there to read.
