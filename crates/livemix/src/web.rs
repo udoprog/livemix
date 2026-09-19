@@ -1854,6 +1854,7 @@ async fn handler(
             name: r.name.clone(),
             folder: r.folder.clone(),
             problem: recording_problem(shared, r),
+            removed: r.removed,
         })
     }
 

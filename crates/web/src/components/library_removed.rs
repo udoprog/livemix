@@ -42,6 +42,9 @@ pub(crate) enum Msg {
     Delete,
     Answered(String, api::RetiredTakeResponse),
     Emptied,
+    /// The desk said a recording changed, which may be one removed or
+    /// restored on another client.
+    RecordingsChanged,
 }
 
 pub(crate) struct LibraryRemoved {
@@ -54,6 +57,7 @@ pub(crate) struct LibraryRemoved {
     deleting: Option<Deleting>,
     problems: HashMap<String, &'static str>,
     anchor: NodeRef,
+    _recordings: crate::state::Listener<crate::state::Change<api::TrackId>>,
 }
 
 impl LibraryRemoved {
@@ -98,6 +102,10 @@ impl Component for LibraryRemoved {
         let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
+        let _recordings = global.on_tracks(ctx.link().batch_callback(|change| {
+            matches!(change, crate::state::Change::All).then_some(Msg::RecordingsChanged)
+        }));
+
         let removed = Self {
             global,
             _global_handle,
@@ -108,6 +116,7 @@ impl Component for LibraryRemoved {
             deleting: None,
             problems: HashMap::new(),
             anchor: NodeRef::default(),
+            _recordings,
         };
 
         removed.ask(ctx);
@@ -119,6 +128,10 @@ impl Component for LibraryRemoved {
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
+            }
+            Msg::RecordingsChanged => {
+                self.ask(ctx);
+                false
             }
             Msg::Takes(response) => {
                 let takes = Rc::new(response.takes);

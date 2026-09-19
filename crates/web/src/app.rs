@@ -1545,6 +1545,7 @@ impl Component for App {
                         name,
                         folder,
                         problem,
+                        removed,
                     }) => {
                         let recording = crate::state::Recording {
                             id: recording_id,
@@ -1558,6 +1559,7 @@ impl Component for App {
                             started,
                             name,
                             folder,
+                            removed,
                         };
 
                         // The desk already checked this, before anyone tries

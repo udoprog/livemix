@@ -229,7 +229,7 @@ pub(crate) fn list(
 
         let (pass, at) = resolved(storage, &path, &known, name);
 
-        let bytes = storage.read(&path).map(|bytes| bytes.len() as u64);
+        let bytes = size(storage, &path);
 
         takes.push(api::RetiredTake {
             file: name.to_owned(),
@@ -243,6 +243,14 @@ pub(crate) fn list(
     takes.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.file.cmp(&b.file)));
 
     Ok(takes)
+}
+
+/// How long the file at `path` is, from its end rather than its contents:
+/// a set-aside take can be gigabytes, and the list is read on every look.
+fn size(storage: &dyn Storage, path: &Path) -> std::io::Result<u64> {
+    use std::io::{Seek, SeekFrom};
+
+    storage.open(path)?.seek(SeekFrom::End(0))
 }
 
 /// One entry's pass and retirement time, resolved the database's own way

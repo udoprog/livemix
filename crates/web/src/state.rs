@@ -687,6 +687,8 @@ pub(crate) struct Recording {
     pub(crate) name: String,
     /// The library's organizing tag for this recording. Empty means unfiled.
     pub(crate) folder: String,
+    /// Whether it is in Trash rather than the library.
+    pub(crate) removed: bool,
 }
 
 /// One entry of [`Global::recording_problems`].
@@ -8067,6 +8069,7 @@ mod tests {
                 started: 0,
                 name: "new".into(),
                 folder: String::new(),
+                removed: false,
             },
         );
 

@@ -11601,13 +11601,13 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
     driver.wait_count(TAKE_PROBLEM, 1).await?;
     let reason = driver.find_one_by(TAKE_PROBLEM).await?.text().await?;
     ensure!(
-        reason.contains("Removed in the library"),
+        reason.contains("Trash in the library"),
         "the take's mark reads as a plain missing file rather than naming \
-         the Removed list a removed recording is actually found in: {reason:?}"
+         the Trash a removed recording is actually found in: {reason:?}"
     );
     driver.close_menu().await?;
 
-    // Restored from the Library's Removed list the mark just named: the
+    // Restored from the Library's Trash the mark just named: the
     // mark clears, since restoring is exactly what it said would fix this.
     driver
         .press_nth("[data-test='library-removed-open']", 0)

@@ -1718,8 +1718,11 @@ impl Library {
 
     /// **Take the desk's word on where each shown recording is filed and
     /// what it is called**, so a move or rename made on another client shows
-    /// here too. A row the desk no longer knows means the list is stale, and
-    /// it is read again.
+    /// here too. When the recordings the desk would list -- those with a file
+    /// and not in Trash -- are not the ones shown, something was removed,
+    /// restored or added elsewhere, and the list is read again; not while an
+    /// import of this client's own is on its way, which reads it again once it
+    /// lands.
     fn sync_recordings(&mut self, ctx: &Context<Self>) -> bool {
         let global = self.global.recordings().borrow();
 
@@ -1727,11 +1730,16 @@ impl Library {
             return false;
         }
 
+        let listed = global
+            .values()
+            .filter(|r| !r.file.is_empty() && !r.removed)
+            .count();
+
         let mut rows = None;
-        let mut stale = false;
+        let mut stale = listed != self.recordings.len() && self.pending_imports.is_empty();
 
         for (at, row) in self.recordings.iter().enumerate() {
-            let Some(known) = global.get(&row.recording_id) else {
+            let Some(known) = global.get(&row.recording_id).filter(|known| !known.removed) else {
                 stale = true;
                 continue;
             };

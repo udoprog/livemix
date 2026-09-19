@@ -2675,6 +2675,10 @@ pub struct RecordingUpdatedEvent {
     /// naturally still growing. See [`ActionRefusal`].
     #[musli(default)]
     pub problem: Option<ActionRefusal>,
+    /// Whether the recording was removed from the library into Trash, where
+    /// it keeps everything else it says here until restored or deleted.
+    #[musli(default)]
+    pub removed: bool,
 }
 
 /// A recording is gone, and so is its file.
