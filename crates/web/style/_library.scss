@@ -116,3 +116,36 @@
 @media (prefers-reduced-motion: reduce) {
     .library-spinner { animation-duration: 2.5s; }
 }
+
+.library-activity {
+    border-bottom: 1px solid $border-color;
+    padding: $padding-sm $padding-lg;
+    font-size: $text-sm;
+}
+
+.library-activity-row {
+    display: flex;
+    gap: $padding;
+    min-height: 2rem;
+    align-items: center;
+
+    > icon { flex: 0 0 auto; color: $hint-color; }
+    > .btn { flex: 0 0 auto; margin-inline-start: auto; }
+}
+
+.library-activity-text {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-sm;
+    min-width: 0;
+}
+
+.library-activity-skipped {
+    color: $hint-color;
+
+    ul { margin: $padding-sm 0 0; padding-inline-start: $padding-lg; }
+    li { display: flex; gap: $padding; min-width: 0; }
+}
+
+.library-activity-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.library-activity-reason { flex: 0 0 auto; }

@@ -399,6 +399,40 @@ pub(crate) fn stem(started: u64, id: RecordingId) -> String {
     )
 }
 
+/// **When the recording a stem names was started**, in milliseconds since the
+/// epoch, read back off the stamp [`stem`] writes -- to the second, which is
+/// all the stamp keeps. `None` for a stem livemix did not write.
+pub(crate) fn stem_started(stem: &str) -> Option<u64> {
+    stem_recording_id(stem)?;
+
+    let stamp = stem.get(..15)?;
+    let number = |range: std::ops::Range<usize>| stamp.get(range)?.parse::<u32>().ok();
+
+    let (year, month, day) = (number(0..4)?, number(4..6)?, number(6..8)?);
+    let (hour, minute, second) = (number(9..11)?, number(11..13)?, number(13..15)?);
+
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 {
+        return None;
+    }
+
+    let days = days_from_civil(i64::from(year), month, day);
+    let secs = days * 86_400 + i64::from(hour * 3600 + minute * 60 + second.min(59));
+
+    u64::try_from(secs).ok().map(|secs| secs * 1000)
+}
+
+/// A civil date to days since the epoch; the inverse of [`civil_from_days`].
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let yoe = year.rem_euclid(400);
+    let month = i64::from(month);
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 /// Days since the epoch to a civil date.
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;

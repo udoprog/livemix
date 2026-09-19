@@ -283,6 +283,7 @@ impl Shared {
                 live_peaks: Mutex::new(HashMap::new()),
                 commanding: Mutex::new(()),
                 tracks_directory: Mutex::new(std::path::PathBuf::new()),
+                library_scan: Arc::default(),
                 storage: Mutex::new(storage),
                 db: Mutex::new(None),
                 clients: Mutex::new(Slab::new()),
@@ -1444,6 +1445,8 @@ pub(super) struct Inner {
     live_peaks: Mutex<HashMap<SnippetId, crate::tracks::file::Peaks>>,
     commanding: Mutex<()>,
     tracks_directory: Mutex<std::path::PathBuf>,
+    /// The look through the takes folder for recordings nothing names.
+    library_scan: Arc<crate::tracks::scan::Scanner>,
     storage: Mutex<Arc<dyn crate::Storage>>,
     /// Where retirement records are written, once wired up. `None` for every
     /// `Shared` a test builds directly; production sets it right after

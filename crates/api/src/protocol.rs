@@ -2476,6 +2476,7 @@ pub enum StateEvent {
     RecordingUpdated(RecordingUpdatedEvent),
     RecordingRemoved(RecordingRemovedEvent),
     RecordingOperations(RecordingOperationsEvent),
+    LibraryScan(LibraryScanEvent),
     #[musli(Text, name = "transport-updated")]
     TransportUpdated(TransportEvent),
     #[musli(Text, name = "persist-updated")]
@@ -2493,6 +2494,7 @@ impl StateEvent {
         match self {
             StateEvent::Connected => "connected",
             StateEvent::RecordingOperations(_) => "recording-operations",
+            StateEvent::LibraryScan(_) => "library-scan",
             StateEvent::Started => "started",
             StateEvent::PortUpdated(_) => "port-updated",
             StateEvent::PortConfigUpdated(_) => "port-config-updated",
@@ -2718,6 +2720,43 @@ pub struct RecordingOperation {
     pub progress: Option<RecordingOperationProgress>,
     pub outcome: Option<RecordingHistoryOutcome>,
     pub detail: Option<RecordingHistoryDetail>,
+}
+
+/// Ask the desk to look through the takes folder for recordings it has no
+/// record of, and add them to the Library. A look already running is joined
+/// rather than started again.
+#[derive(Debug, Encode, Decode)]
+pub struct ScanLibraryRequest;
+
+/// Why a file in the takes folder was left out of the Library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum LibraryScanProblem {
+    /// The file could not be opened or read.
+    Unreadable,
+    /// The file is not audio or notes livemix can play.
+    NotAudio,
+}
+
+/// One file a look through the takes folder left out, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct LibraryScanSkipped {
+    pub file: String,
+    pub problem: LibraryScanProblem,
+}
+
+/// **How the look through the takes folder is going**, or how the last one
+/// went: sent on connection and whenever it moves.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Encode, Decode)]
+pub struct LibraryScanEvent {
+    pub revision: u64,
+    pub running: bool,
+    /// Files looked at so far, of `total`.
+    pub checked: u64,
+    pub total: u64,
+    /// Recordings added to the Library.
+    pub found: u64,
+    pub skipped: Vec<LibraryScanSkipped>,
 }
 
 /// An ordered snapshot, sent on connection and whenever file work changes.

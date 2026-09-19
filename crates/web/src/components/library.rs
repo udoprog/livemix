@@ -20,7 +20,9 @@ use crate::components::folders::{
     valid_folder_name,
 };
 use crate::components::name_editor::NameEditor;
-use crate::components::{BarHost, Confirm, RelatedItem, RelatedToolbar, track_name, when};
+use crate::components::{
+    BarHost, Confirm, LibraryActivity, RelatedItem, RelatedToolbar, track_name, when,
+};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{FluentValue, L10n, args};
@@ -75,6 +77,8 @@ fn history_target_changed(
 pub(crate) enum Msg {
     Changed,
     OperationsChanged,
+    /// A look through the takes folder finished, and may have added some.
+    Scanned,
     SetL10n(L10n),
     Refresh,
     Recordings(Option<api::LibraryRecordingsResponse>),
@@ -2084,6 +2088,14 @@ impl Component for Library {
                 true
             }
             Msg::Refresh => {
+                self.global.scan_library();
+                if self.loading {
+                    return false;
+                }
+                self.ask(ctx);
+                true
+            }
+            Msg::Scanned => {
                 if self.loading {
                     return false;
                 }
@@ -2850,6 +2862,7 @@ impl Component for Library {
         html! {
             <column class={classes!("library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
                 {self.command_bar(ctx)}
+                <LibraryActivity onfinished={link.callback(|()| Msg::Scanned)} />
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() { {self.folder_editor(ctx)} }
                 <div class="library-list">

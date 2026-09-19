@@ -128,6 +128,9 @@ pub(crate) use self::clear_solo::ClearSolo;
 mod library;
 pub(crate) use self::library::Library;
 
+mod library_activity;
+pub(crate) use self::library_activity::LibraryActivity;
+
 pub(crate) mod folders;
 
 mod projects;

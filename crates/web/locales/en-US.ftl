@@ -2477,7 +2477,7 @@ library-new-folder-hint = Make a folder to file recordings into.
 library-remove-folder-hint = Move its recordings up to the top folder, /. The audio files are kept.
 library-used-on = Used on { $tracks }
 library-refresh = Refresh library
-library-refresh-hint = Read the recordings again from the desk.
+library-refresh-hint = Read the recordings again, and look in the takes folder for recordings the library does not have yet.
 library-loading = Loading recordings...
 library-load-failed = Could not load recordings. Try refreshing.
 library-empty-hint = Import audio to get started.
@@ -2572,6 +2572,19 @@ library-repair-loss-action = Repair anyway
 library-repair-loss-hint = Repair this recording's audio file, discarding the extra data it carries.
 library-history-stale = File changed since it was last checked
 library-history-accepted-loss = ({ $bytes } discarded)
+library-scan-starting = Looking for recordings in the takes folder...
+library-scan-running = Looking for recordings: { $checked } of { $total }
+library-scan-found = { $count ->
+        [one] Found one recording in the takes folder and added it to the library.
+       *[other] Found { $count } recordings in the takes folder and added them to the library.
+    }
+library-scan-skipped = { $count ->
+        [one] One file in the takes folder could not be added.
+       *[other] { $count } files in the takes folder could not be added.
+    }
+library-scan-unreadable = Could not be opened
+library-scan-not-audio = Not audio livemix can play
+library-activity-dismiss = Hide this message
 library-remove-hint = Remove this recording from the library.
 library-remove-running = Removing this recording from the library...
 library-remove = Remove

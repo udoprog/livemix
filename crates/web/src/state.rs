@@ -1788,6 +1788,8 @@ struct GlobalState {
     player_feed: Cell<Option<(TrackTarget, api::Insertion)>>,
     recording_operations: RefCell<api::RecordingOperationsEvent>,
     recording_operations_changed: Rc<Topic<()>>,
+    library_scan: RefCell<api::LibraryScanEvent>,
+    library_scan_changed: Rc<Topic<()>>,
     player_loading_changed: Rc<Topic<()>>,
     player_feed_changed: Rc<Topic<()>>,
     transport: RefCell<GlobalTransport>,
@@ -1943,6 +1945,8 @@ impl GlobalState {
             player_feed: Cell::new(None),
             recording_operations: RefCell::default(),
             recording_operations_changed: Topic::new(),
+            library_scan: RefCell::default(),
+            library_scan_changed: Topic::new(),
             player_loading_changed: Topic::new(),
             player_feed_changed: Topic::new(),
             transport: RefCell::new(GlobalTransport::default()),
@@ -2107,6 +2111,33 @@ impl Global {
         *held = snapshot;
         drop(held);
         self.state.recording_operations_changed.emit(());
+    }
+
+    pub(crate) fn on_library_scan(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.library_scan_changed.listen(callback)
+    }
+
+    /// Take the desk's word on how the look through the takes folder is going.
+    pub(crate) fn set_library_scan(&self, scan: api::LibraryScanEvent) {
+        let mut held = self.state.library_scan.borrow_mut();
+
+        if *held == scan {
+            return;
+        }
+
+        *held = scan;
+        drop(held);
+        self.state.library_scan_changed.emit(());
+    }
+
+    pub(crate) fn library_scan(&self) -> api::LibraryScanEvent {
+        self.state.library_scan.borrow().clone()
+    }
+
+    /// Ask the desk to look through the takes folder for recordings it has no
+    /// record of; how it goes arrives through [`Self::on_library_scan`].
+    pub(crate) fn scan_library(&self) {
+        self.send(Message::ReadingLibrary, api::ScanLibraryRequest);
     }
 
     pub(crate) fn recording_operations_revision(&self) -> u64 {

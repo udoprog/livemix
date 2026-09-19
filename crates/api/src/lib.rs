@@ -787,6 +787,12 @@ api::define! {
         impl Event for SpectraBody;
     }
 
+    pub type ScanLibrary;
+    impl Endpoint for ScanLibrary {
+        impl Request for ScanLibraryRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type OpenLogs;
     impl Endpoint for OpenLogs {
         impl Request for OpenLogsRequest;

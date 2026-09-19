@@ -28,6 +28,9 @@ pub(crate) mod presence;
 
 pub(crate) mod retired;
 
+/// Finding recordings in the takes folder that nothing names.
+pub(crate) mod scan;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

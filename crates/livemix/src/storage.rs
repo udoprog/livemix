@@ -23,6 +23,9 @@ pub trait Storage: Send + Sync + 'static {
     /// Every file directly in `directory`.
     fn list(&self, directory: &Path) -> io::Result<Vec<PathBuf>>;
 
+    /// Every directory directly in `directory`, not following links.
+    fn directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>>;
+
     /// Remove `path`.
     fn remove(&self, path: &Path) -> io::Result<()>;
 
@@ -72,6 +75,11 @@ where
     #[inline]
     fn list(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
         (**self).list(directory)
+    }
+
+    #[inline]
+    fn directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+        (**self).directories(directory)
     }
 
     #[inline]
@@ -137,6 +145,22 @@ impl Storage for Disk {
         };
 
         Ok(entries.flatten().map(|entry| entry.path()).collect())
+    }
+
+    fn directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+        confined(directory)?;
+
+        let entries = match std::fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+
+        Ok(entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .collect())
     }
 
     fn remove(&self, path: &Path) -> io::Result<()> {
@@ -249,6 +273,24 @@ impl Storage for Memory {
             .filter(|path| path.parent() == Some(directory))
             .cloned()
             .collect())
+    }
+
+    fn directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+        let files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+
+        let mut found = files
+            .keys()
+            .filter_map(|path| {
+                path.ancestors()
+                    .skip(1)
+                    .find(|ancestor| ancestor.parent() == Some(directory))
+            })
+            .map(Path::to_owned)
+            .collect::<Vec<_>>();
+
+        found.sort();
+        found.dedup();
+        Ok(found)
     }
 
     fn remove(&self, path: &Path) -> io::Result<()> {

@@ -2056,6 +2056,10 @@ async fn handler(
 
         let mut operations = peaks.operations.snapshot();
         server.broadcast(api::StateEvent::RecordingOperations(operations.clone()))?;
+
+        let scanner = client.shared().library_scan().clone();
+        let mut scanned = scanner.snapshot();
+        server.broadcast(api::StateEvent::LibraryScan(scanned.clone()))?;
         let mut operation_updates = time::interval(Duration::from_millis(100));
 
         let mut samples = Vec::new();
@@ -2070,6 +2074,11 @@ async fn handler(
                     if peaks.operations.revision() != operations.revision {
                         operations = peaks.operations.snapshot();
                         server.broadcast(api::StateEvent::RecordingOperations(operations.clone()))?;
+                    }
+
+                    if scanner.revision() != scanned.revision {
+                        scanned = scanner.snapshot();
+                        server.broadcast(api::StateEvent::LibraryScan(scanned.clone()))?;
                     }
                 }
                 () = client.notified() => {
@@ -3023,6 +3032,15 @@ impl ws::Handler for MyHandler {
                         });
                     }
                 }
+            }
+            api::Request::ScanLibrary => {
+                if incoming.read::<api::ScanLibraryRequest>().is_none() {
+                    return Ok(());
+                }
+
+                crate::tracks::scan::start(&self.client.server());
+
+                outgoing.write(api::Empty);
             }
             api::Request::OpenLogs => {
                 if incoming.read::<api::OpenLogsRequest>().is_none() {

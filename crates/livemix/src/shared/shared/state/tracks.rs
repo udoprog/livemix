@@ -1062,6 +1062,12 @@ impl<'a> SharedState<'a> {
         self.inner.tracks_directory.lock().clone()
     }
 
+    /// The look through the takes folder for recordings nothing names.
+    #[inline]
+    pub(crate) fn library_scan(&self) -> &Arc<crate::tracks::scan::Scanner> {
+        &self.inner.library_scan
+    }
+
     /// Say where takes are written, once the server has worked it out.
     #[inline]
     pub(crate) fn set_tracks_directory(&self, directory: std::path::PathBuf) {
@@ -1748,6 +1754,53 @@ impl<'a> SharedState<'a> {
         );
 
         self.notify_created(ClientEvent::RecordingUpdated(recording_id));
+    }
+
+    /// **Add a recording for a file already in the takes folder**, which no
+    /// row names, answering whether it was added. Nothing is added when a row
+    /// already has that id or names that file: the check and the insert are
+    /// one step, so a take that starts recording or importing while a scan
+    /// runs is never listed twice.
+    pub(crate) fn add_found_recording(
+        &self,
+        recording_id: RecordingId,
+        file: String,
+        name: String,
+        folder: String,
+        imported: &crate::tracks::import::Imported,
+        started: u64,
+    ) -> bool {
+        {
+            let mut recordings = self.inner.recordings.lock();
+
+            if recordings.contains_key(&recording_id)
+                || recordings.values().any(|recording| recording.file == file)
+            {
+                return false;
+            }
+
+            recordings.insert(
+                recording_id,
+                Recording {
+                    id: recording_id,
+                    file,
+                    rate: imported.rate,
+                    signal: imported.signal,
+                    channels: imported.channels,
+                    format: imported.format,
+                    frames: imported.frames,
+                    started,
+                    revision: 0,
+                    name,
+                    folder,
+                    removed: false,
+                    history: Vec::new(),
+                },
+            );
+        }
+
+        self.notify_created(ClientEvent::RecordingUpdated(recording_id));
+        true
     }
 
     /// **A MIDI take with nothing in it, on a lane**, which is what the paint
@@ -4644,6 +4697,10 @@ mod tests {
             self.inner.list(directory)
         }
 
+        fn directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+            self.inner.directories(directory)
+        }
+
         fn remove(&self, path: &Path) -> io::Result<()> {
             let mut failure = self.remove_failure.lock().unwrap();
             if failure.as_deref() == Some(path) {
@@ -4733,6 +4790,10 @@ mod tests {
 
         fn list(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
             self.inner.list(directory)
+        }
+
+        fn directories(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+            self.inner.directories(directory)
         }
 
         fn remove(&self, path: &Path) -> io::Result<()> {
