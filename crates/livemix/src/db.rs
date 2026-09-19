@@ -5306,19 +5306,26 @@ mod tests {
             signal: api::Signal::Audio,
         };
 
+        // `keep_copy` is a take an earlier desk moved aside, whose name the
+        // takes folder has a file of again.
         let set_aside = |recording_id: api::RecordingId, keep_copy: bool| -> Result<()> {
             let stem = crate::tracks::file::stem(1, recording_id);
             let path = crate::tracks::file::wav_path(Path::new(DIRECTORY), &stem);
             drop(crate::tracks::file::create(&*storage, &path, 48_000, 2)?);
-            crate::tracks::retired::retire(
-                &*storage,
-                Path::new(DIRECTORY),
-                &path,
-                api::RetiredPass::LibraryRemoved,
-                None,
-            )?;
             if keep_copy {
-                drop(crate::tracks::file::create(&*storage, &path, 48_000, 2)?);
+                let moved = crate::tracks::file::wav_path(
+                    &crate::tracks::retired::directory(Path::new(DIRECTORY)),
+                    &stem,
+                );
+                drop(crate::tracks::file::create(&*storage, &moved, 48_000, 2)?);
+            } else {
+                crate::tracks::retired::retire(
+                    &*storage,
+                    Path::new(DIRECTORY),
+                    &path,
+                    api::RetiredPass::LibraryRemoved,
+                    None,
+                )?;
             }
             state.set_recording_removed(recording_id, true);
             Ok(())

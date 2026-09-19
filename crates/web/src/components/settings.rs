@@ -2497,11 +2497,7 @@ impl Settings {
 
         let rows = takes.iter().map(|take| {
             let file = take.file.clone();
-            let path = format!(
-                "{}/removed/{}",
-                self.retired_directory.trim_end_matches('/'),
-                file
-            );
+            let path = take.path.clone();
             let armed = self.confirm_retired == Some(RetiredTarget::One(file.clone()));
 
             let confirm = armed.then(|| {

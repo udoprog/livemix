@@ -3367,7 +3367,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 }
 
-                let directory = crate::tracks::retired::directory(&shared.tracks_directory());
+                let directory = shared.tracks_directory();
                 let response = if !directory.is_dir() {
                     api::RevealResponse {
                         revealed: false,
@@ -4698,15 +4698,15 @@ async fn repair_recording_with_progress(
 /// recording is left exactly where it is, on whatever lane it was on. Its
 /// row is marked [`removed`](shared::Recording::removed) rather than deleted
 /// -- `file` and everything else about it are left exactly as they were, so
-/// that take still resolves an id and a file name, just not, once the file
-/// itself is really set aside below, a file that is still there to read.
+/// that take still resolves an id and a file name, but plays nothing while
+/// the mark stands.
 ///
 /// Refused while any snippet is still writing this recording; see
-/// [`recording_is_live`]. The audio (and its waveform summary, for a WAV) is
-/// set aside under [`api::RetiredPass::LibraryRemoved`] rather than deleted --
+/// [`recording_is_live`]. The audio is marked removed where it is, under
+/// [`api::RetiredPass::LibraryRemoved`] -- never moved and never deleted --
 /// see [`restore_retired_take`] for how one comes back. Audio already gone
-/// from the tracks directory leaves nothing to set aside, and the row is
-/// marked removed all the same.
+/// from the tracks directory leaves nothing to mark, and the row is marked
+/// removed all the same.
 async fn remove_recording(
     shared: &shared::SharedState<'_>,
     recording_id: api::RecordingId,
@@ -4751,23 +4751,6 @@ async fn remove_recording(
                 api::RetiredPass::LibraryRemoved,
                 db.as_ref(),
             )?;
-        }
-
-        if path
-            .extension()
-            .is_some_and(|extension| extension == crate::tracks::file::WAV)
-        {
-            let peaks = path.with_extension(crate::tracks::file::PEAKS);
-
-            if storage.open(&peaks).is_ok() {
-                crate::tracks::retired::retire(
-                    &*storage,
-                    &directory,
-                    &peaks,
-                    api::RetiredPass::LibraryRemoved,
-                    db.as_ref(),
-                )?;
-            }
         }
 
         Ok(())
@@ -4998,6 +4981,10 @@ fn retired_file_stem(file: &str) -> &str {
 
 /// **Bring one set-aside file back, on request.**
 ///
+/// A file marked removed where it is never moved, so bringing it back into
+/// the library is clearing that mark ([`crate::tracks::retired::unmark`]).
+/// What follows is about files an earlier desk moved aside.
+///
 /// A file [`remove_recording`] set aside -- [`api::RetiredPass::LibraryRemoved`]
 /// -- goes back into the library under its own id: that row was never
 /// touched when it left (see [`remove_recording`]'s own doc comment), so
@@ -5041,6 +5028,23 @@ async fn restore_retired_take(
                 "retired recording filename has no recording id"
             ));
         };
+
+        let unmarked = {
+            let directory = directory.clone();
+            let storage = storage.clone();
+            let file = file.clone();
+            let db = db.clone();
+
+            blocking::spawn("unmark-library-recording", move || {
+                crate::tracks::retired::unmark(&*storage, &directory, &file, db.as_ref())
+            })
+            .await??
+        };
+
+        if unmarked {
+            shared.set_recording_removed(recording_id, false);
+            return Ok(recording_id);
+        }
 
         let taken = files.clone();
         let stem = retired_file_stem(&file).to_owned();
@@ -5788,11 +5792,11 @@ mod tests {
         assert_eq!(snippets[&late].len(), 200);
     }
 
-    /// **Removing a recording still in use sets its audio aside rather than
-    /// deleting it, and leaves the take that plays it exactly where it is** --
-    /// on its lane, still naming a recording row that survives (marked
-    /// [`removed`](shared::Recording::removed) rather than deleted), whose
-    /// file is now the one thing missing, per the reporter's decision that a
+    /// **Removing a recording still in use marks its audio removed where it is
+    /// rather than deleting it, and leaves the take that plays it exactly where
+    /// it is** -- on its lane, still naming a recording row that survives
+    /// (marked [`removed`](shared::Recording::removed) rather than deleted),
+    /// which is now the one thing wrong with it, per the reporter's decision that a
     /// broken take is the cost of removing library audio still in use rather
     /// than silently retiring lanes the user never touched. Restoring the
     /// same file from the retired list clears that mark -- no new track, no
@@ -5862,8 +5866,13 @@ mod tests {
              still there to read"
         );
         assert!(
-            memory.open(&wav_path).is_err(),
-            "the audio left the tracks directory"
+            memory.open(&wav_path).is_ok(),
+            "the audio stays where it is, only marked removed"
+        );
+        assert_eq!(
+            recording_file_problem(&state, &state.recording(recording_id).unwrap()),
+            Some(api::ActionRefusal::Removed),
+            "and the take reads as removed, not as playing"
         );
 
         let tracks = state.tracks().lock();

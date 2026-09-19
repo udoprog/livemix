@@ -2283,7 +2283,7 @@ err-import-failed = Import failed on the server
 err-painting = Drawing a take
 err-placing-library-take = Could not place that library recording on the track.
 err-reading-logs = Reading the log
-err-reading-retired = Reading the set-aside takes
+err-reading-retired = Reading the removed recordings
 err-playing-note = Playing a note
 err-playing-take = Playing a take
 err-reading-midi = Reading MIDI traffic
@@ -2445,7 +2445,7 @@ window-close-others = Close other windows
 
 retired-title = Removed takes
 retired-hint = Recordings you removed from the Library.
-retired-hint-detail = Removed recordings are kept here until you delete them from disk. Restore a recording to place it on a new track.
+retired-hint-detail = Removed recordings stay where they were recorded until you delete them from disk. Restore a recording to bring it back.
 retired-directory = Kept in
 retired-none = No removed recordings.
 retired-pass-startup = At startup
@@ -2459,7 +2459,7 @@ retired-remove-action = Remove from disk
 retired-remove-prompt = Remove `{ $name }` from disk?
 retired-remove-cost = The audio is deleted for good and cannot be brought back.
 retired-remove-all-action = Remove all from disk
-retired-remove-all-prompt = Remove all { $count } set-aside takes from disk?
+retired-remove-all-prompt = Remove all { $count } removed recordings from disk?
 
 ## Library (library.rs)
 
@@ -2576,7 +2576,7 @@ library-remove-hint = Remove this recording from the library.
 library-remove-running = Removing this recording from the library...
 library-remove = Remove
 library-remove-prompt = Remove { $name } from the library?
-library-remove-cost = It is set aside, and can be restored from Settings.
+library-remove-cost = Its audio file stays where it is, and it can be restored from Settings.
 library-remove-cost-used = Still used by { $uses }. Those takes will show as broken on their lanes until this recording is restored from Settings.
 library-remove-refused-recording = Stop recording before removing this recording.
 library-remove-refused-missing = Could not find this recording.

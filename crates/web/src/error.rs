@@ -176,7 +176,7 @@ pub(crate) enum Message {
     ReadingLogs,
     #[display("Reading MIDI traffic")]
     ReadingMidi,
-    #[display("Reading the set-aside takes")]
+    #[display("Reading the removed recordings")]
     ReadingRetired,
     #[display("Playing a note")]
     PlayingNote,

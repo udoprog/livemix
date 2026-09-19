@@ -12,19 +12,23 @@ use crate::shared::SharedState;
 use crate::storage::Storage;
 use crate::tracks::file;
 
-/// The directory, under the tracks directory, that set-aside takes are kept in.
+/// The directory, under the tracks directory, that set-aside takes used to be
+/// moved into. Nothing is moved there any more -- a take is marked removed and
+/// left where it is -- but files an earlier desk moved there are still listed,
+/// restored and removed from where they are.
 pub(crate) const DIRECTORY: &str = "removed";
 
 /// The extension of the note written beside a retired take.
 const NOTE: &str = "removed.json";
 
-/// What used to be written beside a retired take, and is now read from there
-/// only as a fallback: a fresh retirement is recorded in the database (see
-/// [`Db::retire_take`]), which survives the take's own file being pruned in a
-/// way a sidecar note next to that same file never could. Kept as its own type
-/// rather than [`api::RetiredTake`], which carries what a *reader* needs: the
-/// size comes off the file and the name comes off the path, so neither is
-/// stored where it could disagree with the thing it describes.
+/// What is written beside a retired take where there is no database to record
+/// it in, and read from there as a fallback: a retirement is recorded in the
+/// database (see [`Db::retire_take`]), which survives the take's own file
+/// being pruned in a way a sidecar note next to that same file never could.
+/// Kept as its own type rather than [`api::RetiredTake`], which carries what a
+/// *reader* needs: the size comes off the file and the name comes off the
+/// path, so neither is stored where it could disagree with the thing it
+/// describes.
 #[derive(Debug, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 struct Note {
@@ -41,19 +45,19 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
-/// Where retired takes are kept, given the tracks directory.
+/// Where an earlier desk moved set-aside takes, given the tracks directory.
 pub(crate) fn directory(tracks: &Path) -> PathBuf {
     tracks.join(DIRECTORY)
 }
 
-/// **Set one file aside**, moving it out of the tracks directory and recording
-/// why and when in the database, on `db` — the row that answers
-/// [`retired::list`](list) once the file itself is gone.
+/// **Set one file aside**, by marking it removed and leaving it exactly where
+/// it is: why and when go in the database, on `db` -- the row [`list`] finds
+/// it by -- so getting it back is clearing that mark, and the audio is never
+/// touched on the way out.
 ///
 /// `db` is `None` only where a `Shared` was built without one, which is every
-/// test but this module's own: there the deletion is instead written to a
-/// sidecar note beside the file, exactly as it always was, so nothing is lost
-/// for want of a database.
+/// test but this module's own: there the mark is instead a sidecar note
+/// beside the file, so nothing is lost for want of a database.
 pub(crate) fn retire(
     storage: &dyn Storage,
     tracks: &Path,
@@ -65,17 +69,7 @@ pub(crate) fn retire(
         return Ok(());
     };
 
-    let into = directory(tracks).join(name);
-
-    storage
-        .rename(path, &into)
-        .with_context(|| anyhow::anyhow!("Setting {} aside", path.display()))?;
-
-    tracing::warn!(
-        file = name,
-        ?pass,
-        "Set a recording aside; it is kept and can be read in Settings"
-    );
+    let here = tracks.join(name);
 
     let at = now();
 
@@ -100,9 +94,15 @@ pub(crate) fn retire(
         let encoded = musli::json::to_vec(&note).context("Encoding a retirement note")?;
 
         storage
-            .write(&note_path(&into), &encoded)
+            .write(&note_path(&here), &encoded)
             .with_context(|| anyhow::anyhow!("Writing the note for {name}"))?;
     }
+
+    tracing::info!(
+        file = name,
+        ?pass,
+        "Marked a recording removed; its audio stays where it is and can be restored in Settings"
+    );
 
     Ok(())
 }
@@ -119,34 +119,102 @@ fn is_note(name: &str) -> bool {
     name.ends_with(&format!(".{NOTE}"))
 }
 
-/// **Every take that has been set aside**, newest first. A take on disk with
-/// no database row and no sidecar note either — the note was never written,
-/// or the write did not survive a crash between the two — is still listed,
-/// with its pass and time unknown: the audio is the thing being kept, and
-/// losing track of *why* is not a reason to lose track of *that*.
+/// Whether a name is a take's audio or notes, rather than a summary or a note.
+fn is_take(name: &str) -> bool {
+    let wav_suffix = format!(".{}", file::WAV);
+    let midi_suffix = format!(".{}", super::midi::MIDI);
+
+    !is_note(name) && (name.ends_with(&wav_suffix) || name.ends_with(&midi_suffix))
+}
+
+/// Whether the file at `path`, in the takes folder itself, is marked removed:
+/// by a database row, or by a note beside it.
+fn marked(
+    storage: &dyn Storage,
+    path: &Path,
+    name: &str,
+    known: &HashMap<String, (api::RetiredPass, u64)>,
+) -> bool {
+    known.contains_key(name) || storage.exists(&note_path(path))
+}
+
+/// **Where the set-aside take `name` is**: in the takes folder, when it is
+/// there and marked removed, or in the folder an earlier desk moved them into.
+/// `None` for a name that is neither -- which a take still in use always is,
+/// so nothing here can reach one.
+fn locate(
+    storage: &dyn Storage,
+    tracks: &Path,
+    name: &str,
+    known: &HashMap<String, (api::RetiredPass, u64)>,
+) -> Option<PathBuf> {
+    let here = tracks.join(name);
+
+    if storage.exists(&here) && marked(storage, &here, name, known) {
+        return Some(here);
+    }
+
+    let moved = directory(tracks).join(name);
+
+    storage.exists(&moved).then_some(moved)
+}
+
+/// A name from a request, refused unless it is a bare file name.
+fn bare(file_name: &str) -> Result<&str> {
+    let Some(name) = Path::new(file_name)
+        .file_name()
+        .and_then(|name| name.to_str())
+    else {
+        anyhow::bail!("a set-aside take has to be named");
+    };
+
+    if name != file_name {
+        anyhow::bail!("{file_name} is not the name of a set-aside take");
+    }
+
+    Ok(name)
+}
+
+/// **Every take that has been set aside**, newest first: those marked removed
+/// where they are, and those an earlier desk moved aside. One of the latter
+/// with no database row and no sidecar note either — the note was never
+/// written, or the write did not survive a crash between the two — is still
+/// listed, with its pass and time unknown: the audio is the thing being kept,
+/// and losing track of *why* is not a reason to lose track of *that*.
 pub(crate) fn list(
     storage: &dyn Storage,
     tracks: &Path,
     db: Option<&Db>,
 ) -> Result<Vec<api::RetiredTake>> {
-    let directory = directory(tracks);
-
-    let entries = storage
-        .list(&directory)
-        .with_context(|| anyhow::anyhow!("Reading {}", directory.display()))?;
-
     let known = read_known(db);
 
-    let wav_suffix = format!(".{}", file::WAV);
-    let midi_suffix = format!(".{}", super::midi::MIDI);
+    let here = storage
+        .list(tracks)
+        .with_context(|| anyhow::anyhow!("Reading {}", tracks.display()))?;
+
+    let moved = directory(tracks);
+
+    let aside = storage
+        .list(&moved)
+        .with_context(|| anyhow::anyhow!("Reading {}", moved.display()))?;
+
+    let mut seen = HashSet::new();
     let mut takes = Vec::new();
 
-    for path in entries {
+    for (path, in_place) in here
+        .into_iter()
+        .map(|path| (path, true))
+        .chain(aside.into_iter().map(|path| (path, false)))
+    {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
 
-        if is_note(name) || !(name.ends_with(&wav_suffix) || name.ends_with(&midi_suffix)) {
+        if !is_take(name) || (in_place && !marked(storage, &path, name, &known)) {
+            continue;
+        }
+
+        if !seen.insert(name.to_owned()) {
             continue;
         }
 
@@ -156,6 +224,7 @@ pub(crate) fn list(
 
         takes.push(api::RetiredTake {
             file: name.to_owned(),
+            path: path.display().to_string(),
             pass,
             at,
             bytes: bytes.unwrap_or(0),
@@ -202,7 +271,8 @@ pub(crate) fn pass_of(
     db: Option<&Db>,
 ) -> api::RetiredPass {
     let known = read_known(db);
-    let path = directory(tracks).join(file_name);
+    let path = locate(storage, tracks, file_name, &known)
+        .unwrap_or_else(|| directory(tracks).join(file_name));
     resolved(storage, &path, &known, file_name).0
 }
 
@@ -226,28 +296,10 @@ fn read_known(db: Option<&Db>) -> HashMap<String, (api::RetiredPass, u64)> {
     }
 }
 
-/// **Remove one set-aside take for good**, and the sidecar note beside it, if
-/// there was ever one. Its database row, if it has one, is left standing: the
-/// desk keeps a permanent record that the take existed and was deleted even
-/// once the audio is gone, and [`list`] simply stops finding a file to pair it
-/// with.
-pub(crate) fn remove(storage: &dyn Storage, tracks: &Path, file_name: &str) -> Result<()> {
-    let directory = directory(tracks);
-
-    let bare = Path::new(file_name);
-
-    let Some(name) = bare.file_name().and_then(|name| name.to_str()) else {
-        return Ok(());
-    };
-
-    if name != file_name {
-        anyhow::bail!("{file_name} is not the name of a set-aside take");
-    }
-
-    let path = directory.join(name);
-
+/// Delete one set-aside file at `path`, its waveform summary and its note.
+fn delete(storage: &dyn Storage, path: &Path) -> Result<()> {
     storage
-        .remove(&path)
+        .remove(path)
         .with_context(|| anyhow::anyhow!("Removing {}", path.display()))?;
 
     if path
@@ -256,53 +308,65 @@ pub(crate) fn remove(storage: &dyn Storage, tracks: &Path, file_name: &str) -> R
     {
         let _ = storage.remove(&path.with_extension(file::PEAKS));
     }
-    let _ = storage.remove(&note_path(&path));
+
+    let _ = storage.remove(&note_path(path));
+    Ok(())
+}
+
+/// **Remove one set-aside take for good**, wherever it is kept, and the
+/// sidecar note beside it, if there was ever one. Its database row, if it has
+/// one, is left standing: the desk keeps a permanent record that the take
+/// existed and was deleted even once the audio is gone, and [`list`] simply
+/// stops finding a file to pair it with.
+pub(crate) fn remove(
+    storage: &dyn Storage,
+    tracks: &Path,
+    file_name: &str,
+    db: Option<&Db>,
+) -> Result<()> {
+    let name = bare(file_name)?;
+
+    let known = read_known(db);
+
+    let Some(path) = locate(storage, tracks, name, &known) else {
+        anyhow::bail!("{name} is not a set-aside take");
+    };
+
+    delete(storage, &path)?;
 
     tracing::info!(file = name, "Removed a set-aside recording for good");
     Ok(())
 }
 
-/// **Take one back out of the list**, answering the audio it held. The file and
-/// everything beside it leave `removed/` - what comes back onto a lane is
-/// written afresh under a name of its own, so a restore that fails part way
-/// cannot leave the same audio in both places. Its database row, if it had
-/// one, goes with it: a take taken back was not deleted after all.
-pub(crate) fn take_back(
+/// **Clear the mark on a take set aside where it is**, answering whether
+/// there was one: the file never moved, so this is the whole of bringing it
+/// back. A take an earlier desk moved aside is not touched, and answers
+/// `false`; [`take_back`] is how that one comes back.
+pub(crate) fn unmark(
     storage: &dyn Storage,
     tracks: &Path,
     file_name: &str,
     db: Option<&Db>,
-) -> Result<Vec<u8>> {
-    let directory = directory(tracks);
+) -> Result<bool> {
+    let name = bare(file_name)?;
 
-    let bare = Path::new(file_name);
+    let known = read_known(db);
 
-    let Some(name) = bare.file_name().and_then(|name| name.to_str()) else {
-        anyhow::bail!("a set-aside take has to be named");
-    };
+    let here = tracks.join(name);
 
-    if name != file_name {
-        anyhow::bail!("{file_name} is not the name of a set-aside take");
+    if locate(storage, tracks, name, &known).as_deref() != Some(here.as_path()) {
+        return Ok(false);
     }
 
-    let path = directory.join(name);
+    let _ = storage.remove(&note_path(&here));
+    forget(db, name);
 
-    let bytes = storage
-        .read(&path)
-        .with_context(|| anyhow::anyhow!("Reading {}", path.display()))?;
+    tracing::info!(file = name, "Cleared the removed mark on a recording");
+    Ok(true)
+}
 
-    storage
-        .remove(&path)
-        .with_context(|| anyhow::anyhow!("Removing {}", path.display()))?;
-
-    if path
-        .extension()
-        .is_some_and(|extension| extension == file::WAV)
-    {
-        let _ = storage.remove(&path.with_extension(file::PEAKS));
-    }
-    let _ = storage.remove(&note_path(&path));
-
+/// Drop the database's row for a take that was not deleted after all.
+fn forget(db: Option<&Db>, name: &str) {
     if let Some(db) = db
         && let Err(error) = tokio::runtime::Handle::current().block_on(db.forget_retired_take(name))
     {
@@ -312,6 +376,33 @@ pub(crate) fn take_back(
             "Could not forget a retirement record after taking the take back"
         );
     }
+}
+
+/// **Take one back out of the list**, answering the audio it held. The file and
+/// everything beside it go - what comes back onto a lane is written afresh
+/// under a name of its own, so a restore that fails part way cannot leave the
+/// same audio in both places. Its database row, if it had one, goes with it: a
+/// take taken back was not deleted after all.
+pub(crate) fn take_back(
+    storage: &dyn Storage,
+    tracks: &Path,
+    file_name: &str,
+    db: Option<&Db>,
+) -> Result<Vec<u8>> {
+    let name = bare(file_name)?;
+
+    let known = read_known(db);
+
+    let Some(path) = locate(storage, tracks, name, &known) else {
+        anyhow::bail!("{name} is not a set-aside take");
+    };
+
+    let bytes = storage
+        .read(&path)
+        .with_context(|| anyhow::anyhow!("Reading {}", path.display()))?;
+
+    delete(storage, &path)?;
+    forget(db, name);
 
     tracing::info!(file = name, "Took a set-aside recording back");
     Ok(bytes)
@@ -320,11 +411,15 @@ pub(crate) fn take_back(
 /// Remove every one of them, answering the names removed. Their database
 /// rows are untouched, exactly as a single [`remove`] leaves them — see its
 /// own doc comment.
-pub(crate) fn remove_all(storage: &dyn Storage, tracks: &Path) -> Result<Vec<String>> {
+pub(crate) fn remove_all(
+    storage: &dyn Storage,
+    tracks: &Path,
+    db: Option<&Db>,
+) -> Result<Vec<String>> {
     let mut removed = Vec::new();
 
-    for take in list(storage, tracks, None)? {
-        remove(storage, tracks, &take.file)?;
+    for take in list(storage, tracks, db)? {
+        remove(storage, tracks, &take.file, db)?;
         removed.push(take.file);
     }
 
@@ -343,16 +438,17 @@ pub(crate) async fn remove_for_good(
     let files = shared.track_files();
     let directory = files.directory().to_owned();
     let storage = files.storage.clone();
+    let db = shared.db();
 
     let gone = blocking::spawn(
         "remove-retired-takes",
         move || -> Result<HashSet<String>> {
             let removed = match file {
                 Some(file) => {
-                    remove(&*storage, &directory, &file)?;
+                    remove(&*storage, &directory, &file, db.as_ref())?;
                     vec![file]
                 }
-                None => remove_all(&*storage, &directory)?,
+                None => remove_all(&*storage, &directory, db.as_ref())?,
             };
 
             Ok(removed
@@ -452,9 +548,7 @@ mod tests {
         .expect("the retiring task");
 
         assert!(
-            memory
-                .open(&note_path(&directory(tracks).join("one.wav")))
-                .is_err(),
+            memory.open(&note_path(&tracks.join("one.wav"))).is_err(),
             "a retirement the database took does not also get a sidecar note"
         );
 
@@ -468,18 +562,57 @@ mod tests {
 
         assert_eq!(takes.len(), 1);
         assert_eq!(takes[0].pass, api::RetiredPass::AfterRecording);
+        assert_eq!(takes[0].path, "/takes/one.wav");
 
-        blocking::spawn("test-remove", move || {
-            remove(&memory, tracks, "one.wav").expect("a removal");
+        let db_for_remove = db.clone();
+        let memory = blocking::spawn("test-remove", move || {
+            remove(&memory, tracks, "one.wav", Some(&db_for_remove)).expect("a removal");
+            memory
         })
         .await
         .expect("the removing task");
+
+        assert!(memory.open(&tracks.join("one.wav")).is_err());
 
         let survived = db.retired_takes().await.expect("a read back");
         assert!(
             survived.contains_key("one.wav"),
             "a pruned take's deletion record must outlive the file"
         );
+    }
+
+    /// **Restoring a take removed where it is clears the mark and nothing
+    /// else**: the file is where it always was, and no longer listed.
+    #[tokio::test]
+    async fn restoring_a_take_removed_in_place_only_clears_its_mark() {
+        let db = crate::Db::open(memory_db()).expect("a database");
+        let tracks = Path::new(TRACKS);
+
+        let memory = Memory::new();
+        memory
+            .write(&tracks.join("one.wav"), b"audio")
+            .expect("a write");
+
+        let (memory, unmarked, takes) = blocking::spawn("test-unmark", move || {
+            retire(
+                &memory,
+                tracks,
+                &tracks.join("one.wav"),
+                api::RetiredPass::LibraryRemoved,
+                Some(&db),
+            )
+            .expect("a retirement");
+
+            let unmarked = unmark(&memory, tracks, "one.wav", Some(&db)).expect("an unmark");
+            let takes = list(&memory, tracks, Some(&db)).expect("a listing");
+            (memory, unmarked, takes)
+        })
+        .await
+        .expect("the task");
+
+        assert!(unmarked);
+        assert!(takes.is_empty(), "restored, so no longer listed");
+        assert_eq!(memory.read(&tracks.join("one.wav")).unwrap(), b"audio");
     }
 
     #[test]
@@ -490,9 +623,8 @@ mod tests {
             let path = tracks.join("one.lmid");
             memory.write(&path, b"midi marker").unwrap();
             retire(&memory, tracks, &path, api::RetiredPass::Forgotten, None).unwrap();
-            let removed = directory(tracks);
-            let peaks = removed.join("one.peaks");
-            let audio = removed.join("one.wav");
+            let peaks = tracks.join("one.peaks");
+            let audio = tracks.join("one.wav");
             memory.write(&peaks, b"audio peaks").unwrap();
             memory.write(&audio, b"audio marker").unwrap();
             if restore {
@@ -501,22 +633,21 @@ mod tests {
                     b"midi marker"
                 );
             } else {
-                remove(&memory, tracks, "one.lmid").unwrap();
+                remove(&memory, tracks, "one.lmid", None).unwrap();
             }
             assert_eq!(memory.read(&peaks).unwrap(), b"audio peaks");
             assert_eq!(memory.read(&audio).unwrap(), b"audio marker");
-            assert!(memory.open(&removed.join("one.lmid")).is_err());
-            assert!(memory.open(&note_path(&removed.join("one.lmid"))).is_err());
-            let remaining = list(&memory, tracks, None).unwrap();
-            assert_eq!(remaining.len(), 1);
-            assert_eq!(remaining[0].file, "one.wav");
+            assert!(memory.open(&path).is_err());
+            assert!(memory.open(&note_path(&path)).is_err());
+            assert!(list(&memory, tracks, None).unwrap().is_empty());
         }
     }
 
-    /// **The audio survives the pass that used to unlink it**, and what took it
-    /// is written down where it can be read afterwards.
+    /// **A retired take stays exactly where it was**, and what took it is
+    /// written down where it can be read afterwards. Nothing is moved into the
+    /// folder earlier desks set takes aside in.
     #[test]
-    fn a_retired_take_is_kept_and_says_what_took_it() {
+    fn a_retired_take_is_kept_where_it_is_and_says_what_took_it() {
         let memory = Memory::new();
         let tracks = Path::new(TRACKS);
         let path = tracks.join("one.wav");
@@ -525,16 +656,38 @@ mod tests {
 
         retire(&memory, tracks, &path, api::RetiredPass::Startup, None).expect("a retirement");
 
-        assert!(memory.list(tracks).expect("a listing").is_empty());
-
-        let kept = directory(tracks).join("one.wav");
-        assert_eq!(memory.read(&kept).expect("the audio"), b"audio");
+        assert_eq!(memory.read(&path).expect("the audio"), b"audio");
+        assert!(
+            memory
+                .list(&directory(tracks))
+                .expect("a listing")
+                .is_empty(),
+            "nothing is moved aside any more"
+        );
 
         let takes = list(&memory, tracks, None).expect("a listing");
         assert_eq!(takes.len(), 1);
         assert_eq!(takes[0].file, "one.wav");
+        assert_eq!(takes[0].path, "/takes/one.wav");
         assert_eq!(takes[0].pass, api::RetiredPass::Startup);
         assert_eq!(takes[0].bytes, 5);
+    }
+
+    /// **A take nobody set aside is not in reach**: it is not listed, and
+    /// neither removing nor taking it back by name touches it.
+    #[test]
+    fn a_take_in_use_cannot_be_reached_by_name() {
+        let memory = Memory::new();
+        let tracks = Path::new(TRACKS);
+        let path = tracks.join("live.wav");
+
+        memory.write(&path, b"audio").expect("a write");
+
+        assert!(list(&memory, tracks, None).expect("a listing").is_empty());
+        assert!(remove(&memory, tracks, "live.wav", None).is_err());
+        assert!(take_back(&memory, tracks, "live.wav", None).is_err());
+        assert!(!unmark(&memory, tracks, "live.wav", None).expect("an answer"));
+        assert_eq!(memory.read(&path).expect("the audio"), b"audio");
     }
 
     /// **What comes back leaves nothing behind.** A restore hands the audio to
@@ -579,9 +732,11 @@ mod tests {
         assert!(take_back(&memory, tracks, "/etc/passwd", None).is_err());
     }
 
-    /// A take with no note is still a take: the audio is the thing being kept.
+    /// **A take an earlier desk moved aside is still a take**, listed where
+    /// it is, with no note: the audio is the thing being kept. Restoring it
+    /// in place is not how it comes back, so that answers no.
     #[test]
-    fn a_take_whose_note_is_gone_is_still_listed() {
+    fn a_take_moved_aside_by_an_earlier_desk_is_still_listed() {
         let memory = Memory::new();
         let tracks = Path::new(TRACKS);
 
@@ -592,7 +747,16 @@ mod tests {
         let takes = list(&memory, tracks, None).expect("a listing");
         assert_eq!(takes.len(), 1);
         assert_eq!(takes[0].file, "orphan.wav");
+        assert_eq!(takes[0].path, "/takes/removed/orphan.wav");
         assert_eq!(takes[0].at, 0);
+
+        assert!(!unmark(&memory, tracks, "orphan.wav", None).expect("an answer"));
+
+        assert_eq!(
+            take_back(&memory, tracks, "orphan.wav", None).expect("the audio"),
+            b"x"
+        );
+        assert!(list(&memory, tracks, None).expect("a listing").is_empty());
     }
 
     /// Removing one takes its summary and its note with it, and leaves the rest
@@ -611,15 +775,35 @@ mod tests {
             .write(&retired.join("one.peaks"), b"x")
             .expect("a write");
 
-        remove(&memory, tracks, "one.wav").expect("a removal");
+        memory
+            .write(&tracks.join("three.wav"), b"x")
+            .expect("a write");
+        memory
+            .write(&tracks.join("three.peaks"), b"x")
+            .expect("a write");
+        retire(
+            &memory,
+            tracks,
+            &tracks.join("three.wav"),
+            api::RetiredPass::LibraryRemoved,
+            None,
+        )
+        .expect("a retirement");
+
+        remove(&memory, tracks, "one.wav", None).expect("a removal");
 
         let takes = list(&memory, tracks, None).expect("a listing");
-        assert_eq!(takes.len(), 1);
-        assert_eq!(takes[0].file, "two.wav");
+        assert_eq!(takes.len(), 2);
         assert!(memory.open(&retired.join("one.peaks")).is_err());
 
-        remove_all(&memory, tracks).expect("a removal");
+        remove_all(&memory, tracks, None).expect("a removal");
         assert!(list(&memory, tracks, None).expect("a listing").is_empty());
+        assert!(memory.open(&tracks.join("three.wav")).is_err());
+        assert!(memory.open(&tracks.join("three.peaks")).is_err());
+        assert!(
+            memory.list(tracks).expect("a listing").is_empty(),
+            "nothing of the removed take is left beside the others"
+        );
     }
 
     /// **A leftover row goes on startup only when its audio is gone from both
@@ -697,7 +881,7 @@ mod tests {
             .write(&tracks.join("kept.wav"), b"x")
             .expect("a write");
 
-        assert!(remove(&memory, tracks, "../kept.wav").is_err());
+        assert!(remove(&memory, tracks, "../kept.wav", None).is_err());
         assert!(memory.open(&tracks.join("kept.wav")).is_ok());
     }
 }

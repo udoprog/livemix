@@ -1089,6 +1089,7 @@ fn play(
         .recordings()
         .lock()
         .values()
+        .filter(|r| !r.removed)
         .map(|r| {
             (
                 r.id,

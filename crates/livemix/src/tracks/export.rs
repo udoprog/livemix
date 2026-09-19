@@ -151,7 +151,7 @@ fn render_into<S: Write + Seek>(
         snippets
             .into_iter()
             .filter_map(|(recording_id, at, offset, len, _, _)| {
-                let recording = recordings.get(&recording_id)?;
+                let recording = recordings.get(&recording_id).filter(|r| !r.removed)?;
 
                 // A lane may hold a take of each kind, and a `.lmid` is not a
                 // WAV. Left in, it would decide the rate and width of the whole

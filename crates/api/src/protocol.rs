@@ -2882,6 +2882,9 @@ pub struct RetiredTakesRequest;
 #[derive(Debug, Encode, Decode)]
 pub struct RetiredTake {
     pub file: String,
+    /// Where the file is: beside every other take, or in the folder an
+    /// earlier desk moved set-aside takes into.
+    pub path: String,
     pub pass: RetiredPass,
     pub at: u64,
     pub bytes: u64,
