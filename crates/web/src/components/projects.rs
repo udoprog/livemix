@@ -580,6 +580,18 @@ impl Projects {
             .collect()
     }
 
+    /// Whether no project is filed in `folder` and no folder is made inside it.
+    fn folder_is_empty(&self, folder: &str) -> bool {
+        let inside = format!("{folder}/");
+        let holds = |filed: &str| filed == folder || filed.starts_with(&inside);
+
+        !self.projects.iter().any(|p| holds(&p.folder))
+            && !self
+                .made_folders
+                .iter()
+                .any(|made| made.starts_with(&inside))
+    }
+
     fn folder_menu(&self, ctx: &Context<Self>) -> Html {
         let Some((folder, at)) = &self.folder_menu else {
             return Html::default();
@@ -593,7 +605,7 @@ impl Projects {
                 test="projects"
                 folder={folder.clone()}
                 at={*at}
-                remove_hint={self.l10n.text("projects-remove-folder-hint")}
+                empty={self.folder_is_empty(folder)}
                 onrename={ctx.link().callback(move |()| Msg::EditFolder(rename.clone()))}
                 onremove={ctx.link().callback(move |()| Msg::RemoveFolder(remove.clone()))}
                 onclose={ctx.link().callback(|()| Msg::FolderMenu(None))}
@@ -951,15 +963,8 @@ impl Component for Projects {
                 self.collapsed.remove(&folder);
                 self.collapsed.remove("");
 
-                let filed = self
-                    .projects
-                    .iter()
-                    .filter(|p| p.folder == folder)
-                    .map(|p| p.project_id)
-                    .collect::<Vec<_>>();
-
-                for id in filed {
-                    self.file(ctx, id, String::new());
+                if !self.folder_is_empty(&folder) {
+                    return true;
                 }
 
                 self.made_folders.retain(|made| *made != folder);

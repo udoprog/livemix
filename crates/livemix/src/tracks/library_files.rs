@@ -344,7 +344,9 @@ pub(crate) fn create_folder(state: &SharedState<'_>, folder: &str) -> Result<(),
         return Err(LibraryRefusal::Exists);
     }
 
-    storage.create_dir(&path).map_err(|error| refusal(&error))
+    storage.create_dir(&path).map_err(|error| refusal(&error))?;
+    state.library_folders_changed();
+    Ok(())
 }
 
 /// **Give a folder another name**, where it is: the directory is renamed and
@@ -371,7 +373,9 @@ pub(crate) fn rename_folder(
         return Ok(());
     }
 
-    move_folder(state, folder, &renamed)
+    move_folder(state, folder, &renamed)?;
+    state.library_folders_changed();
+    Ok(())
 }
 
 /// Move the directory `folder` to `to`, and every row under it with it.
@@ -459,9 +463,11 @@ fn under(state: &SharedState<'_>, folder: &str) -> Vec<RecordingId> {
         .collect()
 }
 
-/// **Remove a folder**, moving what it holds -- recordings and the folders in
-/// it alike -- up into the folder around it first. Nothing is deleted: a folder
-/// still holding files that are not recordings stays, and says so.
+/// **Remove an empty folder.** A folder that holds a recording, another
+/// folder or any other file is kept and refused as [`LibraryRefusal::NotEmpty`],
+/// so removing one never moves or loses anything. A recording removed from
+/// the library that was filed here is not in it any more; restoring it makes
+/// the folder again.
 pub(crate) fn remove_folder(state: &SharedState<'_>, folder: &str) -> Result<(), LibraryRefusal> {
     let _working = WORKING.lock();
 
@@ -481,54 +487,21 @@ pub(crate) fn remove_folder(state: &SharedState<'_>, folder: &str) -> Result<(),
         return Err(LibraryRefusal::Missing);
     }
 
-    let parent = tree::folder_of(folder);
+    let prefix = format!("{folder}/");
 
-    let recordings = state
+    let holds_recordings = state
         .recordings()
         .lock()
         .values()
-        .filter(|recording| tree::folder_of(&recording.file) == folder)
-        .map(|recording| (recording.id, recording.file.clone(), recording.removed))
-        .collect::<Vec<_>>();
+        .any(|recording| !recording.removed && recording.file.starts_with(&prefix));
 
-    let folders = storage
-        .directories(&path)
-        .map_err(|error| refusal(&error))?
-        .into_iter()
-        .filter_map(|child| tree::relative(tracks, &child))
-        .collect::<Vec<_>>();
-
-    for (_, file, _) in &recordings {
-        let target = tree::join(parent, tree::file_name_of(file));
-
-        if tree::resolve(tracks, &target).is_none_or(|to| taken(storage, &to)) {
-            return Err(LibraryRefusal::Exists);
-        }
+    if holds_recordings {
+        return Err(LibraryRefusal::NotEmpty);
     }
 
-    for child in &folders {
-        let target = tree::join(parent, tree::file_name_of(child));
-
-        if tree::resolve(tracks, &target).is_none_or(|to| taken(storage, &to)) {
-            return Err(LibraryRefusal::Exists);
-        }
-    }
-
-    if under(state, folder).into_iter().any(|id| live(state, id)) {
-        return Err(LibraryRefusal::Busy);
-    }
-
-    for (id, file, removed) in &recordings {
-        let target = tree::join(parent, tree::file_name_of(file));
-
-        relocate(state, *id, file, &target, *removed)?;
-    }
-
-    for child in &folders {
-        move_folder(state, child, &tree::join(parent, tree::file_name_of(child)))?;
-    }
-
-    storage.remove_dir(&path).map_err(|error| refusal(&error))
+    storage.remove_dir(&path).map_err(|error| refusal(&error))?;
+    state.library_folders_changed();
+    Ok(())
 }
 
 /// Every folder in the takes folder, as paths under it.

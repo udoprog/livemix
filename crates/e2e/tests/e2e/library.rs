@@ -1219,13 +1219,48 @@ pub async fn library_logical_folders_can_be_managed(
         .press_nth("[data-test='library-folder-menu']", 0)
         .await?;
     driver
+        .wait_count(
+            "[data-test='library-remove-folder'][aria-disabled='true']",
+            1,
+        )
+        .await?;
+    driver.close_menu().await?;
+
+    driver
+        .library_file_command("[data-test='library-new-folder-action']")
+        .await?;
+    driver
+        .find_one_by("[data-test='library-new-folder']")
+        .await?
+        .send_keys("Emptied")
+        .await?;
+    driver.press_key(Key::Enter).await?;
+    driver
+        .wait_count("[data-test='library-folder-item']", 3)
+        .await?;
+    driver
+        .press_nth(
+            "[data-folder='Emptied'] [data-test='library-folder-menu']",
+            0,
+        )
+        .await?;
+    driver
         .press_nth("[data-test='library-remove-folder']", 0)
         .await?;
     driver
-        .wait_count("[data-test='library-folder-item']", 1)
+        .wait_count("[data-test='library-folder-item']", 3)
         .await?;
     driver
-        .wait_count("[data-folder=''] [data-test='library-row']", 1)
+        .press_nth("[data-test='library-remove-folder-confirm']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-folder-item']", 2)
+        .await?;
+    driver
+        .wait_count(
+            "[data-folder='Session one renamed'] [data-test='library-row']",
+            1,
+        )
         .await?;
 
     Ok(())

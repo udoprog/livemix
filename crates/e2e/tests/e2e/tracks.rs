@@ -3502,8 +3502,8 @@ pub async fn a_new_project_clears_the_timeline_after_a_warning(
 /// onto a folder, and the filing is the desk's rather than the window's: it is
 /// still there when the window is opened again. Carrying one onto the top
 /// folder, /, takes it back out. A folder made here holds nothing until
-/// something is filed in it; renaming it moves what is filed along, and
-/// removing it unfiles what was in it rather than deleting anything.
+/// something is filed in it; renaming it moves what is filed along, and only
+/// an empty one can be removed, after asking.
 #[tracing::instrument(skip_all)]
 pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     const NEW_FOLDER: &str = "[data-test='projects-new-folder-action']";
@@ -3610,15 +3610,34 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     driver.wait_count("[data-folder='Gigs']", 0).await?;
 
     driver.press_nth(FOLDER_MENU, 0).await?;
-    driver.press_nth(REMOVE_FOLDER, 0).await?;
-    driver.wait_count(FOLDER_ITEM, 1).await?;
     driver
-        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 2)
+        .wait_count(&format!("{REMOVE_FOLDER}[aria-disabled='true']"), 1)
         .await?;
+    driver.close_menu().await?;
+    driver.wait_count(PROJECTS, 1).await?;
+
+    driver.find_one_by(NEW_FOLDER).await?.click().await?;
+    driver
+        .find_one_by(NEW_FOLDER_FIELD)
+        .await?
+        .send_keys("Spare")
+        .await?;
+    driver.find_one_by(CREATE_FOLDER).await?.click().await?;
+    driver.wait_count(FOLDER_ITEM, 3).await?;
+    driver
+        .press_nth(&format!("[data-folder='Spare'] {FOLDER_MENU}"), 0)
+        .await?;
+    driver.press_nth(REMOVE_FOLDER, 0).await?;
+    driver.wait_count(FOLDER_ITEM, 3).await?;
+    driver
+        .press_nth("[data-test='projects-remove-folder-confirm']", 0)
+        .await?;
+    driver.wait_count(FOLDER_ITEM, 2).await?;
+    driver.wait_count("[data-folder='Spare']", 0).await?;
 
     close_projects(driver).await?;
     open_projects(driver).await?;
-    driver.wait_count(FOLDER_ITEM, 1).await?;
+    driver.wait_count(FOLDER_ITEM, 2).await?;
     driver.wait_count(PROJECT_CARD, 2).await?;
 
     ensure!(driver.error_seen().await?.is_none());

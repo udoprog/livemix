@@ -146,6 +146,8 @@ pub enum ClientEvent {
     HistoryChanged,
     RecordingUpdated(RecordingId),
     RecordingRemoved(RecordingId),
+    /// A folder in the takes folder was made, renamed or removed.
+    LibraryFoldersChanged,
     ProjectUpdated(ProjectId),
     ProjectRemoved(ProjectId),
     CurrentProjectChanged,

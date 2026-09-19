@@ -107,9 +107,9 @@ enum Changed {
 impl Changed {
     fn of(event: &api::StateEvent) -> Self {
         match event {
-            api::StateEvent::RecordingOperations(_) | api::StateEvent::LibraryScan(_) => {
-                Changed::Operations
-            }
+            api::StateEvent::RecordingOperations(_)
+            | api::StateEvent::LibraryScan(_)
+            | api::StateEvent::LibraryFolders => Changed::Operations,
             api::StateEvent::Connected
             | api::StateEvent::Started
             | api::StateEvent::SessionStated => Changed::Everything,
@@ -1644,6 +1644,9 @@ impl Component for App {
                     }
                     api::StateEvent::LibraryScan(scan) => {
                         self.global.set_library_scan(scan);
+                    }
+                    api::StateEvent::LibraryFolders => {
+                        self.global.library_folders_changed();
                     }
                     api::StateEvent::TransportUpdated(api::TransportEvent {
                         transport,

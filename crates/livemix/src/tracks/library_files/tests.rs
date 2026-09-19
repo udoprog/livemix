@@ -254,7 +254,7 @@ fn a_recording_being_made_is_not_moved() {
 }
 
 /// **Folders are directories**: made, renamed with everything in them, and
-/// removed by moving what they hold up a level first.
+/// removed only once nothing is in them.
 #[test]
 fn a_folder_is_made_renamed_and_removed_on_the_disk() {
     let memory = Arc::new(Memory::new());
@@ -277,21 +277,29 @@ fn a_folder_is_made_renamed_and_removed_on_the_disk() {
     assert!(memory.exists(&at("Perc/Kit/Snare.peaks")));
     assert!(!memory.is_dir(&at("Drums")));
 
-    memory.write(&at("Kick.wav"), b"in the way").unwrap();
-    assert_eq!(remove_folder(&state, "Perc"), Err(LibraryRefusal::Exists));
+    assert_eq!(remove_folder(&state, "Perc"), Err(LibraryRefusal::NotEmpty));
     assert_eq!(state.recording(shallow).unwrap().file, "Perc/Kick.wav");
-    memory.remove(&at("Kick.wav")).unwrap();
 
-    assert_eq!(remove_folder(&state, "Perc"), Ok(()));
-    assert_eq!(state.recording(shallow).unwrap().file, "Kick.wav");
-    assert_eq!(state.recording(deep).unwrap().file, "Kit/Snare.wav");
-    assert!(!memory.is_dir(&at("Perc")));
-    assert_eq!(super::folders(&state), ["Kit"]);
+    place(&state, shallow, Some(""), None).unwrap();
+    assert_eq!(
+        remove_folder(&state, "Perc"),
+        Err(LibraryRefusal::NotEmpty),
+        "a folder holding only a folder is not empty either"
+    );
 
-    memory.write(&at("Kit/notes.txt"), b"mine").unwrap();
     place(&state, deep, Some(""), None).unwrap();
-    assert_eq!(remove_folder(&state, "Kit"), Err(LibraryRefusal::NotEmpty));
-    assert_eq!(memory.read(&at("Kit/notes.txt")).unwrap(), b"mine");
+    assert_eq!(remove_folder(&state, "Perc/Kit"), Ok(()));
+    assert_eq!(remove_folder(&state, "Perc"), Ok(()));
+    assert!(!memory.is_dir(&at("Perc")));
+    assert!(super::folders(&state).is_empty());
+
+    assert_eq!(create_folder(&state, "Notes"), Ok(()));
+    memory.write(&at("Notes/notes.txt"), b"mine").unwrap();
+    assert_eq!(
+        remove_folder(&state, "Notes"),
+        Err(LibraryRefusal::NotEmpty)
+    );
+    assert_eq!(memory.read(&at("Notes/notes.txt")).unwrap(), b"mine");
 }
 
 /// **The once-only move onto the disk** files and names every recording as

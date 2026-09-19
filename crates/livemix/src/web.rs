@@ -1428,6 +1428,9 @@ async fn handler(
                         api::RecordingRemovedEvent { recording_id },
                     ))?;
                 }
+                ClientEvent::LibraryFoldersChanged => {
+                    server.broadcast(api::StateEvent::LibraryFolders)?;
+                }
                 ClientEvent::ProjectUpdated(project_id) => {
                     let Some(listed) = shared
                         .projects()

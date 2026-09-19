@@ -2477,6 +2477,7 @@ pub enum StateEvent {
     RecordingRemoved(RecordingRemovedEvent),
     RecordingOperations(RecordingOperationsEvent),
     LibraryScan(LibraryScanEvent),
+    LibraryFolders,
     #[musli(Text, name = "transport-updated")]
     TransportUpdated(TransportEvent),
     #[musli(Text, name = "persist-updated")]
@@ -2495,6 +2496,7 @@ impl StateEvent {
             StateEvent::Connected => "connected",
             StateEvent::RecordingOperations(_) => "recording-operations",
             StateEvent::LibraryScan(_) => "library-scan",
+            StateEvent::LibraryFolders => "library-folders",
             StateEvent::Started => "started",
             StateEvent::PortUpdated(_) => "port-updated",
             StateEvent::PortConfigUpdated(_) => "port-config-updated",

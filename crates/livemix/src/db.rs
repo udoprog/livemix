@@ -805,6 +805,7 @@ impl Pending {
                 | ClientEvent::AuditionReady
                 | ClientEvent::GraphLinkReapplied(_)
                 | ClientEvent::ForeignLinksChanged
+                | ClientEvent::LibraryFoldersChanged
                 | ClientEvent::SharedDevicesChanged
                 | ClientEvent::AnalyzerSettingChanged { .. }
                 | ClientEvent::AnalyzerViewRemoved { .. }

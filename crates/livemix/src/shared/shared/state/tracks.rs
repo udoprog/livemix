@@ -1824,6 +1824,11 @@ impl<'a> SharedState<'a> {
         true
     }
 
+    /// Tell every client the folders in the takes folder changed.
+    pub(crate) fn library_folders_changed(&self) {
+        self.notify(ClientEvent::LibraryFoldersChanged);
+    }
+
     /// Point every recording under the folder `from` at the same place under
     /// `to`, which is where the folder now is.
     pub(crate) fn relocate_folder(&self, from: &str, to: &str) {

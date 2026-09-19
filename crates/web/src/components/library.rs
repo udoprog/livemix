@@ -82,6 +82,8 @@ fn history_target_changed(
 pub(crate) enum Msg {
     Changed,
     OperationsChanged,
+    /// The desk said a recording changed, on this client or another.
+    RecordingsSynced,
     /// A look through the takes folder finished, and may have added some.
     Scanned,
     SetL10n(L10n),
@@ -273,6 +275,8 @@ pub(crate) struct Props {
 pub(crate) struct Library {
     _operations: crate::state::Listener<()>,
     _player_loading: crate::state::Listener<()>,
+    _folders: crate::state::Listener<()>,
+    _recordings: crate::state::Listener<crate::state::Change<api::TrackId>>,
     _recording_problems: crate::state::Listener<()>,
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
@@ -1704,12 +1708,68 @@ impl Library {
                 test="library"
                 folder={folder.clone()}
                 at={*at}
-                remove_hint={self.l10n.text("library-remove-folder-hint")}
+                empty={self.folder_is_empty(folder)}
                 onrename={ctx.link().callback(move |()| Msg::EditFolder(rename.clone()))}
                 onremove={ctx.link().callback(move |()| Msg::RemoveFolder(remove.clone()))}
                 onclose={ctx.link().callback(|()| Msg::FolderMenu(None))}
             />
         }
+    }
+
+    /// **Take the desk's word on where each shown recording is filed and
+    /// what it is called**, so a move or rename made on another client shows
+    /// here too. A row the desk no longer knows means the list is stale, and
+    /// it is read again.
+    fn sync_recordings(&mut self, ctx: &Context<Self>) -> bool {
+        let global = self.global.recordings().borrow();
+
+        if global.is_empty() {
+            return false;
+        }
+
+        let mut rows = None;
+        let mut stale = false;
+
+        for (at, row) in self.recordings.iter().enumerate() {
+            let Some(known) = global.get(&row.recording_id) else {
+                stale = true;
+                continue;
+            };
+
+            if row.folder == known.folder && row.name == known.name && row.file == known.file {
+                continue;
+            }
+
+            let rows = rows.get_or_insert_with(|| (*self.recordings).clone());
+            rows[at].folder = known.folder.clone();
+            rows[at].name = known.name.clone();
+            rows[at].file = known.file.clone();
+        }
+
+        drop(global);
+
+        if stale && !self.loading {
+            self.ask(ctx);
+        }
+
+        match rows {
+            Some(rows) => {
+                self.recordings = Rc::new(rows);
+                true
+            }
+            None => stale,
+        }
+    }
+
+    /// Whether nothing is filed in `folder`: no recording, no import on its
+    /// way there, and no folder inside it.
+    fn folder_is_empty(&self, folder: &str) -> bool {
+        let inside = format!("{folder}/");
+        let holds = |filed: &str| filed == folder || filed.starts_with(&inside);
+
+        !self.recordings.iter().any(|r| holds(&r.folder))
+            && !self.pending_imports.iter().any(|p| holds(&p.folder))
+            && !self.folders().iter().any(|f| f.starts_with(&inside))
     }
 
     /// Where the folder named `text` in the folder field would be: beside
@@ -2114,6 +2174,8 @@ impl Component for Library {
             _operations: global
                 .on_recording_operations(ctx.link().callback(|()| Msg::OperationsChanged)),
             _player_loading: global.on_player_loading(ctx.link().callback(|()| Msg::Changed)),
+            _folders: global.on_library_folders(ctx.link().callback(|()| Msg::Scanned)),
+            _recordings: global.on_tracks(ctx.link().callback(|_| Msg::RecordingsSynced)),
             _recording_problems: global
                 .on_recording_problems(ctx.link().callback(|()| Msg::Changed)),
             global,
@@ -2192,6 +2254,7 @@ impl Component for Library {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::Changed => true,
+            Msg::RecordingsSynced => self.sync_recordings(ctx),
             Msg::OperationsChanged => {
                 let ids: Vec<_> = self
                     .expanded_history
@@ -2609,21 +2672,6 @@ impl Component for Library {
                             None => Msg::Scanned,
                         }),
                 );
-                for recording in self
-                    .recordings
-                    .iter()
-                    .filter(|recording| recording.folder == folder)
-                    .map(|recording| recording.recording_id)
-                    .collect::<Vec<_>>()
-                {
-                    let parent = parent.clone();
-                    self.edit(recording, |recording| recording.folder = parent);
-                }
-                for pending in &mut self.pending_imports {
-                    if pending.folder == folder {
-                        pending.folder = parent.clone();
-                    }
-                }
                 self.created_folders.retain(|existing| existing != &folder);
                 if self.filter == folder {
                     self.filter = parent;

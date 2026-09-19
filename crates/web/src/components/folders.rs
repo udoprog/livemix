@@ -15,6 +15,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{DragEvent, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
+use crate::components::Confirm;
 use crate::components::name_editor::NameEditor;
 use crate::ctx::use_ctx;
 use crate::l10n::{L10n, args};
@@ -334,16 +335,18 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                     <span class="folder-label">{props.label.clone()}</span>
                     <span class="folder-count">{props.count}</span>
                 </button>
-                if let Some(onadd) = onadd {
-                    <button type="button" class="btn folder-add" data-test={format!("{test}-folder-add")} aria-label={l10n.text("folder-add")} title={l10n.text("folder-add")} onclick={onadd}>
-                        <icon name="folder-plus" />
-                    </button>
-                }
-                if !unfiled {
-                    <button type="button" class="btn folder-more" data-test={format!("{test}-folder-menu")} aria-label={l10n.text("folder-actions")} title={l10n.text("folder-actions")} aria-haspopup="menu" onclick={onmenu}>
-                        <icon name="ellipsis-horizontal" />
-                    </button>
-                }
+                <span class="segmented">
+                    if let Some(onadd) = onadd {
+                        <button type="button" class="btn folder-add" data-test={format!("{test}-folder-add")} aria-label={l10n.text("folder-add")} title={l10n.text("folder-add")} onclick={onadd}>
+                            <icon name="folder-plus" />
+                        </button>
+                    }
+                    if !unfiled {
+                        <button type="button" class="btn folder-more" data-test={format!("{test}-folder-menu")} aria-label={l10n.text("folder-actions")} title={l10n.text("folder-actions")} aria-haspopup="menu" onclick={onmenu}>
+                            <icon name="ellipsis-horizontal" />
+                        </button>
+                    }
+                </span>
                 }
             </div>
             if props.expanded {
@@ -406,40 +409,70 @@ pub(crate) struct FolderMenuProps {
     pub(crate) test: AttrValue,
     pub(crate) folder: AttrValue,
     pub(crate) at: (f64, f64),
-    /// What removing the folder does to what is filed in it, which differs
-    /// with what is filed.
-    pub(crate) remove_hint: AttrValue,
+    /// Whether nothing is filed in the folder, which is the only way it can
+    /// be removed.
+    pub(crate) empty: bool,
     pub(crate) onrename: Callback<()>,
     pub(crate) onremove: Callback<()>,
     pub(crate) onclose: Callback<()>,
 }
 
-/// **What can be done to one folder.** Removing it unfiles what is in it
-/// rather than removing that too, so it is not behind a warning.
+/// **What can be done to one folder.** Only an empty folder can be removed,
+/// so removing one never moves or loses what is filed; it still asks first,
+/// as every removal does.
 #[function_component]
 pub(crate) fn FolderMenu(props: &FolderMenuProps) -> Html {
     let l10n = use_ctx::<L10n>();
     let test = &props.test;
+    let confirming = use_state(|| false);
+    let remove_anchor = use_node_ref();
 
     let onrename = {
         let onrename = props.onrename.clone();
         Callback::from(move |_: MouseEvent| onrename.emit(()))
     };
 
-    let onremove = {
-        let onremove = props.onremove.clone();
-        Callback::from(move |_: MouseEvent| onremove.emit(()))
+    let onarm = {
+        let confirming = confirming.clone();
+        Callback::from(move |_: MouseEvent| confirming.set(true))
+    };
+
+    let onconfirm = props.onremove.clone();
+
+    let oncancel = {
+        let confirming = confirming.clone();
+        Callback::from(move |()| confirming.set(false))
+    };
+
+    let remove_hint = if props.empty {
+        l10n.text("folder-remove-hint")
+    } else {
+        l10n.text("folder-remove-not-empty")
     };
 
     html! {
-        <ContextMenu icon="folder" restore_focus=true at={Some(props.at)} on_close={props.onclose.clone()} prompt={props.folder.clone()}>
-            <MenuItem test={AttrValue::from(format!("{test}-rename-folder"))} onclick={onrename}>
-                <icon name="pencil" class="menu-glyph" aria-hidden="true" />{l10n.text("folder-rename")}
-            </MenuItem>
-            <MenuItem test={AttrValue::from(format!("{test}-remove-folder"))} title={props.remove_hint.clone()} onclick={onremove}>
-                <icon name="folder-minus" class="menu-glyph" aria-hidden="true" />{l10n.text("folder-remove")}
-            </MenuItem>
-        </ContextMenu>
+        <>
+            <ContextMenu icon="folder" restore_focus=true at={Some(props.at)} on_close={props.onclose.clone()} prompt={props.folder.clone()}>
+                <MenuItem test={AttrValue::from(format!("{test}-rename-folder"))} title={l10n.text("folder-rename-hint")} onclick={onrename}>
+                    <icon name="pencil" class="menu-glyph" aria-hidden="true" />{l10n.text("folder-rename")}
+                </MenuItem>
+                <MenuItem node_ref={remove_anchor.clone()} danger=true opens=true disabled={!props.empty} test={AttrValue::from(format!("{test}-remove-folder"))} title={remove_hint} onclick={onarm}>
+                    <icon name="folder-minus" class="menu-glyph danger" aria-hidden="true" />{l10n.text("folder-remove")}
+                </MenuItem>
+            </ContextMenu>
+            if *confirming && props.empty {
+                <Confirm
+                    icon="folder-minus"
+                    prompt={l10n.msg("folder-remove-prompt", &args([("folder", props.folder.to_string())]))}
+                    cost={l10n.text("folder-remove-cost")}
+                    action={l10n.text("folder-remove")}
+                    anchor={remove_anchor}
+                    {onconfirm}
+                    {oncancel}
+                    test={AttrValue::from(format!("{test}-remove-folder-confirm"))}
+                />
+            }
+        </>
     }
 }
 

@@ -1790,6 +1790,7 @@ struct GlobalState {
     recording_operations_changed: Rc<Topic<()>>,
     library_scan: RefCell<api::LibraryScanEvent>,
     library_scan_changed: Rc<Topic<()>>,
+    library_folders_changed: Rc<Topic<()>>,
     player_loading_changed: Rc<Topic<()>>,
     player_feed_changed: Rc<Topic<()>>,
     transport: RefCell<GlobalTransport>,
@@ -1947,6 +1948,7 @@ impl GlobalState {
             recording_operations_changed: Topic::new(),
             library_scan: RefCell::default(),
             library_scan_changed: Topic::new(),
+            library_folders_changed: Topic::new(),
             player_loading_changed: Topic::new(),
             player_feed_changed: Topic::new(),
             transport: RefCell::new(GlobalTransport::default()),
@@ -2111,6 +2113,16 @@ impl Global {
         *held = snapshot;
         drop(held);
         self.state.recording_operations_changed.emit(());
+    }
+
+    /// Heard when a folder in the takes folder is made, renamed or removed,
+    /// from this client or another.
+    pub(crate) fn on_library_folders(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.library_folders_changed.listen(callback)
+    }
+
+    pub(crate) fn library_folders_changed(&self) {
+        self.state.library_folders_changed.emit(());
     }
 
     pub(crate) fn on_library_scan(&self, callback: Callback<()>) -> Listener<()> {
