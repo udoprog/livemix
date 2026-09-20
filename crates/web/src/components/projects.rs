@@ -1225,16 +1225,13 @@ impl Component for Projects {
                             <icon name="x-mark" />
                         </button>
                     </header>
-                    if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() {
-                        {self.folder_editor(ctx)}
-                    }
                     <ExplorerNav test="projects" folder={self.folder.clone()} search={self.folder_search.clone()} folders={self.folders.clone()} onopen={link.callback(Msg::ToggleFolder)} onsearch={link.callback(Msg::SetFolderSearch)} />
                     <div class="projects-list" data-test="projects-list" data-rows="" onkeydown={onlistkey}>
                         if self.failed {
                             <p class="folder-empty" role="alert" data-test="projects-failed">{self.l10n.text("projects-load-failed")}</p>
                         } else if self.loading && self.projects.is_empty() {
                             <p class="folder-empty" role="status">{self.l10n.text("projects-loading")}</p>
-                        } else if self.projects.is_empty() && self.folders.is_empty() {
+                        } else if self.projects.is_empty() && self.folders.is_empty() && !self.creating_folder {
                             <p class="folder-empty" data-test="projects-none">{self.l10n.text("projects-none")}</p>
                         } else {
                             {self.folders_view(ctx)}

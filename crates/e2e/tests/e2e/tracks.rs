@@ -3864,6 +3864,35 @@ pub async fn an_empty_project_folder_is_kept_by_the_desk(
     Ok(())
 }
 
+/// **The first Projects folder is made from an otherwise empty list.** The
+/// header action must reveal its editor even though there is no existing
+/// folder row to carry it.
+#[tracing::instrument(skip_all)]
+pub async fn an_empty_projects_list_creates_its_first_folder(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const NEW_FOLDER: &str = "[data-test='projects-new-folder-action']";
+    const NEW_FOLDER_FIELD: &str = "[data-test='projects-new-folder']";
+    const CREATE_FOLDER: &str = "[data-test='projects-create-folder']";
+    const FIRST_FOLDER: &str = "[data-folder='First folder']";
+
+    one_lane(driver).await?;
+    open_projects(driver).await?;
+    driver.wait_count(PROJECT_NONE, 1).await?;
+    driver.find_one_by(NEW_FOLDER).await?.click().await?;
+    driver
+        .find_one_by(NEW_FOLDER_FIELD)
+        .await?
+        .send_keys("First folder")
+        .await?;
+    driver.find_one_by(CREATE_FOLDER).await?.click().await?;
+    driver.wait_count(FIRST_FOLDER, 1).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **A project folder is made inside the current project folder**, from that
 /// folder's own heading.  The explorer then stays in the parent so its child
 /// is visible there.

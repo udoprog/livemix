@@ -653,6 +653,7 @@ e2e::harness! {
         projects_are_filed_in_folders,
         projects_explorer_state_reaches_other_clients,
         an_empty_project_folder_is_kept_by_the_desk,
+        an_empty_projects_list_creates_its_first_folder,
         a_project_folder_is_made_inside_a_project_folder,
         projects_answer_the_keyboard_like_a_file_manager,
         several_projects_are_selected_and_acted_on_together,
