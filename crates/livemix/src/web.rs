@@ -1443,6 +1443,9 @@ async fn handler(
 
                     server.broadcast(api::StateEvent::ProjectUpdated(listed))?;
                 }
+                ClientEvent::ProjectFoldersChanged => {
+                    server.broadcast(api::StateEvent::ProjectFolders)?;
+                }
                 ClientEvent::ProjectRemoved(project_id) => {
                     server.broadcast(api::StateEvent::ProjectRemoved(
                         api::ProjectRemovedEvent { project_id },
@@ -3369,6 +3372,7 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::ProjectsResponse {
                     projects: shared.listed_projects(),
+                    folders: shared.listed_project_folders(),
                 });
             }
             api::Request::SaveProject => {
@@ -3444,6 +3448,33 @@ impl ws::Handler for MyHandler {
                 }
 
                 outgoing.write(api::ProjectResponse::from(shared.new_project()));
+            }
+            api::Request::CreateProjectFolder => {
+                let Some(request) = incoming.read::<api::CreateProjectFolderRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(api::ProjectFolderResponse::from(
+                    shared.create_project_folder(&request.folder),
+                ));
+            }
+            api::Request::RenameProjectFolder => {
+                let Some(request) = incoming.read::<api::RenameProjectFolderRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(api::ProjectFolderResponse::from(
+                    shared.rename_project_folder(&request.folder, &request.name),
+                ));
+            }
+            api::Request::RemoveProjectFolder => {
+                let Some(request) = incoming.read::<api::RemoveProjectFolderRequest>() else {
+                    return Ok(());
+                };
+
+                outgoing.write(api::ProjectFolderResponse::from(
+                    shared.remove_project_folder(&request.folder),
+                ));
             }
             api::Request::RevealRetiredTakes => {
                 if incoming.read::<api::RevealRetiredTakesRequest>().is_none() {

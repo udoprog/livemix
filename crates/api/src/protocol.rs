@@ -2488,6 +2488,8 @@ pub enum StateEvent {
     ProjectRemoved(ProjectRemovedEvent),
     #[musli(Text, name = "current-project-updated")]
     CurrentProjectUpdated(CurrentProjectEvent),
+    #[musli(Text, name = "project-folders")]
+    ProjectFolders,
 }
 
 impl StateEvent {
@@ -2554,6 +2556,7 @@ impl StateEvent {
             StateEvent::ProjectUpdated(_) => "project-updated",
             StateEvent::ProjectRemoved(_) => "project-removed",
             StateEvent::CurrentProjectUpdated(_) => "current-project-updated",
+            StateEvent::ProjectFolders => "project-folders",
         }
     }
 }
@@ -3553,6 +3556,10 @@ pub struct ProjectsRequest;
 #[derive(Debug, Encode, Decode)]
 pub struct ProjectsResponse {
     pub projects: Vec<LibraryProject>,
+    /// Every folder the desk keeps, in order and once each, the empty ones
+    /// among them. A folder outlives what is filed in it, so this is the list
+    /// the window draws and not something read back off `projects`.
+    pub folders: Vec<String>,
 }
 
 /// **Save what is on the timeline right now under `name`.** Saving under a name
@@ -3591,12 +3598,79 @@ pub struct RemoveProjectRequest {
 }
 
 /// **File a project under a folder**, or under none with an empty one. A
-/// folder is only a name the projects filed in it share: there is nothing to
-/// make first, and a folder nothing is filed in is not kept.
+/// folder the desk has not heard of is made by filing something into it, so
+/// this does not have to be preceded by a [`CreateProjectFolderRequest`];
+/// filing the last project out of a folder leaves the folder behind.
 #[derive(Debug, Encode, Decode)]
 pub struct FileProjectRequest {
     pub project_id: ProjectId,
     pub folder: String,
+}
+
+/// **Make a project folder with nothing in it.** The folder is the desk's
+/// from then on: it is sent to every client and survives a restart, so a
+/// second window and a reopened one both see it.
+#[derive(Debug, Encode, Decode)]
+pub struct CreateProjectFolderRequest {
+    pub folder: String,
+}
+
+/// Call the project folder `folder` `name` instead, taking every project
+/// filed in it along.
+#[derive(Debug, Encode, Decode)]
+pub struct RenameProjectFolderRequest {
+    pub folder: String,
+    pub name: String,
+}
+
+/// **Forget a project folder.** Only an empty one: the projects filed in a
+/// folder are not moved or deleted on its behalf.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveProjectFolderRequest {
+    pub folder: String,
+}
+
+/// Why the desk would not make, rename or remove a project folder.
+///
+/// Separate from [`ProjectRefusal`] because a folder can be refused for a
+/// reason a project cannot: there is only ever one folder of a given name,
+/// and filing is what makes a folder rather than a thing done to one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum ProjectFolderRefusal {
+    /// The name was blank once trimmed, and a folder with no name at all
+    /// cannot be told from the projects filed in none.
+    Empty,
+    /// A folder of that name is already there.
+    Exists,
+    /// No folder of that name is there any more -- another window removed or
+    /// renamed it since this list was drawn.
+    Missing,
+    /// Projects are still filed in the folder, so removing it would leave
+    /// them filed in a folder that is not there.
+    NotEmpty,
+}
+
+/// Whether a project folder change was made, and why not when it was not.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct ProjectFolderResponse {
+    pub ok: bool,
+    pub refusal: Option<ProjectFolderRefusal>,
+}
+
+impl From<Result<(), ProjectFolderRefusal>> for ProjectFolderResponse {
+    fn from(result: Result<(), ProjectFolderRefusal>) -> Self {
+        match result {
+            Ok(()) => Self {
+                ok: true,
+                refusal: None,
+            },
+            Err(refusal) => Self {
+                ok: false,
+                refusal: Some(refusal),
+            },
+        }
+    }
 }
 
 /// **Clear the timeline for a new project**, leaving the saved projects and

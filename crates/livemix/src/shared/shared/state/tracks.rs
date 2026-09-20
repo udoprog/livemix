@@ -4261,7 +4261,154 @@ impl<'a> SharedState<'a> {
             project.folder = folder.to_owned();
         }
 
+        // Filing into a folder is one of the two ways a folder comes to
+        // exist, so that dragging a project onto a name is not two requests.
+        // The folder it left stays: nothing said to forget it.
+        let made =
+            !folder.is_empty() && self.inner.project_folders.lock().insert(folder.to_owned());
+
         self.notify(ClientEvent::ProjectUpdated(project_id));
+
+        if made {
+            self.notify(ClientEvent::ProjectFoldersChanged);
+        }
+
+        Ok(())
+    }
+
+    /// **Every folder projects are filed under**, once each and in order.
+    ///
+    /// The folders the desk keeps, plus any a project names that is somehow
+    /// not among them -- a project is never drawn outside the list, so the
+    /// list answers for every project there is.
+    pub(crate) fn listed_project_folders(&self) -> Vec<String> {
+        let mut folders = self.inner.project_folders.lock().clone();
+
+        for project in self.inner.projects.lock().values() {
+            if !project.folder.is_empty() {
+                folders.insert(project.folder.clone());
+            }
+        }
+
+        folders.into_iter().collect()
+    }
+
+    /// Whether nothing is filed in `folder` and no folder is kept inside it.
+    fn project_folder_is_empty(&self, folder: &str) -> bool {
+        let inside = format!("{folder}/");
+
+        let filed = self
+            .inner
+            .projects
+            .lock()
+            .values()
+            .any(|p| p.folder == folder || p.folder.starts_with(&inside));
+
+        !filed
+            && !self
+                .inner
+                .project_folders
+                .lock()
+                .iter()
+                .any(|kept| kept.starts_with(&inside))
+    }
+
+    /// **Make a project folder with nothing filed in it**, which the desk
+    /// keeps until it is removed.
+    pub(crate) fn create_project_folder(
+        &self,
+        folder: &str,
+    ) -> Result<(), api::ProjectFolderRefusal> {
+        let folder = folder.trim();
+
+        if folder.is_empty() {
+            return Err(api::ProjectFolderRefusal::Empty);
+        }
+
+        if !self.inner.project_folders.lock().insert(folder.to_owned()) {
+            return Err(api::ProjectFolderRefusal::Exists);
+        }
+
+        self.notify(ClientEvent::ProjectFoldersChanged);
+        Ok(())
+    }
+
+    /// **Call a project folder something else**, taking every project filed
+    /// in it along.
+    pub(crate) fn rename_project_folder(
+        &self,
+        folder: &str,
+        name: &str,
+    ) -> Result<(), api::ProjectFolderRefusal> {
+        let folder = folder.trim();
+        let name = name.trim();
+
+        if name.is_empty() {
+            return Err(api::ProjectFolderRefusal::Empty);
+        }
+
+        {
+            let mut folders = self.inner.project_folders.lock();
+
+            if !folders.contains(folder) {
+                return Err(api::ProjectFolderRefusal::Missing);
+            }
+
+            if folder != name && folders.contains(name) {
+                return Err(api::ProjectFolderRefusal::Exists);
+            }
+
+            if folder == name {
+                return Ok(());
+            }
+
+            folders.remove(folder);
+            folders.insert(name.to_owned());
+        }
+
+        let refiled = {
+            let mut projects = self.inner.projects.lock();
+            let mut refiled = Vec::new();
+
+            for project in projects.values_mut() {
+                if project.folder == folder {
+                    project.folder = name.to_owned();
+                    refiled.push(project.id);
+                }
+            }
+
+            refiled
+        };
+
+        for project_id in refiled {
+            self.notify(ClientEvent::ProjectUpdated(project_id));
+        }
+
+        self.notify(ClientEvent::ProjectFoldersChanged);
+        Ok(())
+    }
+
+    /// **Forget a project folder**, which is only ever an empty one: the
+    /// projects filed in a folder are not moved or deleted on its behalf.
+    pub(crate) fn remove_project_folder(
+        &self,
+        folder: &str,
+    ) -> Result<(), api::ProjectFolderRefusal> {
+        let folder = folder.trim();
+
+        if !self.inner.project_folders.lock().contains(folder) {
+            return Err(api::ProjectFolderRefusal::Missing);
+        }
+
+        if !self.project_folder_is_empty(folder) {
+            return Err(api::ProjectFolderRefusal::NotEmpty);
+        }
+
+        if !self.inner.project_folders.lock().remove(folder) {
+            return Err(api::ProjectFolderRefusal::Missing);
+        }
+
+        self.notify(ClientEvent::ProjectFoldersChanged);
         Ok(())
     }
 

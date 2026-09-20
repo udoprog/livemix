@@ -150,6 +150,8 @@ pub enum ClientEvent {
     LibraryFoldersChanged,
     ProjectUpdated(ProjectId),
     ProjectRemoved(ProjectId),
+    /// A folder projects are filed under was made, renamed or removed.
+    ProjectFoldersChanged,
     CurrentProjectChanged,
     TransportChanged,
 }

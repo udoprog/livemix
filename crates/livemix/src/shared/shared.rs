@@ -263,6 +263,7 @@ impl Shared {
                         .map(|p| (p.id, p.to_shared()))
                         .collect(),
                 ),
+                project_folders: Mutex::new(config.project_folders.clone()),
                 // Only a project the desk still has: one removed while this was
                 // down is nothing to name, and dropping it here keeps that out
                 // of every reader rather than in each one.
@@ -1425,6 +1426,14 @@ pub(super) struct Inner {
     /// than inside them: a project is a copy of that state and never a part of
     /// it.
     projects: Mutex<BTreeMap<ProjectId, Project>>,
+    /// **Every folder projects are filed under**, the ones nothing is filed
+    /// in among them.
+    ///
+    /// A folder is kept in its own right rather than read back off the
+    /// projects filed in it, because the two folders worth having are the
+    /// ones that would not survive that: one made to file something into
+    /// later, and one whose last project has just been filed elsewhere.
+    project_folders: Mutex<BTreeSet<String>>,
     /// **Which project the timeline came from**, so the desk can say where it
     /// is and save back over it without being told a name.
     ///

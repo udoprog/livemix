@@ -581,3 +581,15 @@ CREATE TABLE project_snippet_config (
     value TEXT NOT NULL CHECK (json_valid(value)),
     PRIMARY KEY (project_id, snippet_id, key)
 ) STRICT;
+
+-- A folder projects are filed under.
+--
+-- A folder is a name and nothing else, so its name is its row. It is kept here
+-- rather than read back off the projects filed in it because a folder made to
+-- file something into later holds nothing yet, and a folder whose last project
+-- was filed elsewhere still holds nothing -- both would be gone the moment the
+-- window that made them closed. `project_config`'s `folder` key still says
+-- which folder a project is in; this table says which folders there are.
+CREATE TABLE project_folders (
+    name TEXT PRIMARY KEY
+) STRICT;

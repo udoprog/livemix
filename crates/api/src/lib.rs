@@ -991,6 +991,24 @@ api::define! {
         type Response<'de> = ProjectResponse;
     }
 
+    pub type CreateProjectFolder;
+    impl Endpoint for CreateProjectFolder {
+        impl Request for CreateProjectFolderRequest;
+        type Response<'de> = ProjectFolderResponse;
+    }
+
+    pub type RenameProjectFolder;
+    impl Endpoint for RenameProjectFolder {
+        impl Request for RenameProjectFolderRequest;
+        type Response<'de> = ProjectFolderResponse;
+    }
+
+    pub type RemoveProjectFolder;
+    impl Endpoint for RemoveProjectFolder {
+        impl Request for RemoveProjectFolderRequest;
+        type Response<'de> = ProjectFolderResponse;
+    }
+
 }
 
 macro_rules! id {

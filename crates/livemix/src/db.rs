@@ -167,6 +167,8 @@ struct Read {
     select_projects: TypedStatement<(), (ProjectId,)>,
     #[sql = "SELECT project_id, key, value FROM project_config"]
     select_project_config: TypedStatement<(), (ProjectId, ConfigKey, String)>,
+    #[sql = "SELECT name FROM project_folders"]
+    select_project_folders: TypedStatement<(), (String,)>,
     #[sql = "SELECT project_id, id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id FROM project_tracks"]
     select_project_tracks: TypedStatement<
         (),
@@ -425,6 +427,10 @@ struct Write {
     upsert_project_config: TypedStatement<(ProjectId, ConfigKey, String), ()>,
     #[sql = "DELETE FROM projects WHERE id = ?"]
     delete_project: TypedStatement<(ProjectId,), ()>,
+    #[sql = "INSERT INTO project_folders (name) VALUES (?) ON CONFLICT(name) DO NOTHING"]
+    insert_project_folder: TypedStatement<(String,), ()>,
+    #[sql = "DELETE FROM project_folders"]
+    delete_project_folders: TypedStatement<(), ()>,
     #[sql = "DELETE FROM project_tracks WHERE project_id = ?"]
     delete_project_tracks: TypedStatement<(ProjectId,), ()>,
     #[sql = "DELETE FROM project_track_config WHERE project_id = ?"]
@@ -651,6 +657,12 @@ enum Op {
         tracks: Vec<ProjectTrackRow>,
     },
     RemoveProject(ProjectId),
+    /// **Every project folder, written whole.** The set is a handful of names
+    /// with nothing else about them, so a change to it is cheaper to write
+    /// out than to reconcile row by row.
+    ReplaceProjectFolders {
+        folders: Vec<String>,
+    },
     ReplaceRecordingHistory {
         id: RecordingId,
         entries: Vec<api::RecordingHistoryEntry>,
@@ -695,6 +707,7 @@ enum Key {
     Recording(RecordingId),
     Snippet(SnippetId),
     Project(ProjectId),
+    ProjectFolders,
     History,
 }
 
@@ -790,6 +803,7 @@ impl Pending {
                 ClientEvent::HistoryChanged => (Key::History, Tense::Present),
                 ClientEvent::RecordingUpdated(id) => (Key::Recording(id), Tense::Present),
                 ClientEvent::RecordingRemoved(id) => (Key::Recording(id), Tense::Removed),
+                ClientEvent::ProjectFoldersChanged => (Key::ProjectFolders, Tense::Present),
                 ClientEvent::ProjectUpdated(id) => (Key::Project(id), Tense::Present),
                 ClientEvent::ProjectRemoved(id) => (Key::Project(id), Tense::Removed),
                 ClientEvent::CurrentProjectChanged
@@ -1762,6 +1776,9 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                 project_ops(project, ops);
             }
         }
+        Key::ProjectFolders => ops.push(Op::ReplaceProjectFolders {
+            folders: state.listed_project_folders(),
+        }),
     }
 }
 
@@ -1795,6 +1812,7 @@ fn removed_ops(key: Key, ops: &mut Vec<Op>) {
         Key::Project(id) => ops.push(Op::RemoveProject(id)),
         Key::PortConfig(id, key) => ops.push(Op::RemovePortConfig { id, key }),
         Key::SessionConfig(..)
+        | Key::ProjectFolders
         | Key::PortOrder
         | Key::BusConfig(..)
         | Key::BusOrder
@@ -2342,6 +2360,13 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 w.upsert_project_config
                     .execute((id, key, json_value(&value)))?;
             }
+            Op::ReplaceProjectFolders { folders } => {
+                w.delete_project_folders.execute(())?;
+
+                for folder in folders {
+                    w.insert_project_folder.execute((folder,))?;
+                }
+            }
             Op::ReplaceProjectTracks { id, tracks } => {
                 w.delete_project_snippet_config.execute((id,))?;
                 w.delete_project_snippets.execute((id,))?;
@@ -2421,6 +2446,7 @@ fn op_name(op: &Op) -> &'static str {
         Op::UpsertProject { .. } => "UpsertProject",
         Op::UpsertProjectConfig { .. } => "UpsertProjectConfig",
         Op::ReplaceProjectTracks { .. } => "ReplaceProjectTracks",
+        Op::ReplaceProjectFolders { .. } => "ReplaceProjectFolders",
         Op::RemoveProject(..) => "RemoveProject",
         Op::UpsertConfig { .. } => "UpsertConfig",
         Op::UpsertCache { .. } => "UpsertCache",
@@ -3665,9 +3691,17 @@ fn load_all(r: &mut Read) -> Result<Config> {
         }
     }
 
+    let mut project_folders = BTreeSet::new();
+    let mut q = r.select_project_folders.query()?;
+
+    while let Some((name,)) = q.next()? {
+        project_folders.insert(name);
+    }
+
     Ok(Config {
         recordings,
         projects,
+        project_folders,
         config: app_config,
         sessions,
         session_config,
