@@ -25,7 +25,10 @@ use crate::ui::{ContextMenu, MenuItem, walk_rows};
 /// already has, and not the name of another folder.
 pub(crate) fn valid_folder_name(name: &str, previous: Option<&str>, folders: &[String]) -> bool {
     let name = name.trim();
-    !name.is_empty() && previous != Some(name) && !folders.iter().any(|folder| folder == name)
+    !name.is_empty()
+        && name.split('/').all(|part| !part.trim().is_empty())
+        && previous != Some(name)
+        && !folders.iter().any(|folder| folder == name)
 }
 
 /// **What a folder is called on its own heading**: the last part of its
@@ -566,6 +569,9 @@ mod tests {
             Some("Session one"),
             &folders
         ));
+        assert!(valid_folder_name("Gigs/Winter", None, &folders));
+        assert!(!valid_folder_name("Gigs/", None, &folders));
+        assert!(!valid_folder_name("Gigs//Winter", None, &folders));
     }
 
     #[test]
