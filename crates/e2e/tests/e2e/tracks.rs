@@ -3644,6 +3644,100 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     Ok(())
 }
 
+/// **A project folder with nothing in it is the desk's, not the window's.**
+///
+/// The folder is made in one window and looked for in a second one, then
+/// after the window is put away and opened again -- the two ways a folder
+/// that lived only in the window that made it used to disappear. Filing the
+/// one project in and straight back out leaves the folder where it is:
+/// somebody who empties a folder has not asked for it to go. Removing it is
+/// the only thing that does, and that is kept too.
+#[tracing::instrument(skip_all)]
+pub async fn an_empty_project_folder_is_kept_by_the_desk(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const NEW_FOLDER: &str = "[data-test='projects-new-folder-action']";
+    const NEW_FOLDER_FIELD: &str = "[data-test='projects-new-folder']";
+    const CREATE_FOLDER: &str = "[data-test='projects-create-folder']";
+    const FOLDER_ITEM: &str = "[data-test='projects-folder-item']";
+    const FOLDER_MENU: &str = "[data-test='projects-folder-menu']";
+    const REMOVE_FOLDER: &str = "[data-test='projects-remove-folder']";
+    const SPARE: &str = "[data-folder='Spare']";
+
+    let spare_holds = format!("{SPARE} {PROJECT_CARD}");
+
+    one_lane(driver).await?;
+    save_project_as(driver, "Early set").await?;
+
+    open_projects(driver).await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
+    driver.wait_count(FOLDER_ITEM, 1).await?;
+
+    driver.find_one_by(NEW_FOLDER).await?.click().await?;
+    driver
+        .find_one_by(NEW_FOLDER_FIELD)
+        .await?
+        .send_keys("Spare")
+        .await?;
+    driver.find_one_by(CREATE_FOLDER).await?.click().await?;
+    driver.wait_count(SPARE, 1).await?;
+    driver.wait_count(&spare_holds, 0).await?;
+
+    driver
+        .in_new_tab("tracks", async || {
+            open_projects(driver).await?;
+            driver.wait_count(SPARE, 1).await?;
+            driver.wait_count(&spare_holds, 0).await?;
+            close_projects(driver).await?;
+            Ok(())
+        })
+        .await?;
+
+    close_projects(driver).await?;
+    open_projects(driver).await?;
+    driver.wait_count(SPARE, 1).await?;
+
+    // In and straight back out: the folder is empty again and still there.
+    let row = project_row(driver, "Early set").await?;
+    let project = driver.find_nth(PROJECT_NAME, row).await?;
+    let spare = driver.find_one_by(SPARE).await?;
+    driver.drag_onto(&project, &spare).await?;
+    driver.wait_count(&spare_holds, 1).await?;
+
+    let row = project_row(driver, "Early set").await?;
+    let project = driver.find_nth(PROJECT_NAME, row).await?;
+    let unfiled = driver.find_one_by("[data-folder='']").await?;
+    driver.drag_onto(&project, &unfiled).await?;
+    driver
+        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 1)
+        .await?;
+    driver.wait_count(SPARE, 1).await?;
+    driver.wait_count(&spare_holds, 0).await?;
+
+    close_projects(driver).await?;
+    open_projects(driver).await?;
+    driver.wait_count(SPARE, 1).await?;
+    driver.wait_count(&spare_holds, 0).await?;
+
+    driver
+        .press_nth(&format!("{SPARE} {FOLDER_MENU}"), 0)
+        .await?;
+    driver.press_nth(REMOVE_FOLDER, 0).await?;
+    driver
+        .press_nth("[data-test='projects-remove-folder-confirm']", 0)
+        .await?;
+    driver.wait_count(SPARE, 0).await?;
+
+    close_projects(driver).await?;
+    open_projects(driver).await?;
+    driver.wait_count(FOLDER_ITEM, 1).await?;
+    driver.wait_count(SPARE, 0).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **The projects window answers the keyboard the way a file manager
 /// does.** The arrow keys walk the projects and the folder headings, Home and
 /// End go to either end, Left goes up to a project's folder and Left and
