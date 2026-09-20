@@ -1378,6 +1378,9 @@ pub async fn the_library_answers_the_keyboard_like_a_file_manager(
     session: &mut Session,
 ) -> Result<()> {
     const ROW: &str = "[data-test='library-row']";
+    const REMOVE_CONFIRM: &str = "[data-test='library-remove-confirm']";
+    const DELETE: &str = "[data-test='library-delete']";
+    const DELETE_CONFIRM: &str = "[data-test='library-delete-confirm']";
 
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
@@ -1460,15 +1463,26 @@ pub async fn the_library_answers_the_keyboard_like_a_file_manager(
 
     driver.find_one_by(&row(&ids[0])).await?.focus().await?;
     driver.press_key(Key::Delete).await?;
-    driver
-        .wait_count("[data-test='library-remove-confirm']", 1)
-        .await?;
+    driver.wait_count(REMOVE_CONFIRM, 1).await?;
+    driver.find_one_by(REMOVE_CONFIRM).await?.focus().await?;
+    focused("data-test", "library-remove-confirm").await?;
     driver.press_key(Key::Escape).await?;
-    driver
-        .wait_count("[data-test='library-remove-confirm']", 0)
-        .await?;
+    driver.wait_count(REMOVE_CONFIRM, 0).await?;
     driver.wait_count(ROW, 2).await?;
     focused("data-recording-id", &ids[0]).await?;
+
+    driver.press_key_on(&row(&ids[1]), "ContextMenu").await?;
+    driver.wait_count(DELETE, 1).await?;
+    driver.find_one_by(DELETE).await?.focus().await?;
+    driver.press_key(Key::Enter).await?;
+    driver.wait_count(DELETE_CONFIRM, 1).await?;
+    driver.wait_count(DELETE, 0).await?;
+    driver.find_one_by(DELETE_CONFIRM).await?.focus().await?;
+    focused("data-test", "library-delete-confirm").await?;
+    driver.press_key_on(DELETE_CONFIRM, "Escape").await?;
+    driver.wait_count(DELETE_CONFIRM, 0).await?;
+    driver.wait_count(ROW, 2).await?;
+    focused("data-recording-id", &ids[1]).await?;
 
     ensure!(driver.error_seen().await?.is_none());
     Ok(())

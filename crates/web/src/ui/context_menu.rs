@@ -65,6 +65,7 @@ pub(crate) struct ContextMenu {
     pointer: NodeRef,
     placed: Option<(f64, f64, f64, f64)>,
     homes: Vec<web_sys::Element>,
+    home_anchor: Option<NodeRef>,
     errors: ErrorSink,
     portal: PortalHost,
 }
@@ -100,22 +101,25 @@ impl Component for ContextMenu {
             keydown
         });
 
-        let homes = ctx
-            .props()
-            .restore_focus
-            .then(|| document().and_then(|document| document.active_element()))
-            .flatten()
-            .map(|active| {
-                let mut homes = vec![active.clone()];
-                homes.extend(
-                    active
-                        .parent_element()
-                        .map(|p| homes_of(&p))
-                        .unwrap_or_default(),
-                );
-                homes
-            })
-            .unwrap_or_default();
+        let homes = if ctx.props().restore_focus {
+            let homes = document()
+                .and_then(|document| document.active_element())
+                .map(|active| {
+                    let mut homes = vec![active.clone()];
+                    homes.extend(
+                        active
+                            .parent_element()
+                            .map(|p| homes_of(&p))
+                            .unwrap_or_default(),
+                    );
+                    homes
+                })
+                .unwrap_or_default();
+
+            homes
+        } else {
+            Vec::new()
+        };
 
         Self {
             keydown,
@@ -123,14 +127,26 @@ impl Component for ContextMenu {
             pointer: NodeRef::default(),
             placed: None,
             homes,
+            home_anchor: ctx
+                .props()
+                .restore_focus
+                .then(|| ctx.props().anchor.clone()),
             errors,
             portal,
         }
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
-        if !self.homes.is_empty() {
-            refocus_later(std::mem::take(&mut self.homes));
+        let homes = self
+            .home_anchor
+            .as_ref()
+            .and_then(|anchor| anchor.cast::<Element>())
+            .map(|anchor| homes_of(&anchor))
+            .filter(|homes| !homes.is_empty())
+            .unwrap_or_else(|| std::mem::take(&mut self.homes));
+
+        if !homes.is_empty() {
+            refocus_later(homes);
         }
 
         let (Some(keydown), Some(document)) = (self.keydown.take(), document()) else {
@@ -212,6 +228,15 @@ impl Component for ContextMenu {
         });
 
         let swallow = Callback::from(|e: PointerEvent| e.stop_propagation());
+        let dismiss_key = ctx.link().batch_callback(|e: KeyboardEvent| {
+            if e.key() == "Escape" {
+                e.prevent_default();
+                e.stop_propagation();
+                Some(Msg::Dismiss)
+            } else {
+                None
+            }
+        });
 
         let list = html! {
             <menu
@@ -219,6 +244,7 @@ impl Component for ContextMenu {
                 data-test={props.test.clone()}
                 ref={self.menu.clone()}
                 onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
+                onkeydown={dismiss_key}
             >
                 if let Some(prompt) = &props.prompt {
                     <menu-header>

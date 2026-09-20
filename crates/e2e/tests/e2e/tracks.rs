@@ -3942,6 +3942,12 @@ pub async fn projects_answer_the_keyboard_like_a_file_manager(
     driver.find_one_by(&row(&ids[0])).await?.focus().await?;
     driver.press_key(Key::Delete).await?;
     driver.wait_count(PROJECT_REMOVE_CONFIRM, 1).await?;
+    driver
+        .find_one_by(PROJECT_REMOVE_CONFIRM)
+        .await?
+        .focus()
+        .await?;
+    focused("data-test", "project-remove-confirm").await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count(PROJECT_REMOVE_CONFIRM, 0).await?;
     driver.wait_count(PROJECT_CARD, 2).await?;
@@ -3949,9 +3955,16 @@ pub async fn projects_answer_the_keyboard_like_a_file_manager(
 
     driver.press_key(Key::Enter).await?;
     driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
+    driver
+        .find_one_by(PROJECT_OPEN_CONFIRM)
+        .await?
+        .focus()
+        .await?;
+    focused("data-test", "project-open-confirm").await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count(PROJECT_OPEN_CONFIRM, 0).await?;
     driver.wait_count(PROJECTS, 1).await?;
+    focused("data-project-id", &ids[0]).await?;
 
     ensure!(driver.error_seen().await?.is_none());
     Ok(())
