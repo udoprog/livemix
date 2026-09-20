@@ -1674,7 +1674,12 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
     driver.wait_count(SELECTED, 3).await?;
 
     // Carrying one of them carries all three.
-    let recording = driver.find_one_by(&name(0)).await?;
+    let recording = driver
+        .find_one_by(&format!(
+            "{} [data-test='library-recording-playback']",
+            row(0)
+        ))
+        .await?;
     let folder = driver.find_one_by("[data-folder='Set two']").await?;
     driver.drag_onto(&recording, &folder).await?;
     driver.wait_count(ROW, 0).await?;
