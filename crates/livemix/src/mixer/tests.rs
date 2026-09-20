@@ -2403,6 +2403,39 @@ fn an_output_gain_trims_the_device_feed_and_not_the_meter() {
     );
 }
 
+/// **A recycled output slot starts centred.** Deleting a port clears the slot
+/// before the next port attaches its controls, so the smoother as well as its
+/// shared cell must not retain the departed strip's hard-left balance.
+#[test]
+fn a_recycled_output_slot_does_not_keep_its_balance() {
+    let mut rig = Rig::builder().output(Kind::Stereo).build();
+    let slot = rig.output_port(0, 0);
+
+    rig.set_balance(Target::Output(0), -1.0);
+    settle(&mut rig);
+
+    let output = &rig.mixer.outputs[slot];
+    assert_eq!(output.balance.value.current(), -1.0, "old balance settled");
+    assert!(
+        output.balance.control.is_some(),
+        "old balance cell attached"
+    );
+
+    crate::audio::control::remove_port(&mut rig.mixer, slot, Direction::Output);
+
+    let recycled = &rig.mixer.outputs[slot].balance;
+    assert_eq!(recycled.value.current(), 0.0, "recycled smoother centred");
+    assert_eq!(recycled.value.previous(), 0.0, "recycled ramp centred");
+    assert!(
+        recycled.value.is_settled(),
+        "recycled smoother has no old target"
+    );
+    assert!(
+        recycled.control.is_none(),
+        "recycled slot lost its old control"
+    );
+}
+
 /// **The output gain follows an output's effects.** A compressor makes the
 /// ordering observable: it changes a loud input but leaves the same signal
 /// after a -12 dB trim below its threshold. Applying the trim before the effect

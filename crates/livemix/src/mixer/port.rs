@@ -207,6 +207,7 @@ impl OutputPort {
         self.monitor = false;
         self.dynamics = Dynamics::default();
         self.output_gain = Trim::default();
+        self.balance = Balance::default();
         self.analysis.clear();
         self.inserts.clear();
         self.panic = Default::default();
