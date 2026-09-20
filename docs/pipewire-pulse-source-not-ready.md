@@ -37,13 +37,28 @@ found `livemix.desktop` and `livemix.voip` as running `Audio/Sink` nodes and
 `EnumPortConfig`, `PortConfig`, and `Props`; Pulse enumerated their ready
 formats at 48 kHz.
 
-For a bounded before/after comparison, an isolated desk used its own XDG data,
-config, state, cache, and SQLite database. Its fixed aggregate node was 165,
-with `state=running`, `node.always-process=true`, no `media.class`, and no node
-parameters. Twenty consecutive `pactl list sources short` plus `pactl list
-sinks short` requests produced 21 source and 20 sink warnings for the installed
-old node 104, and zero source or sink warnings for fixed node 165. The workload
-was read-only against the existing PipeWire services. The regression test
+For a bounded comparison, an isolated desk used its own XDG data, config,
+state, cache, and SQLite database. Its fixed aggregate node was 165, with
+`state=running`, `node.always-process=true`, no `media.class`, and no node
+parameters. The old node 104 was the installed user desk, so this is a paired
+old-live versus fixed-isolated comparison rather than two configurations of the
+same desk. The read-only workload was:
+
+```sh
+for i in {1..20}; do
+    pactl list sources short >/dev/null
+    pactl list sinks short >/dev/null
+done
+```
+
+It produced 21 source and 20 sink warnings for installed node 104, and zero
+source or sink warnings for fixed node 165. The regression test
 `audio::platform::pipewire::probe::the_mixer_requests_a_driver_even_without_native_links`
 asserts that the aggregate properties contain no `media.class`; it fails if
 `Audio/Duplex` is restored.
+
+The fixed code also passed the ignored real-daemon probe
+`a_virtual_instrument_moves_the_input_meter_without_native_links` under an
+isolated XDG environment. It starts the backend without hardware or native
+links and verifies virtual MIDI delivery, release, synth tail, meter movement,
+and decay, covering the aggregate node's `node.always-process` cycle path.
