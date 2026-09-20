@@ -31,7 +31,7 @@
 
 .library-list { flex: 1; min-height: 0; overflow: auto; }
 .library-browser { padding: $padding; }
-.library-recording-toggle {
+.library-recording-playback {
     display: flex;
     align-items: center;
     min-width: 0;
@@ -52,11 +52,11 @@
 .library-card-heading { display: flex; align-items: center; gap: $padding-sm; min-height: 3rem; padding: $padding-sm; }
 .library-card-heading:hover { background: $hover-background-color; border-radius: $border-radius-lg; }
 .btn.library-play { --icon-color: #{$primary-color}; border-radius: 50%; }
-.library-recording-toggle { align-self: stretch; gap: $padding; padding: 0 $padding-sm; }
+.library-recording-playback { align-self: stretch; gap: $padding; padding: 0 $padding-sm; }
 .library-recording-name { flex: 1; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-duration { font-variant-numeric: tabular-nums; color: $hint-color; font-size: $text-sm; }
 .library-recording-toggle > icon { color: $hint-color; width: 0.8rem; height: 0.8rem; }
-.library-recording-toggle[draggable=true] { cursor: grab; }
+.library-recording-playback[draggable=true] { cursor: grab; }
 .library-recording-details { user-select: text; }
 .library-more { color: $hint-color; }
 .library-recording-details {

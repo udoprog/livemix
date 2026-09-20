@@ -1260,7 +1260,7 @@ impl Library {
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
                 .is_some_and(|target| {
                     target
-                        .closest(".library-recording-details, .name-editor, .btn")
+                        .closest(".library-recording-details, .name-editor, .btn:not(.library-recording-toggle)")
                         .ok()
                         .flatten()
                         .is_some()
@@ -1370,12 +1370,14 @@ impl Library {
                             oncancel={link.callback(|()| Msg::BeginRename(None))}
                         />
                     } else {
-                        <button type="button" class="library-recording-toggle" data-test="library-recording-toggle" title={name.clone()} aria-description={drag_hint} draggable="true" {ondragstart} ondragend={Callback::from(|_: DragEvent| carry_recording(None))} aria-expanded={expanded.to_string()} onclick={link.batch_callback(move |event: MouseEvent| (!(event.ctrl_key() || event.meta_key() || event.shift_key())).then_some(Msg::ToggleRecording(id)))} onkeydown={press()}>
+                        <div class="library-recording-playback" data-test="library-recording-playback" title={name.clone()} aria-description={drag_hint} draggable="true" {ondragstart} ondragend={Callback::from(|_: DragEvent| carry_recording(None))}>
                             <span class="library-recording-name" data-test="library-recording-title">{name}</span>
                             if self.settling.contains(&id) {
                                 <icon name="arrow-path" class="library-spinner" data-test="library-settling" title={self.l10n.text("library-settling")} />
                             }
                             <span class="library-duration">{duration}</span>
+                        </div>
+                        <button type="button" class="btn library-recording-toggle" data-test="library-recording-toggle" title={self.l10n.text("library-recording-details")} aria-label={self.l10n.text("library-recording-details")} aria-expanded={expanded.to_string()} onclick={link.batch_callback(move |event: MouseEvent| (!(event.ctrl_key() || event.meta_key() || event.shift_key())).then_some(Msg::ToggleRecording(id)))} onkeydown={press()}>
                             <icon name={if expanded { "chevron-down" } else { "chevron-right" }} />
                         </button>
                     }

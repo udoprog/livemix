@@ -1674,6 +1674,8 @@ pub async fn a_library_recording_plays_in_the_take_player(
     session: &mut Session,
 ) -> Result<()> {
     const LIBRARY_ROW: &str = "[data-test='library-row']";
+    const LIBRARY_TOGGLE: &str = "[data-test='library-recording-toggle']";
+    const LIBRARY_PLAYBACK: &str = "[data-test='library-recording-playback']";
     const LIBRARY_USES: &str = "[data-test='library-uses']";
     const LIBRARY_PLAY: &str = "[data-test='library-play']";
     const PLAYER_NAME: &str = "[data-test='take-player-name']";
@@ -1704,6 +1706,12 @@ pub async fn a_library_recording_plays_in_the_take_player(
 
     driver.open_window("toolbar-library").await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver
+        .find_one_by(LIBRARY_TOGGLE)
+        .await?
+        .double_click()
+        .await?;
+    driver.wait_count(PLAYER_WINDOW, 0).await?;
     driver.expand_library_recordings().await?;
 
     let uses = driver.find_one_by(LIBRARY_USES).await?.text().await?;
@@ -1730,6 +1738,7 @@ pub async fn a_library_recording_plays_in_the_take_player(
             Ok(row.attr("data-file").await? == file)
         })
         .await?;
+    driver.wait_count(PLAYER_WINDOW, 0).await?;
 
     driver.delay_websocket_sends(1_500).await?;
     driver.press_nth(LIBRARY_PLAY, 0).await?;
@@ -1766,6 +1775,14 @@ pub async fn a_library_recording_plays_in_the_take_player(
     driver.stop_delaying_websocket_sends().await?;
 
     driver.wait_count(TAKE_PLAYER_WAVE_DRAWN, 1).await?;
+
+    close_player(driver).await?;
+    driver
+        .find_one_by(LIBRARY_PLAYBACK)
+        .await?
+        .double_click()
+        .await?;
+    driver.wait_count_from(PLAYER_WINDOW, 0, 1).await?;
 
     let shown = driver.find_one_by(PLAYER_NAME).await?.text().await?;
     ensure!(
