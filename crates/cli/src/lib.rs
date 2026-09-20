@@ -80,6 +80,7 @@ pub async fn control(url: &str, command: Command) -> Result<Option<String>> {
         .build();
 
     let handle = service.handle().clone();
+    let protocol = handle.on_broadcast::<api::Protocol>();
     let state = handle.on_broadcast::<api::State>();
 
     let driver = tokio::spawn(async move {
@@ -88,7 +89,7 @@ pub async fn control(url: &str, command: Command) -> Result<Option<String>> {
         }
     });
 
-    let result = talk(&handle, state, command).await;
+    let result = talk(&handle, protocol, state, command).await;
 
     handle.close();
     _ = driver.await;
@@ -99,6 +100,7 @@ pub async fn control(url: &str, command: Command) -> Result<Option<String>> {
 /// rather than one per way out.
 async fn talk(
     handle: &ws::Handle,
+    mut protocol: ws::Listener<api::Protocol>,
     state: ws::Listener<api::State>,
     command: Command,
 ) -> Result<Option<String>> {
@@ -107,6 +109,22 @@ async fn talk(
         .await
         .map_err(|error| anyhow!("{error}"))
         .context("Connecting to livemix")?;
+
+    let protocol = tokio::time::timeout(STATE_TIMEOUT, protocol.recv())
+        .await
+        .context("livemix did not identify its protocol")?
+        .ok_or_else(|| anyhow!("The connection closed before livemix identified its protocol"))?
+        .map_err(|error| anyhow!("{error}"))?
+        .decode_event()
+        .map_err(|error| anyhow!("{error}"))?;
+
+    if protocol.version != api::PROTOCOL_VERSION {
+        bail!(
+            "livemix speaks protocol version {}, but this livemixctl speaks version {}; update one side before sending controls",
+            protocol.version,
+            api::PROTOCOL_VERSION,
+        );
+    }
 
     let strips = tokio::time::timeout(STATE_TIMEOUT, Strips::collect(state))
         .await

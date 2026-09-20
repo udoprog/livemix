@@ -9,6 +9,8 @@ toolbar-format = Connection format: { $format }. Remove ?format=json from the br
 # Shown in place of the workspace until the server has stated both the machine
 # and the session this browser is looking through.
 loading = Loading...
+protocol-mismatch = This page needs to reload before it can safely control this desk.
+protocol-reload = Reload page
 toolbar-dsp-open = Audio processing times and health
 toolbar-dsp-tight = Slowest recent cycle: { $percent }% of { $budget }. Little headroom remains. Click for details.
 toolbar-dsp-over = Slowest recent cycle: { $percent }% of { $budget }. Processing missed its deadline. Increase the buffer size or reduce the processing load.

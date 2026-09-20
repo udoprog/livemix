@@ -2074,6 +2074,9 @@ async fn handler(
         .await?;
 
         let held_channels = deferrable_channels.take();
+        server.broadcast(api::ProtocolVersion {
+            version: api::PROTOCOL_VERSION,
+        })?;
         client.initialize(held_channels.is_some());
         server.broadcast(api::StateEvent::Connected)?;
         server_updates(&mut server, &client)?;
