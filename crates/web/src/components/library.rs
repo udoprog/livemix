@@ -323,7 +323,6 @@ pub(crate) struct Library {
     filter: String,
     folder_search: String,
     _explorer: crate::state::Listener<Change<api::ConfigKey>>,
-    collapsed_folders: HashSet<String>,
     folder_menu: Option<(String, (f64, f64))>,
     editing_folder: Option<String>,
     renaming: Option<RecordingId>,
@@ -415,21 +414,24 @@ impl Library {
     }
 
     fn publish_explorer(&self) {
+        let Some(value) = api::value_of(&self.explorer_state()) else {
+            tracing::warn!("could not encode explorer state");
+            return;
+        };
         self.global.set_config(
             explorer_key(api::ConfigField::Library),
-            api::value_of(&self.explorer_state()).unwrap(),
+            value,
             api::ConfigScope::Session,
         );
     }
 
     fn sync_explorer(&mut self) -> bool {
-        use api::ValueExt;
         let Some(state) = self
             .global
             .session_configs()
             .borrow()
             .get(&explorer_key(api::ConfigField::Library))
-            .and_then(|value| value.decode::<ExplorerState>())
+            .and_then(ExplorerState::decode)
         else {
             let changed = !self.filter.is_empty()
                 || !self.folder_search.is_empty()
@@ -439,19 +441,6 @@ impl Library {
             self.selection.clear();
             return changed;
         };
-        if state.version != EXPLORER_VERSION {
-            tracing::warn!(
-                version = state.version,
-                "ignoring unsupported library explorer state"
-            );
-            let changed = !self.filter.is_empty()
-                || !self.folder_search.is_empty()
-                || !self.selection.is_empty();
-            self.filter.clear();
-            self.folder_search.clear();
-            self.selection.clear();
-            return changed;
-        }
         let folders = self.folders();
         let folder = nearest_folder(&state.folder, &folders);
         let selected: Vec<RecordingId> = state
@@ -461,7 +450,7 @@ impl Library {
             .filter(|id| {
                 self.recordings
                     .iter()
-                    .any(|recording| recording.recording_id == *id)
+                    .any(|recording| recording.recording_id == *id && recording.folder == folder)
             })
             .collect();
         let changed = self.filter != folder
@@ -549,10 +538,17 @@ impl Library {
 
     fn reveal_recording(&mut self, id: RecordingId) {
         self.expanded_recordings.insert(id);
-        self.row_limit = usize::MAX;
-        if let Some(recording) = self.recordings.iter().find(|r| r.recording_id == id) {
-            self.collapsed_folders.remove(&recording.folder);
+        if let Some(folder) = self
+            .recordings
+            .iter()
+            .find(|r| r.recording_id == id)
+            .map(|r| r.folder.clone())
+        {
+            if self.filter != folder {
+                self.open_folder(folder);
+            }
         }
+        self.row_limit = usize::MAX;
     }
 
     /// Change one field of one recording in the list already on hand, so the
@@ -585,21 +581,12 @@ impl Library {
         format!("{}/{}", directory.trim_end_matches('/'), file)
     }
 
-    /// Every recording as it is shown, top to bottom, leaving out those in a
-    /// closed folder: the order a run of picks is taken in.
+    /// Every recording in the current folder, in selection order.
     fn shown(&self) -> Vec<RecordingId> {
-        let mut folders = vec![String::new()];
-        folders.extend(self.folders());
-
-        folders
+        self.recordings
             .iter()
-            .filter(|folder| **folder == self.filter)
-            .flat_map(|folder| {
-                self.recordings
-                    .iter()
-                    .filter(move |r| r.folder == *folder)
-                    .map(|r| r.recording_id)
-            })
+            .filter(|recording| recording.folder == self.filter)
+            .map(|recording| recording.recording_id)
             .collect()
     }
 
@@ -2352,7 +2339,6 @@ impl Component for Library {
             filter: String::new(),
             folder_search: String::new(),
             _explorer: global.on_config(ctx.link().callback(Msg::ExplorerChanged)),
-            collapsed_folders: HashSet::new(),
             folder_menu: None,
             editing_folder: None,
             renaming: None,
@@ -2653,7 +2639,6 @@ impl Component for Library {
                 if let Some(from) = self.recordings.iter().find(|r| r.recording_id == id) {
                     self.settling_folders.insert(from.folder.clone());
                 }
-                self.collapsed_folders.remove(&folder);
                 self.edit(id, |r| r.folder = folder);
                 true
             }
@@ -2746,7 +2731,6 @@ impl Component for Library {
             Msg::BeginAddFolder(parent) => {
                 self.new_folder.clear();
                 self.editing_folder = None;
-                self.collapsed_folders.remove(&parent);
                 self.adding_in = Some(parent);
                 self.creating_folder = true;
                 self.folder_problem = None;
@@ -2776,7 +2760,6 @@ impl Component for Library {
                 } else {
                     self.created_folders.push(folder.clone());
                     self.settling_folders.insert(folder.clone());
-                    self.collapsed_folders.remove(&folder);
                     let sent = folder.clone();
                     self.global.create_library_folder(
                         folder,
@@ -2843,15 +2826,10 @@ impl Component for Library {
                 if let Some(to) = moved(&self.filter) {
                     self.open_folder(to);
                 }
-                if self.collapsed_folders.remove(&old) {
-                    self.collapsed_folders.insert(new);
-                }
                 true
             }
             Msg::RemoveFolder(folder) => {
                 self.folder_menu = None;
-                self.collapsed_folders.remove(&folder);
-                self.collapsed_folders.remove("");
                 let folder = folder.trim().to_string();
                 if folder.is_empty() {
                     return false;
@@ -2936,7 +2914,6 @@ impl Component for Library {
                 let Some(files) = input.files() else {
                     return false;
                 };
-                self.collapsed_folders.remove(&self.filter);
 
                 for index in 0..files.length() {
                     let Some(file) = files.get(index) else {

@@ -36,6 +36,25 @@ pub(crate) struct ExplorerState {
 
 pub(crate) const EXPLORER_VERSION: u32 = 1;
 
+impl ExplorerState {
+    /// Reject malformed or unsupported envelopes as a whole at load time.
+    pub(crate) fn decode(value: &api::Value) -> Option<Self> {
+        use api::ValueExt;
+        let Some(state) = value.decode::<Self>() else {
+            tracing::warn!("ignoring malformed explorer state");
+            return None;
+        };
+        if state.version != EXPLORER_VERSION {
+            tracing::warn!(
+                version = state.version,
+                "ignoring unsupported explorer state"
+            );
+            return None;
+        }
+        Some(state)
+    }
+}
+
 pub(crate) fn explorer_key(host: api::ConfigField) -> api::ConfigKey {
     api::ConfigKey::field(api::ConfigField::Explorer).with_field(host)
 }
@@ -78,7 +97,7 @@ pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
         .collect::<Vec<_>>();
     html! {
         <div class="explorer-nav" data-test={format!("{test}-explorer")}>
-            <button type="button" class="btn explorer-parent" data-test={format!("{test}-parent")} disabled={props.folder.is_empty()} title={l10n.text("folder-parent")} aria-label={l10n.text("folder-parent")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(parent.clone())) }}><icon name="arrow-left" /></button>
+            <button type="button" class="btn" data-test={format!("{test}-parent")} disabled={props.folder.is_empty()} title={l10n.text("folder-parent")} aria-label={l10n.text("folder-parent")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(parent.clone())) }}><icon name="arrow-left" /></button>
             <nav class="explorer-path" aria-label={l10n.text("folder-path")} data-test={format!("{test}-path")}>
                 {for path.into_iter().map(|(folder, label)| html! { <button type="button" class="btn explorer-path-part" data-test={format!("{test}-path-part")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(folder.clone())) }}>{label}</button> })}
             </nav>
@@ -707,6 +726,24 @@ mod tests {
         let made = vec!["Later".to_string(), "Gigs".to_string()];
         let names = folder_names(["", "Gigs", "Demos", "Gigs"], &made);
         assert_eq!(names, ["Demos", "Gigs", "Later"]);
+    }
+
+    #[test]
+    fn explorer_envelopes_reject_unknown_versions_and_malformed_payloads() {
+        let mut state = ExplorerState {
+            version: EXPLORER_VERSION,
+            folder: "Gigs".to_owned(),
+            search: "Winter".to_owned(),
+            selected: vec!["one".to_owned()],
+        };
+        let decoded = ExplorerState::decode(&api::value_of(&state).unwrap()).unwrap();
+        assert_eq!(decoded.folder, "Gigs");
+        assert_eq!(decoded.search, "Winter");
+        assert_eq!(decoded.selected, ["one"]);
+
+        state.version += 1;
+        assert!(ExplorerState::decode(&api::value_of(&state).unwrap()).is_none());
+        assert!(ExplorerState::decode(&api::value_of(&"invalid").unwrap()).is_none());
     }
 
     #[test]

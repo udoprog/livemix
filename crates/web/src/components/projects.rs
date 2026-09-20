@@ -159,21 +159,24 @@ impl Projects {
     }
 
     fn publish_explorer(&self) {
+        let Some(value) = api::value_of(&self.explorer_state()) else {
+            tracing::warn!("could not encode explorer state");
+            return;
+        };
         self.global.set_config(
             explorer_key(api::ConfigField::Project),
-            api::value_of(&self.explorer_state()).unwrap(),
+            value,
             api::ConfigScope::Session,
         );
     }
 
     fn sync_explorer(&mut self) -> bool {
-        use api::ValueExt;
         let Some(state) = self
             .global
             .session_configs()
             .borrow()
             .get(&explorer_key(api::ConfigField::Project))
-            .and_then(|value| value.decode::<ExplorerState>())
+            .and_then(ExplorerState::decode)
         else {
             let changed = !self.folder.is_empty()
                 || !self.folder_search.is_empty()
@@ -183,19 +186,6 @@ impl Projects {
             self.selection.clear();
             return changed;
         };
-        if state.version != EXPLORER_VERSION {
-            tracing::warn!(
-                version = state.version,
-                "ignoring unsupported projects explorer state"
-            );
-            let changed = !self.folder.is_empty()
-                || !self.folder_search.is_empty()
-                || !self.selection.is_empty();
-            self.folder.clear();
-            self.folder_search.clear();
-            self.selection.clear();
-            return changed;
-        }
         let folder = nearest_folder(&state.folder, &self.folders);
         let selected: Vec<ProjectId> = state
             .selected
@@ -204,7 +194,7 @@ impl Projects {
             .filter(|id| {
                 self.projects
                     .iter()
-                    .any(|project| project.project_id == *id)
+                    .any(|project| project.project_id == *id && project.folder == folder)
             })
             .collect();
         let changed = self.folder != folder
