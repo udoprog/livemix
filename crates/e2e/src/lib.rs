@@ -1085,6 +1085,28 @@ pub struct TestDriver {
 }
 
 impl TestDriver {
+    /// **Every matching rendered text in one browser observation.**
+    ///
+    /// A live viewer can replace its rows while WebDriver walks a list of
+    /// element handles. Read the list inside the document when the
+    /// observation itself is the assertion, so it is one snapshot rather
+    /// than a handle per row.
+    pub async fn rendered_texts(&self, selector: &str) -> Result<Vec<String>> {
+        let read = self
+            .inner
+            .execute(
+                "return Array.from(document.querySelectorAll(arguments[0])) \
+                 .map(n => n.innerText)",
+                vec![serde_json::json!(selector)],
+            )
+            .await?;
+        let rows = read.json().as_array().context("rendered text array")?;
+
+        rows.iter()
+            .map(|row| row.as_str().context("rendered text").map(str::to_owned))
+            .collect()
+    }
+
     /// Files saved by this browser, cleared before each test and removed when it closes.
     pub fn downloads(&self) -> &std::path::Path {
         self.downloads.path()

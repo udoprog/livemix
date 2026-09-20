@@ -59,7 +59,7 @@ async fn wait_lines(driver: &TestDriver, expected: &[&str]) -> Result<()> {
         .wait_until(
             format_args!("the log to be showing {expected:?}"),
             async || {
-                let shown = driver.find_all_texts(LOG_MESSAGE).await?;
+                let shown = driver.rendered_texts(LOG_MESSAGE).await?;
                 Ok(shown.len() == expected.len()
                     && shown
                         .iter()
@@ -121,7 +121,7 @@ async fn wait_for_line(
         .wait_until(format_args!("a line holding {needle:?}"), async || {
             each().await?;
 
-            let shown = driver.find_all_texts(LOG_MESSAGE).await?;
+            let shown = driver.rendered_texts(LOG_MESSAGE).await?;
             Ok(shown.iter().any(|line| line.contains(needle)))
         })
         .await
@@ -214,7 +214,7 @@ pub async fn a_search_is_taken_back_by_the_button_beside_it(
 
     driver
         .wait_until("the log to be whole again", async || {
-            let shown = driver.find_all_texts(LOG_MESSAGE).await?;
+            let shown = driver.rendered_texts(LOG_MESSAGE).await?;
             Ok(shown.iter().any(|line| line.contains(MARKER)))
         })
         .await?;

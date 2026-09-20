@@ -135,6 +135,20 @@ still at the pulse floor. Named candidate checks passed:
 * `E2E_SCALE=1.25 chrome::a_windows_toolbar_is_the_windows_own_chrome`;
 * `attention::recording_and_solo_share_a_readable_attention_cadence`.
 
+## Shared logging boundary
+
+The e2e desks isolate their databases, ports, profiles, downloads, and process
+sandboxes, but not every test input is per desk. Session applications run in the
+harness process, and the logging collector's `RECENT`/`RELOAD` state is process
+global. Every Logs viewer consequently observes the same rotating 2,000-line
+ring and filter. This is a distinct shared-state boundary: it may add unrelated
+rows or change the enabled level under concurrent Logs tests, so it is recorded
+rather than attributed to browser memory. The stale failures observed in the
+full runs arise while a Logs predicate enumerates that updating viewer through
+sequential WebDriver element handles; the final command does not identify its
+exact call site, so the snapshot change is scoped to all three Logs observer
+predicates instead of claiming a single proven line.
+
 ## Logs condition
 
 The named Logs test fails even at parallel 1 under inherited `RUST_LOG=warn`.
