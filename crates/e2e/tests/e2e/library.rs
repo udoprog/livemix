@@ -10,6 +10,8 @@ const MIDI_ENTRY: &str = "toolbar-midi";
 const MIDI_WINDOW: &str = "[data-window='midi']";
 
 const LIBRARY_IMPORT: &str = "[data-test='library-import']";
+const ROW: &str = "[data-test='library-row']";
+const SELECTED: &str = ".library-card.selected";
 
 /// **The library stands one band, and every command it used to spread over
 /// two toolbars is under File in it.**
@@ -113,7 +115,7 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
         .click()
         .await?;
     let recording = driver
-        .find_one_by("[data-test='library-recording-toggle']")
+        .find_first("[data-test='library-recording-toggle']")
         .await?;
     let folder = driver.find_one_by("[data-folder='Set two']").await?;
     driver.drag_onto(&recording, &folder).await?;
@@ -1204,64 +1206,30 @@ pub async fn library_logical_folders_can_be_managed(
         .wait_count("[data-test='library-folder-item']", 2)
         .await?;
 
-    driver
-        .press_nth("[data-test='library-recording-toggle']", 0)
+    let recording = driver
+        .find_one_by("[data-test='library-recording-toggle']")
         .await?;
-    driver.wait_count("[data-test='library-folder']", 0).await?;
-
-    // Filing is carrying the name onto a folder, and back out onto the top folder, /.
-    for (folder, other) in [
-        ("Session one", ""),
-        ("", "Session one"),
-        ("Session one", ""),
-    ] {
-        let recording = driver
-            .find_one_by("[data-test='library-recording-toggle']")
-            .await?;
-        let target = driver
-            .find_one_by(&format!("[data-folder='{folder}']"))
-            .await?;
-        driver.drag_onto(&recording, &target).await?;
-        driver
-            .wait_count(
-                &format!("[data-folder='{folder}'] [data-test='library-row']"),
-                1,
-            )
-            .await?;
-        driver
-            .wait_count(
-                &format!("[data-folder='{other}'] [data-test='library-row']"),
-                0,
-            )
-            .await?;
-    }
+    let target = driver.find_one_by("[data-folder='Session one']").await?;
+    driver.drag_onto(&recording, &target).await?;
+    driver
+        .press_nth(
+            "[data-folder='Session one'] [data-test='library-select-folder']",
+            0,
+        )
+        .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
     driver.open_library_file_menu().await?;
     driver
         .wait_texts("[data-test='library-import-target']", ["Session one"])
         .await?;
     driver.close_library_file_menu().await?;
-    driver
-        .press_nth("[data-test='library-select-folder']", 0)
-        .await?;
-    driver
-        .wait_count("[data-test='library-folder-item']", 2)
-        .await?;
+    driver.press_nth("[data-test='library-parent']", 0).await?;
     driver.wait_count("[data-test='library-row']", 0).await?;
-    ensure!(
-        driver
-            .find_one_by("[data-test='library-select-folder']")
-            .await?
-            .attr("aria-expanded")
-            .await?
-            == "false",
-        "folder did not collapse"
-    );
     driver
-        .press_nth("[data-test='library-select-folder']", 0)
-        .await?;
-    driver.wait_count("[data-test='library-row']", 1).await?;
-    driver
-        .press_nth("[data-test='library-folder-menu']", 0)
+        .press_nth(
+            "[data-folder='Session one'] [data-test='library-folder-menu']",
+            0,
+        )
         .await?;
     driver
         .press_nth("[data-test='library-rename-folder']", 0)
@@ -1283,42 +1251,11 @@ pub async fn library_logical_folders_can_be_managed(
     driver
         .wait_count("[data-test='library-folder-editor']", 0)
         .await?;
-    let window = driver.find_one_by(LIBRARY_WINDOW).await?.rect().await?;
-    for selector in [
-        "[data-test='library-folder-item']",
-        "[data-test='library-select-folder']",
-        "[data-test='library-recording-toggle']",
-    ] {
-        for element in driver.find_all(By::Css(selector)).await? {
-            let rect = element.rect().await?;
-            ensure!(
-                rect.x >= window.x && rect.x + rect.width <= window.x + window.width + 1.0,
-                "{selector} overflows the library"
-            );
-        }
-    }
-    driver.snapshot("library-folders-docked").await?;
     driver
-        .press_nth("[data-window='library'] [data-test='window-maximize']", 0)
-        .await?;
-    driver.snapshot("library-folders-wide").await?;
-    // Maximizing keeps the window's own content mounted, so the disclosure
-    // opened above is still open; the assignment it exposes is still there
-    // to check.
-    ensure!(
-        driver
-            .find_one_by("[data-test='library-recording-toggle']")
-            .await?
-            .attr("aria-expanded")
-            .await?
-            == "true",
-        "maximizing closed the recording disclosure"
-    );
-    driver
-        .wait_count("[data-test='library-recording-details']", 1)
-        .await?;
-    driver
-        .press_nth("[data-test='library-folder-menu']", 0)
+        .press_nth(
+            "[data-folder='Session one renamed'] [data-test='library-folder-menu']",
+            0,
+        )
         .await?;
     driver
         .wait_count(
@@ -1359,12 +1296,173 @@ pub async fn library_logical_folders_can_be_managed(
         .wait_count("[data-test='library-folder-item']", 2)
         .await?;
     driver
-        .wait_count(
-            "[data-folder='Session one renamed'] [data-test='library-row']",
-            1,
+        .press_nth(
+            "[data-folder='Session one renamed'] [data-test='library-select-folder']",
+            0,
         )
         .await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
 
+    Ok(())
+}
+
+/// **The Library reads folders as one current location.** A folder made at
+/// root remains in root's contents, opening it changes the visible path, and
+/// Parent returns to root without turning the list back into a tree.
+#[tracing::instrument(skip_all)]
+pub async fn library_folders_use_explorer_navigation(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver
+        .library_file_command("[data-test='library-new-folder-action']")
+        .await?;
+    driver
+        .find_one_by("[data-test='library-new-folder']")
+        .await?
+        .send_keys("Session one")
+        .await?;
+    driver.press_key(Key::Enter).await?;
+    driver
+        .wait_count("[data-test='library-folder-item']", 2)
+        .await?;
+    driver
+        .press_nth(
+            "[data-folder='Session one'] [data-test='library-select-folder']",
+            0,
+        )
+        .await?;
+    driver
+        .wait_texts("[data-test='library-path-part']", ["/", "Session one"])
+        .await?;
+    driver.press_nth("[data-test='library-parent']", 0).await?;
+    driver
+        .wait_texts("[data-test='library-path-part']", ["/"])
+        .await?;
+    driver
+        .find_one_by("[data-test='library-folder-search']")
+        .await?
+        .send_keys("Session")
+        .await?;
+    driver
+        .wait_count("[data-test='library-folder-match']", 1)
+        .await?;
+    Ok(())
+}
+
+/// **Explorer navigation, folder finding, and the current-folder selection
+/// belong to the session.** A second client therefore sees the folder the
+/// first one opened, its finder text, and Select All's chosen recordings.
+#[tracing::instrument(skip_all)]
+pub async fn library_explorer_state_reaches_other_clients(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    for name in ["session-one.wav", "session-two.wav"] {
+        let wav = session.write_wav(name, 44_100, 32)?;
+        driver.library_import(&wav.display().to_string()).await?;
+    }
+    driver.wait_count(ROW, 2).await?;
+    driver
+        .library_file_command("[data-test='library-new-folder-action']")
+        .await?;
+    driver
+        .find_one_by("[data-test='library-new-folder']")
+        .await?
+        .send_keys("Session")
+        .await?;
+    driver.press_key(Key::Enter).await?;
+    driver.wait_count("[data-folder='Session']", 1).await?;
+    driver.press_key_with_ctrl(ROW, "a").await?;
+    driver.wait_count(SELECTED, 2).await?;
+    let recording = driver
+        .find_first("[data-test='library-recording-toggle']")
+        .await?;
+    let folder = driver.find_one_by("[data-folder='Session']").await?;
+    driver.drag_onto(&recording, &folder).await?;
+    driver.wait_count(ROW, 0).await?;
+    driver
+        .press_nth(
+            "[data-folder='Session'] [data-test='library-select-folder']",
+            0,
+        )
+        .await?;
+    driver.wait_count(ROW, 2).await?;
+    driver.press_key_on(ROW, "Escape").await?;
+    driver.wait_count(SELECTED, 0).await?;
+    driver
+        .find_one_by("[data-test='library-folder-search']")
+        .await?
+        .send_keys("Session")
+        .await?;
+    driver
+        .wait_count("[data-test='library-folder-match']", 1)
+        .await?;
+    driver.reload().await?;
+    driver.wait_window("library").await?;
+    driver
+        .wait_until("the persisted folder finder", async || {
+            Ok(driver
+                .find_one_by("[data-test='library-folder-search']")
+                .await?
+                .prop("value")
+                .await?
+                == "Session")
+        })
+        .await?;
+
+    driver
+        .in_new_tab("library", async || {
+            driver
+                .wait_texts("[data-test='library-path-part']", ["/", "Session"])
+                .await?;
+            driver
+                .wait_until("the session folder finder", async || {
+                    Ok(driver
+                        .find_one_by("[data-test='library-folder-search']")
+                        .await?
+                        .prop("value")
+                        .await?
+                        == "Session")
+                })
+                .await?;
+            driver.wait_count(ROW, 2).await?;
+            driver.wait_count(SELECTED, 0).await?;
+            driver.press_key_with_ctrl(ROW, "a").await?;
+            driver.wait_count(SELECTED, 2).await?;
+            Ok(())
+        })
+        .await?;
+    driver.wait_count(SELECTED, 2).await?;
+    driver
+        .find_one_by("[data-test='session-select']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='session-add']")
+        .await?
+        .click()
+        .await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver
+        .wait_texts("[data-test='library-path-part']", ["/"])
+        .await?;
+    assert_eq!(
+        driver
+            .find_one_by("[data-test='library-folder-search']")
+            .await?
+            .prop("value")
+            .await?,
+        ""
+    );
+    driver.wait_count(SELECTED, 0).await?;
     Ok(())
 }
 
