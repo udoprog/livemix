@@ -28,6 +28,13 @@ pub(crate) fn valid_folder_name(name: &str, previous: Option<&str>, folders: &[S
     !name.is_empty() && previous != Some(name) && !folders.iter().any(|folder| folder == name)
 }
 
+/// **What a folder is called on its own heading**: the last part of its
+/// stored name, since a folder is stored as the whole path down to it and
+/// the parts before the last are the folders it is already drawn inside.
+pub(crate) fn folder_leaf(folder: &str) -> &str {
+    folder.rsplit_once('/').map_or(folder, |(_, name)| name)
+}
+
 /// Every folder name in use, once each and in order, leaving out the unfiled
 /// one: what is filed plus the folders somebody made and has not filed
 /// anything in yet.

@@ -17,9 +17,10 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::folders::{
-    Folder, FolderEditor, FolderMenu, Selection, carried, move_to_rows, uncarried,
+    Folder, FolderEditor, FolderMenu, Selection, carried, folder_leaf, move_to_rows, uncarried,
     valid_folder_name,
 };
+use crate::components::library_names::sibling_folder;
 use crate::components::name_editor::NameEditor;
 use crate::components::{Confirm, when};
 use crate::ctx::link_ctx;
@@ -73,6 +74,9 @@ pub(crate) enum Msg {
     EditFolder(String),
     SetNewFolder(String),
     BeginCreateFolder,
+    /// Make a folder inside the named one, which the field above that
+    /// folder's own contents then names.
+    BeginAddFolder(String),
     CancelCreateFolder,
     CreateFolder,
     RemoveFolder(String),
@@ -120,6 +124,9 @@ pub(crate) struct Projects {
     folders: Vec<String>,
     new_folder: String,
     creating_folder: bool,
+    /// Which folder the name being typed is making one inside, empty for the
+    /// top and `None` when a folder is being renamed instead.
+    adding_in: Option<String>,
 }
 
 impl Projects {
@@ -131,22 +138,61 @@ impl Projects {
         self.global.projects(ctx.link().callback(Msg::Projects));
     }
 
-    /// Every project as it is shown, top to bottom, leaving out those in a
-    /// closed folder: the order a run of picks is taken in.
-    fn shown(&self) -> Vec<ProjectId> {
-        let mut folders = vec![String::new()];
-        folders.extend(self.folders.iter().cloned());
+    /// The folders drawn at the top of the window, in the order the desk
+    /// lists them: those the desk keeps no folder above. A folder named
+    /// `Gigs/Winter` with no `Gigs` beside it is one of these, so nothing the
+    /// desk holds is left undrawn.
+    fn top_folders(&self) -> impl Iterator<Item = &String> {
+        self.folders.iter().filter(|kept| {
+            kept.rsplit_once('/')
+                .is_none_or(|(parent, _)| !self.folders.iter().any(|other| other == parent))
+        })
+    }
 
-        folders
-            .iter()
-            .filter(|folder| !self.collapsed.contains(*folder))
-            .flat_map(|folder| {
-                self.projects
-                    .iter()
-                    .filter(move |p| p.folder == *folder)
-                    .map(|p| p.project_id)
-            })
-            .collect()
+    /// The folders kept directly inside `folder`. Nothing is inside the
+    /// unfiled one: a top folder stands beside it, not in it.
+    fn folders_inside<'a>(&'a self, folder: &'a str) -> impl Iterator<Item = &'a String> {
+        self.folders.iter().filter(move |kept| {
+            !folder.is_empty()
+                && kept
+                    .rsplit_once('/')
+                    .is_some_and(|(parent, _)| parent == folder)
+        })
+    }
+
+    /// Every project as it is shown, top to bottom: the order a run of picks
+    /// is taken in. The window is walked the way it is drawn rather than the
+    /// folder list read straight through, because a folder can now be closed
+    /// by a folder above it as well as by itself.
+    fn shown(&self) -> Vec<ProjectId> {
+        let mut shown = Vec::new();
+        self.shown_inside("", &mut shown);
+
+        for folder in self.top_folders() {
+            self.shown_inside(folder, &mut shown);
+        }
+
+        shown
+    }
+
+    /// Add the projects drawn under `folder` to `shown`, in drawn order: the
+    /// folders kept inside it come above its own projects, and a closed
+    /// folder contributes nothing at all, itself or below it.
+    fn shown_inside(&self, folder: &str, shown: &mut Vec<ProjectId>) {
+        if self.collapsed.contains(folder) {
+            return;
+        }
+
+        for inside in self.folders_inside(folder).cloned().collect::<Vec<_>>() {
+            self.shown_inside(&inside, shown);
+        }
+
+        shown.extend(
+            self.projects
+                .iter()
+                .filter(|p| p.folder == folder)
+                .map(|p| p.project_id),
+        );
     }
 
     /// What a project is called, falling back to a placeholder rather than
@@ -537,53 +583,77 @@ impl Projects {
         }
     }
 
-    /// Every folder with its projects in it, the unfiled one first.
+    /// Every folder with its projects in it, the unfiled one first and each
+    /// top folder after it.
     fn folders_view(&self, ctx: &Context<Self>) -> Html {
-        let link = ctx.link();
-        let mut folders = vec![String::new()];
-        folders.extend(self.folders.iter().cloned());
+        let top = self.top_folders().cloned().collect::<Vec<_>>();
 
-        folders
-            .into_iter()
-            .map(|folder| {
-                let projects = self
-                    .projects
-                    .iter()
-                    .filter(|p| p.folder == folder)
-                    .collect::<Vec<_>>();
-
-                let label = if folder.is_empty() {
-                    self.l10n.text("projects-unfiled")
-                } else {
-                    AttrValue::from(folder.clone())
-                };
-
-                let toggle = folder.clone();
-                let menu = folder.clone();
-                let file = folder.clone();
-
-                html! {
-                    <Folder
-                        key={folder.clone()}
-                        test="projects"
-                        folder={folder.clone()}
-                        {label}
-                        count={projects.len()}
-                        expanded={!self.collapsed.contains(&folder)}
-                        selected=false
-                        ontoggle={link.callback(move |()| Msg::ToggleFolder(toggle.clone()))}
-                        onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
-                        renaming={(self.editing_folder.as_deref() == Some(folder.as_str())).then(|| self.folder_editor(ctx))}
-                        carries={CARRIES}
-                        onfile={link.callback(move |carried: String| {
-                            Msg::FileMany(uncarried(&carried), file.clone())
-                        })}
-                    >
-                        {for projects.into_iter().map(|project| self.row(ctx, project))}
-                    </Folder>
-                }
-            })
+        std::iter::once(String::new())
+            .chain(top)
+            .map(|folder| self.folder_html(ctx, &folder))
             .collect()
+    }
+
+    /// **One folder, the folders kept inside it, and the projects filed in
+    /// it.** A folder kept inside another is drawn inside it, which is what
+    /// makes the list indented, and its heading carries the last part of its
+    /// name alone: the parts before that name the folders it is already
+    /// drawn inside. The stored name is still the whole path, which is what
+    /// the desk files projects under and reads its nesting from.
+    ///
+    /// The unfiled folder, /, stands beside the top folders rather than
+    /// around them, and a folder made inside it is a top folder.
+    fn folder_html(&self, ctx: &Context<Self>, folder: &str) -> Html {
+        let link = ctx.link();
+        let folder = folder.to_owned();
+
+        let projects = self
+            .projects
+            .iter()
+            .filter(|p| p.folder == folder)
+            .collect::<Vec<_>>();
+
+        let inside = self.folders_inside(&folder).cloned().collect::<Vec<_>>();
+
+        let label = if folder.is_empty() {
+            self.l10n.text("projects-unfiled")
+        } else {
+            AttrValue::from(folder_leaf(&folder).to_owned())
+        };
+
+        let adding = (self.creating_folder
+            && self.editing_folder.is_none()
+            && self.adding_in.as_deref() == Some(folder.as_str()))
+        .then(|| self.folder_editor(ctx));
+
+        let toggle = folder.clone();
+        let menu = folder.clone();
+        let file = folder.clone();
+        let add = folder.clone();
+
+        html! {
+            <Folder
+                key={folder.clone()}
+                test="projects"
+                folder={folder.clone()}
+                {label}
+                count={projects.len()}
+                expanded={!self.collapsed.contains(&folder)}
+                selected=false
+                ontoggle={link.callback(move |()| Msg::ToggleFolder(toggle.clone()))}
+                onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
+                onadd={Some(link.callback(move |()| Msg::BeginAddFolder(add.clone())))}
+                renaming={(self.editing_folder.as_deref() == Some(folder.as_str())).then(|| self.folder_editor(ctx))}
+                carries={CARRIES}
+                onfile={link.callback(move |carried: String| {
+                    Msg::FileMany(uncarried(&carried), file.clone())
+                })}
+            >
+                {for adding}
+                {for inside.iter().map(|child| self.folder_html(ctx, child))}
+                {for projects.into_iter().map(|project| self.row(ctx, project))}
+            </Folder>
+        }
     }
 
     /// Whether no project is filed in `folder` and no folder is kept inside
@@ -596,6 +666,34 @@ impl Projects {
 
         !self.projects.iter().any(|p| holds(&p.folder))
             && !self.folders.iter().any(|kept| kept.starts_with(&inside))
+    }
+
+    /// **Keep what is closed closed across a rename.** The desk carries every
+    /// folder kept inside the renamed one along with it, so a folder closed
+    /// under its old name has to be closed under its new one. Left alone,
+    /// every closed folder under it springs open the moment a folder above it
+    /// is given another name.
+    fn carry_collapsed(&mut self, old: &str, new: &str) {
+        let inside = format!("{old}/");
+
+        let carried = self
+            .collapsed
+            .iter()
+            .filter_map(|closed| {
+                if closed == old {
+                    Some((closed.clone(), new.to_owned()))
+                } else {
+                    closed
+                        .strip_prefix(&inside)
+                        .map(|rest| (closed.clone(), format!("{new}/{rest}")))
+                }
+            })
+            .collect::<Vec<_>>();
+
+        for (from, to) in carried {
+            self.collapsed.remove(&from);
+            self.collapsed.insert(to);
+        }
     }
 
     fn folder_menu(&self, ctx: &Context<Self>) -> Html {
@@ -619,12 +717,21 @@ impl Projects {
         }
     }
 
+    /// **Where the name being typed puts the folder.** The field holds one
+    /// name, never a path, so what the desk is told is that name under the
+    /// folder it is being made in -- or beside the folder being renamed,
+    /// which is what keeps a rename from lifting a folder to the top.
+    fn new_folder_path(&self, name: &str) -> String {
+        match (self.editing_folder.as_deref(), self.adding_in.as_deref()) {
+            (Some(old), _) => sibling_folder(old, name),
+            (None, Some(parent)) if !parent.is_empty() => format!("{parent}/{name}"),
+            _ => name.to_owned(),
+        }
+    }
+
     fn folder_editor(&self, ctx: &Context<Self>) -> Html {
-        let valid = valid_folder_name(
-            &self.new_folder,
-            self.editing_folder.as_deref(),
-            &self.folders,
-        );
+        let folder = self.new_folder_path(self.new_folder.trim());
+        let valid = valid_folder_name(&folder, self.editing_folder.as_deref(), &self.folders);
 
         html! {
             <FolderEditor
@@ -687,6 +794,7 @@ impl Component for Projects {
             folders: Vec::new(),
             new_folder: String::new(),
             creating_folder: false,
+            adding_in: None,
             menu: None,
         };
 
@@ -903,8 +1011,9 @@ impl Component for Projects {
             }
             Msg::EditFolder(folder) => {
                 self.folder_menu = None;
-                self.new_folder = folder.clone();
+                self.new_folder = folder_leaf(&folder).to_owned();
                 self.editing_folder = Some(folder);
+                self.adding_in = None;
                 self.creating_folder = true;
                 true
             }
@@ -915,17 +1024,27 @@ impl Component for Projects {
             Msg::BeginCreateFolder => {
                 self.new_folder.clear();
                 self.editing_folder = None;
+                self.adding_in = None;
+                self.creating_folder = true;
+                true
+            }
+            Msg::BeginAddFolder(parent) => {
+                self.new_folder.clear();
+                self.editing_folder = None;
+                self.collapsed.remove(&parent);
+                self.adding_in = Some(parent);
                 self.creating_folder = true;
                 true
             }
             Msg::CancelCreateFolder => {
                 self.creating_folder = false;
                 self.editing_folder = None;
+                self.adding_in = None;
                 self.new_folder.clear();
                 true
             }
             Msg::CreateFolder => {
-                let folder = self.new_folder.trim().to_owned();
+                let folder = self.new_folder_path(self.new_folder.trim());
 
                 if !valid_folder_name(&folder, self.editing_folder.as_deref(), &self.folders) {
                     return false;
@@ -935,10 +1054,7 @@ impl Component for Projects {
 
                 match self.editing_folder.take() {
                     Some(old) => {
-                        if self.collapsed.remove(&old) {
-                            self.collapsed.insert(folder.clone());
-                        }
-
+                        self.carry_collapsed(&old, &folder);
                         self.global.rename_project_folder(old, folder, done);
                     }
                     None => {
@@ -949,6 +1065,7 @@ impl Component for Projects {
 
                 self.new_folder.clear();
                 self.creating_folder = false;
+                self.adding_in = None;
                 true
             }
             Msg::RemoveFolder(folder) => {
@@ -1069,7 +1186,7 @@ impl Component for Projects {
                             <icon name="x-mark" />
                         </button>
                     </header>
-                    if self.creating_folder && self.editing_folder.is_none() {
+                    if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() {
                         {self.folder_editor(ctx)}
                     }
                     <div class="projects-list" data-test="projects-list" data-rows="" onkeydown={onlistkey}>
