@@ -1256,12 +1256,10 @@ impl Db {
     /// Blocking: this is the one place in the desk that takes a database
     /// permit with `block_on`. The transaction has to stay open across
     /// `moving`, and every caller is a synchronous function already on a
-    /// blocking thread, so there is nowhere to await it. What keeps that from
-    /// being the hang 959d3217 fixed is `library_files::WORKING`: every path
-    /// that reaches here is under that lock, so one blocking thread at a time
-    /// is parked on this acquire. Permit holders run their own statements on
-    /// blocking threads, so a caller added outside that lock is how a full
-    /// pool stops being a queue and becomes a deadlock.
+    /// blocking thread, so there is nowhere to await it. Library callers are
+    /// admitted asynchronously before their blocking task is submitted, so a
+    /// second file request cannot occupy a blocking thread while the first is
+    /// waiting for permit holders to run their statements.
     pub(crate) fn move_files(
         &self,
         moves: &[FileMove],
@@ -3923,13 +3921,220 @@ fn load_bus_taps(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use api::Rule;
+    use tokio::runtime::Builder;
+    use tokio::sync::oneshot;
+    use tokio::time::timeout;
 
     /// A stored application-level setting, as the column holds it: a JSON
     /// document the component that owns the key decodes.
     fn stored(json: &str) -> Value {
         api::value_from_json(json).expect("a payload is JSON")
+    }
+
+    /// Library admission waits asynchronously, so database statements holding
+    /// pool permits can still get a blocking thread and release them.
+    #[test]
+    fn library_admission_does_not_starve_queued_database_work() -> Result<()> {
+        Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(2)
+            .enable_time()
+            .build()?
+            .block_on(async {
+                let db = Db::open(memory_db())?.without_default_desk();
+                let mut permits = Vec::new();
+
+                for _ in 0..4 {
+                    permits.push(db.pool.clone().shared().await?);
+                }
+
+                let (started_send, started) = oneshot::channel();
+                let moving = db.clone();
+                let first = tokio::spawn(async move {
+                    crate::tracks::library_files::run("test-library-move", move || {
+                        let _ = started_send.send(());
+                        moving.move_files(&[], &[], || Ok(()))
+                    })
+                    .await
+                });
+
+                timeout(Duration::from_secs(1), started)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("library move did not reach the pool"))
+                    .and_then(|result| result.map_err(Into::into))?;
+
+                let (second_send, second_started) = oneshot::channel();
+                let second = tokio::spawn(async move {
+                    crate::tracks::library_files::run("test-library-waiter", move || {
+                        let _ = second_send.send(());
+                    })
+                    .await
+                });
+
+                let statements = permits
+                    .into_iter()
+                    .map(|permit| blocking::spawn("test-db-permit", move || drop(permit)))
+                    .collect::<Vec<_>>();
+
+                for statement in statements {
+                    timeout(Duration::from_secs(1), statement)
+                        .await
+                        .map_err(|_| {
+                            anyhow::anyhow!("a queued database statement was starved")
+                        })??;
+                }
+
+                let first = timeout(Duration::from_secs(1), first)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("library move did not finish"))?
+                    .map_err(|error| anyhow::anyhow!("library task failed: {error}"))?
+                    .map_err(|error| anyhow::anyhow!("library admission failed: {error}"))?;
+                first.expect("the database move succeeds");
+
+                timeout(Duration::from_secs(1), second_started)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("next library operation did not start"))
+                    .and_then(|result| result.map_err(Into::into))?;
+                timeout(Duration::from_secs(1), second)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("next library operation did not finish"))?
+                    .map_err(|error| anyhow::anyhow!("next library task failed: {error}"))?
+                    .map_err(|error| anyhow::anyhow!("next library admission failed: {error}"))?;
+
+                Ok(())
+            })
+    }
+
+    /// A blocking waiter consumes the last blocking thread, leaving statements
+    /// that already hold pool permits unable to run. The release channel is a
+    /// test-only escape hatch so this reproduction never leaves a runtime
+    /// waiting for deliberately parked work at shutdown.
+    #[test]
+    fn a_blocking_library_waiter_starves_queued_database_work() -> Result<()> {
+        Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(2)
+            .enable_time()
+            .build()?
+            .block_on(async {
+                let db = Db::open(memory_db())?.without_default_desk();
+                let mut permits = Vec::new();
+
+                for _ in 0..4 {
+                    permits.push(db.pool.clone().shared().await?);
+                }
+
+                let (move_send, move_started) = oneshot::channel();
+                let moving = db.clone();
+                let move_files = blocking::spawn("test-library-move", move || {
+                    let _ = move_send.send(());
+                    moving.move_files(&[], &[], || Ok(()))
+                });
+                timeout(Duration::from_secs(1), move_started)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("library move did not reach the pool"))
+                    .and_then(|result| result.map_err(Into::into))?;
+
+                let (wait_send, waiter_started) = oneshot::channel();
+                let (release, waiting) = oneshot::channel();
+                let waiter = blocking::spawn("test-library-waiter", move || {
+                    let _ = wait_send.send(());
+                    let _ = waiting.blocking_recv();
+                });
+                timeout(Duration::from_secs(1), waiter_started)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("library waiter did not reach the pool"))
+                    .and_then(|result| result.map_err(Into::into))?;
+
+                let mut statements = permits
+                    .into_iter()
+                    .map(|permit| blocking::spawn("test-db-permit", move || drop(permit)))
+                    .collect::<Vec<_>>();
+                let first = statements.first_mut().expect("a queued statement");
+                assert!(
+                    timeout(Duration::from_millis(50), first).await.is_err(),
+                    "the queued statement ran while both blocking threads were occupied"
+                );
+
+                let _ = release.send(());
+                timeout(Duration::from_secs(1), waiter)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("library waiter did not release"))??;
+                for statement in statements {
+                    timeout(Duration::from_secs(1), statement)
+                        .await
+                        .map_err(|_| {
+                            anyhow::anyhow!("a queued database statement did not run")
+                        })??;
+                }
+                timeout(Duration::from_secs(1), move_files)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("library move did not finish"))??
+                    .expect("the database move succeeds");
+
+                Ok(())
+            })
+    }
+
+    /// Cancelling the request that submitted a file operation does not release
+    /// its admission before the blocking operation itself returns.
+    #[test]
+    fn cancelled_library_request_keeps_file_admission_until_its_work_finishes() -> Result<()> {
+        Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(2)
+            .enable_time()
+            .build()?
+            .block_on(async {
+                let (started_send, started) = oneshot::channel();
+                let (release, waiting) = oneshot::channel();
+                let first = tokio::spawn(crate::tracks::library_files::run(
+                    "test-library-cancelled",
+                    move || {
+                        let _ = started_send.send(());
+                        let _ = waiting.blocking_recv();
+                    },
+                ));
+                timeout(Duration::from_secs(1), started)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("first library operation did not start"))
+                    .and_then(|result| result.map_err(Into::into))?;
+
+                first.abort();
+                assert!(
+                    first
+                        .await
+                        .expect_err("the request is cancelled")
+                        .is_cancelled()
+                );
+
+                let (next_send, next_started) = oneshot::channel();
+                let next = tokio::spawn(crate::tracks::library_files::run(
+                    "test-library-after-cancel",
+                    move || {
+                        let _ = next_send.send(());
+                    },
+                ));
+                assert!(
+                    timeout(Duration::from_millis(50), next_started)
+                        .await
+                        .is_err(),
+                    "cancelling the request released its file admission"
+                );
+
+                let _ = release.send(());
+                timeout(Duration::from_secs(1), next)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("next library operation did not finish"))?
+                    .map_err(|error| anyhow::anyhow!("next library task failed: {error}"))?
+                    .map_err(|error| anyhow::anyhow!("next library admission failed: {error}"))?;
+
+                Ok(())
+            })
     }
 
     #[tokio::test]

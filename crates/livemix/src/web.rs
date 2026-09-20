@@ -3574,7 +3574,7 @@ impl ws::Handler for MyHandler {
                     let value = api::ValueExt::as_string(&request.value).unwrap_or_default();
                     let renaming = field == Some(api::ConfigField::Name);
 
-                    let placed = blocking::spawn("place-recording", move || {
+                    let placed = crate::tracks::library_files::run("place-recording", move || {
                         let state = server.shared();
                         let value = value.trim();
 
@@ -3651,12 +3651,13 @@ impl ws::Handler for MyHandler {
                 let server = self.client.server();
                 let folder = request.folder.trim().to_owned();
 
-                let refusal = blocking::spawn("create-library-folder", move || {
-                    crate::tracks::library_files::create_folder(&server.shared(), &folder)
-                })
-                .await
-                .unwrap_or(Err(api::LibraryRefusal::Failed))
-                .err();
+                let refusal =
+                    crate::tracks::library_files::run("create-library-folder", move || {
+                        crate::tracks::library_files::create_folder(&server.shared(), &folder)
+                    })
+                    .await
+                    .unwrap_or(Err(api::LibraryRefusal::Failed))
+                    .err();
 
                 outgoing.write(api::LibraryFolderResponse { refusal });
             }
@@ -3669,12 +3670,17 @@ impl ws::Handler for MyHandler {
                 let folder = request.folder.to_owned();
                 let name = request.name.trim().to_owned();
 
-                let refusal = blocking::spawn("rename-library-folder", move || {
-                    crate::tracks::library_files::rename_folder(&server.shared(), &folder, &name)
-                })
-                .await
-                .unwrap_or(Err(api::LibraryRefusal::Failed))
-                .err();
+                let refusal =
+                    crate::tracks::library_files::run("rename-library-folder", move || {
+                        crate::tracks::library_files::rename_folder(
+                            &server.shared(),
+                            &folder,
+                            &name,
+                        )
+                    })
+                    .await
+                    .unwrap_or(Err(api::LibraryRefusal::Failed))
+                    .err();
 
                 outgoing.write(api::LibraryFolderResponse { refusal });
             }
@@ -3686,12 +3692,13 @@ impl ws::Handler for MyHandler {
                 let server = self.client.server();
                 let folder = request.folder.to_owned();
 
-                let refusal = blocking::spawn("remove-library-folder", move || {
-                    crate::tracks::library_files::remove_folder(&server.shared(), &folder)
-                })
-                .await
-                .unwrap_or(Err(api::LibraryRefusal::Failed))
-                .err();
+                let refusal =
+                    crate::tracks::library_files::run("remove-library-folder", move || {
+                        crate::tracks::library_files::remove_folder(&server.shared(), &folder)
+                    })
+                    .await
+                    .unwrap_or(Err(api::LibraryRefusal::Failed))
+                    .err();
 
                 outgoing.write(api::LibraryFolderResponse { refusal });
             }

@@ -12,9 +12,11 @@
 
 use std::io;
 use std::path::Path;
+use std::sync::{Arc, LazyLock};
 
 use api::{LibraryRefusal, RecordingId};
-use parking_lot::Mutex;
+use blocking::spawn;
+use tokio::task::JoinError;
 
 use crate::db::{FileMove, MoveFailure};
 use crate::shared::SharedState;
@@ -25,10 +27,30 @@ use super::{file, tree};
 /// One change to the takes folder at a time, so two of them never see the
 /// same free name.
 ///
-/// It is also what bounds the `block_on` in [`crate::Db::move_files`] to a
-/// single blocking thread, since every path that reaches it is taken under
-/// this lock. Anything new that moves files takes it first.
-static WORKING: Mutex<()> = Mutex::new(());
+/// Admission happens before a blocking task is submitted. A request waiting
+/// for an earlier file operation therefore waits as an async task instead of
+/// occupying a Tokio blocking thread while [`crate::Db::move_files`] waits for
+/// database permits.
+static WORKING: LazyLock<Arc<tokio::sync::Mutex<()>>> =
+    LazyLock::new(|| Arc::new(tokio::sync::Mutex::new(())));
+
+/// Run one operation that changes the takes folder.
+///
+/// Every caller of [`place`], [`create_folder`], [`rename_folder`],
+/// [`remove_folder`], or [`migrate`] uses this admission point before it sends
+/// the synchronous operation to Tokio's blocking pool.
+pub(crate) async fn run<F, R>(name: &'static str, operation: F) -> Result<R, JoinError>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let working = WORKING.clone().lock_owned().await;
+    spawn(name, move || {
+        let _working = working;
+        operation()
+    })
+    .await
+}
 
 /// How long a file name may be, in bytes, on the filesystems livemix meets.
 const LONGEST: usize = 255;
@@ -115,8 +137,6 @@ pub(crate) fn place(
     folder: Option<&str>,
     name: Option<&str>,
 ) -> Result<bool, LibraryRefusal> {
-    let _working = WORKING.lock();
-
     let recording = state
         .recording(recording_id)
         .filter(|recording| !recording.removed && !recording.file.is_empty())
@@ -332,8 +352,6 @@ fn move_beside(storage: &dyn Storage, from: &Path, to: &Path) {
 
 /// **Make a folder**, at `folder` under the takes folder.
 pub(crate) fn create_folder(state: &SharedState<'_>, folder: &str) -> Result<(), LibraryRefusal> {
-    let _working = WORKING.lock();
-
     if folder.is_empty() {
         return Err(LibraryRefusal::Empty);
     }
@@ -360,8 +378,6 @@ pub(crate) fn rename_folder(
     folder: &str,
     name: &str,
 ) -> Result<(), LibraryRefusal> {
-    let _working = WORKING.lock();
-
     if folder.is_empty() {
         return Err(LibraryRefusal::Missing);
     }
@@ -473,8 +489,6 @@ fn under(state: &SharedState<'_>, folder: &str) -> Vec<RecordingId> {
 /// the library that was filed here is not in it any more; restoring it makes
 /// the folder again.
 pub(crate) fn remove_folder(state: &SharedState<'_>, folder: &str) -> Result<(), LibraryRefusal> {
-    let _working = WORKING.lock();
-
     if folder.is_empty() {
         return Err(LibraryRefusal::Missing);
     }
@@ -538,8 +552,6 @@ pub(crate) fn folders(state: &SharedState<'_>) -> Vec<String> {
 /// name is already where it would go, or the disk refuses the name -- is left
 /// exactly as it is, and answered.
 pub(crate) fn migrate(state: &SharedState<'_>) -> Vec<api::LibraryUnmoved> {
-    let _working = WORKING.lock();
-
     let files = state.track_files();
 
     if files.is_unset() {

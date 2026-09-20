@@ -134,7 +134,7 @@ pub(crate) async fn migrate_once(shared: &Shared) -> Option<Vec<api::LibraryUnmo
 
     let moving = shared.clone();
 
-    let unmoved = match blocking::spawn("library-on-disk", move || {
+    let unmoved = match super::library_files::run("library-on-disk", move || {
         super::library_files::migrate(&moving.shared())
     })
     .await
