@@ -7,5 +7,5 @@ publish = false
 # The same transport `api` speaks, and nothing else in common with it. What is
 # shared is the *machinery* for defining a protocol; what is deliberately not
 # shared is the protocol. See the crate docs.
-musli = { version = "0.1.6", features = ["storage", "value"] }
-musli-web = { version = "0.4.9", features = ["api", "format-descriptive"] }
+musli = { version = "0.1.8", features = ["storage", "value"] }
+musli-web = { version = "0.4.10", features = ["api", "format-descriptive"] }

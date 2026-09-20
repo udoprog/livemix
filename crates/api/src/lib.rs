@@ -4794,14 +4794,14 @@ mod tests {
         GraphLinkId, GraphLinkUpdatedEvent, HealthEvent, Insertion, JoinSessionResponse, Kind,
         MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage, MixId, PEAK_BUCKET, PEAK_LEVELS,
         PROTOCOL_VERSION, ParseRawIdError, PluginId, PortId, PortUpdatedEvent, Protocol,
-        ProtocolVersion, RawId, RecordingHistoryAction, RecordingHistoryDetail,
+        ProtocolVersion, RawId, Realtime, RecordingHistoryAction, RecordingHistoryDetail,
         RecordingHistoryEntry, RecordingHistoryOutcome, RecordingHistoryResponse,
         RemoveRetiredTake, RemoveRetiredTakes, RemoveSessionResponse, RestoreRetiredTake,
-        RetiredTakeResponse, RevealRefusal, RevealResponse, Rule, SendToSessionResponse, SessionId,
-        SessionItem, SessionRefusal, SetAutostartResponse, SetSessionConfigResponse, Signal,
-        StateEvent, Style, SurfaceId, TrackActionRefusal, TrackActionResponse, TrackBatchResponse,
-        TrackCapture, TrackTarget, ValueExt, WaveformOutcome, WindowId, peak_bucket, peak_level,
-        spectrum_band, value_from_json,
+        RetiredTakeResponse, RevealRefusal, RevealResponse, Rule, SampleTarget,
+        SendToSessionResponse, SessionId, SessionItem, SessionRefusal, SetAutostartResponse,
+        SetSessionConfigResponse, Signal, StateEvent, Style, SurfaceId, TrackActionRefusal,
+        TrackActionResponse, TrackBatchResponse, TrackCapture, TrackTarget, ValueExt,
+        WaveformOutcome, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
     };
 
     #[test]
@@ -6135,5 +6135,32 @@ mod tests {
         let back: RecordingHistoryResponse =
             musli::descriptive::from_slice(&bytes).expect("history decodes");
         assert_eq!(back.entries, response.entries);
+    }
+
+    #[test]
+    fn a_json_cursor_decodes_a_tagged_sample_target() {
+        let expected = SampleTarget::Port { id: PortId::new(7) };
+        let bytes = musli::json::to_vec(&expected).expect("sample target encodes as JSON");
+        let mut cursor = bytes.as_slice();
+        let actual: SampleTarget =
+            musli::json::decode(&mut cursor).expect("sample target decodes from a JSON cursor");
+
+        assert_eq!(actual, expected);
+        assert!(cursor.is_empty(), "sample target consumed its JSON payload");
+    }
+
+    #[test]
+    fn a_json_cursor_decodes_a_tagged_realtime_state() {
+        let expected = Realtime::Rtkit;
+        let bytes = musli::json::to_vec(&expected).expect("realtime state encodes as JSON");
+        let mut cursor = bytes.as_slice();
+        let actual: Realtime =
+            musli::json::decode(&mut cursor).expect("realtime state decodes from a JSON cursor");
+
+        assert_eq!(actual, expected);
+        assert!(
+            cursor.is_empty(),
+            "realtime state consumed its JSON payload"
+        );
     }
 }
