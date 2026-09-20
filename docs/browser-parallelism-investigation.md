@@ -50,6 +50,23 @@ failed at 1, 8, and 16, and passed at 2 and 4. The other recovered tests
 passed. These failures therefore predate and are independent of a parallel-16
 resource ceiling.
 
+## Prior local concurrency work
+
+The three prior local changes named in the card were reviewed as scope
+boundaries rather than treated as an explanation for this run.
+
+* `69841a4e` addressed parallel build timeouts. This investigation built the
+  matching debug distribution before its measured browser windows, so no cold
+  build or build timeout is included in the browser-resource results.
+* `4f6a5e89` scoped the e2e run lock to the build directory (now represented by
+  local commit `902a66d7`). Its rationale records that profiles, downloads,
+  sessions, ports, and the desk are already per-run; this matches the isolation
+  inspected here. It therefore does not explain the per-browser accumulated
+  history observed inside a single run.
+* `31123f2a` covered Trunk cache warmup. The present measurements deliberately
+  reused a prebuilt matching `target/e2e-dist`, so Trunk cache behaviour was
+  held outside the measured interval and cannot account for its resource rise.
+
 ## Recovered sessions
 
 The completed saved run
@@ -86,9 +103,9 @@ the retained memory to a particular heap object.
 The same commit adds an ignored real-WebDriver regression,
 `browser_tests::a_reset_discards_the_preceding_document`. It resets through two
 URLs and asserts that the old tab is closed, the active handle changes, and the
-fresh tab has at most its initial plus current history entry. This needs the
-first switch to the newly created tab before switching back to close the old
-one: it follows the WebDriver context handling used by `in_new_context`.
+fresh tab has at most its initial plus current history entry. This follows the established WebDriver context handling used by
+`in_new_context`: switch to the newly created tab, return to the old context to
+close it, then make the new tab active.
 
 The exact validation command was:
 
