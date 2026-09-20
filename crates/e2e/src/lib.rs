@@ -2817,6 +2817,8 @@ pub struct Session {
     /// Lets a scenario hold back the *next* connection's own ports and buses
     /// -- see [`Self::defer_next_channels`].
     channels: livemix::DeferrableChannels,
+    protocol_version: Option<u32>,
+    protocol_probe: bool,
 }
 
 impl Session {
@@ -2850,7 +2852,15 @@ impl Session {
                 .context("seeding a timing history")?;
         }
 
-        let (tx, app, midi, storage, channels) = Self::spawn(listener, db.clone(), setup);
+        let protocol_version = Some(api::PROTOCOL_VERSION);
+        let protocol_probe = false;
+        let (tx, app, midi, storage, channels) = Self::spawn(
+            listener,
+            db.clone(),
+            setup,
+            protocol_version,
+            protocol_probe,
+        );
 
         Ok(Self {
             tx,
@@ -2864,6 +2874,8 @@ impl Session {
             peer: peer.map(Box::new),
             stopped_peer: None,
             channels,
+            protocol_version,
+            protocol_probe,
         })
     }
 
@@ -2873,6 +2885,8 @@ impl Session {
         listener: TcpListener,
         db: livemix::Db,
         setup: crate::harness::Setup,
+        protocol_version: Option<u32>,
+        protocol_probe: bool,
     ) -> (
         oneshot::Sender<()>,
         JoinHandle<Result<livemix::Exit>>,
@@ -2934,6 +2948,7 @@ impl Session {
             )
             .with_live_midi(midi_rx)
             .with_serve_dir(dist::dist().expect("the frontend was built once for this run"));
+        let app = livemix::testing::with_protocol_handshake(app, protocol_version, protocol_probe);
 
         let channels = app.deferrable_channels();
 
@@ -3315,6 +3330,18 @@ impl Session {
         Ok(())
     }
 
+    /// Pick the version the next server instance identifies itself with.
+    /// `None` simulates a desk from before protocol handshakes existed.
+    pub fn set_protocol_version(&mut self, version: Option<u32>) {
+        self.protocol_version = version;
+        self.protocol_probe = version != Some(api::PROTOCOL_VERSION);
+    }
+
+    /// How many input and output ports the desk has persisted.
+    pub async fn port_count(&self) -> Result<usize> {
+        livemix::testing::port_count(&self.db).await
+    }
+
     /// Start this session's server again, on the address and the database it
     /// had — the browser's own reconnect logic picks the channel back up.
     pub async fn start_server(&mut self) -> Result<()> {
@@ -3331,6 +3358,8 @@ impl Session {
                 internal_audio: self.internal_audio,
                 ..Default::default()
             },
+            self.protocol_version,
+            self.protocol_probe,
         );
 
         self.tx = tx;
@@ -3360,6 +3389,8 @@ impl Session {
                 internal_audio,
                 ..Default::default()
             },
+            Some(api::PROTOCOL_VERSION),
+            false,
         );
 
         self.peer = Some(Box::new(Session {
@@ -3374,6 +3405,8 @@ impl Session {
             peer: None,
             stopped_peer: None,
             channels,
+            protocol_version: Some(api::PROTOCOL_VERSION),
+            protocol_probe: false,
         }));
 
         Ok(())

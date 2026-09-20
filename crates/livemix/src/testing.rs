@@ -18,6 +18,23 @@ pub fn application(listener: TcpListener, db: Db) -> Application {
     seeded(listener, db, |_| {}).0
 }
 
+/// Configure the connection handshake a browser fixture receives. An omitted
+/// handshake simulates a desk from before protocol handshakes existed; `probe`
+/// adds a variable port-state frame to prove the browser gates its decoder.
+pub fn with_protocol_handshake(app: Application, version: Option<u32>, probe: bool) -> Application {
+    let app = app.with_protocol_version(version);
+    if probe {
+        app.with_protocol_probe()
+    } else {
+        app
+    }
+}
+
+/// How many ports a test desk has stored after a browser control reaches it.
+pub async fn port_count(db: &Db) -> anyhow::Result<usize> {
+    Ok(db.load().await?.ports.len())
+}
+
 /// The same, with the take storage written to before the desk reads it, and
 /// handed back so a caller can go on writing to it (or corrupting a take
 /// already on disk) after the desk has started -- see

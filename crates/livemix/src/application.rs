@@ -212,6 +212,8 @@ pub struct Application<F = Pending<Exit>> {
     tracks_dir: Option<PathBuf>,
     storage: Arc<dyn crate::Storage>,
     deferrable_channels: DeferrableChannels,
+    protocol_version: Option<u32>,
+    protocol_probe: bool,
     shutdown: F,
 }
 
@@ -244,6 +246,8 @@ impl Application {
             tracks_dir: None,
             storage: Arc::new(storage),
             deferrable_channels: DeferrableChannels::default(),
+            protocol_version: Some(api::PROTOCOL_VERSION),
+            protocol_probe: false,
             shutdown: std::future::pending(),
         }
     }
@@ -291,6 +295,20 @@ impl Application {
     #[inline]
     pub fn with_serve_dir(mut self, dir: impl AsRef<Path>) -> Self {
         self.serve_dir = Some(dir.as_ref().to_owned());
+        self
+    }
+
+    /// Choose the protocol handshake a test server sends. `None` makes the
+    /// server omit the handshake so a browser test can cover an older desk.
+    #[inline]
+    pub(crate) fn with_protocol_version(mut self, version: Option<u32>) -> Self {
+        self.protocol_version = version;
+        self
+    }
+
+    #[inline]
+    pub(crate) fn with_protocol_probe(mut self) -> Self {
+        self.protocol_probe = true;
         self
     }
 
@@ -433,6 +451,8 @@ where
             tracks_dir: self.tracks_dir,
             storage: self.storage,
             deferrable_channels: self.deferrable_channels,
+            protocol_version: self.protocol_version,
+            protocol_probe: self.protocol_probe,
             shutdown,
         }
     }
@@ -613,6 +633,8 @@ where
             self.serve_dir,
             self.listener,
             self.deferrable_channels,
+            self.protocol_version,
+            self.protocol_probe,
         ));
 
         let audio_notify = Arc::new(Wake::new()?);

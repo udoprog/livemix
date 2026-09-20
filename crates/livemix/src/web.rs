@@ -356,6 +356,8 @@ pub(crate) struct WebState {
     engine: Arc<crate::network::Engine>,
     taking: crate::network::Offer,
     deferrable_channels: crate::application::DeferrableChannels,
+    protocol_version: Option<u32>,
+    protocol_probe: bool,
 }
 
 /// What a peer socket is served from. The mixer's state and the one signal that
@@ -936,6 +938,8 @@ pub async fn serve(
     serve_dir: Option<PathBuf>,
     listener: TcpListener,
     deferrable_channels: crate::application::DeferrableChannels,
+    protocol_version: Option<u32>,
+    protocol_probe: bool,
 ) -> Result<()> {
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::any())
@@ -970,6 +974,8 @@ pub async fn serve(
             peaks: Arc::default(),
             channels: ws::Channels::default(),
             deferrable_channels,
+            protocol_version,
+            protocol_probe,
         },
     );
 
@@ -1046,6 +1052,8 @@ async fn handler(
         peaks,
         channels,
         deferrable_channels,
+        protocol_version,
+        protocol_probe,
     }): State<WebState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Response {
@@ -2057,6 +2065,8 @@ async fn handler(
         peaks: Arc<crate::tracks::peaks::Cache>,
         channels: ws::Channels,
         deferrable_channels: crate::application::DeferrableChannels,
+        protocol_version: Option<u32>,
+        protocol_probe: bool,
     ) -> Result<()> {
         let ending = stopping.clone();
 
@@ -2074,11 +2084,32 @@ async fn handler(
         .await?;
 
         let held_channels = deferrable_channels.take();
-        server.broadcast(api::ProtocolVersion {
-            version: api::PROTOCOL_VERSION,
-        })?;
+        if let Some(version) = protocol_version {
+            server.broadcast(api::ProtocolVersion { version })?;
+        }
         client.initialize(held_channels.is_some());
         server.broadcast(api::StateEvent::Connected)?;
+        if protocol_probe {
+            server.broadcast(api::StateEvent::PortUpdated(api::PortUpdatedEvent {
+                direction: api::Direction::Input,
+                port_id: api::PortId::new(0xfeed),
+                order: 0,
+                kind: api::Kind::Mono,
+                midi_enabled: false,
+                carries: api::Carries::default(),
+                controllers: Vec::new(),
+                gain: 1.0,
+                trim: 1.0,
+                polarity: api::Polarity::default(),
+                balance: 0.0,
+                mute: false,
+                solo: false,
+                analyze: false,
+                meter: api::Insertion::default(),
+                monitor: false,
+                record: false,
+            }))?;
+        }
         server_updates(&mut server, &client)?;
 
         let mut last_clock = graph_clock_event(&client);
@@ -2286,6 +2317,8 @@ async fn handler(
                 peaks,
                 channels,
                 deferrable_channels,
+                protocol_version,
+                protocol_probe,
             )
             .await
             {

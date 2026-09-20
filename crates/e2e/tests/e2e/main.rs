@@ -153,6 +153,8 @@ e2e::harness! {
     },
     format::{
         a_compatible_protocol_reconnects,
+        a_mismatched_protocol_waits_for_a_manual_reload,
+        a_missing_protocol_handshake_waits_for_a_manual_reload,
         the_address_can_ask_for_json,
         an_unusable_format_leaves_the_default_standing,
     },
