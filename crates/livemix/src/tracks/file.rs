@@ -423,17 +423,22 @@ pub(crate) fn named_stem(started: u64, id: RecordingId, name: &str) -> String {
     if safe.is_empty() {
         stem
     } else {
-        let suffix = safe
+        const LIMIT: usize = 180;
+        if safe.len() <= LIMIT {
+            return format!("{stem}-{safe}");
+        }
+
+        let suffix_start = safe
             .char_indices()
-            .rev()
-            .nth(31)
-            .map_or(safe, |(at, _)| &safe[at..]);
-        let room = 64usize.saturating_sub(suffix.chars().count());
-        let head = safe
+            .find(|&(at, _)| safe.len() - at <= 48)
+            .map_or(0, |(at, _)| at);
+        let suffix = &safe[suffix_start..];
+        let head_end = safe
             .char_indices()
-            .nth(room)
-            .map_or("", |(at, _)| &safe[..at]);
-        format!("{stem}-{head}{suffix}")
+            .find(|&(at, _)| at > LIMIT - suffix.len())
+            .map_or(suffix_start, |(at, _)| at)
+            .min(suffix_start);
+        format!("{stem}-{}{}", &safe[..head_end], suffix)
     }
 }
 
