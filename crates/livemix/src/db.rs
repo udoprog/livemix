@@ -1253,7 +1253,15 @@ impl Db {
     /// caller to put the files back. `retired` re-keys removed-in-place marks
     /// from the old path to the new one in the same transaction.
     ///
-    /// Blocking: called from the thread already doing the file work.
+    /// Blocking: this is the one place in the desk that takes a database
+    /// permit with `block_on`. The transaction has to stay open across
+    /// `moving`, and every caller is a synchronous function already on a
+    /// blocking thread, so there is nowhere to await it. What keeps that from
+    /// being the hang 959d3217 fixed is `library_files::WORKING`: every path
+    /// that reaches here is under that lock, so one blocking thread at a time
+    /// is parked on this acquire. Permit holders run their own statements on
+    /// blocking threads, so a caller added outside that lock is how a full
+    /// pool stops being a queue and becomes a deadlock.
     pub(crate) fn move_files(
         &self,
         moves: &[FileMove],

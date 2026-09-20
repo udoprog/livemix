@@ -24,6 +24,10 @@ use super::{file, tree};
 
 /// One change to the takes folder at a time, so two of them never see the
 /// same free name.
+///
+/// It is also what bounds the `block_on` in [`crate::Db::move_files`] to a
+/// single blocking thread, since every path that reaches it is taken under
+/// this lock. Anything new that moves files takes it first.
 static WORKING: Mutex<()> = Mutex::new(());
 
 /// How long a file name may be, in bytes, on the filesystems livemix meets.
