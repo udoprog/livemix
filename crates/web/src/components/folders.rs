@@ -708,4 +708,12 @@ mod tests {
         let names = folder_names(["", "Gigs", "Demos", "Gigs"], &made);
         assert_eq!(names, ["Demos", "Gigs", "Later"]);
     }
+
+    #[test]
+    fn a_missing_explorer_folder_uses_its_nearest_surviving_parent() {
+        let folders = vec!["Gigs".to_owned(), "Gigs/Winter".to_owned()];
+
+        assert_eq!(nearest_folder("Gigs/Winter/Shows", &folders), "Gigs/Winter");
+        assert_eq!(nearest_folder("Gone/Shows", &folders), "");
+    }
 }
