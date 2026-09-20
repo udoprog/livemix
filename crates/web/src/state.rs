@@ -6472,6 +6472,79 @@ impl Global {
         self.project_request(api::NewProjectRequest, on_done);
     }
 
+    /// Make a project folder with nothing filed in it.
+    pub(crate) fn create_project_folder(
+        &self,
+        folder: String,
+        on_done: Callback<api::ProjectFolderResponse>,
+    ) {
+        self.project_folder_request(api::CreateProjectFolderRequest { folder }, on_done);
+    }
+
+    /// Call a project folder something else, taking what is filed in it along.
+    pub(crate) fn rename_project_folder(
+        &self,
+        folder: String,
+        name: String,
+        on_done: Callback<api::ProjectFolderResponse>,
+    ) {
+        self.project_folder_request(api::RenameProjectFolderRequest { folder, name }, on_done);
+    }
+
+    /// Forget an empty project folder.
+    pub(crate) fn remove_project_folder(
+        &self,
+        folder: String,
+        on_done: Callback<api::ProjectFolderResponse>,
+    ) {
+        self.project_folder_request(api::RemoveProjectFolderRequest { folder }, on_done);
+    }
+
+    /// Send one request the desk answers with a [`api::ProjectFolderResponse`].
+    fn project_folder_request<T>(&self, body: T, on_done: Callback<api::ProjectFolderResponse>)
+    where
+        T: musli_web::api::Request + 'static,
+    {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(body)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result
+                            .and_then(|packet| packet.decode::<api::ProjectFolderResponse>())
+                        {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::UpdatingProject, error));
+                                on_done.emit(api::ProjectFolderResponse::default());
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Send one request the desk answers with a [`api::ProjectResponse`],
     /// reading a reply that will not decode as a bare refusal.
     fn project_request<T>(&self, body: T, on_done: Callback<api::ProjectResponse>)

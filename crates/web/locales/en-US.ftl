@@ -2730,6 +2730,11 @@ project-remove-refused-missing = This project is no longer here. Close this wind
 project-remove-refused-failed = Could not delete this project.
 project-file-refused-missing = This project is no longer here. Close this window and open it again to see what is.
 project-file-refused-failed = Could not move this project to another folder.
+project-folder-refused-empty = Give the folder a name.
+project-folder-refused-exists = There is already a folder with that name.
+project-folder-refused-missing = This folder is no longer here. Close this window and open it again to see what is.
+project-folder-refused-not-empty = Move the projects out of this folder before removing it.
+project-folder-refused-failed = Could not change this folder.
 
 # One mapping's own window: the form the row is too narrow to hold.
 tracks-fade-in = Fade in

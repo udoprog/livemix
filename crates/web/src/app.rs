@@ -119,6 +119,7 @@ impl Changed {
             }
             api::StateEvent::ProjectUpdated(_)
             | api::StateEvent::ProjectRemoved(_)
+            | api::StateEvent::ProjectFolders
             | api::StateEvent::CurrentProjectUpdated(_) => Changed::Projects,
             api::StateEvent::PortRemoved(e) => Changed::Port(Change::One(e.port_id)),
             api::StateEvent::PortConfigUpdated(e) => Changed::Port(Change::One(e.port_id)),
@@ -1670,6 +1671,7 @@ impl Component for App {
                     // what it shows rather than assembling it from events.
                     api::StateEvent::ProjectUpdated(_)
                     | api::StateEvent::ProjectRemoved(_)
+                    | api::StateEvent::ProjectFolders
                     | api::StateEvent::CurrentProjectUpdated(_) => {}
                     api::StateEvent::PersistUpdated(api::PersistEvent { problem }) => {
                         *self.global.persist_problem().borrow_mut() = problem;

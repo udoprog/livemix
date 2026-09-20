@@ -17,7 +17,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::folders::{
-    Folder, FolderEditor, FolderMenu, Selection, carried, folder_names, move_to_rows, uncarried,
+    Folder, FolderEditor, FolderMenu, Selection, carried, move_to_rows, uncarried,
     valid_folder_name,
 };
 use crate::components::name_editor::NameEditor;
@@ -76,6 +76,8 @@ pub(crate) enum Msg {
     CancelCreateFolder,
     CreateFolder,
     RemoveFolder(String),
+    /// The desk's answer to a folder being made, renamed or removed.
+    FolderChanged(api::ProjectFolderResponse),
     Escape,
 }
 
@@ -113,7 +115,9 @@ pub(crate) struct Projects {
     collapsed: HashSet<String>,
     folder_menu: Option<(String, (f64, f64))>,
     editing_folder: Option<String>,
-    made_folders: Vec<String>,
+    /// Every folder the desk keeps, as its last listing gave them. A folder
+    /// is the desk's, so this is read and never assembled here.
+    folders: Vec<String>,
     new_folder: String,
     creating_folder: bool,
 }
@@ -127,20 +131,11 @@ impl Projects {
         self.global.projects(ctx.link().callback(Msg::Projects));
     }
 
-    /// Every folder a project is filed in, and every one made here that
-    /// nothing is filed in yet.
-    fn folders(&self) -> Vec<String> {
-        folder_names(
-            self.projects.iter().map(|p| p.folder.as_str()),
-            &self.made_folders,
-        )
-    }
-
     /// Every project as it is shown, top to bottom, leaving out those in a
     /// closed folder: the order a run of picks is taken in.
     fn shown(&self) -> Vec<ProjectId> {
         let mut folders = vec![String::new()];
-        folders.extend(self.folders());
+        folders.extend(self.folders.iter().cloned());
 
         folders
             .iter()
@@ -217,6 +212,17 @@ impl Projects {
             Some(api::ProjectRefusal::Recording) | Some(api::ProjectRefusal::Name) | None => {
                 "project-remove-refused-failed"
             }
+        })
+    }
+
+    /// Why a folder was not made, renamed or removed, in plain words.
+    fn folder_refusal_text(&self, refusal: Option<api::ProjectFolderRefusal>) -> AttrValue {
+        self.l10n.text(match refusal {
+            Some(api::ProjectFolderRefusal::Empty) => "project-folder-refused-empty",
+            Some(api::ProjectFolderRefusal::Exists) => "project-folder-refused-exists",
+            Some(api::ProjectFolderRefusal::Missing) => "project-folder-refused-missing",
+            Some(api::ProjectFolderRefusal::NotEmpty) => "project-folder-refused-not-empty",
+            None => "project-folder-refused-failed",
         })
     }
 
@@ -513,7 +519,7 @@ impl Projects {
                     &self.l10n,
                     "project-move-to",
                     &project.folder,
-                    &self.folders(),
+                    &self.folders,
                     self.l10n.text("projects-unfiled"),
                     link.batch_callback(move |folder| {
                         vec![Msg::Menu(None), Msg::FileMany(acting.clone(), folder)]
@@ -535,7 +541,7 @@ impl Projects {
     fn folders_view(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
         let mut folders = vec![String::new()];
-        folders.extend(self.folders());
+        folders.extend(self.folders.iter().cloned());
 
         folders
             .into_iter()
@@ -580,16 +586,16 @@ impl Projects {
             .collect()
     }
 
-    /// Whether no project is filed in `folder` and no folder is made inside it.
+    /// Whether no project is filed in `folder` and no folder is kept inside
+    /// it, which is what the desk asks before it lets one go. Asked here too,
+    /// so the menu greys its own entry rather than offering a press that is
+    /// always refused.
     fn folder_is_empty(&self, folder: &str) -> bool {
         let inside = format!("{folder}/");
         let holds = |filed: &str| filed == folder || filed.starts_with(&inside);
 
         !self.projects.iter().any(|p| holds(&p.folder))
-            && !self
-                .made_folders
-                .iter()
-                .any(|made| made.starts_with(&inside))
+            && !self.folders.iter().any(|kept| kept.starts_with(&inside))
     }
 
     fn folder_menu(&self, ctx: &Context<Self>) -> Html {
@@ -617,7 +623,7 @@ impl Projects {
         let valid = valid_folder_name(
             &self.new_folder,
             self.editing_folder.as_deref(),
-            &self.folders(),
+            &self.folders,
         );
 
         html! {
@@ -678,7 +684,7 @@ impl Component for Projects {
             collapsed: HashSet::new(),
             folder_menu: None,
             editing_folder: None,
-            made_folders: Vec::new(),
+            folders: Vec::new(),
             new_folder: String::new(),
             creating_folder: false,
             menu: None,
@@ -721,7 +727,7 @@ impl Component for Projects {
                             self.anchors.entry(project.project_id).or_default();
                         }
 
-                        self.made_folders = self.folders();
+                        self.folders = response.folders;
                         self.selection
                             .retain(|id| response.projects.iter().any(|p| p.project_id == id));
                         self.projects = Rc::new(response.projects);
@@ -867,7 +873,6 @@ impl Component for Projects {
             }
             Msg::FileMany(ids, folder) => {
                 self.follow = ids.first().copied();
-                self.made_folders = self.folders();
                 self.collapsed.remove(&folder);
 
                 for id in ids {
@@ -922,35 +927,23 @@ impl Component for Projects {
             Msg::CreateFolder => {
                 let folder = self.new_folder.trim().to_owned();
 
-                if !valid_folder_name(&folder, self.editing_folder.as_deref(), &self.folders()) {
+                if !valid_folder_name(&folder, self.editing_folder.as_deref(), &self.folders) {
                     return false;
                 }
 
+                let done = ctx.link().callback(Msg::FolderChanged);
+
                 match self.editing_folder.take() {
                     Some(old) => {
-                        let filed = self
-                            .projects
-                            .iter()
-                            .filter(|p| p.folder == old)
-                            .map(|p| p.project_id)
-                            .collect::<Vec<_>>();
-
-                        for id in filed {
-                            self.file(ctx, id, folder.clone());
-                        }
-
-                        match self.made_folders.iter_mut().find(|made| **made == old) {
-                            Some(made) => *made = folder.clone(),
-                            None => self.made_folders.push(folder.clone()),
-                        }
-
                         if self.collapsed.remove(&old) {
-                            self.collapsed.insert(folder);
+                            self.collapsed.insert(folder.clone());
                         }
+
+                        self.global.rename_project_folder(old, folder, done);
                     }
                     None => {
                         self.collapsed.remove(&folder);
-                        self.made_folders.push(folder);
+                        self.global.create_project_folder(folder, done);
                     }
                 }
 
@@ -967,8 +960,19 @@ impl Component for Projects {
                     return true;
                 }
 
-                self.made_folders.retain(|made| *made != folder);
+                self.global
+                    .remove_project_folder(folder, ctx.link().callback(Msg::FolderChanged));
 
+                true
+            }
+            Msg::FolderChanged(response) => {
+                if !response.ok {
+                    let message = self.folder_refusal_text(response.refusal);
+                    self.errors
+                        .emit(Error::new(Message::UpdatingProject, message));
+                }
+
+                self.ask(ctx);
                 true
             }
             Msg::Escape => {
@@ -1073,7 +1077,7 @@ impl Component for Projects {
                             <p class="folder-empty" role="alert" data-test="projects-failed">{self.l10n.text("projects-load-failed")}</p>
                         } else if self.loading && self.projects.is_empty() {
                             <p class="folder-empty" role="status">{self.l10n.text("projects-loading")}</p>
-                        } else if self.projects.is_empty() && self.made_folders.is_empty() {
+                        } else if self.projects.is_empty() && self.folders.is_empty() {
                             <p class="folder-empty" data-test="projects-none">{self.l10n.text("projects-none")}</p>
                         } else {
                             {self.folders_view(ctx)}
