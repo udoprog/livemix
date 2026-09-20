@@ -49,6 +49,10 @@ pub(crate) struct Props {
     /// it on the page, where a window's own keys do not reach.
     #[prop_or_default]
     pub(crate) restore_focus: bool,
+    /// Whether a confirmation should return to the durable row around its
+    /// anchor when the menu action that opened it has gone away.
+    #[prop_or_default]
+    pub(crate) anchor_focus: bool,
     pub(crate) on_close: Callback<()>,
     pub(crate) children: Children,
 }
@@ -65,6 +69,7 @@ pub(crate) struct ContextMenu {
     pointer: NodeRef,
     placed: Option<(f64, f64, f64, f64)>,
     homes: Vec<web_sys::Element>,
+    anchor_focus: bool,
     home_anchor: Option<NodeRef>,
     errors: ErrorSink,
     portal: PortalHost,
@@ -101,25 +106,22 @@ impl Component for ContextMenu {
             keydown
         });
 
-        let homes = if ctx.props().restore_focus {
-            let homes = document()
-                .and_then(|document| document.active_element())
-                .map(|active| {
-                    let mut homes = vec![active.clone()];
-                    homes.extend(
-                        active
-                            .parent_element()
-                            .map(|p| homes_of(&p))
-                            .unwrap_or_default(),
-                    );
-                    homes
-                })
-                .unwrap_or_default();
-
-            homes
-        } else {
-            Vec::new()
-        };
+        let homes = ctx
+            .props()
+            .restore_focus
+            .then(|| document().and_then(|document| document.active_element()))
+            .flatten()
+            .map(|active| {
+                let mut homes = vec![active.clone()];
+                homes.extend(
+                    active
+                        .parent_element()
+                        .map(|p| homes_of(&p))
+                        .unwrap_or_default(),
+                );
+                homes
+            })
+            .unwrap_or_default();
 
         Self {
             keydown,
@@ -127,6 +129,7 @@ impl Component for ContextMenu {
             pointer: NodeRef::default(),
             placed: None,
             homes,
+            anchor_focus: ctx.props().anchor_focus,
             home_anchor: ctx
                 .props()
                 .restore_focus
@@ -137,16 +140,21 @@ impl Component for ContextMenu {
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
-        let homes = self
+        let anchor_homes = self
             .home_anchor
             .as_ref()
             .and_then(|anchor| anchor.cast::<Element>())
             .map(|anchor| homes_of(&anchor))
-            .filter(|homes| !homes.is_empty())
-            .unwrap_or_else(|| std::mem::take(&mut self.homes));
+            .unwrap_or_default();
 
-        if !homes.is_empty() {
-            refocus_later(homes);
+        if self.anchor_focus && !anchor_homes.is_empty() {
+            self.homes = anchor_homes;
+        } else {
+            self.homes.extend(anchor_homes);
+        }
+
+        if !self.homes.is_empty() {
+            refocus_later(std::mem::take(&mut self.homes));
         }
 
         let (Some(keydown), Some(document)) = (self.keydown.take(), document()) else {

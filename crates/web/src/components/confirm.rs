@@ -44,6 +44,7 @@ pub(crate) fn Confirm(props: &Props) -> Html {
             on_close={props.oncancel.clone()}
             danger=true
             restore_focus={props.restore_focus}
+            anchor_focus=true
         >
             <menu-note data-test="confirm-cost">{props.cost.clone()}</menu-note>
 
