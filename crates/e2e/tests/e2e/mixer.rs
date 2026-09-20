@@ -264,8 +264,8 @@ pub async fn receives_give_the_inputs_section_over_and_are_wired_up_in_place(
     );
 
     // Visible while locked too: the routes view shows every strip on the far
-    // side by default now, and Edit governs whether they can be wired rather
-    // than whether they are drawn.
+    // side by default, and they can be wired there as well. Edit is still
+    // pressed here because the rest of this test is about what it governs.
     driver.wait_count(INPUT_STRIPS, 1).await?;
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
@@ -691,6 +691,51 @@ pub async fn an_input_ports_sends_survive_the_lock(
     driver.wait_count(INPUT_STRIPS, 1).await?;
     driver
         .wait_texts(By::XPath(ROUTE_NAMES), ["input1", "main"])
+        .await?;
+    Ok(())
+}
+
+/// **A send is patched with the mixer locked.** Linking and unlinking a route
+/// is ordinary mixing rather than arranging the desk, so the link press on a
+/// route strip answers without Edit being turned on first. What Edit still
+/// holds back is asserted with it: the hide and remove blocks the subject
+/// strip carries stay away until the mixer is unlocked.
+#[tracing::instrument(skip_all)]
+pub async fn a_send_is_linked_without_unlocking_the_mixer(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver
+        .wait_count("strip[data-target-type='port']", 1)
+        .await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
+
+    driver.wait_count(SENDS_TITLE, 1).await?;
+    driver.wait_count(INPUT_STRIPS, 1).await?;
+
+    driver.wait_count(STRIP_LINK, 1).await?;
+    driver
+        .wait_count("[data-test='strip-edit-shown']", 0)
+        .await?;
+
+    driver.press_nth(STRIP_LINK, 0).await?;
+    driver
+        .wait_count("[data-test='strip-link'].active", 1)
+        .await?;
+
+    driver.press_nth(STRIP_LINK, 0).await?;
+    driver
+        .wait_count("[data-test='strip-link'].active", 0)
+        .await?;
+
+    driver
+        .wait_count("[data-test='strip-edit-shown']", 0)
         .await?;
     Ok(())
 }

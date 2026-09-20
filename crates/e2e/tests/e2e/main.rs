@@ -161,6 +161,7 @@ e2e::harness! {
         receives_give_the_inputs_section_over_and_are_wired_up_in_place,
         every_channel_shows_what_it_sends_to_and_what_feeds_it,
         an_input_ports_sends_survive_the_lock,
+        a_send_is_linked_without_unlocking_the_mixer,
         a_route_strips_menu_watches_another_strips_routes,
         a_route_strips_menu_watches_the_named_bus_sends,
         a_route_strips_menu_watches_the_named_bus_feeds,
