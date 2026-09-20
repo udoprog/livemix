@@ -44,38 +44,12 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
-    run_inner(name, || {}, operation).await
-}
-
-async fn run_inner<F, R>(
-    name: &'static str,
-    entered: impl FnOnce(),
-    operation: F,
-) -> Result<R, JoinError>
-where
-    F: FnOnce() -> R + Send + 'static,
-    R: Send + 'static,
-{
-    entered();
     let working = WORKING.clone().lock_owned().await;
     spawn(name, move || {
         let _working = working;
         operation()
     })
     .await
-}
-
-#[cfg(test)]
-pub(crate) async fn run_observed<F, R>(
-    name: &'static str,
-    entered: impl FnOnce(),
-    operation: F,
-) -> Result<R, JoinError>
-where
-    F: FnOnce() -> R + Send + 'static,
-    R: Send + 'static,
-{
-    run_inner(name, entered, operation).await
 }
 
 /// How long a file name may be, in bytes, on the filesystems livemix meets.

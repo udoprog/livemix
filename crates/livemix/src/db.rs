@@ -3921,6 +3921,8 @@ fn load_bus_taps(
 
 #[cfg(test)]
 mod tests {
+    use std::future::poll_fn;
+    use std::task::Poll;
     use std::time::Duration;
 
     use super::*;
@@ -3969,24 +3971,13 @@ mod tests {
                     .map_err(|_| anyhow::anyhow!("library move did not reach the pool"))
                     .and_then(|result| result.map_err(Into::into))?;
 
-                let (entered_send, entered) = oneshot::channel();
-                let (second_send, second_started) = oneshot::channel();
-                let second = tokio::spawn(async move {
-                    crate::tracks::library_files::run_observed(
-                        "test-library-waiter",
-                        move || {
-                            let _ = entered_send.send(());
-                        },
-                        move || {
-                            let _ = second_send.send(());
-                        },
-                    )
-                    .await
-                });
-                timeout(Duration::from_secs(1), entered)
-                    .await
-                    .map_err(|_| anyhow::anyhow!("second library operation was not admitted"))
-                    .and_then(|result| result.map_err(Into::into))?;
+                let second = crate::tracks::library_files::run("test-library-waiter", || {});
+                tokio::pin!(second);
+                poll_fn(|context| {
+                    assert!(second.as_mut().poll(context).is_pending());
+                    Poll::Ready(())
+                })
+                .await;
 
                 let (statement_send, statement_started) = oneshot::channel();
                 let first_permit = permits[0].clone();
@@ -4023,15 +4014,13 @@ mod tests {
                     .map_err(|error| anyhow::anyhow!("library admission failed: {error}"))?;
                 first.expect("the database move succeeds");
 
-                timeout(Duration::from_secs(1), second_started)
-                    .await
-                    .map_err(|_| anyhow::anyhow!("next library operation did not start"))
-                    .and_then(|result| result.map_err(Into::into))?;
-                timeout(Duration::from_secs(1), second)
-                    .await
-                    .map_err(|_| anyhow::anyhow!("next library operation did not finish"))?
-                    .map_err(|error| anyhow::anyhow!("next library task failed: {error}"))?
-                    .map_err(|error| anyhow::anyhow!("next library admission failed: {error}"))?;
+                timeout(
+                    Duration::from_secs(1),
+                    poll_fn(|context| second.as_mut().poll(context)),
+                )
+                .await
+                .map_err(|_| anyhow::anyhow!("next library operation did not finish"))?
+                .map_err(|error| anyhow::anyhow!("next library admission failed: {error}"))?;
                 assert!(
                     !starved,
                     "a waiting library request starved queued database work"
