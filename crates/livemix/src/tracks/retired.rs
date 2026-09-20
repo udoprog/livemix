@@ -55,52 +55,75 @@ pub(crate) fn directory(tracks: &Path) -> PathBuf {
     tracks.join(DIRECTORY)
 }
 
-/// **Set one file aside**, by marking it removed and leaving it exactly where
-/// it is: why and when go in the database, on `db` -- the row [`list`] finds
-/// it by -- so getting it back is clearing that mark, and the audio is never
-/// touched on the way out.
+/// Whether the database already holds a retirement's row, which is what
+/// decides whether the mark also goes beside the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recorded {
+    /// The row is in the database, where it outlives the file itself.
+    Yes,
+    /// It is not: there was no database, or the write failed. The mark goes
+    /// beside the file instead, so nothing is lost for want of a database.
+    No,
+}
+
+/// **Record a retirement in the database**, answering what [`retire`] then
+/// marks the file with.
 ///
-/// `db` is `None` only where a `Shared` was built without one, which is every
-/// test but this module's own: there the mark is instead a sidecar note
-/// beside the file, so nothing is lost for want of a database.
+/// Awaited before the blocking work for the reason [`known`] gives, and more
+/// sharply: this write is itself run on a blocking thread, so a blocking
+/// thread waiting on it waits on the pool it is holding a place in.
+pub(crate) async fn record(
+    db: Option<&Db>,
+    tracks: &Path,
+    path: &Path,
+    pass: api::RetiredPass,
+) -> Recorded {
+    let (Some(db), Some(name)) = (db, super::tree::relative(tracks, path)) else {
+        return Recorded::No;
+    };
+
+    match db.retire_take(name.clone(), pass, now()).await {
+        Ok(()) => Recorded::Yes,
+        Err(error) => {
+            tracing::warn!(
+                ?error,
+                file = name,
+                "Could not record a retirement in the database"
+            );
+            Recorded::No
+        }
+    }
+}
+
+/// **Set one file aside**, by marking it removed and leaving it exactly where
+/// it is: why and when go in the database, through [`record`] -- the row
+/// [`list`] finds it by -- so getting it back is clearing that mark, and the
+/// audio is never touched on the way out.
+///
+/// `recorded` is [`Recorded::No`] where there was no database to take the row,
+/// which is every test but this module's own, or where that write failed:
+/// there the mark is instead a sidecar note beside the file. The note carries
+/// a time of its own because the two marks are never both written.
 pub(crate) fn retire(
     storage: &dyn Storage,
     tracks: &Path,
     path: &Path,
     pass: api::RetiredPass,
-    db: Option<&Db>,
+    recorded: Recorded,
 ) -> Result<()> {
     let Some(relative) = super::tree::relative(tracks, path) else {
         return Ok(());
     };
 
     let name = relative.as_str();
-    let here = path.to_owned();
 
-    let at = now();
-
-    let recorded = db.is_some_and(|db| {
-        match tokio::runtime::Handle::current().block_on(db.retire_take(name.to_owned(), pass, at))
-        {
-            Ok(()) => true,
-            Err(error) => {
-                tracing::warn!(
-                    ?error,
-                    file = name,
-                    "Could not record a retirement in the database"
-                );
-                false
-            }
-        }
-    });
-
-    if !recorded {
-        let note = Note { pass, at };
+    if recorded == Recorded::No {
+        let note = Note { pass, at: now() };
 
         let encoded = musli::json::to_vec(&note).context("Encoding a retirement note")?;
 
         storage
-            .write(&note_path(&here), &encoded)
+            .write(&note_path(path), &encoded)
             .with_context(|| anyhow::anyhow!("Writing the note for {name}"))?;
     }
 
@@ -563,14 +586,21 @@ mod tests {
             .write(&tracks.join("one.wav"), b"audio")
             .expect("a write");
 
-        let db_for_retire = db.clone();
+        let recorded = record(
+            Some(&db),
+            tracks,
+            &tracks.join("one.wav"),
+            api::RetiredPass::AfterRecording,
+        )
+        .await;
+
         let memory = blocking::spawn("test-retire", move || {
             retire(
                 &memory,
                 tracks,
                 &tracks.join("one.wav"),
                 api::RetiredPass::AfterRecording,
-                Some(&db_for_retire),
+                recorded,
             )
             .expect("a retirement");
             memory
@@ -624,14 +654,21 @@ mod tests {
             .write(&tracks.join("one.wav"), b"audio")
             .expect("a write");
 
-        let retiring = db.clone();
+        let recorded = record(
+            Some(&db),
+            tracks,
+            &tracks.join("one.wav"),
+            api::RetiredPass::LibraryRemoved,
+        )
+        .await;
+
         let memory = blocking::spawn("test-retire", move || {
             retire(
                 &memory,
                 tracks,
                 &tracks.join("one.wav"),
                 api::RetiredPass::LibraryRemoved,
-                Some(&retiring),
+                recorded,
             )
             .expect("a retirement");
             memory
@@ -670,7 +707,14 @@ mod tests {
             let tracks = Path::new(TRACKS);
             let path = tracks.join("one.lmid");
             memory.write(&path, b"midi marker").unwrap();
-            retire(&memory, tracks, &path, api::RetiredPass::Forgotten, None).unwrap();
+            retire(
+                &memory,
+                tracks,
+                &path,
+                api::RetiredPass::Forgotten,
+                Recorded::No,
+            )
+            .unwrap();
             let peaks = tracks.join("one.peaks");
             let audio = tracks.join("one.wav");
             memory.write(&peaks, b"audio peaks").unwrap();
@@ -702,7 +746,14 @@ mod tests {
 
         memory.write(&path, b"audio").expect("a write");
 
-        retire(&memory, tracks, &path, api::RetiredPass::Startup, None).expect("a retirement");
+        retire(
+            &memory,
+            tracks,
+            &path,
+            api::RetiredPass::Startup,
+            Recorded::No,
+        )
+        .expect("a retirement");
 
         assert_eq!(memory.read(&path).expect("the audio"), b"audio");
         assert!(
@@ -753,7 +804,14 @@ mod tests {
 
         memory.write(&path, b"audio").expect("a write");
 
-        retire(&memory, tracks, &path, api::RetiredPass::Startup, None).expect("a retirement");
+        retire(
+            &memory,
+            tracks,
+            &path,
+            api::RetiredPass::Startup,
+            Recorded::No,
+        )
+        .expect("a retirement");
 
         let bytes = take_back(&memory, tracks, "one.wav", &Known::new()).expect("the audio back");
 
@@ -844,7 +902,7 @@ mod tests {
             tracks,
             &tracks.join("three.wav"),
             api::RetiredPass::LibraryRemoved,
-            None,
+            Recorded::No,
         )
         .expect("a retirement");
 

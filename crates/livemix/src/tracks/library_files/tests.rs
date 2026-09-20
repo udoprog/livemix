@@ -349,7 +349,7 @@ fn the_move_onto_the_disk_leaves_what_it_cannot_do_and_says_so() {
         Path::new(TRACKS),
         &at(&removed_file),
         api::RetiredPass::LibraryRemoved,
-        None,
+        retired::Recorded::No,
     )
     .unwrap();
     state.set_recording_removed(removed, true);

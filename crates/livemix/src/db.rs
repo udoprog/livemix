@@ -5581,7 +5581,7 @@ mod tests {
                     Path::new(DIRECTORY),
                     &path,
                     api::RetiredPass::LibraryRemoved,
-                    None,
+                    crate::tracks::retired::Recorded::No,
                 )?;
             }
             state.set_recording_removed(recording_id, true);

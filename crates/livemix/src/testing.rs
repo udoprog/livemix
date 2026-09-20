@@ -158,16 +158,23 @@ impl Library {
             .row(id)
             .ok_or_else(|| anyhow::anyhow!("no recording {id}"))?
             .file;
-        let db = self.db.clone();
+        let path = files.directory().join(&file);
+
+        let recorded = crate::tracks::retired::record(
+            Some(&self.db),
+            files.directory(),
+            &path,
+            api::RetiredPass::LibraryRemoved,
+        )
+        .await;
 
         blocking::spawn("test-remove-in-place", move || {
-            let path = files.directory().join(&file);
             crate::tracks::retired::retire(
                 files.storage(),
                 files.directory(),
                 &path,
                 api::RetiredPass::LibraryRemoved,
-                Some(&db),
+                recorded,
             )
         })
         .await??;

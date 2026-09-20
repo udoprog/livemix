@@ -395,7 +395,7 @@ mod tests {
             tracks,
             &tracks.join("gone.wav"),
             api::RetiredPass::LibraryRemoved,
-            None,
+            retired::Recorded::No,
         )
         .expect("a retirement");
 

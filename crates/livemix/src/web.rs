@@ -4935,40 +4935,52 @@ async fn remove_recording(
     let directory = files.directory().to_owned();
     let storage = files.storage.clone();
     let db = shared.db();
-    let file = recording.file;
+    let path = directory.join(&recording.file);
 
-    let retired = blocking::spawn("remove-library-recording", move || -> Result<()> {
-        let path = directory.join(&file);
+    // Whether the audio is there is asked on a blocking thread, its row is
+    // written here, and the file is marked on a blocking thread again: the
+    // database write must not be reached from down there, and audio already
+    // gone is still not given a row.
+    let retired = async {
+        let present = {
+            let storage = storage.clone();
+            let path = path.clone();
 
-        if storage.exists(&path) {
+            blocking::spawn("library-recording-present", move || storage.exists(&path)).await?
+        };
+
+        if !present {
+            return Ok(());
+        }
+
+        let recorded = crate::tracks::retired::record(
+            db.as_ref(),
+            &directory,
+            &path,
+            api::RetiredPass::LibraryRemoved,
+        )
+        .await;
+
+        blocking::spawn("remove-library-recording", move || {
             crate::tracks::retired::retire(
                 &*storage,
                 &directory,
                 &path,
                 api::RetiredPass::LibraryRemoved,
-                db.as_ref(),
-            )?;
-        }
-
-        Ok(())
-    })
+                recorded,
+            )
+        })
+        .await?
+    }
     .await;
 
     match retired {
-        Ok(Ok(())) => {
+        Ok(()) => {
             shared.set_recording_removed(recording_id, true);
             api::RemoveRecordingResponse {
                 removed: true,
                 refusal: None,
             }
-        }
-        Ok(Err(error)) => {
-            tracing::warn!(
-                ?error,
-                ?recording_id,
-                "Removing a recording from the library"
-            );
-            refused(api::ActionRefusal::Failed)
         }
         Err(error) => {
             tracing::warn!(
@@ -6169,7 +6181,7 @@ mod tests {
             std::path::Path::new(DIRECTORY),
             &stranger_path,
             api::RetiredPass::Startup,
-            None,
+            crate::tracks::retired::Recorded::No,
         )
         .expect("retire for fresh-id restore");
         let startup = crate::tracks::retired::list(
@@ -6336,7 +6348,7 @@ mod tests {
             std::path::Path::new(DIRECTORY),
             &wav_path,
             api::RetiredPass::Startup,
-            None,
+            crate::tracks::retired::Recorded::No,
         )
         .expect("the audio set aside before anybody asked for a removal");
 
