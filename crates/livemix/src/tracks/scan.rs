@@ -484,7 +484,7 @@ mod tests {
     /// The stamp a take is named with reads back as when it started.
     #[test]
     fn a_stamp_reads_back_as_when_it_started() {
-        let id = api::RecordingId::random();
+        let id = api::RecordingId::new(0xf800_0000_0000_0000);
 
         for started in [0, 1_789_000_000_000, 951_782_400_000] {
             assert_eq!(file::stem_started(&file::stem(started, id)), Some(started));

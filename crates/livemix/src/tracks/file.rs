@@ -366,7 +366,11 @@ impl PeakWriter {
 /// whose name has been tampered with.
 pub(crate) fn stem_recording_id(stem: &str) -> Option<RecordingId> {
     let (stamp, id) = stem.split_once('-')?;
-    let id = id.split_once('-').map_or(id, |(id, _)| id);
+    let (id, suffix) = id.get(..11).zip(id.get(11..))?;
+
+    if !suffix.is_empty() && !suffix.starts_with('-') {
+        return None;
+    }
     let stamp = stamp.as_bytes();
 
     if stamp.len() != 15 || stamp[8] != b'T' {
@@ -1223,12 +1227,23 @@ mod tests {
     };
 
     #[test]
-    fn a_named_stem_keeps_its_recording_id_and_safe_tap_name() {
-        let id = RecordingId::new(7);
-        let stem = named_stem(1_789_000_000_000, id, "Vocal / Mäin at Pre-fader + FX");
-        assert_eq!(stem_recording_id(&stem), Some(id));
-        assert!(stem.ends_with("-Vocal - Mäin at Pre-fader + FX"));
-        assert!(!stem.contains('/'));
+    fn named_stems_keep_recording_ids_with_base64_dashes() {
+        for id in [
+            RecordingId::new(0xf800_0000_0000_0000),
+            RecordingId::new(0x000f_8000_0000_0000),
+        ] {
+            let stem = named_stem(1_789_000_000_000, id, "Vocal / Mäin at Pre-fader + FX");
+            assert_eq!(stem_recording_id(&stem), Some(id));
+            assert!(id.to_string().contains('-'));
+            assert!(stem.ends_with("-Vocal - Mäin at Pre-fader + FX"));
+            assert!(!stem.contains('/'));
+        }
+    }
+
+    #[test]
+    fn a_stem_rejects_text_that_does_not_start_a_name() {
+        let stem = format!("{}suffix", stem(1_789_000_000_000, RecordingId::new(7)));
+        assert_eq!(stem_recording_id(&stem), None);
     }
 
     #[test]
