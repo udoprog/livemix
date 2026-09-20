@@ -8,11 +8,10 @@ use api::{
 
 use super::SharedState;
 
-/// Trim runs from -20 dB to +40 dB in tenths of a decibel; see
-/// `web::gain::TRIM_MIN`.
-const TRIM_MIN: i32 = -200;
-const TRIM_MAX: i32 = 400;
+/// Trim runs over the api's supported range, in tenths of a decibel.
 const TRIM_PER_DB: f32 = 10.0;
+const TRIM_MIN: i32 = (api::MIN_TRIM_DB * TRIM_PER_DB) as i32;
+const TRIM_MAX: i32 = (api::MAX_TRIM_DB * TRIM_PER_DB) as i32;
 
 /// An output gain runs the same travel the api gives a trim, in the same
 /// tenths of a decibel, so one knob serves both ends of the desk.
@@ -854,6 +853,106 @@ mod tests {
             assert_eq!(
                 held, 0.0,
                 "a {full}-step mapping at zero did not reach silence"
+            );
+        }
+    }
+
+    /// **A mapped trim reaches the quietest supported trim**, so hardware zero
+    /// has the same meaning as turning the on-screen knob all the way down.
+    #[test]
+    fn a_mapped_trim_reaches_its_lower_endpoint() {
+        use api::midi_binding::apply_wide;
+        use api::{Grip, MidiMode, Takeover};
+
+        let config = Config::new();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
+        let port = *state.ports().lock().keys().next().unwrap();
+        let trim = ControlAddress::Strip {
+            strip: ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
+            control: StripControl::Trim,
+        };
+        let (_, span) = state.control_position(trim).expect("the trim is there");
+
+        for full in [127, 16_383] {
+            let bottom = apply_wide(
+                MidiMode::Absolute,
+                Takeover::Now,
+                Grip::Held,
+                0,
+                full,
+                0,
+                span,
+            )
+            .position
+            .expect("a trim turned down moves");
+
+            assert_eq!(
+                bottom,
+                (api::MIN_TRIM_DB * super::TRIM_PER_DB) as i32,
+                "a {full}-step mapping at zero did not map to the trim's lower endpoint"
+            );
+            state.apply_control(trim, bottom);
+            assert!(
+                (super::db_of(state.ports().lock()[&port].trim) - api::MIN_TRIM_DB).abs() < 0.05,
+                "a {full}-step mapping at zero set the trim away from its lower endpoint"
+            );
+        }
+    }
+
+    /// **A mapped trim reaches the loudest supported trim**, leaving no dead
+    /// controller travel above the on-screen knob's endpoint.
+    #[test]
+    fn a_mapped_trim_reaches_its_upper_endpoint() {
+        use api::midi_binding::apply_wide;
+        use api::{Grip, MidiMode, Takeover};
+
+        let config = Config::new();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
+        let port = *state.ports().lock().keys().next().unwrap();
+        let trim = ControlAddress::Strip {
+            strip: ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
+            control: StripControl::Trim,
+        };
+        let (_, span) = state.control_position(trim).expect("the trim is there");
+
+        for full in [127, 16_383] {
+            let top = apply_wide(
+                MidiMode::Absolute,
+                Takeover::Now,
+                Grip::Held,
+                full,
+                full,
+                0,
+                span,
+            )
+            .position
+            .expect("a trim turned up moves");
+
+            assert_eq!(
+                top,
+                (api::MAX_TRIM_DB * super::TRIM_PER_DB) as i32,
+                "a {full}-step mapping at full did not map to the trim's upper endpoint"
+            );
+            state.apply_control(trim, top);
+            assert!(
+                (super::db_of(state.ports().lock()[&port].trim) - api::MAX_TRIM_DB).abs() < 0.05,
+                "a {full}-step mapping at full set the trim away from its upper endpoint"
             );
         }
     }
