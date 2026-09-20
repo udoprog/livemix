@@ -3783,8 +3783,6 @@ pub async fn an_empty_project_folder_is_kept_by_the_desk(
     const REMOVE_FOLDER: &str = "[data-test='projects-remove-folder']";
     const SPARE: &str = "[data-folder='Spare']";
 
-    let spare_holds = format!("{SPARE} {PROJECT_CARD}");
-
     one_lane(driver).await?;
     save_project_as(driver, "Early set").await?;
 
@@ -3800,13 +3798,11 @@ pub async fn an_empty_project_folder_is_kept_by_the_desk(
         .await?;
     driver.find_one_by(CREATE_FOLDER).await?.click().await?;
     driver.wait_count(SPARE, 1).await?;
-    driver.wait_count(&spare_holds, 0).await?;
 
     driver
         .in_new_tab("tracks", async || {
             open_projects(driver).await?;
             driver.wait_count(SPARE, 1).await?;
-            driver.wait_count(&spare_holds, 0).await?;
             close_projects(driver).await?;
             Ok(())
         })
@@ -3821,22 +3817,34 @@ pub async fn an_empty_project_folder_is_kept_by_the_desk(
     let project = driver.find_nth(PROJECT_NAME, row).await?;
     let spare = driver.find_one_by(SPARE).await?;
     driver.drag_onto(&project, &spare).await?;
-    driver.wait_count(&spare_holds, 1).await?;
+    driver.wait_count(PROJECT_CARD, 0).await?;
 
+    // Open the destination to see what was filed there.  Moving back to the
+    // root happens through the file menu because the root is a parent
+    // location, not a simultaneously expanded drop target.
+    driver
+        .press_nth(
+            "[data-folder='Spare'] [data-test='projects-select-folder']",
+            0,
+        )
+        .await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
     let row = project_row(driver, "Early set").await?;
     let project = driver.find_nth(PROJECT_NAME, row).await?;
-    let unfiled = driver.find_one_by("[data-folder='']").await?;
-    driver.drag_onto(&project, &unfiled).await?;
+    project.context_click().await?;
     driver
-        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 1)
+        .find_one_by("[data-test='project-move-to'][data-choice='']")
+        .await?
+        .click()
         .await?;
+    driver.wait_count(PROJECT_CARD, 0).await?;
+    driver.press_nth("[data-test='projects-parent']", 0).await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
     driver.wait_count(SPARE, 1).await?;
-    driver.wait_count(&spare_holds, 0).await?;
 
     close_projects(driver).await?;
     open_projects(driver).await?;
     driver.wait_count(SPARE, 1).await?;
-    driver.wait_count(&spare_holds, 0).await?;
 
     driver
         .press_nth(&format!("{SPARE} {FOLDER_MENU}"), 0)
@@ -3856,13 +3864,14 @@ pub async fn an_empty_project_folder_is_kept_by_the_desk(
     Ok(())
 }
 
-/// **A project folder is made inside a project folder**, from that folder's
-/// own heading, and drawn inside the one it is in.
+/// **A project folder is made inside the current project folder**, from that
+/// folder's own heading.  The explorer then stays in the parent so its child
+/// is visible there.
 ///
 /// The stored name is still the whole path, `Gigs/Winter`, because that is
 /// what a project is filed under and what the desk reads its nesting from.
-/// Only what is drawn is the last part of it, under the folder the rest of
-/// the path names.
+/// Only the current folder's children are drawn, under the last part of the
+/// stored path.
 ///
 /// Renaming the inner one is where a name and a path come apart: the field
 /// holds `Winter` alone, so what it saves has to go back under `Gigs` rather
@@ -3883,9 +3892,6 @@ pub async fn a_project_folder_is_made_inside_a_project_folder(
     const WINTER: &str = "[data-folder='Gigs/Winter']";
     const SPRING: &str = "[data-folder='Gigs/Spring']";
 
-    // The control on Gigs' own heading, told apart from one on a folder
-    // drawn inside Gigs, which the same descendant selector would also take.
-    let gigs_add = format!("{GIGS} > .folder-heading [data-test='projects-folder-add']");
     let winter_label = format!("{WINTER} > .folder-heading .folder-label");
 
     one_lane(driver).await?;
@@ -3904,12 +3910,19 @@ pub async fn a_project_folder_is_made_inside_a_project_folder(
     driver.find_one_by(CREATE_FOLDER).await?.click().await?;
     driver.wait_count(GIGS, 1).await?;
 
-    // A folder inside Gigs is asked for on Gigs, not from the window's own
-    // New folder, and the field that opens stands inside Gigs.
-    driver.find_one_by(&gigs_add).await?.click().await?;
+    // Open Gigs before using its heading's +folder control.  That makes the
+    // current location explicit rather than relying on an expanded tree.
     driver
-        .wait_count(&format!("{GIGS} {NEW_FOLDER_FIELD}"), 1)
+        .press_nth(
+            "[data-folder='Gigs'] [data-test='projects-select-folder']",
+            0,
+        )
         .await?;
+    driver.wait_count(GIGS, 1).await?;
+    driver
+        .press_nth("[data-test='projects-folder-add']", 0)
+        .await?;
+    driver.wait_count(NEW_FOLDER_FIELD, 1).await?;
     driver
         .find_one_by(NEW_FOLDER_FIELD)
         .await?
@@ -3922,16 +3935,14 @@ pub async fn a_project_folder_is_made_inside_a_project_folder(
     driver.wait_count(WINTER, 1).await?;
     driver.wait_count("[data-folder='Winter']", 0).await?;
 
-    // Drawn inside Gigs, which is what indents it, and under the last part
-    // of its name rather than the path it is stored under.
-    driver.wait_count(&format!("{GIGS} {WINTER}"), 1).await?;
+    // The explorer remains in Gigs and presents its child by leaf name.
     driver.wait_texts(&winter_label, ["Winter"]).await?;
 
-    // The desk's, like any other folder: still there, and still inside Gigs,
-    // when the window is opened again.
+    // The desk's, like any other folder: still there in Gigs when the window
+    // is opened again.
     close_projects(driver).await?;
     open_projects(driver).await?;
-    driver.wait_count(&format!("{GIGS} {WINTER}"), 1).await?;
+    driver.wait_count(WINTER, 1).await?;
 
     driver
         .press_nth(&format!("{WINTER} {FOLDER_MENU}"), 0)
@@ -3950,7 +3961,7 @@ pub async fn a_project_folder_is_made_inside_a_project_folder(
     field.clear().await?;
     field.send_keys("Spring").await?;
     driver.press_key(Key::Enter).await?;
-    driver.wait_count(&format!("{GIGS} {SPRING}"), 1).await?;
+    driver.wait_count(SPRING, 1).await?;
     driver.wait_count("[data-folder='Spring']", 0).await?;
 
     ensure!(driver.error_seen().await?.is_none());
@@ -3958,17 +3969,15 @@ pub async fn a_project_folder_is_made_inside_a_project_folder(
 }
 
 /// **The projects window answers the keyboard the way a file manager
-/// does.** The arrow keys walk the projects and the folder headings, Home and
-/// End go to either end, Left goes up to a project's folder and Left and
-/// Right close and open it. F2 renames in place and leaves the hand on the
-/// project, the menu key's Move to files it, Delete asks before deleting and
-/// Enter asks before opening.
+/// does.** The arrow keys walk projects, Right enters a folder, and Left goes
+/// to its parent without changing the root's contents. F2 renames in place
+/// and leaves the hand on the project, the menu key's Move to files it,
+/// Delete asks before deleting and Enter asks before opening.
 #[tracing::instrument(skip_all)]
 pub async fn projects_answer_the_keyboard_like_a_file_manager(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const UNFILED: &str = "projects-select-unfiled";
     const FOLDER: &str = "projects-select-folder";
 
     one_lane(driver).await?;
@@ -4010,24 +4019,17 @@ pub async fn projects_answer_the_keyboard_like_a_file_manager(
     driver.find_one_by(&row(&ids[0])).await?.focus().await?;
     driver.press_key(Key::Down).await?;
     focused("data-project-id", &ids[1]).await?;
-    driver.press_key(Key::Down).await?;
+
+    // Root is a location, never a collapsible tree node.  Right enters Gigs;
+    // Left comes back to root and keeps both root projects visible.
+    let gigs_toggle = "[data-folder='Gigs'] [data-test='projects-select-folder']";
+    driver.find_one_by(gigs_toggle).await?.focus().await?;
     focused("data-test", FOLDER).await?;
-    driver.press_key(Key::Home).await?;
-    focused("data-test", UNFILED).await?;
-    driver.press_key(Key::End).await?;
-    focused("data-test", FOLDER).await?;
-    driver.press_key(Key::Up).await?;
-    focused("data-project-id", &ids[1]).await?;
-    driver.press_key(Key::Left).await?;
-    focused("data-test", UNFILED).await?;
-    driver.press_key(Key::Left).await?;
-    driver
-        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 0)
-        .await?;
     driver.press_key(Key::Right).await?;
-    driver
-        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 2)
-        .await?;
+    driver.wait_count(PROJECT_CARD, 0).await?;
+    driver.find_one_by(gigs_toggle).await?.focus().await?;
+    driver.press_key(Key::Left).await?;
+    driver.wait_count(PROJECT_CARD, 2).await?;
 
     // F2 renames where the name is, and the hand comes back to the project.
     driver.find_one_by(&row(&ids[0])).await?.focus().await?;
@@ -4052,9 +4054,12 @@ pub async fn projects_answer_the_keyboard_like_a_file_manager(
         .await?;
     driver.find_one_by(gigs).await?.focus().await?;
     driver.press_key(Key::Enter).await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
     driver
-        .wait_texts(&format!("[data-folder='Gigs'] {PROJECT_NAME}"), ["Opener"])
+        .wait_texts("[data-folder='Gigs'] .folder-count", ["1"])
         .await?;
+    driver.find_one_by(gigs_toggle).await?.click().await?;
+    driver.wait_texts(PROJECT_NAME, ["Opener"]).await?;
 
     // Delete and Enter ask the same questions the row's own buttons do.
     driver.find_one_by(&row(&ids[0])).await?.focus().await?;
@@ -4068,7 +4073,7 @@ pub async fn projects_answer_the_keyboard_like_a_file_manager(
     focused("data-test", "project-remove-confirm").await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count(PROJECT_REMOVE_CONFIRM, 0).await?;
-    driver.wait_count(PROJECT_CARD, 2).await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
     focused("data-project-id", &ids[0]).await?;
 
     driver.press_key(Key::Enter).await?;
@@ -4157,9 +4162,14 @@ pub async fn several_projects_are_selected_and_acted_on_together(
         .await?;
     let gigs = driver.find_one_by("[data-folder='Gigs']").await?;
     driver.drag_onto(&project, &gigs).await?;
+    driver.wait_count(PROJECT_CARD, 0).await?;
     driver
-        .wait_count(&format!("[data-folder='Gigs'] {PROJECT_CARD}"), 3)
+        .press_nth(
+            "[data-folder='Gigs'] [data-test='projects-select-folder']",
+            0,
+        )
         .await?;
+    driver.wait_count(PROJECT_CARD, 3).await?;
 
     // Shift and an arrow pick a run; Move to moves the run.
     driver.find_one_by(&summary(0)).await?.click().await?;
@@ -4171,9 +4181,15 @@ pub async fn several_projects_are_selected_and_acted_on_together(
     let top = "[data-test='project-move-to'][data-choice='']";
     driver.wait_count(top, 1).await?;
     driver.find_one_by(top).await?.click().await?;
-    driver
-        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 2)
-        .await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
+    driver.press_nth("[data-test='projects-parent']", 0).await?;
+    driver.wait_count(PROJECT_CARD, 2).await?;
+
+    // The moved pair are now the root's current-folder selection.
+    driver.find_one_by(&summary(0)).await?.click().await?;
+    driver.wait_count(SELECTED, 1).await?;
+    driver.press_key_with_shift(&row(0), "ArrowDown").await?;
+    driver.wait_count(SELECTED, 2).await?;
 
     // Delete asks once for both, naming how many.
     driver.find_one_by(&row(0)).await?.focus().await?;
@@ -4187,10 +4203,14 @@ pub async fn several_projects_are_selected_and_acted_on_together(
         .await?
         .click()
         .await?;
-    driver.wait_count(PROJECT_CARD, 1).await?;
+    driver.wait_count(PROJECT_CARD, 0).await?;
     driver
-        .wait_count(&format!("[data-folder='Gigs'] {PROJECT_CARD}"), 1)
+        .press_nth(
+            "[data-folder='Gigs'] [data-test='projects-select-folder']",
+            0,
+        )
         .await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
 
     ensure!(driver.error_seen().await?.is_none());
     Ok(())
