@@ -271,6 +271,8 @@ pub enum StripControl {
     Solo,
     #[musli(Text, name = "trim")]
     Trim,
+    #[musli(Text, name = "output-gain")]
+    OutputGain,
     #[musli(Text, name = "balance")]
     Balance,
     #[musli(Text, name = "polarity")]
@@ -289,11 +291,12 @@ impl StripControl {
     /// **Every control a strip can carry that needs nothing else said about
     /// it**, in the order a list offers them: what a hand reaches for first,
     /// then the rest.
-    pub const ALL: [StripControl; 8] = [
+    pub const ALL: [StripControl; 9] = [
         StripControl::Gain,
         StripControl::Mute,
         StripControl::Solo,
         StripControl::Trim,
+        StripControl::OutputGain,
         StripControl::Balance,
         StripControl::Analyze,
         StripControl::Monitor,
@@ -308,6 +311,7 @@ impl fmt::Display for StripControl {
             StripControl::Mute => f.write_str("mute"),
             StripControl::Solo => f.write_str("solo"),
             StripControl::Trim => f.write_str("trim"),
+            StripControl::OutputGain => f.write_str("output-gain"),
             StripControl::Balance => f.write_str("balance"),
             StripControl::Polarity { channel } => write!(f, "polarity:{channel}"),
             StripControl::Analyze => f.write_str("analyze"),
@@ -330,6 +334,7 @@ impl FromStr for StripControl {
             "mute" => StripControl::Mute,
             "solo" => StripControl::Solo,
             "trim" => StripControl::Trim,
+            "output-gain" => StripControl::OutputGain,
             "balance" => StripControl::Balance,
             "analyze" => StripControl::Analyze,
             "tap" => StripControl::Tap,

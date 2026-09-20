@@ -1665,6 +1665,7 @@ async fn handler(
             controllers: p.controllers.clone(),
             gain: p.state.gain,
             trim: p.trim,
+            output_gain: p.output_gain,
             polarity: p.polarity,
             balance: p.balance,
             mute: p.state.mute,
@@ -2519,6 +2520,15 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.set_port_trim(request.port_id, request.trim);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPortOutputGain => {
+                let Some(request) = incoming.read::<api::SetPortOutputGainRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_port_output_gain(request.port_id, request.output_gain);
 
                 outgoing.write(api::Empty);
             }

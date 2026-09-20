@@ -137,6 +137,8 @@ fn finish_output(
         ready,
         monitor: _,
         dynamics,
+        // Applied at the device in `write_outputs`, past every tap below.
+        output_gain: _,
         balance,
         analysis,
         inserts,
@@ -521,6 +523,7 @@ impl Processor {
 
         for d in outputs.iter_mut() {
             d.dynamics.advance(cycle_nanos, smoothing_alpha);
+            d.output_gain.advance(cycle_nanos, smoothing_alpha);
             d.balance.advance(cycle_nanos, smoothing_alpha);
             d.analysis.decay(meter_decay);
             d.inserts.advance(&ctx, cycle_nanos, smoothing_alpha);
@@ -1869,6 +1872,14 @@ impl Processor {
 
     /// Phase 4: run the output chains, apply the fader, meter, mute, and hand
     /// each acquired buffer back to PipeWire.
+    ///
+    /// **The output gain is applied here and not in `finish_output`**, because
+    /// it trims what leaves for the device and nothing else. Every tap on the
+    /// strip's own walk -- the meter, the analyzer, the solo cue, the recorder
+    /// and the take players -- has already read the mix by this point, so they
+    /// keep reading what was built rather than what the socket is fed. It is
+    /// the last arithmetic before `publish`, whether what is published is this
+    /// port's own mix or the listening mix substituted for it.
     pub(crate) fn write_outputs(
         &mut self,
         transport: &mut dyn Transport,
@@ -1912,6 +1923,7 @@ impl Processor {
             };
 
             let count = d.audio_channels();
+            let trim = d.output_gain.ramp();
             let Some(c) = d.channels.get_mut(channel) else {
                 continue;
             };
@@ -1938,8 +1950,17 @@ impl Processor {
                 // never the normal graph buffers or the MIDI beside this
                 // channel -- and only on a port marked as a monitor. Every
                 // other output keeps publishing its own mix, solo or not.
-                transport.publish(acquired, solo.deliver(channel, count, &c.buffer, duration))
+                transport.publish(
+                    acquired,
+                    solo.deliver(channel, count, &c.buffer, duration, trim),
+                )
             } else {
+                let (start, end) = trim;
+
+                if start != 1.0 || end != 1.0 {
+                    math::scale_ramp(&mut c.buffer, start, end);
+                }
+
                 transport.publish(acquired, &c.buffer)
             };
 

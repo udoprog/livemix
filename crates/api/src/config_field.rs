@@ -57,6 +57,7 @@ fields! {
     Ord = "ord",
     Kind = "kind",
     Trim = "trim",
+    OutputGain = "output-gain",
     Polarity = "polarity",
     Mute = "mute",
     Balance = "balance",
@@ -217,7 +218,7 @@ impl ConfigField {
 
     /// Everything one port keeps in `port_config`, which is everything about it
     /// except which side of the graph it is on.
-    pub const PORT_ROW: [ConfigField; 22] = [
+    pub const PORT_ROW: [ConfigField; 23] = [
         ConfigField::Width,
         ConfigField::StripLayout,
         ConfigField::Controller,
@@ -232,6 +233,7 @@ impl ConfigField {
         ConfigField::Desktop,
         ConfigField::Device,
         ConfigField::Trim,
+        ConfigField::OutputGain,
         ConfigField::Polarity,
         ConfigField::Gain,
         ConfigField::Mute,
@@ -290,11 +292,12 @@ impl ConfigField {
 
     /// The keys a knob-rate burst can have moved, and the only ones
     /// `restate_mixer` writes.
-    pub const KNOB_ROW: [ConfigField; 5] = [
+    pub const KNOB_ROW: [ConfigField; 6] = [
         ConfigField::Gain,
         ConfigField::Mute,
         ConfigField::Solo,
         ConfigField::Trim,
+        ConfigField::OutputGain,
         ConfigField::Balance,
     ];
 

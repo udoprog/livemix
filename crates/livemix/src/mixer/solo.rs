@@ -110,18 +110,26 @@ impl SoloBus {
     /// `normal` is that same channel's own unsoloed mix: summed in under the
     /// cue, ducked by `self.duck`, when `self.sum` says the monitor should
     /// keep hearing it rather than have the cue replace it outright.
+    ///
+    /// `trim` is the destination port's own output gain, ramped across the
+    /// block. It is folded into every contribution rather than applied to the
+    /// sum, which comes to the same thing and saves a second pass: the trim is
+    /// a property of the socket the cue leaves by, so a listening mix is
+    /// trimmed exactly as the normal mix that substitutes for it would be.
     pub(crate) fn deliver(
         &mut self,
         channel: usize,
         count: usize,
         normal: &[f32],
         duration: usize,
+        trim: (f32, f32),
     ) -> &[f32] {
         self.rendered.begin(1, duration);
         let delivery = ChannelMap::fold(self.scratch.len, count);
+        let (trim_start, trim_end) = trim;
         if let Some(out) = self.rendered.channels.first_mut() {
             if self.sum {
-                math::add_ramp(out, normal, self.duck, self.duck);
+                math::add_ramp(out, normal, self.duck * trim_start, self.duck * trim_end);
             }
 
             let sources = (0..self.scratch.len)
@@ -132,7 +140,7 @@ impl SoloBus {
                 let Some(block) = self.scratch.get(s) else {
                     continue;
                 };
-                math::add_ramp(out, block, gain, gain);
+                math::add_ramp(out, block, gain * trim_start, gain * trim_end);
             }
         }
         self.rendered.get(0).unwrap_or(&[])

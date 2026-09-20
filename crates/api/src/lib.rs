@@ -262,6 +262,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPortOutputGain;
+    impl Endpoint for SetPortOutputGain {
+        impl Request for SetPortOutputGainRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetPortPolarity;
     impl Endpoint for SetPortPolarity {
         impl Request for SetPortPolarityRequest;
@@ -5949,6 +5955,7 @@ mod tests {
                     controllers: Vec::new(),
                     gain: 1.0,
                     trim: 1.0,
+                    output_gain: crate::DEFAULT_OUTPUT_GAIN,
                     polarity: Default::default(),
                     balance: 0.0,
                     mute: false,

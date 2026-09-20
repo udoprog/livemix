@@ -112,6 +112,7 @@ impl Config {
             name: String::from("main"),
             gain: 1.0,
             trim: 1.0,
+            output_gain: api::DEFAULT_OUTPUT_GAIN,
             polarity: Polarity::FLAT,
             balance: 0.0,
             mute: false,
@@ -144,6 +145,7 @@ impl Config {
                 name: format!("Ch {}", i + 1),
                 gain: 1.0,
                 trim: 1.0,
+                output_gain: api::DEFAULT_OUTPUT_GAIN,
                 polarity: Polarity::FLAT,
                 balance: 0.0,
                 mute: false,
@@ -248,6 +250,10 @@ pub(crate) struct Port {
     pub(crate) name: String,
     pub(crate) gain: f32,
     pub(crate) trim: f32,
+    /// What an output port trims by on the way to its device, after its
+    /// effects. Unity where no row says otherwise; an input port keeps it at
+    /// unity and nothing reads it.
+    pub(crate) output_gain: f32,
     pub(crate) polarity: Polarity,
     pub(crate) balance: f32,
     pub(crate) mute: bool,
@@ -343,6 +349,13 @@ impl Port {
                     self.trim = api::clamp_trim(trim as f32);
                 }
             }
+            ConfigField::OutputGain => {
+                if let Some(gain) = value.as_f64()
+                    && self.direction == Direction::Output
+                {
+                    self.output_gain = api::clamp_output_gain(gain as f32);
+                }
+            }
             ConfigField::Polarity => {
                 if let Some(bits) = value.as_i64()
                     && self.direction == Direction::Input
@@ -407,6 +420,7 @@ impl Port {
                 solo: self.solo,
             },
             self.trim,
+            self.output_gain,
             self.polarity,
             self.balance,
             self.analyze,

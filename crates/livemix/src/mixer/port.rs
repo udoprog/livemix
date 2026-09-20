@@ -174,6 +174,10 @@ pub(crate) struct OutputPort {
     pub(crate) fed: bool,
     pub(crate) monitor: bool,
     pub(crate) dynamics: Dynamics,
+    /// The trim applied on the way to the device, after everything else this
+    /// strip does. See [`super::Processor::write_outputs`], which is the only
+    /// thing that reads it.
+    pub(crate) output_gain: Trim,
     pub(crate) balance: Balance,
     pub(crate) analysis: Analysis,
     pub(crate) inserts: Inserts,
@@ -202,6 +206,7 @@ impl OutputPort {
         self.fed = false;
         self.monitor = false;
         self.dynamics = Dynamics::default();
+        self.output_gain = Trim::default();
         self.analysis.clear();
         self.inserts.clear();
         self.panic = Default::default();

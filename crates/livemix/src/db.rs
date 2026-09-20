@@ -2510,6 +2510,7 @@ pub(crate) fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<
         ConfigField::ControllerManaged => Value::i64(i64::from(p.controller_managed)),
         ConfigField::Kind => Value::i64(p.kind.to_stored()),
         ConfigField::Trim => Value::f64(f64::from(p.trim)),
+        ConfigField::OutputGain => Value::f64(f64::from(p.output_gain)),
         ConfigField::Polarity => Value::i64(i64::from(p.polarity.to_bits())),
         ConfigField::Gain => Value::f64(f64::from(p.state.gain)),
         ConfigField::Mute => Value::i64(i64::from(p.state.mute)),
@@ -3007,6 +3008,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             name: String::new(),
             gain: 1.0,
             trim: 1.0,
+            output_gain: api::DEFAULT_OUTPUT_GAIN,
             virtual_instrument: false,
             polarity: Polarity::FLAT,
             balance: 0.0,
@@ -7115,6 +7117,7 @@ mod tests {
         assert_eq!(p.meter, Insertion::Unknown);
         assert_eq!(p.kind, Kind::Unknown);
         assert_eq!(p.trim, 1.0);
+        assert_eq!(p.output_gain, api::DEFAULT_OUTPUT_GAIN);
         assert_eq!(p.balance, 0.0);
         assert_eq!(p.gain, 1.0);
         assert_eq!(p.order, 0);
@@ -7214,6 +7217,52 @@ mod tests {
         assert!((p.gain - 0.5).abs() < f32::EPSILON);
         assert!((p.trim - 2.0).abs() < f32::EPSILON);
         assert!((p.balance + 0.5).abs() < f32::EPSILON);
+        Ok(())
+    }
+
+    /// **An output port's gain is a keyed row like any other**, and a port
+    /// with no such row is at unity rather than at Rust's default for the
+    /// type, which would be silence.
+    #[tokio::test]
+    async fn output_gain_roundtrips_and_a_missing_row_is_unity() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![
+                    Op::UpsertPort {
+                        id: PortId::new(7),
+                        direction: Direction::Output,
+                    },
+                    port_config(7, ConfigField::Kind, Value::i64(Kind::Stereo.to_stored())),
+                    port_config(7, ConfigField::OutputGain, Value::f64(0.5)),
+                    Op::UpsertPort {
+                        id: PortId::new(8),
+                        direction: Direction::Output,
+                    },
+                    port_config(8, ConfigField::Kind, Value::i64(Kind::Stereo.to_stored())),
+                ],
+            )?;
+        }
+
+        let config = db.load().await?;
+
+        let trimmed = config
+            .ports
+            .iter()
+            .find(|p| p.id == PortId::new(7))
+            .expect("trimmed output persisted");
+        assert!((trimmed.output_gain - 0.5).abs() < f32::EPSILON);
+
+        let untouched = config
+            .ports
+            .iter()
+            .find(|p| p.id == PortId::new(8))
+            .expect("untrimmed output persisted");
+        assert_eq!(untouched.output_gain, api::DEFAULT_OUTPUT_GAIN);
+
         Ok(())
     }
 

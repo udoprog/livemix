@@ -295,6 +295,8 @@ pub(crate) fn attach_port(
                 data.carries = p.carries;
             }
             data.monitor = p.monitor;
+            data.output_gain
+                .attach(&p.output_gain_control, p.output_gain, is_new);
             attach_port_player(data, &p.take_player);
             (
                 &mut data.channels,

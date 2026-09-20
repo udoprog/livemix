@@ -71,6 +71,10 @@ pub struct Port {
     pub(crate) controller_managed: bool,
     pub(crate) state: State,
     pub(crate) trim: f32,
+    /// What an output port trims the finished signal by on its way to the
+    /// device, applied after everything else on the strip. Unity on an input
+    /// port, which has no device to trim towards.
+    pub(crate) output_gain: f32,
     pub(crate) polarity: Polarity,
     pub(crate) balance: f32,
     pub(crate) analyze: bool,
@@ -90,6 +94,7 @@ pub struct Port {
     pub(crate) record: bool,
     pub(crate) control: Arc<AtomicState>,
     pub(crate) trim_control: Arc<AtomicValue>,
+    pub(crate) output_gain_control: Arc<AtomicValue>,
     pub(crate) polarity_control: Arc<AtomicPolarity>,
     pub(crate) balance_control: Arc<AtomicValue>,
     pub(crate) meter: Arc<AtomicMeter>,
@@ -120,6 +125,7 @@ impl Port {
             style,
             State::default(),
             1.0,
+            api::DEFAULT_OUTPUT_GAIN,
             Polarity::FLAT,
             0.0,
             false,
@@ -143,6 +149,7 @@ impl Port {
         style: Style,
         state: State,
         trim: f32,
+        output_gain: f32,
         polarity: Polarity,
         balance: f32,
         analyze: bool,
@@ -175,6 +182,7 @@ impl Port {
             record: false,
             control: AtomicState::shared(state),
             trim_control: AtomicValue::shared(trim),
+            output_gain_control: AtomicValue::shared(output_gain),
             polarity_control: AtomicPolarity::shared(polarity),
             balance_control: AtomicValue::shared(balance),
             meter: AtomicMeter::shared(MeterLevels::default()),
@@ -182,6 +190,7 @@ impl Port {
             spectra: std::array::from_fn(|_| AtomicSpectrum::shared()),
             state,
             trim,
+            output_gain,
             polarity,
             balance,
         }
@@ -791,6 +800,29 @@ impl<'a> SharedState<'a> {
 
             port.trim = trim;
             port.trim_control.store(trim);
+        }
+
+        self.mark_state_dirty();
+    }
+
+    /// Set the gain an output port applies on the way out to its device. Only
+    /// an output has one: an input port's signal has not reached a device yet.
+    pub(crate) fn set_port_output_gain(&self, port_id: PortId, output_gain: f32) {
+        let output_gain = api::clamp_output_gain(output_gain);
+
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if port.direction != Direction::Output || port.output_gain == output_gain {
+                return;
+            }
+
+            port.output_gain = output_gain;
+            port.output_gain_control.store(output_gain);
         }
 
         self.mark_state_dirty();

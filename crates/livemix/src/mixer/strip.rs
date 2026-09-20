@@ -176,7 +176,9 @@ impl Dynamics {
     }
 }
 
-/// The input trim of a port, mirrored from shared state.
+/// A gain a port applies outside its fader, mirrored from shared state: the
+/// input trim at the head of an input strip, and the output gain at the tail of
+/// an output one.
 #[derive(Default, Clone)]
 pub(crate) struct Trim {
     pub(crate) gain: GainSmoother,
@@ -184,7 +186,7 @@ pub(crate) struct Trim {
 }
 
 impl Trim {
-    /// Pull the latest trim and advance the smoother by one process cycle.
+    /// Pull the latest value and advance the smoother by one process cycle.
     #[inline]
     pub(crate) fn advance(&mut self, cycle_nanos: u64, smoothing_alpha: f32) {
         if let Some(control) = &self.control {
@@ -195,14 +197,14 @@ impl Trim {
             .advance_with_default_alpha(cycle_nanos, smoothing_alpha);
     }
 
-    /// The trim at the start and at the end of the current block.
+    /// The gain at the start and at the end of the current block.
     #[inline]
     pub(crate) fn ramp(&self) -> (f32, f32) {
         (self.gain.previous(), self.gain.current())
     }
 
-    /// Adopt the shared trim cell and the value published alongside it. A
-    /// freshly seen port snaps to its trim, an existing one ramps to it.
+    /// Adopt the shared cell and the value published alongside it. A freshly
+    /// seen port snaps to its value, an existing one ramps to it.
     pub(crate) fn attach(&mut self, control: &Arc<AtomicValue>, trim: f32, snap: bool) {
         if snap {
             self.gain.reset(trim);

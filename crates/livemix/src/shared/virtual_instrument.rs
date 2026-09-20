@@ -798,6 +798,7 @@ mod tests {
             name: String::from(super::NAME),
             gain: 1.0,
             trim: 1.0,
+            output_gain: api::DEFAULT_OUTPUT_GAIN,
             polarity: api::Polarity::FLAT,
             balance: 0.0,
             mute: false,

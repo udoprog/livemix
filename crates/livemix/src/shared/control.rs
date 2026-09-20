@@ -14,6 +14,11 @@ const TRIM_MIN: i32 = -200;
 const TRIM_MAX: i32 = 400;
 const TRIM_PER_DB: f32 = 10.0;
 
+/// An output gain runs the same travel the api gives a trim, in the same
+/// tenths of a decibel, so one knob serves both ends of the desk.
+const OUTPUT_GAIN_MIN: i32 = (api::MIN_TRIM_DB * TRIM_PER_DB) as i32;
+const OUTPUT_GAIN_MAX: i32 = (api::MAX_TRIM_DB * TRIM_PER_DB) as i32;
+
 /// Balance runs from hard left to hard right in a hundred steps each way.
 const BALANCE_MIN: i32 = -100;
 const BALANCE_MAX: i32 = 100;
@@ -118,6 +123,23 @@ impl SharedState<'_> {
 
                 let trim = self.ports().lock().get(&id)?.trim;
                 (gain_to_trim(trim), (TRIM_MIN, TRIM_MAX))
+            }
+            StripControl::OutputGain => {
+                let ControlTarget::Port { id } = target else {
+                    return None;
+                };
+
+                let ports = self.ports().lock();
+                let port = ports.get(&id)?;
+
+                if port.direction != Direction::Output {
+                    return None;
+                }
+
+                (
+                    gain_to_trim(port.output_gain),
+                    (OUTPUT_GAIN_MIN, OUTPUT_GAIN_MAX),
+                )
             }
             StripControl::Balance => {
                 let balance = match target {
@@ -647,6 +669,12 @@ impl SharedState<'_> {
                 if let ControlTarget::Port { id } = target {
                     let knob = position.clamp(TRIM_MIN, TRIM_MAX);
                     self.set_port_trim(id, trim_to_gain(knob));
+                }
+            }
+            StripControl::OutputGain => {
+                if let ControlTarget::Port { id } = target {
+                    let knob = position.clamp(OUTPUT_GAIN_MIN, OUTPUT_GAIN_MAX);
+                    self.set_port_output_gain(id, trim_to_gain(knob));
                 }
             }
             StripControl::Balance => {

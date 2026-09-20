@@ -57,6 +57,10 @@ pub struct PortUpdatedEvent {
     pub controllers: Vec<ControllerId>,
     pub gain: f32,
     pub trim: f32,
+    /// The post-effects trim an output port applies on the way to its device.
+    /// An input port has none; a port that has never been trimmed is at unity.
+    #[musli(default = default_output_gain)]
+    pub output_gain: f32,
     pub polarity: Polarity,
     pub balance: f32,
     pub mute: bool,
@@ -1357,6 +1361,36 @@ pub fn clamp_trim(trim: f32) -> f32 {
 pub struct SetPortTrimRequest {
     pub port_id: PortId,
     pub trim: f32,
+}
+
+/// What an output port's gain is when nothing has ever been stored for it:
+/// unity, the signal leaving exactly as the strip built it. The documented
+/// sentinel for a missing `output-gain` row, not a generic default.
+pub const DEFAULT_OUTPUT_GAIN: f32 = 1.0;
+
+/// [`DEFAULT_OUTPUT_GAIN`], for a wire field that arrived without one.
+#[inline]
+pub fn default_output_gain() -> f32 {
+    DEFAULT_OUTPUT_GAIN
+}
+
+/// Coerce a linear output gain into the supported range, which is the travel
+/// the input trim has: symmetric around unity, so one knob serves both.
+#[inline]
+pub fn clamp_output_gain(gain: f32) -> f32 {
+    if gain.is_nan() {
+        return DEFAULT_OUTPUT_GAIN;
+    }
+
+    gain.clamp(MIN_TRIM, MAX_TRIM)
+}
+
+/// Set the gain an output port applies on the way out to its device, after
+/// everything on the strip including its effects.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPortOutputGainRequest {
+    pub port_id: PortId,
+    pub output_gain: f32,
 }
 
 /// Set which of a port's channels are inverted.

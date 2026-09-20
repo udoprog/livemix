@@ -2373,6 +2373,54 @@ fn an_unconnected_soloed_output_renders_once_and_bypasses_destination_processing
     );
 }
 
+/// **An output port's gain trims the device feed and nothing else.** It is the
+/// last arithmetic before the buffer is published, so the strip's own meter --
+/// fed from the taps inside `finish_output` -- still reads the mix that was
+/// built, and only what leaves for the device is trimmed.
+#[test]
+fn an_output_gain_trims_the_device_feed_and_not_the_meter() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .output(Kind::Mono)
+        .direct(0, 0)
+        .build();
+    rig.feed(0, &[0.5; 64]);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &[0.5; 64], "untrimmed output");
+    let untrimmed = rig.meter(Target::Output(0)).left;
+    assert!(untrimmed > 0.0, "output meter read nothing to compare with");
+
+    rig.set_output_gain(Target::Output(0), 0.25);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &[0.125; 64], "output gain not applied");
+    let trimmed = rig.meter(Target::Output(0)).left;
+    assert!(
+        (trimmed - untrimmed).abs() < 1e-4,
+        "the output gain moved the strip's own meter: {untrimmed} became {trimmed}"
+    );
+}
+
+/// The gain is a trim, not a second fader: a muted output publishes silence
+/// however far up the gain is wound.
+#[test]
+fn a_muted_output_publishes_silence_whatever_its_output_gain() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .output(Kind::Mono)
+        .direct(0, 0)
+        .build();
+    rig.set_output_gain(Target::Output(0), 4.0);
+    rig.set_mute(Target::Output(0), 1.0, true);
+    rig.feed(0, &[0.5; 64]);
+    settle(&mut rig);
+
+    assert_eq!(rig.published(0, 0), &[0.0; 64]);
+}
+
 /// A monitor flag on a MIDI-only port has nowhere to send an audio cue, so it
 /// has no bearing on any actual audio output.
 #[test]

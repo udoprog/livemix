@@ -435,6 +435,8 @@ struct Controls {
     slot: usize,
     channels: usize,
     state: Arc<AtomicState>,
+    /// The non-fader gain cell this target was attached to: an input port's
+    /// trim, or an output port's gain on the way to its device.
     trim: Arc<AtomicValue>,
     polarity: Arc<AtomicPolarity>,
     balance: Arc<AtomicValue>,
@@ -1360,6 +1362,12 @@ impl Rig {
         self.controls(target).trim.store(trim);
     }
 
+    /// Move an output port's gain, the trim it applies on the way out to its
+    /// device once everything else on the strip has run.
+    pub fn set_output_gain(&mut self, target: Target, gain: f32) {
+        self.controls(target).trim.store(gain);
+    }
+
     /// Invert or restore one channel of a target, as the polarity buttons on a
     /// strip do.
     pub fn set_polarity(&mut self, target: Target, channel: usize, inverted: bool) {
@@ -2272,6 +2280,7 @@ fn attach_output(
     }
 
     d.dynamics.attach(&state, State::default(), true);
+    d.output_gain.attach(&trim, 1.0, true);
     d.balance.attach(&balance, 0.0, true);
     d.analysis
         .attach(&meter, &spectra, Insertion::PostFaderEffects, false);
