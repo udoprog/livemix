@@ -6140,27 +6140,52 @@ mod tests {
     #[test]
     fn a_json_cursor_decodes_a_tagged_sample_target() {
         let expected = SampleTarget::Port { id: PortId::new(7) };
-        let bytes = musli::json::to_vec(&expected).expect("sample target encodes as JSON");
+        let next = SampleTarget::Bus { id: BusId::new(8) };
+        let mut bytes = musli::json::to_vec(&expected).expect("sample target encodes as JSON");
+        let boundary = bytes.len();
+        bytes.extend(musli::json::to_vec(&next).expect("next sample target encodes as JSON"));
         let mut cursor = bytes.as_slice();
         let actual: SampleTarget =
             musli::json::decode(&mut cursor).expect("sample target decodes from a JSON cursor");
 
         assert_eq!(actual, expected);
-        assert!(cursor.is_empty(), "sample target consumed its JSON payload");
+        assert_eq!(
+            cursor,
+            &bytes[boundary..],
+            "sample target kept the next payload"
+        );
+        let actual: SampleTarget = musli::json::decode(&mut cursor)
+            .expect("next sample target decodes from a JSON cursor");
+        assert_eq!(actual, next);
+        assert!(
+            cursor.is_empty(),
+            "sample targets consumed both JSON payloads"
+        );
     }
 
     #[test]
     fn a_json_cursor_decodes_a_tagged_realtime_state() {
         let expected = Realtime::Rtkit;
-        let bytes = musli::json::to_vec(&expected).expect("realtime state encodes as JSON");
+        let next = Realtime::Normal;
+        let mut bytes = musli::json::to_vec(&expected).expect("realtime state encodes as JSON");
+        let boundary = bytes.len();
+        bytes.extend(musli::json::to_vec(&next).expect("next realtime state encodes as JSON"));
         let mut cursor = bytes.as_slice();
         let actual: Realtime =
             musli::json::decode(&mut cursor).expect("realtime state decodes from a JSON cursor");
 
         assert_eq!(actual, expected);
+        assert_eq!(
+            cursor,
+            &bytes[boundary..],
+            "realtime state kept the next payload"
+        );
+        let actual: Realtime = musli::json::decode(&mut cursor)
+            .expect("next realtime state decodes from a JSON cursor");
+        assert_eq!(actual, next);
         assert!(
             cursor.is_empty(),
-            "realtime state consumed its JSON payload"
+            "realtime states consumed both JSON payloads"
         );
     }
 }

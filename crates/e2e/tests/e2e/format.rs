@@ -63,7 +63,7 @@ pub async fn the_address_can_ask_for_json(
     let handle = service.handle().clone();
     let mut states = handle.on_broadcast::<api::State>();
     let mut samples = handle.on_broadcast::<api::Samples>();
-    let running = tokio::spawn(async move {
+    let mut running = tokio::spawn(async move {
         let _ = service.run().await;
     });
 
@@ -151,7 +151,13 @@ pub async fn the_address_can_ask_for_json(
     .await;
 
     handle.close();
-    let _ = tokio::time::timeout(Duration::from_secs(5), running).await;
+    if tokio::time::timeout(Duration::from_secs(5), &mut running)
+        .await
+        .is_err()
+    {
+        running.abort();
+        let _ = running.await;
+    }
 
     result
 }
