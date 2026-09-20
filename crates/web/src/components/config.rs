@@ -68,6 +68,7 @@ pub(crate) enum Msg {
     SetMeter(Insertion),
     SetInsertion(Insertion),
     SetTrim(i32),
+    SetOutputGain(i32),
     SetBalance(i32),
     SetPolarity(usize, bool),
     ClearPolarity,
@@ -268,6 +269,14 @@ impl Component for Config {
             Msg::SetTrim(knob) => {
                 if let ConfigTarget::Port(port_id) = ctx.props().target {
                     self.global.set_port_trim(port_id, gain::trim_to_gain(knob));
+                }
+
+                false
+            }
+            Msg::SetOutputGain(knob) => {
+                if let ConfigTarget::Port(port_id) = ctx.props().target {
+                    self.global
+                        .set_port_output_gain(port_id, gain::trim_to_gain(knob));
                 }
 
                 false
@@ -605,6 +614,7 @@ impl Component for Config {
             meter_effects,
             insertion,
             trim,
+            output_gain,
             balance,
             polarity,
             fader,
@@ -623,7 +633,25 @@ impl Component for Config {
                 &self.l10n,
                 "config-trim",
                 Some(mark),
-                trim_control(&self.l10n, trim, on_trim),
+                trim_control(&self.l10n, trim, "config-trim-range", on_trim),
+                None,
+            )
+        });
+
+        let output_gain_field = output_gain.map(|output_gain| {
+            let on_output_gain = ctx.link().callback(Msg::SetOutputGain);
+            let mark = html! { <Help text={self.l10n.text("config-output-gain-hint")} /> };
+
+            form::setting_with_mark(
+                &self.l10n,
+                "config-output-gain",
+                Some(mark),
+                trim_control(
+                    &self.l10n,
+                    output_gain,
+                    "config-output-gain-range",
+                    on_output_gain,
+                ),
                 None,
             )
         });
@@ -811,6 +839,7 @@ impl Component for Config {
 
         let signal_fields = (meter_field.is_some()
             || trim_field.is_some()
+            || output_gain_field.is_some()
             || balance_field.is_some()
             || polarity_field.is_some()
             || analyze_field.is_some()
@@ -822,6 +851,7 @@ impl Component for Config {
 
                     {meter_field}
                     {trim_field}
+                    {output_gain_field}
                     {balance_field}
                     {polarity_field}
                     {analyze_field}
@@ -2592,6 +2622,8 @@ struct Current {
     meter_effects: bool,
     insertion: Option<Insertion>,
     trim: Option<f32>,
+    /// An output port's gain on the way to its device, where this is one.
+    output_gain: Option<f32>,
     /// The balance this strip is set to, where it is stereo.
     balance: Option<f32>,
     /// The channels a polarity switch stands for, and how each sits now.
@@ -2618,6 +2650,7 @@ impl Config {
                         meter_effects: true,
                         insertion: None,
                         trim: None,
+                        output_gain: None,
                         balance: None,
                         polarity: None,
                         fader: None,
@@ -2636,6 +2669,7 @@ impl Config {
                     meter_effects: true,
                     insertion: None,
                     trim: matches!(direction, Direction::Input).then_some(p.trim),
+                    output_gain: matches!(direction, Direction::Output).then_some(p.output_gain),
                     balance: p.kind.is_stereo().then_some(p.balance),
                     polarity: (matches!(direction, Direction::Input) && usable)
                         .then_some((channels, p.polarity)),
@@ -2659,6 +2693,7 @@ impl Config {
                             .unwrap_or(Insertion::PostFaderEffects),
                     ),
                     trim: None,
+                    output_gain: None,
                     balance: bus
                         .is_some_and(|b| b.kind.is_stereo())
                         .then(|| bi.map(|l| l.balance).unwrap_or_default()),
@@ -2688,6 +2723,7 @@ impl Config {
                     meter_effects: true,
                     insertion: None,
                     trim: None,
+                    output_gain: None,
                     balance: b
                         .is_some_and(|b| b.kind.is_stereo())
                         .then(|| b.map(|b| b.balance).unwrap_or_default()),
@@ -2707,6 +2743,7 @@ impl Config {
                     meter_effects: false,
                     insertion: None,
                     trim: None,
+                    output_gain: None,
                     balance: None,
                     polarity: None,
                     fader: d.and_then(|d| Some((api::ControlTarget::Dca { id: dca_id }, d.fader))),
@@ -2721,6 +2758,7 @@ impl Config {
                     meter_effects: false,
                     insertion: None,
                     trim: None,
+                    output_gain: None,
                     balance: None,
                     polarity: None,
                     fader: None,
@@ -2822,8 +2860,9 @@ fn balance_control(l10n: &L10n, knob: i32, on_change: Callback<i32>) -> Html {
 }
 
 /// A trim slider spanning the supported range, with a readout that resets to
-/// unity when clicked.
-fn trim_control(l10n: &L10n, trim: f32, on_change: Callback<i32>) -> Html {
+/// unity when clicked. Serves an input port's trim and an output port's gain
+/// alike, which is why the caller names the row it is in.
+fn trim_control(l10n: &L10n, trim: f32, test: &'static str, on_change: Callback<i32>) -> Html {
     let oninput = on_change.reform(|e: InputEvent| {
         let input: HtmlInputElement = e.target_unchecked_into();
         str::parse::<i32>(&input.value()).unwrap_or(0)
@@ -2838,7 +2877,7 @@ fn trim_control(l10n: &L10n, trim: f32, on_change: Callback<i32>) -> Html {
             <input
                 class="form-range-input bipolar"
                 type="range"
-                data-test="config-trim-range"
+                data-test={test}
                 style={format!("--range-from:{:.2}%;--range-to:{:.2}%", travel.from * 100.0, travel.to * 100.0)}
                 min={gain::TRIM_MIN.to_string()}
                 max={gain::TRIM_MAX.to_string()}

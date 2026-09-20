@@ -220,6 +220,7 @@ mod tests {
                 analyze: false,
                 meter: Insertion::PreFader,
                 trim: 1.0,
+                output_gain: 1.0,
                 polarity: Default::default(),
                 balance: 0.0,
                 monitor: false,

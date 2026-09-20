@@ -795,6 +795,7 @@ impl Component for App {
                         controllers,
                         gain,
                         trim,
+                        output_gain,
                         polarity,
                         balance,
                         mute,
@@ -819,6 +820,7 @@ impl Component for App {
                                     && port.analyze == analyze
                                     && port.meter == meter
                                     && port.trim == trim
+                                    && port.output_gain == output_gain
                                     && port.polarity == polarity
                                     && port.balance == balance
                                     && port.monitor == monitor
@@ -839,6 +841,7 @@ impl Component for App {
                                 port.analyze = analyze;
                                 port.meter = meter;
                                 port.trim = trim;
+                                port.output_gain = output_gain;
                                 port.polarity = polarity;
                                 port.balance = balance;
                                 port.monitor = monitor;
@@ -861,6 +864,7 @@ impl Component for App {
                                     analyze,
                                     meter,
                                     trim,
+                                    output_gain,
                                     polarity,
                                     balance,
                                     monitor,

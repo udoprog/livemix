@@ -444,6 +444,7 @@ pub(crate) enum Msg {
     SetTemplates(TemplateView),
     SetInput(u32),
     SetTrim(i32),
+    SetOutputGain(i32),
     SetBalance(i32),
     SetPolarity(usize, bool),
     ToggleMute,
@@ -557,6 +558,10 @@ struct Look {
     meter_effects: bool,
     source: Option<Insertion>,
     trim: Option<f32>,
+    /// An output port's gain on the way to its device. It shares the trim's
+    /// layout cell, because a strip is one end of the desk or the other and
+    /// never both.
+    output_gain: Option<f32>,
     balance: Option<f32>,
     polarity: Option<Polarity>,
     record: Option<bool>,
@@ -682,6 +687,7 @@ impl Look {
                     meter: Some(port.meter),
                     meter_effects: true,
                     trim: matches!(direction, Direction::Input).then_some(port.trim),
+                    output_gain: matches!(direction, Direction::Output).then_some(port.output_gain),
                     polarity: matches!(direction, Direction::Input).then_some(port.polarity),
                     source: None,
                     balance: port.kind.is_stereo().then_some(port.balance),
@@ -735,6 +741,7 @@ impl Look {
                     meter_effects: false,
                     source: Some(state.insertion),
                     trim: None,
+                    output_gain: None,
                     balance: bus.kind.is_stereo().then_some(state.balance),
                     polarity: None,
                     record: None,
@@ -774,6 +781,7 @@ impl Look {
                     meter_effects: true,
                     source: None,
                     trim: None,
+                    output_gain: None,
                     balance: bus.kind.is_stereo().then_some(bus.balance),
                     polarity: None,
                     record: Some(bus.record),
@@ -811,6 +819,7 @@ impl Look {
                     meter_effects: false,
                     source: None,
                     trim: None,
+                    output_gain: None,
                     balance: None,
                     polarity: None,
                     record: None,
@@ -865,6 +874,7 @@ impl Look {
                     meter_effects: false,
                     source: None,
                     trim: None,
+                    output_gain: None,
                     balance: None,
                     polarity: None,
                     record: None,
@@ -915,6 +925,7 @@ impl Look {
                     meter_effects: false,
                     source: Some(from.direct_insertion(to_id)),
                     trim: None,
+                    output_gain: None,
                     balance: None,
                     polarity: None,
                     record: None,
@@ -1037,6 +1048,7 @@ struct Presses {
     unary: Callback<()>,
     type_gain: Callback<u32>,
     trim: Callback<i32>,
+    output_gain: Callback<i32>,
     balance: Callback<i32>,
     link: Callback<MouseEvent>,
     shown: Callback<MouseEvent>,
@@ -1079,6 +1091,7 @@ impl Presses {
             unary: link.callback(|()| Msg::SetInput(gain::UNARY)),
             type_gain: link.callback(Msg::SetInput),
             trim: link.callback(Msg::SetTrim),
+            output_gain: link.callback(Msg::SetOutputGain),
             balance: link.callback(Msg::SetBalance),
             link: link.callback(|_: MouseEvent| Msg::ToggleLinked),
             shown: link.callback(|_: MouseEvent| Msg::ToggleShown),
@@ -1455,6 +1468,16 @@ impl Component for Strip {
                         ..fader
                     },
                 );
+
+                false
+            }
+            Msg::SetOutputGain(knob) => {
+                if let StripTarget::Port(_, port_id) = target {
+                    self.global.set_port_output_gain(
+                        port_id,
+                        gain::trim_to_gain(knob.clamp(gain::TRIM_MIN, gain::TRIM_MAX)),
+                    );
+                }
 
                 false
             }
@@ -2690,6 +2713,23 @@ impl Component for Strip {
             }
         });
 
+        let output_gain = look.output_gain.map(|value| {
+            html! {
+                <Rotary
+                    name={self.l10n.text("strip-output-gain")}
+                    label={self.l10n.text("strip-output-gain-label")}
+                    readout={Readout::TrimDb}
+                    address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::OutputGain })}
+                    value={gain::trim_from_gain(value)}
+                    min={gain::TRIM_MIN}
+                    max={gain::TRIM_MAX}
+                    step={10}
+                    disabled={ctx.props().disabled || !usable}
+                    title={(!usable).then(|| nothing_reaches.clone())}
+                    onchange={presses.output_gain.clone()} />
+            }
+        });
+
         let balance = look.balance.map(|value| {
             html! {
                 <Rotary
@@ -2706,10 +2746,11 @@ impl Component for Strip {
             }
         });
 
-        let knobs = (trim.is_some() || balance.is_some()).then(|| {
+        let knobs = (trim.is_some() || output_gain.is_some() || balance.is_some()).then(|| {
             html! {
                 <block-row class="segmented">
                     {trim.clone()}
+                    {output_gain.clone()}
                     {balance.clone()}
                 </block-row>
             }
@@ -2931,7 +2972,9 @@ impl Component for Strip {
                 StripWidget::Polarity if polarity.is_empty() => return None,
                 StripWidget::Polarity => menu_row_middle(polarity.clone()),
                 StripWidget::Trim => html! {
-                    <block-row class="segmented">{trim.clone()?}</block-row>
+                    <block-row class="segmented">
+                        {trim.clone().or_else(|| output_gain.clone())?}
+                    </block-row>
                 },
                 StripWidget::Balance => html! {
                     <block-row class="segmented">{balance.clone()?}</block-row>

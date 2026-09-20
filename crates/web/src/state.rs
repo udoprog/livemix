@@ -741,6 +741,9 @@ pub(crate) struct Port {
     pub(crate) analyze: bool,
     pub(crate) meter: Insertion,
     pub(crate) trim: f32,
+    /// What an output port trims by on its way to the device, once the strip's
+    /// effects have run. Unity on a port nobody has trimmed.
+    pub(crate) output_gain: f32,
     pub(crate) polarity: Polarity,
     pub(crate) balance: f32,
     pub(crate) monitor: bool,
@@ -3429,6 +3432,28 @@ impl Global {
         self.send(
             Message::UpdatingMix,
             api::SetPortTrimRequest { port_id, trim },
+        );
+    }
+
+    /// Set the gain an output port applies on its way out to the device.
+    #[inline]
+    pub(crate) fn set_port_output_gain(&self, port_id: PortId, output_gain: f32) {
+        let changed = self
+            .ports()
+            .borrow_mut()
+            .get_mut(&port_id)
+            .is_some_and(|port| set(&mut port.output_gain, Some(output_gain)));
+
+        if changed {
+            self.port_changed(Change::One(port_id));
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetPortOutputGainRequest {
+                port_id,
+                output_gain,
+            },
         );
     }
 
@@ -8220,6 +8245,7 @@ mod tests {
                 analyze: false,
                 meter: Insertion::PostFaderEffects,
                 trim: 1.0,
+                output_gain: 1.0,
                 polarity: Polarity::default(),
                 balance: 0.0,
                 monitor: false,

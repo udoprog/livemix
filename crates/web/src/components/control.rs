@@ -315,7 +315,9 @@ impl ControlAddressExt for ControlAddress {
         match self {
             ControlAddress::Strip { strip: _, control } => match control {
                 StripControl::Gain => Widget::Fader,
-                StripControl::Trim | StripControl::Balance => Widget::Knob,
+                StripControl::Trim | StripControl::OutputGain | StripControl::Balance => {
+                    Widget::Knob
+                }
                 StripControl::Tap => Widget::Button,
                 StripControl::Mute
                 | StripControl::Solo
@@ -707,6 +709,12 @@ fn trim_reading(trim: f32, label: String) -> Reading {
     }
 }
 
+/// The same knob the input trim wears, reading an output port's gain: the two
+/// share a travel, so they share the arithmetic that places the pointer.
+fn output_gain_reading(output_gain: f32, label: String) -> Reading {
+    trim_reading(output_gain, label)
+}
+
 fn balance_reading(balance: f32, label: String) -> Reading {
     let position = gain::balance_from_value(balance);
 
@@ -770,6 +778,7 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 StripControl::Record => switch(port.record, name),
                 StripControl::Tap => tap_reading(target, port.meter, name),
                 StripControl::Trim if input => trim_reading(port.trim, name),
+                StripControl::OutputGain if !input => output_gain_reading(port.output_gain, name),
                 StripControl::Polarity { channel } if input && channel < port.kind.channels() => {
                     switch(port.polarity.inverted(channel), name)
                 }
@@ -909,6 +918,12 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
             if let StripTarget::Port(_, id) = target {
                 let knob = position.clamp(gain::TRIM_MIN, gain::TRIM_MAX);
                 global.set_port_trim(id, gain::trim_to_gain(knob));
+            }
+        }
+        StripControl::OutputGain => {
+            if let StripTarget::Port(_, id) = target {
+                let knob = position.clamp(gain::TRIM_MIN, gain::TRIM_MAX);
+                global.set_port_output_gain(id, gain::trim_to_gain(knob));
             }
         }
         StripControl::Balance => {
@@ -1056,6 +1071,11 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
         StripControl::Mute => (Some("strip-mute-label"), "strip-mute", "control-mute-hint"),
         StripControl::Solo => (Some("strip-solo-label"), "strip-solo", "control-solo-hint"),
         StripControl::Trim => (Some("strip-trim-label"), "control-trim", "strip-trim"),
+        StripControl::OutputGain => (
+            Some("strip-output-gain-label"),
+            "control-output-gain",
+            "strip-output-gain",
+        ),
         StripControl::Balance => (
             Some("strip-balance-label"),
             "control-balance",
@@ -1210,7 +1230,10 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
                 None => html! { <span class="control-value">{&look.text}</span> },
             },
         },
-        StripControl::Gain | StripControl::Trim | StripControl::Balance => value(look),
+        StripControl::Gain
+        | StripControl::Trim
+        | StripControl::OutputGain
+        | StripControl::Balance => value(look),
     }
 }
 

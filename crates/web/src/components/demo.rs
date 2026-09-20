@@ -220,6 +220,7 @@ fn strip(
         analyze: false,
         meter: Insertion::PostFaderEffects,
         trim: 1.0,
+        output_gain: 1.0,
         polarity: Polarity::default(),
         balance: 0.0,
         monitor: false,

@@ -349,6 +349,7 @@ control-subject = { $control } on { $strip }
 # the controls the strip names with a sentence needed a word of their own.
 control-gain = Fader
 control-trim = Trim
+control-output-gain = Output gain
 control-balance = Balance
 control-analyze = Analyzer
 control-tap = Meter tap
@@ -642,6 +643,11 @@ strip-chain-fader-tag = FDR
 strip-chain-fader-hint = The strip's fader
 strip-trim = Input trim, applied ahead of the meter and the fader
 strip-trim-label = TRIM
+# The other end of the desk from the trim above, and the reason it says what it
+# is applied after: the two knobs look alike and sit in the same place, so each
+# has to say where in the signal it acts.
+strip-output-gain = Output gain, applied last of all on the way out to the device
+strip-output-gain-label = OUT
 strip-balance = Balance between the left and right channels
 strip-balance-label = BAL
 # One per channel, so a stereo pair can have one side flipped and not the
@@ -1295,6 +1301,8 @@ config-meter-hint = Where the meter and analyzer read the signal. Before the fad
 config-meter-hint-effects = Where the meter and analyzer read the signal. Only processing before the selected tap is included.
 config-trim = Input trim
 config-trim-hint = Correction applied at the head of the strip, ahead of the meter, the fader and every route.
+config-output-gain = Output gain
+config-output-gain-hint = Level sent to the device, applied at the very end of the strip after the fader and the effects. The meter and anything you record are unaffected.
 config-balance = Balance
 config-polarity = Polarity
 config-analyze = Analyzer
