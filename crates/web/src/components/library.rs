@@ -1787,7 +1787,34 @@ impl Library {
                 })}
             >
                 {for adding}
-                {for inside.into_iter().map(|child| { let open = child.clone(); let label = child.rsplit_once('/').map_or(child.as_str(), |(_, leaf)| leaf).to_owned(); html! { <button type="button" class="folder-heading explorer-folder" data-test="library-folder-open" onclick={link.callback(move |_| Msg::ToggleFolder(open.clone()))}><icon name="folder" /><span class="folder-label">{label}</span></button> } })}
+                {for inside.into_iter().map(|child| {
+                    let label = child.rsplit_once('/').map_or(child.as_str(), |(_, leaf)| leaf).to_owned();
+                    let open = child.clone();
+                    let menu = child.clone();
+                    let add = child.clone();
+                    let file = child.clone();
+                    let adding = self.creating_folder
+                        && self.editing_folder.is_none()
+                        && self.adding_in.as_deref() == Some(child.as_str());
+                    html! {
+                        <Folder
+                            key={child.clone()}
+                            test="library"
+                            folder={child.clone()}
+                            {label}
+                            count={0}
+                            expanded={adding}
+                            selected={false}
+                            busy={false}
+                            ontoggle={link.callback(move |()| Msg::ToggleFolder(open.clone()))}
+                            onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
+                            onadd={Some(link.callback(move |()| Msg::BeginAddFolder(add.clone())))}
+                            renaming={(self.editing_folder.as_deref() == Some(child.as_str())).then(|| self.folder_editor(ctx))}
+                            carries={CARRIES}
+                            onfile={link.callback(move |carried: String| Msg::FileMany(uncarried(&carried), file.clone()))}
+                        >{for adding.then(|| self.folder_editor(ctx))}</Folder>
+                    }
+                })}
                 {for pending.into_iter().map(|pending| self.pending_row(ctx, pending))}
                 {for recordings.into_iter().take(self.row_limit).map(|recording| self.row(ctx, recording))}
             </Folder>
@@ -2739,7 +2766,6 @@ impl Component for Library {
                 } else {
                     self.created_folders.push(folder.clone());
                     self.settling_folders.insert(folder.clone());
-                    self.open_folder(folder.clone());
                     self.collapsed_folders.remove(&folder);
                     let sent = folder.clone();
                     self.global.create_library_folder(
@@ -3370,7 +3396,7 @@ impl Component for Library {
                                 <icon name="arrow-path" class="library-spinner" aria-hidden="true" />
                                 {self.l10n.text("library-loading")}
                             </p>
-                        } else if shown.is_empty() && shown_pending.is_empty() && self.folders().is_empty() {
+                        } else if shown.is_empty() && shown_pending.is_empty() && self.folders().is_empty() && !self.creating_folder {
                             <div class="library-empty-state" data-test="library-none">
                                 <icon name="musical-note" />
                                 <strong>{self.l10n.text("library-none")}</strong>
