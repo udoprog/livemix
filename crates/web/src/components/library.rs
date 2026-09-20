@@ -431,14 +431,24 @@ impl Library {
             .get(&explorer_key(api::ConfigField::Library))
             .and_then(|value| value.decode::<ExplorerState>())
         else {
-            return false;
+            let changed = !self.filter.is_empty()
+                || !self.folder_search.is_empty()
+                || !self.selection.is_empty();
+            self.filter.clear();
+            self.folder_search.clear();
+            self.selection.clear();
+            return changed;
         };
         if state.version != EXPLORER_VERSION {
+            tracing::warn!(
+                version = state.version,
+                "ignoring unsupported library explorer state"
+            );
             return false;
         }
         let folders = self.folders();
         let folder = nearest_folder(&state.folder, &folders);
-        let selected = state
+        let selected: Vec<RecordingId> = state
             .selected
             .into_iter()
             .filter_map(|id| id.parse().ok())
@@ -448,7 +458,9 @@ impl Library {
                     .any(|recording| recording.recording_id == *id)
             })
             .collect();
-        let changed = self.filter != folder || self.folder_search != state.search;
+        let changed = self.filter != folder
+            || self.folder_search != state.search
+            || self.selection.picked() != selected.as_slice();
         self.filter = folder;
         self.folder_search = state.search;
         self.selection.replace(selected);

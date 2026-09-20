@@ -121,7 +121,6 @@ pub(crate) struct Projects {
     menu: Option<(ProjectId, Option<(f64, f64)>)>,
     problems: HashMap<ProjectId, AttrValue>,
     recording: bool,
-    collapsed: HashSet<String>,
     folder: String,
     folder_search: String,
     folder_menu: Option<(String, (f64, f64))>,
@@ -176,13 +175,23 @@ impl Projects {
             .get(&explorer_key(api::ConfigField::Project))
             .and_then(|value| value.decode::<ExplorerState>())
         else {
-            return false;
+            let changed = !self.folder.is_empty()
+                || !self.folder_search.is_empty()
+                || !self.selection.is_empty();
+            self.folder.clear();
+            self.folder_search.clear();
+            self.selection.clear();
+            return changed;
         };
         if state.version != EXPLORER_VERSION {
+            tracing::warn!(
+                version = state.version,
+                "ignoring unsupported projects explorer state"
+            );
             return false;
         }
         let folder = nearest_folder(&state.folder, &self.folders);
-        let selected = state
+        let selected: Vec<ProjectId> = state
             .selected
             .into_iter()
             .filter_map(|id| id.parse().ok())
@@ -192,26 +201,21 @@ impl Projects {
                     .any(|project| project.project_id == *id)
             })
             .collect();
-        let changed = self.folder != folder || self.folder_search != state.search;
+        let changed = self.folder != folder
+            || self.folder_search != state.search
+            || self.selection.picked() != selected.as_slice();
         self.folder = folder;
         self.folder_search = state.search;
         self.selection.replace(selected);
         changed
     }
 
-    /// Every project as it is shown, top to bottom: the order a run of picks
-    /// is taken in. The window is walked the way it is drawn rather than the
-    /// folder list read straight through, because a folder can now be closed
-    /// by a folder above it as well as by itself.
+    /// Every project in the folder currently on screen, in row order.
     fn shown(&self) -> Vec<ProjectId> {
-        visible_folder_order(&self.folders, &self.collapsed)
-            .into_iter()
-            .flat_map(|folder| {
-                self.projects
-                    .iter()
-                    .filter(move |project| project.folder == folder)
-                    .map(|project| project.project_id)
-            })
+        self.projects
+            .iter()
+            .filter(|project| project.folder == self.folder)
+            .map(|project| project.project_id)
             .collect()
     }
 
@@ -638,7 +642,7 @@ impl Projects {
         let label = if folder.is_empty() {
             self.l10n.text("projects-unfiled")
         } else {
-            AttrValue::from(folder_label(&folder, &self.folders).to_owned())
+            AttrValue::from(folder_leaf(&folder).to_owned())
         };
 
         let adding = (self.creating_folder
@@ -686,15 +690,6 @@ impl Projects {
 
         !self.projects.iter().any(|p| holds(&p.folder))
             && !self.folders.iter().any(|kept| kept.starts_with(&inside))
-    }
-
-    /// **Keep what is closed closed across a rename.** The desk carries every
-    /// folder kept inside the renamed one along with it, so a folder closed
-    /// under its old name has to be closed under its new one. Left alone,
-    /// every closed folder under it springs open the moment a folder above it
-    /// is given another name.
-    fn carry_collapsed(&mut self, old: &str, new: &str) {
-        carry_collapsed(&mut self.collapsed, old, new);
     }
 
     fn folder_menu(&self, ctx: &Context<Self>) -> Html {
@@ -748,89 +743,6 @@ impl Projects {
     }
 }
 
-fn top_folders(folders: &[String]) -> impl Iterator<Item = &String> {
-    folders.iter().filter(|kept| {
-        kept.rsplit_once('/')
-            .is_none_or(|(parent, _)| !folders.iter().any(|other| other == parent))
-    })
-}
-
-fn folders_inside<'a>(folders: &'a [String], folder: &'a str) -> impl Iterator<Item = &'a String> {
-    folders.iter().filter(move |kept| {
-        !folder.is_empty()
-            && kept
-                .rsplit_once('/')
-                .is_some_and(|(parent, _)| parent == folder)
-    })
-}
-
-/// **The folders whose projects can be picked**, in the same depth-first order
-/// the window draws. A closed folder removes every descendant, even when that
-/// descendant is not itself marked closed.
-fn visible_folder_order(folders: &[String], collapsed: &HashSet<String>) -> Vec<String> {
-    fn visit(
-        folder: &str,
-        folders: &[String],
-        collapsed: &HashSet<String>,
-        visible: &mut Vec<String>,
-    ) {
-        if collapsed.contains(folder) {
-            return;
-        }
-
-        for child in folders_inside(folders, folder) {
-            visit(child, folders, collapsed, visible);
-        }
-
-        visible.push(folder.to_owned());
-    }
-
-    let mut visible = Vec::new();
-    visit("", folders, collapsed, &mut visible);
-
-    for folder in top_folders(folders) {
-        visit(folder, folders, collapsed, &mut visible);
-    }
-
-    visible
-}
-
-/// **The text on one folder's heading.** A nested folder only needs its final
-/// name when the parent heading is present; an orphaned path keeps its whole
-/// name, so separately stored `Gigs/Winter` and `Tours/Winter` stay distinct.
-fn folder_label<'a>(folder: &'a str, folders: &[String]) -> &'a str {
-    folder.rsplit_once('/').map_or(folder, |(parent, _)| {
-        folders
-            .iter()
-            .any(|kept| kept == parent)
-            .then(|| folder_leaf(folder))
-            .unwrap_or(folder)
-    })
-}
-
-/// **Keep descendant folder headings closed after their parent is renamed.**
-/// The desk carries each descendant to the renamed path too.
-fn carry_collapsed(collapsed: &mut HashSet<String>, old: &str, new: &str) {
-    let inside = format!("{old}/");
-    let carried = collapsed
-        .iter()
-        .filter_map(|closed| {
-            if closed == old {
-                Some((closed.clone(), new.to_owned()))
-            } else {
-                closed
-                    .strip_prefix(&inside)
-                    .map(|rest| (closed.clone(), format!("{new}/{rest}")))
-            }
-        })
-        .collect::<Vec<_>>();
-
-    for (from, to) in carried {
-        collapsed.remove(&from);
-        collapsed.insert(to);
-    }
-}
-
 fn busy_icon(name: &'static str, busy: bool) -> Html {
     html! { <icon name={if busy { "arrow-path" } else { name }} class={classes!(busy.then_some("library-spinner"))} aria-hidden="true" /> }
 }
@@ -873,7 +785,6 @@ impl Component for Projects {
             anchors: HashMap::new(),
             problems: HashMap::new(),
             recording: false,
-            collapsed: HashSet::new(),
             folder: String::new(),
             folder_search: String::new(),
             folder_menu: None,
@@ -1073,7 +984,6 @@ impl Component for Projects {
             }
             Msg::FileMany(ids, folder) => {
                 self.follow = ids.first().copied();
-                self.collapsed.remove(&folder);
 
                 for id in ids {
                     self.file(ctx, id, folder.clone());
@@ -1133,7 +1043,6 @@ impl Component for Projects {
             Msg::BeginAddFolder(parent) => {
                 self.new_folder.clear();
                 self.editing_folder = None;
-                self.collapsed.remove(&parent);
                 self.adding_in = Some(parent);
                 self.creating_folder = true;
                 true
@@ -1156,11 +1065,9 @@ impl Component for Projects {
 
                 match self.editing_folder.take() {
                     Some(old) => {
-                        self.carry_collapsed(&old, &folder);
                         self.global.rename_project_folder(old, folder, done);
                     }
                     None => {
-                        self.collapsed.remove(&folder);
                         self.global.create_project_folder(folder, done);
                     }
                 }
@@ -1172,8 +1079,6 @@ impl Component for Projects {
             }
             Msg::RemoveFolder(folder) => {
                 self.folder_menu = None;
-                self.collapsed.remove(&folder);
-                self.collapsed.remove("");
 
                 if !self.folder_is_empty(&folder) {
                     return true;
@@ -1313,53 +1218,5 @@ impl Component for Projects {
                 {self.project_menu(ctx)}
             </projects-overlay>
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn names(names: &[&str]) -> Vec<String> {
-        names.iter().map(|name| (*name).to_owned()).collect()
-    }
-
-    #[test]
-    fn a_closed_parent_removes_its_visible_descendants_from_pick_order() {
-        let folders = names(&["Gigs", "Gigs/Winter", "Gigs/Winter/Shows", "Tours"]);
-        let collapsed = HashSet::from(["Gigs".to_owned()]);
-
-        assert_eq!(visible_folder_order(&folders, &collapsed), ["", "Tours"]);
-    }
-
-    #[test]
-    fn renaming_a_folder_carries_closed_descendants_but_not_neighbors() {
-        let mut collapsed = HashSet::from([
-            "Gigs".to_owned(),
-            "Gigs/Winter".to_owned(),
-            "Gigs/Winter/Shows".to_owned(),
-            "Tours".to_owned(),
-        ]);
-
-        carry_collapsed(&mut collapsed, "Gigs", "Concerts");
-
-        assert_eq!(
-            collapsed,
-            HashSet::from([
-                "Concerts".to_owned(),
-                "Concerts/Winter".to_owned(),
-                "Concerts/Winter/Shows".to_owned(),
-                "Tours".to_owned(),
-            ])
-        );
-    }
-
-    #[test]
-    fn orphaned_nested_folder_labels_keep_their_full_paths() {
-        let folders = names(&["Gigs/Winter", "Tours/Winter", "Shows", "Shows/Friday"]);
-
-        assert_eq!(folder_label("Gigs/Winter", &folders), "Gigs/Winter");
-        assert_eq!(folder_label("Tours/Winter", &folders), "Tours/Winter");
-        assert_eq!(folder_label("Shows/Friday", &folders), "Friday");
     }
 }
