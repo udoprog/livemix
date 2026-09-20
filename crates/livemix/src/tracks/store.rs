@@ -2513,6 +2513,41 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn a_recorded_take_reaches_the_library_under_its_starting_tap_name() -> anyhow::Result<()>
+    {
+        let rig = Rig::new()?;
+        let (track_id, _producer) = rig.track()?;
+        let mut rig = rig;
+        let state = rig.shared.shared();
+        let TrackTarget::Bus { id } = rig.target else {
+            unreachable!()
+        };
+        state.set_bus_config(
+            id,
+            api::ConfigField::Name.key(),
+            api::Value::from(String::from("Vocal")),
+        );
+        state.set_track_tap(
+            track_id,
+            Some(rig.target),
+            Insertion::PreFaderEffects,
+            api::ChannelMap::AUTO,
+        );
+        state.set_track_arm(track_id, true);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+
+        let names = state.library_recordings();
+        assert_eq!(names.len(), 1);
+        assert!(
+            names[0].name.contains("Vocal at Pre-fader + FX"),
+            "{}",
+            names[0].name
+        );
+        Ok(())
+    }
+
     /// **An armed take covers every frame of the pass, fed or not.**
     #[tokio::test]
     async fn an_armed_take_is_padded_to_the_playhead() -> anyhow::Result<()> {

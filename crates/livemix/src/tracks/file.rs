@@ -407,13 +407,15 @@ pub(crate) fn named_stem(started: u64, id: RecordingId, name: &str) -> String {
     let mut safe = String::new();
 
     for character in name.chars() {
-        if character.is_ascii_alphanumeric() {
+        if !character.is_control()
+            && !matches!(
+                character,
+                '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*'
+            )
+        {
             safe.push(character);
         } else if !safe.ends_with('-') {
             safe.push('-');
-        }
-        if safe.len() >= 64 {
-            break;
         }
     }
 
@@ -421,7 +423,17 @@ pub(crate) fn named_stem(started: u64, id: RecordingId, name: &str) -> String {
     if safe.is_empty() {
         stem
     } else {
-        format!("{stem}-{safe}")
+        let suffix = safe
+            .char_indices()
+            .rev()
+            .nth(31)
+            .map_or(safe, |(at, _)| &safe[at..]);
+        let room = 64usize.saturating_sub(suffix.chars().count());
+        let head = safe
+            .char_indices()
+            .nth(room)
+            .map_or("", |(at, _)| &safe[..at]);
+        format!("{stem}-{head}{suffix}")
     }
 }
 
@@ -1201,9 +1213,9 @@ mod tests {
     #[test]
     fn a_named_stem_keeps_its_recording_id_and_safe_tap_name() {
         let id = RecordingId::new(7);
-        let stem = named_stem(1_789_000_000_000, id, "Vocal / Main at Pre-fader + FX");
+        let stem = named_stem(1_789_000_000_000, id, "Vocal / Mäin at Pre-fader + FX");
         assert_eq!(stem_recording_id(&stem), Some(id));
-        assert!(stem.ends_with("-Vocal-Main-at-Pre-fader-FX"));
+        assert!(stem.ends_with("-Vocal - Mäin at Pre-fader + FX"));
         assert!(!stem.contains('/'));
     }
 
