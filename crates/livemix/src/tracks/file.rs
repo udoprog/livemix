@@ -401,7 +401,8 @@ pub(crate) fn stem(started: u64, id: RecordingId) -> String {
 }
 
 /// The stem for a generated recording name. The timestamp and id remain first
-/// so scanning and chronological directory order keep their existing meaning.
+/// so scanning and chronological directory order keep their existing meaning;
+/// the longest extension still fits a 255-byte filename.
 pub(crate) fn named_stem(started: u64, id: RecordingId, name: &str) -> String {
     let stem = stem(started, id);
     let mut safe = String::new();
@@ -423,22 +424,28 @@ pub(crate) fn named_stem(started: u64, id: RecordingId, name: &str) -> String {
     if safe.is_empty() {
         stem
     } else {
-        const LIMIT: usize = 180;
-        if safe.len() <= LIMIT {
-            return format!("{stem}-{safe}");
+        const MAX_STEM_BYTES: usize = 255 - ".peaks".len();
+        const TAP_SUFFIX_BYTES: usize = 48;
+
+        let prefix = format!("{stem}-");
+        let budget = MAX_STEM_BYTES.saturating_sub(prefix.len());
+        if safe.len() <= budget {
+            return format!("{prefix}{safe}");
         }
 
         let suffix_start = safe
             .char_indices()
-            .find(|&(at, _)| safe.len() - at <= 48)
+            .find(|&(at, _)| safe.len() - at <= TAP_SUFFIX_BYTES.min(budget))
             .map_or(0, |(at, _)| at);
         let suffix = &safe[suffix_start..];
         let head_end = safe
             .char_indices()
-            .find(|&(at, _)| at > LIMIT - suffix.len())
-            .map_or(suffix_start, |(at, _)| at)
+            .take_while(|&(at, _)| at <= budget.saturating_sub(suffix.len()))
+            .map(|(at, _)| at)
+            .last()
+            .unwrap_or(0)
             .min(suffix_start);
-        format!("{stem}-{}{}", &safe[..head_end], suffix)
+        format!("{prefix}{}{}", &safe[..head_end], suffix)
     }
 }
 
@@ -1222,6 +1229,28 @@ mod tests {
         assert_eq!(stem_recording_id(&stem), Some(id));
         assert!(stem.ends_with("-Vocal - Mäin at Pre-fader + FX"));
         assert!(!stem.contains('/'));
+    }
+
+    #[test]
+    fn a_mid_length_named_stem_is_unchanged() {
+        let id = RecordingId::new(8);
+        let name = "abcdefghijklmnopqrst-uvwxyzABCDEFGHIJKLMN at Pre-fader + FX";
+        let named = named_stem(1_789_000_000_000, id, name);
+
+        assert_eq!(named, format!("{}-{name}", stem(1_789_000_000_000, id)));
+    }
+
+    #[test]
+    fn a_long_unicode_named_stem_fits_files_and_keeps_its_tap() {
+        let id = RecordingId::new(9);
+        let name = format!("{} at Post-fader + FX", "Mäin ".repeat(80));
+        let stem = named_stem(1_789_000_000_000, id, &name);
+
+        assert_eq!(stem_recording_id(&stem), Some(id));
+        assert!(stem.ends_with(" at Post-fader + FX"));
+        assert!(stem.len() <= 255 - ".peaks".len());
+        assert!(format!("{stem}.wav").len() <= 255);
+        assert!(format!("{stem}.peaks").len() <= 255);
     }
 
     /// **A take that does not fit is folded, not restrided.**

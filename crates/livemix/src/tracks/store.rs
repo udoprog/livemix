@@ -1485,6 +1485,7 @@ pub(crate) fn resolve_directory(config: &api::TracksConfig) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use api::{Insertion, TrackId, TrackTarget};
+    use tokio::time;
 
     use crate::config::Config;
     use crate::shared::Shared;
@@ -1919,6 +1920,7 @@ mod tests {
     /// write, and the audio thread's end of one track's ring.
     struct Rig {
         shared: Shared,
+        storage: std::sync::Arc<crate::storage::Memory>,
         target: TrackTarget,
         store: Store,
     }
@@ -1930,8 +1932,8 @@ mod tests {
     impl Rig {
         fn new() -> anyhow::Result<Self> {
             let config = Config::new();
-            let shared =
-                Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
+            let storage = std::sync::Arc::new(crate::storage::Memory::new());
+            let shared = Shared::from_config(&config, storage.clone())?;
             let state = shared.shared();
 
             state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
@@ -1942,6 +1944,7 @@ mod tests {
 
             Ok(Self {
                 shared,
+                storage,
                 target: TrackTarget::Bus { id: bus_id },
                 store,
             })
@@ -2514,10 +2517,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_recorded_take_reaches_the_library_under_its_starting_tap_name() -> anyhow::Result<()>
-    {
+    async fn recorded_audio_and_midi_takes_keep_their_starting_tap_name_after_a_rescan()
+    -> anyhow::Result<()> {
+        const MIDI: u32 = 2;
+
         let rig = Rig::new()?;
-        let (track_id, _producer) = rig.track()?;
+        let (audio_track, mut samples) = rig.track()?;
+        let (midi_track, mut events, _out) = rig.midi_lane()?;
         let mut rig = rig;
         let state = rig.shared.shared();
         let TrackTarget::Bus { id } = rig.target else {
@@ -2528,23 +2534,77 @@ mod tests {
             api::ConfigField::Name.key(),
             api::Value::from(String::from("Vocal")),
         );
-        state.set_track_tap(
-            track_id,
-            Some(rig.target),
-            Insertion::PreFaderEffects,
-            api::ChannelMap::AUTO,
-        );
-        state.set_track_arm(track_id, true);
+        for track_id in [audio_track, midi_track] {
+            state.set_track_tap(
+                track_id,
+                Some(rig.target),
+                Insertion::PreFaderEffects,
+                api::ChannelMap::AUTO,
+            );
+            state.set_track_arm(track_id, true);
+        }
+
+        rig.at(0);
         rig.rolling(true, true);
         rig.store.begin().await?;
 
-        let names = state.library_recordings();
-        assert_eq!(names.len(), 1);
-        assert!(
-            names[0].name.contains("Vocal at Pre-fader + FX"),
-            "{}",
-            names[0].name
+        Rig::feed(&mut samples, 480);
+        assert!(events.write(0, MIDI, &[0x90, 60, 100]));
+        assert!(events.write(240, MIDI, &[0x80, 60, 0]));
+        rig.at(480);
+        rig.store.work().await?;
+
+        state.set_bus_config(
+            id,
+            api::ConfigField::Name.key(),
+            api::Value::from(String::from("Renamed")),
         );
+        state.set_track_tap(
+            audio_track,
+            Some(rig.target),
+            Insertion::PostFader,
+            api::ChannelMap::AUTO,
+        );
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        let names = state.library_recordings();
+        assert_eq!(names.len(), 2, "one finished file of each kind");
+        for recording in &names {
+            assert!(
+                recording.name.contains("Vocal at Pre-fader + FX"),
+                "{}",
+                recording.name
+            );
+        }
+        assert_eq!(rig.wavs()?.len(), 1);
+        assert_eq!(rig.files_with(super::midi::MIDI)?.len(), 1);
+
+        let reloaded = Shared::from_config(&Config::new(), rig.storage.clone())?;
+        reloaded
+            .shared()
+            .set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+        assert!(crate::tracks::scan::start(&reloaded));
+        time::timeout(std::time::Duration::from_secs(5), async {
+            while reloaded.shared().library_scan().snapshot().running {
+                time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        })
+        .await?;
+
+        let reloaded_names = reloaded.shared().library_recordings();
+        assert_eq!(reloaded_names.len(), 2, "the scanner restored both files");
+        for signal in [api::Signal::Audio, api::Signal::Midi] {
+            let recording = reloaded_names
+                .iter()
+                .find(|recording| recording.signal == signal)
+                .expect("the scanned recording kind");
+            assert!(
+                recording.name.contains("Vocal at Pre-fader + FX"),
+                "{signal:?}: {}",
+                recording.name
+            );
+        }
         Ok(())
     }
 
