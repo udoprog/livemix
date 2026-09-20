@@ -60,5 +60,6 @@ asserts that the aggregate properties contain no `media.class`; it fails if
 The fixed code also passed the ignored real-daemon probe
 `a_virtual_instrument_moves_the_input_meter_without_native_links` under an
 isolated XDG environment. It starts the backend without hardware or native
-links and verifies virtual MIDI delivery, release, synth tail, meter movement,
+links and verifies virtual MIDI delivery, note release, MIDI meter movement,
 and decay, covering the aggregate node's `node.always-process` cycle path.
+It does not measure audible output or synth tails.
