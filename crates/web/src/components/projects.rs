@@ -143,21 +143,13 @@ impl Projects {
     /// `Gigs/Winter` with no `Gigs` beside it is one of these, so nothing the
     /// desk holds is left undrawn.
     fn top_folders(&self) -> impl Iterator<Item = &String> {
-        self.folders.iter().filter(|kept| {
-            kept.rsplit_once('/')
-                .is_none_or(|(parent, _)| !self.folders.iter().any(|other| other == parent))
-        })
+        top_folders(&self.folders)
     }
 
     /// The folders kept directly inside `folder`. Nothing is inside the
     /// unfiled one: a top folder stands beside it, not in it.
     fn folders_inside<'a>(&'a self, folder: &'a str) -> impl Iterator<Item = &'a String> {
-        self.folders.iter().filter(move |kept| {
-            !folder.is_empty()
-                && kept
-                    .rsplit_once('/')
-                    .is_some_and(|(parent, _)| parent == folder)
-        })
+        folders_inside(&self.folders, folder)
     }
 
     /// Every project as it is shown, top to bottom: the order a run of picks
@@ -165,34 +157,15 @@ impl Projects {
     /// folder list read straight through, because a folder can now be closed
     /// by a folder above it as well as by itself.
     fn shown(&self) -> Vec<ProjectId> {
-        let mut shown = Vec::new();
-        self.shown_inside("", &mut shown);
-
-        for folder in self.top_folders() {
-            self.shown_inside(folder, &mut shown);
-        }
-
-        shown
-    }
-
-    /// Add the projects drawn under `folder` to `shown`, in drawn order: the
-    /// folders kept inside it come above its own projects, and a closed
-    /// folder contributes nothing at all, itself or below it.
-    fn shown_inside(&self, folder: &str, shown: &mut Vec<ProjectId>) {
-        if self.collapsed.contains(folder) {
-            return;
-        }
-
-        for inside in self.folders_inside(folder).cloned().collect::<Vec<_>>() {
-            self.shown_inside(&inside, shown);
-        }
-
-        shown.extend(
-            self.projects
-                .iter()
-                .filter(|p| p.folder == folder)
-                .map(|p| p.project_id),
-        );
+        visible_folder_order(&self.folders, &self.collapsed)
+            .into_iter()
+            .flat_map(|folder| {
+                self.projects
+                    .iter()
+                    .filter(move |project| project.folder == folder)
+                    .map(|project| project.project_id)
+            })
+            .collect()
     }
 
     /// What a project is called, falling back to a placeholder rather than
@@ -618,7 +591,7 @@ impl Projects {
         let label = if folder.is_empty() {
             self.l10n.text("projects-unfiled")
         } else {
-            AttrValue::from(folder_leaf(&folder).to_owned())
+            AttrValue::from(folder_label(&folder, &self.folders).to_owned())
         };
 
         let adding = (self.creating_folder
@@ -674,26 +647,7 @@ impl Projects {
     /// every closed folder under it springs open the moment a folder above it
     /// is given another name.
     fn carry_collapsed(&mut self, old: &str, new: &str) {
-        let inside = format!("{old}/");
-
-        let carried = self
-            .collapsed
-            .iter()
-            .filter_map(|closed| {
-                if closed == old {
-                    Some((closed.clone(), new.to_owned()))
-                } else {
-                    closed
-                        .strip_prefix(&inside)
-                        .map(|rest| (closed.clone(), format!("{new}/{rest}")))
-                }
-            })
-            .collect::<Vec<_>>();
-
-        for (from, to) in carried {
-            self.collapsed.remove(&from);
-            self.collapsed.insert(to);
-        }
+        carry_collapsed(&mut self.collapsed, old, new);
     }
 
     fn folder_menu(&self, ctx: &Context<Self>) -> Html {
@@ -744,6 +698,89 @@ impl Projects {
                 oncancel={ctx.link().callback(|()| Msg::CancelCreateFolder)}
             />
         }
+    }
+}
+
+fn top_folders(folders: &[String]) -> impl Iterator<Item = &String> {
+    folders.iter().filter(|kept| {
+        kept.rsplit_once('/')
+            .is_none_or(|(parent, _)| !folders.iter().any(|other| other == parent))
+    })
+}
+
+fn folders_inside<'a>(folders: &'a [String], folder: &'a str) -> impl Iterator<Item = &'a String> {
+    folders.iter().filter(move |kept| {
+        !folder.is_empty()
+            && kept
+                .rsplit_once('/')
+                .is_some_and(|(parent, _)| parent == folder)
+    })
+}
+
+/// **The folders whose projects can be picked**, in the same depth-first order
+/// the window draws. A closed folder removes every descendant, even when that
+/// descendant is not itself marked closed.
+fn visible_folder_order(folders: &[String], collapsed: &HashSet<String>) -> Vec<String> {
+    fn visit(
+        folder: &str,
+        folders: &[String],
+        collapsed: &HashSet<String>,
+        visible: &mut Vec<String>,
+    ) {
+        if collapsed.contains(folder) {
+            return;
+        }
+
+        for child in folders_inside(folders, folder) {
+            visit(child, folders, collapsed, visible);
+        }
+
+        visible.push(folder.to_owned());
+    }
+
+    let mut visible = Vec::new();
+    visit("", folders, collapsed, &mut visible);
+
+    for folder in top_folders(folders) {
+        visit(folder, folders, collapsed, &mut visible);
+    }
+
+    visible
+}
+
+/// **The text on one folder's heading.** A nested folder only needs its final
+/// name when the parent heading is present; an orphaned path keeps its whole
+/// name, so separately stored `Gigs/Winter` and `Tours/Winter` stay distinct.
+fn folder_label<'a>(folder: &'a str, folders: &[String]) -> &'a str {
+    folder.rsplit_once('/').map_or(folder, |(parent, _)| {
+        folders
+            .iter()
+            .any(|kept| kept == parent)
+            .then(|| folder_leaf(folder))
+            .unwrap_or(folder)
+    })
+}
+
+/// **Keep descendant folder headings closed after their parent is renamed.**
+/// The desk carries each descendant to the renamed path too.
+fn carry_collapsed(collapsed: &mut HashSet<String>, old: &str, new: &str) {
+    let inside = format!("{old}/");
+    let carried = collapsed
+        .iter()
+        .filter_map(|closed| {
+            if closed == old {
+                Some((closed.clone(), new.to_owned()))
+            } else {
+                closed
+                    .strip_prefix(&inside)
+                    .map(|rest| (closed.clone(), format!("{new}/{rest}")))
+            }
+        })
+        .collect::<Vec<_>>();
+
+    for (from, to) in carried {
+        collapsed.remove(&from);
+        collapsed.insert(to);
     }
 }
 
@@ -1205,5 +1242,53 @@ impl Component for Projects {
                 {self.project_menu(ctx)}
             </projects-overlay>
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_closed_parent_removes_its_visible_descendants_from_pick_order() {
+        let folders = names(&["Gigs", "Gigs/Winter", "Gigs/Winter/Shows", "Tours"]);
+        let collapsed = HashSet::from(["Gigs".to_owned()]);
+
+        assert_eq!(visible_folder_order(&folders, &collapsed), ["", "Tours"]);
+    }
+
+    #[test]
+    fn renaming_a_folder_carries_closed_descendants_but_not_neighbors() {
+        let mut collapsed = HashSet::from([
+            "Gigs".to_owned(),
+            "Gigs/Winter".to_owned(),
+            "Gigs/Winter/Shows".to_owned(),
+            "Tours".to_owned(),
+        ]);
+
+        carry_collapsed(&mut collapsed, "Gigs", "Concerts");
+
+        assert_eq!(
+            collapsed,
+            HashSet::from([
+                "Concerts".to_owned(),
+                "Concerts/Winter".to_owned(),
+                "Concerts/Winter/Shows".to_owned(),
+                "Tours".to_owned(),
+            ])
+        );
+    }
+
+    #[test]
+    fn orphaned_nested_folder_labels_keep_their_full_paths() {
+        let folders = names(&["Gigs/Winter", "Tours/Winter", "Shows", "Shows/Friday"]);
+
+        assert_eq!(folder_label("Gigs/Winter", &folders), "Gigs/Winter");
+        assert_eq!(folder_label("Tours/Winter", &folders), "Tours/Winter");
+        assert_eq!(folder_label("Shows/Friday", &folders), "Friday");
     }
 }
