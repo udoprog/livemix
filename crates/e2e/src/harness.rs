@@ -729,22 +729,23 @@ mod lifecycle_tests {
     }
 }
 
-/// **`interrupted()` catches a real SIGTERM, not just the in-process `Cancel`
-/// plumbing the tests above exercise.**
+/// **`interrupted()` catches real SIGTERM and SIGINT, not just the in-process
+/// `Cancel` plumbing the tests above exercise.**
 ///
 /// This needs two processes: catching a signal is a whole-process effect, and
-/// sending SIGTERM to the thread running this test would take the entire
-/// `--lib` binary down with it, every other test included. So the test re-execs
-/// itself, filtered down to just this one test, with an environment variable
-/// telling that second copy to run the child half instead of the real test
-/// body; the parent half sends the signal and reads the child's own report of
-/// what happened over its stdout.
+/// sending either signal to the thread running this test would take the entire
+/// `--lib` binary down with it, every other test included. So each test re-execs
+/// itself, filtered down to just itself, with an environment variable telling
+/// that second copy to run the child half instead of the real test body; the
+/// parent half sends the signal and reads the child's own report of what
+/// happened over its stdout.
 #[cfg(all(test, unix))]
 mod signal_tests {
     use std::io::{BufRead, Write as _};
     use std::process::{Command, Stdio};
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
+    use tokio::io::AsyncReadExt;
 
     const CHILD_ENV: &str = "E2E_INTERRUPTED_SIGNAL_CHILD";
     const READY: &str = "armed";
@@ -752,17 +753,35 @@ mod signal_tests {
     const WAIT: Duration = Duration::from_secs(10);
 
     #[test]
-    fn a_sigterm_resolves_interrupted_instead_of_ending_the_process() {
+    fn a_sigterm_resolves_interrupted_before_its_future_is_polled() {
+        catches(libc::SIGTERM);
+    }
+
+    #[test]
+    fn a_sigint_resolves_interrupted_before_its_future_is_polled() {
+        catches(libc::SIGINT);
+    }
+
+    fn catches(signal: i32) {
         if std::env::var_os(CHILD_ENV).is_some() {
             child();
         }
 
         let exe = std::env::current_exe().expect("this test's own binary");
         let mut child = Command::new(exe)
-            .arg("harness::signal_tests::a_sigterm_resolves_interrupted_instead_of_ending_the_process")
+            .arg(match signal {
+                libc::SIGTERM => {
+                    "harness::signal_tests::a_sigterm_resolves_interrupted_before_its_future_is_polled"
+                }
+                libc::SIGINT => {
+                    "harness::signal_tests::a_sigint_resolves_interrupted_before_its_future_is_polled"
+                }
+                _ => unreachable!("only SIGTERM and SIGINT are tested"),
+            })
             .arg("--exact")
             .arg("--nocapture")
             .env(CHILD_ENV, "1")
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .expect("spawning the child copy of this test binary");
@@ -780,6 +799,7 @@ mod signal_tests {
         }
 
         let stdout = child.stdout.take().expect("the child's stdout");
+        let mut stdin = child.stdin.take().expect("the child's stdin");
         let mut child = KillOnDrop(child);
 
         let (lines_tx, lines_rx) = mpsc::channel();
@@ -811,10 +831,15 @@ mod signal_tests {
 
         let pid = child.0.id() as i32;
         assert_eq!(
-            unsafe { libc::kill(pid, libc::SIGTERM) },
+            unsafe { libc::kill(pid, signal) },
             0,
-            "sending SIGTERM to the child"
+            "sending signal {signal} to the child"
         );
+
+        stdin
+            .write_all(b"continue\n")
+            .expect("letting the child poll its interrupt future");
+        stdin.flush().expect("flushing the child's acknowledgement");
 
         recv(CAUGHT);
 
@@ -823,10 +848,9 @@ mod signal_tests {
     }
 
     /// The child half, run only inside the re-exec above: install the handlers,
-    /// announce readiness, wait on the real `interrupted()` this suite runs
-    /// under, announce that it fired, and exit -- all before libtest's own
-    /// harness gets a chance to report a pass or fail for a test body that never
-    /// returns to it.
+    /// announce readiness, wait for the parent to deliver a signal, then poll
+    /// the real `interrupted()` future. That order proves registration happened
+    /// before readiness rather than incidentally at the first poll.
     fn child() -> ! {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -839,6 +863,12 @@ mod signal_tests {
 
             println!("{READY}");
             std::io::stdout().flush().expect("flushing armed");
+
+            let mut acknowledgement = [0];
+            tokio::io::stdin()
+                .read_exact(&mut acknowledgement)
+                .await
+                .expect("waiting for the parent acknowledgement");
 
             interrupt
                 .await
