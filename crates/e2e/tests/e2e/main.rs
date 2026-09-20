@@ -152,6 +152,7 @@ e2e::harness! {
         a_mono_strip_meter_is_as_wide_as_a_stereo_pair,
     },
     format::{
+        a_compatible_protocol_reconnects,
         the_address_can_ask_for_json,
         an_unusable_format_leaves_the_default_standing,
     },

@@ -698,10 +698,17 @@ impl Component for App {
                 true
             }
             Msg::ProtocolUpdate(Err(_)) => {
+                if self.protocol == ProtocolState::Mismatch {
+                    return false;
+                }
                 self.reject_protocol();
                 true
             }
             Msg::ProtocolUpdate(Ok(packet)) => {
+                if self.protocol == ProtocolState::Mismatch {
+                    return false;
+                }
+
                 let protocol = match packet.decode_event() {
                     Ok(protocol) => protocol,
                     Err(_) => {

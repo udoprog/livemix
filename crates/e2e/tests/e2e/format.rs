@@ -72,3 +72,16 @@ pub async fn an_unusable_format_leaves_the_default_standing(
 
     Ok(())
 }
+
+/// A compatible handshake still lets a page reconnect and state the desk.
+#[tracing::instrument(skip_all)]
+pub async fn a_compatible_protocol_reconnects(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.wait_page("page-mix").await?;
+    Ok(())
+}
