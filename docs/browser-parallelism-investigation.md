@@ -1,0 +1,156 @@
+# Browser parallelism investigation
+
+Card `3d05b2ae`, measured on revision
+`67d91d4feff6ad866ecc2abde884394f18f17fd5` with Firefox 156 and
+geckodriver 0.36.0. The matrix used one already-built debug frontend at
+`target/e2e-dist`; no cold Trunk build was part of a measured run.
+
+## Environment
+
+The post-restart baseline had 16 physical / 32 logical CPUs, about 60 GiB of
+RAM (53 GiB available), no cgroup CPU or memory cap, `pids.max=74165`, and no
+cgroup OOM events. The e2e environment had `E2E_SCALE`, `E2E_BROWSER`,
+`E2E_HEADED`, `GDK_SCALE`, and `GDK_DPI_SCALE` unset. It did inherit
+`RUST_LOG=warn`; that fact was discovered after the initial matrix and is
+material to the Logs test below. Baseline records are in
+`/tmp/livemix-3d05b2ae/baseline.json` and
+`/tmp/livemix-3d05b2ae/browser-env.json`.
+
+`peak_sum_rss_gib` below is a sum of descendant RSS measurements. It counts
+shared pages more than once and is a pressure indicator, not physical memory
+use. `min_available_gib` is the system's available-memory minimum.
+
+## Controlled cohort matrix
+
+The measured summary is
+`/tmp/livemix-3d05b2ae/matrix-summary.json`.
+
+| Cohort | Parallel | Pass / fail | Wall seconds | Peak summed RSS GiB | Minimum available GiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Library (36) | 1 | 36 / 0 | 82.46 | 5.87 | 47.97 |
+| Library (36) | 2 | 36 / 0 | 41.58 | 11.94 | 42.79 |
+| Library (36) | 4 | 36 / 0 | 24.43 | 14.78 | 41.60 |
+| Library (36) | 8 | 36 / 0 | 21.48 | 19.60 | 39.69 |
+| Library (36) | 16 | 36 / 0 | 18.83 | 30.50 | 34.82 |
+| Recovered historical (16) | 1 | 14 / 2 | 62.73 | 3.35 | 50.56 |
+| Recovered historical (16) | 2 | 15 / 1 | 34.97 | 4.67 | 50.02 |
+| Recovered historical (16) | 4 | 15 / 1 | 20.85 | 8.18 | 47.93 |
+| Recovered historical (16) | 8 | 14 / 2 | 15.37 | 14.68 | 44.38 |
+| Recovered historical (16) | 16 | 14 / 2 | 14.95 | 19.42 | 42.23 |
+
+The Library cohort was green at every level. Its wall time improved through
+16-way execution, so this cohort provides no evidence for port, profile,
+database, device, or general scheduler collisions. The harness confines each
+desk to a per-process target sandbox and uses an in-memory database; ports,
+profiles, downloads, and MIDI/audio devices are also isolated
+(`crates/e2e/src/sandbox.rs`, `crates/e2e/src/run_lock.rs`).
+
+The recovered cohort failed the Logs test at every level. The attention test
+failed at 1, 8, and 16, and passed at 2 and 4. The other recovered tests
+passed. These failures therefore predate and are independent of a parallel-16
+resource ceiling.
+
+## Recovered sessions
+
+The completed saved run
+`target/e2e-sessions/20260920-172006-soft-reel-21c2.json` contains 620 passed
+and 13 failed tests. It is a useful failure catalogue but does **not** record
+its parallel setting, browser choice, or environment, so it cannot by itself
+attribute a failure to parallelism.
+
+Four Chrome failures all reported a 1935-pixel screenshot for a 1548-CSS-pixel
+page: exactly 1.25. The two related attention failures reported a 0.8px
+outline and an opacity near the animation floor. This supports a fractional
+device-pixel ratio as the source of the former failures, but the saved session
+does not preserve its environment. A controlled original-code run with
+`E2E_SCALE=1.25` reproduced both independent failures in session
+`20260920-233514-fair-meter-ea3d`:
+
+* the learning outline was `0.8px`, while the test required literal `1px`;
+* Chrome rejected a 2000-pixel screenshot / 1600-CSS-pixel page because its
+  screenshot reader accepted only integer scale factors.
+
+`crates/e2e/src/driver.rs` deliberately accepts every positive `E2E_SCALE`,
+so the integer-only assertion was inconsistent with the harness contract.
+
+## Fixed failures
+
+Commit `d818b110` makes each `Browser::reset` create a fresh tab and close the
+previous document before visiting the next test's desk. The former reset only
+called `goto`, leaving the preceding document in the browser's session history.
+The existing process recycle remains at 20 tests; closing the predecessor
+removes the observed retained-document growth between those recycles. The page
+contains an unoptimised WebAssembly bundle, but the measurements do not assign
+the retained memory to a particular heap object.
+
+The same commit adds an ignored real-WebDriver regression,
+`browser_tests::a_reset_discards_the_preceding_document`. It resets through two
+URLs and asserts that the old tab is closed, the active handle changes, and the
+fresh tab has at most its initial plus current history entry. This needs the
+first switch to the newly created tab before switching back to close the old
+one: it follows the WebDriver context handling used by `in_new_context`.
+
+The exact validation command was:
+
+```sh
+CARGO_TARGET_DIR=/home/me/.codex/worktrees/card-3d05b2ae/livemix/target \
+  cargo test -p e2e --lib -- --ignored a_reset_discards_the_preceding_document
+```
+
+It passed with the candidate in
+`/tmp/livemix-3d05b2ae/reset-fresh-tab-green.log`. Replacing the reset body
+with the former `goto`-only body fails the changed-handle assertion
+(`reset-old-goto-red.log`). Removing only `close_window` fails the sole-open-tab
+assertion (`reset-leaves-old-tab-red.log`). Those two mutations separately
+exercise the retained-context and disposal parts of the invariant.
+
+The fractional-scale corrections retain the visual claims rather than rounding
+away the input: screenshot coordinates continue to be converted with the
+actual floating-point scale and rounded only at pixel selection; the learning
+outline must have a positive visible width instead of an exact CSS text value.
+The attention regression now waits specifically for the record button's exact
+opacity of `1` after capture has cleared. The old test had already proved the
+class and animation name changed, but sampled the presentation while it was
+still at the pulse floor. Named candidate checks passed:
+
+* `browser_tests::a_reset_discards_the_preceding_document`;
+* `E2E_SCALE=1.25 attention::learning_stays_visible_until_cancelled`;
+* `E2E_SCALE=1.25 chrome::a_windows_toolbar_is_the_windows_own_chrome`;
+* `attention::recording_and_solo_share_a_readable_attention_cadence`.
+
+## Logs condition
+
+The named Logs test fails even at parallel 1 under inherited `RUST_LOG=warn`.
+Its fixture writes an `INFO` marker, while the log collector honours
+`RUST_LOG`; the marker is consequently not collected. With `RUST_LOG` unset,
+the same named test passed in session `20260920-233734-open-pedal-f0fc` in
+1.93 seconds. No production logging behavior was changed. Final suite commands
+for this investigation explicitly unset `RUST_LOG`.
+
+## Resource conclusion
+
+The original full 641-test, 16-way run reached the 8 GiB available-memory
+guard after 23.82 seconds. At that point the sampler reported 57.47 GiB summed
+descendant RSS, 195 processes, 4783 threads, 91% CPU, and swap growth. It was
+stopped gracefully: 140 passed, 14 failed, and 487 were not run in session
+`20260920-232937-quick-lane-0fcc`; no test was cut short. The 14 failures were
+raw-settings 5-second selectors and blank/missing `page-mix` waits at browser
+history 7--12. Repeating that failure set in fresh runs at 1 and 16 passed,
+which supports retained browser documents as the resource-sensitive mechanism.
+
+The controlled candidate full-16 run used the same debug frontend and inherited
+`RUST_LOG=warn` setting. It completed in 144.06 seconds without invoking the
+memory guard: 639 passed and two Logs tests failed, with 27.21 GiB peak summed
+RSS, 37.78 GiB minimum available memory, 197 processes, and 4702 threads.
+Swap remained about 86 MiB. Its session is
+`20260920-233934-round-note-f939`, with sampler outputs at
+`/tmp/livemix-3d05b2ae/full-p16-fresh-tab.{log,json}`. The two failures were
+the known filtered INFO marker and one unsubstantiated stale-element result;
+the latter is preserved for the final run rather than receiving a speculative
+retry. The contrast with the original guarded run supports browser-session
+history retention as the resource-sensitive cause; it does not establish a
+specific retained allocation.
+
+Lowering parallelism and a blanket timeout increase are not the remediation:
+they leave the retained-document growth and the independently diagnosed scale,
+presentation, and inherited-log-filter conditions in place.
