@@ -990,6 +990,86 @@ mod tests {
         assert!(state.recording(gone).is_none());
     }
 
+    /// **More readers at once than the blocking pool has threads still all
+    /// answer.** Reading the set-aside list runs on a blocking thread, and the
+    /// retirement rows it wants are read on a blocking thread too. While the
+    /// reader waited for those rows from inside its own blocking task, the two
+    /// needed one more thread than they were ever going to get: with readers
+    /// enough to take every thread in the pool, none of them could be given
+    /// the one it was waiting for, and the desk stopped answering at all.
+    ///
+    /// Eight readers against a pool of two, so the shape deadlocks rather than
+    /// queues if it ever comes back.
+    #[test]
+    fn readers_outnumbering_the_blocking_pool_still_answer() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(2)
+            .enable_all()
+            .build()
+            .expect("a runtime");
+
+        runtime.block_on(async {
+            let db = crate::Db::open(memory_db()).expect("a database");
+            let tracks = Path::new(TRACKS);
+            let memory = std::sync::Arc::new(Memory::new());
+
+            memory
+                .write(&tracks.join("one.wav"), b"audio")
+                .expect("a write");
+
+            let recorded = record(
+                Some(&db),
+                tracks,
+                &tracks.join("one.wav"),
+                api::RetiredPass::Startup,
+            )
+            .await;
+
+            {
+                let memory = memory.clone();
+
+                blocking::spawn("test-retire", move || {
+                    retire(
+                        &*memory,
+                        tracks,
+                        &tracks.join("one.wav"),
+                        api::RetiredPass::Startup,
+                        recorded,
+                    )
+                })
+                .await
+                .expect("the retiring task")
+                .expect("a retirement");
+            }
+
+            let readers = (0..8)
+                .map(|_| {
+                    let db = db.clone();
+                    let memory = memory.clone();
+
+                    tokio::spawn(async move {
+                        let known = known(Some(&db)).await;
+
+                        blocking::spawn("test-list", move || list(&*memory, tracks, &known))
+                            .await
+                            .expect("the listing task")
+                            .expect("a listing")
+                    })
+                })
+                .collect::<Vec<_>>();
+
+            for reader in readers {
+                let takes = tokio::time::timeout(std::time::Duration::from_secs(30), reader)
+                    .await
+                    .expect("a reader never came back: the blocking pool is waiting on itself")
+                    .expect("the reading task");
+
+                assert_eq!(takes.len(), 1);
+            }
+        });
+    }
+
     /// **A name from a browser is a name.** One reaching out of the directory
     /// is refused rather than followed.
     #[test]
