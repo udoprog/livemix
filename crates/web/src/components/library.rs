@@ -1775,6 +1775,7 @@ impl Library {
                 selected={self.filter == folder}
                 busy={self.refreshing || self.settling_folders.contains(&folder) || self.global.library_scan().running}
                 ontoggle={link.callback(move |()| Msg::ToggleFolder(choose.clone()))}
+                onparent={link.callback({ let parent = parent_folder(&folder).to_owned(); move |()| Msg::ToggleFolder(parent.clone()) })}
                 onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
                 onadd={Some(link.callback(move |()| Msg::BeginAddFolder(add.clone())))}
                 renaming={(self.editing_folder.as_deref() == Some(folder.as_str())).then(|| self.folder_editor(ctx))}
@@ -1799,11 +1800,12 @@ impl Library {
                             test="library"
                             folder={child.clone()}
                             {label}
-                            count={0}
+                            count={self.recordings.iter().filter(|item| item.folder == child).count() + self.pending_imports.iter().filter(|item| item.folder == child).count()}
                             expanded={adding}
                             selected={false}
                             busy={false}
                             ontoggle={link.callback(move |()| Msg::ToggleFolder(open.clone()))}
+                            onparent={link.callback({ let parent = parent_folder(&child).to_owned(); move |()| Msg::ToggleFolder(parent.clone()) })}
                             onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
                             onadd={Some(link.callback(move |()| Msg::BeginAddFolder(add.clone())))}
                             renaming={(self.editing_folder.as_deref() == Some(child.as_str())).then(|| self.folder_editor(ctx))}

@@ -311,6 +311,7 @@ pub(crate) struct FolderProps {
     pub(crate) expanded: bool,
     pub(crate) selected: bool,
     pub(crate) ontoggle: Callback<()>,
+    pub(crate) onparent: Callback<()>,
     /// Where the folder's menu was asked for. The unfiled folder has none.
     pub(crate) onmenu: Callback<(f64, f64)>,
     /// The kind of drag the host's rows start, the only kind this folder
@@ -416,11 +417,15 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
 
     let onkeydown = {
         let ontoggle = props.ontoggle.clone();
+        let onparent = props.onparent.clone();
         let expanded = props.expanded;
         Callback::from(move |event: KeyboardEvent| {
             let key = event.key();
 
-            if (key == "ArrowRight" && !expanded) || (key == "ArrowLeft" && expanded) {
+            if key == "ArrowLeft" {
+                event.prevent_default();
+                onparent.emit(());
+            } else if key == "ArrowRight" && !expanded {
                 event.prevent_default();
                 ontoggle.emit(());
             } else if walk_rows(&event) {
