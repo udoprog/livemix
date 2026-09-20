@@ -640,6 +640,17 @@ pub struct Track {
     pub(crate) arrangement: Arc<AtomicU64>,
 }
 
+/// The English tap-point text stored in a newly-recorded name. The web uses
+/// the matching [`Insertion::label`] key when it draws the same choice.
+fn insertion_name(insertion: Insertion) -> &'static str {
+    match insertion {
+        Insertion::Unknown | Insertion::PostFader => "Post-fader",
+        Insertion::PreFader => "Pre-fader",
+        Insertion::PreFaderEffects => "Pre-fader + FX",
+        Insertion::PostFaderEffects => "Post-fader + FX",
+    }
+}
+
 impl Track {
     /// A track that has just been created, taking the default state. Its
     /// record and playback taps start equal: a track whose playback point
@@ -1641,6 +1652,12 @@ impl<'a> SharedState<'a> {
     ) -> Option<(RecordingId, SnippetId)> {
         let recording_id = RecordingId::random();
         let snippet_id = SnippetId::random();
+        let (target, insertion) = {
+            let tracks = self.inner.tracks.lock();
+            let track = tracks.get(&track_id)?;
+            (track.target, track.insertion)
+        };
+        let name = self.recording_tap_name(target, insertion);
 
         {
             let mut tracks = self.inner.tracks.lock();
@@ -1656,7 +1673,10 @@ impl<'a> SharedState<'a> {
 
             track.snippets.insert(
                 snippet_id,
-                Snippet::one(snippet_id, recording_id, at, 0, 0, ord, true),
+                Snippet {
+                    name: name.clone(),
+                    ..Snippet::one(snippet_id, recording_id, at, 0, 0, ord, true)
+                },
             );
         }
 
@@ -1672,7 +1692,7 @@ impl<'a> SharedState<'a> {
                 frames: 0,
                 started,
                 revision: 0,
-                name: String::new(),
+                name,
                 folder: String::new(),
                 removed: false,
                 history: Vec::new(),
@@ -1682,6 +1702,20 @@ impl<'a> SharedState<'a> {
         self.notify_created(ClientEvent::RecordingUpdated(recording_id));
         self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
         Some((recording_id, snippet_id))
+    }
+
+    /// The name a new recording and its first take keep from the tap that
+    /// started them. Later source or tap changes are choices for later takes.
+    fn recording_tap_name(&self, target: Option<TrackTarget>, insertion: Insertion) -> String {
+        let Some(target) = target else {
+            return String::new();
+        };
+
+        let Some(source) = self.strip_name(target) else {
+            return String::new();
+        };
+
+        format!("{source} at {}", insertion_name(insertion))
     }
 
     /// Take a file livemix did not record into a lane, as a finished take.
@@ -7069,6 +7103,74 @@ mod tests {
             track.feeds(),
             Some((target, api::Insertion::PostFaderEffects)),
             "only the playback tap moved"
+        );
+    }
+
+    /// **A recording and its first take keep the source and tap that started
+    /// them, while later recordings name the later choice.**
+    #[test]
+    fn recordings_name_the_tap_that_started_them() {
+        let config = crate::config::Config::new();
+        let shared = Shared::from_config(&config, std::sync::Arc::new(Memory::new())).unwrap();
+        let state = shared.shared();
+        let bus_id = *config.buses.keys().next().unwrap();
+        let target = TrackTarget::Bus { id: bus_id };
+
+        state.set_bus_config(
+            bus_id,
+            ConfigField::Name.key(),
+            Value::from(String::from("Music")),
+        );
+        let track = state.add_track(Some(target), Insertion::PreFader).unwrap();
+
+        for (insertion, name) in [
+            (Insertion::PreFader, "Music at Pre-fader"),
+            (Insertion::PreFaderEffects, "Music at Pre-fader + FX"),
+            (Insertion::PostFader, "Music at Post-fader"),
+            (Insertion::PostFaderEffects, "Music at Post-fader + FX"),
+        ] {
+            state.set_track_tap(track, Some(target), insertion, ChannelMap::AUTO);
+            let (recording, snippet) = state
+                .begin_recording(track, 0, RATE, api::Signal::Audio, 1, 0)
+                .unwrap();
+            assert_eq!(state.recording(recording).unwrap().name, name);
+            assert_eq!(
+                state.tracks().lock().get(&track).unwrap().snippets[&snippet].name,
+                name
+            );
+        }
+
+        let (recording, snippet) = state
+            .begin_recording(track, 0, RATE, api::Signal::Audio, 1, 0)
+            .unwrap();
+        state.set_bus_config(
+            bus_id,
+            ConfigField::Name.key(),
+            Value::from(String::from("Renamed")),
+        );
+        state.set_track_tap(track, Some(target), Insertion::PreFader, ChannelMap::AUTO);
+        assert_eq!(
+            state.recording(recording).unwrap().name,
+            "Music at Post-fader + FX"
+        );
+        assert_eq!(
+            state.tracks().lock().get(&track).unwrap().snippets[&snippet].name,
+            "Music at Post-fader + FX"
+        );
+
+        assert!(state.set_recording_config(
+            recording,
+            ConfigField::Name.key(),
+            Value::from(String::from("Explicit recording")),
+        ));
+        state.set_snippet_name(snippet, "Explicit take");
+        assert_eq!(
+            state.recording(recording).unwrap().name,
+            "Explicit recording"
+        );
+        assert_eq!(
+            state.tracks().lock().get(&track).unwrap().snippets[&snippet].name,
+            "Explicit take"
         );
     }
 
