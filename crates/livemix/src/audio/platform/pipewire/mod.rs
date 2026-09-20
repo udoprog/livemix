@@ -48,6 +48,10 @@ const POLL_SWEEPS: usize = 4;
 /// has been switched on. See `AudioBackend::run`.
 const SCHEDULE_REPORT: Duration = Duration::from_secs(1);
 
+/// Properties for the aggregate graph node, which intentionally is not a Pulse device.
+///
+/// Pulse treats a device class as a promise of device formats; strip nodes own
+/// those classes and publish their formats instead.
 fn mixer_properties(icon: Option<&str>) -> Properties {
     let mut properties = Properties::new();
     properties.insert(prop::NODE_NAME, "livemix");
