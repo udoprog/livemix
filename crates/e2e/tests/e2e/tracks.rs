@@ -3548,51 +3548,47 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
         .wait_count(&format!("[data-folder='Gigs'] {PROJECT_CARD}"), 0)
         .await?;
 
-    for (filed, name) in [(1, "Early set"), (2, "Late set")] {
+    for (remaining, name) in [(1, "Early set"), (0, "Late set")] {
         let row = project_row(driver, name).await?;
         let project = driver.find_nth(PROJECT_NAME, row).await?;
         let gigs = driver.find_one_by("[data-folder='Gigs']").await?;
         driver.drag_onto(&project, &gigs).await?;
         driver
-            .wait_count(&format!("[data-folder='Gigs'] {PROJECT_CARD}"), filed)
+            .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), remaining)
             .await?;
     }
 
     driver
-        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 0)
-        .await?;
-
-    let row = project_row(driver, "Late set").await?;
-    let project = driver.find_nth(PROJECT_NAME, row).await?;
-    let unfiled = driver.find_one_by("[data-folder='']").await?;
-    driver.drag_onto(&project, &unfiled).await?;
-
-    driver
-        .wait_texts(
-            &format!("[data-folder='Gigs'] {PROJECT_NAME}"),
-            ["Early set"],
+        .press_nth(
+            "[data-folder='Gigs'] [data-test='projects-select-folder']",
+            0,
         )
         .await?;
+    driver.wait_count(PROJECT_CARD, 2).await?;
+    let row = project_row(driver, "Late set").await?;
+    let project = driver.find_nth(PROJECT_NAME, row).await?;
+    project.context_click().await?;
     driver
-        .wait_texts(&format!("[data-folder=''] {PROJECT_NAME}"), ["Late set"])
+        .find_one_by("[data-test='project-move-to'][data-choice='']")
+        .await?
+        .click()
         .await?;
-    driver.snapshot("projects-filed").await?;
+
+    driver.wait_texts(PROJECT_NAME, ["Early set"]).await?;
+    driver.press_nth("[data-test='projects-parent']", 0).await?;
+    driver.wait_texts(PROJECT_NAME, ["Late set"]).await?;
 
     // Escape puts the window away, and opening it again asks the desk, which
     // is what says the filing was kept. It reaches the window although the
     // folder field that last held the hand is gone: the hand went back to
     // the window with it.
-    driver.press_key(Key::Escape).await?;
-    driver.wait_count(PROJECTS, 0).await?;
+    close_projects(driver).await?;
     open_projects(driver).await?;
-    driver
-        .wait_texts(
-            &format!("[data-folder='Gigs'] {PROJECT_NAME}"),
-            ["Early set"],
-        )
-        .await?;
+    driver.wait_texts(PROJECT_NAME, ["Late set"]).await?;
 
-    driver.press_nth(FOLDER_MENU, 0).await?;
+    driver
+        .press_nth("[data-folder='Gigs'] [data-test='projects-folder-menu']", 0)
+        .await?;
     driver.press_nth(RENAME_FOLDER, 0).await?;
     driver
         .wait_count(&format!("[data-folder='Gigs'] {FOLDER_NAME}"), 1)
@@ -3601,15 +3597,15 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     field.clear().await?;
     field.send_keys("Tours").await?;
     driver.press_key(Key::Enter).await?;
-    driver
-        .wait_texts(
-            &format!("[data-folder='Tours'] {PROJECT_NAME}"),
-            ["Early set"],
-        )
-        .await?;
+    driver.wait_texts(PROJECT_NAME, ["Late set"]).await?;
     driver.wait_count("[data-folder='Gigs']", 0).await?;
 
-    driver.press_nth(FOLDER_MENU, 0).await?;
+    driver
+        .press_nth(
+            "[data-folder='Tours'] [data-test='projects-folder-menu']",
+            0,
+        )
+        .await?;
     driver
         .wait_count(&format!("{REMOVE_FOLDER}[aria-disabled='true']"), 1)
         .await?;
@@ -3638,9 +3634,131 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     close_projects(driver).await?;
     open_projects(driver).await?;
     driver.wait_count(FOLDER_ITEM, 2).await?;
-    driver.wait_count(PROJECT_CARD, 2).await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
 
     ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
+/// **Projects explorer navigation, folder finding, and current-folder
+/// selection belong to the session.** A peer sees the folder and finder that
+/// were committed here, selection alone redraws it, and a fresh session does
+/// not inherit any of those answers.
+#[tracing::instrument(skip_all)]
+pub async fn projects_explorer_state_reaches_other_clients(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const FOLDER_SEARCH: &str = "[data-test='projects-folder-search']";
+    const FOLDER_MATCH: &str = "[data-test='projects-folder-match']";
+    const PATH_PART: &str = "[data-test='projects-path-part']";
+    const SELECTED: &str = "[data-test='project'][aria-selected='true']";
+
+    one_lane(driver).await?;
+    save_project_as(driver, "Session one").await?;
+    save_project_as(driver, "Session two").await?;
+
+    open_projects(driver).await?;
+    driver.wait_count(PROJECT_CARD, 2).await?;
+    driver
+        .find_one_by("[data-test='projects-new-folder-action']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='projects-new-folder']")
+        .await?
+        .send_keys("Session")
+        .await?;
+    driver.press_key(Key::Enter).await?;
+    driver.wait_count("[data-folder='Session']", 1).await?;
+    driver.press_key_with_ctrl(PROJECT_CARD, "a").await?;
+    driver.wait_count(SELECTED, 2).await?;
+    let project = driver.find_first(PROJECT_NAME).await?;
+    let folder = driver.find_one_by("[data-folder='Session']").await?;
+    driver.drag_onto(&project, &folder).await?;
+    driver.wait_count(PROJECT_CARD, 0).await?;
+    driver
+        .press_nth(
+            "[data-folder='Session'] [data-test='projects-select-folder']",
+            0,
+        )
+        .await?;
+    driver.wait_count(PROJECT_CARD, 2).await?;
+    driver.wait_count(SELECTED, 0).await?;
+    driver
+        .find_one_by(FOLDER_SEARCH)
+        .await?
+        .send_keys("Session")
+        .await?;
+    driver.wait_count(FOLDER_MATCH, 1).await?;
+    driver.reload().await?;
+    driver.wait_window("tracks").await?;
+    open_projects(driver).await?;
+    driver
+        .wait_until("the projects finder after reload", async || {
+            Ok(driver.find_all(By::Css(FOLDER_SEARCH)).await?.len() == 1)
+        })
+        .await?;
+    driver
+        .wait_until("the persisted projects folder finder", async || {
+            Ok(driver
+                .find_one_by(FOLDER_SEARCH)
+                .await?
+                .prop("value")
+                .await?
+                == "Session")
+        })
+        .await?;
+
+    driver
+        .in_new_tab("tracks", async || {
+            open_projects(driver).await?;
+            driver.wait_texts(PATH_PART, ["/", "Session"]).await?;
+            driver
+                .wait_until("the session projects folder finder", async || {
+                    Ok(driver
+                        .find_one_by(FOLDER_SEARCH)
+                        .await?
+                        .prop("value")
+                        .await?
+                        == "Session")
+                })
+                .await?;
+            driver.wait_count(PROJECT_CARD, 2).await?;
+            driver.wait_count(SELECTED, 0).await?;
+            driver.press_key_with_ctrl(PROJECT_CARD, "a").await?;
+            driver.wait_count(SELECTED, 2).await?;
+            Ok(())
+        })
+        .await?;
+    driver.wait_count(SELECTED, 2).await?;
+    close_projects(driver).await?;
+    driver
+        .find_one_by("[data-test='session-select']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='session-add']")
+        .await?
+        .click()
+        .await?;
+    driver.wait_count("[data-window='session']", 1).await?;
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_window("tracks").await?;
+    open_projects(driver).await?;
+    driver.wait_texts(PATH_PART, ["/"]).await?;
+    assert_eq!(
+        driver
+            .find_one_by(FOLDER_SEARCH)
+            .await?
+            .prop("value")
+            .await?,
+        ""
+    );
+    driver.wait_count(SELECTED, 0).await?;
     Ok(())
 }
 

@@ -651,6 +651,7 @@ e2e::harness! {
         a_project_refused_mid_recording_says_so_on_its_row(internal_audio),
         a_new_project_clears_the_timeline_after_a_warning,
         projects_are_filed_in_folders,
+        projects_explorer_state_reaches_other_clients,
         an_empty_project_folder_is_kept_by_the_desk,
         a_project_folder_is_made_inside_a_project_folder,
         projects_answer_the_keyboard_like_a_file_manager,
