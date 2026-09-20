@@ -5342,6 +5342,98 @@ mod tests {
         Ok(())
     }
 
+    /// **An empty project folder is the desk's and survives a restart**, and
+    /// so does one whose last project has been filed somewhere else. Those
+    /// two are the whole reason folders are kept rather than read back off
+    /// the projects filed in them.
+    #[tokio::test]
+    async fn an_empty_project_folder_survives_a_restart() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        state.create_project_folder(" Gigs ").expect("made");
+        let project_id = state.save_project("Second set", 1_234).expect("a project");
+        state.file_project(project_id, "Rehearsals").expect("filed");
+        state.file_project(project_id, "").expect("unfiled");
+
+        assert_eq!(
+            state.listed_project_folders(),
+            ["Gigs", "Rehearsals"].map(String::from)
+        );
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        let restarted = Shared::from_config(&reloaded, storage.clone())?;
+        let state = restarted.shared();
+
+        assert_eq!(
+            state.listed_project_folders(),
+            ["Gigs", "Rehearsals"].map(String::from)
+        );
+
+        assert_eq!(
+            state.create_project_folder("Gigs"),
+            Err(api::ProjectFolderRefusal::Exists)
+        );
+        assert_eq!(
+            state.remove_project_folder("Encores"),
+            Err(api::ProjectFolderRefusal::Missing)
+        );
+
+        state
+            .rename_project_folder("Gigs", "Shows")
+            .expect("renamed");
+        state.remove_project_folder("Rehearsals").expect("removed");
+
+        assert_eq!(state.listed_project_folders(), ["Shows".to_owned()]);
+
+        Ok(())
+    }
+
+    /// **A folder something is still filed in is not removed**, and renaming
+    /// one takes what is filed in it along.
+    #[tokio::test]
+    async fn a_project_folder_holding_projects_is_not_removed() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let state = shared.shared();
+
+        let project_id = state.save_project("Second set", 1_234).expect("a project");
+        state.file_project(project_id, "Gigs").expect("filed");
+
+        assert_eq!(
+            state.remove_project_folder("Gigs"),
+            Err(api::ProjectFolderRefusal::NotEmpty)
+        );
+
+        state.create_project_folder("Gigs/Winter").expect("made");
+
+        state
+            .rename_project_folder("Gigs", "Shows")
+            .expect("renamed");
+
+        assert_eq!(state.listed_projects()[0].folder, "Shows");
+        assert_eq!(
+            state.listed_project_folders(),
+            ["Shows", "Shows/Winter"].map(String::from)
+        );
+
+        assert_eq!(
+            state.remove_project_folder("Shows"),
+            Err(api::ProjectFolderRefusal::NotEmpty)
+        );
+
+        Ok(())
+    }
+
     /// **A new project clears the timeline and leaves the desk on nothing**,
     /// while the project that was open stays saved as it was.
     #[tokio::test]

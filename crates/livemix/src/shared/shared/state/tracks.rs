@@ -4347,6 +4347,20 @@ impl<'a> SharedState<'a> {
             return Err(api::ProjectFolderRefusal::Empty);
         }
 
+        let inside = format!("{folder}/");
+
+        // A folder kept inside the one being renamed moves with it, the same
+        // way removing is refused while one is in there: `/` is what nesting
+        // is made of here, so the two have to read it the same way.
+        let renamed = |kept: &str| {
+            if kept == folder {
+                Some(name.to_owned())
+            } else {
+                kept.strip_prefix(&inside)
+                    .map(|rest| format!("{name}/{rest}"))
+            }
+        };
+
         {
             let mut folders = self.inner.project_folders.lock();
 
@@ -4354,16 +4368,23 @@ impl<'a> SharedState<'a> {
                 return Err(api::ProjectFolderRefusal::Missing);
             }
 
-            if folder != name && folders.contains(name) {
-                return Err(api::ProjectFolderRefusal::Exists);
-            }
-
             if folder == name {
                 return Ok(());
             }
 
-            folders.remove(folder);
-            folders.insert(name.to_owned());
+            let moving = folders
+                .iter()
+                .filter_map(|kept| Some((kept.clone(), renamed(kept)?)))
+                .collect::<Vec<_>>();
+
+            if moving.iter().any(|(_, to)| folders.contains(to)) {
+                return Err(api::ProjectFolderRefusal::Exists);
+            }
+
+            for (from, to) in moving {
+                folders.remove(&from);
+                folders.insert(to);
+            }
         }
 
         let refiled = {
@@ -4371,8 +4392,8 @@ impl<'a> SharedState<'a> {
             let mut refiled = Vec::new();
 
             for project in projects.values_mut() {
-                if project.folder == folder {
-                    project.folder = name.to_owned();
+                if let Some(to) = renamed(&project.folder) {
+                    project.folder = to;
                     refiled.push(project.id);
                 }
             }
