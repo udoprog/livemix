@@ -119,6 +119,13 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
         .await?;
     let folder = driver.find_one_by("[data-folder='Set two']").await?;
     driver.drag_onto(&recording, &folder).await?;
+    driver.wait_count(ROW, 0).await?;
+    driver
+        .press_nth(
+            "[data-folder='Set two'] [data-test='library-select-folder']",
+            0,
+        )
+        .await?;
     driver
         .wait_count("[data-folder='Set two'] [data-test='library-row']", 1)
         .await?;

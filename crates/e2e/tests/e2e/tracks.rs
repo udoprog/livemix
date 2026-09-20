@@ -11365,6 +11365,13 @@ pub async fn the_library_lists_an_imported_recording(
         .await?;
     let folder = driver.find_one_by("[data-folder='Session one']").await?;
     driver.drag_onto(&recording, &folder).await?;
+    driver.wait_count(LIBRARY_ROW, 0).await?;
+    driver
+        .press_nth(
+            "[data-folder='Session one'] [data-test='library-select-folder']",
+            0,
+        )
+        .await?;
     driver.wait_count(LIBRARY_FILED, 1).await?;
 
     driver.reload().await?;
