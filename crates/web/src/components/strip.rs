@@ -565,6 +565,10 @@ struct Look {
     layout: StripLayout,
     receives: Option<bool>,
     sends: Option<bool>,
+    /// Whether the thing this strip stands for is joined up, and so which way
+    /// the link press goes. A route's link is offered whether or not the mixer
+    /// is unlocked, because patching a send or a feed is ordinary mixing; a
+    /// DCA assignment is arranging the desk and stays behind the lock.
     linked: Option<bool>,
     shown: Option<bool>,
     removable: bool,
@@ -740,7 +744,7 @@ impl Look {
                     // directions; in Feeds it names the input port.
                     receives: Some(matches!(flow, Flow::Sends)),
                     sends: Some(true),
-                    linked: editing.then_some(routed),
+                    linked: Some(routed),
                     shown: None,
                     removable: false,
                     reorder: None,
@@ -872,10 +876,10 @@ impl Look {
                     // watching receives names the bus itself.
                     receives: Some(true),
                     sends: Some(matches!(flow, Flow::Receives)),
-                    linked: editing.then(|| {
+                    linked: Some(
                         !bus.output_delivery(to)
-                            .is_empty(bus.kind.channels().max(1), to.kind.channels().max(1))
-                    }),
+                            .is_empty(bus.kind.channels().max(1), to.kind.channels().max(1)),
+                    ),
                     shown: None,
                     removable: false,
                     reorder: None,
@@ -921,11 +925,11 @@ impl Look {
                     // menu would: here the port on the far side of the route.
                     receives: Some(matches!(flow, Flow::Sends)),
                     sends: Some(matches!(flow, Flow::Receives)),
-                    linked: editing.then(|| {
+                    linked: Some(
                         !from
                             .direct_delivery(to)
-                            .is_empty(from.kind.channels().max(1), to.kind.channels().max(1))
-                    }),
+                            .is_empty(from.kind.channels().max(1), to.kind.channels().max(1)),
+                    ),
                     shown: None,
                     removable: false,
                     reorder: None,
