@@ -36,6 +36,11 @@ struct Note {
     at: u64,
 }
 
+/// The retirements the database holds, by file name: the pass that set each
+/// take aside and when. Read once by [`known`] and handed to everything that
+/// reads or changes the set-aside list.
+pub(crate) type Known = HashMap<String, (api::RetiredPass, u64)>;
+
 /// Unix seconds, or zero where the clock cannot be read — which is drawn as
 /// unknown rather than as 1970.
 fn now() -> u64 {
@@ -130,12 +135,7 @@ fn is_take(name: &str) -> bool {
 
 /// Whether the file at `path`, in the takes folder itself, is marked removed:
 /// by a database row, or by a note beside it.
-fn marked(
-    storage: &dyn Storage,
-    path: &Path,
-    name: &str,
-    known: &HashMap<String, (api::RetiredPass, u64)>,
-) -> bool {
+fn marked(storage: &dyn Storage, path: &Path, name: &str, known: &Known) -> bool {
     known.contains_key(name) || storage.exists(&note_path(path))
 }
 
@@ -143,12 +143,7 @@ fn marked(
 /// there and marked removed, or in the folder an earlier desk moved them into.
 /// `None` for a name that is neither -- which a take still in use always is,
 /// so nothing here can reach one.
-fn locate(
-    storage: &dyn Storage,
-    tracks: &Path,
-    name: &str,
-    known: &HashMap<String, (api::RetiredPass, u64)>,
-) -> Option<PathBuf> {
+fn locate(storage: &dyn Storage, tracks: &Path, name: &str, known: &Known) -> Option<PathBuf> {
     let here = super::tree::resolve(tracks, name)?;
 
     if storage.exists(&here) && marked(storage, &here, name, known) {
@@ -183,10 +178,8 @@ fn bare(file_name: &str) -> Result<&str> {
 pub(crate) fn list(
     storage: &dyn Storage,
     tracks: &Path,
-    db: Option<&Db>,
+    known: &Known,
 ) -> Result<Vec<api::RetiredTake>> {
-    let known = read_known(db);
-
     let mut here = Vec::new();
 
     super::tree::walk(
@@ -218,7 +211,7 @@ pub(crate) fn list(
         let name = name.as_str();
 
         if !is_take(super::tree::file_name_of(name))
-            || (in_place && !marked(storage, &path, name, &known))
+            || (in_place && !marked(storage, &path, name, known))
         {
             continue;
         }
@@ -227,7 +220,7 @@ pub(crate) fn list(
             continue;
         }
 
-        let (pass, at) = resolved(storage, &path, &known, name);
+        let (pass, at) = resolved(storage, &path, known, name);
 
         let bytes = size(storage, &path);
 
@@ -260,7 +253,7 @@ fn size(storage: &dyn Storage, path: &Path) -> std::io::Result<u64> {
 fn resolved(
     storage: &dyn Storage,
     path: &Path,
-    known: &HashMap<String, (api::RetiredPass, u64)>,
+    known: &Known,
     name: &str,
 ) -> (api::RetiredPass, u64) {
     known.get(name).copied().unwrap_or_else(|| {
@@ -285,30 +278,35 @@ pub(crate) fn pass_of(
     storage: &dyn Storage,
     tracks: &Path,
     file_name: &str,
-    db: Option<&Db>,
+    known: &Known,
 ) -> api::RetiredPass {
-    let known = read_known(db);
-    let path = locate(storage, tracks, file_name, &known)
+    let path = locate(storage, tracks, file_name, known)
         .unwrap_or_else(|| directory(tracks).join(file_name));
-    resolved(storage, &path, &known, file_name).0
+    resolved(storage, &path, known, file_name).0
 }
 
-/// Every retirement the database already knows about, by file name. Empty
-/// where there is no database, or reading it failed — either way `list`
-/// falls back to a sidecar note per file rather than failing outright.
-fn read_known(db: Option<&Db>) -> HashMap<String, (api::RetiredPass, u64)> {
+/// **Every retirement the database already knows about**, by file name, read
+/// before any of the reading below is entered. Empty where there is no
+/// database, or reading it failed — either way [`list`] falls back to a
+/// sidecar note per file rather than failing outright.
+///
+/// This is awaited by the caller rather than read where it is wanted, because
+/// everything that wants it runs on a blocking thread: a desk that read it
+/// down there held every one of the 512 of them inside one `block_on` and
+/// stopped answering at all.
+pub(crate) async fn known(db: Option<&Db>) -> Known {
     let Some(db) = db else {
-        return HashMap::new();
+        return Known::new();
     };
 
-    match tokio::runtime::Handle::current().block_on(db.retired_takes()) {
+    match db.retired_takes().await {
         Ok(known) => known,
         Err(error) => {
             tracing::warn!(
                 ?error,
                 "Could not read retirement records from the database"
             );
-            HashMap::new()
+            Known::new()
         }
     }
 }
@@ -339,13 +337,11 @@ pub(crate) fn remove(
     storage: &dyn Storage,
     tracks: &Path,
     file_name: &str,
-    db: Option<&Db>,
+    known: &Known,
 ) -> Result<()> {
     let name = bare(file_name)?;
 
-    let known = read_known(db);
-
-    let Some(path) = locate(storage, tracks, name, &known) else {
+    let Some(path) = locate(storage, tracks, name, known) else {
         anyhow::bail!("{name} is not a set-aside take");
     };
 
@@ -359,35 +355,39 @@ pub(crate) fn remove(
 /// there was one: the file never moved, so this is the whole of bringing it
 /// back. A take an earlier desk moved aside is not touched, and answers
 /// `false`; [`take_back`] is how that one comes back.
+///
+/// The sidecar note is the only half of the mark this clears. Answering
+/// `true` leaves the database's own row standing, and the caller owes it a
+/// [`forget`]: the row alone keeps the take listed.
 pub(crate) fn unmark(
     storage: &dyn Storage,
     tracks: &Path,
     file_name: &str,
-    db: Option<&Db>,
+    known: &Known,
 ) -> Result<bool> {
     let name = bare(file_name)?;
-
-    let known = read_known(db);
 
     let Some(here) = super::tree::resolve(tracks, name) else {
         return Ok(false);
     };
 
-    if locate(storage, tracks, name, &known).as_deref() != Some(here.as_path()) {
+    if locate(storage, tracks, name, known).as_deref() != Some(here.as_path()) {
         return Ok(false);
     }
 
     let _ = storage.remove(&note_path(&here));
-    forget(db, name);
 
     tracing::info!(file = name, "Cleared the removed mark on a recording");
     Ok(true)
 }
 
-/// Drop the database's row for a take that was not deleted after all.
-fn forget(db: Option<&Db>, name: &str) {
+/// **Drop the database's row for a take that was not deleted after all**,
+/// owed by whoever [`unmark`] answered `true` or [`take_back`] answered
+/// audio to. Awaited beside the blocking work rather than inside it, for the
+/// reason [`known`] gives.
+pub(crate) async fn forget(db: Option<&Db>, name: &str) {
     if let Some(db) = db
-        && let Err(error) = tokio::runtime::Handle::current().block_on(db.forget_retired_take(name))
+        && let Err(error) = db.forget_retired_take(name).await
     {
         tracing::warn!(
             ?error,
@@ -400,19 +400,18 @@ fn forget(db: Option<&Db>, name: &str) {
 /// **Take one back out of the list**, answering the audio it held. The file and
 /// everything beside it go - what comes back onto a lane is written afresh
 /// under a name of its own, so a restore that fails part way cannot leave the
-/// same audio in both places. Its database row, if it had one, goes with it: a
-/// take taken back was not deleted after all.
+/// same audio in both places. Its database row, if it had one, is the caller's
+/// to [`forget`] once this answers: a take taken back was not deleted after
+/// all.
 pub(crate) fn take_back(
     storage: &dyn Storage,
     tracks: &Path,
     file_name: &str,
-    db: Option<&Db>,
+    known: &Known,
 ) -> Result<Vec<u8>> {
     let name = bare(file_name)?;
 
-    let known = read_known(db);
-
-    let Some(path) = locate(storage, tracks, name, &known) else {
+    let Some(path) = locate(storage, tracks, name, known) else {
         anyhow::bail!("{name} is not a set-aside take");
     };
 
@@ -421,7 +420,6 @@ pub(crate) fn take_back(
         .with_context(|| anyhow::anyhow!("Reading {}", path.display()))?;
 
     delete(storage, &path)?;
-    forget(db, name);
 
     tracing::info!(file = name, "Took a set-aside recording back");
     Ok(bytes)
@@ -433,12 +431,12 @@ pub(crate) fn take_back(
 pub(crate) fn remove_all(
     storage: &dyn Storage,
     tracks: &Path,
-    db: Option<&Db>,
+    known: &Known,
 ) -> Result<Vec<String>> {
     let mut removed = Vec::new();
 
-    for take in list(storage, tracks, db)? {
-        remove(storage, tracks, &take.file, db)?;
+    for take in list(storage, tracks, known)? {
+        remove(storage, tracks, &take.file, known)?;
         removed.push(take.file);
     }
 
@@ -457,17 +455,17 @@ pub(crate) async fn remove_for_good(
     let files = shared.track_files();
     let directory = files.directory().to_owned();
     let storage = files.storage.clone();
-    let db = shared.db();
+    let known = known(shared.db().as_ref()).await;
 
     let gone = blocking::spawn(
         "remove-retired-takes",
         move || -> Result<HashSet<String>> {
             let removed = match file {
                 Some(file) => {
-                    remove(&*storage, &directory, &file, db.as_ref())?;
+                    remove(&*storage, &directory, &file, &known)?;
                     vec![file]
                 }
-                None => remove_all(&*storage, &directory, db.as_ref())?,
+                None => remove_all(&*storage, &directory, &known)?,
             };
 
             Ok(removed
@@ -585,9 +583,9 @@ mod tests {
             "a retirement the database took does not also get a sidecar note"
         );
 
-        let db_for_list = db.clone();
+        let listing = known(Some(&db)).await;
         let (memory, takes) = blocking::spawn("test-list", move || {
-            let takes = list(&memory, tracks, Some(&db_for_list)).expect("a listing");
+            let takes = list(&memory, tracks, &listing).expect("a listing");
             (memory, takes)
         })
         .await
@@ -597,9 +595,9 @@ mod tests {
         assert_eq!(takes[0].pass, api::RetiredPass::AfterRecording);
         assert_eq!(takes[0].path, "/takes/one.wav");
 
-        let db_for_remove = db.clone();
+        let removing = known(Some(&db)).await;
         let memory = blocking::spawn("test-remove", move || {
-            remove(&memory, tracks, "one.wav", Some(&db_for_remove)).expect("a removal");
+            remove(&memory, tracks, "one.wav", &removing).expect("a removal");
             memory
         })
         .await
@@ -626,24 +624,41 @@ mod tests {
             .write(&tracks.join("one.wav"), b"audio")
             .expect("a write");
 
-        let (memory, unmarked, takes) = blocking::spawn("test-unmark", move || {
+        let retiring = db.clone();
+        let memory = blocking::spawn("test-retire", move || {
             retire(
                 &memory,
                 tracks,
                 &tracks.join("one.wav"),
                 api::RetiredPass::LibraryRemoved,
-                Some(&db),
+                Some(&retiring),
             )
             .expect("a retirement");
-
-            let unmarked = unmark(&memory, tracks, "one.wav", Some(&db)).expect("an unmark");
-            let takes = list(&memory, tracks, Some(&db)).expect("a listing");
-            (memory, unmarked, takes)
+            memory
         })
         .await
-        .expect("the task");
+        .expect("the retiring task");
+
+        let unmarking = known(Some(&db)).await;
+        let (memory, unmarked) = blocking::spawn("test-unmark", move || {
+            let unmarked = unmark(&memory, tracks, "one.wav", &unmarking).expect("an unmark");
+            (memory, unmarked)
+        })
+        .await
+        .expect("the unmarking task");
 
         assert!(unmarked);
+
+        forget(Some(&db), "one.wav").await;
+
+        let listing = known(Some(&db)).await;
+        let (memory, takes) = blocking::spawn("test-list", move || {
+            let takes = list(&memory, tracks, &listing).expect("a listing");
+            (memory, takes)
+        })
+        .await
+        .expect("the listing task");
+
         assert!(takes.is_empty(), "restored, so no longer listed");
         assert_eq!(memory.read(&tracks.join("one.wav")).unwrap(), b"audio");
     }
@@ -662,17 +677,17 @@ mod tests {
             memory.write(&audio, b"audio marker").unwrap();
             if restore {
                 assert_eq!(
-                    take_back(&memory, tracks, "one.lmid", None).unwrap(),
+                    take_back(&memory, tracks, "one.lmid", &Known::new()).unwrap(),
                     b"midi marker"
                 );
             } else {
-                remove(&memory, tracks, "one.lmid", None).unwrap();
+                remove(&memory, tracks, "one.lmid", &Known::new()).unwrap();
             }
             assert_eq!(memory.read(&peaks).unwrap(), b"audio peaks");
             assert_eq!(memory.read(&audio).unwrap(), b"audio marker");
             assert!(memory.open(&path).is_err());
             assert!(memory.open(&note_path(&path)).is_err());
-            assert!(list(&memory, tracks, None).unwrap().is_empty());
+            assert!(list(&memory, tracks, &Known::new()).unwrap().is_empty());
         }
     }
 
@@ -698,7 +713,7 @@ mod tests {
             "nothing is moved aside any more"
         );
 
-        let takes = list(&memory, tracks, None).expect("a listing");
+        let takes = list(&memory, tracks, &Known::new()).expect("a listing");
         assert_eq!(takes.len(), 1);
         assert_eq!(takes[0].file, "one.wav");
         assert_eq!(takes[0].path, "/takes/one.wav");
@@ -716,10 +731,14 @@ mod tests {
 
         memory.write(&path, b"audio").expect("a write");
 
-        assert!(list(&memory, tracks, None).expect("a listing").is_empty());
-        assert!(remove(&memory, tracks, "live.wav", None).is_err());
-        assert!(take_back(&memory, tracks, "live.wav", None).is_err());
-        assert!(!unmark(&memory, tracks, "live.wav", None).expect("an answer"));
+        assert!(
+            list(&memory, tracks, &Known::new())
+                .expect("a listing")
+                .is_empty()
+        );
+        assert!(remove(&memory, tracks, "live.wav", &Known::new()).is_err());
+        assert!(take_back(&memory, tracks, "live.wav", &Known::new()).is_err());
+        assert!(!unmark(&memory, tracks, "live.wav", &Known::new()).expect("an answer"));
         assert_eq!(memory.read(&path).expect("the audio"), b"audio");
     }
 
@@ -736,16 +755,18 @@ mod tests {
 
         retire(&memory, tracks, &path, api::RetiredPass::Startup, None).expect("a retirement");
 
-        let bytes = take_back(&memory, tracks, "one.wav", None).expect("the audio back");
+        let bytes = take_back(&memory, tracks, "one.wav", &Known::new()).expect("the audio back");
 
         assert_eq!(bytes, b"audio");
         assert!(
-            list(&memory, tracks, None).expect("a listing").is_empty(),
+            list(&memory, tracks, &Known::new())
+                .expect("a listing")
+                .is_empty(),
             "the take is on a lane and still in the list"
         );
 
         assert!(
-            take_back(&memory, tracks, "one.wav", None).is_err(),
+            take_back(&memory, tracks, "one.wav", &Known::new()).is_err(),
             "a take can be taken back twice"
         );
     }
@@ -761,8 +782,8 @@ mod tests {
             .write(&directory(tracks).join("one.wav"), b"audio")
             .expect("a write");
 
-        assert!(take_back(&memory, tracks, "../one.wav", None).is_err());
-        assert!(take_back(&memory, tracks, "/etc/passwd", None).is_err());
+        assert!(take_back(&memory, tracks, "../one.wav", &Known::new()).is_err());
+        assert!(take_back(&memory, tracks, "/etc/passwd", &Known::new()).is_err());
     }
 
     /// **A take an earlier desk moved aside is still a take**, listed where
@@ -777,19 +798,23 @@ mod tests {
             .write(&directory(tracks).join("orphan.wav"), b"x")
             .expect("a write");
 
-        let takes = list(&memory, tracks, None).expect("a listing");
+        let takes = list(&memory, tracks, &Known::new()).expect("a listing");
         assert_eq!(takes.len(), 1);
         assert_eq!(takes[0].file, "orphan.wav");
         assert_eq!(takes[0].path, "/takes/removed/orphan.wav");
         assert_eq!(takes[0].at, 0);
 
-        assert!(!unmark(&memory, tracks, "orphan.wav", None).expect("an answer"));
+        assert!(!unmark(&memory, tracks, "orphan.wav", &Known::new()).expect("an answer"));
 
         assert_eq!(
-            take_back(&memory, tracks, "orphan.wav", None).expect("the audio"),
+            take_back(&memory, tracks, "orphan.wav", &Known::new()).expect("the audio"),
             b"x"
         );
-        assert!(list(&memory, tracks, None).expect("a listing").is_empty());
+        assert!(
+            list(&memory, tracks, &Known::new())
+                .expect("a listing")
+                .is_empty()
+        );
     }
 
     /// Removing one takes its summary and its note with it, and leaves the rest
@@ -823,14 +848,18 @@ mod tests {
         )
         .expect("a retirement");
 
-        remove(&memory, tracks, "one.wav", None).expect("a removal");
+        remove(&memory, tracks, "one.wav", &Known::new()).expect("a removal");
 
-        let takes = list(&memory, tracks, None).expect("a listing");
+        let takes = list(&memory, tracks, &Known::new()).expect("a listing");
         assert_eq!(takes.len(), 2);
         assert!(memory.open(&retired.join("one.peaks")).is_err());
 
-        remove_all(&memory, tracks, None).expect("a removal");
-        assert!(list(&memory, tracks, None).expect("a listing").is_empty());
+        remove_all(&memory, tracks, &Known::new()).expect("a removal");
+        assert!(
+            list(&memory, tracks, &Known::new())
+                .expect("a listing")
+                .is_empty()
+        );
         assert!(memory.open(&tracks.join("three.wav")).is_err());
         assert!(memory.open(&tracks.join("three.peaks")).is_err());
         assert!(
@@ -914,7 +943,7 @@ mod tests {
             .write(&tracks.join("kept.wav"), b"x")
             .expect("a write");
 
-        assert!(remove(&memory, tracks, "../kept.wav", None).is_err());
+        assert!(remove(&memory, tracks, "../kept.wav", &Known::new()).is_err());
         assert!(memory.open(&tracks.join("kept.wav")).is_ok());
     }
 }

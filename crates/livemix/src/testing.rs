@@ -199,10 +199,10 @@ impl Library {
     /// The files the desk counts as removed, as its removed list reads them.
     pub async fn removed(&self) -> anyhow::Result<Vec<String>> {
         let files = self.shared.shared().track_files();
-        let db = self.db.clone();
+        let known = crate::tracks::retired::known(Some(&self.db)).await;
 
         let takes = blocking::spawn("test-removed", move || {
-            crate::tracks::retired::list(files.storage(), files.directory(), Some(&db))
+            crate::tracks::retired::list(files.storage(), files.directory(), &known)
         })
         .await??;
 

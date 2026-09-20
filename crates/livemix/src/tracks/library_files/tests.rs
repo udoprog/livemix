@@ -370,7 +370,13 @@ fn the_move_onto_the_disk_leaves_what_it_cannot_do_and_says_so() {
     assert_eq!(moved, format!("Out/{removed_file}"));
     assert!(memory.exists(&retired::note_path(&at(&moved))));
     assert_eq!(
-        retired::list(&*memory, Path::new(TRACKS), None).unwrap()[0].file,
+        retired::list(
+            &*memory,
+            Path::new(TRACKS),
+            &crate::tracks::retired::Known::new()
+        )
+        .unwrap()[0]
+            .file,
         moved,
         "still marked removed, where it went"
     );

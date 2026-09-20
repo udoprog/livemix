@@ -5521,9 +5521,13 @@ mod tests {
                 assert_eq!(storage.read(&peaks).unwrap(), b"companion marker");
                 assert!(state.recording(recording).is_some(), "{signal:?}");
                 assert!(
-                    crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
-                        .unwrap()
-                        .is_empty(),
+                    crate::tracks::retired::list(
+                        &*storage,
+                        Path::new(DIRECTORY),
+                        &crate::tracks::retired::Known::new()
+                    )
+                    .unwrap()
+                    .is_empty(),
                     "{signal:?}: nothing is set aside"
                 );
             }
@@ -5585,9 +5589,13 @@ mod tests {
             assert!(state.recording(parts[0].recording_id).is_some());
             assert!(state.recording(parts[1].recording_id).is_some());
             assert!(
-                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
-                    .unwrap()
-                    .is_empty()
+                crate::tracks::retired::list(
+                    &*storage,
+                    Path::new(DIRECTORY),
+                    &crate::tracks::retired::Known::new()
+                )
+                .unwrap()
+                .is_empty()
             );
         }
     }
@@ -5621,9 +5629,13 @@ mod tests {
             assert!(state.recording(recording).is_some());
             assert_eq!(midi::open(&*storage, &path).unwrap().notes(480), [added]);
             assert!(
-                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
-                    .unwrap()
-                    .is_empty()
+                crate::tracks::retired::list(
+                    &*storage,
+                    Path::new(DIRECTORY),
+                    &crate::tracks::retired::Known::new()
+                )
+                .unwrap()
+                .is_empty()
             );
             resume.send(()).unwrap();
         };
@@ -5645,9 +5657,13 @@ mod tests {
         );
         assert!(state.recording(recording).is_some());
         assert!(
-            crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
-                .unwrap()
-                .is_empty()
+            crate::tracks::retired::list(
+                &*storage,
+                Path::new(DIRECTORY),
+                &crate::tracks::retired::Known::new()
+            )
+            .unwrap()
+            .is_empty()
         );
     }
 
@@ -5951,9 +5967,13 @@ mod tests {
                 );
             }
             assert!(
-                crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)
-                    .unwrap()
-                    .is_empty()
+                crate::tracks::retired::list(
+                    &*storage,
+                    Path::new(DIRECTORY),
+                    &crate::tracks::retired::Known::new()
+                )
+                .unwrap()
+                .is_empty()
             );
             {
                 let history = state.inner.undo.lock();

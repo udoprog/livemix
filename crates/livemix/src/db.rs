@@ -5525,8 +5525,12 @@ mod tests {
         );
 
         assert!(
-            crate::tracks::retired::list(&*storage, std::path::Path::new(DIRECTORY), None)?
-                .is_empty(),
+            crate::tracks::retired::list(
+                &*storage,
+                std::path::Path::new(DIRECTORY),
+                &crate::tracks::retired::Known::new()
+            )?
+            .is_empty(),
             "nothing was set aside"
         );
 
@@ -5619,7 +5623,12 @@ mod tests {
         set_aside(in_history, false)?;
 
         assert_eq!(
-            crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)?.len(),
+            crate::tracks::retired::list(
+                &*storage,
+                Path::new(DIRECTORY),
+                &crate::tracks::retired::Known::new()
+            )?
+            .len(),
             5
         );
 
@@ -5630,7 +5639,12 @@ mod tests {
         assert_eq!(forgotten, [alone], "only the row nothing names goes");
 
         assert!(
-            crate::tracks::retired::list(&*storage, Path::new(DIRECTORY), None)?.is_empty(),
+            crate::tracks::retired::list(
+                &*storage,
+                Path::new(DIRECTORY),
+                &crate::tracks::retired::Known::new()
+            )?
+            .is_empty(),
             "every set-aside file was deleted"
         );
 
@@ -5718,8 +5732,12 @@ mod tests {
         );
 
         assert!(
-            crate::tracks::retired::list(&*storage, std::path::Path::new(DIRECTORY), None)?
-                .is_empty(),
+            crate::tracks::retired::list(
+                &*storage,
+                std::path::Path::new(DIRECTORY),
+                &crate::tracks::retired::Known::new()
+            )?
+            .is_empty(),
             "nothing was set aside"
         );
 

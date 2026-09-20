@@ -94,9 +94,13 @@ fn start_with(shared: &Shared, migrating: bool) -> bool {
         }
 
         let scanning = scanner.clone();
+        let db = shared.shared().db();
+        let known = retired::known(db.as_ref()).await;
 
-        let result =
-            blocking::spawn("library-scan", move || scan(&shared.shared(), &scanning)).await;
+        let result = blocking::spawn("library-scan", move || {
+            scan(&shared.shared(), &scanning, &known)
+        })
+        .await;
 
         match result {
             Ok(Ok(())) => {}
@@ -169,8 +173,10 @@ enum Outcome {
     Skipped(api::LibraryScanProblem),
 }
 
-/// Look through the takes folder once, telling `scanner` how it goes.
-fn scan(state: &SharedState<'_>, scanner: &Scanner) -> Result<()> {
+/// Look through the takes folder once, telling `scanner` how it goes. The
+/// retirements come in already read, because this runs on a blocking thread;
+/// see [`retired::known`].
+fn scan(state: &SharedState<'_>, scanner: &Scanner, known: &retired::Known) -> Result<()> {
     let files = state.track_files();
 
     if files.is_unset() {
@@ -180,7 +186,7 @@ fn scan(state: &SharedState<'_>, scanner: &Scanner) -> Result<()> {
     let storage = files.storage();
     let tracks = files.directory();
 
-    let removed = retired::list(storage, tracks, state.db().as_ref())
+    let removed = retired::list(storage, tracks, known)
         .context("Reading the removed recordings")?
         .into_iter()
         .map(|take| take.file)
@@ -413,7 +419,7 @@ mod tests {
         put(&lost_name, &audio);
 
         let scanner = Scanner::default();
-        scan(&state, &scanner).expect("a look");
+        scan(&state, &scanner, &retired::Known::new()).expect("a look");
         let event = scanner.snapshot();
 
         assert_eq!(event.total, 6, "{event:?}");

@@ -3156,9 +3156,10 @@ impl ws::Handler for MyHandler {
                 let directory = files.directory().to_owned();
                 let storage = files.storage.clone();
                 let db = shared.db();
+                let known = crate::tracks::retired::known(db.as_ref()).await;
 
                 let takes = blocking::spawn("retired-takes", move || {
-                    crate::tracks::retired::list(&*storage, &directory, db.as_ref())
+                    crate::tracks::retired::list(&*storage, &directory, &known)
                 })
                 .await??;
 
@@ -5213,15 +5214,16 @@ async fn restore_retired_take(
     let directory = files.directory().to_owned();
     let storage = files.storage.clone();
     let db = shared.db();
+    let known = Arc::new(crate::tracks::retired::known(db.as_ref()).await);
 
     let pass = {
         let directory = directory.clone();
         let storage = storage.clone();
         let file = file.clone();
-        let db = db.clone();
+        let known = known.clone();
 
         blocking::spawn("retired-take-pass", move || {
-            crate::tracks::retired::pass_of(&*storage, &directory, &file, db.as_ref())
+            crate::tracks::retired::pass_of(&*storage, &directory, &file, &known)
         })
         .await?
     };
@@ -5242,15 +5244,16 @@ async fn restore_retired_take(
             let directory = directory.clone();
             let storage = storage.clone();
             let file = file.clone();
-            let db = db.clone();
+            let known = known.clone();
 
             blocking::spawn("unmark-library-recording", move || {
-                crate::tracks::retired::unmark(&*storage, &directory, &file, db.as_ref())
+                crate::tracks::retired::unmark(&*storage, &directory, &file, &known)
             })
             .await??
         };
 
         if unmarked {
+            crate::tracks::retired::forget(db.as_ref(), &file).await;
             shared.set_recording_removed(recording_id, false);
             return Ok(recording_id);
         }
@@ -5261,7 +5264,7 @@ async fn restore_retired_take(
 
         blocking::spawn("restore-library-recording", move || {
             let bytes =
-                crate::tracks::retired::take_back(&*storage, &directory, &restoring, db.as_ref())?;
+                crate::tracks::retired::take_back(&*storage, &directory, &restoring, &known)?;
             // The bytes are validated as something livemix can read the
             // same way any other import is, even though what they describe
             // is already known -- this row was never touched by removing it.
@@ -5269,6 +5272,7 @@ async fn restore_retired_take(
         })
         .await??;
 
+        crate::tracks::retired::forget(db.as_ref(), &file).await;
         shared.set_recording_removed(recording_id, false);
         return Ok(recording_id);
     }
@@ -5278,11 +5282,15 @@ async fn restore_retired_take(
     let stem = crate::tracks::file::stem(started, recording_id);
     let taken = files.clone();
 
+    let restoring = file.clone();
+
     let imported = blocking::spawn("restore-retired-take", move || {
-        let bytes = crate::tracks::retired::take_back(&*storage, &directory, &file, db.as_ref())?;
+        let bytes = crate::tracks::retired::take_back(&*storage, &directory, &restoring, &known)?;
         crate::tracks::import::store(&taken, &stem, &bytes)
     })
     .await??;
+
+    crate::tracks::retired::forget(db.as_ref(), &file).await;
 
     let Some(track_id) = shared.add_track(None, api::Insertion::PostFader) else {
         return Err(anyhow::anyhow!("could not create a lane for restored take"));
@@ -6098,8 +6106,12 @@ mod tests {
         );
         drop(tracks);
 
-        let listed = crate::tracks::retired::list(&*memory, std::path::Path::new(DIRECTORY), None)
-            .expect("a listing");
+        let listed = crate::tracks::retired::list(
+            &*memory,
+            std::path::Path::new(DIRECTORY),
+            &crate::tracks::retired::Known::new(),
+        )
+        .expect("a listing");
         assert_eq!(listed.len(), 1, "the audio is kept, not deleted");
         assert_eq!(listed[0].pass, api::RetiredPass::LibraryRemoved);
         assert_eq!(listed[0].file, file::wav_name(&stem));
@@ -6120,9 +6132,13 @@ mod tests {
         );
 
         assert!(
-            crate::tracks::retired::list(&*memory, std::path::Path::new(DIRECTORY), None)
-                .expect("a listing")
-                .is_empty(),
+            crate::tracks::retired::list(
+                &*memory,
+                std::path::Path::new(DIRECTORY),
+                &crate::tracks::retired::Known::new()
+            )
+            .expect("a listing")
+            .is_empty(),
             "restored, so no longer retired"
         );
 
@@ -6156,11 +6172,15 @@ mod tests {
             None,
         )
         .expect("retire for fresh-id restore");
-        let startup = crate::tracks::retired::list(&*memory, std::path::Path::new(DIRECTORY), None)
-            .expect("list startup retirement")
-            .into_iter()
-            .find(|entry| entry.pass == api::RetiredPass::Startup)
-            .expect("startup retirement");
+        let startup = crate::tracks::retired::list(
+            &*memory,
+            std::path::Path::new(DIRECTORY),
+            &crate::tracks::retired::Known::new(),
+        )
+        .expect("list startup retirement")
+        .into_iter()
+        .find(|entry| entry.pass == api::RetiredPass::Startup)
+        .expect("startup retirement");
         let fresh = restore_retired_take(&state, startup.file)
             .await
             .expect("fresh restore");
@@ -6243,8 +6263,12 @@ mod tests {
             .rename(&wav_path, &set_aside)
             .expect("moved aside by somebody else, with no note");
 
-        let listed = crate::tracks::retired::list(&*memory, std::path::Path::new(DIRECTORY), None)
-            .expect("a listing");
+        let listed = crate::tracks::retired::list(
+            &*memory,
+            std::path::Path::new(DIRECTORY),
+            &crate::tracks::retired::Known::new(),
+        )
+        .expect("a listing");
         assert_eq!(listed.len(), 1, "Restore can find it: {listed:?}");
         assert_eq!(listed[0].file, file::wav_name(&stem));
 
@@ -6342,8 +6366,12 @@ mod tests {
             "gone from the library"
         );
 
-        let listed = crate::tracks::retired::list(&*memory, std::path::Path::new(DIRECTORY), None)
-            .expect("a listing");
+        let listed = crate::tracks::retired::list(
+            &*memory,
+            std::path::Path::new(DIRECTORY),
+            &crate::tracks::retired::Known::new(),
+        )
+        .expect("a listing");
         assert_eq!(listed.len(), 1, "the set-aside audio is left alone");
         assert_eq!(listed[0].file, file::wav_name(&stem));
     }

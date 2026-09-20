@@ -2095,7 +2095,7 @@ mod tests {
         );
 
         assert!(
-            crate::tracks::retired::list(&*storage, &tracks, None)
+            crate::tracks::retired::list(&*storage, &tracks, &crate::tracks::retired::Known::new())
                 .expect("a listing")
                 .is_empty(),
             "nothing should have been set aside"
