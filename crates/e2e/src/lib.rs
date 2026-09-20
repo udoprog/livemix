@@ -165,8 +165,8 @@ impl Browser {
     /// Put the browser on a fresh tab, then go to `url`.
     ///
     /// The preceding document is closed rather than navigated away from. A
-    /// WebDriver navigation leaves it in session history, retaining the page's
-    /// unoptimised WebAssembly bundle for the next test.
+    /// WebDriver navigation leaves session history behind; long runs showed
+    /// memory growth that closing the previous tab removed.
     async fn reset(&mut self, url: &str) -> Result<()> {
         self.driver.waiting.clear();
         for file in std::fs::read_dir(self.driver.downloads.path())? {
