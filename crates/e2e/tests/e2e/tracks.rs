@@ -11390,7 +11390,7 @@ pub async fn the_library_lists_an_imported_recording(
         .await?;
     driver.press_key(Key::Enter).await?;
     let recording = driver
-        .find_one_by("[data-test='library-recording-toggle']")
+        .find_one_by("[data-test='library-recording-playback']")
         .await?;
     let folder = driver.find_one_by("[data-folder='Session one']").await?;
     driver.drag_onto(&recording, &folder).await?;
@@ -11498,7 +11498,7 @@ pub async fn a_library_recording_is_carried_onto_a_lanes_timeline_with_the_point
     driver.wait_count("[data-test='library-row']", 1).await?;
 
     let card = driver
-        .find_one_by("[data-test='library-recording-toggle']")
+        .find_one_by("[data-test='library-recording-playback']")
         .await?;
     let timeline = driver
         .find_one_by("[data-test='lane'] .tracks-timeline")
@@ -11538,7 +11538,7 @@ pub async fn a_library_recording_can_be_dragged_onto_a_lane_and_undone(
     driver.wait_count("[data-test='library-row']", 1).await?;
 
     let card = driver
-        .find_one_by("[data-test='library-recording-toggle']")
+        .find_one_by("[data-test='library-recording-playback']")
         .await?;
     let lane = driver.find_one_by("[data-test='lane']").await?;
     driver.drag_over(&card, &lane).await?;

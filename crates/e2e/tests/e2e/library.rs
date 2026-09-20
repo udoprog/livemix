@@ -115,7 +115,7 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
         .click()
         .await?;
     let recording = driver
-        .find_first("[data-test='library-recording-toggle']")
+        .find_first("[data-test='library-recording-playback']")
         .await?;
     let folder = driver.find_one_by("[data-folder='Set two']").await?;
     driver.drag_onto(&recording, &folder).await?;
@@ -1214,7 +1214,7 @@ pub async fn library_logical_folders_can_be_managed(
         .await?;
 
     let recording = driver
-        .find_one_by("[data-test='library-recording-toggle']")
+        .find_one_by("[data-test='library-recording-playback']")
         .await?;
     let target = driver.find_one_by("[data-folder='Session one']").await?;
     driver.drag_onto(&recording, &target).await?;
@@ -1388,7 +1388,7 @@ pub async fn library_explorer_state_reaches_other_clients(
     driver.press_key_with_ctrl(ROW, "a").await?;
     driver.wait_count(SELECTED, 2).await?;
     let recording = driver
-        .find_first("[data-test='library-recording-toggle']")
+        .find_first("[data-test='library-recording-playback']")
         .await?;
     let folder = driver.find_one_by("[data-folder='Session']").await?;
     driver.drag_onto(&recording, &folder).await?;
