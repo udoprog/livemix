@@ -3949,7 +3949,9 @@ mod tests {
                 let mut permits = Vec::new();
 
                 for _ in 0..4 {
-                    permits.push(db.pool.clone().shared().await?);
+                    permits.push(Arc::new(parking_lot::Mutex::new(Some(
+                        db.pool.clone().shared().await?,
+                    ))));
                 }
 
                 let (started_send, started) = oneshot::channel();
@@ -3967,19 +3969,45 @@ mod tests {
                     .map_err(|_| anyhow::anyhow!("library move did not reach the pool"))
                     .and_then(|result| result.map_err(Into::into))?;
 
+                let (entered_send, entered) = oneshot::channel();
                 let (second_send, second_started) = oneshot::channel();
                 let second = tokio::spawn(async move {
-                    crate::tracks::library_files::run("test-library-waiter", move || {
-                        let _ = second_send.send(());
-                    })
+                    crate::tracks::library_files::run_observed(
+                        "test-library-waiter",
+                        move || {
+                            let _ = entered_send.send(());
+                        },
+                        move || {
+                            let _ = second_send.send(());
+                        },
+                    )
                     .await
                 });
+                timeout(Duration::from_secs(1), entered)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("second library operation was not admitted"))
+                    .and_then(|result| result.map_err(Into::into))?;
 
-                let statements = permits
-                    .into_iter()
-                    .map(|permit| blocking::spawn("test-db-permit", move || drop(permit)))
-                    .collect::<Vec<_>>();
+                let (statement_send, statement_started) = oneshot::channel();
+                let first_permit = permits[0].clone();
+                let first_statement = blocking::spawn("test-db-permit", move || {
+                    drop(first_permit.lock().take());
+                    let _ = statement_send.send(());
+                });
+                let mut statements = vec![first_statement];
+                statements.extend(permits.iter().skip(1).map(|permit| {
+                    let permit = permit.clone();
+                    blocking::spawn("test-db-permit", move || drop(permit.lock().take()))
+                }));
 
+                let starved = timeout(Duration::from_millis(50), statement_started)
+                    .await
+                    .is_err();
+                if starved {
+                    for permit in &permits {
+                        drop(permit.lock().take());
+                    }
+                }
                 for statement in statements {
                     timeout(Duration::from_secs(1), statement)
                         .await
@@ -4004,6 +4032,10 @@ mod tests {
                     .map_err(|_| anyhow::anyhow!("next library operation did not finish"))?
                     .map_err(|error| anyhow::anyhow!("next library task failed: {error}"))?
                     .map_err(|error| anyhow::anyhow!("next library admission failed: {error}"))?;
+                assert!(
+                    !starved,
+                    "a waiting library request starved queued database work"
+                );
 
                 Ok(())
             })
@@ -4119,12 +4151,7 @@ mod tests {
                         let _ = next_send.send(());
                     },
                 ));
-                assert!(
-                    timeout(Duration::from_millis(50), next_started)
-                        .await
-                        .is_err(),
-                    "cancelling the request released its file admission"
-                );
+                let started_early = timeout(Duration::from_millis(50), next_started).await;
 
                 let _ = release.send(());
                 timeout(Duration::from_secs(1), next)
@@ -4132,6 +4159,10 @@ mod tests {
                     .map_err(|_| anyhow::anyhow!("next library operation did not finish"))?
                     .map_err(|error| anyhow::anyhow!("next library task failed: {error}"))?
                     .map_err(|error| anyhow::anyhow!("next library admission failed: {error}"))?;
+                assert!(
+                    started_early.is_err(),
+                    "cancelling the request released its file admission"
+                );
 
                 Ok(())
             })
