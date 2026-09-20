@@ -17,7 +17,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::folders::{
-    Folder, FolderEditor, FolderMenu, Selection, carried, folder_leaf, move_to_rows, uncarried,
+    EXPLORER_VERSION, ExplorerNav, ExplorerState, Folder, FolderEditor, FolderMenu, Selection,
+    carried, explorer_key, folder_leaf, move_to_rows, nearest_folder, parent_folder, uncarried,
     valid_folder_name,
 };
 use crate::components::library_names::sibling_folder;
@@ -26,6 +27,7 @@ use crate::components::{Confirm, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{FluentValue, L10n, args};
+use crate::state::Change;
 use crate::ui::{
     ContextMenu, MenuItem, PortalHost, ProblemMark, at_item, focused_item, follow_item, is_typing,
     walk_rows,
@@ -70,6 +72,8 @@ pub(crate) enum Msg {
     Removed(ProjectId, api::ProjectResponse),
     Filed(ProjectId, api::ProjectResponse),
     ToggleFolder(String),
+    SetFolderSearch(String),
+    ExplorerChanged(Change<api::ConfigKey>),
     FolderMenu(Option<(String, (f64, f64))>),
     EditFolder(String),
     SetNewFolder(String),
@@ -87,6 +91,7 @@ pub(crate) enum Msg {
 
 pub(crate) struct Projects {
     _projects: crate::state::Listener<()>,
+    _explorer: crate::state::Listener<Change<api::ConfigKey>>,
     _tracks: crate::state::Listener<crate::state::Change<api::TrackId>>,
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
@@ -117,6 +122,8 @@ pub(crate) struct Projects {
     problems: HashMap<ProjectId, AttrValue>,
     recording: bool,
     collapsed: HashSet<String>,
+    folder: String,
+    folder_search: String,
     folder_menu: Option<(String, (f64, f64))>,
     editing_folder: Option<String>,
     /// Every folder the desk keeps, as its last listing gave them. A folder
@@ -138,18 +145,58 @@ impl Projects {
         self.global.projects(ctx.link().callback(Msg::Projects));
     }
 
-    /// The folders drawn at the top of the window, in the order the desk
-    /// lists them: those the desk keeps no folder above. A folder named
-    /// `Gigs/Winter` with no `Gigs` beside it is one of these, so nothing the
-    /// desk holds is left undrawn.
-    fn top_folders(&self) -> impl Iterator<Item = &String> {
-        top_folders(&self.folders)
+    fn explorer_state(&self) -> ExplorerState {
+        ExplorerState {
+            version: EXPLORER_VERSION,
+            folder: self.folder.clone(),
+            search: self.folder_search.clone(),
+            selected: self
+                .selection
+                .picked()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+        }
     }
 
-    /// The folders kept directly inside `folder`. Nothing is inside the
-    /// unfiled one: a top folder stands beside it, not in it.
-    fn folders_inside<'a>(&'a self, folder: &'a str) -> impl Iterator<Item = &'a String> {
-        folders_inside(&self.folders, folder)
+    fn publish_explorer(&self) {
+        self.global.set_config(
+            explorer_key(api::ConfigField::Project),
+            api::value_of(&self.explorer_state()).unwrap(),
+            api::ConfigScope::Session,
+        );
+    }
+
+    fn sync_explorer(&mut self) -> bool {
+        use api::ValueExt;
+        let Some(state) = self
+            .global
+            .session_configs()
+            .borrow()
+            .get(&explorer_key(api::ConfigField::Project))
+            .and_then(|value| value.decode::<ExplorerState>())
+        else {
+            return false;
+        };
+        if state.version != EXPLORER_VERSION {
+            return false;
+        }
+        let folder = nearest_folder(&state.folder, &self.folders);
+        let selected = state
+            .selected
+            .into_iter()
+            .filter_map(|id| id.parse().ok())
+            .filter(|id| {
+                self.projects
+                    .iter()
+                    .any(|project| project.project_id == *id)
+            })
+            .collect();
+        let changed = self.folder != folder || self.folder_search != state.search;
+        self.folder = folder;
+        self.folder_search = state.search;
+        self.selection.replace(selected);
+        changed
     }
 
     /// Every project as it is shown, top to bottom: the order a run of picks
@@ -559,12 +606,7 @@ impl Projects {
     /// Every folder with its projects in it, the unfiled one first and each
     /// top folder after it.
     fn folders_view(&self, ctx: &Context<Self>) -> Html {
-        let top = self.top_folders().cloned().collect::<Vec<_>>();
-
-        std::iter::once(String::new())
-            .chain(top)
-            .map(|folder| self.folder_html(ctx, &folder))
-            .collect()
+        self.folder_html(ctx, &self.folder)
     }
 
     /// **One folder, the folders kept inside it, and the projects filed in
@@ -586,7 +628,12 @@ impl Projects {
             .filter(|p| p.folder == folder)
             .collect::<Vec<_>>();
 
-        let inside = self.folders_inside(&folder).cloned().collect::<Vec<_>>();
+        let inside = self
+            .folders
+            .iter()
+            .filter(|other| parent_folder(other) == folder)
+            .cloned()
+            .collect::<Vec<_>>();
 
         let label = if folder.is_empty() {
             self.l10n.text("projects-unfiled")
@@ -611,7 +658,7 @@ impl Projects {
                 folder={folder.clone()}
                 {label}
                 count={projects.len()}
-                expanded={!self.collapsed.contains(&folder)}
+                expanded=true
                 selected=false
                 ontoggle={link.callback(move |()| Msg::ToggleFolder(toggle.clone()))}
                 onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
@@ -623,7 +670,7 @@ impl Projects {
                 })}
             >
                 {for adding}
-                {for inside.iter().map(|child| self.folder_html(ctx, child))}
+                {for inside.into_iter().map(|child| { let open = child.clone(); let label = folder_leaf(&child).to_owned(); html! { <button type="button" class="folder-heading explorer-folder" data-test="projects-folder-open" onclick={link.callback(move |_| Msg::ToggleFolder(open.clone()))}><icon name="folder" /><span class="folder-label">{label}</span></button> } })}
                 {for projects.into_iter().map(|project| self.row(ctx, project))}
             </Folder>
         }
@@ -800,6 +847,7 @@ impl Component for Projects {
 
         let mut projects = Self {
             _projects: global.on_projects(ctx.link().callback(|()| Msg::Refresh)),
+            _explorer: global.on_config(ctx.link().callback(Msg::ExplorerChanged)),
             _tracks: global.on_tracks(ctx.link().callback(|_| Msg::TracksChanged)),
             global,
             _global_handle,
@@ -826,6 +874,8 @@ impl Component for Projects {
             problems: HashMap::new(),
             recording: false,
             collapsed: HashSet::new(),
+            folder: String::new(),
+            folder_search: String::new(),
             folder_menu: None,
             editing_folder: None,
             folders: Vec::new(),
@@ -873,9 +923,11 @@ impl Component for Projects {
                         }
 
                         self.folders = response.folders;
+                        self.folder = nearest_folder(&self.folder, &self.folders);
                         self.selection
                             .retain(|id| response.projects.iter().any(|p| p.project_id == id));
                         self.projects = Rc::new(response.projects);
+                        self.sync_explorer();
                         self.failed = false;
                     }
                     None => self.failed = true,
@@ -1005,15 +1057,18 @@ impl Component for Projects {
             Msg::Pick(id, toggle, extend) => {
                 let shown = self.shown();
                 self.selection.press(id, toggle, extend, &shown);
+                self.publish_explorer();
                 true
             }
             Msg::PickAll => {
                 let shown = self.shown();
                 self.selection.all(&shown);
+                self.publish_explorer();
                 true
             }
             Msg::ClearPicks => {
                 self.selection.clear();
+                self.publish_explorer();
                 true
             }
             Msg::FileMany(ids, folder) => {
@@ -1036,12 +1091,22 @@ impl Component for Projects {
                 true
             }
             Msg::ToggleFolder(folder) => {
-                if !self.collapsed.remove(&folder) {
-                    self.collapsed.insert(folder);
-                }
-
+                self.folder = nearest_folder(&folder, &self.folders);
+                self.publish_explorer();
                 true
             }
+            Msg::SetFolderSearch(search) => {
+                self.folder_search = search;
+                self.publish_explorer();
+                true
+            }
+            Msg::ExplorerChanged(change) => match change {
+                Change::All => self.sync_explorer(),
+                Change::One(key) if key == explorer_key(api::ConfigField::Project) => {
+                    self.sync_explorer()
+                }
+                Change::One(_) => false,
+            },
             Msg::FolderMenu(menu) => {
                 self.folder_menu = menu;
                 true
@@ -1061,7 +1126,7 @@ impl Component for Projects {
             Msg::BeginCreateFolder => {
                 self.new_folder.clear();
                 self.editing_folder = None;
-                self.adding_in = None;
+                self.adding_in = Some(self.folder.clone());
                 self.creating_folder = true;
                 true
             }
@@ -1112,6 +1177,11 @@ impl Component for Projects {
 
                 if !self.folder_is_empty(&folder) {
                     return true;
+                }
+
+                if self.folder == folder {
+                    self.folder = parent_folder(&folder).to_owned();
+                    self.publish_explorer();
                 }
 
                 self.global
@@ -1226,6 +1296,7 @@ impl Component for Projects {
                     if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() {
                         {self.folder_editor(ctx)}
                     }
+                    <ExplorerNav test="projects" folder={self.folder.clone()} search={self.folder_search.clone()} folders={self.folders.clone()} onopen={link.callback(Msg::ToggleFolder)} onsearch={link.callback(Msg::SetFolderSearch)} />
                     <div class="projects-list" data-test="projects-list" data-rows="" onkeydown={onlistkey}>
                         if self.failed {
                             <p class="folder-empty" role="alert" data-test="projects-failed">{self.l10n.text("projects-load-failed")}</p>

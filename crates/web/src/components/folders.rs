@@ -11,6 +11,7 @@
 //! the same suffix in both windows, so one reading of the Library's folders is
 //! a reading of the projects' folders too.
 
+use musli::{Decode, Encode};
 use wasm_bindgen::JsCast;
 use web_sys::{DragEvent, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
@@ -20,6 +21,76 @@ use crate::components::name_editor::NameEditor;
 use crate::ctx::use_ctx;
 use crate::l10n::{L10n, args};
 use crate::ui::{ContextMenu, MenuItem, walk_rows};
+
+/// The part of an explorer that belongs to a session.  Folder contents are
+/// already the desk's state; this makes two views agree on where and how they
+/// are reading those contents.
+#[derive(Debug, Default, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub(crate) struct ExplorerState {
+    pub(crate) version: u32,
+    pub(crate) folder: String,
+    pub(crate) search: String,
+    pub(crate) selected: Vec<String>,
+}
+
+pub(crate) const EXPLORER_VERSION: u32 = 1;
+
+pub(crate) fn explorer_key(host: api::ConfigField) -> api::ConfigKey {
+    api::ConfigKey::field(api::ConfigField::Explorer).with_field(host)
+}
+
+#[derive(Properties, PartialEq)]
+pub(crate) struct ExplorerNavProps {
+    pub(crate) test: AttrValue,
+    pub(crate) folder: AttrValue,
+    pub(crate) search: AttrValue,
+    pub(crate) folders: Vec<String>,
+    pub(crate) onopen: Callback<String>,
+    pub(crate) onsearch: Callback<String>,
+}
+
+/// A filesystem-style path, parent affordance, and folder finder shared by
+/// the Library and Projects hosts.
+#[function_component]
+pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
+    let l10n = use_ctx::<L10n>();
+    let test = &props.test;
+    let mut path = vec![(String::new(), AttrValue::from("/"))];
+    let mut built = String::new();
+    for part in props.folder.split('/').filter(|part| !part.is_empty()) {
+        if !built.is_empty() {
+            built.push('/');
+        }
+        built.push_str(part);
+        path.push((built.clone(), AttrValue::from(part.to_owned())));
+    }
+    let parent = props
+        .folder
+        .rsplit_once('/')
+        .map_or(String::new(), |(parent, _)| parent.to_owned());
+    let needle = props.search.to_lowercase();
+    let matches = props
+        .folders
+        .iter()
+        .filter(|folder| folder.to_lowercase().contains(&needle))
+        .cloned()
+        .collect::<Vec<_>>();
+    html! {
+        <div class="explorer-nav" data-test={format!("{test}-explorer")}>
+            <button type="button" class="btn explorer-parent" data-test={format!("{test}-parent")} disabled={props.folder.is_empty()} title={l10n.text("folder-parent")} aria-label={l10n.text("folder-parent")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(parent.clone())) }}><icon name="arrow-left" /></button>
+            <nav class="explorer-path" aria-label={l10n.text("folder-path")} data-test={format!("{test}-path")}>
+                {for path.into_iter().map(|(folder, label)| html! { <button type="button" class="btn explorer-path-part" data-test={format!("{test}-path-part")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(folder.clone())) }}>{label}</button> })}
+            </nav>
+            <input class="explorer-search" data-test={format!("{test}-folder-search")} type="search" placeholder={l10n.text("folder-search")} aria-label={l10n.text("folder-search")} value={props.search.clone()} oninput={{ let onsearch = props.onsearch.clone(); Callback::from(move |event: InputEvent| onsearch.emit(event.target_unchecked_into::<web_sys::HtmlInputElement>().value())) }} />
+            if !props.search.is_empty() {
+                <div class="explorer-matches" data-test={format!("{test}-folder-matches")}>
+                    {for matches.into_iter().map(|folder| { let choice = folder.clone(); html! { <button type="button" class="btn" data-test={format!("{test}-folder-match")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(choice.clone())) }}>{folder}</button> } })}
+                </div>
+            }
+        </div>
+    }
+}
 
 /// Whether `name` can be given to a folder: not blank, not the name it
 /// already has, and not the name of another folder.
@@ -36,6 +107,20 @@ pub(crate) fn valid_folder_name(name: &str, previous: Option<&str>, folders: &[S
 /// the parts before the last are the folders it is already drawn inside.
 pub(crate) fn folder_leaf(folder: &str) -> &str {
     folder.rsplit_once('/').map_or(folder, |(_, name)| name)
+}
+
+pub(crate) fn parent_folder(folder: &str) -> &str {
+    folder.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+pub(crate) fn nearest_folder(folder: &str, folders: &[String]) -> String {
+    let mut folder = folder.trim_end_matches('/');
+    loop {
+        if folder.is_empty() || folders.iter().any(|known| known == folder) {
+            return folder.to_owned();
+        }
+        folder = parent_folder(folder);
+    }
 }
 
 /// Every folder name in use, once each and in order, leaving out the unfiled
@@ -141,6 +226,15 @@ impl<T: Copy + PartialEq> Selection<T> {
     pub(crate) fn clear(&mut self) {
         self.picked.clear();
         self.anchor = None;
+    }
+
+    pub(crate) fn replace(&mut self, picked: Vec<T>) {
+        self.anchor = picked.first().copied();
+        self.picked = picked;
+    }
+
+    pub(crate) fn picked(&self) -> &[T] {
+        &self.picked
     }
 
     /// Forget whatever is no longer there.

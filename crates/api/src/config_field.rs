@@ -172,6 +172,8 @@ fields! {
     Pressure = "pressure",
     MidiChannel = "midi-channel",
     Project = "project",
+    Explorer = "explorer",
+    Library = "library",
     Saved = "saved",
 }
 

@@ -17,7 +17,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::folders::{
-    Folder, FolderEditor, FolderMenu, Selection, carried, folder_names, move_to_rows, uncarried,
+    EXPLORER_VERSION, ExplorerNav, ExplorerState, Folder, FolderEditor, FolderMenu, Selection,
+    carried, explorer_key, folder_names, move_to_rows, nearest_folder, parent_folder, uncarried,
     valid_folder_name,
 };
 use crate::components::library_activity::{ImportActivity, operation_label, outcome_text};
@@ -32,7 +33,7 @@ use crate::components::{
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{FluentValue, L10n, args};
-use crate::state::recording_player_target;
+use crate::state::{Change, recording_player_target};
 use crate::ui::{
     ContextMenu, MenuItem, MenuRow, OpenWindows, ProblemMark, RECORDING, RecordingProgress,
     SizeWatch, at_item, carry_recording, focused_item, follow_item, hold_item, is_typing, press,
@@ -114,6 +115,8 @@ pub(crate) enum Msg {
     CommitRename,
     SetFolder(RecordingId, String),
     ToggleFolder(String),
+    SetFolderSearch(String),
+    ExplorerChanged(Change<api::ConfigKey>),
     FolderMenu(Option<(String, (f64, f64))>),
     EditFolder(String),
     SetNewFolder(String),
@@ -318,6 +321,8 @@ pub(crate) struct Library {
     selected_history: Option<RecordingId>,
     history_page: HashMap<RecordingId, usize>,
     filter: String,
+    folder_search: String,
+    _explorer: crate::state::Listener<Change<api::ConfigKey>>,
     collapsed_folders: HashSet<String>,
     folder_menu: Option<(String, (f64, f64))>,
     editing_folder: Option<String>,
@@ -395,6 +400,66 @@ fn moved(refusal: Option<api::LibraryRefusal>) -> Msg {
 }
 
 impl Library {
+    fn explorer_state(&self) -> ExplorerState {
+        ExplorerState {
+            version: EXPLORER_VERSION,
+            folder: self.filter.clone(),
+            search: self.folder_search.clone(),
+            selected: self
+                .selection
+                .picked()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+        }
+    }
+
+    fn publish_explorer(&self) {
+        self.global.set_config(
+            explorer_key(api::ConfigField::Library),
+            api::value_of(&self.explorer_state()).unwrap(),
+            api::ConfigScope::Session,
+        );
+    }
+
+    fn sync_explorer(&mut self) -> bool {
+        use api::ValueExt;
+        let Some(state) = self
+            .global
+            .session_configs()
+            .borrow()
+            .get(&explorer_key(api::ConfigField::Library))
+            .and_then(|value| value.decode::<ExplorerState>())
+        else {
+            return false;
+        };
+        if state.version != EXPLORER_VERSION {
+            return false;
+        }
+        let folders = self.folders();
+        let folder = nearest_folder(&state.folder, &folders);
+        let selected = state
+            .selected
+            .into_iter()
+            .filter_map(|id| id.parse().ok())
+            .filter(|id| {
+                self.recordings
+                    .iter()
+                    .any(|recording| recording.recording_id == *id)
+            })
+            .collect();
+        let changed = self.filter != folder || self.folder_search != state.search;
+        self.filter = folder;
+        self.folder_search = state.search;
+        self.selection.replace(selected);
+        changed
+    }
+
+    fn open_folder(&mut self, folder: String) {
+        self.filter = nearest_folder(&folder, &self.folders());
+        self.row_limit = ROWS_FIRST;
+        self.publish_explorer();
+    }
     fn ask(&mut self, ctx: &Context<Self>) {
         self.loading = true;
         self.load_failed = false;
@@ -506,7 +571,7 @@ impl Library {
 
         folders
             .iter()
-            .filter(|folder| !self.collapsed_folders.contains(*folder))
+            .filter(|folder| **folder == self.filter)
             .flat_map(|folder| {
                 self.recordings
                     .iter()
@@ -1636,20 +1701,7 @@ impl Library {
         shown: &[&api::LibraryRecording],
         shown_pending: &[&PendingImport],
     ) -> Vec<Html> {
-        let all = self.folders();
-        let mut top = vec![String::new()];
-        top.extend(
-            all.iter()
-                .filter(|folder| {
-                    folder
-                        .rsplit_once('/')
-                        .is_none_or(|(parent, _)| !all.iter().any(|other| other == parent))
-                })
-                .cloned(),
-        );
-        top.into_iter()
-            .map(|folder| self.folder_html(ctx, &folder, &all, shown, shown_pending))
-            .collect()
+        vec![self.folder_html(ctx, &self.filter, &self.folders(), shown, shown_pending)]
     }
 
     /// **One folder, and the folders inside it**, each nested in the one it
@@ -1675,18 +1727,11 @@ impl Library {
             .copied()
             .filter(|pending| pending.folder == folder)
             .collect::<Vec<_>>();
-        let inside = match folder.as_str() {
-            "" => Vec::new(),
-            folder => all
-                .iter()
-                .filter(|other| {
-                    other
-                        .rsplit_once('/')
-                        .is_some_and(|(parent, _)| parent == folder)
-                })
-                .cloned()
-                .collect::<Vec<_>>(),
-        };
+        let inside = all
+            .iter()
+            .filter(|other| parent_folder(other) == folder)
+            .cloned()
+            .collect::<Vec<_>>();
         let count = recordings.len() + pending.len();
         let label = if folder.is_empty() {
             self.l10n.text("library-unfiled")
@@ -1698,7 +1743,7 @@ impl Library {
                     .to_owned(),
             )
         };
-        let expanded = !self.collapsed_folders.contains(&folder);
+        let expanded = true;
         if expanded && recordings.len() > self.row_limit {
             self.cut_short.set(true);
         }
@@ -1730,7 +1775,7 @@ impl Library {
                 })}
             >
                 {for adding}
-                {for inside.iter().map(|child| self.folder_html(ctx, child, all, shown, shown_pending))}
+                {for inside.into_iter().map(|child| { let open = child.clone(); let label = child.rsplit_once('/').map_or(child.as_str(), |(_, leaf)| leaf).to_owned(); html! { <button type="button" class="folder-heading explorer-folder" data-test="library-folder-open" onclick={link.callback(move |_| Msg::ToggleFolder(open.clone()))}><icon name="folder" /><span class="folder-label">{label}</span></button> } })}
                 {for pending.into_iter().map(|pending| self.pending_row(ctx, pending))}
                 {for recordings.into_iter().take(self.row_limit).map(|recording| self.row(ctx, recording))}
             </Folder>
@@ -2236,7 +2281,7 @@ impl Component for Library {
             _recordings: global.on_tracks(ctx.link().callback(|_| Msg::RecordingsSynced)),
             _recording_problems: global
                 .on_recording_problems(ctx.link().callback(|()| Msg::Changed)),
-            global,
+            global: global.clone(),
             _global_handle,
             l10n,
             _l10n_handle,
@@ -2256,6 +2301,8 @@ impl Component for Library {
             selected_history: None,
             history_page: HashMap::new(),
             filter: String::new(),
+            folder_search: String::new(),
+            _explorer: global.on_config(ctx.link().callback(Msg::ExplorerChanged)),
             collapsed_folders: HashSet::new(),
             folder_menu: None,
             editing_folder: None,
@@ -2381,6 +2428,7 @@ impl Component for Library {
                 self.selection
                     .retain(|id| recordings.iter().any(|r| r.recording_id == id));
                 self.recordings = recordings;
+                self.sync_explorer();
                 for recording in self.recordings.iter() {
                     self.anchors.entry(recording.recording_id).or_default();
                     self.more_anchors.entry(recording.recording_id).or_default();
@@ -2507,15 +2555,18 @@ impl Component for Library {
             Msg::Pick(id, toggle, extend) => {
                 let shown = self.shown();
                 self.selection.press(id, toggle, extend, &shown);
+                self.publish_explorer();
                 true
             }
             Msg::PickAll => {
                 let shown = self.shown();
                 self.selection.all(&shown);
+                self.publish_explorer();
                 true
             }
             Msg::ClearPicks => {
                 self.selection.clear();
+                self.publish_explorer();
                 true
             }
             Msg::FileMany(ids, folder) => {
@@ -2558,14 +2609,21 @@ impl Component for Library {
                 true
             }
             Msg::ToggleFolder(folder) => {
-                if !self.collapsed_folders.remove(&folder) {
-                    self.collapsed_folders.insert(folder.clone());
-                } else {
-                    self.row_limit = ROWS_FIRST;
-                }
-                self.filter = folder;
+                self.open_folder(folder);
                 true
             }
+            Msg::SetFolderSearch(search) => {
+                self.folder_search = search;
+                self.publish_explorer();
+                true
+            }
+            Msg::ExplorerChanged(change) => match change {
+                Change::All => self.sync_explorer(),
+                Change::One(key) if key == explorer_key(api::ConfigField::Library) => {
+                    self.sync_explorer()
+                }
+                Change::One(_) => false,
+            },
             Msg::FolderMenu(menu) => {
                 self.menu = None;
                 self.folder_menu = menu;
@@ -2590,7 +2648,7 @@ impl Component for Library {
             Msg::BeginCreateFolder => {
                 self.new_folder.clear();
                 self.editing_folder = None;
-                self.adding_in = None;
+                self.adding_in = Some(self.filter.clone());
                 self.creating_folder = true;
                 self.folder_problem = None;
                 true
@@ -2669,7 +2727,7 @@ impl Component for Library {
                 } else {
                     self.created_folders.push(folder.clone());
                     self.settling_folders.insert(folder.clone());
-                    self.filter = folder.clone();
+                    self.open_folder(folder.clone());
                     self.collapsed_folders.remove(&folder);
                     let sent = folder.clone();
                     self.global.create_library_folder(
@@ -2735,7 +2793,7 @@ impl Component for Library {
                     }
                 }
                 if let Some(to) = moved(&self.filter) {
-                    self.filter = to;
+                    self.open_folder(to);
                 }
                 if self.collapsed_folders.remove(&old) {
                     self.collapsed_folders.insert(new);
@@ -2763,7 +2821,7 @@ impl Component for Library {
                 );
                 self.created_folders.retain(|existing| existing != &folder);
                 if self.filter == folder {
-                    self.filter = parent;
+                    self.open_folder(parent);
                 }
                 true
             }
@@ -3274,6 +3332,7 @@ impl Component for Library {
                 {self.command_bar(ctx)}
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
+                <ExplorerNav test="library" folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} onopen={link.callback(Msg::ToggleFolder)} onsearch={link.callback(Msg::SetFolderSearch)} />
                 <div class="library-list">
                     if let Some(problem) = &self.import_problem {
                         <div class="library-import-alert">
