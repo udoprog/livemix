@@ -2100,6 +2100,7 @@ async fn handler(
                 controllers: Vec::new(),
                 gain: 1.0,
                 trim: 1.0,
+                output_gain: api::DEFAULT_OUTPUT_GAIN,
                 polarity: api::Polarity::default(),
                 balance: 0.0,
                 mute: false,
