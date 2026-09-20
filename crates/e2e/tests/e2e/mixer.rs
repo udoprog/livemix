@@ -77,6 +77,15 @@ const SENDS_BUS: &str =
 const INPUT_STRIPS: &str = "strip[data-target-type='bus-input']";
 const STRIP_LINK: &str = "[data-test='strip-link']";
 
+/// The other two kinds of route strip a link press reaches: the direct route
+/// from one port to another, and the bus output delivering onto a port.
+const DIRECT_STRIPS: &str = "strip[data-target-type='direct']";
+const BUS_OUT_STRIPS: &str = "strip[data-target-type='bus-output']";
+
+/// One of the two blocks a strip carries only while the mixer is unlocked,
+/// counted to say the lock is still on while a route is being patched.
+const STRIP_EDIT_SHOWN: &str = "[data-test='strip-edit-shown']";
+
 /// The input strips themselves, as opposed to the sends standing in their place.
 const INPUT_PORTS: &str = "strip[data-target-type='port']";
 
@@ -695,13 +704,39 @@ pub async fn an_input_ports_sends_survive_the_lock(
     Ok(())
 }
 
-/// **A send is patched with the mixer locked.** Linking and unlinking a route
+/// Walk one kind of route strip's link press with the mixer locked: the press
+/// is there, it links, it unlinks again, and the blocks Edit holds back never
+/// appear while it is being used. `strips` selects the kind.
+async fn link_and_unlink(driver: &TestDriver, strips: &str) -> Result<()> {
+    let link = format!("{strips} {STRIP_LINK}");
+    let active = format!("{strips} {STRIP_LINK}.active");
+
+    driver.wait_count(&link, 1).await?;
+    driver.wait_count(STRIP_EDIT_SHOWN, 0).await?;
+
+    // Said before the press so that the press below is known to be what turned
+    // it on, rather than reading a route that was already joined up.
+    driver.wait_count(&active, 0).await?;
+
+    driver.press_nth(&link, 0).await?;
+    driver.wait_count(&active, 1).await?;
+
+    driver.press_nth(&link, 0).await?;
+    driver.wait_count(&active, 0).await?;
+
+    driver.wait_count(STRIP_EDIT_SHOWN, 0).await
+}
+
+/// **A route is patched with the mixer locked.** Linking and unlinking a route
 /// is ordinary mixing rather than arranging the desk, so the link press on a
-/// route strip answers without Edit being turned on first. What Edit still
-/// holds back is asserted with it: the hide and remove blocks the subject
-/// strip carries stay away until the mixer is unlocked.
+/// route strip answers without Edit being turned on first. All three kinds of
+/// route strip are walked - the send onto a bus, the direct route to another
+/// port, and the bus output delivering onto one - because the gate came off the
+/// three of them together, and a gate put back on any one alone would otherwise
+/// be held by nothing. What Edit still holds back is asserted throughout: the
+/// hide block the subject strip carries stays away until the mixer is unlocked.
 #[tracing::instrument(skip_all)]
-pub async fn a_send_is_linked_without_unlocking_the_mixer(
+pub async fn a_route_is_linked_without_unlocking_the_mixer(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -712,31 +747,40 @@ pub async fn a_send_is_linked_without_unlocking_the_mixer(
     driver
         .wait_count("strip[data-target-type='port']", 1)
         .await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver
+        .wait_count("strip[data-target-type='port']", 2)
+        .await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
+    // The input port's sends hold two of the three at once: the send onto the
+    // bus, and the direct route to the output port added beside it.
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
 
     driver.wait_count(SENDS_TITLE, 1).await?;
     driver.wait_count(INPUT_STRIPS, 1).await?;
+    driver.wait_count(DIRECT_STRIPS, 1).await?;
 
-    driver.wait_count(STRIP_LINK, 1).await?;
-    driver
-        .wait_count("[data-test='strip-edit-shown']", 0)
-        .await?;
-
-    driver.press_nth(STRIP_LINK, 0).await?;
-    driver
-        .wait_count("[data-test='strip-link'].active", 1)
-        .await?;
-
-    driver.press_nth(STRIP_LINK, 0).await?;
-    driver
-        .wait_count("[data-test='strip-link'].active", 0)
-        .await?;
+    link_and_unlink(driver, INPUT_STRIPS).await?;
+    link_and_unlink(driver, DIRECT_STRIPS).await?;
 
     driver
-        .wait_count("[data-test='strip-edit-shown']", 0)
+        .find_one_by("[data-test='mix-showing-clear']")
+        .await?
+        .click()
         .await?;
+    driver.wait_count(SENDS_TITLE, 0).await?;
+
+    // The third stands on the other side of the desk: what feeds the output
+    // port, which is the bus delivering onto it.
+    driver
+        .strip_menu(By::XPath(PORT_MENUS), 1, "receives")
+        .await?;
+
+    driver.wait_count(SENDS_TITLE, 1).await?;
+    driver.wait_count(BUS_OUT_STRIPS, 1).await?;
+
+    link_and_unlink(driver, BUS_OUT_STRIPS).await?;
     Ok(())
 }
 
