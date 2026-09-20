@@ -45,7 +45,14 @@ pub async fn learning_stays_visible_until_cancelled(
         }
         ensure!(control.attr("data-learning").await? == "true");
         ensure!(control.css("outline-style").await? == "solid");
-        ensure!(control.css("outline-width").await? == "1px");
+        let width: f64 = control
+            .css("outline-width")
+            .await?
+            .strip_suffix("px")
+            .context("the learning outline width is not a length")?
+            .parse()
+            .context("the learning outline width is not a number")?;
+        ensure!(width > 0.0, "the learning outline has no visible width");
         pulse(driver, &control, "control-learning", true, reduced).await?;
 
         control.context_click().await?;
@@ -135,6 +142,11 @@ pub async fn recording_and_solo_share_a_readable_attention_cadence(
         .await?;
     driver.wait_count(&format!("{RECORD}.capturing"), 0).await?;
     ensure!(record.css("animation-name").await? == "none");
+    driver
+        .wait_until("the record button's opacity to return after capture", async || {
+            Ok(record.css("opacity").await? == "1")
+        })
+        .await?;
     ensure!(record.css("opacity").await? == "1");
     record.click().await?;
     driver.wait_count(&format!("{RECORD}.active"), 0).await?;

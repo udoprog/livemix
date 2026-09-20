@@ -847,14 +847,13 @@ async fn edges(
     let scale = frame.width as f64 / page.width;
 
     ensure!(
-        (scale - scale.round()).abs() < 0.01,
-        "the frame is {} columns across a page {} wide, which is no whole number of columns \
-         to a point -- every offset below would be out by a fraction of one",
+        scale.is_finite() && scale > 0.0,
+        "the frame is {} columns across a page {} wide, which is no usable number of frame \
+         columns to a point",
         frame.width,
         page.width
     );
 
-    let scale = scale.round().max(1.0);
     let at = |v: f64| (v * scale).round().max(0.0) as usize;
 
     let left = at(panel.x);

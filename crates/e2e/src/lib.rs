@@ -162,12 +162,22 @@ impl Browser {
         })
     }
 
-    /// Put the window back the way a test expects to find it and go to `url`.
+    /// Put the browser on a fresh tab, then go to `url`.
+    ///
+    /// The preceding document is closed rather than navigated away from. A
+    /// WebDriver navigation leaves it in session history, retaining the page's
+    /// unoptimised WebAssembly bundle for the next test.
     async fn reset(&mut self, url: &str) -> Result<()> {
         self.driver.waiting.clear();
         for file in std::fs::read_dir(self.driver.downloads.path())? {
             std::fs::remove_file(file?.path())?;
         }
+        let old = self.driver.inner.window().await?;
+        let fresh = self.driver.inner.new_tab().await?;
+        self.driver.inner.switch_to_window(fresh.clone()).await?;
+        self.driver.inner.switch_to_window(old).await?;
+        self.driver.inner.close_window().await?;
+        self.driver.inner.switch_to_window(fresh).await?;
         self.driver.set_window_size(WINDOW.0, WINDOW.1).await?;
         self.driver.inner.goto(url).await?;
         Ok(())
@@ -198,6 +208,53 @@ impl Drop for Browser {
         // `leak` marks the shared session as already quit; it leaks no memory.
         // Our Driver owns process teardown, including cancellation and crashes.
         let _ = self.driver.inner.clone().leak();
+    }
+}
+
+#[cfg(test)]
+mod browser_tests {
+    use anyhow::{Context, Result, ensure};
+
+    use super::Browser;
+
+    /// Each test gets a document with no predecessor retained in its browser.
+    ///
+    /// This uses the real WebDriver because only a browser can say which tabs
+    /// and history entries survived. Replacing `Browser::reset` with a plain
+    /// `goto` makes the second URL retain the first tab and add a history entry.
+    #[tokio::test]
+    #[ignore = "requires a real WebDriver"]
+    async fn a_reset_discards_the_preceding_document() -> Result<()> {
+        let mut browser = Browser::open().await?;
+
+        let result = async {
+            browser.reset("data:text/html,first").await?;
+            let first = browser.driver.inner.window().await?;
+
+            browser.reset("data:text/html,second").await?;
+            let second = browser.driver.inner.window().await?;
+            let windows = browser.driver.inner.windows().await?;
+            let history = browser
+                .driver
+                .inner
+                .execute("return history.length", Vec::new())
+                .await?
+                .json()
+                .as_u64()
+                .context("browser history length")?;
+
+            ensure!(first != second, "the second reset kept the first tab");
+            ensure!(windows == [second], "reset left tabs behind: {windows:?}");
+            ensure!(history <= 2, "the fresh tab has {history} history entries");
+            Ok(())
+        }
+        .await;
+
+        match (result, browser.close().await) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+            (Err(error), Err(cleanup)) => Err(super::driver::with_cleanup(error, Err(cleanup))),
+        }
     }
 }
 
