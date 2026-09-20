@@ -444,7 +444,13 @@ impl Library {
                 version = state.version,
                 "ignoring unsupported library explorer state"
             );
-            return false;
+            let changed = !self.filter.is_empty()
+                || !self.folder_search.is_empty()
+                || !self.selection.is_empty();
+            self.filter.clear();
+            self.folder_search.clear();
+            self.selection.clear();
+            return changed;
         }
         let folders = self.folders();
         let folder = nearest_folder(&state.folder, &folders);
@@ -468,7 +474,11 @@ impl Library {
     }
 
     fn open_folder(&mut self, folder: String) {
-        self.filter = nearest_folder(&folder, &self.folders());
+        let folder = nearest_folder(&folder, &self.folders());
+        if self.filter != folder {
+            self.selection.clear();
+        }
+        self.filter = folder;
         self.row_limit = ROWS_FIRST;
         self.publish_explorer();
     }

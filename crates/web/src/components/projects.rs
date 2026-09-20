@@ -188,7 +188,13 @@ impl Projects {
                 version = state.version,
                 "ignoring unsupported projects explorer state"
             );
-            return false;
+            let changed = !self.folder.is_empty()
+                || !self.folder_search.is_empty()
+                || !self.selection.is_empty();
+            self.folder.clear();
+            self.folder_search.clear();
+            self.selection.clear();
+            return changed;
         }
         let folder = nearest_folder(&state.folder, &self.folders);
         let selected: Vec<ProjectId> = state
@@ -674,7 +680,34 @@ impl Projects {
                 })}
             >
                 {for adding}
-                {for inside.into_iter().map(|child| { let open = child.clone(); let label = folder_leaf(&child).to_owned(); html! { <button type="button" class="folder-heading explorer-folder" data-test="projects-folder-open" onclick={link.callback(move |_| Msg::ToggleFolder(open.clone()))}><icon name="folder" /><span class="folder-label">{label}</span></button> } })}
+                {for inside.into_iter().map(|child| {
+                    let label = folder_leaf(&child).to_owned();
+                    let open = child.clone();
+                    let menu = child.clone();
+                    let add = child.clone();
+                    let file = child.clone();
+                    let adding = self.creating_folder
+                        && self.editing_folder.is_none()
+                        && self.adding_in.as_deref() == Some(child.as_str());
+                    html! {
+                        <Folder
+                            key={child.clone()}
+                            test="projects"
+                            folder={child.clone()}
+                            {label}
+                            count={0}
+                            expanded={adding}
+                            selected={false}
+                            busy={false}
+                            ontoggle={link.callback(move |()| Msg::ToggleFolder(open.clone()))}
+                            onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
+                            onadd={Some(link.callback(move |()| Msg::BeginAddFolder(add.clone())))}
+                            renaming={(self.editing_folder.as_deref() == Some(child.as_str())).then(|| self.folder_editor(ctx))}
+                            carries={CARRIES}
+                            onfile={link.callback(move |carried: String| Msg::FileMany(uncarried(&carried), file.clone()))}
+                        >{for adding.then(|| self.folder_editor(ctx))}</Folder>
+                    }
+                })}
                 {for projects.into_iter().map(|project| self.row(ctx, project))}
             </Folder>
         }
@@ -1001,7 +1034,11 @@ impl Component for Projects {
                 true
             }
             Msg::ToggleFolder(folder) => {
-                self.folder = nearest_folder(&folder, &self.folders);
+                let folder = nearest_folder(&folder, &self.folders);
+                if self.folder != folder {
+                    self.selection.clear();
+                }
+                self.folder = folder;
                 self.publish_explorer();
                 true
             }
