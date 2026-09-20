@@ -342,7 +342,44 @@ pub(crate) fn undo_message(redo: bool, applied: bool, partial: bool) -> Option<M
 
 #[cfg(test)]
 mod tests {
-    use super::{Message, undo_message};
+    use core::error::Error as _;
+
+    use musli_web::web03::prelude::*;
+
+    use super::{Error, Message, undo_message};
+
+    /// `Error::new` keeps the cause it was handed instead of rendering it to a
+    /// line. Rendering it was what left a failed decode reading `Decoding state
+    /// update: Encoding error when decoding packet` with nothing behind it,
+    /// when the cause underneath names the variant it choked on -- the one
+    /// thing that says the page is speaking an older protocol than the desk.
+    #[test]
+    fn a_cause_is_kept_rather_than_rendered() {
+        let error = Error::new(
+            Message::DecodingState,
+            ws::Error::message("Type ReapFailed expected tag 0"),
+        );
+
+        let cause = error.source().expect("the cause was dropped");
+
+        assert!(
+            cause.downcast_ref::<ws::Error>().is_some(),
+            "the cause was rendered to a line instead of being kept, so \
+             anything it carried underneath is gone"
+        );
+
+        assert_eq!(
+            error.log_line(),
+            "Decoding state update: Type ReapFailed expected tag 0"
+        );
+    }
+
+    /// A detail written here rather than handed to us still reads as one line.
+    #[test]
+    fn a_detail_of_our_own_still_reads_as_one_line() {
+        let error = Error::new(Message::MissingWindow, "the window");
+        assert_eq!(error.log_line(), "Missing window: the window");
+    }
 
     #[test]
     fn session_outcomes_have_operation_specific_localized_keys() {
@@ -404,12 +441,16 @@ impl<T> CustomContext<T> for Option<T> {
 }
 
 impl Error {
-    /// An error with a detail line of our own, for the cases where the failure is
-    /// something we noticed rather than something a call handed us.
-    pub(crate) fn new(message: Message, detail: impl fmt::Display) -> Self {
+    /// An error under a message of our own, keeping what was handed to us as
+    /// its cause rather than flattening it to a line. A cause with a chain of
+    /// its own keeps it, so [`Self::log_line`] reaches the detail underneath
+    /// instead of stopping at the summary: a failed decode names the variant it
+    /// choked on, which is what says a page is speaking an older protocol than
+    /// the desk it reconnected to.
+    pub(crate) fn new(message: Message, cause: impl Into<Source>) -> Self {
         Error {
             message,
-            source: Some(Box::new(Source::Detail(Detail(detail.to_string())))),
+            source: Some(Box::new(cause.into())),
             seq: Cell::new(None),
         }
     }
@@ -447,7 +488,7 @@ impl Error {
 /// A message we wrote ourselves, so it renders alongside the causes that came
 /// from elsewhere.
 #[derive(Debug)]
-struct Detail(String);
+pub(crate) struct Detail(String);
 
 impl fmt::Display for Detail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -484,7 +525,7 @@ impl From<ws::Error> for Error {
 }
 
 #[derive(Debug)]
-enum Source {
+pub(crate) enum Source {
     Web(ws::Error),
     Detail(Detail),
     #[expect(dead_code, reason = "carried for the Debug rendering, never read back")]
@@ -500,6 +541,24 @@ impl From<ws::Error> for Source {
 impl From<JsValue> for Source {
     fn from(e: JsValue) -> Self {
         Source::JsValue(e)
+    }
+}
+
+impl From<String> for Source {
+    fn from(detail: String) -> Self {
+        Source::Detail(Detail(detail))
+    }
+}
+
+impl From<&str> for Source {
+    fn from(detail: &str) -> Self {
+        Source::Detail(Detail(detail.to_owned()))
+    }
+}
+
+impl From<yew::AttrValue> for Source {
+    fn from(detail: yew::AttrValue) -> Self {
+        Source::Detail(Detail(detail.to_string()))
     }
 }
 
