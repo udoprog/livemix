@@ -366,6 +366,7 @@ impl PeakWriter {
 /// whose name has been tampered with.
 pub(crate) fn stem_recording_id(stem: &str) -> Option<RecordingId> {
     let (stamp, id) = stem.split_once('-')?;
+    let id = id.split_once('-').map_or(id, |(id, _)| id);
     let stamp = stamp.as_bytes();
 
     if stamp.len() != 15 || stamp[8] != b'T' {
@@ -397,6 +398,31 @@ pub(crate) fn stem(started: u64, id: RecordingId) -> String {
         (time / 60) % 60,
         time % 60,
     )
+}
+
+/// The stem for a generated recording name. The timestamp and id remain first
+/// so scanning and chronological directory order keep their existing meaning.
+pub(crate) fn named_stem(started: u64, id: RecordingId, name: &str) -> String {
+    let stem = stem(started, id);
+    let mut safe = String::new();
+
+    for character in name.chars() {
+        if character.is_ascii_alphanumeric() {
+            safe.push(character);
+        } else if !safe.ends_with('-') {
+            safe.push('-');
+        }
+        if safe.len() >= 64 {
+            break;
+        }
+    }
+
+    let safe = safe.trim_matches('-');
+    if safe.is_empty() {
+        stem
+    } else {
+        format!("{stem}-{safe}")
+    }
 }
 
 /// **When the recording a stem names was started**, in milliseconds since the
@@ -1169,8 +1195,17 @@ mod tests {
 
     use super::{
         LIVE_MAX_BUCKETS, PEAK_LEVELS, PeakWriter, Peaks, civil_from_days, level_for, load_peaks,
-        max_take_frames, publish_progress, stem,
+        max_take_frames, named_stem, publish_progress, stem, stem_recording_id,
     };
+
+    #[test]
+    fn a_named_stem_keeps_its_recording_id_and_safe_tap_name() {
+        let id = RecordingId::new(7);
+        let stem = named_stem(1_789_000_000_000, id, "Vocal / Main at Pre-fader + FX");
+        assert_eq!(stem_recording_id(&stem), Some(id));
+        assert!(stem.ends_with("-Vocal-Main-at-Pre-fader-FX"));
+        assert!(!stem.contains('/'));
+    }
 
     /// **A take that does not fit is folded, not restrided.**
     #[test]

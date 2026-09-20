@@ -957,7 +957,11 @@ fn start_take(
         return Started::Gone;
     };
 
-    let stem = file::stem(started, recording_id);
+    let name = state
+        .recording(recording_id)
+        .map(|recording| recording.name)
+        .unwrap_or_default();
+    let stem = file::named_stem(started, recording_id, &name);
 
     let (path, name) = if signal.is_midi() {
         (midi::path(files.directory(), &stem), midi::name(&stem))
