@@ -137,6 +137,7 @@ e2e::harness! {
     },
     faders::{
         input_trim_fills_from_unity_without_changing_unipolar_settings(desk),
+        output_gain_reaches_the_server_and_survives_reload(desk),
         solo_does_not_move_the_fader,
         the_gain_reading_snaps_to_unity_under_the_finger,
         the_gain_readings_menu_is_not_the_strips,

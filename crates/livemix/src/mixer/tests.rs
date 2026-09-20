@@ -2403,6 +2403,104 @@ fn an_output_gain_trims_the_device_feed_and_not_the_meter() {
     );
 }
 
+/// **The output gain follows an output's effects.** A compressor makes the
+/// ordering observable: it changes a loud input but leaves the same signal
+/// after a -12 dB trim below its threshold. Applying the trim before the effect
+/// would therefore publish the uncompressed quarter-level signal instead.
+#[test]
+fn an_output_gain_follows_a_nonlinear_output_effect() {
+    use api::{PluginKind, Value};
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .output(Kind::Mono)
+        .direct(0, 0)
+        .configured_builtin(
+            Target::Output(0),
+            Insertion::PostFaderEffects,
+            PluginKind::Compressor,
+            &[
+                ("threshold", Value::f64(-18.0)),
+                ("ratio", Value::f64(20.0)),
+                ("attack", Value::f64(0.1)),
+                ("release", Value::f64(5.0)),
+                ("knee", Value::f64(0.0)),
+            ],
+        )
+        .build();
+    rig.feed(0, &[0.5; 64]);
+    settle(&mut rig);
+
+    let effected = rig.published(0, 0)[0];
+    assert!(
+        effected < 0.25,
+        "the compressor did not make the full-level signal nonlinear: {effected}"
+    );
+
+    rig.set_output_gain(Target::Output(0), 0.25);
+    settle(&mut rig);
+
+    let trimmed = rig.published(0, 0)[0];
+    assert!(
+        (trimmed - effected * 0.25).abs() < 1e-4,
+        "the output gain was before the compressor: {trimmed} instead of {}",
+        effected * 0.25
+    );
+    assert!(
+        trimmed < 0.05,
+        "a pre-effect trim would leave the quarter-level signal uncompressed: {trimmed}"
+    );
+}
+
+/// **A monitor's output gain also trims the listening mix it sends to its
+/// device.** The other output is deliberately left as an ordinary destination:
+/// changing its gain must not reach the cue on the monitor socket.
+#[test]
+fn an_output_gain_trims_a_monitor_cue_at_its_destination() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .send(0, 1)
+        .build();
+    rig.set_monitor(1, true);
+    rig.set_solo_insertion(Insertion::PreFader);
+    rig.set_solo(Target::Input(0), 1.0, true);
+    rig.set_output_gain(Target::Output(1), 0.5);
+    rig.feed(0, &[0.5; 64]);
+    settle(&mut rig);
+
+    assert_eq!(
+        rig.published(0, 0),
+        &[0.5; 64],
+        "ordinary destination changed"
+    );
+    assert_eq!(
+        rig.published(1, 0),
+        &[0.25; 64],
+        "monitor cue missed its gain"
+    );
+
+    rig.set_output_gain(Target::Output(0), 0.25);
+    settle(&mut rig);
+
+    assert_eq!(
+        rig.published(0, 0),
+        &[0.125; 64],
+        "ordinary destination missed its gain"
+    );
+    assert_eq!(
+        rig.published(1, 0),
+        &[0.25; 64],
+        "one output's gain reached another output's cue"
+    );
+}
+
 /// The gain is a trim, not a second fader: a muted output publishes silence
 /// however far up the gain is wound.
 #[test]

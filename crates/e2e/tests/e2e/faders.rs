@@ -137,6 +137,59 @@ pub async fn input_trim_fills_from_unity_without_changing_unipolar_settings(
     Ok(())
 }
 
+/// **An output's calibration is an output-only setting, and the server owns
+/// its value.** Page reload drops the browser's optimistic copy; restarting the
+/// server also makes the database restate it, so both checks distinguish the
+/// request path and persistence writer from a control that only moved locally.
+#[tracing::instrument(skip_all)]
+pub async fn output_gain_reaches_the_server_and_survives_reload(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const OUTPUT_GAIN: &str = "[data-test='config-output-gain-range']";
+    const CONFIG: &str = "[data-window='config']";
+
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(PORT_MENU, 5).await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.wait_count(OUTPUT_GAIN, 0).await?;
+    driver
+        .press_nth(&format!("{CONFIG} [data-test='window-close']"), 0)
+        .await?;
+
+    driver.strip_menu(PORT_MENU, 4, "config").await?;
+    driver.wait_count(OUTPUT_GAIN, 1).await?;
+    let gain = driver.find_one_by(OUTPUT_GAIN).await?;
+    gain.send_keys("\u{e010}").await?;
+    let stored = gain.prop("value").await?;
+    ensure!(stored != "0", "the output gain did not leave unity");
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.strip_menu(PORT_MENU, 4, "config").await?;
+    driver
+        .wait_until(
+            "the server to restate output gain after reload",
+            async || Ok(driver.find_one_by(OUTPUT_GAIN).await?.prop("value").await? == stored),
+        )
+        .await?;
+
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.strip_menu(PORT_MENU, 4, "config").await?;
+    driver
+        .wait_until(
+            "the stored output gain to survive server restart",
+            async || Ok(driver.find_one_by(OUTPUT_GAIN).await?.prop("value").await? == stored),
+        )
+        .await?;
+    Ok(())
+}
+
 async fn range_band(driver: &TestDriver, range: &e2e::TestElement) -> Result<(f64, f64)> {
     let from = driver.computed(range, "", "--range-from").await?;
     let to = driver.computed(range, "", "--range-to").await?;
