@@ -292,7 +292,7 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
         .map(|_| worker(queue.clone(), report.clone(), cancel.clone(), grace, limit))
         .collect::<FuturesUnordered<_>>();
 
-    let mut interrupt = pin!(interrupted());
+    let mut interrupt = pin!(interrupted()?);
 
     loop {
         tokio::select! {
@@ -400,22 +400,23 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
 /// and the browser under it -- running for days after a run that never got
 /// the chance to close them.
 #[cfg(unix)]
-async fn interrupted() -> Result<()> {
+fn interrupted() -> Result<impl Future<Output = Result<()>>> {
     use tokio::signal::unix::{SignalKind, signal};
 
-    // Installed before anything is awaited, so a signal cannot land in the gap
-    // between this function starting and the wait beginning.
     let mut term = signal(SignalKind::terminate()).context("installing a SIGTERM handler")?;
+    let mut interrupt = signal(SignalKind::interrupt()).context("installing a SIGINT handler")?;
 
-    tokio::select! {
-        result = tokio::signal::ctrl_c() => result.context("waiting for Ctrl-C"),
-        _ = term.recv() => Ok(()),
-    }
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => Ok(()),
+            _ = term.recv() => Ok(()),
+        }
+    })
 }
 
 #[cfg(not(unix))]
-async fn interrupted() -> Result<()> {
-    tokio::signal::ctrl_c().await.context("waiting for Ctrl-C")
+fn interrupted() -> Result<impl Future<Output = Result<()>>> {
+    Ok(async { tokio::signal::ctrl_c().await.context("waiting for Ctrl-C") })
 }
 
 /// Set when the run is asked to stop, and what a worker waits on to hear it.
@@ -821,10 +822,11 @@ mod signal_tests {
         assert!(status.success(), "child exited as {status:?}, not cleanly");
     }
 
-    /// The child half, run only inside the re-exec above: announce readiness,
-    /// wait on the real `interrupted()` this suite runs under, announce that it
-    /// fired, and exit -- all before libtest's own harness gets a chance to
-    /// report a pass or fail for a test body that never returns to it.
+    /// The child half, run only inside the re-exec above: install the handlers,
+    /// announce readiness, wait on the real `interrupted()` this suite runs
+    /// under, announce that it fired, and exit -- all before libtest's own
+    /// harness gets a chance to report a pass or fail for a test body that never
+    /// returns to it.
     fn child() -> ! {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -832,10 +834,13 @@ mod signal_tests {
             .expect("building the child's runtime");
 
         runtime.block_on(async {
+            let interrupt =
+                super::interrupted().expect("installing handlers before announcing readiness");
+
             println!("{READY}");
             std::io::stdout().flush().expect("flushing armed");
 
-            super::interrupted()
+            interrupt
                 .await
                 .expect("interrupted() failed instead of catching the signal");
 
