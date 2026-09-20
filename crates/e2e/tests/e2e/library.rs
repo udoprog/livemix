@@ -1519,12 +1519,24 @@ pub async fn the_library_answers_the_keyboard_like_a_file_manager(
     driver.find_one_by(&row(&ids[0])).await?.focus().await?;
     driver.press_key(Key::Down).await?;
     focused("data-recording-id", &ids[1]).await?;
-    driver.press_key(Key::Down).await?;
-    focused("data-test", "library-select-folder").await?;
     driver.press_key(Key::Home).await?;
     focused("data-test", "library-select-unfiled").await?;
     driver.press_key(Key::Down).await?;
-    focused("data-recording-id", &ids[0]).await?;
+    focused("data-test", "library-select-folder").await?;
+    driver.press_key(Key::Right).await?;
+    driver
+        .wait_texts("[data-test='library-path-part']", ["/", "Set two"])
+        .await?;
+    driver
+        .find_one_by("[data-test='library-select-folder']")
+        .await?
+        .focus()
+        .await?;
+    driver.press_key(Key::Left).await?;
+    driver
+        .wait_texts("[data-test='library-path-part']", ["/"])
+        .await?;
+    driver.find_one_by(&row(&ids[0])).await?.focus().await?;
     driver.press_key(Key::Left).await?;
     focused("data-test", "library-select-unfiled").await?;
 
@@ -1555,6 +1567,16 @@ pub async fn the_library_answers_the_keyboard_like_a_file_manager(
     driver.wait_count(set_two, 1).await?;
     driver.find_one_by(set_two).await?.focus().await?;
     driver.press_key(Key::Enter).await?;
+    driver.wait_count(ROW, 1).await?;
+    driver
+        .wait_texts("[data-folder='Set two'] .folder-count", ["1"])
+        .await?;
+    driver
+        .press_nth(
+            "[data-folder='Set two'] [data-test='library-select-folder']",
+            0,
+        )
+        .await?;
     driver
         .wait_count(&format!("[data-folder='Set two'] {}", row(&ids[0])), 1)
         .await?;
@@ -1566,8 +1588,9 @@ pub async fn the_library_answers_the_keyboard_like_a_file_manager(
     focused("data-test", "library-remove-confirm").await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count(REMOVE_CONFIRM, 0).await?;
-    driver.wait_count(ROW, 2).await?;
+    driver.wait_count(ROW, 1).await?;
     focused("data-recording-id", &ids[0]).await?;
+    driver.press_nth("[data-test='library-parent']", 0).await?;
 
     driver.press_key_on(&row(&ids[1]), "ContextMenu").await?;
     driver.wait_count(DELETE, 1).await?;
@@ -1579,7 +1602,7 @@ pub async fn the_library_answers_the_keyboard_like_a_file_manager(
     focused("data-test", "library-delete-confirm").await?;
     driver.press_key_on(DELETE_CONFIRM, "Escape").await?;
     driver.wait_count(DELETE_CONFIRM, 0).await?;
-    driver.wait_count(ROW, 2).await?;
+    driver.wait_count(ROW, 1).await?;
     focused("data-recording-id", &ids[1]).await?;
 
     ensure!(driver.error_seen().await?.is_none());
@@ -1647,6 +1670,16 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
     let recording = driver.find_one_by(&name(0)).await?;
     let folder = driver.find_one_by("[data-folder='Set two']").await?;
     driver.drag_onto(&recording, &folder).await?;
+    driver.wait_count(ROW, 0).await?;
+    driver
+        .wait_texts("[data-folder='Set two'] .folder-count", ["3"])
+        .await?;
+    driver
+        .press_nth(
+            "[data-folder='Set two'] [data-test='library-select-folder']",
+            0,
+        )
+        .await?;
     driver
         .wait_count(&format!("[data-folder='Set two'] {ROW}"), 3)
         .await?;
@@ -1663,11 +1696,14 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
     let top = "[data-test='library-move-to'][data-choice='']";
     driver.wait_count(top, 1).await?;
     driver.find_one_by(top).await?.click().await?;
+    driver.wait_count(ROW, 1).await?;
+    driver.press_nth("[data-test='library-parent']", 0).await?;
     driver
         .wait_count(&format!("[data-folder=''] {ROW}"), 2)
         .await?;
 
-    // Remove asks once for both, naming how many.
+    driver.press_key_with_ctrl(&row(2), "a").await?;
+    driver.wait_count(SELECTED, 2).await?;
     driver.find_one_by(&row(2)).await?.focus().await?;
     driver.press_key(Key::Delete).await?;
     driver.wait_count(CONFIRM, 1).await?;
@@ -1675,6 +1711,13 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
         .wait_texts(".menu-prompt", ["Remove 2 recordings from the library?"])
         .await?;
     driver.find_one_by(CONFIRM).await?.click().await?;
+    driver.wait_count(ROW, 0).await?;
+    driver
+        .press_nth(
+            "[data-folder='Set two'] [data-test='library-select-folder']",
+            0,
+        )
+        .await?;
     driver.wait_count(ROW, 1).await?;
 
     ensure!(driver.error_seen().await?.is_none());

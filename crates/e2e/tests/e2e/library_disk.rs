@@ -85,8 +85,10 @@ pub async fn library_folders_and_names_are_the_takes_folders_own(
     let recording = driver
         .find_one_by("[data-test='library-recording-toggle']")
         .await?;
-    let folder = driver.find_one_by("[data-folder='Drums/Kit']").await?;
-    driver.drag_onto(&recording, &folder).await?;
+    recording.context_click().await?;
+    driver
+        .press_nth("[data-test='library-move-to'][data-choice='Drums/Kit']", 0)
+        .await?;
     wait_disk(
         driver,
         session,
@@ -97,6 +99,14 @@ pub async fn library_folders_and_names_are_the_takes_folders_own(
         },
     )
     .await?;
+    driver
+        .find_one_by("[data-test='library-folder-search']")
+        .await?
+        .send_keys("Drums/Kit")
+        .await?;
+    driver
+        .press_nth("[data-test='library-folder-match']", 0)
+        .await?;
     driver
         .wait_count("[data-folder='Drums/Kit'] [data-test='library-row']", 1)
         .await?;
@@ -166,7 +176,7 @@ async fn add_folder(driver: &TestDriver, inside: &str, name: &str) -> Result<()>
 
 /// **A folder's own +folder makes a folder inside it**, named where it will
 /// stand, and the new one is drawn inside its parent and made inside its
-/// directory. The top folder's makes one at the top, beside it.
+/// directory. The top folder's makes one inside the root.
 #[tracing::instrument(skip_all)]
 pub async fn a_folder_is_made_inside_a_folder_from_its_own_button(
     driver: &mut TestDriver,
@@ -190,7 +200,7 @@ pub async fn a_folder_is_made_inside_a_folder_from_its_own_button(
     .await?;
     driver.wait_count("[data-folder='Drums']", 1).await?;
     driver
-        .wait_count("[data-folder=''] [data-folder='Drums']", 0)
+        .wait_count("[data-folder=''] [data-folder='Drums']", 1)
         .await?;
 
     add_folder(driver, "Drums", "Kit").await?;
@@ -198,6 +208,13 @@ pub async fn a_folder_is_made_inside_a_folder_from_its_own_button(
         disk.is_dir(&takes.join("Drums/Kit"))
     })
     .await?;
+    driver.wait_count("[data-folder='Drums/Kit']", 0).await?;
+    driver
+        .press_nth(
+            "[data-folder='Drums'] [data-test='library-select-folder']",
+            0,
+        )
+        .await?;
     driver
         .wait_count("[data-folder='Drums'] [data-folder='Drums/Kit']", 1)
         .await?;
