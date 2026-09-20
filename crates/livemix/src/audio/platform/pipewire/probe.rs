@@ -81,6 +81,7 @@ const RESEND: Duration = Duration::from_millis(250);
 fn the_mixer_requests_a_driver_even_without_native_links() {
     for icon in [None, Some("livemix")] {
         let properties = super::mixer_properties(icon);
+        assert_eq!(properties.get("media.class"), None);
         assert_eq!(properties.get("node.always-process"), Some("true"));
         assert_eq!(properties.get("node.driver"), None);
         assert_eq!(properties.get("device.icon-name"), icon);
