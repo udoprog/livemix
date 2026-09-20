@@ -3738,6 +3738,107 @@ pub async fn an_empty_project_folder_is_kept_by_the_desk(
     Ok(())
 }
 
+/// **A project folder is made inside a project folder**, from that folder's
+/// own heading, and drawn inside the one it is in.
+///
+/// The stored name is still the whole path, `Gigs/Winter`, because that is
+/// what a project is filed under and what the desk reads its nesting from.
+/// Only what is drawn is the last part of it, under the folder the rest of
+/// the path names.
+///
+/// Renaming the inner one is where a name and a path come apart: the field
+/// holds `Winter` alone, so what it saves has to go back under `Gigs` rather
+/// than become a folder of its own at the top.
+#[tracing::instrument(skip_all)]
+pub async fn a_project_folder_is_made_inside_a_project_folder(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const NEW_FOLDER: &str = "[data-test='projects-new-folder-action']";
+    const NEW_FOLDER_FIELD: &str = "[data-test='projects-new-folder']";
+    const CREATE_FOLDER: &str = "[data-test='projects-create-folder']";
+    const FOLDER_ITEM: &str = "[data-test='projects-folder-item']";
+    const FOLDER_MENU: &str = "[data-test='projects-folder-menu']";
+    const RENAME_FOLDER: &str = "[data-test='projects-rename-folder']";
+    const FOLDER_NAME: &str = "[data-test='projects-folder-name']";
+    const GIGS: &str = "[data-folder='Gigs']";
+    const WINTER: &str = "[data-folder='Gigs/Winter']";
+    const SPRING: &str = "[data-folder='Gigs/Spring']";
+
+    // The control on Gigs' own heading, told apart from one on a folder
+    // drawn inside Gigs, which the same descendant selector would also take.
+    let gigs_add = format!("{GIGS} > .folder-heading [data-test='projects-folder-add']");
+    let winter_label = format!("{WINTER} > .folder-heading .folder-label");
+
+    one_lane(driver).await?;
+    save_project_as(driver, "Early set").await?;
+
+    open_projects(driver).await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
+    driver.wait_count(FOLDER_ITEM, 1).await?;
+
+    driver.find_one_by(NEW_FOLDER).await?.click().await?;
+    driver
+        .find_one_by(NEW_FOLDER_FIELD)
+        .await?
+        .send_keys("Gigs")
+        .await?;
+    driver.find_one_by(CREATE_FOLDER).await?.click().await?;
+    driver.wait_count(GIGS, 1).await?;
+
+    // A folder inside Gigs is asked for on Gigs, not from the window's own
+    // New folder, and the field that opens stands inside Gigs.
+    driver.find_one_by(&gigs_add).await?.click().await?;
+    driver
+        .wait_count(&format!("{GIGS} {NEW_FOLDER_FIELD}"), 1)
+        .await?;
+    driver
+        .find_one_by(NEW_FOLDER_FIELD)
+        .await?
+        .send_keys("Winter")
+        .await?;
+    driver.find_one_by(CREATE_FOLDER).await?.click().await?;
+
+    // One name was typed and the whole path was stored: nothing called
+    // Winter stands at the top.
+    driver.wait_count(WINTER, 1).await?;
+    driver.wait_count("[data-folder='Winter']", 0).await?;
+
+    // Drawn inside Gigs, which is what indents it, and under the last part
+    // of its name rather than the path it is stored under.
+    driver.wait_count(&format!("{GIGS} {WINTER}"), 1).await?;
+    driver.wait_texts(&winter_label, ["Winter"]).await?;
+
+    // The desk's, like any other folder: still there, and still inside Gigs,
+    // when the window is opened again.
+    close_projects(driver).await?;
+    open_projects(driver).await?;
+    driver.wait_count(&format!("{GIGS} {WINTER}"), 1).await?;
+
+    driver
+        .press_nth(&format!("{WINTER} {FOLDER_MENU}"), 0)
+        .await?;
+    driver.press_nth(RENAME_FOLDER, 0).await?;
+    driver
+        .wait_count(&format!("{WINTER} {FOLDER_NAME}"), 1)
+        .await?;
+
+    let field = driver.find_one_by(FOLDER_NAME).await?;
+    ensure!(
+        field.value().await? == "Winter",
+        "the rename field holds the path rather than the folder's own name"
+    );
+
+    field.clear().await?;
+    field.send_keys("Spring").await?;
+    driver.press_key(Key::Enter).await?;
+    driver.wait_count(&format!("{GIGS} {SPRING}"), 1).await?;
+    driver.wait_count("[data-folder='Spring']", 0).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **The projects window answers the keyboard the way a file manager
 /// does.** The arrow keys walk the projects and the folder headings, Home and
 /// End go to either end, Left goes up to a project's folder and Left and

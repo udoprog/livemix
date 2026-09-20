@@ -648,6 +648,7 @@ e2e::harness! {
         a_new_project_clears_the_timeline_after_a_warning,
         projects_are_filed_in_folders,
         an_empty_project_folder_is_kept_by_the_desk,
+        a_project_folder_is_made_inside_a_project_folder,
         projects_answer_the_keyboard_like_a_file_manager,
         several_projects_are_selected_and_acted_on_together,
         the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_one,
