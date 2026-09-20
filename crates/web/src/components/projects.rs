@@ -18,8 +18,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::folders::{
     EXPLORER_VERSION, ExplorerNav, ExplorerState, Folder, FolderEditor, FolderMenu, Selection,
-    carried, explorer_key, folder_leaf, move_to_rows, nearest_folder, parent_folder, uncarried,
-    valid_folder_name,
+    carried, explorer_child_label, explorer_children, explorer_key, folder_leaf, move_to_rows,
+    nearest_folder, parent_folder, uncarried, valid_folder_name,
 };
 use crate::components::library_names::sibling_folder;
 use crate::components::name_editor::NameEditor;
@@ -628,10 +628,8 @@ impl Projects {
             .filter(|p| p.folder == folder)
             .collect::<Vec<_>>();
 
-        let inside = self
-            .folders
-            .iter()
-            .filter(|other| parent_folder(other) == folder)
+        let inside = explorer_children(&folder, &self.folders)
+            .into_iter()
             .cloned()
             .collect::<Vec<_>>();
 
@@ -672,7 +670,7 @@ impl Projects {
             >
                 {for adding}
                 {for inside.into_iter().map(|child| {
-                    let label = folder_leaf(&child).to_owned();
+                    let label = explorer_child_label(&folder, &child).to_owned();
                     let open = child.clone();
                     let menu = child.clone();
                     let add = child.clone();

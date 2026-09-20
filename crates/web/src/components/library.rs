@@ -18,8 +18,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::folders::{
     EXPLORER_VERSION, ExplorerNav, ExplorerState, Folder, FolderEditor, FolderMenu, Selection,
-    carried, explorer_key, folder_names, move_to_rows, nearest_folder, parent_folder, uncarried,
-    valid_folder_name,
+    carried, explorer_child_label, explorer_children, explorer_key, folder_names, move_to_rows,
+    nearest_folder, parent_folder, uncarried, valid_folder_name,
 };
 use crate::components::library_activity::{ImportActivity, operation_label, outcome_text};
 use crate::components::library_names::{
@@ -1736,9 +1736,8 @@ impl Library {
             .copied()
             .filter(|pending| pending.folder == folder)
             .collect::<Vec<_>>();
-        let inside = all
-            .iter()
-            .filter(|other| parent_folder(other) == folder)
+        let inside = explorer_children(&folder, all)
+            .into_iter()
             .cloned()
             .collect::<Vec<_>>();
         let count = recordings.len() + pending.len();
@@ -1786,7 +1785,7 @@ impl Library {
             >
                 {for adding}
                 {for inside.into_iter().map(|child| {
-                    let label = child.rsplit_once('/').map_or(child.as_str(), |(_, leaf)| leaf).to_owned();
+                    let label = explorer_child_label(&folder, &child).to_owned();
                     let open = child.clone();
                     let menu = child.clone();
                     let add = child.clone();

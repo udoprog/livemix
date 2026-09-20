@@ -142,6 +142,21 @@ pub(crate) fn nearest_folder(folder: &str, folders: &[String]) -> String {
     }
 }
 
+/// Keep paths with missing intermediate folders reachable from their nearest parent.
+pub(crate) fn explorer_children<'a>(folder: &str, folders: &'a [String]) -> Vec<&'a String> {
+    folders
+        .iter()
+        .filter(|child| nearest_folder(parent_folder(child), folders) == folder)
+        .collect()
+}
+
+pub(crate) fn explorer_child_label<'a>(folder: &str, child: &'a str) -> &'a str {
+    child
+        .strip_prefix(folder)
+        .unwrap_or(child)
+        .trim_start_matches('/')
+}
+
 /// Every folder name in use, once each and in order, leaving out the unfiled
 /// one: what is filed plus the folders somebody made and has not filed
 /// anything in yet.
@@ -749,6 +764,15 @@ mod tests {
         state.version += 1;
         assert!(ExplorerState::decode(&api::value_of(&state).unwrap()).is_none());
         assert!(ExplorerState::decode(&api::value_of(&"invalid").unwrap()).is_none());
+    }
+
+    #[test]
+    fn nested_paths_without_intermediate_rows_remain_reachable() {
+        let folders = ["Gigs/Winter", "Tours", "Tours/Summer/Shows"].map(String::from);
+        assert_eq!(explorer_children("", &folders), [&folders[0], &folders[1]]);
+        assert_eq!(explorer_children("Tours", &folders), [&folders[2]]);
+        assert_eq!(explorer_child_label("", &folders[0]), "Gigs/Winter");
+        assert_eq!(explorer_child_label("Tours", &folders[2]), "Summer/Shows");
     }
 
     #[test]
