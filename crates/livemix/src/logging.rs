@@ -705,3 +705,90 @@ mod tests {
         assert_eq!(bare.finish(), "port=7 channel=1");
     }
 }
+
+/// The log one application exposes to its clients. Production feeds this from
+/// tracing; a confined desk may instead own an in-memory source.
+pub trait Log: Send + Sync {
+    fn directory(&self) -> Option<PathBuf>;
+    fn set_level(&self, level: Option<api::LogLevel>);
+    fn since(&self, after: u64) -> api::LogsResponse;
+    fn client_error(&self, message: &str) -> u64;
+}
+
+/// The process tracing collector, kept behind [`Log`] for the ordinary app.
+struct Tracing;
+
+impl Log for Tracing {
+    fn directory(&self) -> Option<PathBuf> { directory() }
+    fn set_level(&self, level: Option<api::LogLevel>) { set_level(level) }
+    fn since(&self, after: u64) -> api::LogsResponse { since(after) }
+    fn client_error(&self, message: &str) -> u64 { client_error(message) }
+}
+
+/// The production source, which continues to write through the installed
+/// tracing subscriber and its file/terminal sinks.
+pub fn tracing() -> std::sync::Arc<dyn Log> {
+    std::sync::Arc::new(Tracing)
+}
+
+/// An application-owned log source for a confined desk.
+pub struct Memory {
+    ring: Recent,
+    level: SyncMutex<api::LogLevel>,
+    directory: PathBuf,
+}
+
+impl Memory {
+    /// Start an isolated source at the ordinary INFO threshold.
+    pub fn new() -> Self {
+        Self {
+            ring: Recent::new(),
+            level: SyncMutex::new(api::LogLevel::Info),
+            directory: PathBuf::from("/livemix-logs"),
+        }
+    }
+
+    /// Put one deterministic fixture line in this source. Filtered lines have
+    /// no sequence because they never reached the client-visible ring.
+    pub fn record(&self, level: api::LogLevel, target: &str, message: &str) -> Option<u64> {
+        if level > *self.level.lock() {
+            return None;
+        }
+        Some(self.ring.push(now_ms(), level, target, message.to_owned()))
+    }
+}
+
+impl Default for Memory {
+    fn default() -> Self { Self::new() }
+}
+
+impl Log for Memory {
+    fn directory(&self) -> Option<PathBuf> { Some(self.directory.clone()) }
+    fn set_level(&self, level: Option<api::LogLevel>) {
+        *self.level.lock() = level.unwrap_or(api::LogLevel::Info);
+    }
+    fn since(&self, after: u64) -> api::LogsResponse { self.ring.since(after) }
+    fn client_error(&self, message: &str) -> u64 {
+        self.record(api::LogLevel::Error, "web", message).expect("errors pass every log level")
+    }
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::{Log, Memory};
+
+    #[test]
+    fn memories_keep_their_lines_levels_and_error_sequences_apart() {
+        let left = Memory::new();
+        let right = Memory::new();
+        assert_eq!(left.record(api::LogLevel::Info, "left", "one"), Some(1));
+        assert!(right.since(0).entries.is_empty());
+
+        left.set_level(Some(api::LogLevel::Warn));
+        assert_eq!(left.record(api::LogLevel::Info, "left", "quiet"), None);
+        assert_eq!(right.record(api::LogLevel::Info, "right", "two"), Some(1));
+        assert_eq!(left.client_error("broken"), 2);
+        assert_eq!(right.since(0).entries[0].target, "right");
+        assert_eq!(left.since(0).entries[1].message, "broken");
+    }
+}
