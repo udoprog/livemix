@@ -1,4 +1,8 @@
 //! The window that shows what the server has been logging.
+//!
+//! Entries are explicit fixtures in this desk's injected log source. These
+//! tests cover the browser and server log contract, independently of diagnostic
+//! tracing capture, which has its own logging-module tests.
 
 use e2e::prelude::*;
 
@@ -77,7 +81,7 @@ async fn wait_lines(driver: &TestDriver, expected: &[&str]) -> Result<()> {
 #[tracing::instrument(skip_all)]
 pub async fn a_line_logged_while_the_window_is_open_arrives_in_it(
     driver: &mut TestDriver,
-    _: &mut Session,
+    session: &mut Session,
 ) -> Result<()> {
     const MARKER: &str = "e2e-log-arrives";
 
@@ -85,7 +89,11 @@ pub async fn a_line_logged_while_the_window_is_open_arrives_in_it(
 
     driver.wait_count(LOGS_EMPTY, 1).await?;
 
-    tracing::info!("{MARKER} a line the window has not seen yet");
+    _ = session.logs().record(
+        api::LogLevel::Info,
+        "e2e::logs",
+        &format!("{MARKER} a line the window has not seen yet"),
+    );
 
     wait_lines(driver, &[MARKER]).await?;
 
@@ -131,7 +139,7 @@ async fn wait_for_line(
 #[tracing::instrument(skip_all)]
 pub async fn the_level_reaches_the_server_and_is_remembered(
     driver: &mut TestDriver,
-    _: &mut Session,
+    session: &mut Session,
 ) -> Result<()> {
     const MARKER: &str = "e2e-log-level";
 
@@ -139,21 +147,33 @@ pub async fn the_level_reaches_the_server_and_is_remembered(
 
     open_logs(driver, MARKER).await?;
 
-    tracing::debug!(target: TARGET, "{MARKER} beneath the floor");
+    _ = session.logs().record(
+        api::LogLevel::Debug,
+        TARGET,
+        &format!("{MARKER} beneath the floor"),
+    );
     driver.wait_count(LOGS_EMPTY, 1).await?;
 
     choose_level(driver, LEVEL_DEBUG).await?;
 
     wait_for_line(driver, "over the floor", async || {
-        tracing::debug!(target: TARGET, "{MARKER} over the floor");
+        _ = session.logs().record(
+            api::LogLevel::Debug,
+            TARGET,
+            &format!("{MARKER} over the floor"),
+        );
         Ok(())
     })
     .await?;
 
     driver.wait_count(LEVEL_COST, 1).await?;
 
-    tracing::info!("{MARKER} ordinary");
-    tracing::warn!("{MARKER} trouble");
+    _ = session
+        .logs()
+        .record(api::LogLevel::Info, TARGET, &format!("{MARKER} ordinary"));
+    _ = session
+        .logs()
+        .record(api::LogLevel::Warn, TARGET, &format!("{MARKER} trouble"));
 
     wait_for_line(driver, "ordinary", async || Ok(())).await?;
     wait_for_line(driver, "trouble", async || Ok(())).await?;
@@ -193,11 +213,15 @@ pub async fn the_level_reaches_the_server_and_is_remembered(
 #[tracing::instrument(skip_all)]
 pub async fn a_search_is_taken_back_by_the_button_beside_it(
     driver: &mut TestDriver,
-    _: &mut Session,
+    session: &mut Session,
 ) -> Result<()> {
     const MARKER: &str = "e2e-log-search";
 
-    tracing::info!("{MARKER} the one line this test is about");
+    _ = session.logs().record(
+        api::LogLevel::Info,
+        "e2e::logs",
+        &format!("{MARKER} the one line this test is about"),
+    );
 
     open_logs(driver, MARKER).await?;
     wait_lines(driver, &[MARKER]).await?;
@@ -237,7 +261,7 @@ const LONG_TARGET: &str = "livemix::e2e_log_wrap::a_part_with_a_long_name";
 #[tracing::instrument(skip_all)]
 pub async fn a_long_line_wraps_rather_than_running_off_the_side(
     driver: &mut TestDriver,
-    _: &mut Session,
+    session: &mut Session,
 ) -> Result<()> {
     const MARKER: &str = "e2e-log-wrap";
 
@@ -248,13 +272,19 @@ pub async fn a_long_line_wraps_rather_than_running_off_the_side(
     open_logs(driver, MARKER).await?;
     driver.wait_count(LOGS_EMPTY, 1).await?;
 
-    tracing::info!("{MARKER} short");
+    _ = session
+        .logs()
+        .record(api::LogLevel::Info, "e2e::logs", &format!("{MARKER} short"));
     wait_lines(driver, &["short"]).await?;
 
     let lines = driver.find_all(By::Css(INFO_LINE)).await?;
     let short = lines[0].prop("offsetHeight").await?.parse::<f64>()?;
 
-    tracing::info!(target: LONG_TARGET, "{MARKER} {LONG_MESSAGE}");
+    _ = session.logs().record(
+        api::LogLevel::Info,
+        LONG_TARGET,
+        &format!("{MARKER} {LONG_MESSAGE}"),
+    );
     wait_lines(driver, &["short", "unbroken"]).await?;
 
     driver.snapshot("logs-long-line").await?;

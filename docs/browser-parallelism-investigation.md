@@ -138,11 +138,11 @@ still at the pulse floor. Named candidate checks passed:
 
 ## Shared logging boundary
 
-The e2e desks isolate their databases, ports, profiles, downloads, and process
-sandboxes, but not every test input is per desk. Session applications run in the
-harness process, and the logging collector's `RECENT`/`RELOAD` state is process
-global. Every Logs viewer consequently observes the same rotating 2,000-line
-ring and filter. This is a distinct shared-state boundary: it may add unrelated
+The original e2e desks isolated their databases, ports, profiles, downloads,
+and process sandboxes, but not their logging input. Session applications run
+in the harness process, and the tracing collector's `RECENT`/`RELOAD` state is
+process global. Every Logs viewer consequently observed the same rotating
+2,000-line ring and filter. This is a distinct shared-state boundary: it may add unrelated
 rows or change the enabled level under concurrent Logs tests, so it is recorded
 rather than attributed to browser memory. Reading that updating viewer through
 sequential WebDriver element handles creates a stale-reference window. The
@@ -159,23 +159,28 @@ stable (27.32 GiB peak summed RSS, 37.93 GiB minimum available). Commit
 
 ## Logs condition
 
-The named Logs test fails even at parallel 1 under inherited `RUST_LOG=warn`.
-Its fixture writes an `INFO` marker, while the log collector honours
+The original named Logs test failed even at parallel 1 under inherited
+`RUST_LOG=warn`. Its fixture wrote an `INFO` marker, while the log collector honours
 `RUST_LOG`; the marker is consequently not collected. With `RUST_LOG` unset,
 the same named test passed in session `20260920-233734-open-pedal-f0fc` in
-1.93 seconds. No production logging behavior was changed. Final suite commands
-for this investigation explicitly unset `RUST_LOG`.
+1.93 seconds. This was a fixture dependency on terminal logging policy, not a
+concurrency limit. Instance-owned fixtures now insert entries directly and
+default to INFO independently of `RUST_LOG`. Production logging still uses the
+tracing adapter; browser tests no longer install or observe its global collector.
 
 ## Resource conclusion
 
 The original full 641-test, 16-way run reached the 8 GiB available-memory
 guard after 23.82 seconds. The run's sampled peaks were 57.47 GiB summed
 descendant RSS, 195 processes, 4783 threads and 91% CPU, with swap growth. It was
-stopped gracefully: 140 passed, 14 failed, and 487 were not run in session
+sent SIGINT: 140 passed, 14 failed, and 487 were not run in session
 `20260920-232937-quick-lane-0fcc`; no test was cut short. The 14 failures were
 raw-settings 5-second selectors and blank/missing `page-mix` waits at browser
-history 7--12. Repeating that failure set in fresh runs at 1 and 16 passed,
-which supports retained browser documents as the resource-sensitive mechanism.
+history 7--12. Repeating that failure set in fresh runs at 1 and 16 passed.
+However, the later interruption experiment below reproduced this class of
+failure because each test desk also handled SIGINT. The 14 post-guard failures
+therefore cannot establish that memory pressure caused their timeouts. The
+measured memory growth before the signal remains valid.
 
 The controlled candidate full-16 run used the same debug frontend and inherited
 `RUST_LOG=warn` setting. It completed in 144.06 seconds without invoking the
@@ -184,23 +189,42 @@ RSS, 37.78 GiB minimum available memory, 197 processes, and 4702 threads.
 Swap remained about 86 MiB. Its session is
 `20260920-233934-round-note-f939`, with sampler outputs at
 `/tmp/livemix-3d05b2ae/full-p16-fresh-tab.{log,json}`. The two failures were
-the known filtered INFO marker and one unsubstantiated stale-element result;
-the latter is preserved for the final run rather than receiving a speculative
-retry. The contrast with the original guarded run supports browser-session
-history retention as the resource-sensitive cause; it does not establish a
-specific retained allocation.
+the known filtered INFO marker and a stale-element result. The subsequent
+integrated runs above isolated the shared-log problem. The memory comparison
+supports closing previous browser contexts to bound memory growth; it does not
+identify a specific retained allocation or prove the original timeouts were
+caused by that memory.
 
 Lowering parallelism and a blanket timeout increase are not the remediation:
 they leave the retained-document growth and the independently diagnosed scale,
 presentation, and inherited-log-filter conditions in place.
 
-## Logging execution phase
+## Instance-owned logging
 
-The five tests registered with `Setup::process_logging` now form a final
-single-worker phase. The harness drains and closes every independent test
-worker before starting that phase, while preserving one session, result count,
-and requested parallelism for the other tests. If the run is interrupted during
-the independent phase, it records the logging tests as not run and does not
-start their phase. This is deliberately limited to the process-global logging
-collector; it does not serialize browser tests generally or alter their
-timeouts.
+The application depends on a `logging::Log` source for its directory, level,
+entries, and client-error sequence. The production adapter uses the installed
+tracing collector. Each browser test session instead owns a `logging::Memory`
+source, retains it across server restarts, and inserts known entries directly.
+The server's log API and level updates use that same injected source.
+
+This follows the existing storage indirection: tests observe their desk's
+explicit dependency, not messages another concurrently running desk or browser
+driver happened to trace. All browser tests, including Logs, remain eligible
+for the requested parallelism; there is no special serial execution phase.
+
+## Interruption and the memory-guard limitation
+
+A controlled SIGINT run exposed a separate lifecycle problem. The harness
+stopped admitting tests and allowed active tests to finish, but every test
+`Application` also handled Ctrl-C and shut its server down immediately. Session
+`20260921-000732-near-bus-9e2c` recorded 13 passed, seven failed, and 621 not run.
+This explains why the original guard-triggered failures are not independent
+proof of a memory-induced failure.
+
+Test applications now leave Ctrl-C to their hosting runner and stop through
+their explicit shutdown future. The ordinary application still handles Ctrl-C.
+The same real interruption check then completed 19 active tests successfully,
+with zero failures and 622 not run, in session
+`20260921-001012-clear-reel-811a`. The shared result was marked incomplete and
+no active test was cut short. That check was made before removing the logging
+phase; final validation also exercises interruption with the ordinary scheduler.

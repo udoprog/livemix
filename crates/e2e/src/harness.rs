@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::future::Future;
 use std::io::Write as _;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -39,9 +39,6 @@ pub struct Setup {
     pub midi: bool,
     pub mcu: bool,
     pub mapped: bool,
-    /// Observes the process-global logging collector and must run after desks
-    /// that can write to it have stopped.
-    pub process_logging: bool,
     pub peer: bool,
     pub retired: bool,
 }
@@ -236,7 +233,6 @@ impl Suite {
         _ = tracing_subscriber::fmt()
             .with_max_level(LevelFilter::TRACE)
             .finish()
-            .with(livemix::logging::collector())
             .with(livemix::logging::filter())
             .try_init();
 
@@ -266,9 +262,8 @@ error: {error:?}"
     }
 }
 
-/// Run `tests`, at most [`Options::parallel`] independent tests at once, then
-/// the ones that observe process-global logging, reporting every result in one
-/// session.
+/// Run `tests`, at most [`Options::parallel`] of them at once, reporting each as
+/// it finishes.
 async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
     let started = Instant::now();
     let total = tests.len();
@@ -281,7 +276,7 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
         session.name
     );
 
-    let (logging, independent) = split_logging(tests);
+    let queue = Rc::new(RefCell::new(VecDeque::from(tests)));
     let report = Rc::new(RefCell::new(Report::new(session)));
     let cancel = Rc::new(Cancel::default());
 
@@ -291,29 +286,31 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
         0 => None,
         seconds => Some(Duration::from_secs(u64::from(seconds))),
     };
-    let mut interrupt: Pin<Box<dyn Future<Output = Result<()>>>> = Box::pin(interrupted()?);
 
-    drive_phase(
-        independent,
-        options.parallel,
-        report.clone(),
-        cancel.clone(),
-        grace,
-        limit,
-        &mut interrupt,
-    )
-    .await?;
-    if !cancel.stopped() {
-        drive_phase(
-            logging,
-            1,
-            report.clone(),
-            cancel.clone(),
-            grace,
-            limit,
-            &mut interrupt,
-        )
-        .await?;
+    let mut workers = (0..usize::from(options.parallel).min(total.max(1)))
+        .map(|_| worker(queue.clone(), report.clone(), cancel.clone(), grace, limit))
+        .collect::<FuturesUnordered<_>>();
+
+    let mut interrupt = pin!(interrupted()?);
+
+    loop {
+        tokio::select! {
+            result = workers.next() => match result {
+                Some(result) => result?,
+                None => break,
+            },
+            result = &mut interrupt, if !cancel.stopped() => {
+                result?;
+
+                println!(
+                    "\ninterrupted: finishing what is running, then saving the session \
+                     (giving it {}s)",
+                    options.grace
+                );
+
+                cancel.stop();
+            }
+        }
     }
 
     let Report {
@@ -343,6 +340,7 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
 
             println!();
         }
+
         println!("failures:");
 
         for (name, _) in &failures {
@@ -360,6 +358,7 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
         failures.len(),
         elapsed.as_secs_f64()
     );
+
     // After the count and before the session's name, so a run read from the
     // bottom answers "did it pass" first and "what is getting slow" second.
     // `--list` returned long before this, so nothing here reaches a listing.
@@ -385,48 +384,6 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
     }
 
     Ok(ok)
-}
-
-/// Split the explicit process-global logging observers from ordinary desk tests.
-fn split_logging(tests: Vec<Test>) -> (Vec<Test>, Vec<Test>) {
-    tests
-        .into_iter()
-        .partition(|test| test.setup.process_logging)
-}
-
-/// Drive one phase. The logging phase has one worker and begins only after the
-/// independent phase has joined every worker, so its shared collector cannot be
-/// changed by another desk.
-async fn drive_phase(
-    tests: Vec<Test>,
-    parallel: u16,
-    report: Rc<RefCell<Report>>,
-    cancel: Rc<Cancel>,
-    grace: Duration,
-    limit: Option<Duration>,
-    interrupt: &mut Pin<Box<dyn Future<Output = Result<()>>>>,
-) -> Result<()> {
-    let queue = Rc::new(RefCell::new(VecDeque::from(tests)));
-    let total = queue.borrow().len();
-    let mut workers = (0..usize::from(parallel).min(total))
-        .map(|_| worker(queue.clone(), report.clone(), cancel.clone(), grace, limit))
-        .collect::<FuturesUnordered<_>>();
-
-    loop {
-        tokio::select! {
-            result = workers.next() => match result {
-                Some(result) => result?,
-                None => break,
-            },
-            result = interrupt.as_mut(), if !cancel.stopped() => {
-                result?;
-                println!("\ninterrupted: finishing what is running, then saving the session \
-                     (giving it {}s)", grace.as_secs());
-                cancel.stop();
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Resolves on the first signal that asks this run to stop while leaving what

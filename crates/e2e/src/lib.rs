@@ -2889,10 +2889,16 @@ pub struct Session {
     /// corrupt a take that was imported cleanly and prove what plays or
     /// rebuilds against a file that fails to read.
     storage: std::sync::Arc<livemix::storage::Memory>,
+    logs: std::sync::Arc<livemix::logging::Memory>,
     internal_audio: bool,
     fixtures: std::sync::OnceLock<tempfile::TempDir>,
     peer: Option<Box<Session>>,
-    stopped_peer: Option<(u16, livemix::Db, bool)>,
+    stopped_peer: Option<(
+        u16,
+        livemix::Db,
+        bool,
+        std::sync::Arc<livemix::logging::Memory>,
+    )>,
     /// Lets a scenario hold back the *next* connection's own ports and buses
     /// -- see [`Self::defer_next_channels`].
     channels: livemix::DeferrableChannels,
@@ -2933,12 +2939,14 @@ impl Session {
 
         let protocol_version = Some(api::PROTOCOL_VERSION);
         let protocol_probe = false;
+        let logs = std::sync::Arc::new(livemix::logging::Memory::new());
         let (tx, app, midi, storage, channels) = Self::spawn(
             listener,
             db.clone(),
             setup,
             protocol_version,
             protocol_probe,
+            logs.clone(),
         );
 
         Ok(Self {
@@ -2948,6 +2956,7 @@ impl Session {
             port,
             db,
             storage,
+            logs,
             internal_audio: setup.internal_audio,
             fixtures: std::sync::OnceLock::new(),
             peer: peer.map(Box::new),
@@ -2966,6 +2975,7 @@ impl Session {
         setup: crate::harness::Setup,
         protocol_version: Option<u32>,
         protocol_probe: bool,
+        logs: std::sync::Arc<livemix::logging::Memory>,
     ) -> (
         oneshot::Sender<()>,
         JoinHandle<Result<livemix::Exit>>,
@@ -2990,6 +3000,7 @@ impl Session {
                 );
             }
         });
+        let app = app.with_logging(logs);
         let app = if setup.internal_audio {
             app.with_internal_audio()
         } else {
@@ -3385,7 +3396,12 @@ impl Session {
             return Ok(());
         };
 
-        self.stopped_peer = Some((peer.port, peer.db.clone(), peer.internal_audio));
+        self.stopped_peer = Some((
+            peer.port,
+            peer.db.clone(),
+            peer.internal_audio,
+            peer.logs.clone(),
+        ));
         Box::pin(peer.quit()).await
     }
 
@@ -3439,6 +3455,7 @@ impl Session {
             },
             self.protocol_version,
             self.protocol_probe,
+            self.logs.clone(),
         );
 
         self.tx = tx;
@@ -3452,7 +3469,7 @@ impl Session {
 
     /// Start the peer again, on the address and the database it had.
     pub async fn start_peer(&mut self) -> Result<()> {
-        let (port, db, internal_audio) = self
+        let (port, db, internal_audio, logs) = self
             .stopped_peer
             .take()
             .context("no peer has been stopped to start again")?;
@@ -3470,6 +3487,7 @@ impl Session {
             },
             Some(api::PROTOCOL_VERSION),
             false,
+            logs.clone(),
         );
 
         self.peer = Some(Box::new(Session {
@@ -3479,6 +3497,7 @@ impl Session {
             port,
             db,
             storage,
+            logs,
             internal_audio,
             fixtures: std::sync::OnceLock::new(),
             peer: None,
@@ -3504,6 +3523,12 @@ impl Session {
     /// refuses to let onto a lane in the first place.
     pub fn storage(&self) -> &livemix::storage::Memory {
         &self.storage
+    }
+
+    /// The desk's own log source, retained across a server restart. Fixtures
+    /// write known entries directly, independently of diagnostic tracing.
+    pub fn logs(&self) -> &livemix::logging::Memory {
+        &self.logs
     }
 
     /// **Hold back the next connection's own ports and buses**, so a page
