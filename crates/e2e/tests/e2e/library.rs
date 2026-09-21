@@ -1339,6 +1339,11 @@ pub async fn library_folders_use_explorer_navigation(
     driver
         .wait_count("[data-test='library-folder-item']", 2)
         .await?;
+    let id = driver
+        .find_one_by("[data-test='library-row']")
+        .await?
+        .attr("data-recording-id")
+        .await?;
     let recording = driver
         .find_first("[data-test='library-recording-playback']")
         .await?;
@@ -1400,11 +1405,6 @@ pub async fn library_folders_use_explorer_navigation(
     driver
         .wait_count("[data-test='library-content-match']", 1)
         .await?;
-    let id = driver
-        .find_one_by("[data-test='library-row']")
-        .await?
-        .attr("data-recording-id")
-        .await?;
     driver
         .find_one_by("[data-test='library-content-match']")
         .await?
@@ -1427,7 +1427,7 @@ pub async fn library_folders_use_explorer_navigation(
     driver
         .find_one_by("[data-test='library-folder-search']")
         .await?
-        .click()
+        .focus()
         .await?;
     driver
         .wait_count("[data-test='library-folder-matches']", 1)
