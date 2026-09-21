@@ -85,6 +85,19 @@ pub async fn library_folders_and_names_are_the_takes_folders_own(
     let recording = driver
         .find_one_by("[data-test='library-recording-playback']")
         .await?;
+    let folder = driver.find_one_by("[data-folder='Drums']").await?;
+    driver.drag_onto(&recording, &folder).await?;
+    driver.wait_count(LIBRARY_ROW, 0).await?;
+    driver
+        .press_nth(
+            "[data-folder='Drums'] [data-test='library-select-folder']",
+            0,
+        )
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+    let recording = driver
+        .find_one_by("[data-test='library-recording-playback']")
+        .await?;
     let folder = driver.find_one_by("[data-folder='Drums/Kit']").await?;
     driver.drag_onto(&recording, &folder).await?;
     wait_disk(
