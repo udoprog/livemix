@@ -3694,7 +3694,7 @@ pub async fn projects_explorer_state_reaches_other_clients(
         .await?;
     driver.wait_count(FOLDER_MATCH, 1).await?;
     driver.wait_count(CONTENT_MATCH, 2).await?;
-    driver.find_one_by(CONTENT_MATCH).await?.click().await?;
+    driver.find_first(CONTENT_MATCH).await?.click().await?;
     driver.wait_texts(PATH_PART, ["/", "Session"]).await?;
     driver.wait_count(SELECTED, 1).await?;
     driver.press_key_on(PROJECT_CARD, "Escape").await?;
