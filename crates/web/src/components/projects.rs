@@ -17,9 +17,10 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::folders::{
-    EXPLORER_VERSION, ExplorerNav, ExplorerState, Folder, FolderEditor, FolderMenu, Selection,
-    carried, explorer_child_label, explorer_children, explorer_key, folder_leaf, move_to_rows,
-    nearest_folder, parent_folder, uncarried, valid_folder_name,
+    EXPLORER_VERSION, ExplorerNav, ExplorerSearchChoice, ExplorerSearchContent, ExplorerState,
+    Folder, FolderEditor, FolderMenu, Selection, carried, explorer_child_label, explorer_children,
+    explorer_key, folder_leaf, move_to_rows, nearest_folder, parent_folder, uncarried,
+    valid_folder_name,
 };
 use crate::components::library_names::sibling_folder;
 use crate::components::name_editor::NameEditor;
@@ -72,6 +73,7 @@ pub(crate) enum Msg {
     Removed(ProjectId, api::ProjectResponse),
     Filed(ProjectId, api::ProjectResponse),
     ToggleFolder(String),
+    ChooseSearch(ExplorerSearchChoice),
     SetFolderSearch(String),
     ExplorerChanged(Change<api::ConfigKey>),
     FolderMenu(Option<(String, (f64, f64))>),
@@ -1032,6 +1034,35 @@ impl Component for Projects {
                 self.publish_explorer();
                 true
             }
+            Msg::ChooseSearch(choice) => {
+                match choice {
+                    ExplorerSearchChoice::Folder(folder) => {
+                        let folder = nearest_folder(&folder, &self.folders);
+                        if self.folder != folder {
+                            self.selection.clear();
+                        }
+                        self.folder = folder;
+                        self.publish_explorer();
+                    }
+                    ExplorerSearchChoice::Content(id) => {
+                        let Ok(id) = id.parse::<ProjectId>() else {
+                            return false;
+                        };
+                        let Some(project) = self
+                            .projects
+                            .iter()
+                            .find(|project| project.project_id == id)
+                        else {
+                            return false;
+                        };
+                        self.folder = project.folder.clone();
+                        self.selection.only(id);
+                        self.follow = Some(id);
+                        self.publish_explorer();
+                    }
+                }
+                true
+            }
             Msg::SetFolderSearch(search) => {
                 self.folder_search = search;
                 self.publish_explorer();
@@ -1225,7 +1256,7 @@ impl Component for Projects {
                             <icon name="x-mark" />
                         </button>
                     </header>
-                    <ExplorerNav test="projects" folder={self.folder.clone()} search={self.folder_search.clone()} folders={self.folders.clone()} onopen={link.callback(Msg::ToggleFolder)} onsearch={link.callback(Msg::SetFolderSearch)} />
+                    <ExplorerNav test="projects" folder={self.folder.clone()} search={self.folder_search.clone()} folders={self.folders.clone()} contents={self.projects.iter().map(|project| ExplorerSearchContent { id: project.project_id.to_string(), name: self.title(project), search: self.title(project), folder: project.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
                     <div class="projects-list" data-test="projects-list" data-rows="" onkeydown={onlistkey}>
                         if self.failed {
                             <p class="folder-empty" role="alert" data-test="projects-failed">{self.l10n.text("projects-load-failed")}</p>

@@ -65,15 +65,34 @@ pub(crate) struct ExplorerNavProps {
     pub(crate) folder: AttrValue,
     pub(crate) search: AttrValue,
     pub(crate) folders: Vec<String>,
+    pub(crate) contents: Vec<ExplorerSearchContent>,
     pub(crate) onopen: Callback<String>,
+    pub(crate) onchoose: Callback<ExplorerSearchChoice>,
     pub(crate) onsearch: Callback<String>,
 }
 
-/// A filesystem-style path, parent affordance, and folder finder shared by
-/// the Library and Projects hosts.
+/// An item that can be found from either filesystem explorer.  The host owns
+/// its identity; this shared view only filters it and returns that identity.
+#[derive(Clone, PartialEq)]
+pub(crate) struct ExplorerSearchContent {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) search: String,
+    pub(crate) folder: String,
+}
+
+#[derive(Clone, PartialEq)]
+pub(crate) enum ExplorerSearchChoice {
+    Folder(String),
+    Content(String),
+}
+
+/// A filesystem-style path, parent affordance, and file finder shared by the
+/// Library and Projects hosts.
 #[function_component]
 pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
     let l10n = use_ctx::<L10n>();
+    let matches_open = use_state(|| true);
     let test = &props.test;
     let mut path = vec![(String::new(), AttrValue::from("/"))];
     let mut built = String::new();
@@ -89,22 +108,36 @@ pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
         .rsplit_once('/')
         .map_or(String::new(), |(parent, _)| parent.to_owned());
     let needle = props.search.to_lowercase();
-    let matches = props
+    let folders = props
         .folders
         .iter()
         .filter(|folder| folder.to_lowercase().contains(&needle))
         .cloned()
         .collect::<Vec<_>>();
+    let contents = props
+        .contents
+        .iter()
+        .filter(|content| content.search.to_lowercase().contains(&needle))
+        .cloned()
+        .collect::<Vec<_>>();
+    let empty = folders.is_empty() && contents.is_empty();
     html! {
         <div class="explorer-nav" data-test={format!("{test}-explorer")}>
             <button type="button" class="btn" data-test={format!("{test}-parent")} disabled={props.folder.is_empty()} title={l10n.text("folder-parent")} aria-label={l10n.text("folder-parent")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(parent.clone())) }}><icon name="arrow-left" /></button>
             <nav class="explorer-path" aria-label={l10n.text("folder-path")} data-test={format!("{test}-path")}>
                 {for path.into_iter().map(|(folder, label)| html! { <button type="button" class="btn explorer-path-part" data-test={format!("{test}-path-part")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(folder.clone())) }}>{label}</button> })}
             </nav>
-            <input class="explorer-search" data-test={format!("{test}-folder-search")} type="search" placeholder={l10n.text("folder-search")} aria-label={l10n.text("folder-search")} value={props.search.clone()} oninput={{ let onsearch = props.onsearch.clone(); Callback::from(move |event: InputEvent| onsearch.emit(event.target_unchecked_into::<web_sys::HtmlInputElement>().value())) }} />
-            if !props.search.is_empty() {
+            <span class="segmented explorer-search">
+                <input class="input-text fill" data-test={format!("{test}-folder-search")} type="search" placeholder={l10n.text("folder-search")} aria-label={l10n.text("folder-search")} value={props.search.clone()} onclick={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} oninput={{ let onsearch = props.onsearch.clone(); let matches_open = matches_open.clone(); Callback::from(move |event: InputEvent| { matches_open.set(true); onsearch.emit(event.target_unchecked_into::<web_sys::HtmlInputElement>().value()); }) }} onkeydown={{ let onsearch = props.onsearch.clone(); Callback::from(move |event: KeyboardEvent| if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); onsearch.emit(String::new()); }) }} />
+                <button type="button" class={classes!("btn", props.search.is_empty().then_some("disabled"))} data-test={format!("{test}-folder-search-clear")} disabled={props.search.is_empty()} title={l10n.text("folder-search-clear")} aria-label={l10n.text("folder-search-clear")} onclick={{ let onsearch = props.onsearch.clone(); Callback::from(move |_| onsearch.emit(String::new())) }}><icon name="backspace" /></button>
+            </span>
+            if !props.search.is_empty() && *matches_open {
                 <div class="explorer-matches" data-test={format!("{test}-folder-matches")}>
-                    {for matches.into_iter().map(|folder| { let choice = folder.clone(); html! { <button type="button" class="btn" data-test={format!("{test}-folder-match")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(choice.clone())) }}>{folder}</button> } })}
+                    {for folders.into_iter().map(|folder| { let choice = folder.clone(); html! { <button type="button" class="btn explorer-match" data-test={format!("{test}-folder-match")} onclick={{ let onchoose = props.onchoose.clone(); let matches_open = matches_open.clone(); Callback::from(move |_| { matches_open.set(false); onchoose.emit(ExplorerSearchChoice::Folder(choice.clone())); }) }}><span class="explorer-match-name">{folder}</span></button> } })}
+                    {for contents.into_iter().map(|content| { let id = content.id.clone(); let folder = if content.folder.is_empty() { "/".to_owned() } else { content.folder.clone() }; html! { <button type="button" class="btn explorer-match" data-test={format!("{test}-content-match")} onclick={{ let onchoose = props.onchoose.clone(); let matches_open = matches_open.clone(); Callback::from(move |_| { matches_open.set(false); onchoose.emit(ExplorerSearchChoice::Content(id.clone())); }) }}><span class="explorer-match-name">{content.name}</span><span class="explorer-match-path">{folder}</span></button> } })}
+                    if empty {
+                        <p class="explorer-search-empty" data-test={format!("{test}-search-empty")}>{l10n.text("folder-search-empty")}</p>
+                    }
                 </div>
             }
         </div>

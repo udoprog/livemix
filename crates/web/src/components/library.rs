@@ -17,9 +17,10 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::folders::{
-    EXPLORER_VERSION, ExplorerNav, ExplorerState, Folder, FolderEditor, FolderMenu, Selection,
-    carried, explorer_child_label, explorer_children, explorer_key, folder_names, move_to_rows,
-    nearest_folder, parent_folder, uncarried, valid_folder_name,
+    EXPLORER_VERSION, ExplorerNav, ExplorerSearchChoice, ExplorerSearchContent, ExplorerState,
+    Folder, FolderEditor, FolderMenu, Selection, carried, explorer_child_label, explorer_children,
+    explorer_key, folder_names, move_to_rows, nearest_folder, parent_folder, uncarried,
+    valid_folder_name,
 };
 use crate::components::library_activity::{ImportActivity, operation_label, outcome_text};
 use crate::components::library_names::{
@@ -115,6 +116,7 @@ pub(crate) enum Msg {
     CommitRename,
     SetFolder(RecordingId, String),
     ToggleFolder(String),
+    ChooseSearch(ExplorerSearchChoice),
     SetFolderSearch(String),
     ExplorerChanged(Change<api::ConfigKey>),
     FolderMenu(Option<(String, (f64, f64))>),
@@ -470,6 +472,38 @@ impl Library {
         self.filter = folder;
         self.row_limit = ROWS_FIRST;
         self.publish_explorer();
+    }
+
+    /// Open a search result with its row already drawn, including a recording
+    /// past the initial deferred page.
+    fn choose_search(&mut self, choice: ExplorerSearchChoice) {
+        match choice {
+            ExplorerSearchChoice::Folder(folder) => self.open_folder(folder),
+            ExplorerSearchChoice::Content(id) => {
+                let Ok(id) = id.parse::<RecordingId>() else {
+                    return;
+                };
+                let Some(folder) = self
+                    .recordings
+                    .iter()
+                    .find(|recording| recording.recording_id == id)
+                    .map(|recording| recording.folder.clone())
+                else {
+                    return;
+                };
+                let position = self
+                    .recordings
+                    .iter()
+                    .filter(|recording| recording.folder == folder)
+                    .position(|recording| recording.recording_id == id)
+                    .unwrap_or_default();
+                self.filter = folder;
+                self.row_limit = self.row_limit.max(position.saturating_add(1));
+                self.selection.only(id);
+                self.follow = Some(id);
+                self.publish_explorer();
+            }
+        }
     }
     fn ask(&mut self, ctx: &Context<Self>) {
         self.loading = true;
@@ -2649,6 +2683,10 @@ impl Component for Library {
                 self.open_folder(folder);
                 true
             }
+            Msg::ChooseSearch(choice) => {
+                self.choose_search(choice);
+                true
+            }
             Msg::SetFolderSearch(search) => {
                 self.folder_search = search;
                 self.publish_explorer();
@@ -3360,7 +3398,7 @@ impl Component for Library {
                 {self.command_bar(ctx)}
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
-                <ExplorerNav test="library" folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} onopen={link.callback(Msg::ToggleFolder)} onsearch={link.callback(Msg::SetFolderSearch)} />
+                <ExplorerNav test="library" folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: if recording.name.is_empty() { recording.file.clone() } else { recording.name.clone() }, search: format!("{} {}", recording.name, recording.file), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
                 <div class="library-list">
                     if let Some(problem) = &self.import_problem {
                         <div class="library-import-alert">

@@ -1319,11 +1319,14 @@ pub async fn library_logical_folders_can_be_managed(
 #[tracing::instrument(skip_all)]
 pub async fn library_folders_use_explorer_navigation(
     driver: &mut TestDriver,
-    _: &mut Session,
+    session: &mut Session,
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    let wav = session.write_wav("session recording.wav", 44_100, 32)?;
+    driver.library_import(&wav.display().to_string()).await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
     driver
         .library_file_command("[data-test='library-new-folder-action']")
         .await?;
@@ -1336,6 +1339,12 @@ pub async fn library_folders_use_explorer_navigation(
     driver
         .wait_count("[data-test='library-folder-item']", 2)
         .await?;
+    let recording = driver
+        .find_first("[data-test='library-recording-playback']")
+        .await?;
+    let folder = driver.find_one_by("[data-folder='Session one']").await?;
+    driver.drag_onto(&recording, &folder).await?;
+    driver.wait_count("[data-test='library-row']", 0).await?;
     driver
         .press_nth(
             "[data-folder='Session one'] [data-test='library-select-folder']",
@@ -1344,6 +1353,21 @@ pub async fn library_folders_use_explorer_navigation(
         .await?;
     driver
         .wait_texts("[data-test='library-path-part']", ["/", "Session one"])
+        .await?;
+    driver
+        .find_one_by("[data-test='library-row']")
+        .await?
+        .focus()
+        .await?;
+    driver.press_key(Key::F2).await?;
+    let field = driver
+        .find_one_by("[data-test='library-rename-field']")
+        .await?;
+    field.clear().await?;
+    field.send_keys("Voice").await?;
+    driver.press_key(Key::Enter).await?;
+    driver
+        .wait_texts("[data-test='library-recording-title']", ["Voice"])
         .await?;
     driver.press_nth("[data-test='library-parent']", 0).await?;
     driver
@@ -1356,6 +1380,73 @@ pub async fn library_folders_use_explorer_navigation(
         .await?;
     driver
         .wait_count("[data-test='library-folder-match']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-content-match']", 1)
+        .await?;
+    driver
+        .find_one_by("[data-test='library-folder-search-clear']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='library-folder-search']")
+        .await?
+        .send_keys("recording")
+        .await?;
+    driver
+        .wait_count("[data-test='library-folder-match']", 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-content-match']", 1)
+        .await?;
+    let id = driver
+        .find_one_by("[data-test='library-row']")
+        .await?
+        .attr("data-recording-id")
+        .await?;
+    driver
+        .find_one_by("[data-test='library-content-match']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_texts("[data-test='library-path-part']", ["/", "Session one"])
+        .await?;
+    driver
+        .wait_count("[data-test='library-row'][aria-selected='true']", 1)
+        .await?;
+    driver
+        .wait_until("the selected search result to take focus", async || {
+            Ok(driver.focused_attr("data-recording-id").await?.as_deref() == Some(&id))
+        })
+        .await?;
+    driver
+        .wait_count("[data-test='library-folder-matches']", 0)
+        .await?;
+    driver
+        .find_one_by("[data-test='library-folder-search']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count("[data-test='library-folder-matches']", 1)
+        .await?;
+    driver
+        .find_one_by("[data-test='library-folder-search-clear']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_count("[data-test='library-folder-matches']", 0)
+        .await?;
+    driver
+        .find_one_by("[data-test='library-folder-search']")
+        .await?
+        .send_keys("missing")
+        .await?;
+    driver
+        .wait_count("[data-test='library-search-empty']", 1)
         .await?;
     Ok(())
 }

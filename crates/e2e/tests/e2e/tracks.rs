@@ -3649,6 +3649,7 @@ pub async fn projects_explorer_state_reaches_other_clients(
 ) -> Result<()> {
     const FOLDER_SEARCH: &str = "[data-test='projects-folder-search']";
     const FOLDER_MATCH: &str = "[data-test='projects-folder-match']";
+    const CONTENT_MATCH: &str = "[data-test='projects-content-match']";
     const PATH_PART: &str = "[data-test='projects-path-part']";
     const SELECTED: &str = "[data-test='project'][aria-selected='true']";
 
@@ -3684,12 +3685,20 @@ pub async fn projects_explorer_state_reaches_other_clients(
         .await?;
     driver.wait_count(PROJECT_CARD, 2).await?;
     driver.wait_count(SELECTED, 0).await?;
+    driver.press_nth("[data-test='projects-parent']", 0).await?;
+    driver.wait_texts(PATH_PART, ["/"]).await?;
     driver
         .find_one_by(FOLDER_SEARCH)
         .await?
         .send_keys("Session")
         .await?;
     driver.wait_count(FOLDER_MATCH, 1).await?;
+    driver.wait_count(CONTENT_MATCH, 2).await?;
+    driver.find_one_by(CONTENT_MATCH).await?.click().await?;
+    driver.wait_texts(PATH_PART, ["/", "Session"]).await?;
+    driver.wait_count(SELECTED, 1).await?;
+    driver.press_key_on(PROJECT_CARD, "Escape").await?;
+    driver.wait_count(SELECTED, 0).await?;
     driver.reload().await?;
     driver.wait_window("tracks").await?;
     open_projects(driver).await?;

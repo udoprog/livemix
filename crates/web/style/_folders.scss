@@ -54,9 +54,13 @@
 .explorer-nav { display: flex; position: relative; align-items: center; gap: $padding-sm; padding: $padding; border-bottom: 1px solid $border-color; }
 .explorer-path { display: flex; min-width: 0; flex: 1; gap: $padding-xs; overflow: auto; }
 .explorer-path-part { flex: 0 0 auto; white-space: nowrap; }
-.explorer-search { width: min(15rem, 38%); min-width: 6rem; }
+.explorer-search { width: min(15rem, 38%); min-width: 8rem; }
 .explorer-matches { position: absolute; z-index: 2; inset: calc(100% - #{$padding}) $padding auto auto; display: grid; width: min(24rem, calc(100% - #{2 * $padding})); box-sizing: border-box; max-height: 12rem; overflow: auto; padding: $padding-sm; border: 1px solid $border-color; border-radius: $border-radius; background: $sunken-color; }
 .explorer-matches > .btn { width: 100%; min-width: 0; height: auto; padding-block: $padding-sm; text-align: start; text-wrap: wrap; overflow-wrap: anywhere; }
+.explorer-match { display: grid; gap: $padding-xs; }
+.explorer-match-name { font-weight: 600; }
+.explorer-match-path, .explorer-search-empty { color: $hint-color; font-size: $text-sm; }
+.explorer-search-empty { margin: 0; padding: $padding-sm; }
 @media (max-width: 30rem) { .explorer-nav { flex-wrap: wrap; } .explorer-search { width: 100%; } }
 
 .folder-heading > .folder-glyph { --icon-color: #{$primary-color}; width: 1.1rem; height: 1.1rem; flex-shrink: 0; margin-inline: $padding-lg 0; }

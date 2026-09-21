@@ -110,6 +110,8 @@
 .library-spinner { animation: workspace-spin 1s linear infinite; }
 .library-page button:focus-visible, .library-card:focus-visible { outline: 2px solid $primary-color; outline-offset: -2px; }
 .library-page.narrow {
+    .explorer-nav { flex-wrap: wrap; }
+    .explorer-search { flex-basis: 100%; width: 100%; }
     .library-recording-details { padding: $padding-lg; }
     .library-history-toggle { margin-inline-start: 0; }
     .library-history-entry { grid-template-columns: 1fr auto; }
