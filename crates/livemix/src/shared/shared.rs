@@ -124,6 +124,14 @@ impl Shared {
         storage: Arc<dyn crate::Storage>,
         logging: Arc<dyn crate::logging::Log>,
     ) -> Result<Self> {
+        logging.set_level(
+            config
+                .config
+                .get(&api::ServerConfig::KEY)
+                .and_then(api::ServerConfig::decode)
+                .and_then(|config| config.level),
+        );
+
         let armed = |target: TrackTarget| {
             config
                 .tracks
@@ -671,8 +679,12 @@ impl<'a> SharedState<'a> {
 
     /// Forget one application-level configuration value.
     pub(crate) fn remove_config(&self, key: ConfigKey) {
-        if self.inner.config.lock().remove(&key).is_none() {
+        let removed = self.inner.config.lock().remove(&key);
+        if removed.is_none() {
             return;
+        }
+        if key == api::ServerConfig::KEY {
+            self.inner.logging.set_level(None);
         }
 
         self.notify(ClientEvent::ConfigRemoved(key));
@@ -2027,6 +2039,49 @@ mod tests {
 
     use super::{AtomicMeter, AtomicState, Plugin, State, StoredPlugin};
     use crate::plugins::ConfigKey;
+
+    #[test]
+    fn server_log_level_binds_only_its_injected_source() {
+        use crate::logging::Memory as LogMemory;
+
+        let mut config = crate::config::Config::new();
+        config.config.insert(
+            api::ServerConfig::KEY,
+            api::ServerConfig {
+                level: Some(api::LogLevel::Warn),
+                ..Default::default()
+            }
+            .encode()
+            .expect("stored server config"),
+        );
+        let first = std::sync::Arc::new(LogMemory::new());
+        let second = std::sync::Arc::new(LogMemory::new());
+        let shared = super::Shared::from_config_with_logging(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+            first.clone(),
+        )
+        .expect("shared state");
+
+        assert_eq!(first.record(api::LogLevel::Info, "test", "hidden"), None);
+        assert_eq!(second.record(api::LogLevel::Info, "test", "kept"), Some(1));
+
+        shared.shared().set_config(
+            api::ServerConfig::KEY,
+            api::ServerConfig {
+                level: Some(api::LogLevel::Trace),
+                ..Default::default()
+            }
+            .encode()
+            .expect("stored server config"),
+        );
+        assert_eq!(first.record(api::LogLevel::Debug, "test", "shown"), Some(1));
+        assert_eq!(second.record(api::LogLevel::Trace, "test", "still hidden"), None);
+
+        shared.shared().remove_config(api::ServerConfig::KEY);
+        assert_eq!(first.record(api::LogLevel::Info, "test", "reset"), Some(2));
+        assert_eq!(first.record(api::LogLevel::Debug, "test", "reset"), None);
+    }
 
     /// **A take whose last name falls out of the history is named as it goes.**
     #[test]

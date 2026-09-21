@@ -60,6 +60,7 @@ pub fn seeded(
 
     (
         Application::new(listener, db, storage.clone())
+            .with_logging(Arc::new(crate::logging::Memory::new()))
             .with_tracks_dir(TRACKS)
             .without_ctrl_c(),
         storage,

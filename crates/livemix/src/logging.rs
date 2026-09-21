@@ -720,7 +720,7 @@ struct Tracing;
 
 impl Log for Tracing {
     fn directory(&self) -> Option<PathBuf> {
-        directory()
+        directory().filter(|dir| dir.is_dir())
     }
     fn set_level(&self, level: Option<api::LogLevel>) {
         set_level(level)
