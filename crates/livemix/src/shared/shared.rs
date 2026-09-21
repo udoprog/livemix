@@ -112,13 +112,14 @@ impl Shared {
         Self { inner }
     }
 
-    /// Construct new shared. `storage` is required: there is no default, so no
-    /// service can exist without an explicit answer to where takes are kept.
+    /// Construct fixture state with its own in-memory log source. Applications
+    /// provide their log dependency through [`Self::from_config_with_logging`].
     #[inline]
     pub(crate) fn from_config(config: &Config, storage: Arc<dyn crate::Storage>) -> Result<Self> {
-        Self::from_config_with_logging(config, storage, crate::logging::tracing())
+        Self::from_config_with_logging(config, storage, Arc::new(crate::logging::Memory::new()))
     }
 
+    /// Construct shared state with explicit take storage and client-visible logs.
     pub(crate) fn from_config_with_logging(
         config: &Config,
         storage: Arc<dyn crate::Storage>,
@@ -679,12 +680,14 @@ impl<'a> SharedState<'a> {
 
     /// Forget one application-level configuration value.
     pub(crate) fn remove_config(&self, key: ConfigKey) {
-        let removed = self.inner.config.lock().remove(&key);
-        if removed.is_none() {
-            return;
-        }
-        if key == api::ServerConfig::KEY {
-            self.inner.logging.set_level(None);
+        {
+            let mut config = self.inner.config.lock();
+            if config.remove(&key).is_none() {
+                return;
+            }
+            if key == api::ServerConfig::KEY {
+                self.inner.logging.set_level(None);
+            }
         }
 
         self.notify(ClientEvent::ConfigRemoved(key));
@@ -2076,7 +2079,10 @@ mod tests {
             .expect("stored server config"),
         );
         assert_eq!(first.record(api::LogLevel::Debug, "test", "shown"), Some(1));
-        assert_eq!(second.record(api::LogLevel::Trace, "test", "still hidden"), None);
+        assert_eq!(
+            second.record(api::LogLevel::Trace, "test", "still hidden"),
+            None
+        );
 
         shared.shared().remove_config(api::ServerConfig::KEY);
         assert_eq!(first.record(api::LogLevel::Info, "test", "reset"), Some(2));
