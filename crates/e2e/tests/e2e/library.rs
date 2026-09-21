@@ -1564,7 +1564,7 @@ pub async fn library_explorer_state_reaches_other_clients(
 /// **The Library answers the keyboard the way a file manager does**, and the
 /// same way the projects window does: the arrow keys walk recordings and
 /// folder headings, F2 renames in place and leaves the hand on the recording,
-/// the menu key's Move to files it, and Delete asks before removing.
+/// the menu key opens its actions, and Delete asks before removing.
 #[tracing::instrument(skip_all)]
 pub async fn the_library_answers_the_keyboard_like_a_file_manager(
     driver: &mut TestDriver,
@@ -1658,10 +1658,21 @@ pub async fn the_library_answers_the_keyboard_like_a_file_manager(
     focused("data-recording-id", &ids[0]).await?;
 
     driver.press_key_on(&row(&ids[0]), "ContextMenu").await?;
-    let set_two = "[data-test='library-move-to'][data-choice='Set two']";
-    driver.wait_count(set_two, 1).await?;
-    driver.find_one_by(set_two).await?.focus().await?;
-    driver.press_key(Key::Enter).await?;
+    driver
+        .wait_count("[data-test='library-menu-rename']", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-move-to']", 0)
+        .await?;
+    driver.close_menu().await?;
+    let recording = driver
+        .find_one_by(&format!(
+            "{} [data-test='library-recording-playback']",
+            row(&ids[0])
+        ))
+        .await?;
+    let folder = driver.find_one_by("[data-folder='Set two']").await?;
+    driver.drag_onto(&recording, &folder).await?;
     driver.wait_count(ROW, 1).await?;
     driver
         .wait_texts("[data-folder='Set two'] .folder-count", ["1"])
@@ -1706,7 +1717,7 @@ pub async fn the_library_answers_the_keyboard_like_a_file_manager(
 
 /// **Several recordings are picked and acted on at once**, the same way as
 /// projects: click, Shift and Ctrl with a click, Shift with an arrow, Ctrl+A
-/// and Escape; carrying, Move to and Remove act on the whole selection, and
+/// and Escape; carrying and Remove act on the whole selection, and
 /// Remove asks once, naming how many.
 #[tracing::instrument(skip_all)]
 pub async fn several_recordings_are_selected_and_acted_on_together(
@@ -1784,7 +1795,6 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
         .wait_count(&format!("[data-folder='Set two'] {ROW}"), 3)
         .await?;
 
-    // Shift and an arrow pick a run; Move to moves the run.
     driver.press_key(Key::Escape).await?;
     driver.wait_count(SELECTED, 0).await?;
     driver.find_one_by(&name(2)).await?.extend_click().await?;
@@ -1793,17 +1803,10 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
     driver.wait_count(SELECTED, 2).await?;
     driver.press_key_on(&row(2), "ContextMenu").await?;
     driver.wait_texts(".menu-prompt", ["2 selected"]).await?;
-    let top = "[data-test='library-move-to'][data-choice='']";
-    driver.wait_count(top, 1).await?;
-    driver.find_one_by(top).await?.click().await?;
-    driver.wait_count(ROW, 1).await?;
-    driver.press_nth("[data-test='library-parent']", 0).await?;
     driver
-        .wait_count(&format!("[data-folder=''] {ROW}"), 2)
+        .wait_count("[data-test='library-move-to']", 0)
         .await?;
-
-    driver.press_key_with_ctrl(&row(2), "a").await?;
-    driver.wait_count(SELECTED, 2).await?;
+    driver.close_menu().await?;
     driver.find_one_by(&row(2)).await?.focus().await?;
     driver.press_key(Key::Delete).await?;
     driver.wait_count(CONFIRM, 1).await?;
@@ -1811,13 +1814,6 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
         .wait_texts(".menu-prompt", ["Remove 2 recordings from the library?"])
         .await?;
     driver.find_one_by(CONFIRM).await?.click().await?;
-    driver.wait_count(ROW, 0).await?;
-    driver
-        .press_nth(
-            "[data-folder='Set two'] [data-test='library-select-folder']",
-            0,
-        )
-        .await?;
     driver.wait_count(ROW, 1).await?;
 
     ensure!(driver.error_seen().await?.is_none());

@@ -19,8 +19,7 @@ use crate::Global;
 use crate::components::folders::{
     EXPLORER_VERSION, ExplorerNav, ExplorerSearchChoice, ExplorerSearchContent, ExplorerState,
     Folder, FolderEditor, FolderMenu, Selection, carried, explorer_child_label, explorer_children,
-    explorer_key, folder_names, move_to_rows, nearest_folder, parent_folder, uncarried,
-    valid_folder_name,
+    explorer_key, folder_names, nearest_folder, parent_folder, uncarried, valid_folder_name,
 };
 use crate::components::library_activity::{ImportActivity, operation_label, outcome_text};
 use crate::components::library_names::{
@@ -1708,17 +1707,6 @@ impl Library {
                     <MenuItem test="library-copy-path" label={self.l10n.text("tracks-take-copy-path")} title={self.l10n.text("tracks-take-copy-path")} onclick={link.callback({ let path = self.path(&recording.file); move |_| { crate::ui::copy(&path); Msg::Menu(None) } })}>{menu_icon("clipboard-document", false, false)}{self.l10n.text("library-copy-path-action")}</MenuItem>
                     <MenuItem test="library-reveal" disabled={revealing} busy={revealing} title={self.l10n.text("tracks-take-reveal")} onclick={link.callback(move |_| Msg::Reveal(id))}>{menu_icon("folder-open", revealing, false)}{self.l10n.text("library-reveal-action")}</MenuItem>
                 </menu-group>
-
-                {move_to_rows(
-                    &self.l10n,
-                    "library-move-to",
-                    &recording.folder,
-                    &self.folders(),
-                    self.l10n.text("library-unfiled"),
-                    link.batch_callback(move |folder| {
-                        vec![Msg::Menu(None), Msg::FileMany(acting.clone(), folder)]
-                    }),
-                )}
 
                 <separator />
 
