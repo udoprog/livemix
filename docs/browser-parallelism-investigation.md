@@ -1,6 +1,6 @@
 # Browser parallelism investigation
 
-Card `3d05b2ae`, measured on revision
+Card `3d05b2ae`, baseline measured on revision
 `67d91d4feff6ad866ecc2abde884394f18f17fd5` with Firefox 156 and
 geckodriver 0.36.0. The matrix used one already-built debug frontend at
 `target/e2e-dist`; no cold Trunk build was part of a measured run.
@@ -205,7 +205,12 @@ The application depends on a `logging::Log` source for its directory, level,
 entries, and client-error sequence. The production adapter uses the installed
 tracing collector. Each browser test session instead owns a `logging::Memory`
 source, retains it across server restarts, and inserts known entries directly.
-The server's log API and level updates use that same injected source.
+The server's log API and stored, updated, or reset levels use that same injected
+source. Unit checks cover independent rings, error sequences, and levels; three
+separate mutations removing load, update, or reset binding each fail the binding
+regression. The production adapter still uses process-wide tracing; this change
+provides an instance boundary for injected sources rather than attributing every
+native tracing event to an application.
 
 This follows the existing storage indirection: tests observe their desk's
 explicit dependency, not messages another concurrently running desk or browser
@@ -227,4 +232,42 @@ The same real interruption check then completed 19 active tests successfully,
 with zero failures and 622 not run, in session
 `20260921-001012-clear-reel-811a`. The shared result was marked incomplete and
 no active test was cut short. That check was made before removing the logging
-phase; final validation also exercises interruption with the ordinary scheduler.
+phase. With instance-scoped logging and the ordinary scheduler restored, the
+check passed again: 21 passed, zero failed, 620 not run, session
+`20260921-002501-loud-reed-d6cc` (`scoped-interruption.log`).
+
+## Direct operation assertions
+
+The first full run with instance-owned logging passed 640 tests, including all
+five Logs tests, in 141.13 seconds (`20260921-002529-level-bell-c488`). The remaining
+failure counted native warning messages as evidence that a broken take's rebuild
+had been attempted twice. Those messages are incidental diagnostics and are no
+longer captured by the explicit in-memory fixture.
+
+The test now verifies two completed failed rebuild operations in the recording's
+Library history. It still asserts one client-reported error because deduplicating
+that error is the logging behavior under test. Omitting the second rebuild press
+made the new history assertion fail (`20260921-003256-light-strip-4984`); restoring
+it passed (`20260921-003328-mild-meter-15e8`). No new storage instrumentation or
+production diagnostic capture was needed.
+
+## Final integrated validation
+
+On `578e7993`, all **641 browser tests passed at parallelism 16** in 141.33
+seconds with `RUST_LOG=warn`, Firefox 156, and the same matching debug frontend.
+Session: `20260921-003342-fair-cue-7654`. All tests used the ordinary parallel scheduler.
+The resource sampler recorded 27.60 GiB peak summed RSS,
+37.28 GiB minimum available memory, 196 processes,
+and 4697 threads. The 8 GiB guard never fired; swap-out did not
+increase. Evidence: `/tmp/livemix-3d05b2ae/full-p16-scoped-final.{log,json}`.
+This demonstrates a successful full run at 16 on this machine, not a universal
+parallelism limit or a guarantee against all future timing failures.
+
+The integrated backend sweep passed 1203 library tests (seven ignored), plus
+12 binary tests; the harness sweep passed 54 (one real-browser test ignored in
+the unit sweep). The real-browser reset regression was exercised separately,
+including failing old-navigation and missing-close mutations. Five fractional
+scale checks passed at `E2E_SCALE=1.25` in session
+`20260921-000711-round-take-0aa4`. Source and validation details above distinguish
+fixture mistakes, shared logging, retained browser documents, and signal handling
+rather than assigning every historical failure to resource exhaustion.
