@@ -750,3 +750,48 @@ fn measuring_take_player_load_time_on_a_long_take() -> Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn unloaded_players_release_only_after_cursors_detach_on_the_io_worker() {
+    for on_port in [false, true] {
+        let shared = crate::shared::Shared::from_config(
+            &crate::config::Config::new(),
+            Arc::new(Memory::new()),
+        )
+        .unwrap();
+        let state = shared.shared();
+        let target = if on_port {
+            api::TrackTarget::Port {
+                id: state.add_port(api::Direction::Output, Kind::Stereo, false),
+            }
+        } else {
+            state.add_bus(Kind::Stereo, false);
+            api::TrackTarget::Bus {
+                id: *state.buses().lock().keys().next().unwrap(),
+            }
+        };
+        let player = loaded(&[0.5; 8], 1);
+        let weak = Arc::downgrade(&player);
+        let playback = player.attach();
+        let revision = state.begin_take_player_load(target).unwrap();
+        state.attach_take_player(target, revision, player).unwrap();
+        state
+            .control_take_player(target, Command::Unload, revision)
+            .unwrap();
+        poll(&shared);
+        assert!(
+            weak.upgrade().is_some(),
+            "attached cursor must retain player: {target:?}"
+        );
+        drop(playback);
+        assert!(
+            weak.upgrade().is_some(),
+            "audio cursor must not release source: {target:?}"
+        );
+        poll(&shared);
+        assert!(
+            weak.upgrade().is_none(),
+            "IO worker must reclaim last unloaded player: {target:?}"
+        );
+    }
+}

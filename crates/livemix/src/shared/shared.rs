@@ -265,6 +265,7 @@ impl Shared {
                         .map(|t| (t.id, t.to_shared()))
                         .collect(),
                 ),
+                retired_take_players: Mutex::new(Vec::new()),
                 undo: Mutex::new(History::default()),
                 recordings: Mutex::new(
                     config
@@ -369,6 +370,21 @@ pub struct SharedState<'a> {
 }
 
 impl<'a> SharedState<'a> {
+    /// Take detached players so the track worker can release those no backend
+    /// playback cursor still holds.
+    pub(crate) fn take_retired_take_players(&self) -> Vec<Arc<crate::tracks::player::Player>> {
+        mem::take(&mut *self.inner.retired_take_players.lock())
+    }
+
+    /// Keep a detached player until a later track-worker pass sees that all
+    /// backend playback cursors have gone away.
+    pub(crate) fn retain_retired_take_players(
+        &self,
+        players: impl IntoIterator<Item = Arc<crate::tracks::player::Player>>,
+    ) {
+        self.inner.retired_take_players.lock().extend(players);
+    }
+
     /// **Whether a configuration write is the newest this client has sent for
     /// this key**, recording it where it is.
     pub(crate) fn config_write_is_current(
@@ -1444,6 +1460,9 @@ pub(super) struct Inner {
     config_seq: Mutex<HashMap<(usize, api::ConfigScope, ConfigKey), u64>>,
     plugin_out_views: Mutex<HashMap<(usize, u32), (ChainHost, PluginId)>>,
     tracks: Mutex<HashMap<TrackId, Track>>,
+    /// Players detached from the model, held until the track worker observes
+    /// that every backend has let go of its playback cursor.
+    retired_take_players: Mutex<Vec<Arc<crate::tracks::player::Player>>>,
     undo: Mutex<History>,
     recordings: Mutex<HashMap<RecordingId, Recording>>,
     /// Every saved project, by identifier. Held beside the live tracks rather

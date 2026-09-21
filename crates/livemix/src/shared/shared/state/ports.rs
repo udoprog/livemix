@@ -386,6 +386,7 @@ impl<'a> SharedState<'a> {
                 port.player_revision = port.player_revision.wrapping_add(1);
                 if let Some(player) = port.take_player.take() {
                     player.command(command);
+                    self.inner.retired_take_players.lock().push(player);
                 }
             } else {
                 let player = port

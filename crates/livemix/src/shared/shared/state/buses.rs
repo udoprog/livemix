@@ -315,6 +315,7 @@ impl<'a> SharedState<'a> {
                 bus.player_revision = bus.player_revision.wrapping_add(1);
                 if let Some(player) = bus.take_player.take() {
                     player.command(command);
+                    self.inner.retired_take_players.lock().push(player);
                 }
             } else {
                 let player = bus

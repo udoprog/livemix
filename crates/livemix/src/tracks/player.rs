@@ -37,6 +37,7 @@ pub(crate) trait Source: Send + Sync {
 
 /// Run on the track IO worker, after capture has flushed. No model guard
 /// survives either snapshot, so a reader never holds up a writer's state update.
+/// Unloaded sources are released here once every backend cursor has detached.
 pub(crate) fn poll(shared: &crate::shared::Shared) {
     let state = shared.shared();
     let players: Vec<_> = state
@@ -52,20 +53,26 @@ pub(crate) fn poll(shared: &crate::shared::Shared) {
                 .filter_map(|port| port.take_player.clone()),
         )
         .collect();
-    if players.is_empty() {
-        return;
+    if !players.is_empty() {
+        let active = state
+            .tracks()
+            .lock()
+            .values()
+            .flat_map(|track| track.snippets.values())
+            .filter(|snippet| snippet.recording)
+            .flat_map(|snippet| snippet.parts.iter().map(|part| part.recording_id))
+            .collect();
+        for player in players {
+            player.source.poll(&active);
+        }
     }
-    let active = state
-        .tracks()
-        .lock()
-        .values()
-        .flat_map(|track| track.snippets.values())
-        .filter(|snippet| snippet.recording)
-        .flat_map(|snippet| snippet.parts.iter().map(|part| part.recording_id))
-        .collect();
-    for player in players {
-        player.source.poll(&active);
-    }
+
+    let retired = state.take_retired_take_players();
+    let (still_attached, released): (Vec<_>, Vec<_>) = retired
+        .into_iter()
+        .partition(|player| Arc::strong_count(player) != 1);
+    state.retain_retired_take_players(still_attached);
+    drop(released);
 }
 
 /// A realtime frame source. Never allocate, lock, wait, or read a file here.
@@ -317,9 +324,11 @@ impl Player {
     }
 }
 
+/// The source drops before the player handle, so the retirement worker cannot
+/// release the backing samples while an audio-thread cursor still owns them.
 pub(crate) struct Playback {
-    pub(crate) player: Arc<Player>,
     source: Box<dyn Frames>,
+    pub(crate) player: Arc<Player>,
     command: u64,
     position: u64,
     finished: bool,
