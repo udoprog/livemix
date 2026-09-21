@@ -500,6 +500,10 @@ impl SharedClient {
         SharedState::new(&self.inner.shared, ChannelId::NONE)
     }
 
+    pub(crate) fn logging(&self) -> Arc<dyn crate::logging::Log> {
+        self.inner.shared.logging_source()
+    }
+
     /// Get the full shared state for acting on a request that arrived over
     /// `origin`.
     #[inline]

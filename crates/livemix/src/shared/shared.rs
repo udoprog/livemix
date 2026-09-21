@@ -116,6 +116,14 @@ impl Shared {
     /// service can exist without an explicit answer to where takes are kept.
     #[inline]
     pub(crate) fn from_config(config: &Config, storage: Arc<dyn crate::Storage>) -> Result<Self> {
+        Self::from_config_with_logging(config, storage, crate::logging::tracing())
+    }
+
+    pub(crate) fn from_config_with_logging(
+        config: &Config,
+        storage: Arc<dyn crate::Storage>,
+        logging: Arc<dyn crate::logging::Log>,
+    ) -> Result<Self> {
         let armed = |target: TrackTarget| {
             config
                 .tracks
@@ -286,6 +294,7 @@ impl Shared {
                 tracks_directory: Mutex::new(std::path::PathBuf::new()),
                 library_scan: Arc::default(),
                 storage: Mutex::new(storage),
+                logging,
                 db: Mutex::new(None),
                 clients: Mutex::new(Slab::new()),
             }),
@@ -649,9 +658,9 @@ impl<'a> SharedState<'a> {
             }
 
             if key == api::ServerConfig::KEY {
-                crate::logging::set_level(
-                    api::ServerConfig::decode(&value).and_then(|config| config.level),
-                );
+                self.inner
+                    .logging
+                    .set_level(api::ServerConfig::decode(&value).and_then(|config| config.level));
             }
 
             config.insert(key, value);
@@ -1457,6 +1466,7 @@ pub(super) struct Inner {
     /// The look through the takes folder for recordings nothing names.
     library_scan: Arc<crate::tracks::scan::Scanner>,
     storage: Mutex<Arc<dyn crate::Storage>>,
+    logging: Arc<dyn crate::logging::Log>,
     /// Where retirement records are written, once wired up. `None` for every
     /// `Shared` a test builds directly; production sets it right after
     /// opening the database. See [`Shared::set_db`] and
@@ -1466,6 +1476,10 @@ pub(super) struct Inner {
 }
 
 impl Inner {
+    pub(super) fn logging_source(&self) -> Arc<dyn crate::logging::Log> {
+        self.logging.clone()
+    }
+
     /// Every client that is still alive, upgraded, **with the lock released**.
     #[inline]
     fn live_clients(&self) -> Vec<Arc<client::Inner>> {

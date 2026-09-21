@@ -2009,7 +2009,11 @@ async fn handler(
     }
 
     /// Where this server is listening, and where else it could be.
-    fn server_event(bound: &Bound, taking: &crate::network::Offer) -> api::ServerEvent {
+    fn server_event(
+        bound: &Bound,
+        taking: &crate::network::Offer,
+        logging: &dyn crate::logging::Log,
+    ) -> api::ServerEvent {
         let mut addresses = system::interfaces()
             .into_iter()
             .map(|interface| api::ServerAddress {
@@ -2027,9 +2031,7 @@ async fn handler(
             launched: bound.launched.clone(),
             satellite: bound.satellite,
             addresses,
-            logs: crate::logging::directory()
-                .filter(|dir| dir.is_dir())
-                .map(|dir| dir.display().to_string()),
+            logs: logging.directory().map(|dir| dir.display().to_string()),
             datagrams: *taking.borrow(),
         }
     }
@@ -2131,7 +2133,7 @@ async fn handler(
         let mut last_autostart = autostart_event(autostart.as_ref()).await;
         server.broadcast(api::StateEvent::AutostartUpdated(last_autostart))?;
 
-        let mut last_server = server_event(&bound, &taking);
+        let mut last_server = server_event(&bound, &taking, client.logging().as_ref());
         server.broadcast(api::StateEvent::ServerUpdated(last_server.clone()))?;
 
         let (first, history) = client.shared().timings_history();
@@ -2231,7 +2233,7 @@ async fn handler(
                         server.broadcast(api::StateEvent::AutostartUpdated(event))?;
                     }
 
-                    let event = server_event(&bound, &taking);
+                    let event = server_event(&bound, &taking, client.logging().as_ref());
 
                     if event != last_server {
                         last_server = event.clone();
@@ -3148,7 +3150,8 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 }
 
-                if let Some(dir) = crate::logging::directory()
+                if let Some(dir) = self.client.logging().directory()
+                    && dir.is_dir()
                     && !crate::sandbox::is_confined()
                 {
                     browser::reveal(&dir);
@@ -3161,14 +3164,14 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                outgoing.write(crate::logging::since(request.after));
+                outgoing.write(self.client.logging().since(request.after));
             }
             api::Request::ClientError => {
                 let Some(request) = incoming.read::<api::ClientErrorRequest>() else {
                     return Ok(());
                 };
 
-                let seq = crate::logging::client_error(&request.message);
+                let seq = self.client.logging().client_error(&request.message);
                 outgoing.write(api::ClientErrorResponse { seq });
             }
             api::Request::MidiMonitor => {

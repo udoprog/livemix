@@ -719,10 +719,18 @@ pub trait Log: Send + Sync {
 struct Tracing;
 
 impl Log for Tracing {
-    fn directory(&self) -> Option<PathBuf> { directory() }
-    fn set_level(&self, level: Option<api::LogLevel>) { set_level(level) }
-    fn since(&self, after: u64) -> api::LogsResponse { since(after) }
-    fn client_error(&self, message: &str) -> u64 { client_error(message) }
+    fn directory(&self) -> Option<PathBuf> {
+        directory()
+    }
+    fn set_level(&self, level: Option<api::LogLevel>) {
+        set_level(level)
+    }
+    fn since(&self, after: u64) -> api::LogsResponse {
+        since(after)
+    }
+    fn client_error(&self, message: &str) -> u64 {
+        client_error(message)
+    }
 }
 
 /// The production source, which continues to write through the installed
@@ -759,17 +767,24 @@ impl Memory {
 }
 
 impl Default for Memory {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Log for Memory {
-    fn directory(&self) -> Option<PathBuf> { Some(self.directory.clone()) }
+    fn directory(&self) -> Option<PathBuf> {
+        Some(self.directory.clone())
+    }
     fn set_level(&self, level: Option<api::LogLevel>) {
         *self.level.lock() = level.unwrap_or(api::LogLevel::Info);
     }
-    fn since(&self, after: u64) -> api::LogsResponse { self.ring.since(after) }
+    fn since(&self, after: u64) -> api::LogsResponse {
+        self.ring.since(after)
+    }
     fn client_error(&self, message: &str) -> u64 {
-        self.record(api::LogLevel::Error, "web", message).expect("errors pass every log level")
+        self.record(api::LogLevel::Error, "web", message)
+            .expect("errors pass every log level")
     }
 }
 

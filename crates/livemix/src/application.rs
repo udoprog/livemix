@@ -211,6 +211,7 @@ pub struct Application<F = Pending<Exit>> {
     serve_dir: Option<PathBuf>,
     tracks_dir: Option<PathBuf>,
     storage: Arc<dyn crate::Storage>,
+    logging: Arc<dyn crate::logging::Log>,
     deferrable_channels: DeferrableChannels,
     protocol_version: Option<u32>,
     protocol_probe: bool,
@@ -246,12 +247,19 @@ impl Application {
             serve_dir: None,
             tracks_dir: None,
             storage: Arc::new(storage),
+            logging: crate::logging::tracing(),
             deferrable_channels: DeferrableChannels::default(),
             protocol_version: Some(api::PROTOCOL_VERSION),
             protocol_probe: false,
             handle_ctrl_c: true,
             shutdown: std::future::pending(),
         }
+    }
+
+    /// Supply the log source this application exposes to its clients.
+    pub fn with_logging(mut self, logging: Arc<dyn crate::logging::Log>) -> Self {
+        self.logging = logging;
+        self
     }
 
     /// Hold back the *next* connection's own ports and buses, for a browser
@@ -459,6 +467,7 @@ where
             serve_dir: self.serve_dir,
             tracks_dir: self.tracks_dir,
             storage: self.storage,
+            logging: self.logging,
             deferrable_channels: self.deferrable_channels,
             protocol_version: self.protocol_version,
             protocol_probe: self.protocol_probe,
@@ -492,8 +501,9 @@ where
             .await
             .context("loading configuration from database")?;
 
-        let shared = Shared::from_config(&config, self.storage.clone())
-            .context("setting up shared state from config")?;
+        let shared =
+            Shared::from_config_with_logging(&config, self.storage.clone(), self.logging.clone())
+                .context("setting up shared state from config")?;
 
         shared.set_db(db.clone());
 
