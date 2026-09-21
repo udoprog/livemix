@@ -193,3 +193,14 @@ specific retained allocation.
 Lowering parallelism and a blanket timeout increase are not the remediation:
 they leave the retained-document growth and the independently diagnosed scale,
 presentation, and inherited-log-filter conditions in place.
+
+## Logging execution phase
+
+The five tests registered with `Setup::process_logging` now form a final
+single-worker phase. The harness drains and closes every independent test
+worker before starting that phase, while preserving one session, result count,
+and requested parallelism for the other tests. If the run is interrupted during
+the independent phase, it records the logging tests as not run and does not
+start their phase. This is deliberately limited to the process-global logging
+collector; it does not serialize browser tests generally or alter their
+timeouts.
