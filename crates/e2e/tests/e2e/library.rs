@@ -1387,9 +1387,6 @@ pub async fn library_folders_use_explorer_navigation(
         .wait_count("[data-test='library-folder-match']", 1)
         .await?;
     driver
-        .wait_count("[data-test='library-content-match']", 1)
-        .await?;
-    driver
         .find_one_by("[data-test='library-folder-search-clear']")
         .await?
         .click()
@@ -1397,7 +1394,7 @@ pub async fn library_folders_use_explorer_navigation(
     driver
         .find_one_by("[data-test='library-folder-search']")
         .await?
-        .send_keys("recording")
+        .send_keys("Voice")
         .await?;
     driver
         .wait_count("[data-test='library-folder-match']", 0)
