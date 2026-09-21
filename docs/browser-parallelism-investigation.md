@@ -103,7 +103,8 @@ the retained memory to a particular heap object.
 The same commit adds an ignored real-WebDriver regression,
 `browser_tests::a_reset_discards_the_preceding_document`. It resets through two
 URLs and asserts that the old tab is closed, the active handle changes, and the
-fresh tab has at most its initial plus current history entry. This follows the established WebDriver context handling used by
+fresh tab has at most its initial plus current history entry. This follows the
+established WebDriver context handling used by
 `in_new_context`: switch to the newly created tab, return to the old context to
 close it, then make the new tab active.
 
@@ -143,11 +144,18 @@ harness process, and the logging collector's `RECENT`/`RELOAD` state is process
 global. Every Logs viewer consequently observes the same rotating 2,000-line
 ring and filter. This is a distinct shared-state boundary: it may add unrelated
 rows or change the enabled level under concurrent Logs tests, so it is recorded
-rather than attributed to browser memory. The stale failures observed in the
-full runs arise while a Logs predicate enumerates that updating viewer through
-sequential WebDriver element handles; the final command does not identify its
-exact call site, so the snapshot change is scoped to all three Logs observer
-predicates instead of claiming a single proven line.
+rather than attributed to browser memory. Reading that updating viewer through
+sequential WebDriver element handles creates a stale-reference window. The
+failure output does not identify the exact call site, so the targeted change
+reads one browser-side snapshot in all three Logs observer predicates without
+claiming a single proven failing line. Result types are checked; no errors are
+silently converted into empty lists and no general retry was added.
+
+The first integrated run with `RUST_LOG` unset reproduced the stale error in
+the editor-error jump and search-reset tests: 639 passed and two failed in
+143.01 seconds, session `20260920-234918-plain-tone-7f0f`. Memory remained
+stable (27.32 GiB peak summed RSS, 37.93 GiB minimum available). Commit
+`47163b2e` introduced the snapshot read; both affected named tests then passed.
 
 ## Logs condition
 
@@ -161,8 +169,8 @@ for this investigation explicitly unset `RUST_LOG`.
 ## Resource conclusion
 
 The original full 641-test, 16-way run reached the 8 GiB available-memory
-guard after 23.82 seconds. At that point the sampler reported 57.47 GiB summed
-descendant RSS, 195 processes, 4783 threads, 91% CPU, and swap growth. It was
+guard after 23.82 seconds. The run's sampled peaks were 57.47 GiB summed
+descendant RSS, 195 processes, 4783 threads and 91% CPU, with swap growth. It was
 stopped gracefully: 140 passed, 14 failed, and 487 were not run in session
 `20260920-232937-quick-lane-0fcc`; no test was cut short. The 14 failures were
 raw-settings 5-second selectors and blank/missing `page-mix` waits at browser
