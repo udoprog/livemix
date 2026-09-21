@@ -1394,7 +1394,7 @@ pub async fn library_folders_use_explorer_navigation(
     driver
         .find_one_by("[data-test='library-folder-search']")
         .await?
-        .send_keys("Voice")
+        .send_keys("Voice.wav")
         .await?;
     driver
         .wait_count("[data-test='library-folder-match']", 0)
