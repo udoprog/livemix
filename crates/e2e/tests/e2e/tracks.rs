@@ -1598,14 +1598,29 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
     driver
         .wait_count("[data-test='library-history']", 1)
         .await?;
+    // Completed recording operations prove both presses reached the desk.
+    // Diagnostic messages are incidental to rebuilding and cannot prove it.
+    driver
+        .wait_until(
+            "two completed failed rebuilds in this recording's history",
+            async || {
+                Ok(driver
+                    .find_all(By::XPath(
+                        "//*[@data-test='library-history-entry'][@aria-busy='false']\
+                 [.//*[@data-test='library-history-action'][.='Waveform rebuilt']]\
+                 [.//*[@data-test='library-history-outcome'][contains(@class, 'danger')]]",
+                    ))
+                    .await?
+                    .len()
+                    == 2)
+            },
+        )
+        .await?;
     driver.open_window("toolbar-logs").await?;
     driver.wait_count("[data-window='logs']", 1).await?;
 
-    // The backend's own line names the file and, being a fresh read each
-    // time, legitimately repeats once per deliberate click -- two clicks are
-    // two real attempts, not a race. What must not repeat is the *client's*
-    // one reported row for the refusal, which names no file; search on its
-    // own wording instead.
+    // Logging is itself the behavior under test here: repeated identical
+    // failures should produce only one client-reported error.
     driver
         .find_one_by("[data-test='logs-search']")
         .await?
@@ -1623,23 +1638,6 @@ pub async fn a_broken_takes_rebuild_failure_marks_it_once_and_lets_you_see_why(
             "the log to hold exactly one client-reported line about this \
              take's rebuild, not one per attempt",
             async || Ok(driver.find_all(By::Css(".log-line")).await?.len() == 1),
-        )
-        .await?;
-
-    // And both presses reached the desk. The client's row is the one that must
-    // not repeat, so counting it says nothing about whether the retry happened
-    // -- one press satisfies it just as well. The backend reads the file afresh
-    // per press and names it, so its own lines count the attempts.
-    let search = driver.find_one_by("[data-test='logs-search']").await?;
-    search.clear().await?;
-    search.send_keys(&file).await?;
-
-    driver
-        .wait_until_within(
-            std::time::Duration::from_secs(8),
-            "the log to name this take's file once per rebuild press, so the \
-             retry is known to have been attempted at all",
-            async || Ok(driver.find_all(By::Css(".log-line")).await?.len() == 2),
         )
         .await?;
 
