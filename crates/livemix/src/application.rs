@@ -214,6 +214,7 @@ pub struct Application<F = Pending<Exit>> {
     deferrable_channels: DeferrableChannels,
     protocol_version: Option<u32>,
     protocol_probe: bool,
+    handle_ctrl_c: bool,
     shutdown: F,
 }
 
@@ -248,6 +249,7 @@ impl Application {
             deferrable_channels: DeferrableChannels::default(),
             protocol_version: Some(api::PROTOCOL_VERSION),
             protocol_probe: false,
+            handle_ctrl_c: true,
             shutdown: std::future::pending(),
         }
     }
@@ -423,6 +425,13 @@ impl<F> Application<F>
 where
     F: Future<Output = Exit>,
 {
+    /// Let a hosting test runner own Ctrl-C and finish active scenarios before
+    /// asking their desks to shut down through the supplied shutdown future.
+    pub(crate) fn without_ctrl_c(mut self) -> Self {
+        self.handle_ctrl_c = false;
+        self
+    }
+
     /// Modify the application with a custom shutdown future.
     #[inline]
     pub fn with_shutdown<U>(self, shutdown: U) -> Application<U>
@@ -453,6 +462,7 @@ where
             deferrable_channels: self.deferrable_channels,
             protocol_version: self.protocol_version,
             protocol_probe: self.protocol_probe,
+            handle_ctrl_c: self.handle_ctrl_c,
             shutdown,
         }
     }
@@ -798,7 +808,7 @@ where
 
         loop {
             tokio::select! {
-                _ = ctrl_f.as_mut() => {
+                _ = ctrl_f.as_mut(), if self.handle_ctrl_c => {
                     tracing::info!("Received Ctrl-C, shutting down");
                     exit = Exit::Quit;
                     break;

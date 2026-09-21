@@ -59,7 +59,9 @@ pub fn seeded(
     write(&*storage);
 
     (
-        Application::new(listener, db, storage.clone()).with_tracks_dir(TRACKS),
+        Application::new(listener, db, storage.clone())
+            .with_tracks_dir(TRACKS)
+            .without_ctrl_c(),
         storage,
     )
 }
