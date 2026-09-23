@@ -1777,6 +1777,87 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
         .wait_count("[data-test='library-recording-details']", 0)
         .await?;
 
+    driver
+        .wait_texts("[data-test='library-selection-count']", ["2 selected"])
+        .await?;
+    driver
+        .wait_texts("[data-test='library-remove-selected']", ["Remove"])
+        .await?;
+    driver
+        .wait_texts(
+            "[data-test='library-delete-selected']",
+            ["Delete from disk"],
+        )
+        .await?;
+    driver
+        .wait_texts(
+            ".library-selection p",
+            ["Drag a selected recording onto a folder to move the selection."],
+        )
+        .await?;
+    driver.snapshot("library-batch-actions-docked").await?;
+    driver.press_nth(LIBRARY_FLOAT, 0).await?;
+    driver
+        .wait_count(".window-floating[data-window='library']", 1)
+        .await?;
+    let panel = driver.find_one_by(LIBRARY_WINDOW).await?;
+    driver.set_style(&panel, "left", "100px").await?;
+    for (width, shot) in [
+        ("704px", "library-batch-actions-wide"),
+        ("320px", "library-batch-actions-narrow"),
+    ] {
+        driver.set_style(&panel, "width", width).await?;
+        for selector in [
+            "[data-test='library-remove-selected']",
+            "[data-test='library-delete-selected']",
+        ] {
+            let button = driver.find_one_by(selector).await?.rect().await?;
+            let label = driver
+                .find_one_by(&format!("{selector} span"))
+                .await?
+                .rect()
+                .await?;
+            let bar = driver
+                .find_one_by("[data-test='library-selection']")
+                .await?
+                .rect()
+                .await?;
+            ensure!(
+                label.x >= button.x && label.x + label.width <= button.x + button.width,
+                "batch action label clipped"
+            );
+            ensure!(
+                button.x >= bar.x && button.x + button.width <= bar.x + bar.width,
+                "batch action outside selection bar"
+            );
+        }
+        driver.snapshot(shot).await?;
+    }
+    driver.press_nth(LIBRARY_FLOAT, 0).await?;
+    driver
+        .wait_count(".window-floating[data-window='library']", 0)
+        .await?;
+    let unselected_name = driver
+        .find_one_by(&format!("{} [data-test='library-recording-title']", row(1)))
+        .await?
+        .text()
+        .await?;
+    driver
+        .press_nth(&format!("{} [data-test='library-menu']", row(1)), 0)
+        .await?;
+    driver.press_nth("[data-test='library-remove']", 0).await?;
+    driver
+        .wait_texts(
+            "menu:has([data-test='library-remove-confirm']) .menu-prompt",
+            [format!("Remove {unselected_name} from the library?").as_str()],
+        )
+        .await?;
+    driver.find_one_by(CONFIRM).await?.focus().await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(CONFIRM, 0).await?;
+    driver.close_menu().await?;
+    driver.wait_count(SELECTED, 2).await?;
+
     // Escape lets go; the hand is on the row the last press picked.
     driver.press_key(Key::Escape).await?;
     driver.wait_count(SELECTED, 0).await?;
@@ -1834,14 +1915,42 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
         .wait_count("[data-test='library-move-to']", 0)
         .await?;
     driver.close_menu().await?;
-    driver.find_one_by(&row(2)).await?.focus().await?;
-    driver.press_key(Key::Delete).await?;
+    driver
+        .find_one_by("[data-test='library-remove-selected']")
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
     driver.wait_count(CONFIRM, 1).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(CONFIRM, 0).await?;
+    driver.wait_count(SELECTED, 2).await?;
+    ensure!(driver.focused_test().await?.as_deref() == Some("library-remove-selected"));
+    driver
+        .find_one_by("[data-test='library-remove-selected']")
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver.wait_count(CONFIRM, 1).await?;
+    driver
+        .wait_texts(".menu-prompt", ["Remove 2 recordings from the library?"])
+        .await?;
+    let files = driver.find_all_attrs(ROW, "data-file").await?;
+    driver.press_key_with_ctrl(&row(0), "a").await?;
+    driver.wait_count(SELECTED, 3).await?;
     driver
         .wait_texts(".menu-prompt", ["Remove 2 recordings from the library?"])
         .await?;
     driver.find_one_by(CONFIRM).await?.click().await?;
     driver.wait_count(ROW, 1).await?;
+    for file in files {
+        ensure!(
+            livemix::Storage::exists(
+                session.storage(),
+                &std::path::Path::new(livemix::testing::TRACKS).join(file)
+            ),
+            "Library removal deleted a file"
+        );
+    }
 
     ensure!(driver.error_seen().await?.is_none());
     Ok(())
@@ -2497,5 +2606,74 @@ pub async fn library_history_pages_a_long_log_and_keeps_it_readable(
             .await?;
     }
 
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn batch_disk_deletion_keeps_its_confirmed_selection(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    for name in ["delete-one.wav", "delete-two.wav", "keep.wav"] {
+        let wav = session.write_wav(name, 44_100, 32)?;
+        driver.library_import(&wav.display().to_string()).await?;
+    }
+    driver.wait_count(ROW, 3).await?;
+    let ids = driver.find_all_attrs(ROW, "data-recording-id").await?;
+    let files = driver.find_all_attrs(ROW, "data-file").await?;
+    let row = |n: usize| format!("[data-recording-id='{}']", ids[n]);
+    for n in [0, 1] {
+        driver
+            .find_one_by(&format!(
+                "{} [data-test='library-recording-toggle']",
+                row(n)
+            ))
+            .await?
+            .extend_click()
+            .await?;
+    }
+    driver.wait_count(SELECTED, 2).await?;
+    driver
+        .find_one_by("[data-test='library-delete-selected']")
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver
+        .wait_texts(".menu-prompt", ["Delete 2 recordings from the disk?"])
+        .await?;
+    driver.press_key(Key::Escape).await?;
+    driver
+        .wait_count("[data-test='library-delete-confirm']", 0)
+        .await?;
+    driver.wait_count(SELECTED, 2).await?;
+    ensure!(driver.focused_test().await?.as_deref() == Some("library-delete-selected"));
+    driver
+        .find_one_by("[data-test='library-delete-selected']")
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver
+        .wait_count("[data-test='library-delete-confirm']", 1)
+        .await?;
+    driver.press_key_with_ctrl(&row(2), "a").await?;
+    driver.wait_count(SELECTED, 3).await?;
+    driver
+        .wait_texts(".menu-prompt", ["Delete 2 recordings from the disk?"])
+        .await?;
+    driver
+        .press_nth("[data-test='library-delete-confirm']", 0)
+        .await?;
+    driver.wait_count(ROW, 1).await?;
+    driver.wait_count(&row(2), 1).await?;
+    let takes = std::path::Path::new(livemix::testing::TRACKS);
+    for (n, file) in files.iter().enumerate() {
+        ensure!(
+            livemix::Storage::exists(session.storage(), &takes.join(file)) == (n == 2),
+            "disk deletion reached the wrong set: {file}"
+        );
+    }
+    ensure!(driver.error_seen().await?.is_none());
     Ok(())
 }

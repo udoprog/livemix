@@ -589,6 +589,7 @@ e2e::harness! {
         a_librarys_rebuild_failure_marks_the_row_and_lets_you_see_why,
         a_rebuild_failure_mark_survives_a_rename,
         removing_an_in_use_recording_warns_before_it_leaves_the_library,
+        library_batches_leave_refused_recordings_and_finish_the_rest(internal_audio),
         a_saved_project_replaces_the_timeline_after_a_warning,
         open_greys_out_while_a_lane_is_recording(internal_audio),
         a_project_refused_mid_recording_says_so_on_its_row(internal_audio),
@@ -657,7 +658,7 @@ e2e::harness! {
         a_waveform_rebuild_progress_survives_reload_and_reaches_other_clients,
         a_failed_waveform_rebuild_settles_in_every_client,
         floating_a_window_keeps_what_it_had_open,
-        a_library_check_surfaces_and_repairs_a_wav_header, a_library_check_offers_a_quantified_loss_preview_before_repairing, a_library_recording_shows_check_history, library_cards_are_responsive_and_have_an_accessible_menu, library_imports_are_visible_while_responses_are_delayed, library_logical_folders_can_be_managed, library_folders_use_explorer_navigation, library_explorer_state_reaches_other_clients, the_activity_area_shows_file_work_until_it_is_done, a_change_waiting_on_the_desk_shows_a_spinner, a_midi_take_is_imported_into_the_library, an_open_recording_holds_all_of_its_details, a_running_rebuild_or_check_still_spins_after_a_refresh, the_library_answers_the_keyboard_like_a_file_manager, several_recordings_are_selected_and_acted_on_together, the_library_reads_like_its_siblings, library_history_pages_a_long_log_and_keeps_it_readable,
+        a_library_check_surfaces_and_repairs_a_wav_header, a_library_check_offers_a_quantified_loss_preview_before_repairing, a_library_recording_shows_check_history, library_cards_are_responsive_and_have_an_accessible_menu, library_imports_are_visible_while_responses_are_delayed, library_logical_folders_can_be_managed, library_folders_use_explorer_navigation, library_explorer_state_reaches_other_clients, the_activity_area_shows_file_work_until_it_is_done, a_change_waiting_on_the_desk_shows_a_spinner, a_midi_take_is_imported_into_the_library, an_open_recording_holds_all_of_its_details, a_running_rebuild_or_check_still_spins_after_a_refresh, the_library_answers_the_keyboard_like_a_file_manager, several_recordings_are_selected_and_acted_on_together, batch_disk_deletion_keeps_its_confirmed_selection, the_library_reads_like_its_siblings, library_history_pages_a_long_log_and_keeps_it_readable,
     },
     library_disk::{
         library_folders_and_names_are_the_takes_folders_own,

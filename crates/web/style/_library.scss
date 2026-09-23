@@ -29,6 +29,16 @@
     > span { min-width: 0; color: $hint-color; font-size: $text-sm; }
 }
 
+.library-selection {
+    padding: $padding $padding-lg;
+    border-bottom: 1px solid $border-color;
+
+    p {
+        margin: $padding-sm 0 0;
+        color: $hint-color;
+    }
+}
+
 .library-list { flex: 1; min-height: 0; overflow: auto; }
 .library-browser { padding: $padding; }
 .library-recording-playback {

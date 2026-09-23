@@ -12582,3 +12582,78 @@ async fn menus_at_a_docked_width(driver: &TestDriver) -> Result<()> {
 
     Ok(())
 }
+
+#[tracing::instrument(skip_all)]
+pub async fn library_batches_leave_refused_recordings_and_finish_the_rest(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+
+    one_lane(driver).await?;
+    driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
+    driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver.open_window("toolbar-library").await?;
+    let rows = "[data-test='library-row']";
+    driver.wait_count(rows, 1).await?;
+    let live = driver
+        .find_one_by(rows)
+        .await?
+        .attr("data-recording-id")
+        .await?;
+    let live_row = format!("{rows}[data-recording-id='{live}']");
+    let takes = std::path::Path::new(livemix::testing::TRACKS);
+    let live_file = driver.find_one_by(rows).await?.attr("data-file").await?;
+
+    for action in ["remove", "delete"] {
+        let wav = session.write_wav(&format!("batch-{action}.wav"), 44_100, 441)?;
+        driver.library_import(&wav.display().to_string()).await?;
+        driver.wait_count(rows, 2).await?;
+        let idle = driver
+            .find_one_by(&format!("{rows}:not([data-recording-id='{live}'])"))
+            .await?;
+        let idle_file = idle.attr("data-file").await?;
+        driver.press_key_with_ctrl(&live_row, "a").await?;
+        driver
+            .wait_texts("[data-test='library-selection-count']", ["2 selected"])
+            .await?;
+        driver
+            .press_nth(&format!("[data-test='library-{action}-selected']"), 0)
+            .await?;
+        driver
+            .wait_count(&format!("[data-test='library-{action}-confirm']"), 1)
+            .await?;
+        driver
+            .press_nth(&format!("[data-test='library-{action}-confirm']"), 0)
+            .await?;
+        driver.wait_count(rows, 1).await?;
+        driver.wait_count(&live_row, 1).await?;
+        driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+        ensure!(
+            session.storage().exists(&takes.join(&live_file)),
+            "refused recording lost its file"
+        );
+        ensure!(
+            session.storage().exists(&takes.join(idle_file)) == (action == "remove"),
+            "successful batch member got the wrong disk action"
+        );
+        if action == "remove" {
+            driver
+                .wait_count(&format!("{live_row} [data-test='library-problem']"), 1)
+                .await?;
+            let reason = driver
+                .find_one_by(&format!("{live_row} [data-test='library-problem']"))
+                .await?
+                .attr("title")
+                .await?;
+            ensure!(
+                reason.contains("Stop recording"),
+                "refusal did not explain active recording: {reason}"
+            );
+        }
+    }
+    driver.find_one_by(TRANSPORT_STOP).await?.click().await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+    Ok(())
+}

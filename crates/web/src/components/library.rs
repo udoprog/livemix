@@ -132,6 +132,7 @@ pub(crate) enum Msg {
     ShowRemoved(bool),
     /// Ask before deleting a recording, and what it acts on, from the disk.
     ArmDelete(Option<RecordingId>),
+    ArmDeleteSelected,
     DeleteMany,
     Deleted(RecordingId, api::RetiredTakeResponse),
     /// The desk would not rename a recording to the name it was sent.
@@ -160,6 +161,7 @@ pub(crate) enum Msg {
     RepairWithLoss(RecordingId),
     Repaired(RecordingId, api::RepairRecordingResponse),
     ArmRemove(Option<RecordingId>),
+    ArmRemoveSelected,
     RemoveRecording(RecordingId),
     Removed(RecordingId, api::RemoveRecordingResponse),
     BeginRelink(Option<RecordingId>),
@@ -371,6 +373,9 @@ pub(crate) struct Library {
     /// every selected one when that recording is among them.
     remove_set: Vec<RecordingId>,
     selection: Selection<RecordingId>,
+    selection_remove: NodeRef,
+    selection_delete: NodeRef,
+    confirming_selection: bool,
     /// A recording just filed, whose row the hand follows to its new folder.
     follow: Option<RecordingId>,
     relink: Option<Relink>,
@@ -1178,7 +1183,7 @@ impl Library {
                     {prompt}
                     {cost}
                     action={self.l10n.text("library-remove")}
-                    anchor={if self.menu.is_some() { remove_anchor.clone() } else { more_anchor.clone() }}
+                    anchor={if self.confirming_selection { self.selection_remove.clone() } else if self.menu.is_some() { remove_anchor.clone() } else { more_anchor.clone() }}
                     onconfirm={link.callback(|()| Msg::RemoveMany)}
                     oncancel={link.callback(|()| Msg::ArmRemove(None))}
                     test="library-remove-confirm"
@@ -1206,7 +1211,7 @@ impl Library {
                     {prompt}
                     cost={self.l10n.text(if used { "library-delete-cost-used" } else { "library-delete-cost" })}
                     action={self.l10n.text("library-delete")}
-                    anchor={more_anchor.clone()}
+                    anchor={if self.confirming_selection { self.selection_delete.clone() } else { more_anchor.clone() }}
                     onconfirm={link.callback(|()| Msg::DeleteMany)}
                     oncancel={link.callback(|()| Msg::ArmDelete(None))}
                     test="library-delete-confirm"
@@ -1335,11 +1340,15 @@ impl Library {
                 }
             }
         });
-        let drag_hint = self.l10n.text(if placeable {
-            "library-drag-hint"
-        } else {
-            "library-file-drag-hint"
-        });
+        let drag_hint = self
+            .l10n
+            .text(if selected && self.selection.picked().len() > 1 {
+                "library-selection-drag-hint"
+            } else if placeable {
+                "library-drag-hint"
+            } else {
+                "library-file-drag-hint"
+            });
         let expanded = self.expanded_recordings.contains(&id);
         let rebuilding = self.rebuilding(id);
         let checking = self.checking.contains(&id)
@@ -2400,6 +2409,9 @@ impl Component for Library {
             confirm_remove: None,
             remove_set: Vec::new(),
             selection: Selection::default(),
+            selection_remove: NodeRef::default(),
+            selection_delete: NodeRef::default(),
+            confirming_selection: false,
             follow: None,
             relink: None,
             menu: None,
@@ -2724,7 +2736,15 @@ impl Component for Library {
                 }
                 true
             }
+            Msg::ArmDeleteSelected => {
+                self.menu = None;
+                self.delete_set = self.selection.picked().to_vec();
+                self.confirm_delete = self.delete_set.first().copied();
+                self.confirming_selection = true;
+                true
+            }
             Msg::ArmDelete(id) => {
+                self.confirming_selection = false;
                 self.menu = None;
                 self.delete_set = id
                     .map(|id| self.selection.acting_on(id))
@@ -3206,7 +3226,15 @@ impl Component for Library {
                 self.ask(ctx);
                 true
             }
+            Msg::ArmRemoveSelected => {
+                self.menu = None;
+                self.remove_set = self.selection.picked().to_vec();
+                self.confirm_remove = self.remove_set.first().copied();
+                self.confirming_selection = true;
+                true
+            }
             Msg::ArmRemove(id) => {
+                self.confirming_selection = false;
                 self.remove_set = id
                     .map(|id| self.selection.acting_on(id))
                     .unwrap_or_default();
@@ -3359,9 +3387,11 @@ impl Component for Library {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
         let shown = self.recordings.iter().collect::<Vec<_>>();
+        let selection_busy = self.selection.picked().iter().any(|id| self.busy(*id));
         let escape_clears = !self.selection.is_empty()
             && self.menu.is_none()
             && self.confirm_remove.is_none()
+            && self.confirm_delete.is_none()
             && self.renaming.is_none();
         let onlistkey = link.batch_callback(move |event: KeyboardEvent| {
             if is_typing(event.target()) {
@@ -3388,6 +3418,20 @@ impl Component for Library {
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
                 <ExplorerNav test="library" folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: if recording.name.is_empty() { recording.file.clone() } else { recording.name.clone() }, search: format!("{} {}", recording.name, recording.file), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
+                if !self.showing_removed && !self.selection.is_empty() {
+                    <div class="library-selection" data-test="library-selection" onkeydown={onlistkey.clone()}>
+                        <row class="wrap">
+                            <span class="fill" data-test="library-selection-count" role="status">{self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))}</span>
+                            <button ref={self.selection_remove.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="library-remove-selected" title={self.l10n.text("library-selection-remove-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
+                                <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("library-remove")}</span>
+                            </button>
+                            <button ref={self.selection_delete.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="library-delete-selected" title={self.l10n.text("library-selection-delete-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmDeleteSelected)}>
+                                <icon name="x-circle" aria-hidden="true" /><span>{self.l10n.text("library-delete")}</span>
+                            </button>
+                        </row>
+                        <p>{self.l10n.text("library-selection-drag-hint")}</p>
+                    </div>
+                }
                 <div class="library-list">
                     if let Some(problem) = &self.import_problem {
                         <div class="library-import-alert">
