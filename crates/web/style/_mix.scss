@@ -203,10 +203,10 @@ strip {
         width: auto;
         contain: inline-size;
 
-        font-size: 11px;
+        font-size: 13.5px;
         font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
+        font-variant-caps: all-small-caps;
+        letter-spacing: 0.06em;
         color: $hint-color;
         display: flex;
         flex-direction: row;
