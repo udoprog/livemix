@@ -161,10 +161,19 @@
     min-width: 0;
 }
 
-.library-activity-skipped {
-    summary { cursor: pointer; }
-    ul { margin: $padding-sm 0 0; padding-inline-start: $padding-lg; font-size: $text-sm; }
-    li { display: flex; gap: $padding; min-width: 0; }
+.library-failure-list {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: $padding-lg $padding-xl;
+    overflow-wrap: anywhere;
+
+    h3 { margin: 0 0 $padding; }
+    section + section { margin-top: $padding-xl; }
+    ul { margin: 0; padding: 0; list-style: none; }
+    li { display: flex; flex-direction: column; gap: $padding-sm; padding: $padding 0; }
+    li + li { border-top: 1px solid $border-color; }
+    span { color: $hint-color; }
 }
 
 .library-activity-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

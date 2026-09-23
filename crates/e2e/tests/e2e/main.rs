@@ -14,6 +14,7 @@ mod keys;
 mod language;
 mod library;
 mod library_disk;
+mod library_failure_report;
 mod library_removed;
 mod library_restore_activity;
 mod library_scan;
@@ -685,6 +686,10 @@ e2e::harness! {
         trash_from_file_keeps_single_delete_and_empty_actions,
         a_set_aside_take_returns_to_the_library_without_adding_a_lane(retired),
         recordings_are_deleted_from_the_disk_from_the_library,
+    },
+    library_failure_report::{
+        failed_uploads_open_a_scrollable_keyboard_report,
+        refresh_problems_open_their_own_report,
     },
     library_scan::{
         a_recording_dropped_into_the_takes_folder_is_found_on_refresh,

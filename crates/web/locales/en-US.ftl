@@ -2609,7 +2609,6 @@ library-activity-clear = Clear finished
 library-activity-clear-hint = Hide everything that has finished or failed.
 library-activity-operation = { $action }: { $name }
 library-activity-importing = Importing { $name }
-library-activity-import-failed = Could not import { $name }
 library-activity-progress = Progress
 library-unmoved = { $count ->
         [one] One recording could not be moved into its folder or given its name on disk.
@@ -3011,3 +3010,11 @@ fx-kind-delay = Delay
 fx-kind-voice = Voice
 fx-kind-pitch = Pitch shift
 fx-kind-synth = Synthesizer
+
+library-import-failures = Import failures ({ $count }) - View details
+library-import-failures-title = Import failures
+library-scan-details = File problems ({ $count }) - View details
+library-scan-details-title = Refresh details
+library-scan-skipped-title = Files not added to the Library
+library-unmoved-title = Files that could not be filed
+library-unmoved-destination = Requested destination: { $path }
