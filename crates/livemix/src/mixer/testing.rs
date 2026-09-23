@@ -481,6 +481,7 @@ struct TestPlayback {
     audio: bool,
     notes: bool,
     width: usize,
+    fold: api::Fold,
     control: Arc<crate::shared::AtomicTrack>,
     ring: Option<crate::tracks::Consumer>,
     events: Option<crate::tracks::EventConsumer>,
@@ -643,8 +644,19 @@ impl Rig {
         target: Target,
         at: Insertion,
     ) -> (crate::tracks::Producer, crate::tracks::EventProducer) {
-        let track = self.track_target(target);
         let channels = self.audio_width(target);
+        self.play_both_with_format(target, at, channels, api::Fold::Refuse)
+    }
+
+    /// Play track-owned audio width and policy independently of its destination.
+    pub fn play_both_with_format(
+        &mut self,
+        target: Target,
+        at: Insertion,
+        channels: usize,
+        fold: api::Fold,
+    ) -> (crate::tracks::Producer, crate::tracks::EventProducer) {
+        let track = self.track_target(target);
         let id = api::TrackId::new(self.tracks as u64 + 1);
         self.tracks += 1;
 
@@ -662,6 +674,7 @@ impl Rig {
         });
 
         self.playbacks.push(TestPlayback {
+            fold,
             id,
             target: track,
             insertion: at,
@@ -738,6 +751,7 @@ impl Rig {
         });
 
         self.playbacks.push(TestPlayback {
+            fold: api::Fold::Refuse,
             id,
             target: track,
             insertion: at,
@@ -863,6 +877,7 @@ impl Rig {
         });
 
         self.playbacks.push(TestPlayback {
+            fold: api::Fold::Refuse,
             id,
             target: track,
             insertion: at,
@@ -920,6 +935,7 @@ impl Rig {
             control: p.control.clone(),
             arrangement: p.arrangement.clone(),
             width: p.width,
+            fold: p.fold,
             ring: p.ring.take(),
             events: p.events.take(),
         });

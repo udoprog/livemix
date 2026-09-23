@@ -9097,3 +9097,74 @@ fn a_midi_lane_plays_into_the_synth_on_the_channel_it_feeds() {
         "the channel's meter read silence while a take was playing its synth"
     );
 }
+
+fn check_track_feed_fold(from: usize, to: Kind, fold: api::Fold) {
+    for target in [Target::Input(0), Target::Bus(0), Target::Output(0)] {
+        for insertion in [Insertion::PreFader, Insertion::PostFader] {
+            let builder = Rig::builder().duration(64).mixed_input(to).mixed_output(to);
+            let mut rig = if matches!(target, Target::Bus(_)) {
+                builder.bus(to).route(0, 0).send(0, 0).build()
+            } else {
+                builder.direct(0, 0).build()
+            };
+            let (mut samples, mut notes) = rig.play_both_with_format(target, insertion, from, fold);
+            let left = [0.25; 64];
+            let right = [0.75; 64];
+            let channels: Vec<&[f32]> = if from == 1 {
+                vec![&left]
+            } else {
+                vec![&left, &right]
+            };
+            assert!(samples.write(&channels, 64));
+            assert!(notes.write(3, MIDI_1_0, &[0x90, 60, 96]));
+            rig.set_transport(true, false);
+            rig.cycle().unwrap();
+            let width = if to == Kind::Mono { 1 } else { 2 };
+            for channel in 0..width {
+                let expected = if from != width && fold == api::Fold::Refuse {
+                    0.0
+                } else if from == 2 && width == 1 {
+                    1.0
+                } else if channel == 1 && from == 2 {
+                    0.75
+                } else {
+                    0.25
+                };
+                assert_eq!(
+                    rig.published(0, channel),
+                    &[expected; 64],
+                    "{from} -> {width}, {fold:?}, {target:?}, {insertion:?}"
+                );
+            }
+            assert_eq!(rig.published_midi(0), [(3, vec![0x90, 60, 96])]);
+        }
+    }
+}
+
+#[test]
+fn track_feed_refuses_mono_to_stereo_but_keeps_midi() {
+    check_track_feed_fold(1, Kind::Stereo, api::Fold::Refuse);
+}
+
+#[test]
+fn track_feed_spreads_mono_to_stereo_and_keeps_midi() {
+    check_track_feed_fold(1, Kind::Stereo, api::Fold::Natural);
+}
+
+#[test]
+fn track_feed_refuses_stereo_to_mono_but_keeps_midi() {
+    check_track_feed_fold(2, Kind::Mono, api::Fold::Refuse);
+}
+
+#[test]
+fn track_feed_spreads_stereo_to_mono_and_keeps_midi() {
+    check_track_feed_fold(2, Kind::Mono, api::Fold::Natural);
+}
+
+#[test]
+fn track_feed_matching_width_stays_audible_under_either_policy() {
+    for fold in [api::Fold::Refuse, api::Fold::Natural] {
+        check_track_feed_fold(1, Kind::Mono, fold);
+        check_track_feed_fold(2, Kind::Stereo, fold);
+    }
+}

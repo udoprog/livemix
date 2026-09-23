@@ -30,6 +30,7 @@ pub(crate) struct Playback {
     block: Scratch,
     ready: bool,
     width: usize,
+    fold: api::Fold,
     interleaved: Vec<f32>,
     generation: u32,
     waiting: bool,
@@ -211,6 +212,9 @@ impl Playback {
         }
 
         let from = block.len;
+        if from != to && self.fold == api::Fold::Refuse {
+            return;
+        }
         let delivery = self.channels.resolve(from, to);
 
         for d in 0..to {
@@ -339,6 +343,7 @@ impl Playbacks {
                         block: Scratch::preallocated(),
                         ready: false,
                         width: want.width,
+                        fold: want.fold,
                         interleaved: Vec::with_capacity(
                             crate::MAX_BLOCK_FRAMES * api::MAX_CHANNELS,
                         ),
@@ -377,6 +382,7 @@ impl Playbacks {
 
             playback.arrangement = want.arrangement;
             playback.width = want.width;
+            playback.fold = want.fold;
 
             if let Some(ring) = want.ring {
                 playback.ring = Some(ring);
@@ -728,6 +734,7 @@ pub(crate) struct WantedPlayback {
     pub(crate) control: Arc<AtomicTrack>,
     pub(crate) arrangement: Arc<AtomicU64>,
     pub(crate) width: usize,
+    pub(crate) fold: api::Fold,
     pub(crate) ring: Option<Consumer>,
     pub(crate) events: Option<EventConsumer>,
 }

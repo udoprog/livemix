@@ -1271,6 +1271,7 @@ pub(crate) fn refresh_tracks(
             control: control.clone(),
             arrangement: arrangement.clone(),
             width: usize::from(formats.playback.channels),
+            fold,
             ring: ends.playback,
             events: ends.playback_events,
         });
@@ -1850,6 +1851,124 @@ mod tests {
             "a MIDI take played into a track with no explicit feed never reached \
              the synth on the channel it taps"
         );
+    }
+
+    #[test]
+    fn track_feed_policy_and_destination_changes_reach_the_live_mixer() {
+        use crate::mixer::testing::Rig;
+        use api::{Direction, Fold, Kind, TrackAudioLayout, TrackTarget};
+        for layout in [TrackAudioLayout::Mono, TrackAudioLayout::Stereo] {
+            let shared = crate::shared::Shared::from_config(
+                &crate::config::Config::new(),
+                std::sync::Arc::new(crate::storage::Memory::new()),
+            )
+            .unwrap();
+            let client = shared.notify_client();
+            let state = shared.shared();
+            let mono = state.add_port(Direction::Input, Kind::Mono, true);
+            let stereo = state.add_port(Direction::Input, Kind::Stereo, true);
+            let mut rig = Rig::builder()
+                .duration(64)
+                .mixed_input(Kind::Mono)
+                .mixed_input(Kind::Stereo)
+                .mixed_output(Kind::Mono)
+                .mixed_output(Kind::Stereo)
+                .direct(0, 0)
+                .direct(1, 1)
+                .build();
+            rig.mixer.inputs[0].id = mono;
+            // Mono audio plus MIDI occupies two transport slots.
+            rig.mixer.inputs[2].id = stereo;
+            rig.mixer.graph_rate = 48_000;
+            let id = state
+                .add_track(
+                    Some(TrackTarget::Port { id: mono }),
+                    api::Insertion::PreFader,
+                )
+                .unwrap();
+            state.set_track_config(
+                id,
+                api::ConfigField::AudioLayout.key(),
+                api::Value::i64(layout.to_stored()),
+            );
+            let mut scratch = super::TrackScratch::default();
+            let strip = |port| {
+                if port == mono {
+                    Some((0, Direction::Input))
+                } else if port == stereo {
+                    Some((2, Direction::Input))
+                } else {
+                    None
+                }
+            };
+            super::refresh_tracks(&mut scratch, &mut rig.mixer, &client, strip);
+            let (_, mut disk) = state.exchange().claim_disk(id);
+            let mut samples = disk.playback.take().unwrap();
+            let mut notes = disk.playback_events.take().unwrap();
+            rig.set_transport(true, false);
+            let (matching, other) = if layout == TrackAudioLayout::Mono {
+                (mono, stereo)
+            } else {
+                (stereo, mono)
+            };
+            for (step, (destination, fold)) in [
+                (other, Fold::Refuse),
+                (other, Fold::Natural),
+                (matching, Fold::Refuse),
+                (other, Fold::Refuse),
+                (other, Fold::Natural),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                state.set_track_fold(id, fold);
+                state.set_track_feed(
+                    id,
+                    Some(api::TrackFeed {
+                        target: TrackTarget::Port { id: destination },
+                        insertion: api::Insertion::PreFader,
+                    }),
+                );
+                super::refresh_tracks(&mut scratch, &mut rig.mixer, &client, strip);
+                rig.mixer.refresh_feeds();
+                let (formats, ends) = state.exchange().claim_disk(id);
+                assert_eq!(formats.unwrap().playback.channels, layout.channels());
+                assert!(ends.playback.is_none());
+                assert!(ends.playback_events.is_none());
+                let left = [0.25; 64];
+                let right = [0.75; 64];
+                let channels: Vec<&[f32]> = if layout == TrackAudioLayout::Mono {
+                    vec![&left]
+                } else {
+                    vec![&left, &right]
+                };
+                assert!(samples.write(&channels, 64));
+                let key = 60 + step as u8;
+                assert!(notes.write(0, crate::mixer::MIDI_1_0, &[0x90, key, 96]));
+                rig.cycle().unwrap();
+                let output = usize::from(destination == stereo);
+                let expected = if destination != matching && fold == Fold::Refuse {
+                    0.0
+                } else if destination == mono && layout == TrackAudioLayout::Stereo {
+                    1.0
+                } else {
+                    0.25
+                };
+                assert_eq!(
+                    rig.published(output, 0),
+                    &[expected; 64],
+                    "{layout:?}, {destination:?}, {fold:?}"
+                );
+                assert_eq!(rig.published(1 - output, 0), &[0.0; 64]);
+                assert!(
+                    rig.published_midi(output)
+                        .iter()
+                        .any(|(_, bytes)| bytes == &[0x90, key, 96]),
+                    "step {step}: {layout:?}, {destination:?}, {fold:?}: {:?}",
+                    rig.published_midi(output)
+                );
+            }
+        }
     }
 
     #[test]
