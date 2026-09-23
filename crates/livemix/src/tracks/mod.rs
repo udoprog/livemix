@@ -55,18 +55,22 @@ pub(crate) struct Files {
 }
 
 impl Files {
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn peaks_path(&self, recording_id: RecordingId) -> Option<PathBuf> {
         if self.peaks_directory.as_os_str().is_empty() {
             return None;
         }
 
-        let [first, ..] = recording_id.get().to_be_bytes();
-        Some(
-            self.peaks_directory
-                .join(format!("{first:02x}"))
-                .join(format!("{recording_id}.peaks")),
-        )
+        Some(peaks_path(&self.peaks_directory, recording_id))
+    }
+
+    pub(crate) fn remove_peaks(&self, recording_id: RecordingId) -> std::io::Result<()> {
+        let Some(path) = self.peaks_path(recording_id) else {
+            return Ok(());
+        };
+        match self.storage.remove(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
     }
 
     /// Whether there is anywhere to record at all.
@@ -95,6 +99,13 @@ pub(crate) fn default_directory() -> Option<std::path::PathBuf> {
             .data
             .join(api::TracksConfig::DEFAULT_DIRECTORY),
     )
+}
+
+pub(crate) fn peaks_path(directory: &Path, recording_id: RecordingId) -> PathBuf {
+    let [first, ..] = recording_id.get().to_be_bytes();
+    directory
+        .join(format!("{first:02x}"))
+        .join(format!("{recording_id}.peaks"))
 }
 
 pub(crate) fn default_peaks_directory() -> Option<PathBuf> {

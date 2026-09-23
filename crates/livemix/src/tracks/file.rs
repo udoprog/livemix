@@ -1,31 +1,4 @@
-//! What a take is on disk: a WAV, and a summary of it to draw.
-//!
-//! Two files per take, named off the same stem:
-//!
-//! ```text
-//! 20260815T142305-<RecordingId>.wav    f32, the strip's width, the graph rate
-//! 20260815T142305-<RecordingId>.peaks  min/max per bucket, at every resolution
-//! ```
-//!
-//! The timestamp is first so a directory listing sorts into recording order, and
-//! the identifier is there because two strips armed together start in the same
-//! millisecond. Every identifier prints as URL-safe base64, so nothing needs
-//! escaping. The audio is raw f32 at the graph's own rate: what livemix captured
-//! is what is on the disk.
-//!
-//! ## Why there is a second file
-//!
-//! A minute of stereo audio is about twenty megabytes and roughly two thousand
-//! pixels of lane, so the peaks are accumulated as the take is written and it is
-//! the summary that crosses the wire. A pyramid rather than one run of buckets,
-//! since no single resolution serves both ends of the zoom: each level is half as
-//! fine as the one below, so the whole costs twice the finest. See [`Peaks`].
-//!
-//! The WAV is the truth and the summary a convenience: one that is missing or
-//! will not decode is rebuilt by reading the WAV. That is also why it is written
-//! once, when a take finishes — rewriting it every tick is quadratic in the
-//! length of the take. While a take is being written its waveform lives in shared
-//! state; see [`PeakWriter::since`] and `SharedState::extend_peaks`.
+//! Audio files and identifier-keyed waveform summaries.
 
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
@@ -55,8 +28,6 @@ pub(crate) const LIVE_MAX_BUCKETS: usize = 1 << 19;
 
 /// The extension a take's audio is written under.
 pub(crate) const WAV: &str = "wav";
-/// The extension its summary is written under.
-pub(crate) const PEAKS: &str = "peaks";
 
 /// Which level of a pyramid whose finest bucket is `bucket` answers a client
 /// that wants a bucket of `want` frames.
@@ -428,7 +399,7 @@ pub(crate) fn named_stem(started: u64, id: RecordingId, name: &str) -> String {
     if safe.is_empty() {
         stem
     } else {
-        const MAX_STEM_BYTES: usize = 255 - ".peaks".len();
+        const MAX_STEM_BYTES: usize = 255 - ".lmid".len();
         const TAP_SUFFIX_BYTES: usize = 48;
 
         let prefix = format!("{stem}-");
@@ -520,12 +491,6 @@ pub(crate) fn wav_name(stem: &str) -> String {
 #[inline]
 pub(crate) fn wav_path(directory: &Path, stem: &str) -> PathBuf {
     directory.join(wav_name(stem))
-}
-
-/// The summary file for a stem.
-#[inline]
-pub(crate) fn peaks_path(directory: &Path, stem: &str) -> PathBuf {
-    directory.join(format!("{stem}.{PEAKS}"))
 }
 
 /// The WAV specification livemix writes: 32-bit float, at the graph's own rate.
@@ -878,59 +843,42 @@ fn should_warn(path: &Path, signature: Signature) -> bool {
 /// cannot be read.
 pub(crate) fn load_peaks(
     storage: &dyn Storage,
-    directory: &Path,
-    file: &str,
+    audio: &Path,
+    path: &Path,
     format: api::SampleFormat,
 ) -> Result<Peaks> {
-    let stem = Path::new(file)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(file);
-
-    let path = peaks_path(directory, stem);
-
-    match storage.read(&path) {
+    match storage.read(path) {
         Ok(bytes) => match Peaks::from_storage(&bytes) {
             Ok(peaks) => return Ok(peaks),
             Err(error) => {
-                if should_warn(&path, Signature::new("read", &error, Some(&bytes))) {
+                if should_warn(path, Signature::new("read", &error, Some(&bytes))) {
                     tracing::warn!(?path, ?error, "Rebuilding an unreadable waveform summary");
                 }
             }
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
-            if should_warn(&path, Signature::new("read", &error, None)) {
+            if should_warn(path, Signature::new("read", &error, None)) {
                 tracing::warn!(?path, ?error, "Rebuilding an unreadable waveform summary");
             }
         }
     }
 
-    let peaks = rebuild_peaks(storage, &directory.join(file), format, |_, _, _, _| {})?;
-
-    if let Ok(bytes) = peaks.to_storage()
-        && let Err(error) = storage.write(&path, &bytes)
-        && should_warn(&path, Signature::new("store", &error, None))
+    let peaks = rebuild_peaks(storage, audio, format, |_, _, _, _| {})?;
+    if let Err(error) = store_peaks(storage, path, &peaks)
+        && should_warn(path, Signature::new("store", &error, None))
     {
         tracing::warn!(?path, ?error, "Could not store the rebuilt summary");
     }
-
     Ok(peaks)
 }
 
-/// Store a take's summary beside its audio.
-pub(crate) fn store_peaks(
-    storage: &dyn Storage,
-    directory: &Path,
-    stem: &str,
-    peaks: &Peaks,
-) -> Result<()> {
-    let path = peaks_path(directory, stem);
+pub(crate) fn store_peaks(storage: &dyn Storage, path: &Path, peaks: &Peaks) -> Result<()> {
     let bytes = peaks
         .to_storage()
         .context("Encoding the waveform summary")?;
     storage
-        .write(&path, &bytes)
+        .write(path, &bytes)
         .with_context(|| anyhow::anyhow!("Writing {}", path.display()))?;
     Ok(())
 }
@@ -961,7 +909,7 @@ pub(crate) enum FileIssue {
         recorded_frames: u64,
         actual_frames: u64,
     },
-    /// The `.peaks` summary beside the audio is missing, cannot be read, or
+    /// The waveform summary is missing, cannot be read, or
     /// covers fewer frames than the take really holds. Fixed by an ordinary
     /// rebuild, never by touching the file.
     Peaks,
@@ -1056,11 +1004,11 @@ fn peaks_covers(peaks: &Peaks, frames: u64) -> bool {
 /// finds.
 pub(crate) fn check(
     storage: &dyn Storage,
-    directory: &Path,
-    file: &str,
+    audio: &Path,
+    peaks: Option<&Path>,
     recorded_frames: u64,
 ) -> Result<FileCheck> {
-    let reader = open(storage, &directory.join(file))?;
+    let reader = open(storage, audio)?;
     let mut issues = Vec::new();
 
     if let Some((declared_frames, actual_frames)) = reader.header_mismatch() {
@@ -1086,14 +1034,8 @@ pub(crate) fn check(
         });
     }
 
-    let stem = Path::new(file)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(file);
-
-    let covered = storage
-        .read(&peaks_path(directory, stem))
-        .ok()
+    let covered = peaks
+        .and_then(|path| storage.read(path).ok())
         .and_then(|bytes| Peaks::from_storage(&bytes).ok())
         .is_some_and(|peaks| peaks_covers(&peaks, actual_frames));
 
@@ -1263,9 +1205,9 @@ mod tests {
 
         assert_eq!(stem_recording_id(&stem), Some(id));
         assert!(stem.ends_with(" at Post-fader + FX"));
-        assert!(stem.len() <= 255 - ".peaks".len());
+        assert!(stem.len() <= 255 - ".lmid".len());
         assert!(format!("{stem}.wav").len() <= 255);
-        assert!(format!("{stem}.peaks").len() <= 255);
+        assert!(format!("{stem}.lmid").len() <= 255);
     }
 
     /// **A take that does not fit is folded, not restrided.**
@@ -1670,7 +1612,10 @@ mod tests {
             .write(&dir.join("broken.wav"), b"RIFF\x04\0\0\0WAVE")
             .unwrap();
         storage
-            .write(&dir.join("broken.peaks"), b"not a peaks file")
+            .write(
+                &crate::testing::peaks_path(api::RecordingId::new(101)),
+                b"not a peaks file",
+            )
             .unwrap();
 
         let capture = Capture::default();
@@ -1681,7 +1626,12 @@ mod tests {
 
         tracing::subscriber::with_default(subscriber, || {
             for attempt in 0..3 {
-                let result = load_peaks(&storage, dir, "broken.wav", api::SampleFormat::Float32);
+                let result = load_peaks(
+                    &storage,
+                    &dir.join("broken.wav"),
+                    &crate::testing::peaks_path(api::RecordingId::new(101)),
+                    api::SampleFormat::Float32,
+                );
                 assert!(
                     result.is_err(),
                     "attempt {attempt}: the WAV cannot be rebuilt either"
@@ -1715,7 +1665,10 @@ mod tests {
             .write(&dir.join("changed.wav"), b"RIFF\x04\0\0\0WAVE")
             .unwrap();
         storage
-            .write(&dir.join("changed.peaks"), b"not a peaks file")
+            .write(
+                &crate::testing::peaks_path(api::RecordingId::new(102)),
+                b"not a peaks file",
+            )
             .unwrap();
 
         let capture = Capture::default();
@@ -1727,7 +1680,13 @@ mod tests {
         tracing::subscriber::with_default(subscriber, || {
             for _ in 0..2 {
                 assert!(
-                    load_peaks(&storage, dir, "changed.wav", api::SampleFormat::Float32).is_err()
+                    load_peaks(
+                        &storage,
+                        &dir.join("changed.wav"),
+                        &crate::testing::peaks_path(api::RecordingId::new(102)),
+                        api::SampleFormat::Float32
+                    )
+                    .is_err()
                 );
             }
 
@@ -1735,12 +1694,20 @@ mod tests {
             // `Rebuild` touched the file without actually fixing it.
             storage
                 .write(
-                    &dir.join("changed.peaks"),
+                    &crate::testing::peaks_path(api::RecordingId::new(102)),
                     b"still not a peaks file, but different",
                 )
                 .unwrap();
 
-            assert!(load_peaks(&storage, dir, "changed.wav", api::SampleFormat::Float32).is_err());
+            assert!(
+                load_peaks(
+                    &storage,
+                    &dir.join("changed.wav"),
+                    &crate::testing::peaks_path(api::RecordingId::new(102)),
+                    api::SampleFormat::Float32
+                )
+                .is_err()
+            );
         });
 
         let log = capture.take();
@@ -1758,11 +1725,12 @@ mod tests {
         use crate::storage::{Memory, Storage};
         use crate::tracks::wav;
 
-        use super::super::{
-            FileIssue, check, open, peaks_path, rebuild_peaks, repair, store_peaks,
-        };
+        use super::super::{FileIssue, check, open, rebuild_peaks, repair, store_peaks};
 
         const DIR: &str = "/takes";
+        fn summary() -> std::path::PathBuf {
+            crate::testing::peaks_path(api::RecordingId::new(1))
+        }
 
         fn wav_spec() -> wav::WavSpec {
             wav::WavSpec {
@@ -1911,9 +1879,15 @@ mod tests {
                 |_, _, _, _| {},
             )
             .unwrap();
-            store_peaks(&storage, Path::new(DIR), "take", &peaks).unwrap();
+            store_peaks(&storage, &summary(), &peaks).unwrap();
 
-            let result = check(&storage, Path::new(DIR), "take.wav", 64).unwrap();
+            let result = check(
+                &storage,
+                &Path::new(DIR).join("take.wav"),
+                Some(&summary()),
+                64,
+            )
+            .unwrap();
             assert!(result.ok(), "{:?}", result.issues);
             assert!(!result.repairable());
         }
@@ -1953,7 +1927,13 @@ mod tests {
             let storage = Memory::new();
             write_wrapped_fixture(&storage, "wrapped.wav", 50);
 
-            let result = check(&storage, Path::new(DIR), "wrapped.wav", 50).unwrap();
+            let result = check(
+                &storage,
+                &Path::new(DIR).join("wrapped.wav"),
+                Some(&summary()),
+                50,
+            )
+            .unwrap();
 
             assert!(
                 result.issues.contains(&FileIssue::HeaderLength {
@@ -1990,9 +1970,15 @@ mod tests {
                 |_, _, _, _| {},
             )
             .unwrap();
-            store_peaks(&storage, Path::new(DIR), "extra", &peaks).unwrap();
+            store_peaks(&storage, &summary(), &peaks).unwrap();
 
-            let result = check(&storage, Path::new(DIR), "extra.wav", 50).unwrap();
+            let result = check(
+                &storage,
+                &Path::new(DIR).join("extra.wav"),
+                Some(&summary()),
+                50,
+            )
+            .unwrap();
 
             assert!(
                 result.issues.contains(&FileIssue::HeaderLength {
@@ -2064,7 +2050,13 @@ mod tests {
             let storage = Memory::new();
             write_healthy_fixture(&storage, "take.wav", 64);
 
-            let result = check(&storage, Path::new(DIR), "take.wav", 10).unwrap();
+            let result = check(
+                &storage,
+                &Path::new(DIR).join("take.wav"),
+                Some(&summary()),
+                10,
+            )
+            .unwrap();
 
             assert!(!result.needs_rewrite());
             assert!(
@@ -2083,7 +2075,13 @@ mod tests {
             let storage = Memory::new();
             write_healthy_fixture(&storage, "take.wav", 640);
 
-            let result = check(&storage, Path::new(DIR), "take.wav", 640).unwrap();
+            let result = check(
+                &storage,
+                &Path::new(DIR).join("take.wav"),
+                Some(&summary()),
+                640,
+            )
+            .unwrap();
             assert!(
                 result.issues.contains(&FileIssue::Peaks),
                 "{:?}",
@@ -2102,9 +2100,15 @@ mod tests {
                 level.min.truncate(4);
                 level.max.truncate(4);
             }
-            store_peaks(&storage, Path::new(DIR), "take", &short).unwrap();
+            store_peaks(&storage, &summary(), &short).unwrap();
 
-            let result = check(&storage, Path::new(DIR), "take.wav", 640).unwrap();
+            let result = check(
+                &storage,
+                &Path::new(DIR).join("take.wav"),
+                Some(&summary()),
+                640,
+            )
+            .unwrap();
             assert!(
                 result.issues.contains(&FileIssue::Peaks),
                 "{:?}",
@@ -2160,13 +2164,19 @@ mod tests {
                 |_, _, _, _| {},
             )
             .unwrap();
-            store_peaks(&storage, Path::new(DIR), "wrapped", &peaks).unwrap();
+            store_peaks(&storage, &summary(), &peaks).unwrap();
 
-            let result = check(&storage, Path::new(DIR), "wrapped.wav", frames).unwrap();
+            let result = check(
+                &storage,
+                &Path::new(DIR).join("wrapped.wav"),
+                Some(&summary()),
+                frames,
+            )
+            .unwrap();
             assert!(result.ok(), "{:?}", result.issues);
         }
 
-        /// Sanity: `peaks_path` and `store_peaks`/`rebuild_peaks` agree on
+        /// Sanity: the identifier summary and `store_peaks`/`rebuild_peaks` agree on
         /// where a take's summary lives, which every test above leans on.
         #[test]
         fn the_summary_lands_where_check_looks_for_it() {
@@ -2179,8 +2189,8 @@ mod tests {
                 |_, _, _, _| {},
             )
             .unwrap();
-            store_peaks(&storage, Path::new(DIR), "take", &peaks).unwrap();
-            assert!(storage.read(&peaks_path(Path::new(DIR), "take")).is_ok());
+            store_peaks(&storage, &summary(), &peaks).unwrap();
+            assert!(storage.read(&summary()).is_ok());
         }
 
         /// **A genuine channel mask combines with a header mismatch just
@@ -2192,7 +2202,13 @@ mod tests {
             let storage = Memory::new();
             write_wrapped_fixture_with_channel_mask(&storage, "masked.wav", 50);
 
-            let result = check(&storage, Path::new(DIR), "masked.wav", 50).unwrap();
+            let result = check(
+                &storage,
+                &Path::new(DIR).join("masked.wav"),
+                Some(&summary()),
+                50,
+            )
+            .unwrap();
             assert!(!result.needs_rewrite());
 
             let (loss, token) = result.loss_preview().expect("a loss preview");
@@ -2229,7 +2245,13 @@ mod tests {
             write_wrapped_fixture_with_extra_chunk(&storage, "extra.wav", 50);
             let original = storage.read(&Path::new(DIR).join("extra.wav")).unwrap();
 
-            let first = check(&storage, Path::new(DIR), "extra.wav", 50).unwrap();
+            let first = check(
+                &storage,
+                &Path::new(DIR).join("extra.wav"),
+                Some(&summary()),
+                50,
+            )
+            .unwrap();
             let (_, first_token) = first.loss_preview().expect("a loss preview");
 
             // Declining -- an ordinary repair, or simply doing nothing --
@@ -2266,7 +2288,13 @@ mod tests {
             );
 
             // The fresh preview's own token still works.
-            let second = check(&storage, Path::new(DIR), "extra.wav", 50).unwrap();
+            let second = check(
+                &storage,
+                &Path::new(DIR).join("extra.wav"),
+                Some(&summary()),
+                50,
+            )
+            .unwrap();
             let (_, second_token) = second.loss_preview().expect("a loss preview");
             assert_ne!(
                 first_token, second_token,

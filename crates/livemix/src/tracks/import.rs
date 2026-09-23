@@ -103,7 +103,12 @@ pub(crate) fn describe_wav_from(from: impl Read + Seek) -> Result<Imported> {
 }
 
 /// Read the file, then write it into the tracks directory under `stem`.
-pub(crate) fn store(files: &Files, stem: &str, bytes: &[u8]) -> Result<Imported> {
+pub(crate) fn store(
+    files: &Files,
+    recording_id: api::RecordingId,
+    stem: &str,
+    bytes: &[u8],
+) -> Result<Imported> {
     let imported = describe(bytes)?;
 
     let path = match imported.signal {
@@ -115,6 +120,24 @@ pub(crate) fn store(files: &Files, stem: &str, bytes: &[u8]) -> Result<Imported>
         .storage()
         .write(&path, bytes)
         .with_context(|| anyhow::anyhow!("Writing {}", path.display()))?;
+
+    if imported.signal == api::Signal::Audio {
+        let cached = (|| -> Result<()> {
+            let summary = files
+                .peaks_path(recording_id)
+                .context("No waveform summary directory")?;
+            let peaks =
+                file::rebuild_peaks(files.storage(), &path, imported.format, |_, _, _, _| {})?;
+            file::store_peaks(files.storage(), &summary, &peaks)
+        })();
+        if let Err(error) = cached {
+            tracing::warn!(
+                ?error,
+                ?recording_id,
+                "Caching an imported waveform; audio remains available"
+            );
+        }
+    }
 
     Ok(imported)
 }
@@ -226,6 +249,69 @@ mod tests {
         assert_eq!(described.frames, 50);
     }
 
+    #[test]
+    fn audio_imports_write_distinct_identifier_summaries_outside_the_audio_folder() {
+        let files = Files {
+            directory: "/custom-audio".into(),
+            peaks_directory: crate::testing::PEAKS.into(),
+            storage: std::sync::Arc::new(crate::storage::Memory::new()),
+        };
+        let spec = super::wav::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: super::wav::SampleFormat::Float,
+        };
+        for (id, frames) in [
+            (api::RecordingId::new(1), 100),
+            (api::RecordingId::new(2), 200),
+        ] {
+            store(&files, id, "same-name", &wav(spec, frames)).unwrap();
+        }
+        let first = files
+            .storage()
+            .read(&files.peaks_path(api::RecordingId::new(1)).unwrap())
+            .unwrap();
+        let second = files
+            .storage()
+            .read(&files.peaks_path(api::RecordingId::new(2)).unwrap())
+            .unwrap();
+        assert_ne!(first, second);
+        assert!(
+            !files
+                .storage()
+                .exists(&files.directory.join("same-name.peaks"))
+        );
+    }
+
+    #[test]
+    fn a_failed_summary_write_preserves_imported_audio() {
+        let root = tempfile::tempdir().unwrap();
+        let peaks_directory = root.path().join("peaks");
+        std::fs::write(&peaks_directory, b"a file blocks cache directories").unwrap();
+        let files = Files {
+            directory: root.path().join("takes"),
+            peaks_directory,
+            storage: std::sync::Arc::new(crate::storage::Disk),
+        };
+        let bytes = wav(
+            super::wav::WavSpec {
+                channels: 1,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: super::wav::SampleFormat::Float,
+            },
+            100,
+        );
+        let imported = store(&files, api::RecordingId::new(1), "kept", &bytes).unwrap();
+        assert_eq!(imported.frames, 100);
+        assert_eq!(
+            std::fs::read(files.directory.join("kept.wav")).unwrap(),
+            bytes
+        );
+        assert!(!files.peaks_path(api::RecordingId::new(1)).unwrap().exists());
+    }
+
     /// **Refused rather than stored and found unplayable later.** A file livemix
     /// has no branch to read is a take that would be silent for a reason nothing
     /// on screen could name.
@@ -238,7 +324,7 @@ mod tests {
         };
 
         assert!(describe(b"this is not a wav at all").is_err());
-        assert!(store(&files, "nope", b"not a wav").is_err());
+        assert!(store(&files, api::RecordingId::new(1), "nope", b"not a wav").is_err());
 
         let eight = wav(
             super::wav::WavSpec {
@@ -290,7 +376,7 @@ mod tests {
         assert_eq!(described.rate, 48_000);
         assert_eq!(described.frames, 240);
 
-        store(&files, "seeded", &take).expect("a stored take");
+        store(&files, api::RecordingId::new(1), "seeded", &take).expect("a stored take");
 
         let listed = files
             .storage()

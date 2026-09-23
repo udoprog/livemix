@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use api::{MAX_CHANNELS, SnippetId, TrackId};
 use tokio::time::{self, Interval, MissedTickBehavior};
 
@@ -817,7 +817,10 @@ fn finish_take(state: &crate::shared::SharedState<'_>, files: &Files, recording:
                 );
             }
 
-            if let Err(error) = file::store_peaks(files.storage(), files.directory(), &stem, &peaks)
+            if let Err(error) = files
+                .peaks_path(recording_id)
+                .context("No waveform summary directory")
+                .and_then(|path| file::store_peaks(files.storage(), &path, &peaks))
             {
                 report_recording_problem(
                     state,
@@ -2846,6 +2849,18 @@ mod tests {
         rig.store.work().await?;
         assert!(rig.store.lanes[&track].writing_audio.is_none());
         let files = rig.shared.shared().track_files();
+        let state = rig.shared.shared();
+        let audio_id = state
+            .recordings()
+            .lock()
+            .values()
+            .find(|recording| recording.signal == api::Signal::Audio)
+            .unwrap()
+            .id;
+        assert!(
+            files.storage().exists(&files.peaks_path(audio_id).unwrap()),
+            "finishing live audio stores its identifier summary"
+        );
         let wavs = rig.files_with("wav")?;
         assert_eq!(wavs.len(), 1);
         let bytes = files.storage().read(&wavs[0])?;

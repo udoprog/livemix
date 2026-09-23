@@ -37,7 +37,7 @@ fn recording(shared: &Shared, memory: &Memory, started: u64) -> RecordingId {
     let path = Path::new(TRACKS).join(&name);
     memory.write(&path, b"audio").expect("a write");
     memory
-        .write(&path.with_extension(file::PEAKS), b"summary")
+        .write(&state.track_files().peaks_path(id).unwrap(), b"summary")
         .expect("a write");
     id
 }
@@ -46,10 +46,9 @@ fn at(relative: &str) -> PathBuf {
     Path::new(TRACKS).join(relative)
 }
 
-/// **A rename renames the file, keeps its ending and takes its summary
-/// along**, and the Library shows the name without the ending.
+/// **A rename moves audio and keeps the identifier-keyed summary**, and the Library shows the name without the ending.
 #[test]
-fn a_rename_renames_the_file_and_its_summary() {
+fn a_rename_moves_audio_and_keeps_the_identifier_summary() {
     let memory = Arc::new(Memory::new());
     let shared = desk(memory.clone());
     let state = shared.shared();
@@ -60,8 +59,13 @@ fn a_rename_renames_the_file_and_its_summary() {
     let row = state.recording(id).expect("the row");
     assert_eq!(row.file, "Take 3.wav");
     assert_eq!(memory.read(&at("Take 3.wav")).unwrap(), b"audio");
-    assert_eq!(memory.read(&at("Take 3.peaks")).unwrap(), b"summary");
-    assert_eq!(memory.list(Path::new(TRACKS)).unwrap().len(), 2);
+    assert_eq!(
+        memory
+            .read(&state.track_files().peaks_path(id).unwrap())
+            .unwrap(),
+        b"summary"
+    );
+    assert_eq!(memory.list(Path::new(TRACKS)).unwrap().len(), 1);
 
     let listed = state.library_recordings();
     assert_eq!(listed[0].name, "Take 3");
@@ -149,7 +153,7 @@ fn a_name_a_file_cannot_have_is_refused() {
         assert!(place(&state, id, Some(folder), None).is_err(), "{folder:?}");
     }
 
-    assert_eq!(memory.list(Path::new(TRACKS)).unwrap().len(), 2);
+    assert_eq!(memory.list(Path::new(TRACKS)).unwrap().len(), 1);
 }
 
 /// Storage that refuses every rename, the way a read-only disk does.
@@ -274,7 +278,7 @@ fn a_folder_is_made_renamed_and_removed_on_the_disk() {
     assert_eq!(rename_folder(&state, "Drums", "Perc"), Ok(()));
     assert_eq!(state.recording(deep).unwrap().file, "Perc/Kit/Snare.wav");
     assert_eq!(state.recording(shallow).unwrap().file, "Perc/Kick.wav");
-    assert!(memory.exists(&at("Perc/Kit/Snare.peaks")));
+    assert!(memory.exists(&state.track_files().peaks_path(deep).unwrap()));
     assert!(!memory.is_dir(&at("Drums")));
 
     assert_eq!(remove_folder(&state, "Perc"), Err(LibraryRefusal::NotEmpty));
@@ -364,7 +368,7 @@ fn the_move_onto_the_disk_leaves_what_it_cannot_do_and_says_so() {
     unmoved.sort_by(|a, b| a.file.cmp(&b.file));
 
     assert_eq!(state.recording(filed).unwrap().file, "Drums/Kick.wav");
-    assert!(memory.exists(&at("Drums/Kick.peaks")));
+    assert!(memory.exists(&state.track_files().peaks_path(filed).unwrap()));
 
     let moved = state.recording(removed).unwrap().file;
     assert_eq!(moved, format!("Out/{removed_file}"));
@@ -486,7 +490,7 @@ async fn a_move_that_will_not_commit_is_put_back() {
 
     assert_eq!(placed, Err(LibraryRefusal::Failed));
     assert!(memory.exists(&at(&before)), "the file was not put back");
-    assert!(memory.exists(&at(&before).with_extension(file::PEAKS)));
+    assert!(memory.exists(&shared.shared().track_files().peaks_path(id).unwrap()));
     assert!(!memory.exists(&at("Drums/Kick.wav")));
     assert_eq!(shared.shared().recording(id).unwrap().file, before);
     assert_eq!(stored_file(&db, &memory, id).await, before);

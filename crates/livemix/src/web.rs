@@ -190,6 +190,10 @@ async fn delete_recording(
         .is_some_and(|path| files.storage().exists(&path));
 
     if !there {
+        if let Err(error) = files.remove_peaks(recording_id) {
+            tracing::warn!(?error, "Deleting a waveform summary");
+            return Some(api::ActionRefusal::Failed);
+        }
         shared.forget_recordings(|r| r.id == recording_id);
         return None;
     }
@@ -450,7 +454,7 @@ async fn import(
     let stem = crate::tracks::file::stem(started, recording_id);
 
     let written = blocking::spawn("track-import", move || {
-        crate::tracks::import::store(&files, &stem, &body)
+        crate::tracks::import::store(&files, recording_id, &stem, &body)
     })
     .await;
 
@@ -4266,23 +4270,20 @@ async fn draw_take(
 /// it -- see [`crate::tracks::peaks::Cache::rebuilding_window`].
 async fn take_window(
     cache: &crate::tracks::peaks::Cache,
-    storage: Arc<dyn Storage>,
-    directory: &std::path::Path,
+    files: &crate::tracks::Files,
     placement: &crate::shared::Placement,
     want: u32,
     from: usize,
     to: usize,
 ) -> Option<crate::tracks::peaks::Window> {
     if let Some(window) = cache
-        .rebuilding_window(storage.clone(), directory, placement, want, from, to)
+        .rebuilding_window(files, placement, want, from, to)
         .await
     {
         return Some(window);
     }
 
-    cache
-        .window(storage, directory, placement, want, from, to)
-        .await
+    cache.window(files, placement, want, from, to).await
 }
 
 /// **One take's waveform, over the stretch the lane asked about.**
@@ -4335,41 +4336,7 @@ async fn snippet_peaks(
                 ..placement
             };
 
-            take_window(
-                cache,
-                files.storage.clone(),
-                files.directory(),
-                &placement,
-                want,
-                from,
-                to,
-            )
-            .await
-            .map(|window| {
-                (
-                    window.bucket,
-                    window.channels,
-                    window.origin,
-                    window.min,
-                    window.max,
-                )
-            })
-        }
-        None => match shared.recording_placement(request.recording_id, request.offset, request.len)
-        {
-            None => None,
-            Some(placement) => {
-                let files = shared.track_files();
-
-                take_window(
-                    cache,
-                    files.storage.clone(),
-                    files.directory(),
-                    &placement,
-                    want,
-                    from,
-                    to,
-                )
+            take_window(cache, &files, &placement, want, from, to)
                 .await
                 .map(|window| {
                     (
@@ -4380,6 +4347,24 @@ async fn snippet_peaks(
                         window.max,
                     )
                 })
+        }
+        None => match shared.recording_placement(request.recording_id, request.offset, request.len)
+        {
+            None => None,
+            Some(placement) => {
+                let files = shared.track_files();
+
+                take_window(cache, &files, &placement, want, from, to)
+                    .await
+                    .map(|window| {
+                        (
+                            window.bucket,
+                            window.channels,
+                            window.origin,
+                            window.min,
+                            window.max,
+                        )
+                    })
             }
         },
     };
@@ -4591,8 +4576,7 @@ async fn rebuild_peaks(
 
     let mut response = match cache
         .rebuild(
-            files.storage.clone(),
-            files.directory().to_owned(),
+            files.clone(),
             recording_id,
             recording.file,
             recording.format,
@@ -4731,7 +4715,12 @@ async fn check_recording(
     let frames = recording.frames;
 
     let checked = blocking::spawn("track-check", move || {
-        crate::tracks::file::check(files.storage(), files.directory(), &file, frames)
+        crate::tracks::file::check(
+            files.storage(),
+            &files.directory().join(&file),
+            files.peaks_path(recording_id).as_deref(),
+            frames,
+        )
     })
     .await;
 
@@ -4843,7 +4832,12 @@ async fn repair_recording_with_progress(
         let file = file.clone();
 
         blocking::spawn("track-check", move || {
-            crate::tracks::file::check(files.storage(), files.directory(), &file, frames)
+            crate::tracks::file::check(
+                files.storage(),
+                &files.directory().join(&file),
+                files.peaks_path(recording_id).as_deref(),
+                frames,
+            )
         })
         .await
     };
@@ -4942,8 +4936,7 @@ async fn repair_recording_with_progress(
     let waveform_outcome = if rebuild_needed {
         match cache
             .rebuild(
-                files.storage.clone(),
-                files.directory().to_owned(),
+                files.clone(),
                 recording_id,
                 file,
                 recording.format,
@@ -5240,8 +5233,7 @@ async fn relink_recording(
 
     if let Err(error) = cache
         .rebuild(
-            files.storage.clone(),
-            files.directory().to_owned(),
+            files.clone(),
             recording_id,
             recording.file,
             imported.format,
@@ -5270,8 +5262,6 @@ async fn relink_recording(
     }
 }
 
-/// The stem a set-aside file's own name is built from, which is its name
-/// without whatever extension [`crate::tracks::import::store`] gave it back.
 /// The recording row that still names the set-aside file `file`, if one does:
 /// a file renamed onto the disk no longer carries its id in its name.
 fn retired_recording(shared: &shared::SharedState<'_>, file: &str) -> Option<api::RecordingId> {
@@ -5336,7 +5326,8 @@ async fn restore_retired_take(
     let stem_id =
         named.or_else(|| crate::tracks::file::stem_recording_id(retired_file_stem(&file)));
 
-    if pass == api::RetiredPass::LibraryRemoved || held {
+    let id_held_elsewhere = !held && stem_id.is_some_and(|id| shared.recording(id).is_some());
+    if held || (pass == api::RetiredPass::LibraryRemoved && !id_held_elsewhere) {
         let Some(recording_id) = stem_id else {
             return Err(anyhow::anyhow!(
                 "retired recording filename has no recording id"
@@ -5371,7 +5362,7 @@ async fn restore_retired_take(
             // The bytes are validated as something livemix can read the
             // same way any other import is, even though what they describe
             // is already known -- this row was never touched by removing it.
-            crate::tracks::import::store(&taken, &stem, &bytes)
+            crate::tracks::import::store(&taken, recording_id, &stem, &bytes)
         })
         .await??;
 
@@ -5380,6 +5371,7 @@ async fn restore_retired_take(
         return Ok(recording_id);
     }
 
+    let orphaned_id = stem_id.filter(|id| shared.recording(*id).is_none());
     let recording_id = api::RecordingId::random();
     let started = crate::tracks::file::now_millis();
     let stem = crate::tracks::file::stem(started, recording_id);
@@ -5389,7 +5381,13 @@ async fn restore_retired_take(
 
     let imported = blocking::spawn("restore-retired-take", move || {
         let bytes = crate::tracks::retired::take_back(&*storage, &directory, &restoring, &known)?;
-        crate::tracks::import::store(&taken, &stem, &bytes)
+        let imported = crate::tracks::import::store(&taken, recording_id, &stem, &bytes)?;
+        if let Some(old_id) = orphaned_id
+            && let Err(error) = taken.remove_peaks(old_id)
+        {
+            tracing::warn!(?error, ?old_id, "Removing a restored orphan waveform cache");
+        }
+        anyhow::Ok(imported)
     })
     .await??;
 
@@ -5878,7 +5876,7 @@ mod tests {
         writer.finalize().unwrap();
         memory
             .write(
-                std::path::Path::new("/takes/take.peaks"),
+                &crate::testing::peaks_path(api::RecordingId::new(1)),
                 b"not a peaks file",
             )
             .unwrap();
@@ -5901,8 +5899,11 @@ mod tests {
             tasks.spawn(async move {
                 cache
                     .window(
-                        memory,
-                        std::path::Path::new("/takes"),
+                        &crate::tracks::Files {
+                            storage: memory,
+                            directory: "/takes".into(),
+                            peaks_directory: crate::testing::PEAKS.into(),
+                        },
                         &placement,
                         100,
                         0,
@@ -6551,7 +6552,12 @@ mod tests {
         // A stale summary already sits beside the audio, from before whatever
         // made the real waveform worth asking to rebuild.
         let stale = file::PeakWriter::new(1).finish();
-        file::store_peaks(&*memory, std::path::Path::new("/takes"), "take", &stale).unwrap();
+        file::store_peaks(
+            &*memory,
+            &state.track_files().peaks_path(recording_id).unwrap(),
+            &stale,
+        )
+        .unwrap();
 
         let cache = Cache::default();
         let response = rebuild_peaks(&state, &cache, recording_id).await;
@@ -6559,7 +6565,7 @@ mod tests {
         assert_eq!(response.refusal, None);
 
         let stored = memory
-            .read(std::path::Path::new("/takes/take.peaks"))
+            .read(&state.track_files().peaks_path(recording_id).unwrap())
             .unwrap();
         let rebuilt = file::Peaks::from_storage(&stored).unwrap();
         assert_ne!(
@@ -6571,8 +6577,7 @@ mod tests {
         assert!(
             cache
                 .rebuilding_window(
-                    memory.clone(),
-                    std::path::Path::new("/takes"),
+                    &state.track_files(),
                     &crate::shared::Placement {
                         recording_id,
                         file: "take.wav".to_string(),
@@ -6989,7 +6994,7 @@ mod tests {
 
         assert!(
             memory
-                .read(std::path::Path::new("/takes/plain.peaks"))
+                .read(&state.track_files().peaks_path(recording_id).unwrap())
                 .is_ok(),
             "the waveform summary should have been built"
         );
@@ -7071,7 +7076,12 @@ mod tests {
             |_, _, _, _| {},
         )
         .unwrap();
-        file::store_peaks(&*memory, std::path::Path::new("/takes"), "extra", &peaks).unwrap();
+        file::store_peaks(
+            &*memory,
+            &state.track_files().peaks_path(recording_id).unwrap(),
+            &peaks,
+        )
+        .unwrap();
 
         let checked = check_recording(&state, recording_id).await;
         assert!(checked.checked);
@@ -8133,8 +8143,7 @@ mod tests {
 
         file::store_peaks(
             &*memory,
-            std::path::Path::new(DIRECTORY),
-            &file::stem(started, recording_id),
+            &state.track_files().peaks_path(recording_id).unwrap(),
             &peaks,
         )
         .expect("a summary on the disk");
@@ -8227,8 +8236,7 @@ mod tests {
 
         file::store_peaks(
             &*memory,
-            std::path::Path::new(DIRECTORY),
-            &file::stem(started, recording_id),
+            &state.track_files().peaks_path(recording_id).unwrap(),
             &peaks,
         )
         .expect("a summary on the disk");
@@ -8277,7 +8285,7 @@ mod tests {
     /// pins that the desk resolves that ask back to the still-writing snippet
     /// by `recording_id` rather than falling to [`super::snippet_peaks`]'s
     /// disk branch, which would answer with whatever the file holds so far
-    /// and would build a `.peaks` sidecar for audio that has not finished
+    /// and would build a waveform summary for audio that has not finished
     /// being recorded.
     #[tokio::test]
     async fn the_library_player_reads_live_peaks_for_a_recording_still_being_written() {
@@ -8340,9 +8348,9 @@ mod tests {
         let max = [0.9f32; 8];
         state.extend_peaks(snippet_id, BUCKET, 1, &min, &max);
 
-        let sidecar = file::peaks_path(std::path::Path::new(DIRECTORY), "take");
+        let summary = state.track_files().peaks_path(recording_id).unwrap();
         assert!(
-            !memory.exists(&sidecar),
+            !memory.exists(&summary),
             "no summary has been asked for yet, so none should exist"
         );
 
@@ -8397,8 +8405,8 @@ mod tests {
         );
 
         assert!(
-            !memory.exists(&sidecar),
-            "answering a live request built a .peaks sidecar for a recording \
+            !memory.exists(&summary),
+            "answering a live request built a waveform summary for a recording \
              that has not finished being written"
         );
     }
@@ -8457,8 +8465,7 @@ mod tests {
 
             file::store_peaks(
                 &*memory,
-                std::path::Path::new(DIRECTORY),
-                &file::stem(started, recording_id),
+                &state.track_files().peaks_path(recording_id).unwrap(),
                 &writer.finish(),
             )
             .expect("a summary on the disk");

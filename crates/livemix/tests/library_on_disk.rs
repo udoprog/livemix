@@ -60,8 +60,8 @@ fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// **The move onto the disk, on the disk**: each take goes into the folder it
-/// was filed under and takes the name it was given, its waveform summary
-/// with it; one removed from the Library moves too and stays removed where it
+/// was filed under and takes the name it was given, its identifier-keyed waveform summary
+/// staying in the peaks directory; one removed from the Library moves too and stays removed where it
 /// went; one whose place is taken and one whose name no file can have stay
 /// exactly where they were and are answered; one never filed or named is not
 /// touched. What moved is in the database straight away, and a second start
@@ -76,7 +76,6 @@ async fn recordings_move_onto_the_disk_once_and_only_as_far_as_they_can() {
 
     for name in ["filed", "taken", "refused", "removed", "left"] {
         std::fs::write(tracks.join(format!("{name}.wav")), wav()).unwrap();
-        std::fs::write(tracks.join(format!("{name}.peaks")), name.as_bytes()).unwrap();
     }
 
     let database = root.path().join("desk.db");
@@ -94,6 +93,18 @@ async fn recordings_move_onto_the_disk_once_and_only_as_far_as_they_can() {
         let removed = library.add("removed.wav", "Out", "Gone take");
         let left = library.add("left.wav", "", "");
 
+        for (id, marker) in [
+            (filed, "filed"),
+            (taken, "taken"),
+            (refused, "refused"),
+            (removed, "removed"),
+            (left, "left"),
+        ] {
+            let path = library.peaks_path(id).expect("a summary path");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, marker.as_bytes()).unwrap();
+        }
+
         library.remove_in_place(removed).await.expect("a removal");
         library.flush().await.expect("a flush");
 
@@ -101,6 +112,7 @@ async fn recordings_move_onto_the_disk_once_and_only_as_far_as_they_can() {
     };
 
     let before = snapshot(&tracks);
+    let summaries = snapshot(&root.path().join("peaks"));
 
     {
         let db = livemix::Db::open(&database).expect("the database again");
@@ -141,21 +153,13 @@ async fn recordings_move_onto_the_disk_once_and_only_as_far_as_they_can() {
 
     let expected = BTreeMap::from([
         ("Drums/Kick.wav".to_owned(), before["filed.wav"].clone()),
-        ("Drums/Kick.peaks".to_owned(), before["filed.peaks"].clone()),
         ("taken.wav".to_owned(), before["taken.wav"].clone()),
-        ("taken.peaks".to_owned(), before["taken.peaks"].clone()),
         ("refused.wav".to_owned(), before["refused.wav"].clone()),
-        ("refused.peaks".to_owned(), before["refused.peaks"].clone()),
         (
             "Out/Gone take.wav".to_owned(),
             before["removed.wav"].clone(),
         ),
-        (
-            "Out/Gone take.peaks".to_owned(),
-            before["removed.peaks"].clone(),
-        ),
         ("left.wav".to_owned(), before["left.wav"].clone()),
-        ("left.peaks".to_owned(), before["left.peaks"].clone()),
     ]);
 
     assert_eq!(
@@ -163,6 +167,7 @@ async fn recordings_move_onto_the_disk_once_and_only_as_far_as_they_can() {
         expected.keys().collect::<Vec<_>>()
     );
     assert_eq!(after, expected, "a file changed as well as moving");
+    assert_eq!(snapshot(&root.path().join("peaks")), summaries);
 
     let db = livemix::Db::open(&database).expect("the database a third time");
     let library = Library::open(db, storage.clone(), &tracks, &root.path().join("peaks"))

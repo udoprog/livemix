@@ -12,6 +12,10 @@ use crate::{Application, Db};
 pub const TRACKS: &str = "/livemix-takes";
 pub const PEAKS: &str = "/livemix-peaks";
 
+pub fn peaks_path(id: api::RecordingId) -> std::path::PathBuf {
+    crate::tracks::peaks_path(std::path::Path::new(PEAKS), id)
+}
+
 /// **Start a livemix for a test**, keeping its takes in memory rather than on
 /// the machine running the suite, and confining the process it runs in (see
 /// [`crate::sandbox`]) if nothing has yet.
@@ -119,6 +123,10 @@ pub struct Row {
 }
 
 impl Library {
+    pub fn peaks_path(&self, id: api::RecordingId) -> Option<std::path::PathBuf> {
+        self.shared.shared().track_files().peaks_path(id)
+    }
+
     /// Load the desk with explicit audio and peaks roots in its fixture storage.
     pub async fn open(
         db: Db,

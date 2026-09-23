@@ -5749,7 +5749,7 @@ mod tests {
                 let (track, snippet, path) = retirement_take(&state, signal);
                 let recording = state.tracks().lock()[&track].snippets[&snippet].recording_id();
                 let original = storage.read(&path).unwrap();
-                let peaks = path.with_extension(crate::tracks::file::PEAKS);
+                let peaks = state.track_files().peaks_path(recording).unwrap();
                 storage.write(&peaks, b"companion marker").unwrap();
                 if whole_lane {
                     state.remove_track(track);

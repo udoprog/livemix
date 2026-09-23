@@ -334,18 +334,11 @@ pub(crate) async fn known(db: Option<&Db>) -> Known {
     }
 }
 
-/// Delete one set-aside file at `path`, its waveform summary and its note.
+/// Delete one set-aside file at `path` and its removed note.
 fn delete(storage: &dyn Storage, path: &Path) -> Result<()> {
     storage
         .remove(path)
         .with_context(|| anyhow::anyhow!("Removing {}", path.display()))?;
-
-    if path
-        .extension()
-        .is_some_and(|extension| extension == file::WAV)
-    {
-        let _ = storage.remove(&path.with_extension(file::PEAKS));
-    }
 
     let _ = storage.remove(&note_path(path));
     Ok(())
@@ -451,11 +444,8 @@ pub(crate) fn take_back(
 /// Remove every one of them, answering the names removed. Their database
 /// rows are untouched, exactly as a single [`remove`] leaves them — see its
 /// own doc comment.
-pub(crate) fn remove_all(
-    storage: &dyn Storage,
-    tracks: &Path,
-    known: &Known,
-) -> Result<Vec<String>> {
+#[cfg(test)]
+fn remove_all(storage: &dyn Storage, tracks: &Path, known: &Known) -> Result<Vec<String>> {
     let mut removed = Vec::new();
 
     for take in list(storage, tracks, known)? {
@@ -476,25 +466,56 @@ pub(crate) async fn remove_for_good(
     file: Option<String>,
 ) -> Result<Vec<api::RecordingId>> {
     let files = shared.track_files();
-    let directory = files.directory().to_owned();
-    let storage = files.storage.clone();
     let known = known(shared.db().as_ref()).await;
+    let recordings = shared
+        .recordings()
+        .lock()
+        .values()
+        .map(|r| (r.id, r.file.clone()))
+        .collect::<Vec<_>>();
 
     let gone = blocking::spawn(
         "remove-retired-takes",
         move || -> Result<HashSet<String>> {
-            let removed = match file {
-                Some(file) => {
-                    remove(&*storage, &directory, &file, &known)?;
-                    vec![file]
-                }
-                None => remove_all(&*storage, &directory, &known)?,
+            let directory = files.directory();
+            let storage = files.storage();
+            let names = match file {
+                Some(file) => vec![file],
+                None => list(storage, directory, &known)?
+                    .into_iter()
+                    .map(|take| take.file)
+                    .collect(),
             };
-
-            Ok(removed
-                .into_iter()
-                .filter(|name| !storage.exists(&directory.join(name)))
-                .collect())
+            let mut gone = HashSet::new();
+            for name in names {
+                let name = bare(&name)?;
+                let path = locate(storage, directory, name, &known)
+                    .with_context(|| format!("{name} is not a set-aside take"))?;
+                let current = directory.join(name);
+                if path == current || !storage.exists(&current) {
+                    let mut ids = recordings
+                        .iter()
+                        .filter(|(_, file)| file == name)
+                        .map(|(id, _)| *id)
+                        .collect::<Vec<_>>();
+                    if ids.is_empty()
+                        && let Some(id) = file::stem_recording_id(super::tree::stem_of(
+                            super::tree::file_name_of(name),
+                        ))
+                        && !recordings.iter().any(|(held, _)| *held == id)
+                    {
+                        ids.push(id);
+                    }
+                    for id in ids {
+                        files.remove_peaks(id)?;
+                    }
+                }
+                remove(storage, directory, name, &known)?;
+                if !storage.exists(&current) {
+                    gone.insert(name.to_owned());
+                }
+            }
+            Ok(gone)
         },
     )
     .await??;
@@ -715,7 +736,7 @@ mod tests {
                 Recorded::No,
             )
             .unwrap();
-            let peaks = tracks.join("one.peaks");
+            let peaks = crate::testing::peaks_path(api::RecordingId::new(1));
             let audio = tracks.join("one.wav");
             memory.write(&peaks, b"audio peaks").unwrap();
             memory.write(&audio, b"audio marker").unwrap();
@@ -875,7 +896,7 @@ mod tests {
         );
     }
 
-    /// Removing one takes its summary and its note with it, and leaves the rest
+    /// Removing one takes its removed note with it, and leaves the rest
     /// standing.
     #[test]
     fn removing_one_leaves_the_others() {
@@ -888,14 +909,7 @@ mod tests {
         }
 
         memory
-            .write(&retired.join("one.peaks"), b"x")
-            .expect("a write");
-
-        memory
             .write(&tracks.join("three.wav"), b"x")
-            .expect("a write");
-        memory
-            .write(&tracks.join("three.peaks"), b"x")
             .expect("a write");
         retire(
             &memory,
@@ -910,7 +924,6 @@ mod tests {
 
         let takes = list(&memory, tracks, &Known::new()).expect("a listing");
         assert_eq!(takes.len(), 2);
-        assert!(memory.open(&retired.join("one.peaks")).is_err());
 
         remove_all(&memory, tracks, &Known::new()).expect("a removal");
         assert!(
@@ -919,7 +932,6 @@ mod tests {
                 .is_empty()
         );
         assert!(memory.open(&tracks.join("three.wav")).is_err());
-        assert!(memory.open(&tracks.join("three.peaks")).is_err());
         assert!(
             memory.list(tracks).expect("a listing").is_empty(),
             "nothing of the removed take is left beside the others"

@@ -22,7 +22,7 @@ use crate::db::{FileMove, MoveFailure};
 use crate::shared::SharedState;
 use crate::storage::Storage;
 
-use super::{file, tree};
+use super::tree;
 
 /// One change to the takes folder at a time, so two of them never see the
 /// same free name.
@@ -322,31 +322,13 @@ fn unmake(storage: &dyn Storage, made: &[&Path]) {
     }
 }
 
-/// Move what belongs beside a take -- its waveform summary and its removed
-/// note -- after it, where nothing is in the way. A summary left behind is
-/// only rebuilt, so this never refuses.
+/// Move the removed note alongside its take when the destination is free.
+/// A note that cannot move never refuses the audio move.
 fn move_beside(storage: &dyn Storage, from: &Path, to: &Path) {
-    let mut beside = Vec::new();
-
-    if from
-        .extension()
-        .is_some_and(|extension| extension == file::WAV)
-    {
-        beside.push((
-            from.with_extension(file::PEAKS),
-            to.with_extension(file::PEAKS),
-        ));
-    }
-
-    beside.push((
-        super::retired::note_path(from),
-        super::retired::note_path(to),
-    ));
-
-    for (from, to) in beside {
-        if storage.exists(&from) && !taken(storage, &to) {
-            _ = storage.rename(&from, &to);
-        }
+    let from = super::retired::note_path(from);
+    let to = super::retired::note_path(to);
+    if storage.exists(&from) && !taken(storage, &to) {
+        _ = storage.rename(&from, &to);
     }
 }
 

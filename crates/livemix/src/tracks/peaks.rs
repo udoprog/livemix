@@ -1,7 +1,7 @@
 //! Where a take's waveform comes from, and the only place it is read.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use api::RecordingId;
@@ -11,7 +11,8 @@ use crate::shared::Placement;
 use crate::storage::Storage;
 
 use super::file::{self, Peaks};
-use super::wav;
+use super::{Files, wav};
+use anyhow::Context as _;
 
 /// How much of the disk's waveforms is worth keeping in memory.
 const CAPACITY: usize = 64 * 1024 * 1024;
@@ -62,21 +63,19 @@ impl Cache {
     /// the stored summary after decimation.
     pub(crate) async fn window(
         &self,
-        storage: Arc<dyn Storage>,
-        directory: &Path,
+        files: &Files,
         placement: &Placement,
         want: u32,
         from: usize,
         to: usize,
     ) -> Option<Window> {
-        if directory.as_os_str().is_empty() || placement.file.is_empty() {
+        if files.is_unset() || placement.file.is_empty() {
             return None;
         }
 
         let peaks = self
             .load(
-                storage,
-                directory.to_owned(),
+                files.clone(),
                 placement.recording_id,
                 placement.file.clone(),
                 placement.format,
@@ -119,8 +118,7 @@ impl Cache {
     /// be loaded, or its resolution or channel count differs from progress.
     pub(crate) async fn rebuilding_window(
         &self,
-        storage: Arc<dyn Storage>,
-        directory: &Path,
+        files: &Files,
         placement: &Placement,
         want: u32,
         from: usize,
@@ -155,8 +153,7 @@ impl Cache {
         if boundary < end {
             let old = self
                 .load(
-                    storage,
-                    directory.to_owned(),
+                    files.clone(),
                     placement.recording_id,
                     placement.file.clone(),
                     placement.format,
@@ -215,8 +212,7 @@ impl Cache {
 
     async fn load(
         &self,
-        storage: Arc<dyn Storage>,
-        directory: PathBuf,
+        files: Files,
         recording_id: RecordingId,
         file: String,
         format: api::SampleFormat,
@@ -226,7 +222,14 @@ impl Cache {
         }
 
         let read = blocking::spawn("track-peaks", move || {
-            file::load_peaks(&*storage, &directory, &file, format)
+            file::load_peaks(
+                files.storage(),
+                &files.directory().join(&file),
+                &files
+                    .peaks_path(recording_id)
+                    .context("No waveform summary directory")?,
+                format,
+            )
         })
         .await
         .ok()?
@@ -241,8 +244,7 @@ impl Cache {
     /// already has a rebuild running.
     pub(crate) async fn rebuild(
         &self,
-        storage: Arc<dyn Storage>,
-        directory: PathBuf,
+        files: Files,
         recording_id: RecordingId,
         file: String,
         format: api::SampleFormat,
@@ -260,8 +262,8 @@ impl Cache {
         let read = {
             blocking::spawn("track-peaks-rebuild", move || {
                 let peaks = file::rebuild_peaks_with_progress(
-                    &*storage,
-                    &directory.join(&file),
+                    files.storage(),
+                    &files.directory().join(&file),
                     format,
                     move |bucket, channels, min, max| {
                         let _ = tx.send((bucket, channels, min.to_vec(), max.to_vec()));
@@ -269,12 +271,10 @@ impl Cache {
                     progress,
                 )?;
 
-                let stem = Path::new(&file)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(&file);
-
-                file::store_peaks(&*storage, &directory, stem, &peaks)?;
+                let path = files
+                    .peaks_path(recording_id)
+                    .context("No waveform summary directory")?;
+                file::store_peaks(files.storage(), &path, &peaks)?;
 
                 anyhow::Ok(peaks)
             })
@@ -369,6 +369,16 @@ mod tests {
     use parking_lot::Mutex;
 
     use super::{Cache, Held, Peaks, RecordingId};
+    use crate::testing::peaks_path;
+    use crate::tracks::Files;
+
+    fn files(storage: Arc<dyn crate::Storage>, directory: &Path) -> Files {
+        Files {
+            storage,
+            directory: directory.to_owned(),
+            peaks_directory: crate::testing::PEAKS.into(),
+        }
+    }
 
     #[tokio::test]
     async fn a_window_carries_audio_across_the_whole_take() {
@@ -391,7 +401,7 @@ mod tests {
         let memory = Memory::new();
         let directory = Path::new(DIRECTORY);
 
-        file::store_peaks(&memory, directory, STEM, &peaks).expect("a summary");
+        file::store_peaks(&memory, &peaks_path(RecordingId::new(1)), &peaks).expect("a summary");
 
         let storage: Arc<dyn Storage> = Arc::new(memory);
         let cache = Cache::default();
@@ -407,7 +417,13 @@ mod tests {
             };
 
             let window = cache
-                .window(storage.clone(), directory, &placement, 512, 0, usize::MAX)
+                .window(
+                    &files(storage.clone(), directory),
+                    &placement,
+                    512,
+                    0,
+                    usize::MAX,
+                )
                 .await
                 .expect("a window");
 
@@ -457,7 +473,7 @@ mod tests {
         let memory = Memory::new();
         let directory = Path::new(DIRECTORY);
 
-        file::store_peaks(&memory, directory, STEM, &peaks).expect("a summary");
+        file::store_peaks(&memory, &peaks_path(RecordingId::new(1)), &peaks).expect("a summary");
 
         let storage: Arc<dyn Storage> = Arc::new(memory);
         let cache = Cache::default();
@@ -480,7 +496,7 @@ mod tests {
             let to = len.div_ceil(stride) as usize;
 
             let window = cache
-                .window(storage.clone(), directory, &placement, want, 0, to)
+                .window(&files(storage.clone(), directory), &placement, want, 0, to)
                 .await
                 .expect("a window");
 
@@ -516,7 +532,7 @@ mod tests {
         let memory = Memory::new();
         let directory = Path::new(DIRECTORY);
 
-        file::store_peaks(&memory, directory, STEM, &peaks).expect("a summary");
+        file::store_peaks(&memory, &peaks_path(RecordingId::new(1)), &peaks).expect("a summary");
 
         let storage: Arc<dyn Storage> = Arc::new(memory);
         let cache = Cache::default();
@@ -533,7 +549,7 @@ mod tests {
         let want = 64u32;
 
         let window = cache
-            .window(storage, directory, &placement, want, 50, 100)
+            .window(&files(storage, directory), &placement, want, 50, 100)
             .await
             .expect("a window");
 
@@ -565,7 +581,7 @@ mod tests {
         let memory = Memory::new();
         let directory = Path::new(DIRECTORY);
 
-        file::store_peaks(&memory, directory, STEM, &old).expect("a summary");
+        file::store_peaks(&memory, &peaks_path(RecordingId::new(1)), &old).expect("a summary");
 
         let storage: Arc<dyn Storage> = Arc::new(memory);
         let cache = Cache::default();
@@ -591,7 +607,13 @@ mod tests {
         };
 
         let window = cache
-            .rebuilding_window(storage, directory, &placement, api::PEAK_BUCKET, 0, BUCKETS)
+            .rebuilding_window(
+                &files(storage, directory),
+                &placement,
+                api::PEAK_BUCKET,
+                0,
+                BUCKETS,
+            )
             .await
             .expect("a spliced window");
 
@@ -626,7 +648,7 @@ mod tests {
         };
 
         let window = cache
-            .rebuilding_window(storage, Path::new("/takes"), &placement, 64, 0, 100)
+            .rebuilding_window(&files(storage, Path::new("/takes")), &placement, 64, 0, 100)
             .await;
 
         assert!(window.is_none());
@@ -652,8 +674,7 @@ mod tests {
         ] {
             let loaded = cache
                 .load(
-                    storage.clone(),
-                    "/takes".into(),
+                    files(storage.clone(), Path::new("/takes")),
                     id,
                     name.into(),
                     api::SampleFormat::Float32,
@@ -680,8 +701,7 @@ mod tests {
         };
         let window = cache
             .rebuilding_window(
-                Arc::new(Memory::new()),
-                Path::new("/takes"),
+                &files(Arc::new(Memory::new()), Path::new("/takes")),
                 &placement,
                 64,
                 0,
@@ -694,8 +714,7 @@ mod tests {
         assert!(
             cache
                 .rebuilding_window(
-                    Arc::new(Memory::new()),
-                    Path::new("/takes"),
+                    &files(Arc::new(Memory::new()), Path::new("/takes")),
                     &placement,
                     64,
                     0,
@@ -719,8 +738,7 @@ mod tests {
         assert!(
             !cache
                 .rebuild(
-                    storage.clone(),
-                    "/takes".into(),
+                    files(storage.clone(), Path::new("/takes")),
                     first,
                     "renamed.wav".into(),
                     api::SampleFormat::Float32,
@@ -745,8 +763,7 @@ mod tests {
         assert!(
             cache
                 .rebuild(
-                    storage.clone(),
-                    "/takes".into(),
+                    files(storage.clone(), Path::new("/takes")),
                     second,
                     "renamed.wav".into(),
                     api::SampleFormat::Float32,
