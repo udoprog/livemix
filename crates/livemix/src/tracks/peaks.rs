@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use api::RecordingId;
 use parking_lot::Mutex;
 
 use crate::shared::Placement;
@@ -27,7 +28,7 @@ pub(crate) struct Window {
 /// Every summary read from the disk lately, newest last.
 #[derive(Default)]
 struct Held {
-    entries: VecDeque<(String, Arc<Peaks>)>,
+    entries: VecDeque<(RecordingId, Arc<Peaks>)>,
     bytes: usize,
 }
 
@@ -36,19 +37,10 @@ pub(crate) struct Cache {
     pub(crate) operations: Arc<super::operations::Operations>,
     held: Mutex<Held>,
     capacity: usize,
-    /// Files a forced rebuild is already reading, so a second request for the
-    /// same one answers rather than reading the audio twice at once.
-    rebuilding: Mutex<HashSet<String>>,
-    /// How far a running rebuild has gotten, for whichever files are being
-    /// rebuilt -- the finest level only, grown as [`file::rebuild_peaks`]
-    /// reads through the audio. See [`Self::rebuilding_window`].
-    progress: Mutex<HashMap<String, Peaks>>,
-    /// Files a repair is already rewriting, so a second request for the same
-    /// one answers rather than racing it -- two repairs of one file would
-    /// both create the same `<file>.repair` temporary, each truncating the
-    /// other's write, and both rename it over the original. See
-    /// [`Self::repair`].
-    repairing: Mutex<HashSet<String>>,
+    rebuilding: Mutex<HashSet<RecordingId>>,
+    /// Finest-level buckets published during rebuilding.
+    progress: Mutex<HashMap<RecordingId, Peaks>>,
+    repairing: Mutex<HashSet<RecordingId>>,
 }
 
 impl Default for Cache {
@@ -66,10 +58,8 @@ impl Default for Cache {
 }
 
 impl Cache {
-    /// The stretch of a take's waveform a lane asked for. `from` and `to` are
-    /// counted in buckets of `want`, not of the coarser bucket a decimated
-    /// take's own summary may hold -- reading them as the same thing lands
-    /// past the end of the data instead of on the frames asked for.
+    /// `from` and `to` count buckets of `want`, which may be finer than
+    /// the stored summary after decimation.
     pub(crate) async fn window(
         &self,
         storage: Arc<dyn Storage>,
@@ -87,6 +77,7 @@ impl Cache {
             .load(
                 storage,
                 directory.to_owned(),
+                placement.recording_id,
                 placement.file.clone(),
                 placement.format,
             )
@@ -123,18 +114,8 @@ impl Cache {
         })
     }
 
-    /// The stretch of a take's waveform a lane asked for, while a rebuild of
-    /// it is still running: whatever the rebuild has recomputed so far,
-    /// backed by the stored summary for the rest of the window -- so a
-    /// rebuild that fails partway never draws a gap where fresh data was
-    /// going to be, only the picture that was already there.
-    ///
-    /// `None` when `placement.file` has no rebuild running right now, or when
-    /// the rebuild in progress and the stored summary disagree about their
-    /// finest bucket or channel count -- a take long enough to have decimated
-    /// once already, caught mid a second rebuild that has not decimated yet
-    /// in turn. Either way the caller falls back to [`Self::window`], which
-    /// reads only the stored summary.
+    /// Always recompute from audio. Return `Ok(false)` if this recording
+    /// already has a rebuild running.
     pub(crate) async fn rebuilding_window(
         &self,
         storage: Arc<dyn Storage>,
@@ -144,7 +125,7 @@ impl Cache {
         from: usize,
         to: usize,
     ) -> Option<Window> {
-        let progress = self.progress.lock().get(&placement.file).cloned()?;
+        let progress = self.progress.lock().get(&placement.recording_id).cloned()?;
 
         let level = file::level_for(progress.bucket, want);
         let bucket = progress.bucket_at(level);
@@ -175,6 +156,7 @@ impl Cache {
                 .load(
                     storage,
                     directory.to_owned(),
+                    placement.recording_id,
                     placement.file.clone(),
                     placement.format,
                 )
@@ -198,9 +180,14 @@ impl Cache {
         })
     }
 
-    /// Fold a rebuild's newly-closed buckets into whatever it has recomputed
-    /// so far for `file`.
-    fn extend_progress(&self, file: &str, bucket: u32, channels: u8, min: &[f32], max: &[f32]) {
+    fn extend_progress(
+        &self,
+        recording_id: RecordingId,
+        bucket: u32,
+        channels: u8,
+        min: &[f32],
+        max: &[f32],
+    ) {
         if min.is_empty() {
             return;
         }
@@ -208,7 +195,7 @@ impl Cache {
         let mut progress = self.progress.lock();
 
         let peaks = progress
-            .entry(file.to_owned())
+            .entry(recording_id)
             .or_insert_with(|| Peaks::new(bucket, channels));
 
         if peaks.bucket != bucket || peaks.channels != channels {
@@ -221,70 +208,55 @@ impl Cache {
         }
     }
 
-    /// Forget a rebuild's progress, either because it is done or because
-    /// nothing is running for `file` and there is nothing to reset.
-    fn forget_progress(&self, file: &str) {
-        self.progress.lock().remove(file);
+    fn forget_progress(&self, recording_id: RecordingId) {
+        self.progress.lock().remove(&recording_id);
     }
 
-    /// One recording's summary, from memory if it is there and from the disk if
-    /// it is not.
     async fn load(
         &self,
         storage: Arc<dyn Storage>,
         directory: PathBuf,
+        recording_id: RecordingId,
         file: String,
         format: api::SampleFormat,
     ) -> Option<Arc<Peaks>> {
-        if let Some(held) = self.take(&file) {
+        if let Some(held) = self.take(recording_id) {
             return Some(held);
         }
 
-        let read = {
-            let file = file.clone();
-
-            blocking::spawn("track-peaks", move || {
-                file::load_peaks(&*storage, &directory, &file, format)
-            })
-            .await
-            .ok()?
-            .ok()?
-        };
+        let read = blocking::spawn("track-peaks", move || {
+            file::load_peaks(&*storage, &directory, &file, format)
+        })
+        .await
+        .ok()?
+        .ok()?;
 
         let peaks = Arc::new(read);
-        self.put(file, peaks.clone());
+        self.put(recording_id, peaks.clone());
         Some(peaks)
     }
 
-    /// Recompute one recording's summary from its audio, on request, and
-    /// replace whatever the disk and this cache hold for it. Unlike
-    /// [`Self::load`], this always reads the audio, even when a `.peaks` file
-    /// already exists and reads back fine.
-    ///
-    /// `Ok(false)` when a rebuild of this file is already running: the
-    /// caller's request changes nothing rather than reading the audio a
-    /// second time alongside the first.
+    /// Always recompute from audio. Return `Ok(false)` if this recording
+    /// already has a rebuild running.
     pub(crate) async fn rebuild(
         &self,
         storage: Arc<dyn Storage>,
         directory: PathBuf,
+        recording_id: RecordingId,
         file: String,
         format: api::SampleFormat,
         progress: impl FnMut(u64, u64) + Send + 'static,
     ) -> anyhow::Result<bool> {
-        if !self.rebuilding.lock().insert(file.clone()) {
+        if !self.rebuilding.lock().insert(recording_id) {
             return Ok(false);
         }
 
         // A retry after a failed attempt could still be sitting here.
-        self.forget_progress(&file);
+        self.forget_progress(recording_id);
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(u32, u8, Vec<f32>, Vec<f32>)>();
 
         let read = {
-            let file = file.clone();
-            let directory = directory.clone();
-
             blocking::spawn("track-peaks-rebuild", move || {
                 let peaks = file::rebuild_peaks_with_progress(
                     &*storage,
@@ -307,87 +279,74 @@ impl Cache {
             })
         };
 
-        // Draining `rx` alongside the blocking read is what actually
-        // publishes progress as it happens rather than all at once at the
-        // end -- `tx` is dropped, and this loop ends with it, the moment
-        // `rebuild_peaks` returns inside the task above, win or lose.
+        // Drain concurrently so progress is visible before the rebuild ends.
         let drain = async {
             while let Some((bucket, channels, min, max)) = rx.recv().await {
-                self.extend_progress(&file, bucket, channels, &min, &max);
+                self.extend_progress(recording_id, bucket, channels, &min, &max);
             }
         };
 
         let (outcome, ()) = tokio::join!(read, drain);
 
-        self.rebuilding.lock().remove(&file);
-        self.forget_progress(&file);
+        self.rebuilding.lock().remove(&recording_id);
+        self.forget_progress(recording_id);
 
         let peaks = outcome??;
-        self.put(file, Arc::new(peaks));
+        self.put(recording_id, Arc::new(peaks));
         Ok(true)
     }
 
-    /// Rewrite one take's WAV from the audio really in it, guarded against a
-    /// second repair of the same file racing this one: both would otherwise
-    /// build the same `<file>.repair` temporary and rename it over the
-    /// original, and a truncated race between the two can destroy the take.
-    ///
-    /// `Ok(None)` when a repair of this file is already running -- the
-    /// caller's request changes nothing, the same shape [`Self::rebuild`]
-    /// answers a second concurrent rebuild with.
-    ///
-    /// `accept_loss` carries through to [`file::repair`] unchanged: `None`
-    /// for an ordinary, data-preserving repair, `Some(token)` to authorize
-    /// the loss-accepting rewrite `token` was previewed for. See
-    /// [`file::repair`]'s own doc comment for how that token is revalidated.
+    /// Return `Ok(None)` if this recording already has a repair running;
+    /// concurrent rewrites would truncate the same repair temporary.
+    /// `accept_loss` is revalidated by [`file::repair`].
     pub(crate) async fn repair(
         &self,
         storage: Arc<dyn Storage>,
         directory: PathBuf,
+        recording_id: RecordingId,
         file: String,
         accept_loss: Option<wav::LossToken>,
     ) -> anyhow::Result<Option<u64>> {
-        if !self.repairing.lock().insert(file.clone()) {
+        if !self.repairing.lock().insert(recording_id) {
             return Ok(None);
         }
 
-        let outcome = {
-            let file = file.clone();
-            blocking::spawn("track-repair", move || {
-                file::repair(&*storage, &directory, &file, accept_loss)
-            })
-            .await
-        };
+        let outcome = blocking::spawn("track-repair", move || {
+            file::repair(&*storage, &directory, &file, accept_loss)
+        })
+        .await;
 
-        self.repairing.lock().remove(&file);
+        self.repairing.lock().remove(&recording_id);
 
         Ok(Some(outcome??))
     }
 
-    /// What is held for `file`, moved to the newest end because it has just been
-    /// used. That move is the whole of what makes this least-*recently*-used
-    /// rather than least-recently-read.
-    fn take(&self, file: &str) -> Option<Arc<Peaks>> {
+    fn take(&self, recording_id: RecordingId) -> Option<Arc<Peaks>> {
         let mut held = self.held.lock();
-        let at = held.entries.iter().position(|(name, _)| name == file)?;
+        let at = held
+            .entries
+            .iter()
+            .position(|(name, _)| *name == recording_id)?;
         let entry = held.entries.remove(at)?;
         let peaks = entry.1.clone();
         held.entries.push_back(entry);
         Some(peaks)
     }
 
-    /// Keep a summary, giving up the oldest until what is held fits.
-    fn put(&self, file: String, peaks: Arc<Peaks>) {
+    fn put(&self, recording_id: RecordingId, peaks: Arc<Peaks>) {
         let bytes = peaks.weight();
         let mut held = self.held.lock();
 
-        if let Some(at) = held.entries.iter().position(|(name, _)| *name == file)
+        if let Some(at) = held
+            .entries
+            .iter()
+            .position(|(name, _)| *name == recording_id)
             && let Some((_, existing)) = held.entries.remove(at)
         {
             held.bytes = held.bytes.saturating_sub(existing.weight());
         }
 
-        held.entries.push_back((file, peaks));
+        held.entries.push_back((recording_id, peaks));
         held.bytes = held.bytes.saturating_add(bytes);
 
         while held.bytes > self.capacity && held.entries.len() > 1 {
@@ -408,10 +367,8 @@ mod tests {
 
     use parking_lot::Mutex;
 
-    use super::{Cache, Held, Peaks};
+    use super::{Cache, Held, Peaks, RecordingId};
 
-    /// **A take drawn over a stretch of a recording carries audio all the way
-    /// across it**, whatever its offset.
     #[tokio::test]
     async fn a_window_carries_audio_across_the_whole_take() {
         use crate::storage::{Memory, Storage};
@@ -440,6 +397,7 @@ mod tests {
 
         for offset in [0u64, 1, 63, 64, 65, 1_000, 4_097] {
             let placement = crate::shared::Placement {
+                recording_id: RecordingId::new(1),
                 file: file::wav_name(STEM),
                 format: api::SampleFormat::Float32,
                 offset,
@@ -477,9 +435,6 @@ mod tests {
         }
     }
 
-    /// **A take is answered to its last frame when the lane clamps the window
-    /// too**, which is every real request: `to` is `usize::MAX` only in the test
-    /// above.
     #[tokio::test]
     async fn a_window_reaches_the_end_when_the_lane_clamps_it() {
         use crate::storage::{Memory, Storage};
@@ -513,6 +468,7 @@ mod tests {
             let len = RATE - offset;
 
             let placement = crate::shared::Placement {
+                recording_id: RecordingId::new(1),
                 file: file::wav_name(STEM),
                 format: api::SampleFormat::Float32,
                 offset,
@@ -539,14 +495,6 @@ mod tests {
         }
     }
 
-    /// **A decimated take still answers about its second half.** A recording
-    /// long enough to have crossed `LIVE_MAX_BUCKETS` once while it was being
-    /// written has a finest bucket of 128 frames, not `PEAK_BUCKET`'s 64 -- but
-    /// a lane asking about it has no way to know that in advance, and always
-    /// counts `from`/`to` in the resolution it asked for. Indexing the slice as
-    /// though `from`/`to` were already counted in the take's *actual* bucket
-    /// lands on or past the end of the data for anything but the first ask, and
-    /// answers empty rather than the frames that were asked for.
     #[tokio::test]
     async fn a_decimated_take_still_answers_its_second_half() {
         use crate::storage::{Memory, Storage};
@@ -573,6 +521,7 @@ mod tests {
         let cache = Cache::default();
 
         let placement = crate::shared::Placement {
+            recording_id: RecordingId::new(1),
             file: file::wav_name(STEM),
             format: api::SampleFormat::Float32,
             offset: 0,
@@ -594,11 +543,6 @@ mod tests {
         );
     }
 
-    /// **A rebuild in progress answers with its own data for the stretch it
-    /// has reached, and the stored summary for the rest of it** -- the lane
-    /// draws over itself progressively as the boundary moves, rather than
-    /// sitting on the old picture until the rebuild's one reply swaps the
-    /// whole thing at once.
     #[tokio::test]
     async fn a_rebuild_in_progress_splices_fresh_data_over_the_old() {
         use crate::storage::{Memory, Storage};
@@ -629,7 +573,7 @@ mod tests {
         // What a rebuild reading the same take would have reported so far --
         // a different value, so the splice is easy to tell apart.
         cache.extend_progress(
-            &file,
+            RecordingId::new(1),
             old.bucket,
             old.channels,
             &vec![1.0; REBUILT],
@@ -637,6 +581,7 @@ mod tests {
         );
 
         let placement = crate::shared::Placement {
+            recording_id: RecordingId::new(1),
             file: file.clone(),
             format: api::SampleFormat::Float32,
             offset: 0,
@@ -662,10 +607,6 @@ mod tests {
         );
     }
 
-    /// **A rebuild that has not been asked about yet answers with nothing but
-    /// the stored summary** -- [`Cache::rebuilding_window`] itself returns
-    /// `None` for a file nothing is rebuilding, so the caller falls back to
-    /// [`Cache::window`] unchanged.
     #[tokio::test]
     async fn nothing_rebuilding_answers_nothing_from_rebuilding_window() {
         use crate::storage::{Memory, Storage};
@@ -675,6 +616,7 @@ mod tests {
         let cache = Cache::default();
 
         let placement = crate::shared::Placement {
+            recording_id: RecordingId::new(1),
             file: "20260903T090000-5f.wav".to_owned(),
             format: api::SampleFormat::Float32,
             offset: 0,
@@ -689,8 +631,139 @@ mod tests {
         assert!(window.is_none());
     }
 
-    /// A cache holding `bytes` of summary. Small, so the tests are about the
-    /// rule rather than about allocating tens of megabytes to watch it work.
+    #[tokio::test]
+    async fn waveform_cache_follows_identity_across_names_and_separates_same_names() {
+        use crate::storage::{Memory, Storage};
+
+        let cache = Cache::default();
+        let first = RecordingId::new(1);
+        let second = RecordingId::new(2);
+        let old = peaks(1);
+        let other = peaks(2);
+        cache.put(first, old.clone());
+        cache.put(second, other.clone());
+        let storage: Arc<dyn Storage> = Arc::new(Memory::new());
+
+        for (id, name, expected) in [
+            (first, "original.wav", &old),
+            (first, "renamed.wav", &old),
+            (second, "original.wav", &other),
+        ] {
+            let loaded = cache
+                .load(
+                    storage.clone(),
+                    "/takes".into(),
+                    id,
+                    name.into(),
+                    api::SampleFormat::Float32,
+                )
+                .await
+                .unwrap();
+            assert!(Arc::ptr_eq(&loaded, expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn rebuild_progress_follows_identity_and_does_not_leak_to_other_recordings() {
+        use crate::storage::Memory;
+
+        let cache = Cache::default();
+        cache.extend_progress(RecordingId::new(1), 64, 1, &[-0.5], &[0.5]);
+        let mut placement = crate::shared::Placement {
+            recording_id: RecordingId::new(1),
+            file: "renamed.wav".into(),
+            format: api::SampleFormat::Float32,
+            offset: 0,
+            len: 64,
+            recording: false,
+        };
+        let window = cache
+            .rebuilding_window(
+                Arc::new(Memory::new()),
+                Path::new("/takes"),
+                &placement,
+                64,
+                0,
+                1,
+            )
+            .await
+            .unwrap();
+        assert_eq!(window.min, [-0.5]);
+        placement.recording_id = RecordingId::new(2);
+        assert!(
+            cache
+                .rebuilding_window(
+                    Arc::new(Memory::new()),
+                    Path::new("/takes"),
+                    &placement,
+                    64,
+                    0,
+                    1
+                )
+                .await
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn operation_guards_follow_identity_across_names_and_allow_other_ids() {
+        use crate::storage::Memory;
+
+        let cache = Cache::default();
+        let first = RecordingId::new(1);
+        let second = RecordingId::new(2);
+        cache.rebuilding.lock().insert(first);
+        cache.repairing.lock().insert(first);
+        let storage = Arc::new(Memory::new());
+        assert!(
+            !cache
+                .rebuild(
+                    storage.clone(),
+                    "/takes".into(),
+                    first,
+                    "renamed.wav".into(),
+                    api::SampleFormat::Float32,
+                    |_, _| {}
+                )
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            cache
+                .repair(
+                    storage.clone(),
+                    "/takes".into(),
+                    first,
+                    "renamed.wav".into(),
+                    None
+                )
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(
+            cache
+                .rebuild(
+                    storage.clone(),
+                    "/takes".into(),
+                    second,
+                    "renamed.wav".into(),
+                    api::SampleFormat::Float32,
+                    |_, _| {}
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            cache
+                .repair(storage, "/takes".into(), second, "renamed.wav".into(), None)
+                .await
+                .is_err()
+        );
+        assert!(!cache.rebuilding.lock().contains(&second));
+        assert!(!cache.repairing.lock().contains(&second));
+    }
+
     fn cache(bytes: usize) -> Cache {
         Cache {
             operations: Arc::default(),
@@ -702,7 +775,6 @@ mod tests {
         }
     }
 
-    /// A summary of `buckets` mono buckets, which is `buckets * 8` bytes.
     fn peaks(buckets: usize) -> Arc<Peaks> {
         let mut peaks = Peaks::new(64, 1);
 
@@ -714,36 +786,34 @@ mod tests {
         Arc::new(peaks)
     }
 
-    /// **The oldest goes, and using one makes it the newest.** Least *recently
-    /// used* and not least recently read: a lane redrawing the take somebody is
-    /// working on has to keep it, however many others have been looked at since
-    /// it was first read.
     #[test]
     fn the_least_recently_used_summary_is_the_one_that_goes() {
         let cache = cache(1_000);
         let each = 50;
 
-        cache.put("a.wav".to_string(), peaks(each));
-        cache.put("b.wav".to_string(), peaks(each));
+        cache.put(RecordingId::new(1), peaks(each));
+        cache.put(RecordingId::new(2), peaks(each));
 
-        assert!(cache.take("b.wav").is_some(), "both fit");
+        assert!(cache.take(RecordingId::new(2)).is_some(), "both fit");
 
-        assert!(cache.take("a.wav").is_some());
+        assert!(cache.take(RecordingId::new(1)).is_some());
 
-        cache.put("c.wav".to_string(), peaks(each));
+        cache.put(RecordingId::new(3), peaks(each));
 
-        assert!(cache.take("b.wav").is_none(), "the oldest went");
-        assert!(cache.take("a.wav").is_some(), "and the one in use stayed");
-        assert!(cache.take("c.wav").is_some());
+        assert!(cache.take(RecordingId::new(2)).is_none(), "the oldest went");
+        assert!(
+            cache.take(RecordingId::new(1)).is_some(),
+            "and the one in use stayed"
+        );
+        assert!(cache.take(RecordingId::new(3)).is_some());
     }
 
-    /// The same file read twice is one entry, and is counted once.
     #[test]
     fn a_summary_read_twice_is_held_once() {
         let cache = cache(1_000);
 
-        cache.put("a.wav".to_string(), peaks(20));
-        cache.put("a.wav".to_string(), peaks(20));
+        cache.put(RecordingId::new(1), peaks(20));
+        cache.put(RecordingId::new(1), peaks(20));
 
         let held = cache.held.lock();
 
@@ -751,25 +821,15 @@ mod tests {
         assert_eq!(held.bytes, peaks(20).weight());
     }
 
-    /// **One summary larger than the whole cache is still kept.** It is the one
-    /// that was just asked for, and giving it up is a read on every redraw of
-    /// the take somebody is actually working on.
     #[test]
     fn the_one_that_was_just_asked_for_is_never_the_one_evicted() {
         let cache = cache(8);
 
-        cache.put("huge.wav".to_string(), peaks(1_000));
+        cache.put(RecordingId::new(4), peaks(1_000));
 
-        assert!(cache.take("huge.wav").is_some());
+        assert!(cache.take(RecordingId::new(4)).is_some());
     }
 
-    /// **Two repairs of the same file never both run.** `tokio::join!` polls
-    /// both futures' synchronous prefix -- the guard's own `insert` -- before
-    /// either reaches its first real `.await`, so the second is guaranteed to
-    /// see the first already holding the file rather than racing it. Two
-    /// repairs racing would both build the same `<file>.repair` temporary,
-    /// each truncating the other's write, and both rename it over the
-    /// original -- exactly what this guard exists to rule out.
     #[tokio::test]
     async fn a_second_repair_of_the_same_file_answers_nothing() {
         use crate::storage::{Memory, Storage};
@@ -806,12 +866,14 @@ mod tests {
         let a = cache.repair(
             storage.clone(),
             directory.clone(),
+            RecordingId::new(1),
             "take.wav".to_string(),
             None,
         );
         let b = cache.repair(
             storage.clone(),
             directory.clone(),
+            RecordingId::new(1),
             "take.wav".to_string(),
             None,
         );

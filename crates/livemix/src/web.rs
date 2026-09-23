@@ -4594,6 +4594,7 @@ async fn rebuild_peaks(
         .rebuild(
             files.storage.clone(),
             files.directory().to_owned(),
+            recording_id,
             recording.file,
             recording.format,
             operation.reporter(),
@@ -4892,6 +4893,7 @@ async fn repair_recording_with_progress(
             .repair(
                 files.storage.clone(),
                 files.directory().to_owned(),
+                recording_id,
                 file.clone(),
                 repair_token,
             )
@@ -4943,6 +4945,7 @@ async fn repair_recording_with_progress(
             .rebuild(
                 files.storage.clone(),
                 files.directory().to_owned(),
+                recording_id,
                 file,
                 recording.format,
                 progress,
@@ -5240,6 +5243,7 @@ async fn relink_recording(
         .rebuild(
             files.storage.clone(),
             files.directory().to_owned(),
+            recording_id,
             recording.file,
             imported.format,
             operation.reporter(),
@@ -5859,6 +5863,7 @@ mod tests {
 
         let cache = std::sync::Arc::new(Cache::default());
         let placement = std::sync::Arc::new(crate::shared::Placement {
+            recording_id: api::RecordingId::new(1),
             file: "take.wav".into(),
             format: api::SampleFormat::Float32,
             offset: 0,
@@ -6547,6 +6552,7 @@ mod tests {
                     memory.clone(),
                     std::path::Path::new("/takes"),
                     &crate::shared::Placement {
+                        recording_id,
                         file: "take.wav".to_string(),
                         format: api::SampleFormat::Float32,
                         offset: 0,

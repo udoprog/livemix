@@ -983,6 +983,7 @@ impl Snippet {
 
 /// Where a take sits in the recording it names.
 pub(crate) struct Placement {
+    pub(crate) recording_id: RecordingId,
     pub(crate) file: String,
     pub(crate) format: api::SampleFormat,
     pub(crate) offset: u64,
@@ -3579,6 +3580,7 @@ impl<'a> SharedState<'a> {
         let recording = recordings.get(&recording_id)?;
 
         Some(Placement {
+            recording_id,
             file: recording.file.clone(),
             format: recording.format,
             offset,
@@ -3608,6 +3610,7 @@ impl<'a> SharedState<'a> {
         };
 
         Some(Placement {
+            recording_id,
             file,
             format,
             offset,
@@ -7204,6 +7207,27 @@ mod tests {
         assert_eq!(library.len(), 1, "{library:?}");
         assert_eq!(library[0].uses[0].track_id, track_id);
         assert_eq!(library[0].uses.len(), 1, "{:?}", library[0].uses);
+    }
+
+    #[test]
+    fn placements_preserve_the_authoritative_recording_identity() {
+        let config = crate::config::Config::new();
+        let shared = Shared::from_config(&config, Arc::new(Memory::new())).unwrap();
+        let state = shared.shared();
+        let track = state.add_track(None, Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state
+            .begin_recording(track, 0, RATE, api::Signal::Audio, 1, 0)
+            .unwrap();
+        state.name_recording(recording_id, "take.wav".into());
+        for name in ["take.wav", "renamed.wav"] {
+            state.name_recording(recording_id, name.into());
+            let recording = state.recording_placement(recording_id, 0, 64).unwrap();
+            let snippet = state.snippet_placement(snippet_id, 0).unwrap();
+            assert_eq!(recording.recording_id, recording_id);
+            assert_eq!(snippet.recording_id, recording_id);
+            assert_eq!(recording.file, name);
+            assert_eq!(snippet.file, name);
+        }
     }
 
     #[test]
