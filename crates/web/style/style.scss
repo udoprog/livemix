@@ -535,11 +535,12 @@ toggle.toolbar-item {
     gap: $text-gap;
 }
 
-.window-tabs {
+.window-tabs,
+.window-tabs.center {
     flex: 1 1 0;
     align-items: stretch;
     min-width: 0;
-    gap: $padding-xxs;
+    gap: $padding-xs;
     overflow-x: auto;
     scrollbar-width: none;
 
@@ -574,10 +575,6 @@ toggle.toolbar-item {
         border-radius: 0;
         box-shadow: none;
         font-weight: 500;
-
-        &:has(> .tab-close) {
-            padding-right: $padding-sm;
-        }
 
         background: transparent;
         color: $hint-color;
