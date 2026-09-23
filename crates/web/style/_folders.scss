@@ -65,3 +65,19 @@
 
 .folder-heading > .folder-glyph { --icon-color: #{$primary-color}; width: 1.1rem; height: 1.1rem; flex-shrink: 0; margin-inline: $padding-lg 0; }
 .folder-heading > .name-editor { min-height: 2.6rem; padding: $padding-sm $padding-sm $padding-sm $padding-lg; }
+
+.selection-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 1.1rem;
+    width: 1.1rem;
+    height: 1.1rem;
+    box-sizing: border-box;
+    border: 1px solid $hint-color;
+    border-radius: $border-radius;
+    pointer-events: none;
+
+    &.checked { background: $primary-color; border-color: $primary-color; }
+    > icon { --icon-color: #{$dark-text-color}; width: 0.9rem; height: 0.9rem; }
+}

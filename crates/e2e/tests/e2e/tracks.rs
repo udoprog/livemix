@@ -4172,8 +4172,14 @@ pub async fn several_projects_are_selected_and_acted_on_together(
 
     driver.find_one_by(&summary(0)).await?.click().await?;
     driver.wait_count(SELECTED, 1).await?;
+    driver
+        .wait_count("[data-test='project'] .selection-mark", 0)
+        .await?;
     driver.find_one_by(&summary(2)).await?.shift_click().await?;
     driver.wait_count(SELECTED, 3).await?;
+    driver
+        .wait_count("[data-test='project'] .selection-mark.checked", 3)
+        .await?;
     driver
         .find_one_by(&summary(1))
         .await?
@@ -4181,16 +4187,28 @@ pub async fn several_projects_are_selected_and_acted_on_together(
         .await?;
     driver.wait_count(SELECTED, 2).await?;
     driver
+        .wait_count("[data-test='project'] .selection-mark:not(.checked)", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='project'] .selection-mark.checked", 2)
+        .await?;
+    driver
         .wait_count(&format!("{}[aria-selected='false']", row(1)), 1)
         .await?;
 
     // Escape lets go of the selection, and only a second one closes.
     driver.press_key(Key::Escape).await?;
     driver.wait_count(SELECTED, 0).await?;
+    driver
+        .wait_count("[data-test='project'] .selection-mark", 0)
+        .await?;
     driver.wait_count(PROJECTS, 1).await?;
 
     driver.press_key_with_ctrl(&row(0), "a").await?;
     driver.wait_count(SELECTED, 3).await?;
+    driver
+        .wait_count("[data-test='project'] .selection-mark.checked", 3)
+        .await?;
 
     // Carrying one of them carries all three.
     let project = driver
@@ -4210,8 +4228,14 @@ pub async fn several_projects_are_selected_and_acted_on_together(
     // Shift and an arrow pick a run; Move to moves the run.
     driver.find_one_by(&summary(0)).await?.click().await?;
     driver.wait_count(SELECTED, 1).await?;
+    driver
+        .wait_count("[data-test='project'] .selection-mark", 0)
+        .await?;
     driver.press_key_with_shift(&row(0), "ArrowDown").await?;
     driver.wait_count(SELECTED, 2).await?;
+    driver
+        .wait_count("[data-test='project'] .selection-mark.checked", 2)
+        .await?;
     driver.press_key_on(&row(0), "ContextMenu").await?;
     driver.wait_texts(".menu-prompt", ["2 selected"]).await?;
     let top = "[data-test='project-move-to'][data-choice='']";
@@ -4224,8 +4248,14 @@ pub async fn several_projects_are_selected_and_acted_on_together(
     // The moved pair are now the root's current-folder selection.
     driver.find_one_by(&summary(0)).await?.click().await?;
     driver.wait_count(SELECTED, 1).await?;
+    driver
+        .wait_count("[data-test='project'] .selection-mark", 0)
+        .await?;
     driver.press_key_with_shift(&row(0), "ArrowDown").await?;
     driver.wait_count(SELECTED, 2).await?;
+    driver
+        .wait_count("[data-test='project'] .selection-mark.checked", 2)
+        .await?;
 
     // Delete asks once for both, naming how many.
     driver.find_one_by(&row(0)).await?.focus().await?;

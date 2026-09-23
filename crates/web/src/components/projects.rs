@@ -505,7 +505,11 @@ impl Projects {
         html! {
             <article class={classes!("project-card", selected.then_some("selected"))} data-test="project" data-project-id={id.to_string()} key={id.to_string()} tabindex="0" data-row="" aria-selected={selected.to_string()} {onclick} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
                 <div class="project-heading">
-                    <icon name="rectangle-stack" aria-hidden="true" />
+                    if self.selection.picked().len() > 1 {
+                        {self.selection.mark(id)}
+                    } else {
+                        <icon name="rectangle-stack" aria-hidden="true" />
+                    }
                     if editing {
                         <NameEditor
                             test="project-editor"

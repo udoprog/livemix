@@ -234,6 +234,19 @@ impl<T: Copy + PartialEq> Selection<T> {
         self.picked.contains(&item)
     }
 
+    pub(crate) fn mark(&self, item: T) -> Html {
+        if self.picked.len() < 2 {
+            return Html::default();
+        }
+
+        let selected = self.contains(item);
+        html! {
+            <span class={classes!("selection-mark", selected.then_some("checked"))} aria-hidden="true">
+                if selected { <icon name="check" /> }
+            </span>
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.picked.is_empty()
     }

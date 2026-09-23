@@ -1757,10 +1757,22 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
 
     driver.find_one_by(&name(0)).await?.extend_click().await?;
     driver.wait_count(SELECTED, 1).await?;
+    driver
+        .wait_count("[data-test='library-row'] .selection-mark", 0)
+        .await?;
     driver.find_one_by(&name(2)).await?.shift_click().await?;
     driver.wait_count(SELECTED, 3).await?;
+    driver
+        .wait_count("[data-test='library-row'] .selection-mark.checked", 3)
+        .await?;
     driver.find_one_by(&name(1)).await?.extend_click().await?;
     driver.wait_count(SELECTED, 2).await?;
+    driver
+        .wait_count("[data-test='library-row'] .selection-mark:not(.checked)", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='library-row'] .selection-mark.checked", 2)
+        .await?;
     driver
         .wait_count("[data-test='library-recording-details']", 0)
         .await?;
@@ -1768,9 +1780,15 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
     // Escape lets go; the hand is on the row the last press picked.
     driver.press_key(Key::Escape).await?;
     driver.wait_count(SELECTED, 0).await?;
+    driver
+        .wait_count("[data-test='library-row'] .selection-mark", 0)
+        .await?;
 
     driver.press_key_with_ctrl(&row(0), "a").await?;
     driver.wait_count(SELECTED, 3).await?;
+    driver
+        .wait_count("[data-test='library-row'] .selection-mark.checked", 3)
+        .await?;
 
     // Carrying one of them carries all three.
     let recording = driver
@@ -1797,10 +1815,19 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
 
     driver.press_key(Key::Escape).await?;
     driver.wait_count(SELECTED, 0).await?;
+    driver
+        .wait_count("[data-test='library-row'] .selection-mark", 0)
+        .await?;
     driver.find_one_by(&name(2)).await?.extend_click().await?;
     driver.wait_count(SELECTED, 1).await?;
+    driver
+        .wait_count("[data-test='library-row'] .selection-mark", 0)
+        .await?;
     driver.press_key_with_shift(&row(2), "ArrowUp").await?;
     driver.wait_count(SELECTED, 2).await?;
+    driver
+        .wait_count("[data-test='library-row'] .selection-mark.checked", 2)
+        .await?;
     driver.press_key_on(&row(2), "ContextMenu").await?;
     driver.wait_texts(".menu-prompt", ["2 selected"]).await?;
     driver
