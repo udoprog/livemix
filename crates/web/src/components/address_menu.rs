@@ -115,7 +115,7 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
             anchor={props.anchor.clone()}
             on_close={props.on_close.clone()}
         >
-            <div class="segmented-column segmented-table" data-test={format!("{}-menu", props.test)}>
+            <div class="segmented-column segmented-table address-menu" data-test={format!("{}-menu", props.test)}>
                 { for choices }
 
                 <div class="address-custom">

@@ -865,6 +865,12 @@ toggle.segmented-row {
     background-color: $background-color;
 }
 
+.address-menu > .segmented-row > span {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 .address-custom {
     display: grid;
     grid-column: 1 / -1;

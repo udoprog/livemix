@@ -1843,12 +1843,15 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
     Ok(())
 }
 
+/// An offered IPv6 address longer than a narrow menu is wide.
+const LONG_ADDRESS: &str = "2001:db8:85a3:1234:5678:8a2e:370:7334";
+
 #[tracing::instrument(skip_all)]
 pub async fn address_choices_keep_selection_separate_from_custom_input(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    let _attempts =
+    let attempts =
         livemix::sandbox::observe_bind_attempts(session.port(), vec![api::Bind::local()])?;
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
@@ -1877,6 +1880,41 @@ pub async fn address_choices_keep_selection_separate_from_custom_input(
                 .find_one_by(&format!("menu:has([data-test='{host}-menu'])"))
                 .await?;
             driver.set_style(&menu, "max-width", width).await?;
+            let rows = driver
+                .find_all(By::Css(&format!("[data-test='{host}-row']")))
+                .await?;
+            let last = rows.last().context("no offered address rows")?;
+            let cells = last.find_all(By::Css("span")).await?;
+            ensure!(cells.len() == 2);
+            driver.set_text(&cells[1], LONG_ADDRESS).await?;
+            let bounds = menu.rect().await?;
+            let spill = driver.overflowing(&menu).await?;
+            ensure!(spill.is_empty(), "{host} {size} menu overflows: {spill:?}");
+            for row in &rows {
+                for item in std::iter::once(row).chain(&row.find_all(By::Css("span")).await?) {
+                    let rect = item.rect().await?;
+                    let visible = item.prop("clientWidth").await?.parse::<f64>()?;
+                    let content = item.prop("scrollWidth").await?.parse::<f64>()?;
+                    ensure!(
+                        rect.x >= bounds.x
+                            && rect.x + rect.width <= bounds.x + bounds.width + 1.0
+                            && content <= visible + 1.0,
+                        "{:?} needs horizontal room outside the {host} {size} menu",
+                        item.text().await?
+                    );
+                }
+            }
+            ensure!(cells[1].text().await?.replace(char::is_whitespace, "") == LONG_ADDRESS);
+            ensure!(!cells[0].text().await?.trim().is_empty());
+            let wrapped = cells[1].rect().await?.height > cells[0].rect().await?.height * 1.5;
+            ensure!(
+                wrapped == (size == "narrow"),
+                "long address wraps only when narrow; {host} {size} wrapped: {wrapped}"
+            );
+            driver
+                .snapshot(&format!("{host}-{size}-long-address"))
+                .await?;
+
             let custom = format!("[data-test='{host}-custom-choice']");
             let selected_row = format!("[data-test='{host}-row'][aria-pressed='true']");
             driver.wait_count(&selected_row, 1).await?;
@@ -1930,7 +1968,28 @@ pub async fn address_choices_keep_selection_separate_from_custom_input(
                     "custom control escapes {host} {size} menu"
                 );
             }
-            driver.press_key(Key::Escape).await?;
+            let offered = format!("[data-test='{host}-row']");
+            driver.find_nth(&offered, 0).await?.focus().await?;
+            driver.press_key(Key::Enter).await?;
+            driver
+                .wait_count(&format!("[data-test='{host}-menu']"), 0)
+                .await?;
+            ensure!(
+                driver
+                    .find_one_by(&format!("[data-test='{host}']"))
+                    .await?
+                    .text()
+                    .await?
+                    .contains(api::Bind::LOOPBACK)
+            );
+        }
+        if page == SERVER_PAGE {
+            driver
+                .wait_until(
+                    "the selected local address to reach the confined listener",
+                    async || Ok(attempts.snapshot().contains(&api::Bind::local())),
+                )
+                .await?;
         }
     }
     Ok(())

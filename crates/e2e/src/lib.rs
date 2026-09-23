@@ -1160,6 +1160,26 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **Replace the text an element already shows**, for content the test
+    /// machine cannot be relied on to produce, such as an interface with a
+    /// long IPv6 address. Only the existing text node's data changes, so the
+    /// page keeps owning the node.
+    pub async fn set_text(&self, element: &TestElement, text: &str) -> Result<()> {
+        tracing::trace!(text, "Replacing an element's text");
+
+        let script = format!(
+            "const node = arguments[0].firstChild; \
+             if (!node || node.nodeType !== Node.TEXT_NODE) throw new Error('no text node'); \
+             node.data = {text:?};"
+        );
+
+        self.inner
+            .execute(script, vec![element.inner.to_json()?])
+            .await?;
+
+        Ok(())
+    }
+
     /// **Every box inside an element that has more to show than it has room
     /// for**, one line each: a scroller with something to scroll, or a box
     /// that clips what it holds. Empty when everything in it fits. A box a
