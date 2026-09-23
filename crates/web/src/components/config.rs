@@ -13,9 +13,9 @@ use crate::components::{
     BarHost, Boundary, Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW,
     Feeding, Flow, Format, KindSelect, LayoutEditor, MidiFormat, MismatchPolicy, MixView,
     NameField, Note, Number, NumberField, Point, ProtocolSelect, RelatedItem, RelatedToolbar,
-    SampleSource, Select, StripKey, StripLayoutConfig, TapSelect, TemplateView, Toggle, Wired,
-    boundary_widths, capture_offers, channel_name, channel_short_name, controllers, feed_choices,
-    form, nodes, player_feed_past_tap, point_has_audio, strip, strip_source_name,
+    SampleSource, Select, StripKey, StripLayoutConfig, TapSelect, TemplateView, Toggle,
+    TrackPlayback, Wired, boundary_widths, capture_offers, channel_name, channel_short_name,
+    controllers, form, nodes, player_feed_past_tap, point_has_audio, strip, strip_source_name,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
@@ -92,10 +92,8 @@ pub(crate) enum Msg {
     SetTemplateView(TemplateView),
     SetFormWidth(f64),
     SetTrackTap(Insertion),
-    SetTrackPlayback(Insertion),
+    ResetTrackPlayback,
     SetTrackAudioLayout(api::TrackAudioLayout),
-    SetTrackFeedPoint(Insertion),
-    SetTrackFeed(Option<TrackTarget>),
     SetTrackCapture(api::TrackCapture),
     SetTrackFold(api::Fold),
     SetSamples(GlobalSamples),
@@ -484,55 +482,15 @@ impl Component for Config {
                 }
                 false
             }
-            Msg::SetTrackPlayback(insertion) => {
+            Msg::ResetTrackPlayback => {
                 if let ConfigTarget::Track(track_id) = ctx.props().target {
+                    self.global.set_track_feed(track_id, None);
                     self.global.set_track_config(
                         track_id,
                         ConfigField::PlaybackInsertion.key(),
-                        api::Value::i64(insertion.to_stored()),
+                        api::Value::i64(Insertion::Unknown.to_stored()),
                     );
                 }
-                false
-            }
-            Msg::SetTrackFeedPoint(insertion) => {
-                let ConfigTarget::Track(track_id) = ctx.props().target else {
-                    return false;
-                };
-
-                let Some(target) = self
-                    .global
-                    .tracks()
-                    .borrow()
-                    .get(&track_id)
-                    .and_then(|t| t.feeds())
-                    .map(|(target, _)| target)
-                else {
-                    return false;
-                };
-
-                self.global
-                    .set_track_feed(track_id, Some(api::TrackFeed { target, insertion }));
-                false
-            }
-            Msg::SetTrackFeed(target) => {
-                let ConfigTarget::Track(track_id) = ctx.props().target else {
-                    return false;
-                };
-
-                let Some(insertion) = self
-                    .global
-                    .tracks()
-                    .borrow()
-                    .get(&track_id)
-                    .map(|t| t.feed.map(|f| f.insertion).unwrap_or(t.insertion))
-                else {
-                    return false;
-                };
-
-                self.global.set_track_feed(
-                    track_id,
-                    target.map(|target| api::TrackFeed { target, insertion }),
-                );
                 false
             }
             Msg::SetTrackFold(fold) => {
@@ -1262,11 +1220,7 @@ impl Component for Config {
                 ctx.link().callback(|()| Msg::SetTrackAudioLayout(api::TrackAudioLayout::MISSING)),
             );
 
-            let fed = track.feed.is_some();
-
             let tap_usable = point_has_audio(&self.global, &track, Point::Tap);
-            let playback_usable = point_has_audio(&self.global, &track, Point::Playback) && !fed;
-            let feed_usable = point_has_audio(&self.global, &track, Point::Feed);
 
             let tap_hint = self
                 .l10n
@@ -1291,54 +1245,11 @@ impl Component for Config {
                     .callback(|()| Msg::SetTrackTap(Insertion::Unknown)),
             );
 
-            let playback_hint = self.l10n.text(if fed {
-                "config-track-playback-fed-hint"
-            } else {
-                "config-track-playback-hint"
-            });
-
             let playback = self.setting(
-                "config-track-playback",
-                playback_hint,
-                html! {
-                    <TapSelect
-                        current={track.playback_insertion}
-                        prompt={self.l10n.text("config-track-playback")}
-                        test="config-track-playback"
-                        disabled={!playback_usable}
-                        onchange={ctx.link().callback(Msg::SetTrackPlayback)} />
-                },
-                ctx.link()
-                    .callback(|()| Msg::SetTrackPlayback(Insertion::Unknown)),
-            );
-
-            let feed_point = self.setting(
-                "config-track-feed-point",
-                self.l10n.text("config-track-feed-point-hint"),
-                html! {
-                    <TapSelect
-                        current={track.feeds().map(|(_, insertion)| insertion).unwrap_or(Insertion::PostFaderEffects)}
-                        prompt={self.l10n.text("config-track-feed-point")}
-                        test="config-track-feed-point"
-                        disabled={!feed_usable}
-                        onchange={ctx.link().callback(Msg::SetTrackFeedPoint)} />
-                },
-                ctx.link()
-                    .callback(|()| Msg::SetTrackFeedPoint(Insertion::Unknown)),
-            );
-
-            let feed = self.setting(
-                "config-track-feed",
-                self.l10n.text("config-track-feed-hint"),
-                html! {
-                    <Select<Option<TrackTarget>>
-                        current={track.feed.map(|f| f.target)}
-                        options={feed_choices(&self.global, &self.l10n)}
-                        prompt={self.l10n.text("config-track-feed")}
-                        test="config-track-feed"
-                        onchange={ctx.link().callback(Msg::SetTrackFeed)} />
-                },
-                ctx.link().callback(|()| Msg::SetTrackFeed(None)),
+                "track-playback-destination",
+                self.l10n.text("track-playback-hint"),
+                html! { <TrackPlayback track_id={track.id} target_test="config-track-feed" point_test="config-track-feed-point" /> },
+                ctx.link().callback(|()| Msg::ResetTrackPlayback),
             );
 
             let mismatch = |boundary| boundary_widths(&self.global, &track, boundary).map(|(from, to)| html! {
@@ -1350,8 +1261,6 @@ impl Component for Config {
                     {tap}
                     {mismatch(Boundary::Tap)}
                     {playback}
-                    {feed}
-                    {feed_point}
                     {mismatch(Boundary::Feed)}
                 </>
             }

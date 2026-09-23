@@ -170,7 +170,6 @@ pub(crate) struct LaneDrag {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Point {
     Tap,
-    Playback,
     Feed,
 }
 
@@ -181,7 +180,7 @@ pub(crate) enum Point {
 /// the actual pickers.
 pub(crate) fn point_has_audio(global: &Global, track: &Track, point: Point) -> bool {
     let target = match point {
-        Point::Tap | Point::Playback => track.target,
+        Point::Tap => track.target,
         Point::Feed => track.feeds().map(|(target, _)| target),
     };
 

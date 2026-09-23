@@ -105,10 +105,9 @@ const LANE_HEAD: &str = "[data-test='lane-head']";
 /// siblings below.
 const MENU_SOURCE: &str = "[data-test='lane-menu-source']";
 
-/// A track's three insertion points, and its feed target, on its settings
+/// A track's recording point and playback destination on its settings
 /// page.
 const CONFIG_TRACK_TAP: &str = "[data-test='config-track-tap']";
-const CONFIG_TRACK_PLAYBACK: &str = "[data-test='config-track-playback']";
 const CONFIG_TRACK_FEED: &str = "[data-test='config-track-feed']";
 const CONFIG_TRACK_FEED_POINT: &str = "[data-test='config-track-feed-point']";
 
@@ -561,24 +560,20 @@ pub async fn export_download_mixed_selection_keeps_audio(
     )
 }
 
-/// `disabled` is `[tap, playback, feed]`, the settings page's own order.
+/// `disabled` is `[recording tap, playback point]`.
 /// Opens the *track's* settings page (right-click the lane head, follow it to
 /// Settings) when it is not already the one standing - `[data-window='config']`
 /// is shared with every other target's settings, a strip's included, so
 /// checking that alone would read a strip's config window as this one.
-async fn track_points(driver: &TestDriver, disabled: [bool; 3]) -> Result<()> {
+async fn track_points(driver: &TestDriver, disabled: [bool; 2]) -> Result<()> {
     if driver.find_all(By::Css(CONFIG_TRACK_TAP)).await?.is_empty() {
         let head = driver.find_one_by(LANE_HEAD).await?;
         open_lane_settings(driver, &head).await?;
     }
 
-    for (point, disabled) in [
-        CONFIG_TRACK_TAP,
-        CONFIG_TRACK_PLAYBACK,
-        CONFIG_TRACK_FEED_POINT,
-    ]
-    .into_iter()
-    .zip(disabled)
+    for (point, disabled) in [CONFIG_TRACK_TAP, CONFIG_TRACK_FEED_POINT]
+        .into_iter()
+        .zip(disabled)
     {
         driver
             .wait_count(&format!("{point}:disabled"), usize::from(disabled))
@@ -612,58 +607,99 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
     driver.reload().await?;
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
-    track_points(driver, [false, false, false]).await?;
+    track_points(driver, [false, false]).await?;
     driver.snapshot("track-settings-taps").await?;
 
-    // The playback point is its own value, independent of the record tap: it
-    // is set directly and does not touch the feed at all.
-    let before = driver
-        .find_one_by(CONFIG_TRACK_PLAYBACK)
-        .await?
-        .text()
+    driver
+        .wait_texts(CONFIG_TRACK_FEED, ["Recording source"])
         .await?;
-    driver.choose("config-track-playback", "pre-fx").await?;
-    track_points(driver, [false, false, false]).await?;
-    let after = driver
-        .find_one_by(CONFIG_TRACK_PLAYBACK)
-        .await?
-        .text()
+    driver.choose("config-track-feed-point", "pre-fx").await?;
+    driver
+        .wait_count(
+            &format!("{CONFIG_TRACK_FEED_POINT}[data-point='pre-fx']"),
+            1,
+        )
         .await?;
-    ensure!(after != before, "the playback point ignored the choice");
-
-    let feed_reads = driver
-        .find_one_by(CONFIG_TRACK_FEED_POINT)
-        .await?
-        .text()
+    driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
+    driver.reload().await?;
+    driver
+        .wait_count(
+            &format!("{CONFIG_TRACK_FEED_POINT}[data-point='pre-fx']"),
+            1,
+        )
         .await?;
+    driver
+        .wait_texts(CONFIG_TRACK_FEED, ["Recording source"])
+        .await?;
+    driver
+        .in_new_tab("config", async || {
+            driver.choose("config-track-feed", "input1").await?;
+            driver.choose("config-track-feed-point", "pre").await?;
+            driver
+                .wait_count(&format!("{CONFIG_TRACK_FEED_POINT}[data-point='pre']"), 1)
+                .await?;
+            Ok(())
+        })
+        .await?;
+    driver.wait_texts(CONFIG_TRACK_FEED, ["input1"]).await?;
+    driver
+        .wait_count(&format!("{CONFIG_TRACK_FEED_POINT}[data-point='pre']"), 1)
+        .await?;
+    driver.reload().await?;
+    driver.wait_texts(CONFIG_TRACK_FEED, ["input1"]).await?;
+    driver
+        .wait_count(&format!("{CONFIG_TRACK_FEED_POINT}[data-point='pre']"), 1)
+        .await?;
+    driver.choose("config-track-feed", "tap").await?;
+    driver
+        .wait_count(
+            &format!("{CONFIG_TRACK_FEED_POINT}[data-point='pre-fx']"),
+            1,
+        )
+        .await?;
+    driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
+    driver.choose("config-track-feed", "input1").await?;
+    let point = driver.find_one_by(CONFIG_TRACK_FEED_POINT).await?;
+    let title = point.attr("title").await?;
     ensure!(
-        feed_reads == after,
-        "with no explicit feed, the feed's own point should still be \
-         falling back to playback's new value: {feed_reads:?} vs {after:?}"
+        title.contains("Pre-fader + FX") && point.attr("aria-label").await? == title,
+        "the point glyph needs an accessible label and tooltip"
     );
-
-    // The feed's own point still works the way it always has: choosing it
-    // (with no feed target set yet) makes the feed explicit, at the target it
-    // was already falling back to.
-    let before = after;
-    driver.choose("config-track-feed-point", "pre").await?;
-    track_points(driver, [false, true, false]).await?;
-    driver.snapshot("track-settings-taps-fed").await?;
-    let after = driver
-        .find_one_by(CONFIG_TRACK_FEED_POINT)
-        .await?
-        .text()
+    let panel = driver.find_one_by("[data-window='config']").await?;
+    driver.set_style(&panel, "min-width", "0").await?;
+    driver.set_style(&panel, "width", "320px").await?;
+    driver
+        .wait_count("[data-window='config'] .form.narrow", 1)
         .await?;
-    ensure!(
-        after != before,
-        "the fallback playback point ignored the choice"
-    );
+    let bounds = panel.rect().await?;
+    for selector in [CONFIG_TRACK_FEED, CONFIG_TRACK_FEED_POINT] {
+        let control = driver.find_one_by(selector).await?.rect().await?;
+        ensure!(
+            control.x >= bounds.x && control.x + control.width <= bounds.x + bounds.width,
+            "playback control overflows narrow settings"
+        );
+    }
+    driver.snapshot("track-settings-playback-narrow").await?;
+    driver
+        .press_nth("[data-window='config'] [data-test='window-float']", 0)
+        .await?;
+    driver
+        .wait_count(".window-floating[data-window='config']", 1)
+        .await?;
+    let panel = driver.find_one_by("[data-window='config']").await?;
+    driver.set_style(&panel, "left", "600px").await?;
+    driver.set_style(&panel, "top", "100px").await?;
+    driver.set_style(&panel, "width", "704px").await?;
+    driver
+        .wait_count("[data-window='config'] .form.narrow", 0)
+        .await?;
+    driver.snapshot("track-settings-playback-wide").await?;
 
     let head = driver.find_one_by(LANE_HEAD).await?;
     head.context_click().await?;
     driver.find_one_by(MENU_SOURCE).await?.click().await?;
     driver.press_nth("[data-test='track-pick']", 1).await?;
-    track_points(driver, [true, true, false]).await?;
+    track_points(driver, [true, false]).await?;
 
     // The lane menu opened for the source pick above is still standing -
     // picking a strip in its own nested picker does not close it. Escape
@@ -681,16 +717,16 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
     // fixture names its strips input1/input2/main rather than Ch N -
     // track-pick's index 1 above is input2, the second strip this test adds.
     driver.choose("config-track-feed", "input2").await?;
-    track_points(driver, [true, true, true]).await?;
+    track_points(driver, [true, true]).await?;
 
     head.context_click().await?;
     driver.find_one_by(MENU_SOURCE).await?.click().await?;
     driver.press_nth("[data-test='track-pick']", 0).await?;
-    track_points(driver, [false, true, true]).await?;
+    track_points(driver, [false, true]).await?;
 
     driver.press_key(Key::Escape).await?;
     driver.choose("config-track-feed", "tap").await?;
-    track_points(driver, [false, false, false]).await?;
+    track_points(driver, [false, false]).await?;
 
     // without_audio publishes a nominal seed only at server load. Restart after
     // each width change rather than pretending a browser reload ran a backend.
@@ -711,7 +747,7 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
         driver.reload().await?;
         driver.open_window(TRACKS_ENTRY).await?;
         driver.wait_count(LANE_HEAD, 1).await?;
-        track_points(driver, [disabled, disabled, disabled]).await?;
+        track_points(driver, [disabled, disabled]).await?;
     }
     Ok(())
 }
@@ -777,7 +813,7 @@ pub async fn resetting_a_lanes_tap_lands_on_the_strips_own_default(
     }
 
     one_lane(driver).await?;
-    track_points(driver, [false, false, false]).await?;
+    track_points(driver, [false, false]).await?;
 
     // A lane records pre-fader until it is told otherwise, so this is the
     // answer the reset has to come back to rather than a value set up here.
@@ -818,7 +854,7 @@ pub async fn resetting_a_lanes_tap_lands_on_the_strips_own_default(
     // off-default value this half needs, without setting one. The settings page
     // has to be asked for again: the source pick was made from the lane head,
     // and opening the mixer and the tracks window left it behind.
-    track_points(driver, [false, false, false]).await?;
+    track_points(driver, [false, false]).await?;
     driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
 
     press_reset(driver).await?;
@@ -842,13 +878,13 @@ pub async fn a_lanes_tap_points_grey_on_how_its_channel_is_set_up(
     session: &mut Session,
 ) -> Result<()> {
     one_lane(driver).await?;
-    track_points(driver, [false, false, false]).await?;
+    track_points(driver, [false, false]).await?;
 
     // What the desk publishes is still the seed this channel was made with -
     // an audio input - because only the audio thread ever moves it and there is
     // none. So this greys on the setting alone.
     set_kind(driver, "none", "None").await?;
-    track_points(driver, [true, true, true]).await?;
+    track_points(driver, [true, true]).await?;
 
     // A restart re-seeds that answer from the channel as it now stands, so from
     // here what is arriving says no audio whatever the channel is set to.
@@ -857,10 +893,10 @@ pub async fn a_lanes_tap_points_grey_on_how_its_channel_is_set_up(
     driver.reload().await?;
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
-    track_points(driver, [true, true, true]).await?;
+    track_points(driver, [true, true]).await?;
 
     set_kind(driver, "stereo", "Stereo").await?;
-    track_points(driver, [false, false, false]).await?;
+    track_points(driver, [false, false]).await?;
     Ok(())
 }
 

@@ -270,6 +270,9 @@ pub(crate) use self::name_field::NameField;
 mod number_select;
 pub(crate) use self::number_select::NumberSelect;
 
+mod track_playback;
+pub(crate) use self::track_playback::TrackPlayback;
+
 mod tap_select;
 pub(crate) use self::tap_select::TapSelect;
 
