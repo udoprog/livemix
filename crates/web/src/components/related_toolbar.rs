@@ -1,47 +1,9 @@
-//! The related-things toolbar: the run of square glyphs at the top of a
-//! settings window, standing for the windows most nearly about the thing being
-//! edited.
+//! Shared window-toolbar buttons. Menus require a name and caret; other labels
+//! are chosen per button. Visible text is the accessible name, falling back to
+//! the tooltip for bare glyphs. Pressed buttons share the app's lit state.
 //!
-//! The strip's context menu already says what is related to a strip - the links
-//! in and out of it, the feeds and sends around it, the rules and the stored
-//! payload. A settings window is another way of looking at the same thing, so
-//! it offers the same destinations: as a row of squares, drawn here once and
-//! populated by whoever is editing. What a button names is settled by the
-//! window that stands it, not by this row.
-//!
-//! # When a button wears text
-//!
-//! There is one rule and one judgement.
-//!
-//! The rule: a button that opens a menu wears its name and a caret after it.
-//! What is inside a menu cannot be guessed from a glyph, so the name says
-//! which menu it is and the caret says that a press opens one rather than
-//! doing something. Every menu in the band wears both, so a reader stops
-//! checking.
-//!
-//! Whether any other button wears text is a judgement made per button, on
-//! purpose, and not a rule to derive. Traffic's `Raw MIDI` and `Follow`
-//! toggles wear their names; the mixer's and the surface's pencils stand
-//! bare. Both are allowed, and whoever stands the next one decides it for
-//! that button rather than by copying its neighbour.
-//!
-//! A button showing words is named to a reader by those words. A bare one is
-//! named by its tooltip, which is the only name it has.
-//!
-//! # What a state looks like
-//!
-//! `pressed` wears the lit ground every control on this desk wears when it is
-//! on, so that "on" is one picture rather than one per widget. `disabled` dims
-//! the button and withholds the press. Each reads clearly against a plain
-//! square and against the other.
-//!
-//! `danger` is set by nothing that reaches this row: the one item asking for
-//! it is drawn as a menu row instead. It is also a trap for whoever stands the
-//! first one here, because `[aria-pressed]` outranks `.btn-danger` and the lit
-//! ground defaults to the primary colour -- so an armed danger square would
-//! drop the one colour on this desk that means a thing cannot be undone. A
-//! square wanting both should reach for the `.active` class, which lights a
-//! block in its own colour.
+//! No current toolbar item uses `danger`. Before adding one, account for
+//! `[aria-pressed]` overriding `.btn-danger`; `.active` preserves its own colour.
 
 use web_sys::MouseEvent;
 use yew::prelude::*;
@@ -106,46 +68,11 @@ impl Default for RelatedItem {
     }
 }
 
-/// **A run of squares, each one a window away or a toggle of the window's
-/// own.** The row is drawn empty when nothing is related: a settings window
-/// for a thing with no destinations has nothing to offer, and a bare rule
-/// where there is nothing to press says less than nothing.
-///
-/// The row is the window's chrome, not its content, and is drawn as a band
-/// carrying on the ground of the title bar above it, with a rule under it
-/// dividing chrome from what the window is actually showing. What each press
-/// does is the window's to say; this is only the shape they stand in.
-///
-/// The band and the title bar are one row of chrome and share one scale:
-/// `$bar-control` squares, `$bar-gap` between and around them, `$text-bar`
-/// words. Smaller than the page's own controls on purpose, so the chrome reads
-/// as chrome rather than as the first line of the page under it.
-///
-/// A window's page is drawn inside the window body's padding, so the band has
-/// to reach back out to the window's frame to sit flush against the title. How
-/// far back that is differs with what the page pads itself by, so the frame
-/// states it: `--window-bleed`, set on `.window-body` and raised again by a
-/// page that pads itself. A page that scrolls its own content cannot be
-/// reached out of at all, since a scroller clips what leaves it on the side it
-/// cannot scroll towards; a control surface is the one of those, and the body
-/// hands it the padding to bleed against instead of keeping it.
-///
-/// For the same reason the row belongs to the window rather than to whatever
-/// the window is showing, it stands above the settings window's rail of page
-/// names rather than inside the page beside it.
-/// **Where a row of buttons actually stands.** A window's chrome leaves one
-/// band of menus above the page, and hands the page a place inside it; a page
-/// given that place portals its buttons there instead of standing a second
-/// band of its own directly under the chrome's. Every menu in both bands
-/// belongs to the same window, so one band is what they were always describing.
-///
-/// Default where there is no such band -- a page standing alone, or a row that
-/// is a page's own layout rather than the window's chrome -- and the row then
-/// draws its band exactly as it did before. That is what lets the windows move
-/// across one at a time.
-///
-/// [`BarHost::Nowhere`] is the third case: a page standing alone that should
-/// still show nothing, which is what a demo is.
+/// Toolbar placement: portal into the window's stable chrome host, draw a
+/// standalone band by default, or suppress it for demos with [`BarHost::Nowhere`].
+/// Chrome shares the titlebar's `$bar-control`, `$bar-gap` and `$text-bar` scale.
+/// Standalone bands bleed to the frame using `--window-bleed`; scrolling pages
+/// must receive the padding from the body because their own overflow clips it.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) enum BarHost {
     /// A band of the row's own, drawn where the page stands alone.
@@ -160,16 +87,12 @@ pub(crate) enum BarHost {
 }
 
 /// One square, drawn the same whether the row stands it in a band of its own
-/// or portals it into the window's.
+/// or portals it into the window's. Visible labels supply accessible names so
+/// voice commands match the text; bare or empty labels use the tooltip.
 fn related_button(item: &RelatedItem) -> Html {
     let live = !item.disabled;
     let onpress = item.onpress.clone();
 
-    // A button that shows words is named by them. Naming it by its tooltip
-    // instead would leave the name a reader can see out of the name a reader
-    // is told, so somebody driving by voice could not ask for the button in
-    // front of them. A bare glyph has no words to be named by and keeps the
-    // tooltip as its name, and so does one whose label came through empty.
     let named = item
         .label
         .as_ref()

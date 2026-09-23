@@ -122,50 +122,11 @@ impl WindowManager {
         })
     }
 
-    /// **The window's bar**: the one band under the titlebar carrying every
-    /// menu that belongs to this window. The chrome draws the band and leaves
-    /// a place in it at [`WindowManager::bar_host`] for a page to portal its
-    /// menus into, so a page's menus stand in the window's chrome rather than
-    /// in a second band inside the page.
-    ///
-    /// The chrome puts nothing of its own in the band: everything the window's
-    /// own menu offers is a titlebar button or a right-click away. So a page
-    /// that stands no menus leaves the band empty, and the stylesheet puts no
-    /// empty strip up for it. That is decided by what the page actually
-    /// portaled rather than by the window's kind, since a page's menus can come
-    /// and go with what it is showing.
-    ///
-    /// The bar is drawn here, with the window's chrome, rather than by the
-    /// window's page. A page is portaled into a host this function only leaves
-    /// a place for, so chrome cannot reach into it; and a page that scrolls
-    /// would carry its own bar away from the window the bar is about.
-    ///
-    /// That is why a page's menus come up to the band rather than the band
-    /// going down into the page: the place left for them is a plain element
-    /// out here that the chrome owns and never rebuilds, and what travels is
-    /// only that element. Nothing of the page's state, its callbacks or the
-    /// anchors its popovers hang from moves anywhere.
-    ///
-    /// Standing out here is also why the band is adjusted where it lands
-    /// (`.window-panel > .related-toolbar`). The band's usual margin and
-    /// padding are for one drawn inside a page: the margin holds the page's
-    /// content off it, which out here would only open a seam onto the window's
-    /// ground, and the padding is reached back out of the page's own by
-    /// `--window-bleed`, which is not set out here and so falls to nothing. It
-    /// is given the window body's own inset instead, which is where every
-    /// page's content starts, so the first button lines up with the first
-    /// square of whatever the page stands directly beneath it.
-    ///
-    /// That alignment holds only while no page pads itself on top of that
-    /// inset, and a page that does cannot be followed from out here: the band
-    /// is the body's sibling, so a `--window-bleed` a page raises for itself
-    /// inherits downwards into the page and never reaches the band.
-    ///
-    /// So the claim is checked rather than only made. `chrome::edges` in the
-    /// end-to-end suite reads both insets off a frame of every window in its
-    /// tour and fails with the two figures side by side when they part, which
-    /// is how a page rule that moves its own content inline is heard about now
-    /// rather than by somebody reading a screenshot.
+    /// Draw the chrome-owned host for page menus, outside scrolling content. Its
+    /// stable element preserves page state, callbacks and popover anchors; an empty
+    /// host draws no band. Use the body's inset, since page-local `--window-bleed`
+    /// cannot reach this sibling. `chrome::edges` checks rendered alignment and
+    /// catches pages adding their own inset.
     fn window_bar(&self, id: api::WindowId) -> Html {
         html! {
             <RelatedToolbar

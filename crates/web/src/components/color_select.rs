@@ -1,35 +1,7 @@
-//! **The one way a colour is chosen, wherever a colour is chosen.**
-//!
-//! A trigger that opens the colour editor: the entity's band and (where the
-//! entity carries one) the colour its name is written in, side by side in one
-//! popover, with the roll of a whole style and the way back to no colour at
-//! all. Nothing else in the interface accepts a colour directly -- a list row
-//! opens this, a settings window embeds this, and both end at the same
-//! [`Style`] handed to [`Props::onchange`].
-//!
-//! The caller keeps the entity's own write path. The component emits the whole
-//! style it now stands for; a caller whose entity carries only a band (a mixer,
-//! a surface) stores the band and lets the rest go, and one that stores both
-//! stores both. Nothing here knows where the value ends up.
-//!
-//! Usage, from a settings row:
-//!
-//! ```text
-//! <ColorSelect
-//!     style={entity.style}
-//!     onchange={link.callback(Msg::SetStyle)}
-//!     title={l10n.text("config-colour-title")} />
-//! ```
-//!
-//! and from a list row, where a colour used to sit inline:
-//!
-//! ```text
-//! <ColorSelect
-//!     style={entity.style}
-//!     auto={Style::seeded(entity.id.as_u64())}
-//!     text=false
-//!     onchange={link.callback(move |style| Msg::Recolor(id, style))} />
-//! ```
+//! Shared editor for band and optional text colour, emitting a complete [`Style`]
+//! through [`Props::onchange`]. The caller owns persistence and keeps only the
+//! fields its entity supports. `auto` supplies the seeded style for list rows;
+//! `text=false` hides text-colour editing for band-only entities.
 
 use api::{Color, Style};
 use yew::prelude::*;

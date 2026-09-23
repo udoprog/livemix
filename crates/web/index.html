@@ -7,22 +7,10 @@
         <link data-trunk rel="copy-dir" href="assets/"/>
         <link data-trunk rel="copy-dir" href="icons" data-target-path="static/icons" />
         <link data-trunk rel="copy-dir" href="flags" data-target-path="static/flags" />
-        <!-- livemix's own glyphs, beside the two vendored sets rather than
-             inside `/assets/`: they are served exactly as icons and flags are,
-             so they are copied exactly as icons and flags are. -->
         <link data-trunk rel="copy-dir" href="taps" data-target-path="static/taps" />
-        <!-- The rest of livemix's own drawings: shapes no general icon set has,
-             which for a mixer means the record circle. They are icons in every
-             other respect, so they are drawn as `<icon>` elements and only
-             their mask-image is named by hand; see `_controls.scss`. -->
         <link data-trunk rel="copy-dir" href="glyphs" data-target-path="static/glyphs" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <base data-trunk-public-url />
-        <!-- The tray icon, rendered to SVG by `cargo run -p tools -- favicon`
-             and copied by the `/assets/` rule above; a `data-trunk rel="icon"`
-             would hash it into a second copy of the same file. The href is
-             relative and stated after the base so that it follows livemix
-             wherever it is mounted. -->
         <link rel="icon" type="image/svg+xml" href="assets/favicon.svg"/>
         <title>livemix</title>
     </head>

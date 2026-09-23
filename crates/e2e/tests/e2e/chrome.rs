@@ -1,13 +1,5 @@
-//! A way to look at a window's own chrome: the title bar and the window's bar
-//! under it, carrying the page's menus where the page has been moved across,
-//! and drawn not at all where the page stands none. The windows
-//! not moved across yet still stand a second band inside the body, and the
-//! question these frames answer is the same for both: whether a band reads as
-//! part of the window or as a strip floating inside its content. Only a picture
-//! settles it.
-//!
-//! The window's bar is also asserted rather than only looked at, since what it
-//! carries is a menu whose rows come and go with the window they are about.
+//! Browser assertions and frames for window titlebars, menu bands and content
+//! alignment. Menus are also checked as their rows change with window state.
 
 use crate::settings::APPEARANCE_PAGE;
 use anyhow::{Context, Result, bail, ensure};
@@ -303,16 +295,8 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
     Ok(())
 }
 
-/// **Every window's menu is reached from its titlebar, by the mouse and by
-/// the keyboard, and its rows are gone rather than dead where they do not
-/// apply.**
-///
-/// The window's bar used to carry a Window button for this menu. Everything
-/// in it but Close others is a titlebar button, and Close others only applies
-/// to a row of tabs, so the button went and the right-click stayed. What has
-/// to hold is that the menu is still there for somebody without a mouse: the
-/// menu key on a focused tab, or on a focused titlebar button, puts it up
-/// under whatever held the focus.
+/// Reach each window menu through titlebar context-click and the menu key on
+/// a focused tab or titlebar button. Inapplicable rows must be absent.
 #[tracing::instrument(skip_all)]
 pub async fn the_window_menu_is_reached_from_the_titlebar(
     driver: &mut TestDriver,
@@ -516,20 +500,9 @@ pub async fn raising_a_tab_no_window_carries_names_the_ones_it_found(
     Ok(())
 }
 
-/// **A raise that could mean either window is refused, and says which keys
-/// would have told them apart.**
-///
-/// A title describes a window and several can share one: every unnamed mixer
-/// is called *Mixer*, that being what a mix view falls back to, so a box
-/// holding two of them answers to the name twice. Taking the first match would
-/// be the same coin toss as raising by place -- the test goes on against
-/// whichever window happens to be first and passes either way -- so the raise
-/// refuses instead, and hands over the keys, which is the thing that does
-/// identify one.
-///
-/// This is the other way `raise_tab` fails loudly; see
-/// [`raising_a_tab_no_window_carries_names_the_ones_it_found`] for the case
-/// where no tab carries the name at all.
+/// Ambiguous titles must fail with the distinguishing window keys, not raise
+/// an arbitrary match. See [`raising_a_tab_no_window_carries_names_the_ones_it_found`]
+/// for missing-title diagnostics.
 #[tracing::instrument(skip_all)]
 pub async fn raising_a_tab_two_windows_answer_to_is_refused(
     driver: &mut TestDriver,
@@ -582,16 +555,8 @@ pub async fn raising_a_tab_two_windows_answer_to_is_refused(
     Ok(())
 }
 
-/// **A raise by key says WHICH window it raised; a raise by place does not.**
-/// `render.rs` stamps every tab with `data-tab` from the window's key, and
-/// that is the only thing about a tab that identifies the window: a title
-/// describes it and changes when it is narrowed, renamed or translated, and a
-/// place describes the box, so a tab added or reordered quietly raises
-/// something else and the test goes on passing.
-///
-/// Both halves are asserted here, against two windows of the same kind, whose
-/// titles read alike and whose keys do not: each key raises the window wearing
-/// it, and a key no window carries fails naming the keys that were there.
+/// Raise by stable window key even when titles match. A missing key must name
+/// the available keys; tab order and translated titles do not identify windows.
 #[tracing::instrument(skip_all)]
 pub async fn a_tab_is_raised_by_its_key_and_says_which_one_it_raised(
     driver: &mut TestDriver,
@@ -737,21 +702,9 @@ async fn look(
     driver.set_window_size(DOCKED.0, DOCKED.1).await
 }
 
-/// Windows whose page stands nothing at its own left edge at all, so there is
-/// no page inset on a frame for the band's to be compared with. Named here with
-/// the reason rather than passed over quietly: a window that drops out of this
-/// check without saying so is a window the check has stopped being about, and
-/// nobody finds that out by reading it.
-///
-/// `routing` is the matrix, which begins with the corner above the row names
-/// and left of the column heads. That corner is empty by design, and the
-/// matrix's own ink stands five hundred columns in at the first column head.
-/// `surface` takes the window body's inset away entirely
-/// (`.window-body:has(> .surface)`) and centres a control surface in what is
-/// left, so it has no page inset for the band to agree with either.
-///
-/// Both still have their band read: only the half of the comparison a frame
-/// cannot answer for them is dropped.
+/// No comparable content edge: routing starts with an empty matrix corner;
+/// surface removes body padding and centres its controls. Still measure their
+/// bands, omitting only the page-edge comparison.
 const NO_PAGE_EDGE: &[&str] = &["routing", "routing-narrowed", "surface"];
 
 /// How many rows are put back to the browser before a column is given up on.
@@ -771,40 +724,12 @@ const INK: i64 = 12;
 /// this guards against is `$padding-lg`, ten times either.
 const SLACK: i64 = 2;
 
-/// **A window's band and the page beneath it start at the same column.**
-///
-/// The band is inset by `.window-panel > .related-toolbar`'s own padding and
-/// the page's content by `.window-body`'s, and the two line up only because
-/// those rules happen to say the same thing and because no page insets itself
-/// on top. That second condition is the one that broke, when `.rules-page`
-/// added `$padding-lg` and the band fell ten columns left of the page's first
-/// control; nothing but a doc comment stood in the way of it breaking again.
-///
-/// So it is read off the frame rather than off the stylesheet, which is the
-/// only form that catches it however it is done next time: a margin, a first
-/// child that insets itself or a grid that puts the content column somewhere
-/// else all move the ink, and a rule naming `padding` catches none of them.
-///
-/// The measurement on one row is the one two cards reproduced the known defect
-/// with before it was trusted anywhere: the leftmost column standing ink on
-/// that row's own ground. What a test has to add is which row, since it cannot
-/// pick the page's first content row by eye -- so it reads every row of the
-/// band and every row of the body and takes the leftmost column any of them
-/// begins at. That is what makes it hold where one row does not: the config
-/// window's band wraps onto two lines, so its middle row runs between them and
-/// is blank, and the mixer's first body row crosses a strip's head a hundred
-/// columns in while every strip below it starts at the page's own inset.
-///
-/// A window whose page stands no menus has no band drawn at all, so there is
-/// nothing to line up; that is checked instead, by [`band_is_empty`].
-///
-/// Both insets are counted from the window's own left edge, so the two are
-/// comparable and the numbers are small enough to read. An inset of a single
-/// column cannot be told from none, since a row's ground is read at the column
-/// just inside the frame. The rows running across the window's rounded corners
-/// are left out of both: nothing of the window is drawn there, so they begin
-/// two or three columns in and would otherwise be the leftmost thing in every
-/// window in the tour.
+/// Compare rendered band and page insets to catch padding, margin, grid and
+/// child-position changes. Take the leftmost ink over all rows: a middle row
+/// may miss wrapped buttons or begin inside a strip rather than at its edge.
+/// Empty bands are checked by [`band_is_empty`] instead. Insets are relative to
+/// the window; zero and one pixel are indistinguishable because background is
+/// sampled just inside the frame. Exclude rounded-corner rows from both regions.
 async fn edges(
     driver: &TestDriver,
     window: &str,
@@ -936,25 +861,10 @@ async fn edges(
     Ok(())
 }
 
-/// The leftmost column these rows' ink starts at, counted from the window's own
-/// left edge, and how many of them start there.
-///
-/// Leftmost is what the page's first content means: the one thing it draws
-/// furthest out. Most often is not, and the plugin window says why -- its page
-/// is a grid whose right-hand column runs further down than its left, so more
-/// of its rows begin three hundred columns in than begin at the page's own
-/// inset.
-///
-/// A frame says what is drawn somewhere but not what drew it, so every column
-/// offered here is put back to the browser: is the thing standing at that point
-/// the one being measured? Two sorts of ink fail that and are passed over. A
-/// help bubble is portaled out of the window and floats over it, wider than the
-/// window itself -- one stood over the settings window's left edge every time
-/// the tour looked at it, because the pointer was left resting on the row that
-/// opens it, and it is drawn over the page without being any of it. Hit testing
-/// answers for what is drawn where; it does not answer for a window's rounded
-/// corners, which is why those rows are kept out of the range handed in rather
-/// than rejected here.
+/// Find the leftmost ink and count rows starting there. Do not use the mode:
+/// a longer right-hand grid column can occupy more rows than the true left edge.
+/// Browser hit-testing excludes overlaid content such as portaled help bubbles.
+/// The caller must exclude rounded corners, which hit-testing cannot distinguish.
 async fn inset(
     driver: &TestDriver,
     host: &str,
@@ -1150,16 +1060,9 @@ async fn count(driver: &TestDriver, window: &str, what: &str, want: usize) -> Re
     driver.wait_count(&format!("{window} {what}"), want).await
 }
 
-/// **The inspector says where its missing rows went.** Identifiers are dropped
-/// out of every open device's property table by a switch, and a table that is
-/// simply shorter than it was says nothing about why. The switch keeps its row
-/// in the page and now stands in the window's band as well, under View, so the
-/// state is both readable without opening anything and findable by name.
-///
-/// The counts say the two routes are one state: pressing the menu row moves the
-/// switch, and pressing the switch moves the menu row. The frames are the
-/// actual question -- whether a reader meeting the shorter table can tell what
-/// shortened it -- and only a picture answers that.
+/// Inspector identifier filtering stays visible in the page switch and View
+/// menu; changing either updates the other. Frames show whether a shortened
+/// table still explains why rows are hidden.
 #[tracing::instrument(skip_all)]
 pub async fn the_inspectors_view_menu_stands_beside_its_switch(
     driver: &mut TestDriver,
@@ -1264,16 +1167,9 @@ fn pressed(what: &str, on: bool) -> String {
     format!("{what}[aria-pressed='{on}']")
 }
 
-/// A help bubble is drawn through a portal into the document body, so that it
-/// outranks any window standing in front of the one that raised it. That leaves
-/// nothing holding it to that window, and a desk docks its windows edge to
-/// edge: a bubble allowed to grow past its own window is drawn over the window
-/// beside it and reads as that one's explanation rather than as its own.
-///
-/// Asked of the rectangles rather than of a point. The bubble takes no pointer
-/// events, so `document.elementFromPoint` looks straight through it and reports
-/// the window underneath -- which is why nothing caught this for as long as it
-/// stood there.
+/// Portaled help bubbles must stay within their owning window. Compare
+/// rectangles: bubbles ignore pointer events, so elementFromPoint sees through
+/// them and cannot detect overlap with a neighbouring window.
 pub async fn a_help_bubble_is_held_inside_the_window_that_raised_it(
     driver: &mut TestDriver,
     _: &mut Session,
@@ -1380,16 +1276,8 @@ pub async fn a_band_button_is_named_by_the_words_it_shows(
     Ok(())
 }
 
-/// **Every band button that opens a menu wears a caret after its name, and
-/// no other button does.** The traffic monitor is the window asked, because
-/// its band stands both kinds of button that show words: menus, and the
-/// `Raw MIDI` and `Follow` toggles, which wear their names by judgement and
-/// open nothing. A caret on one of those would promise a menu that is not
-/// there.
-///
-/// Asked again at the width a docked window stands at, where the names give
-/// way first: the caret has to stay whole inside its button rather than be
-/// the part that is clipped.
+/// Only menu buttons carry carets. Traffic includes both menus and named
+/// toggles, checked wide and docked to catch clipped carets.
 #[tracing::instrument(skip_all)]
 pub async fn a_band_menu_wears_a_caret_and_nothing_else_does(
     driver: &mut TestDriver,
@@ -1453,20 +1341,9 @@ pub async fn a_band_menu_wears_a_caret_and_nothing_else_does(
     Ok(())
 }
 
-/// **A bubble that is already open follows the window it belongs to.**
-///
-/// Holding it inside that window when it is placed is not enough on its own,
-/// because the desk moves for reasons the reader had nothing to do with: the
-/// browser window is resized, a window opens or closes and the dock re-flows
-/// edge to edge. A bubble left at the place it was given then stands over the
-/// neighbour and reads as the neighbour's, which is the thing being held
-/// against here -- arriving a moment later than the placement it was fixed in.
-///
-/// The bubble is opened by FOCUS rather than by hovering, and that is the
-/// point of the test rather than a convenience: re-flowing the desk moves the
-/// mark out from under a resting pointer, so a hovered bubble would close on
-/// its own. That is correct behaviour and would prove nothing about whether an
-/// open bubble follows.
+/// An open help bubble follows its owning window through layout changes.
+/// Open by focus: reflow can move the trigger away from the pointer, correctly
+/// closing a hovered bubble and leaving nothing to test.
 #[tracing::instrument(skip_all)]
 pub async fn a_help_bubble_follows_the_window_it_belongs_to(
     driver: &mut TestDriver,
@@ -1549,22 +1426,9 @@ pub async fn a_help_bubble_follows_the_window_it_belongs_to(
 /// every window wears whatever its page is.
 const TITLE_BUTTON: &str = ".window-title .window-btn";
 
-/// **A window's title bar and its band stand on one scale, smaller than the
-/// page's own controls, and a strip's settings keeps its band on one line at
-/// docked width.**
-///
-/// The two are one row of chrome. They used to speak four spacings between
-/// them, and the band's words were larger than the title's, so the band read
-/// as the first line of the page under it. What holds that now is a handful
-/// of shared variables, and a window that grows its own rule for any of them
-/// drifts again without anybody reading a frame. So each window asked here
-/// is read for it: every band button as tall as the title's own squares, the
-/// band's gap the title's, and the band's words smaller than the page's.
-///
-/// A strip's settings is the densest band there is, and at the width a
-/// docked window stands at it used to wrap its last menu onto a line of
-/// its own. It is the one frame where the tighter scale is the difference
-/// between one line and two, so that is asked of it by position.
+/// Band buttons share titlebar height and gap, with text smaller than page
+/// controls. Check the dense strip-settings band remains on one docked-width
+/// line; shared stylesheet variables alone cannot prove rendered alignment.
 #[tracing::instrument(skip_all)]
 pub async fn a_windows_title_and_band_stand_on_one_scale(
     driver: &mut TestDriver,
@@ -1679,18 +1543,9 @@ fn px(value: &str) -> Result<f64> {
 /// row of tabs.
 const STACKED: &str = ".window:has(.window-tabs > [data-tab='tracks'])";
 
-/// **A tab never gives up its glyph, and its name is shown whole or not at
-/// all.**
-///
-/// A row of tabs used to share out whatever room it had, so in a narrow box
-/// every tab shrank past its own glyph and the glyphs piled up on each other,
-/// and in a wide one every name was cut to a letter and an ellipsis, which
-/// names nothing. The row now gives way in steps: every name, then only the
-/// name of the window that is up, then glyphs alone, and when even the glyphs
-/// do not fit it scrolls sideways, keeping the tab that is up in sight.
-///
-/// Asked of a box of eight at the width a docked window stands at, and
-/// again filling a small browser, where the names no longer all fit.
+/// Tab glyphs stay intact and labels are whole or hidden. Check all labels,
+/// active label only, glyphs only, then scrolling with the active tab visible,
+/// using eight tabs at docked and small-browser widths.
 #[tracing::instrument(skip_all)]
 pub async fn a_tab_keeps_its_glyph_and_its_name_whole_or_gone(
     driver: &mut TestDriver,
@@ -1912,17 +1767,8 @@ async fn tab_trouble(driver: &TestDriver) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// **A row of tabs that scrolls fades out at whichever end has tabs past
-/// it.**
-///
-/// Down to glyphs in a narrow box, a row of eight tabs shows three or four
-/// and scrolls sideways for the rest, and when the cut fell between two
-/// glyphs nothing said there were more. The row now fades at the end tabs
-/// are hidden past, and only there, following it as it scrolls.
-///
-/// Asked of a box of eight at the width a docked window stands at, scrolled
-/// to each end, and again filling the whole browser, where every tab fits
-/// and neither end fades.
+/// Tab overflow fades only at ends with hidden tabs. Check both scroll ends
+/// at docked width, then a wide box where all tabs fit and neither end fades.
 #[tracing::instrument(skip_all)]
 pub async fn a_row_of_tabs_fades_where_tabs_are_hidden(
     driver: &mut TestDriver,
@@ -2057,21 +1903,9 @@ async fn fades_where_hidden(driver: &TestDriver, what: &str) -> Result<()> {
 /// since the field keeps the page's own height to stay easy to aim at.
 const MENU_ROW: &str = "menu:not(.page-menu) menu-item:not(.menu-form)";
 
-/// **Every menu speaks at the band's size, on rows as tall as the band's
-/// buttons.**
-///
-/// A menu dropped from a band button used to open at larger words and taller
-/// rows than the button that opened it, and pickers and entity rows stood two
-/// further row heights of their own. The menus are all one element under one
-/// set of rules now, so this opens one of each kind that a mixing session has
-/// at hand -- a window's own menu from its titlebar, a strip's right-click menu,
-/// and a picker from a page -- and asks every row of each for the band's text
-/// and the band button's height.
-///
-/// The strip's menu also carries a record button, polarity and knobs, which
-/// keep the page's control sizes so they stay easy to hit, and that is asked
-/// of the record button here too. Its section headings speak at the page's
-/// small text, which is smaller than the rows but no smaller than anywhere else.
+/// Titlebar menus, strip context menus and pickers share band text and row
+/// height. Embedded controls retain page sizes for usable targets; section
+/// headings use the page's small text.
 #[tracing::instrument(skip_all)]
 pub async fn every_menu_speaks_at_the_bands_size(
     driver: &mut TestDriver,

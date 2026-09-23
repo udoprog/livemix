@@ -1,31 +1,11 @@
-//! A reading typed into.
+//! Editable parameter readout whose caller parses the displayed format. Enter
+//! commits, Escape restores, and blur commits valid input or restores invalid
+//! input. Invalid text uses the shared `.invalid` indicator.
 //!
-//! A slider is pointed at, and pointing is as exact as a hand and 1200 steps
-//! allow. What it cannot give is *this* number, so the reading beside it opens
-//! as a field: press it, type what it already says back in the shape it says it,
-//! and the parameter takes it. The caller says what a typed string means, which
-//! is how the field stays the inverse of whatever printed the reading.
-//!
-//! **Enter takes it and Escape puts it back.** Leaving the field takes a reading
-//! it can read and puts back one it cannot, so nothing typed correctly is lost
-//! by looking away and nothing unreadable is left standing. The mark for one it
-//! cannot read is `.invalid`, the same ring every other field in the application
-//! wears.
-//!
-//! **Where the reading's own press already means something, the field moves to
-//! the right button.** A strip's gain readout snaps the fader back to unity when
-//! it is pressed, and that snap has to land under the finger. Nothing at the
-//! moment of a press can say whether a second one is coming, so a door on the
-//! second press has to hold the first back and hand the snap in late — which is
-//! what this component did, and what it cost. The reading carries a menu
-//! instead: `menu` names the row that opens the field, and the press goes on
-//! meaning what it meant, immediately.
-//!
-//! **The field asks for one character's width.** A text input is a fifth of a
-//! line wide by default, which is what a column sized to fit its readings would
-//! then have to hold: opening one would widen the column and take that width off
-//! every slider in the panel. It stretches to whatever the readings already
-//! needed instead.
+//! When left-click already has an action, `menu` exposes editing on right-click
+//! without delaying that action to detect a double-click. The input requests one
+//! character of width, then stretches to the existing readout column so editing
+//! does not shrink adjacent sliders.
 
 use core::marker::PhantomData;
 

@@ -255,7 +255,9 @@ fn generate_locales(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Redraw livemix's icon everywhere it is used.
+/// Redraw livemix's icon everywhere it is used. The frontend references the
+/// copied asset after its base URL, preserving mounted paths without Trunk
+/// hashing a second icon copy.
 fn generate_icons(root: &Path) -> Result<()> {
     let svg = icon::svg(systray::Level::Clear);
     write_file(&root.join(FAVICON_SVG), &svg)?;
@@ -597,15 +599,8 @@ fn write_file(output: &Path, body: &str) -> Result<()> {
     write_bytes(output, body.as_bytes())
 }
 
-/// Write generated Rust as rustfmt would leave it, which is how it is committed.
-///
-/// **Without this a bare regeneration looks like data loss.** The writers emit
-/// one-line struct literals and an unsorted `use`, so a run that changed no data
-/// at all still produced a ~1,200-line diff against the expanded file in the
-/// tree, and the only way to tell that from a real one was to read all of it.
-///
-/// Nothing here is on Trunk's pre-build hook: that runs `scss`, which writes
-/// Sass and never reaches this.
+/// Format generated Rust to avoid regeneration-only diffs. The Trunk pre-build
+/// hook generates Sass and does not reach this function.
 fn write_rust_file(output: &Path, body: &str) -> Result<()> {
     write_file(output, &rustfmt(output, body)?)
 }

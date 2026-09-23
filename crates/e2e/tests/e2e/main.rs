@@ -1,58 +1,24 @@
-//! The browser suite, and the one list saying what is in it.
+//! Browser suite registration. Tests poll the observations they assert through
+//! real WebDriver sessions. Native `web` tests cover pure helpers, not Yew
+//! lifecycle or DOM mount ordering. For delayed initial sync, use
+//! `e2e::Session::defer_next_channels`.
 //!
-//! `crates/e2e` drives a real Firefox through geckodriver. Nothing in the
-//! application announces anything to the driver — every test repeats an
-//! observation until it agrees or the deadline passes — so what is waited for is
-//! what is asserted. That rule is the suite's; this file is only about *running*
-//! it.
+//! Register each plain `pub async fn` once here, with any [`e2e::harness::Setup`]
+//! fields in parentheses. One binary and [`e2e::harness`] provide explicit browser
+//! parallelism instead of libtest's per-core scheduling. Unregistered functions
+//! remain unused and produce compiler diagnostics.
 //!
-//! # What only a browser can prove
-//!
-//! `crates/web` has no `wasm-bindgen-test` dependency, so `cargo test -p web`
-//! is plain native tests with no DOM: nothing there can construct a
-//! `yew::Context`, so no `Component` lifecycle method that takes one --
-//! `create`, `changed`, `rendered`, `update` -- can be driven from a native
-//! test. Every test in that crate against `Context`-taking code tests a pure
-//! helper extracted alongside it instead. That is a deliberate shape, not an
-//! oversight: it is what keeps `cargo test -p web` at a few seconds for
-//! hundreds of tests. But it also means component *mount ordering* -- what a
-//! component sees the moment it is first created, and whether a slower sync
-//! landing afterward is ever retried -- can only be proven here, in a real
-//! browser. `e2e::Session::defer_next_channels` holds a connection's own
-//! initial sync of its ports and buses back past mount for exactly that: see
-//! `tracks::a_players_bus_arrives_after_the_window_has_already_mounted`.
-//!
-//! # One binary, one list
-//!
-//! Every test is a plain `pub async fn` and is named once, here. Cargo would
-//! otherwise compile each `tests/*.rs` into a binary of its own and libtest
-//! would run the functions in it on a thread per core — which decided, on the
-//! suite's behalf, that sixteen browsers may be alive at once on a workstation.
-//! Nothing here computes; a test drives a browser over a socket and waits. So
-//! the run is one thread, and how many browsers are up is a number somebody
-//! chose. See [`e2e::harness`].
-//!
-//! A test nobody declares is a `pub` function nobody calls, which the compiler
-//! says out loud — where a `#[test]` nobody remembers is simply a test that
-//! runs, and there is nothing to notice.
-//!
-//! A test needing something other than a bare livemix names it in parentheses —
-//! each word a field of [`e2e::harness::Setup`] — so what is different about that
-//! test is stated here rather than buried in it.
-//!
-//! Every run writes down what passed and what did not, and `--last-session`
-//! re-runs what is left - which is the way to run this once a change is in. A
-//! Ctrl-C closes the browsers, writes the session and exits, so what was still
-//! queued is picked up rather than lost.
+//! Runs save results; `--last-session` or `--session <name>` retries unfinished
+//! work. Ctrl-C stops admission, lets active tests finish, and saves the session.
 //!
 //! ```text
 //! cargo test -p e2e                       # everything
-//! cargo test -p e2e -- --last-session     # only what the last run left
-//! cargo test -p e2e -- --session <name>   # only what that run left
-//! cargo test -p e2e -- mixer::            # whatever the filter matches
-//! cargo test -p e2e -- --parallel 2       # two browsers at a time
-//! cargo test -p e2e -- --headed sessions  # and watch it happen
-//! cargo test -p e2e -- --list             # what is there
+//! cargo test -p e2e -- --last-session     # remaining tests from the last run
+//! cargo test -p e2e -- --session <name>   # remaining tests from a saved run
+//! cargo test -p e2e -- mixer::            # matching filter
+//! cargo test -p e2e -- --parallel 2       # two browsers
+//! cargo test -p e2e -- --headed sessions  # visible browsers
+//! cargo test -p e2e -- --list             # registered tests
 //! ```
 
 mod attention;
