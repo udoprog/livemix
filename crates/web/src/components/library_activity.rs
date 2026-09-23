@@ -96,6 +96,8 @@ pub(crate) struct Entry {
     pub(crate) test: &'static str,
     pub(crate) key: String,
     pub(crate) label: String,
+    /// The recording the line is about, said under what is being done to it.
+    pub(crate) subject: Option<AttrValue>,
     pub(crate) progress: Option<f64>,
     pub(crate) failed: Option<AttrValue>,
     /// The desk operation a failed line stands for, which putting it away
@@ -307,18 +309,15 @@ impl Component for LibraryActivity {
 
         let item = RelatedItem {
             test: "library-activity",
-            class: classes!("library-activity-trigger"),
+            class: classes!("library-activity-trigger", failed.then_some("failing")),
             icon: match (failed, running) {
                 (true, _) => "exclamation-triangle",
                 (false, true) => "arrow-path",
                 (false, false) => "bell",
             },
             tooltip: self.l10n.text("library-activity-hint"),
-            label: Some(AttrValue::from(self.l10n.msg(
-                "library-activity",
-                &args([("count", FluentValue::from(count))]),
-            ))),
-            danger: failed,
+            label: Some(self.l10n.text("library-activity")),
+            badge: (count > 0).then(|| AttrValue::from(count.to_string())),
             busy: running && !failed,
             opens: true,
             node_ref: self.anchor.clone(),
@@ -355,6 +354,9 @@ impl Component for LibraryActivity {
                         }
                         <div class="library-activity-text">
                             <span class="library-activity-file">{entry.label}</span>
+                            if let Some(subject) = entry.subject {
+                                <span class="library-activity-subject">{subject}</span>
+                            }
                             if let Some(reason) = entry.failed {
                                 <span class="library-activity-reason" data-test="library-activity-reason">{reason}</span>
                             }
@@ -534,6 +536,7 @@ impl LibraryActivity {
                     "library-activity-importing",
                     &args([("name", FluentValue::from(import.name.clone()))]),
                 ),
+                subject: None,
                 progress: None,
                 failed: None,
                 operation: None,
@@ -577,13 +580,8 @@ impl LibraryActivity {
             entries.push(Entry {
                 test: "library-activity-operation",
                 key: format!("operation-{}", op.id),
-                label: self.l10n.msg(
-                    "library-activity-operation",
-                    &args([
-                        ("action", FluentValue::from(action.to_string())),
-                        ("name", FluentValue::from(name.to_string())),
-                    ]),
-                ),
+                label: action.to_string(),
+                subject: (!name.is_empty()).then_some(name),
                 progress,
                 operation: failed.is_some().then_some(op.id),
                 failed,

@@ -442,9 +442,12 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
         .text()
         .await?;
     ensure!(
-        line.starts_with("Rebuilding waveform: "),
+        line == "Rebuilding waveform",
         "the running rebuild reads {line:?}"
     );
+    driver
+        .wait_count(&format!("{RUNNING} .library-activity-subject"), 1)
+        .await?;
 
     driver.reload().await?;
     driver.wait_window("library").await?;
@@ -469,7 +472,7 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
         .await?;
     driver.press_nth("[data-test='library-rebuild']", 0).await?;
     driver
-        .wait_count("[data-test='library-activity'].btn-danger", 1)
+        .wait_count("[data-test='library-activity'].failing", 1)
         .await?;
     driver.open_library_activity().await?;
     driver.wait_count(FAILED, 1).await?;
@@ -496,7 +499,7 @@ pub async fn the_activity_area_shows_file_work_until_it_is_done(
     driver.press_nth(FAILED, 0).await?;
     driver.wait_count(FAILED, 0).await?;
     driver
-        .wait_count("[data-test='library-activity'].btn-danger", 0)
+        .wait_count("[data-test='library-activity'].failing", 0)
         .await?;
 
     Ok(())
@@ -1897,12 +1900,6 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
         .wait_texts(
             "[data-test='library-delete-selected']",
             ["Delete from disk"],
-        )
-        .await?;
-    driver
-        .wait_texts(
-            ".library-selection p",
-            ["Drag a selected recording onto a folder to move the selection."],
         )
         .await?;
     driver.snapshot("library-batch-actions-docked").await?;

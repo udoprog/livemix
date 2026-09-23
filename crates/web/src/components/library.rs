@@ -1294,25 +1294,30 @@ impl Library {
         });
         let selected = self.selection.contains(id);
         let onclick = link.batch_callback(move |event: MouseEvent| {
+            let modified = event.ctrl_key() || event.meta_key() || event.shift_key();
+            let control = if modified {
+                ".library-recording-details, .name-editor, .btn:not(.library-recording-toggle)"
+            } else {
+                ".library-recording-details, .name-editor, .btn"
+            };
             let on_control = event
                 .target()
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-                .is_some_and(|target| {
-                    target
-                        .closest(".library-recording-details, .name-editor, .btn:not(.library-recording-toggle)")
-                        .ok()
-                        .flatten()
-                        .is_some()
-                });
+                .is_some_and(|target| target.closest(control).ok().flatten().is_some());
 
             if on_control {
                 return None;
             }
 
+            let on_mark = event
+                .target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                .is_some_and(|target| target.closest(".selection-mark").ok().flatten().is_some());
+
             hold_item(event.target());
             Some(Msg::Pick(
                 id,
-                event.ctrl_key() || event.meta_key(),
+                on_mark || event.ctrl_key() || event.meta_key(),
                 event.shift_key(),
             ))
         });
@@ -3438,7 +3443,7 @@ impl Component for Library {
                 <ExplorerNav test="library" onimport={link.callback(|(files, folder)| Msg::ImportFiles(files, folder))} carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: if recording.name.is_empty() { recording.file.clone() } else { recording.name.clone() }, search: format!("{} {}", recording.name, recording.file), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
                 if !self.showing_removed && !self.selection.is_empty() {
                     <div class="library-selection" data-test="library-selection" onkeydown={onlistkey.clone()}>
-                        <row class="wrap">
+                        <row>
                             <span class="fill" data-test="library-selection-count" role="status">{self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))}</span>
                             <button ref={self.selection_remove.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="library-remove-selected" title={self.l10n.text("library-selection-remove-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
                                 <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("library-remove")}</span>
@@ -3447,7 +3452,6 @@ impl Component for Library {
                                 <icon name="x-circle" aria-hidden="true" /><span>{self.l10n.text("library-delete")}</span>
                             </button>
                         </row>
-                        <p>{self.l10n.text("library-selection-drag-hint")}</p>
                     </div>
                 }
                 <div class="library-list">

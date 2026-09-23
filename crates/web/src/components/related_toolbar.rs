@@ -33,6 +33,9 @@ pub(crate) struct RelatedItem {
     /// to the tests as `<test>-label`, so a test reads the words rather than
     /// the whole button.
     pub(crate) label: Option<AttrValue>,
+    /// A count standing after the label, such as how many things want
+    /// attention behind the press.
+    pub(crate) badge: Option<AttrValue>,
     /// Whether the press opens a menu rather than doing the thing itself. The
     /// button then wears a caret after its name, and says so to assistive
     /// technology as `aria-haspopup`.
@@ -59,6 +62,7 @@ impl Default for RelatedItem {
             danger: false,
             disabled: false,
             label: None,
+            badge: None,
             opens: false,
             busy: false,
             node_ref: NodeRef::default(),
@@ -126,6 +130,9 @@ fn related_button(item: &RelatedItem) -> Html {
                 >
                     {label}
                 </span>
+            }
+            if let Some(badge) = item.badge.clone() {
+                <span class="related-badge" data-test={format!("{}-badge", item.test)}>{badge}</span>
             }
             if item.opens {
                 <icon name="chevron-down" class="related-caret" aria-hidden="true" />

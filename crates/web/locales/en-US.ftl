@@ -2590,16 +2590,12 @@ library-scan-skipped = { $count ->
 library-scan-unreadable = Could not be opened
 library-scan-not-audio = Not audio livemix can play
 library-activity-dismiss = Hide this message
-library-activity = { $count ->
-        [0] Activity
-       *[other] Activity ({ $count })
-    }
+library-activity = Activity
 library-activity-title = Activity
 library-activity-hint = What the library is working on, and anything that went wrong.
 library-activity-none = Nothing is going on right now.
 library-activity-clear = Clear finished
 library-activity-clear-hint = Hide everything that has finished or failed.
-library-activity-operation = { $action }: { $name }
 library-activity-importing = Importing { $name }
 library-activity-progress = Progress
 library-unmoved = { $count ->

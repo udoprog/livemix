@@ -46,3 +46,19 @@
     height: 0.75em;
     --icon-color: #{$hint-color};
 }
+
+.related-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 8px;
+    background: $raised-high-color;
+    color: $text-color;
+    font-size: 10.5px;
+    font-weight: 600;
+}
+

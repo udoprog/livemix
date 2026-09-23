@@ -1,3 +1,4 @@
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -6,9 +7,42 @@
 .folder-heading {
     display: flex;
     align-items: center;
+    min-height: 32px;
     border-radius: $border-radius-lg;
-    background: $sunken-color;
     padding-inline-end: $padding-sm;
+
+    &:hover {
+        background: $raised-color;
+    }
+
+    > .segmented {
+        gap: $padding-xs;
+        opacity: 0;
+        transition: opacity $transition-fast;
+
+        > .btn {
+            width: 26px;
+            height: 26px;
+            min-height: 26px;
+            padding: 0;
+            border-radius: $border-radius-lg;
+            background: transparent;
+            box-shadow: none;
+
+            --icon-color: #{$hint-color};
+
+            &:hover {
+                background: $raised-high-color;
+
+                --icon-color: #{$text-color};
+            }
+        }
+    }
+
+    &:hover > .segmented,
+    &:focus-within > .segmented {
+        opacity: 1;
+    }
 }
 
 .folder-toggle {
@@ -16,31 +50,32 @@
     align-items: center;
     min-width: 0;
     flex: 1;
-    gap: $padding-lg;
-    padding: $padding-lg;
-    min-height: 2.6rem;
+    gap: $padding-lg + $padding-xs;
+    padding: 0 ($padding + $padding-xs) 0 $padding-lg;
+    min-height: 34px;
     background: transparent;
     border: 0;
     color: $text-color;
     font: inherit;
+    font-size: $font-size-menu;
     text-align: start;
     cursor: pointer;
 
-    > icon { width: 1.1rem; height: 1.1rem; flex-shrink: 0; }
+    > icon { width: 16px; height: 16px; flex-shrink: 0; }
 
     > icon:first-child { --icon-color: #{$primary-color}; }
 
     &:focus-visible { outline: 2px solid $primary-color; outline-offset: -2px; }
 }
 
-.folder-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.folder-count { color: $hint-color; font-size: $text-sm; font-variant-numeric: tabular-nums; }
+.folder-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.folder-count { color: $hint-color; font-size: 12px; font-variant-numeric: tabular-nums; }
 .folder-toggle > .folder-busy { --icon-color: #{$hint-color}; width: 0.9rem; height: 0.9rem; }
 .folder-more { color: $hint-color; }
 .folder-add { color: $hint-color; }
-.folder.selected > .folder-heading { box-shadow: inset 2px 0 $primary-color; }
+.folder.selected > .folder-heading { background: theme.alpha($primary-color, 10%); }
 .folder.drop-target { @include drop-target($offset: 0, $radius: $border-radius-lg); }
-.folder-items { padding: $padding-sm 0 $padding-sm $padding-lg; }
+.folder-items { padding: 0 0 $padding-sm; }
 .folder-empty { margin: 0; padding: $padding-xl; color: $hint-color; font-size: $text-sm; }
 
 .name-editor { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: $padding; min-width: 0; }
@@ -50,17 +85,156 @@
 
 .folder-editor { padding: $padding-lg; border-bottom: 1px solid $border-color; }
 
-.explorer-nav { display: flex; position: relative; align-items: center; gap: $padding-sm; padding: $padding; border-bottom: 1px solid $border-color; }
-.explorer-path { display: flex; min-width: 0; flex: 1; gap: $padding-xs; overflow: auto; }
-.explorer-path-part { flex: 0 0 auto; white-space: nowrap; }
+.explorer-nav {
+    display: flex;
+    position: relative;
+    align-items: center;
+    gap: $padding;
+    padding: ($padding + $padding-xs) $padding-sm;
+
+    > .btn {
+        @include soft-field;
+
+        width: $soft-control-height;
+        padding: 0;
+
+        &:hover {
+            background: $raised-high-color;
+        }
+
+        icon {
+            height: 15px;
+        }
+    }
+}
+
+.explorer-path {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    flex: 1;
+    height: $soft-control-height;
+    padding: 0 $padding-sm;
+    border-radius: $border-radius-lg;
+    background: $raised-color;
+    font-size: $font-size-menu;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+}
+
+.btn.explorer-path-part {
+    flex: 0 0 auto;
+    height: 24px;
+    min-height: 24px;
+    padding: 0 $padding;
+    border-radius: $border-radius-lg;
+    background: transparent;
+    box-shadow: none;
+    color: $hint-color;
+    font-weight: 500;
+    white-space: nowrap;
+
+    &:hover {
+        background: $raised-high-color;
+        color: $text-color;
+    }
+
+    &:last-child {
+        color: $text-color;
+    }
+
+    & + &::before {
+        content: '/';
+        margin-inline-end: $padding + $padding-xs;
+        color: $hint-color;
+        opacity: 0.6;
+    }
+
+    &:first-child + &::before {
+        display: none;
+    }
+}
 .explorer-path-part.drop-target { @include drop-target($offset: -$focus-ring-width, $radius: $border-radius); }
-.explorer-search { width: min(15rem, 38%); min-width: 8rem; }
-.explorer-search > .input-text { min-width: 0; }
-.explorer-matches { position: absolute; z-index: 2; inset: calc(100% - #{$padding}) $padding auto auto; display: grid; width: min(24rem, calc(100% - #{2 * $padding})); box-sizing: border-box; max-height: 12rem; overflow: auto; padding: $padding-sm; border: 1px solid $border-color; border-radius: $border-radius; background: $sunken-color; }
-.explorer-matches > .btn { width: 100%; min-width: 0; height: auto; padding-block: $padding-sm; text-align: start; text-wrap: wrap; overflow-wrap: anywhere; }
-.explorer-match { display: grid; gap: $padding-xs; }
-.explorer-match-name { font-weight: 600; }
-.explorer-match-path, .explorer-search-empty { color: $hint-color; font-size: $text-sm; }
+.explorer-search {
+    display: flex;
+    gap: $padding-xs;
+    flex: 0 1 16rem;
+    min-width: 8rem;
+    box-shadow: none;
+
+    > .input-text {
+        @include soft-field;
+
+        flex: 1;
+        width: 100%;
+        min-width: 0;
+        border-radius: $border-radius-lg 0 0 $border-radius-lg;
+        font-size: $font-size-menu;
+
+        &:focus {
+            @include ring($primary-color);
+        }
+
+        &::-webkit-search-cancel-button {
+            display: none;
+        }
+    }
+
+    > .btn {
+        @include soft-field;
+
+        width: $soft-control-height;
+        padding: 0;
+        border-radius: 0 $border-radius-lg $border-radius-lg 0;
+    }
+
+    > .btn.disabled {
+        opacity: 1;
+
+        --icon-color: #{$hint-color};
+    }
+}
+.explorer-matches {
+    position: absolute;
+    z-index: 2;
+    inset: calc(100% - #{$padding-xs}) $padding-sm auto auto;
+    display: grid;
+    gap: 1px;
+    width: min(24rem, calc(100% - #{2 * $padding}));
+    box-sizing: border-box;
+    max-height: 16rem;
+    overflow: auto;
+    padding: $padding;
+    border-radius: $border-radius-lg;
+    background: color-mix(in srgb, var(--overlay-raised-color) 75%, #{$background-color});
+    box-shadow:
+        0 0 0 $ring-width color-mix(in srgb, #{$border-color} 60%, #fff 8%),
+        0 10px 30px rgba(0, 0, 0, 0.5);
+    font-size: $font-size-menu;
+}
+.explorer-matches > .btn {
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 28px;
+    padding: $padding-sm ($padding + $padding-xs);
+    border-radius: $border-radius-md;
+    background: transparent;
+    box-shadow: none;
+    font-size: $font-size-menu;
+    text-align: start;
+    text-wrap: wrap;
+    overflow-wrap: anywhere;
+
+    &:hover,
+    &:focus-visible {
+        background: $raised-high-color;
+    }
+}
+.explorer-matches > .btn.explorer-match { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: $padding-xs $padding-lg; width: 100%; text-align: start; }
+.explorer-match-name { font-weight: 500; }
+.explorer-match-path, .explorer-search-empty { color: $hint-color; font-size: 12px; }
 .explorer-search-empty { margin: 0; padding: $padding-sm; }
 @media (max-width: 30rem) { .explorer-nav { flex-wrap: wrap; } .explorer-search { width: 100%; } }
 
@@ -71,14 +245,15 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    flex: 0 0 1.1rem;
-    width: 1.1rem;
-    height: 1.1rem;
+    flex: 0 0 16px;
+    width: 16px;
+    height: 16px;
+    margin: 0 $padding-xs 0 $padding;
     box-sizing: border-box;
-    border: 1px solid $hint-color;
-    border-radius: $border-radius;
-    pointer-events: none;
+    border-radius: $border-radius-md;
+    box-shadow: inset 0 0 0 1.5px theme.alpha($hint-color, 70%);
+    cursor: pointer;
 
-    &.checked { background: $primary-color; border-color: $primary-color; }
-    > icon { --icon-color: #{$dark-text-color}; width: 0.9rem; height: 0.9rem; }
+    &.checked { background: $primary-color; box-shadow: none; }
+    > icon { --icon-color: #{$dark-text-color}; width: 11px; height: 11px; }
 }
