@@ -71,6 +71,8 @@ pub(crate) struct ExplorerNavProps {
     pub(crate) onsearch: Callback<String>,
     pub(crate) carries: &'static str,
     pub(crate) onfile: Callback<(String, String)>,
+    #[prop_or_default]
+    pub(crate) onimport: Option<Callback<(Vec<web_sys::File>, String)>>,
 }
 
 /// An item that can be found from either filesystem explorer.  The host owns
@@ -127,7 +129,7 @@ pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
         <div class="explorer-nav" data-test={format!("{test}-explorer")}>
             <button type="button" class="btn" data-test={format!("{test}-parent")} disabled={props.folder.is_empty()} title={l10n.text("folder-parent")} aria-label={l10n.text("folder-parent")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(parent.clone())) }}><icon name="arrow-left" /></button>
             <nav class="explorer-path" aria-label={l10n.text("folder-path")} data-test={format!("{test}-path")}>
-                {for path.into_iter().map(|(folder, label)| html! { <ExplorerPathPart key={folder.clone()} test={test.clone()} folder={folder.clone()} {label} carries={props.carries} onfile={props.onfile.clone()} onopen={props.onopen.clone()} /> })}
+                {for path.into_iter().map(|(folder, label)| html! { <ExplorerPathPart key={folder.clone()} test={test.clone()} folder={folder.clone()} {label} carries={props.carries} onfile={props.onfile.clone()} onimport={props.onimport.clone()} onopen={props.onopen.clone()} /> })}
             </nav>
             <span class="segmented explorer-search">
                 <input class="input-text fill" data-test={format!("{test}-folder-search")} type="search" placeholder={l10n.text("folder-search")} aria-label={l10n.text("folder-search")} value={props.search.clone()} onclick={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} onfocus={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} oninput={{ let onsearch = props.onsearch.clone(); let matches_open = matches_open.clone(); Callback::from(move |event: InputEvent| { matches_open.set(true); onsearch.emit(event.target_unchecked_into::<web_sys::HtmlInputElement>().value()); }) }} onkeydown={{ let onsearch = props.onsearch.clone(); Callback::from(move |event: KeyboardEvent| if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); onsearch.emit(String::new()); }) }} />
@@ -413,19 +415,25 @@ struct FolderDrop {
 }
 
 #[hook]
-fn use_folder_drop(kind: &'static str, onfile: Callback<String>) -> FolderDrop {
+fn use_folder_drop(
+    kind: &'static str,
+    onfile: Callback<String>,
+    onimport: Option<Callback<Vec<web_sys::File>>>,
+) -> FolderDrop {
     let over = use_state_eq(|| false);
     let section = use_node_ref();
 
     let ondragover = {
         let over = over.clone();
+        let accepts_files = onimport.is_some();
         Callback::from(move |event: DragEvent| {
-            if carries(&event, kind) {
+            let external = accepts_files && carries(&event, "Files");
+            if carries(&event, kind) || external {
                 event.prevent_default();
                 event.stop_propagation();
 
                 if let Some(data) = event.data_transfer() {
-                    data.set_drop_effect("move");
+                    data.set_drop_effect(if external { "copy" } else { "move" });
                 }
 
                 over.set(true);
@@ -456,6 +464,21 @@ fn use_folder_drop(kind: &'static str, onfile: Callback<String>) -> FolderDrop {
         let onfile = onfile.clone();
         Callback::from(move |event: DragEvent| {
             over.set(false);
+
+            if carries(&event, "Files") {
+                if let Some(onimport) = &onimport {
+                    event.prevent_default();
+                    event.stop_propagation();
+                    if let Some(files) = event.data_transfer().and_then(|data| data.files()) {
+                        onimport.emit(
+                            (0..files.length())
+                                .filter_map(|index| files.get(index))
+                                .collect(),
+                        );
+                    }
+                    return;
+                }
+            }
 
             if !carries(&event, kind) {
                 return;
@@ -489,6 +512,7 @@ struct ExplorerPathPartProps {
     label: AttrValue,
     carries: &'static str,
     onfile: Callback<(String, String)>,
+    onimport: Option<Callback<(Vec<web_sys::File>, String)>>,
     onopen: Callback<String>,
 }
 
@@ -505,7 +529,14 @@ fn ExplorerPathPart(props: &ExplorerPathPartProps) -> Html {
         ondragover,
         ondragleave,
         ondrop,
-    } = use_folder_drop(props.carries, onfile);
+    } = use_folder_drop(
+        props.carries,
+        onfile,
+        props.onimport.clone().map(|onimport| {
+            let folder = props.folder.clone();
+            Callback::from(move |files| onimport.emit((files, folder.clone())))
+        }),
+    );
     let onclick = {
         let onopen = props.onopen.clone();
         let folder = props.folder.clone();
@@ -530,7 +561,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
         ondragover,
         ondragleave,
         ondrop,
-    } = use_folder_drop(props.carries, props.onfile.clone());
+    } = use_folder_drop(props.carries, props.onfile.clone(), None);
 
     let ontoggle = {
         let ontoggle = props.ontoggle.clone();

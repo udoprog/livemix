@@ -1685,6 +1685,25 @@ impl TestDriver {
         Ok(serde_json::from_value(value.json().clone())?)
     }
 
+    /// Load real local files into a browser FileList without starting an import.
+    pub async fn external_files(&self, paths: &str) -> Result<TestElement> {
+        self.inner.execute("const input = document.createElement('input'); input.type = 'file'; input.multiple = true; input.hidden = true; input.dataset.test = 'external-files'; document.body.appendChild(input);", Vec::new()).await?;
+        let input = self.find_one_by("[data-test='external-files']").await?;
+        input.send_keys(paths).await?;
+        Ok(input)
+    }
+
+    /// Dispatch the browser file payload onto a drop target; report cancellation.
+    pub async fn drag_external_files(
+        &self,
+        files: &TestElement,
+        to: &TestElement,
+        kind: &str,
+    ) -> Result<bool> {
+        let result = self.inner.execute("const data = new DataTransfer(); for (const file of arguments[0].files) data.items.add(file); const event = new DragEvent(arguments[2], {dataTransfer: data, bubbles: true, cancelable: true}); arguments[1].dispatchEvent(event); return event.defaultPrevented;", vec![files.inner.to_json()?, to.inner.to_json()?, kind.into()]).await?;
+        Ok(serde_json::from_value(result.json().clone())?)
+    }
+
     /// Carry one element onto another through its HTML drag handlers.
     pub async fn drag_onto(&self, from: &TestElement, to: &TestElement) -> Result<()> {
         tracing::trace!("Carrying one element onto another");

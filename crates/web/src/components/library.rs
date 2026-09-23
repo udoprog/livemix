@@ -147,6 +147,7 @@ pub(crate) enum Msg {
     Play(RecordingId),
     Import,
     Imported,
+    ImportFiles(Vec<web_sys::File>, String),
     ImportSucceeded(u64, RecordingId),
     ImportFailed(u64, AttrValue),
     RetryImport(u64),
@@ -2977,18 +2978,23 @@ impl Component for Library {
                     return false;
                 };
 
-                for index in 0..files.length() {
-                    let Some(file) = files.get(index) else {
-                        continue;
-                    };
-
+                ctx.link().send_message(Msg::ImportFiles(
+                    (0..files.length())
+                        .filter_map(|index| files.get(index))
+                        .collect(),
+                    self.filter.clone(),
+                ));
+                false
+            }
+            Msg::ImportFiles(files, folder) => {
+                for file in files {
                     let token = self.next_import;
                     self.next_import = self.next_import.wrapping_add(1);
                     self.pending_imports.push(PendingImport {
                         token,
                         name: file.name(),
                         file: file.clone(),
-                        folder: self.filter.clone(),
+                        folder: folder.clone(),
                         stage: ImportStage::Importing,
                     });
                     self.import(ctx, token, &file);
@@ -3429,7 +3435,7 @@ impl Component for Library {
                 {self.command_bar(ctx)}
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
-                <ExplorerNav test="library" carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: if recording.name.is_empty() { recording.file.clone() } else { recording.name.clone() }, search: format!("{} {}", recording.name, recording.file), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
+                <ExplorerNav test="library" onimport={link.callback(|(files, folder)| Msg::ImportFiles(files, folder))} carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: if recording.name.is_empty() { recording.file.clone() } else { recording.name.clone() }, search: format!("{} {}", recording.name, recording.file), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
                 if !self.showing_removed && !self.selection.is_empty() {
                     <div class="library-selection" data-test="library-selection" onkeydown={onlistkey.clone()}>
                         <row class="wrap">

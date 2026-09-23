@@ -12916,3 +12916,111 @@ pub async fn project_search_stays_inside_wide_and_narrow_panels(
     open_projects(driver).await?;
     check_explorer_search_containment(driver, "projects").await
 }
+
+#[tracing::instrument(skip_all)]
+pub async fn external_files_import_to_captured_library_breadcrumbs(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    save_project_as(driver, "First").await?;
+    driver.open_window("toolbar-library").await?;
+    for (name, folder) in [("Parent", "Parent"), ("Child", "Parent/Child")] {
+        driver
+            .library_file_command("[data-test='library-new-folder-action']")
+            .await?;
+        driver
+            .find_one_by("[data-test='library-new-folder']")
+            .await?
+            .send_keys(name)
+            .await?;
+        driver.press_key(Key::Enter).await?;
+        driver
+            .press_nth(&format!("[data-test='library-folder-item'][data-folder='{folder}'] [data-test='library-select-folder']"), 0)
+            .await?;
+    }
+    const PATH: &str = "[data-test='library-path-part']";
+    const ROW: &str = "[data-test='library-row']";
+    driver.wait_texts(PATH, ["/", "Parent", "Child"]).await?;
+    let first = session.write_wav("first.wav", 44_100, 32)?;
+    let second = session.write_midi("second.lmid", 2)?;
+    let invalid = session.write_wav("unsupported.txt", 44_100, 32)?;
+    std::fs::write(&invalid, b"unsupported file")?;
+    let files = driver
+        .external_files(&format!(
+            "{}\n{}\n{}",
+            first.display(),
+            second.display(),
+            invalid.display()
+        ))
+        .await?;
+    open_projects(driver).await?;
+    let project_root = driver
+        .find_one_by("[data-test='projects-path-part'][data-path='']")
+        .await?;
+    ensure!(
+        !driver
+            .drag_external_files(&files, &project_root, "dragover")
+            .await?
+    );
+    ensure!(
+        !driver
+            .drag_external_files(&files, &project_root, "drop")
+            .await?
+    );
+    driver
+        .wait_count("[data-test='projects-path-part'].drop-target", 0)
+        .await?;
+    close_projects(driver).await?;
+    driver.delay_library_import_responses(1500).await?;
+    let parent = driver
+        .find_one_by(&format!("{PATH}[data-path='Parent']"))
+        .await?;
+    ensure!(
+        driver
+            .drag_external_files(&files, &parent, "dragover")
+            .await?
+    );
+    driver.wait_count(&format!("{PATH}.drop-target"), 1).await?;
+    let panel = driver.find_one_by(".window-dock-right").await?;
+    for (width, size) in [("704px", "wide"), ("320px", "narrow")] {
+        driver
+            .set_style(&panel, "flex", &format!("0 0 {width}"))
+            .await?;
+        driver.set_style(&panel, "width", width).await?;
+        driver
+            .snapshot(&format!("library-external-drop-{size}"))
+            .await?;
+    }
+    ensure!(driver.drag_external_files(&files, &parent, "drop").await?);
+    driver.wait_count(&format!("{PATH}.drop-target"), 0).await?;
+    driver.wait_texts(PATH, ["/", "Parent", "Child"]).await?;
+    driver
+        .press_nth(&format!("{PATH}[data-path='']"), 0)
+        .await?;
+    driver
+        .wait_count("[data-test='library-import-problem']", 1)
+        .await?;
+    driver.press_nth("[data-test='library-folder-item'][data-folder='Parent'] [data-test='library-select-folder']", 0).await?;
+    driver.wait_count(ROW, 2).await?;
+    driver
+        .wait_count("[data-test='library-pending-import']", 1)
+        .await?;
+    let root = driver.find_one_by(&format!("{PATH}[data-path='']")).await?;
+    ensure!(driver.drag_external_files(&files, &root, "drop").await?);
+    driver.press_nth("[data-test='library-folder-item'][data-folder='Parent/Child'] [data-test='library-select-folder']", 0).await?;
+    driver.wait_texts(PATH, ["/", "Parent", "Child"]).await?;
+    driver.wait_count(ROW, 0).await?;
+    driver
+        .press_nth(&format!("{PATH}[data-path='']"), 0)
+        .await?;
+    driver.wait_count(ROW, 2).await?;
+    driver
+        .wait_count("[data-test='library-pending-import']", 1)
+        .await?;
+    driver.reload().await?;
+    driver.wait_count(ROW, 2).await?;
+    driver.press_nth("[data-test='library-folder-item'][data-folder='Parent'] [data-test='library-select-folder']", 0).await?;
+    driver.wait_count(ROW, 2).await?;
+    Ok(())
+}
