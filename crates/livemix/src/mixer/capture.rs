@@ -16,6 +16,8 @@ pub(crate) struct Capture {
     pub(crate) target: TrackTarget,
     pub(crate) insertion: Insertion,
     pub(crate) channels: ChannelMap,
+    pub(crate) width: usize,
+    pub(crate) fold: api::Fold,
     pub(crate) audio: bool,
     pub(crate) notes: bool,
     control: Arc<AtomicTrack>,
@@ -38,19 +40,27 @@ impl Capture {
             return true;
         };
 
-        if start == 1.0 && end == 1.0 {
+        let width = self.width.min(MAX_CHANNELS);
+        if width == 0 {
+            return true;
+        }
+        if blocks.len() == width && start == 1.0 && end == 1.0 {
             return ring.write(blocks, frames);
         }
 
-        faded.begin_overwrite(blocks.len(), frames);
-
-        for (channel, block) in blocks.iter().enumerate() {
-            let Some(out) = faded.channels.get_mut(channel) else {
-                continue;
-            };
-
-            let len = out.len().min(block.len());
-            math::copy_ramp(&mut out[..len], &block[..len], start, end);
+        // Refused audio still advances the recording by a full block of silence.
+        faded.begin(width, frames);
+        if blocks.len() == width || self.fold == api::Fold::Natural {
+            let mapping = ChannelMap::fold(blocks.len(), width);
+            for destination in 0..width {
+                let out = &mut faded.channels[destination];
+                for (source, block) in blocks.iter().enumerate() {
+                    if mapping.get(source, destination) {
+                        let len = out.len().min(block.len());
+                        math::add_ramp(&mut out[..len], &block[..len], start, end);
+                    }
+                }
+            }
         }
 
         let out: [&[f32]; MAX_CHANNELS] =
@@ -147,6 +157,8 @@ impl Captures {
                     target: want.target,
                     insertion: want.insertion,
                     channels: want.channels,
+                    width: want.width,
+                    fold: want.fold,
                     audio: want.audio,
                     notes: want.notes,
                     control: want.control.clone(),
@@ -160,6 +172,8 @@ impl Captures {
             capture.target = want.target;
             capture.insertion = want.insertion;
             capture.channels = want.channels;
+            capture.width = want.width;
+            capture.fold = want.fold;
             capture.audio = want.audio;
             capture.notes = want.notes;
             capture.control = want.control;
@@ -369,9 +383,71 @@ pub(crate) struct WantedCapture {
     pub(crate) target: TrackTarget,
     pub(crate) insertion: Insertion,
     pub(crate) channels: ChannelMap,
+    pub(crate) width: usize,
+    pub(crate) fold: api::Fold,
     pub(crate) audio: bool,
     pub(crate) notes: bool,
     pub(crate) control: Arc<AtomicTrack>,
     pub(crate) ring: Option<Producer>,
     pub(crate) events: Option<EventProducer>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_layout_maps_matching_and_mismatched_widths_under_both_policies() {
+        for from in [1, 2] {
+            for to in [1, 2] {
+                for fold in [api::Fold::Refuse, api::Fold::Natural] {
+                    for gain in [1.0, 0.5] {
+                        let (ring, mut consumer) = crate::tracks::Ring::with_seconds(48_000, to, 1);
+                        let mut capture = Capture {
+                            id: TrackId::new(1),
+                            target: TrackTarget::Bus {
+                                id: api::BusId::new(1),
+                            },
+                            insertion: Insertion::PreFader,
+                            channels: ChannelMap::AUTO,
+                            width: to,
+                            fold,
+                            audio: true,
+                            notes: false,
+                            control: AtomicTrack::shared(crate::shared::TrackState {
+                                armed: true,
+                                gain: 1.0,
+                                muted: false,
+                                soloed: false,
+                            }),
+                            ring: Some(ring),
+                            events: None,
+                            armed: true,
+                            faded: Scratch::preallocated(),
+                        };
+                        let blocks: [&[f32]; 2] = [&[0.25; 8], &[0.5; 8]];
+                        assert!(capture.take(&blocks[..from], 8, gain, gain));
+                        let mut samples = vec![0.0; 8 * to];
+                        assert_eq!(consumer.drain(&mut samples), samples.len());
+                        let expected: Vec<_> = (0..to)
+                            .map(|channel| {
+                                if from != to && fold == api::Fold::Refuse {
+                                    0.0
+                                } else if from == 1 {
+                                    0.25 * gain
+                                } else if to == 1 {
+                                    0.75 * gain
+                                } else {
+                                    blocks[channel][0] * gain
+                                }
+                            })
+                            .collect();
+                        for frame in samples.chunks_exact(to) {
+                            assert_eq!(frame, expected, "{from}->{to}, {fold:?}, gain {gain}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

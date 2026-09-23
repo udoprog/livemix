@@ -2155,6 +2155,100 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn capture_layout_writes_track_width_and_splits_active_audio_without_splitting_midi()
+    -> anyhow::Result<()> {
+        use crate::audio::control::{TrackScratch, refresh_tracks};
+        use crate::mixer::testing::Rig as MixerRig;
+        use api::{Direction, Fold, Kind, TrackAudioLayout};
+
+        for kind in [Kind::Mono, Kind::Stereo] {
+            for fold in [Fold::Refuse, Fold::Natural] {
+                let mut rig = Rig::new()?;
+                let client = rig.shared.notify_client();
+                let state = rig.shared.shared();
+                let port = state.add_port(Direction::Input, kind, true);
+                let track = state
+                    .add_track(Some(TrackTarget::Port { id: port }), Insertion::PreFader)
+                    .unwrap();
+                state.set_track_arm(track, true);
+                state.set_track_capture(track, api::TrackCapture::Both);
+                state.set_track_fold(track, fold);
+                let mut mixer = MixerRig::builder().duration(64).mixed_input(kind).build();
+                mixer.mixer.inputs[0].id = port;
+                mixer.mixer.graph_rate = 48_000;
+                mixer.set_transport(true, true);
+                let mut scratch = TrackScratch::default();
+                rig.rolling(true, true);
+                rig.store.begin().await?;
+                for (index, layout) in [
+                    TrackAudioLayout::Mono,
+                    TrackAudioLayout::Stereo,
+                    TrackAudioLayout::None,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    state.set_track_config(
+                        track,
+                        api::ConfigField::AudioLayout.key(),
+                        api::Value::i64(layout.to_stored()),
+                    );
+                    refresh_tracks(&mut scratch, &mut mixer.mixer, &client, |_| {
+                        Some((0, Direction::Input))
+                    });
+                    rig.store.work().await?;
+                    mixer.feed(0, &[0.25; 64]);
+                    mixer.feed_midi(0, &[(0, &[0x90, 60 + index as u8, 100])]);
+                    mixer.cycle()?;
+                    rig.at((index as u64 + 1) * 64);
+                    rig.store.work().await?;
+                }
+                rig.rolling(false, false);
+                rig.store.work().await?;
+                let wavs = rig.wavs()?;
+                assert_eq!(wavs.len(), 2);
+                let files = state.track_files();
+                let mut widths = Vec::new();
+                for path in wavs {
+                    let bytes = files.storage().read(&path)?;
+                    let mut reader = wav::Reader::new(std::io::Cursor::new(bytes))?;
+                    let width = usize::from(reader.spec().channels);
+                    widths.push(width);
+                    let samples = reader.samples::<f32>().collect::<Result<Vec<_>, _>>()?;
+                    assert_eq!(samples.len(), 64 * width);
+                    let expected = if kind.channels() != width && fold == Fold::Refuse {
+                        0.0
+                    } else if kind.channels() == 2 && width == 1 {
+                        0.5
+                    } else {
+                        0.25
+                    };
+                    assert!(
+                        samples.iter().all(|&sample| sample == expected),
+                        "{kind:?} -> {width}, {fold:?}: {samples:?}"
+                    );
+                }
+                widths.sort();
+                assert_eq!(widths, [1, 2]);
+                let notes = rig.files_with(super::midi::MIDI)?;
+                assert_eq!(notes.len(), 1);
+                let take = super::midi::open(files.storage(), &notes[0])?;
+                assert_eq!(
+                    take.iter()
+                        .map(|m| (m.frame, m.data.to_vec()))
+                        .collect::<Vec<_>>(),
+                    [
+                        (0, vec![0x90, 60, 100]),
+                        (64, vec![0x90, 61, 100]),
+                        (128, vec![0x90, 62, 100])
+                    ]
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// A take is created *and written to*.
     #[tokio::test]
     async fn a_take_is_written_and_not_merely_created() -> anyhow::Result<()> {
