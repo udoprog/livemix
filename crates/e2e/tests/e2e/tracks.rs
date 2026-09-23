@@ -12116,7 +12116,7 @@ pub async fn removing_an_in_use_recording_warns_before_it_leaves_the_library(
     // Restored from the Library's Trash the mark just named: the
     // mark clears, since restoring is exactly what it said would fix this.
     driver
-        .press_nth("[data-test='library-removed-open']", 0)
+        .library_file_command("[data-test='library-removed-open']")
         .await?;
     driver
         .wait_count("[data-test='library-removed-row']", 1)

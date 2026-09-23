@@ -63,6 +63,13 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
         .wait_count("[data-test='library-projects']", 0)
         .await?;
 
+    driver
+        .wait_count("[data-test='library-removed-open']", 0)
+        .await?;
+    driver
+        .wait_count(".folder [data-test='library-removed-open']", 0)
+        .await?;
+
     // Everything the rows held is behind the one word.
     driver.open_library_file_menu().await?;
     driver.wait_count("[data-test='library-import']", 1).await?;
@@ -75,8 +82,33 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
     driver
         .wait_count("[data-test='library-projects-refresh']", 0)
         .await?;
+    driver
+        .wait_texts("[data-test='library-removed-open']", ["Trash"])
+        .await?;
     driver.snapshot("library-file-menu").await?;
     driver.close_library_file_menu().await?;
+    driver.press_nth(LIBRARY_FLOAT, 0).await?;
+    driver
+        .wait_count(".window-floating[data-window='library']", 1)
+        .await?;
+    let panel = driver.find_one_by(LIBRARY_WINDOW).await?;
+    driver.set_style(&panel, "left", "100px").await?;
+    for (width, shot) in [
+        ("704px", "library-trash-menu-wide"),
+        ("320px", "library-trash-menu-narrow"),
+    ] {
+        driver.set_style(&panel, "width", width).await?;
+        driver.open_library_file_menu().await?;
+        driver
+            .wait_texts("[data-test='library-removed-open']", ["Trash"])
+            .await?;
+        driver.snapshot(shot).await?;
+        driver.close_library_file_menu().await?;
+    }
+    driver.press_nth(LIBRARY_FLOAT, 0).await?;
+    driver
+        .wait_count(".window-floating[data-window='library']", 0)
+        .await?;
 
     // And importing from it actually imports.
     let wav = session.write_wav("menu-import.wav", 44_100, 32)?;
@@ -133,7 +165,44 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
     driver
         .wait_texts("[data-test='library-import-target']", ["Set two"])
         .await?;
+    driver
+        .find_one_by("[data-test='library-removed-open']")
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver.wait_count("[data-test='library-import']", 0).await?;
+    driver
+        .wait_count("[data-test='library-removed-none']", 1)
+        .await?;
+    driver.snapshot("library-trash-empty").await?;
+    driver
+        .find_one_by("[data-test='library-removed-back']")
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver
+        .wait_count("[data-test='library-removed']", 0)
+        .await?;
+    driver
+        .wait_count("[data-folder='Set two'] [data-test='library-row']", 1)
+        .await?;
+    driver.open_library_file_menu().await?;
+    driver
+        .wait_texts("[data-test='library-import-target']", ["Set two"])
+        .await?;
     driver.close_library_file_menu().await?;
+    driver
+        .library_file_command("[data-test='library-removed-open']")
+        .await?;
+    driver
+        .wait_count("[data-test='library-removed-none']", 1)
+        .await?;
+    driver
+        .press_nth("[data-test='library-removed-back']", 0)
+        .await?;
+    driver
+        .wait_count("[data-folder='Set two'] [data-test='library-row']", 1)
+        .await?;
 
     Ok(())
 }

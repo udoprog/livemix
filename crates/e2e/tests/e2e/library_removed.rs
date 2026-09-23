@@ -25,8 +25,9 @@ pub async fn a_set_aside_take_is_listed_in_removed_and_put_back_onto_a_lane(
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
 
-    driver.press_nth(REMOVED_OPEN, 0).await?;
+    driver.library_file_command(REMOVED_OPEN).await?;
     driver.wait_count(REMOVED_ROW, 1).await?;
+    driver.snapshot("library-trash-populated").await?;
 
     let name = driver
         .find_one_by("[data-test='library-removed-name']")
@@ -111,7 +112,7 @@ pub async fn recordings_are_deleted_from_the_disk_from_the_library(
         "removing a recording took its file off the disk"
     );
 
-    driver.press_nth(REMOVED_OPEN, 0).await?;
+    driver.library_file_command(REMOVED_OPEN).await?;
     driver.wait_count(REMOVED_ROW, 2).await?;
 
     driver
@@ -139,5 +140,71 @@ pub async fn recordings_are_deleted_from_the_disk_from_the_library(
         })
         .await?;
 
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn trash_from_file_keeps_single_delete_and_empty_actions(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    for name in ["single.wav", "empty.wav"] {
+        session.put_take(name, 44_100, 441)?;
+    }
+    driver
+        .library_file_command("[data-test='library-refresh']")
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 2).await?;
+    for _ in 0..2 {
+        driver.press_nth("[data-test='library-menu']", 0).await?;
+        driver.press_nth("[data-test='library-remove']", 0).await?;
+        driver
+            .press_nth("[data-test='library-remove-confirm']", 0)
+            .await?;
+    }
+    driver.wait_count(LIBRARY_ROW, 0).await?;
+    driver.library_file_command(REMOVED_OPEN).await?;
+    driver.wait_count(REMOVED_ROW, 2).await?;
+    driver
+        .find_one_by("[data-file='single.wav'] [data-test='library-removed-delete']")
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver.wait_count(CONFIRM, 1).await?;
+    driver
+        .find_one_by(CONFIRM)
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver.wait_count(REMOVED_ROW, 1).await?;
+    driver
+        .press_nth("[data-test='library-removed-empty']", 0)
+        .await?;
+    driver.wait_count(CONFIRM, 1).await?;
+    driver.press_key_on(CONFIRM, "Escape").await?;
+    driver.wait_count(CONFIRM, 0).await?;
+    driver.wait_count(REMOVED_ROW, 1).await?;
+    driver
+        .find_one_by("[data-test='library-removed-empty']")
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver.wait_count(CONFIRM, 1).await?;
+    driver.press_nth(CONFIRM, 0).await?;
+    driver.wait_count(REMOVED_NONE, 1).await?;
+    for name in ["single.wav", "empty.wav"] {
+        ensure!(
+            !session
+                .storage()
+                .exists(&Path::new(livemix::testing::TRACKS).join(name))
+        );
+    }
+    driver
+        .press_nth("[data-test='library-removed-back']", 0)
+        .await?;
+    driver.wait_count("[data-test='library-none']", 1).await?;
+    driver.wait_count(REMOVED_OPEN, 0).await?;
     Ok(())
 }

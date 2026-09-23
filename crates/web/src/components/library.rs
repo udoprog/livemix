@@ -1651,6 +1651,15 @@ impl Library {
 
                 <menu-group>
                     {MenuRow::new(
+                        "library-removed-open",
+                        "trash",
+                        self.l10n.text("library-removed-hint"),
+                        self.l10n.text("library-removed"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::ShowRemoved(true)]
+                        }),
+                    ).opens().render()}
+                    {MenuRow::new(
                         "library-refresh",
                         "arrow-path",
                         self.l10n.text("library-refresh-hint"),
@@ -3465,17 +3474,6 @@ impl Component for Library {
                             </div>
                         } else {
                             {for self.browser_folders(ctx, &shown, &shown_pending)}
-                        }
-                        if !self.showing_removed {
-                            <section class="folder">
-                                <div class="folder-heading">
-                                    <button type="button" class="folder-toggle" data-row="" data-test="library-removed-open" onclick={link.callback(|_: MouseEvent| Msg::ShowRemoved(true))}>
-                                        <icon name="chevron-right" />
-                                        <icon name="trash" />
-                                        <span class="folder-label">{self.l10n.text("library-removed")}</span>
-                                    </button>
-                                </div>
-                            </section>
                         }
                     </div>
                 </div>
