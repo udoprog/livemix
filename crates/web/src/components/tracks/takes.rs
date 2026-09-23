@@ -513,28 +513,12 @@ impl Tracks {
         let icon = |name: &'static str| html! { <icon name={name} /> };
 
         let track_id = track.id;
-        let fold = track.fold;
         let widths = self.widths(track, snippet);
-        let mismatch = widths.and_then(|_| self.mismatch(track, snippet));
 
         let joinable = self.selected.len() > 1
             && self.selected.contains(&snippet_id)
             && self.can_join_selection();
         let faded = snippet.is_faded();
-
-        let (fold_title, fold_label, fold_icon) = if widths.is_some_and(|(t, f)| t > f) {
-            (
-                "tracks-fold-down",
-                "tracks-fold-down-label",
-                "arrows-pointing-in",
-            )
-        } else {
-            (
-                "tracks-fold-up",
-                "tracks-fold-up-label",
-                "arrows-pointing-out",
-            )
-        };
 
         let recordings = self.global.recordings();
         let recordings = recordings.borrow();
@@ -718,32 +702,8 @@ impl Tracks {
                     </menu-group>
                 }
 
-                if let Some(mismatch) = mismatch {
-                    <menu-note data-test="take-mismatch">{mismatch}</menu-note>
-                    <menu-group>
-                        {menu_item(
-                            "remove",
-                            "take-refuse",
-                            self.l10n.text("tracks-fold-refuse").to_string(),
-                            self.l10n.text("tracks-fold-refuse-label").to_string(),
-                            icon("no-symbol"),
-                            Some(fold == api::Fold::Refuse),
-                            link.callback(move |_: MouseEvent| {
-                                Msg::SetFold(track_id, api::Fold::Refuse)
-                            }),
-                        )}
-                        {menu_item(
-                            "source",
-                            "take-fold",
-                            self.l10n.text(fold_title).to_string(),
-                            self.l10n.text(fold_label).to_string(),
-                            icon(fold_icon),
-                            Some(fold == api::Fold::Natural),
-                            link.callback(move |_: MouseEvent| {
-                                Msg::SetFold(track_id, api::Fold::Natural)
-                            }),
-                        )}
-                    </menu-group>
+                if let Some((from, to)) = widths {
+                    <MismatchPolicy boundary={Boundary::Take} {from} {to} fold={track.fold} onchange={link.callback(move |fold| Msg::SetFold(track_id, fold))} />
                 }
 
                 if joinable || faded {

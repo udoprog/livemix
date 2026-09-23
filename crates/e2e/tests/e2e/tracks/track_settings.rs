@@ -150,3 +150,124 @@ pub async fn track_audio_layout_is_changeable_and_survives_reload(
     driver.snapshot("track-audio-layout-narrow").await?;
     Ok(())
 }
+
+#[tracing::instrument(skip_all)]
+pub async fn one_mismatch_policy_follows_takes_taps_and_feeds(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const POLICY: &str = "[data-test='track-mismatch-policy']";
+    const ACTIVE: &str = "[data-test='track-mismatch-policy'] block.active";
+    import_take(driver, session).await?;
+    set_kind(driver, "mono", "Mono").await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver.wait_count(POLICY, 2).await?;
+    driver
+        .wait_texts(ACTIVE, ["Don't play", "Don't play"])
+        .await?;
+    driver
+        .wait_texts("[data-test='tap-fold']", ["Spread across"])
+        .await?;
+    driver
+        .wait_texts("[data-test='feed-fold']", ["Sum down"])
+        .await?;
+    let format = driver
+        .find_all_texts(&format!("{CONFIG_TRACK_FORMAT_AUDIO} .form-value"))
+        .await?;
+    ensure!(
+        format.get(1).map(String::as_str) == Some("2"),
+        "capture reading must show track stereo width: {format:?}"
+    );
+    let dock = driver.find_one_by(".window-dock-right").await?;
+    for (width, shot) in [
+        ("560px", "track-mismatch-settings-wide"),
+        ("320px", "track-mismatch-settings-narrow"),
+    ] {
+        driver
+            .set_style(&dock, "flex", &format!("0 0 {width}"))
+            .await?;
+        driver.set_style(&dock, "width", width).await?;
+        driver
+            .wait_until("track settings to finish resizing", async || {
+                let window = driver.find_one_by(CONFIG_WINDOW).await?.rect().await?;
+                let picker = driver
+                    .find_one_by("[data-test='config-track-audio-layout']")
+                    .await?
+                    .rect()
+                    .await?;
+                Ok(picker.x >= window.x && picker.x + picker.width <= window.x + window.width)
+            })
+            .await?;
+        driver
+            .find_one_by("[data-test='feed-fold']")
+            .await?
+            .scroll_into_view()
+            .await?;
+        driver.snapshot(shot).await?;
+    }
+    driver
+        .press_key_on("[data-test='tap-fold']", "Enter")
+        .await?;
+    driver
+        .wait_texts(ACTIVE, ["Spread across", "Sum down"])
+        .await?;
+    driver
+        .press_key_on("[data-test='feed-refuse']", "Enter")
+        .await?;
+    driver
+        .wait_texts(ACTIVE, ["Don't play", "Don't play"])
+        .await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(POLICY, 3).await?;
+    driver
+        .wait_texts("[data-test='take-fold']", ["Spread across"])
+        .await?;
+    driver.snapshot("track-mismatch-take-menu").await?;
+    driver.press_nth("[data-test='take-fold']", 0).await?;
+    driver.wait_count(POLICY, 2).await?;
+    driver
+        .wait_texts(ACTIVE, ["Spread across", "Sum down"])
+        .await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(POLICY, 4).await?;
+    driver
+        .wait_count(&format!("{ACTIVE}[data-test='tap-fold']"), 2)
+        .await?;
+    driver.snapshot("track-mismatch-header-menu").await?;
+    driver.press_nth("menu [data-test='tap-refuse']", 0).await?;
+    driver
+        .wait_texts(
+            ACTIVE,
+            ["Don't play", "Don't play", "Don't play", "Don't play"],
+        )
+        .await?;
+    driver.press_nth("menu [data-test='feed-fold']", 0).await?;
+    driver
+        .wait_count(&format!("{ACTIVE}[data-test='feed-fold']"), 2)
+        .await?;
+    driver.close_menu().await?;
+    driver.reload().await?;
+    driver.wait_count(POLICY, 2).await?;
+    driver
+        .wait_texts(ACTIVE, ["Spread across", "Sum down"])
+        .await?;
+    driver.choose("config-track-audio-layout", "mono").await?;
+    driver.wait_count(POLICY, 0).await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count("[data-test='take-fold']", 0).await?;
+    driver.close_menu().await?;
+    driver.choose("config-track-audio-layout", "none").await?;
+    driver.wait_count(POLICY, 0).await?;
+    driver.wait_count(CONFIG_TRACK_FORMAT_AUDIO, 0).await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count("[data-test='take-fold']", 0).await?;
+    driver.close_menu().await?;
+    driver.choose("config-track-audio-layout", "stereo").await?;
+    driver.wait_count(POLICY, 2).await?;
+    set_kind(driver, "none", "None").await?;
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver.wait_count(POLICY, 0).await?;
+    Ok(())
+}

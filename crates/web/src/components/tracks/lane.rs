@@ -613,6 +613,11 @@ impl Tracks {
                         })),
                 ])}
 
+                {for [Boundary::Tap, Boundary::Feed].into_iter().filter_map(|boundary| {
+                    let (from, to) = boundary_widths(&self.global, track, boundary)?;
+                    Some(html! { <MismatchPolicy {boundary} {from} {to} fold={track.fold} onchange={link.callback(move |fold| Msg::SetFold(track_id, fold))} /> })
+                })}
+
                 <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
 
                     {block_row([menu_block(

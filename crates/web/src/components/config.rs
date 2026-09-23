@@ -10,12 +10,12 @@ use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
-    BarHost, Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW, Feeding,
-    Flow, Format, KindSelect, LayoutEditor, MidiFormat, MixView, NameField, Note, Number,
-    NumberField, Point, ProtocolSelect, RelatedItem, RelatedToolbar, SampleSource, Select,
-    StripKey, StripLayoutConfig, TapSelect, TemplateView, Toggle, Wired, capture_offers,
-    channel_name, channel_short_name, controllers, feed_choices, form, nodes, player_feed_past_tap,
-    point_has_audio, strip, strip_source_name, tap_width,
+    BarHost, Boundary, Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW,
+    Feeding, Flow, Format, KindSelect, LayoutEditor, MidiFormat, MismatchPolicy, MixView,
+    NameField, Note, Number, NumberField, Point, ProtocolSelect, RelatedItem, RelatedToolbar,
+    SampleSource, Select, StripKey, StripLayoutConfig, TapSelect, TemplateView, Toggle, Wired,
+    boundary_widths, capture_offers, channel_name, channel_short_name, controllers, feed_choices,
+    form, nodes, player_feed_past_tap, point_has_audio, strip, strip_source_name,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
@@ -98,6 +98,7 @@ pub(crate) enum Msg {
     SetTrackFeedPoint(Insertion),
     SetTrackFeed(Option<TrackTarget>),
     SetTrackCapture(api::TrackCapture),
+    SetTrackFold(api::Fold),
     SetSamples(GlobalSamples),
     Import,
     Imported,
@@ -537,6 +538,12 @@ impl Component for Config {
                     track_id,
                     target.map(|target| api::TrackFeed { target, insertion }),
                 );
+                false
+            }
+            Msg::SetTrackFold(fold) => {
+                if let ConfigTarget::Track(track_id) = ctx.props().target {
+                    self.global.set_track_fold(track_id, fold);
+                }
                 false
             }
             Msg::SetTrackCapture(capture) => {
@@ -1375,13 +1382,18 @@ impl Component for Config {
                 ctx.link().callback(|()| Msg::SetTrackFeed(None)),
             );
 
+            let mismatch = |boundary| boundary_widths(&self.global, &track, boundary).map(|(from, to)| html! {
+                <MismatchPolicy {boundary} {from} {to} fold={track.fold} onchange={ctx.link().callback(Msg::SetTrackFold)} />
+            });
             html! {
                 <>
                     {audio_layout}
                     {tap}
+                    {mismatch(Boundary::Tap)}
                     {playback}
                     {feed}
                     {feed_point}
+                    {mismatch(Boundary::Feed)}
                 </>
             }
         });
@@ -1449,12 +1461,12 @@ impl Component for Config {
             None
         }
         .and_then(|track| {
-            let channels = tap_width(&self.global, &track)?;
+            let channels = usize::from(track.audio_layout.channels());
             let (audio, notes) = capture_offers(&self.global, &track);
             let (audio, notes) = track.capture.on(audio, notes);
             let rate = self.samples.samples().borrow().sample_rate();
 
-            let audio_reading = audio.then(|| {
+            let audio_reading = (audio && channels != 0).then(|| {
                 form::reading(
                     &self.l10n,
                     "tracks-capture-audio-label",

@@ -1581,6 +1581,8 @@ tracks-feed-tap = Recording source
 
 # A take that cannot be played where its lane is heard, and the two ways out.
 tracks-take-mismatch = Recorded with { $take } channels; this track plays { $track }
+tracks-tap-mismatch = Recording tap has { $take } channels; this track records { $track }
+tracks-feed-mismatch = This track plays { $take } channels; its feed has { $track }
 tracks-take-rate-mismatch = Recorded at { $take } Hz; playback is { $graph } Hz. This take is silent because livemix does not resample recordings.
 tracks-take-users-hint = { $count ->
         [one] Only this take uses the recording. Removing this take keeps the file in the Library until you remove it there.
@@ -1593,7 +1595,7 @@ tracks-take-name-hint = Renaming a take does not rename or move its file.
 tracks-import = Import a WAV at the playhead. Sample rate and format are preserved.
 tracks-settings-open = Open this track's settings
 tracks-settings-open-label = Settings
-tracks-fold-refuse = Keep this take silent while the channel count differs
+tracks-fold-refuse = Keep audio silent at mismatched channel counts on this track
 tracks-fold-refuse-label = Don't play
 tracks-fold-down = Sum channels to fit the narrower destination
 tracks-fold-down-label = Sum down

@@ -35,6 +35,8 @@ use crate::ui::{
 mod editor;
 mod lane;
 mod menus;
+mod mismatch;
+pub(crate) use mismatch::{Boundary, MismatchPolicy};
 mod notes;
 mod project;
 mod takes;
@@ -233,13 +235,26 @@ pub(crate) fn capture_offers(global: &Global, track: &Track) -> (bool, bool) {
     })
 }
 
-/// How wide the strip a lane *taps* is, if this copy knows. Shared with
-/// [`crate::components::config`], for the same reason as [`capture_offers`].
-pub(crate) fn tap_width(global: &Global, track: &Track) -> Option<usize> {
-    match track.target? {
+/// Resolve endpoint audio width consistently for recording and feed controls.
+pub(crate) fn target_width(global: &Global, target: TrackTarget) -> Option<usize> {
+    match target {
         TrackTarget::Port { id } => global.ports().borrow().get(&id).map(|p| p.kind.channels()),
         TrackTarget::Bus { id } => global.buses().borrow().get(&id).map(|b| b.kind.channels()),
     }
+}
+
+pub(crate) fn boundary_widths(
+    global: &Global,
+    track: &Track,
+    boundary: Boundary,
+) -> Option<(usize, usize)> {
+    let width = usize::from(track.audio_layout.channels());
+    let (from, to) = match boundary {
+        Boundary::Tap if track.capture.audio() => (target_width(global, track.target?)?, width),
+        Boundary::Feed => (width, target_width(global, track.feeds()?.0)?),
+        _ => return None,
+    };
+    mismatch::audio_mismatch(from, to).then_some((from, to))
 }
 
 /// A take being dragged, and where it would land.
