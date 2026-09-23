@@ -34,6 +34,12 @@ use super::tree;
 static WORKING: LazyLock<Arc<tokio::sync::Mutex<()>>> =
     LazyLock::new(|| Arc::new(tokio::sync::Mutex::new(())));
 
+/// Hold stable audio paths while a background rebuild reads or deletion runs.
+/// Acquire asynchronously, without holding shared-state locks.
+pub(crate) async fn lock() -> tokio::sync::OwnedMutexGuard<()> {
+    WORKING.clone().lock_owned().await
+}
+
 /// Run one operation that changes the takes folder.
 ///
 /// Every caller of [`place`], [`create_folder`], [`rename_folder`],
@@ -44,7 +50,7 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
-    let working = WORKING.clone().lock_owned().await;
+    let working = lock().await;
     spawn(name, move || {
         let _working = working;
         operation()

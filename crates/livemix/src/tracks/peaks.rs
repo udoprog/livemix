@@ -42,6 +42,7 @@ pub(crate) struct Cache {
     /// Finest-level buckets published during rebuilding.
     progress: Mutex<HashMap<RecordingId, Peaks>>,
     repairing: Mutex<HashSet<RecordingId>>,
+    automatic_attempts: Mutex<HashSet<RecordingId>>,
 }
 
 impl Default for Cache {
@@ -54,11 +55,34 @@ impl Default for Cache {
             rebuilding: Mutex::new(HashSet::new()),
             progress: Mutex::new(HashMap::new()),
             repairing: Mutex::new(HashSet::new()),
+            automatic_attempts: Mutex::new(HashSet::new()),
         }
     }
 }
 
 impl Cache {
+    /// Admit one automatic attempt. Busy operations are retryable; an actual
+    /// failed attempt stays suppressed until an explicit rebuild succeeds.
+    pub(crate) fn begin_automatic(
+        &self,
+        id: RecordingId,
+        after: u64,
+    ) -> Option<super::operations::Operation> {
+        let mut attempted = self.automatic_attempts.lock();
+        if attempted.contains(&id) || self.take(id).is_some() {
+            return None;
+        }
+        let operation =
+            self.operations
+                .begin_after(id, api::RecordingHistoryAction::Rebuilt, after)?;
+        attempted.insert(id);
+        Some(operation)
+    }
+
+    pub(crate) fn allow_automatic(&self, id: RecordingId) {
+        self.automatic_attempts.lock().remove(&id);
+    }
+
     /// `from` and `to` count buckets of `want`, which may be finer than
     /// the stored summary after decimation.
     pub(crate) async fn window(
@@ -73,14 +97,7 @@ impl Cache {
             return None;
         }
 
-        let peaks = self
-            .load(
-                files.clone(),
-                placement.recording_id,
-                placement.file.clone(),
-                placement.format,
-            )
-            .await?;
+        let peaks = self.load(files.clone(), placement.recording_id).await?;
 
         let level = peaks.level_for(want);
         let bucket = peaks.bucket_at(level);
@@ -151,14 +168,7 @@ impl Cache {
         let boundary = start + covered;
 
         if boundary < end {
-            let old = self
-                .load(
-                    files.clone(),
-                    placement.recording_id,
-                    placement.file.clone(),
-                    placement.format,
-                )
-                .await?;
+            let old = self.load(files.clone(), placement.recording_id).await?;
 
             if old.bucket != progress.bucket || old.channels != progress.channels {
                 return None;
@@ -210,13 +220,7 @@ impl Cache {
         self.progress.lock().remove(&recording_id);
     }
 
-    async fn load(
-        &self,
-        files: Files,
-        recording_id: RecordingId,
-        file: String,
-        format: api::SampleFormat,
-    ) -> Option<Arc<Peaks>> {
+    async fn load(&self, files: Files, recording_id: RecordingId) -> Option<Arc<Peaks>> {
         if let Some(held) = self.take(recording_id) {
             return Some(held);
         }
@@ -224,11 +228,9 @@ impl Cache {
         let read = blocking::spawn("track-peaks", move || {
             file::load_peaks(
                 files.storage(),
-                &files.directory().join(&file),
                 &files
                     .peaks_path(recording_id)
                     .context("No waveform summary directory")?,
-                format,
             )
         })
         .await
@@ -294,6 +296,7 @@ impl Cache {
 
         let peaks = outcome??;
         self.put(recording_id, Arc::new(peaks));
+        self.automatic_attempts.lock().remove(&recording_id);
         Ok(true)
     }
 
@@ -410,7 +413,6 @@ mod tests {
             let placement = crate::shared::Placement {
                 recording_id: RecordingId::new(1),
                 file: file::wav_name(STEM),
-                format: api::SampleFormat::Float32,
                 offset,
                 len: RATE - offset,
                 recording: false,
@@ -487,7 +489,6 @@ mod tests {
             let placement = crate::shared::Placement {
                 recording_id: RecordingId::new(1),
                 file: file::wav_name(STEM),
-                format: api::SampleFormat::Float32,
                 offset,
                 len,
                 recording: false,
@@ -540,7 +541,6 @@ mod tests {
         let placement = crate::shared::Placement {
             recording_id: RecordingId::new(1),
             file: file::wav_name(STEM),
-            format: api::SampleFormat::Float32,
             offset: 0,
             len: 6_400,
             recording: false,
@@ -600,7 +600,6 @@ mod tests {
         let placement = crate::shared::Placement {
             recording_id: RecordingId::new(1),
             file: file.clone(),
-            format: api::SampleFormat::Float32,
             offset: 0,
             len: (BUCKETS * api::PEAK_BUCKET as usize) as u64,
             recording: false,
@@ -641,7 +640,6 @@ mod tests {
         let placement = crate::shared::Placement {
             recording_id: RecordingId::new(1),
             file: "20260903T090000-5f.wav".to_owned(),
-            format: api::SampleFormat::Float32,
             offset: 0,
             len: 6_400,
             recording: false,
@@ -667,18 +665,13 @@ mod tests {
         cache.put(second, other.clone());
         let storage: Arc<dyn Storage> = Arc::new(Memory::new());
 
-        for (id, name, expected) in [
+        for (id, _name, expected) in [
             (first, "original.wav", &old),
             (first, "renamed.wav", &old),
             (second, "original.wav", &other),
         ] {
             let loaded = cache
-                .load(
-                    files(storage.clone(), Path::new("/takes")),
-                    id,
-                    name.into(),
-                    api::SampleFormat::Float32,
-                )
+                .load(files(storage.clone(), Path::new("/takes")), id)
                 .await
                 .unwrap();
             assert!(Arc::ptr_eq(&loaded, expected));
@@ -694,7 +687,6 @@ mod tests {
         let mut placement = crate::shared::Placement {
             recording_id: RecordingId::new(1),
             file: "renamed.wav".into(),
-            format: api::SampleFormat::Float32,
             offset: 0,
             len: 64,
             recording: false,
@@ -790,6 +782,7 @@ mod tests {
             rebuilding: Mutex::new(HashSet::new()),
             progress: Mutex::new(HashMap::new()),
             repairing: Mutex::new(HashSet::new()),
+            automatic_attempts: Mutex::new(HashSet::new()),
         }
     }
 

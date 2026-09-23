@@ -465,6 +465,15 @@ pub(crate) async fn remove_for_good(
     shared: &SharedState<'_>,
     file: Option<String>,
 ) -> Result<Vec<api::RecordingId>> {
+    let _working = super::library_files::lock().await;
+    remove_for_good_locked(shared, file).await
+}
+
+/// Caller owns the library file gate for the entire delete operation.
+pub(crate) async fn remove_for_good_locked(
+    shared: &SharedState<'_>,
+    file: Option<String>,
+) -> Result<Vec<api::RecordingId>> {
     let files = shared.track_files();
     let known = known(shared.db().as_ref()).await;
     let recordings = shared

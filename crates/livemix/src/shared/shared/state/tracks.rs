@@ -1007,7 +1007,6 @@ impl Snippet {
 pub(crate) struct Placement {
     pub(crate) recording_id: RecordingId,
     pub(crate) file: String,
-    pub(crate) format: api::SampleFormat,
     pub(crate) offset: u64,
     pub(crate) len: u64,
     pub(crate) recording: bool,
@@ -3624,7 +3623,6 @@ impl<'a> SharedState<'a> {
         Some(Placement {
             recording_id,
             file: recording.file.clone(),
-            format: recording.format,
             offset,
             len,
             recording: false,
@@ -3645,16 +3643,15 @@ impl<'a> SharedState<'a> {
             (held.recording_id, held.offset, held.len, snippet.recording)
         };
 
-        let (file, format) = {
+        let file = {
             let recordings = self.inner.recordings.lock();
             let recording = recordings.get(&recording_id)?;
-            (recording.file.clone(), recording.format)
+            recording.file.clone()
         };
 
         Some(Placement {
             recording_id,
             file,
-            format,
             offset,
             len,
             recording: writing,

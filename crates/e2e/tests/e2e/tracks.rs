@@ -315,7 +315,7 @@ async fn import_take_at(
 /// **A desk with one armed input, and the tracks window open on the one lane
 /// that follows from it.** Everything a take is brought onto starts here, and a
 /// test about a lane with nothing on it yet starts here and stops.
-async fn one_lane(driver: &mut e2e::TestDriver) -> Result<()> {
+pub(super) async fn one_lane(driver: &mut e2e::TestDriver) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
     driver.find_one_by(EDIT).await?.click().await?;

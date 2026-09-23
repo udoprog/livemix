@@ -37,6 +37,7 @@ pub(super) struct PlayerWaveform {
     asking_since: f64,
     drawn: Option<Ask>,
     retried: u32,
+    operation_revision: u64,
     bar: NodeRef,
 }
 
@@ -123,6 +124,12 @@ impl WindowManager {
             return;
         };
         let waveform = &mut player.waveform;
+        let revision = self.global.recording_operations_revision();
+        if waveform.operation_revision != revision {
+            waveform.operation_revision = revision;
+            waveform.drawn = None;
+            waveform.retried = 0;
+        }
 
         if waveform.asking.is_some() {
             if now_ms() - waveform.asking_since < ASKING_TIMEOUT_MS {

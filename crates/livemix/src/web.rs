@@ -29,6 +29,9 @@ use crate::{Shared, SharedClient, SpectraFrame};
 
 mod moving;
 
+#[cfg(test)]
+mod automatic_peaks_tests;
+
 /// When a project is being saved, in epoch milliseconds -- zero where the clock
 /// cannot be read, which the library draws as unknown rather than as 1970.
 fn project_now() -> u64 {
@@ -169,6 +172,7 @@ async fn delete_recording(
     shared: &shared::SharedState<'_>,
     recording_id: api::RecordingId,
 ) -> Option<api::ActionRefusal> {
+    let _working = crate::tracks::library_files::lock().await;
     let Some(recording) = shared.recording(recording_id) else {
         return Some(api::ActionRefusal::Missing);
     };
@@ -198,7 +202,7 @@ async fn delete_recording(
         return None;
     }
 
-    match crate::tracks::retired::remove_for_good(shared, Some(recording.file)).await {
+    match crate::tracks::retired::remove_for_good_locked(shared, Some(recording.file)).await {
         Ok(_) => None,
         Err(error) => {
             tracing::warn!(?error, "Deleting a removed recording");
@@ -4094,7 +4098,9 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                outgoing.write(snippet_peaks(&shared, &self.peaks, &request).await);
+                outgoing.write(
+                    request_snippet_peaks(&self.client.server(), &self.peaks, &request).await,
+                );
             }
             api::Request::SnippetNotes => {
                 let Some(request) = incoming.read::<api::SnippetNotesRequest>() else {
@@ -4284,6 +4290,79 @@ async fn take_window(
     }
 
     cache.window(files, placement, want, from, to).await
+}
+
+/// Return no-data promptly and let the server-owned operation publish progress.
+async fn request_snippet_peaks(
+    server: &Shared,
+    cache: &Arc<crate::tracks::peaks::Cache>,
+    request: &api::SnippetPeaksRequest,
+) -> api::SnippetPeaksResponse {
+    let shared = server.shared();
+    let response = snippet_peaks(&shared, cache, request).await;
+    if response.answered || recording_is_live(&shared, request.recording_id) {
+        return response;
+    }
+    let Some(recording) = shared.recording(request.recording_id) else {
+        return response;
+    };
+    if recording.removed || recording.signal != api::Signal::Audio || recording.file.is_empty() {
+        return response;
+    }
+    let files = shared.track_files();
+    if files.is_unset() || files.peaks_path(recording.id).is_none() {
+        return response;
+    }
+    let after = recording.history.first().map_or(0, |entry| entry.at);
+    let Some(operation) = cache.begin_automatic(recording.id, after) else {
+        return response;
+    };
+    let server = server.clone();
+    let cache = cache.clone();
+    tokio::spawn(async move {
+        let _working = crate::tracks::library_files::lock().await;
+        let shared = server.shared();
+        let current = shared.recording(recording.id);
+        let mut attempted = false;
+        let refusal = if recording_is_live(&shared, recording.id) {
+            Some(api::ActionRefusal::Recording)
+        } else {
+            match current {
+                None => Some(api::ActionRefusal::Missing),
+                Some(recording) if recording.removed => Some(api::ActionRefusal::Removed),
+                Some(recording) => {
+                    let files = shared.track_files();
+                    attempted = true;
+                    match cache
+                        .rebuild(
+                            files,
+                            recording.id,
+                            recording.file,
+                            recording.format,
+                            operation.reporter(),
+                        )
+                        .await
+                    {
+                        Ok(true) => None,
+                        Ok(false) => Some(api::ActionRefusal::Busy),
+                        Err(error) => {
+                            tracing::warn!(?error, recording_id = ?recording.id, "Automatically rebuilding a waveform");
+                            Some(if crate::tracks::file::is_missing(&error) {
+                                api::ActionRefusal::Missing
+                            } else {
+                                api::ActionRefusal::Failed
+                            })
+                        }
+                    }
+                }
+            }
+        };
+        if !attempted || refusal == Some(api::ActionRefusal::Busy) {
+            cache.allow_automatic(recording.id);
+        }
+        finish_recording_operation(&shared, operation, history_outcome(refusal), None);
+    });
+    response
 }
 
 /// **One take's waveform, over the stretch the lane asked about.**
@@ -5885,7 +5964,6 @@ mod tests {
         let placement = std::sync::Arc::new(crate::shared::Placement {
             recording_id: api::RecordingId::new(1),
             file: "take.wav".into(),
-            format: api::SampleFormat::Float32,
             offset: 0,
             len: 8,
             recording: false,
@@ -5921,8 +5999,8 @@ mod tests {
                 .await
                 .expect("the concurrent asks must not deadlock on the warn-once guard");
         assert!(
-            results.iter().all(|&answered| answered),
-            "the race for the broken summary must not cost any asker its own answer: {results:?}"
+            results.iter().all(|&answered| !answered),
+            "a broken summary must return no-data without rebuilding in the request: {results:?}"
         );
     }
 
@@ -6581,7 +6659,6 @@ mod tests {
                     &crate::shared::Placement {
                         recording_id,
                         file: "take.wav".to_string(),
-                        format: api::SampleFormat::Float32,
                         offset: 0,
                         len: 4,
                         recording: false,

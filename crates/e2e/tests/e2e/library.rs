@@ -2746,3 +2746,69 @@ pub async fn batch_disk_deletion_keeps_its_confirmed_selection(
     ensure!(driver.error_seen().await?.is_none());
     Ok(())
 }
+
+/// Opening a missing waveform queues visible work, and its final result reaches
+/// the lane even after the normal no-data retry budget has elapsed.
+pub async fn a_missing_waveform_rebuilds_in_activity_and_appears_without_another_click(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+    super::tracks::one_lane(driver).await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    let wav = session.write_wav("automatic-waveform.wav", 48_000, 131_072)?;
+    driver.library_import(&wav.display().to_string()).await?;
+    driver.wait_count(ROW, 1).await?;
+    let row = driver.find_one_by(ROW).await?;
+    let id: api::RecordingId = row.attr("data-recording-id").await?.parse()?;
+    let path = std::path::Path::new(livemix::testing::TRACKS).join(row.attr("data-file").await?);
+    let summary = livemix::testing::peaks_path(id);
+    session.storage().remove(&summary)?;
+    let length = session.storage().read(&path)?.len() as u64;
+    let gate = session.storage().hold_reads(&path, length / 3);
+    let recording = driver
+        .find_one_by("[data-test='library-recording-playback']")
+        .await?;
+    let timeline = driver
+        .find_one_by("[data-test='lane'] .tracks-timeline")
+        .await?;
+    driver.drag_onto(&recording, &timeline).await?;
+    driver.wait_count("[data-test='take']", 1).await?;
+    let bar = "[data-window='library'] .library-card > [data-test='recording-progress'] progress";
+    driver.wait_count(bar, 1).await?;
+    driver
+        .wait_until("automatic rebuild reports measured progress", async || {
+            let value = driver
+                .find_one_by(bar)
+                .await?
+                .attr("value")
+                .await?
+                .parse::<f64>()?;
+            Ok(value > 0.0 && value < 100.0)
+        })
+        .await?;
+    driver.snapshot("automatic-waveform-progress").await?;
+    // Stay pending beyond all five bounded empty retries (7.75 seconds).
+    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+    ensure!(
+        !session.storage().exists(&summary),
+        "gated job unexpectedly finished"
+    );
+    drop(gate);
+    let canvas = "[data-test='take'] canvas.tracks-wave[data-peak-count]";
+    driver
+        .wait_until("completed automatic waveform appears", async || {
+            let Some(canvas) = driver.find_all(By::Css(canvas)).await?.into_iter().next() else {
+                return Ok(false);
+            };
+            Ok(canvas.attr("data-peak-count").await?.parse::<usize>()? > 0)
+        })
+        .await?;
+    ensure!(
+        session.storage().exists(&summary),
+        "automatic rebuild did not store its ID summary"
+    );
+    driver.wait_count(bar, 0).await?;
+    driver.snapshot("automatic-waveform-complete").await?;
+    Ok(())
+}

@@ -792,10 +792,6 @@ static WARNED: std::sync::LazyLock<
 /// still matches this exactly can be told apart from something actually new.
 #[derive(Clone, PartialEq, Eq)]
 struct Signature {
-    /// Which of `load_peaks`'s two warnings this was -- kept apart so a read
-    /// failure and a store failure for the same path never look like each
-    /// other's repeat.
-    kind: &'static str,
     error: String,
     /// A hash of the bytes that were actually read, when there were any --
     /// `None` for an error that kept the file from being read at all. Two
@@ -807,11 +803,10 @@ struct Signature {
 }
 
 impl Signature {
-    fn new(kind: &'static str, error: &impl std::fmt::Debug, content: Option<&[u8]>) -> Self {
+    fn new(error: &impl std::fmt::Debug, content: Option<&[u8]>) -> Self {
         use std::hash::{Hash, Hasher};
 
         Self {
-            kind,
             error: format!("{error:?}"),
             content: content.map(|bytes| {
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -839,38 +834,17 @@ fn should_warn(path: &Path, signature: Signature) -> bool {
     }
 }
 
-/// Load a take's summary, rebuilding it from the audio if it is not there or
-/// cannot be read.
-pub(crate) fn load_peaks(
-    storage: &dyn Storage,
-    audio: &Path,
-    path: &Path,
-    format: api::SampleFormat,
-) -> Result<Peaks> {
-    match storage.read(path) {
-        Ok(bytes) => match Peaks::from_storage(&bytes) {
-            Ok(peaks) => return Ok(peaks),
-            Err(error) => {
-                if should_warn(path, Signature::new("read", &error, Some(&bytes))) {
-                    tracing::warn!(?path, ?error, "Rebuilding an unreadable waveform summary");
-                }
-            }
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            if should_warn(path, Signature::new("read", &error, None)) {
-                tracing::warn!(?path, ?error, "Rebuilding an unreadable waveform summary");
-            }
+/// Read only the stored summary. Missing or corrupt data is repaired by the
+/// recording-operation worker, never inside a waveform request.
+pub(crate) fn load_peaks(storage: &dyn Storage, path: &Path) -> Result<Peaks> {
+    let bytes = storage
+        .read(path)
+        .with_context(|| format!("Reading {}", path.display()))?;
+    Ok(Peaks::from_storage(&bytes).inspect_err(|error| {
+        if should_warn(path, Signature::new(error, Some(&bytes))) {
+            tracing::warn!(?path, ?error, "Unreadable waveform summary");
         }
-    }
-
-    let peaks = rebuild_peaks(storage, audio, format, |_, _, _, _| {})?;
-    if let Err(error) = store_peaks(storage, path, &peaks)
-        && should_warn(path, Signature::new("store", &error, None))
-    {
-        tracing::warn!(?path, ?error, "Could not store the rebuilt summary");
-    }
-    Ok(peaks)
+    })?)
 }
 
 pub(crate) fn store_peaks(storage: &dyn Storage, path: &Path, peaks: &Peaks) -> Result<()> {
@@ -1628,21 +1602,18 @@ mod tests {
             for attempt in 0..3 {
                 let result = load_peaks(
                     &storage,
-                    &dir.join("broken.wav"),
                     &crate::testing::peaks_path(api::RecordingId::new(101)),
-                    api::SampleFormat::Float32,
                 );
                 assert!(
                     result.is_err(),
-                    "attempt {attempt}: the WAV cannot be rebuilt either"
+                    "attempt {attempt}: a corrupt summary must return no-data for queued repair"
                 );
             }
         });
 
         let log = capture.take();
         assert_eq!(
-            log.matches("Rebuilding an unreadable waveform summary")
-                .count(),
+            log.matches("Unreadable waveform summary").count(),
             1,
             "a later ask for the same still-broken file should not warn again: {log}"
         );
@@ -1682,9 +1653,7 @@ mod tests {
                 assert!(
                     load_peaks(
                         &storage,
-                        &dir.join("changed.wav"),
                         &crate::testing::peaks_path(api::RecordingId::new(102)),
-                        api::SampleFormat::Float32
                     )
                     .is_err()
                 );
@@ -1702,9 +1671,7 @@ mod tests {
             assert!(
                 load_peaks(
                     &storage,
-                    &dir.join("changed.wav"),
                     &crate::testing::peaks_path(api::RecordingId::new(102)),
-                    api::SampleFormat::Float32
                 )
                 .is_err()
             );
@@ -1712,8 +1679,7 @@ mod tests {
 
         let log = capture.take();
         assert_eq!(
-            log.matches("Rebuilding an unreadable waveform summary")
-                .count(),
+            log.matches("Unreadable waveform summary").count(),
             2,
             "the summary changing underneath it should be worth a second warning: {log}"
         );
