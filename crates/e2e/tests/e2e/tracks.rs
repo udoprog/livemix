@@ -3585,6 +3585,31 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
         .wait_count(&format!("[data-folder='Gigs'] {PROJECT_CARD}"), 0)
         .await?;
 
+    driver.wait_count("[data-test='projects-select-unfiled'][aria-expanded='true'] > icon[name='folder-open']", 1).await?;
+    driver
+        .wait_count(
+            "[data-test='projects-select-folder'][aria-expanded='false'] > icon[name='folder']",
+            1,
+        )
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='projects-folder-item'] .folder-toggle > icon[name^='chevron-']",
+            0,
+        )
+        .await?;
+    let root = driver
+        .find_one_by(&format!("{PROJECTS} .projects-panel"))
+        .await?;
+    for width in [704, 320] {
+        driver
+            .set_style(&root, "max-width", &format!("{width}px"))
+            .await?;
+        driver
+            .snapshot(&format!("projects-folder-glyphs-{width}"))
+            .await?;
+    }
+    driver.set_style(&root, "max-width", "none").await?;
     for (remaining, name) in [(1, "Early set"), (0, "Late set")] {
         let row = project_row(driver, name).await?;
         let project = driver.find_nth(PROJECT_NAME, row).await?;
@@ -3596,9 +3621,15 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     }
 
     driver
-        .press_nth(
+        .press_key_on(
             "[data-folder='Gigs'] [data-test='projects-select-folder']",
-            0,
+            "ArrowRight",
+        )
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='projects-select-folder'][aria-expanded='true'] > icon[name='folder-open']",
+            1,
         )
         .await?;
     driver.wait_count(PROJECT_CARD, 2).await?;

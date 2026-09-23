@@ -1408,6 +1408,41 @@ pub async fn library_folders_use_explorer_navigation(
     driver
         .wait_count("[data-test='library-folder-item']", 2)
         .await?;
+    driver
+        .wait_count(
+            "[data-test='library-select-unfiled'][aria-expanded='true'] > icon[name='folder-open']",
+            1,
+        )
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='library-select-folder'][aria-expanded='false'] > icon[name='folder']",
+            1,
+        )
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='library-folder-item'] .folder-toggle > icon[name^='chevron-']",
+            0,
+        )
+        .await?;
+    driver.press_nth(LIBRARY_FLOAT, 0).await?;
+    driver
+        .wait_count(".window-floating[data-window='library']", 1)
+        .await?;
+    let root = driver.find_one_by(LIBRARY_WINDOW).await?;
+    for width in [704, 320] {
+        driver
+            .set_style(&root, "width", &format!("{width}px"))
+            .await?;
+        driver
+            .snapshot(&format!("library-folder-glyphs-{width}"))
+            .await?;
+    }
+    driver.press_nth(LIBRARY_FLOAT, 0).await?;
+    driver
+        .wait_count(".window-floating[data-window='library']", 0)
+        .await?;
     let id = driver
         .find_one_by("[data-test='library-row']")
         .await?
@@ -1420,9 +1455,15 @@ pub async fn library_folders_use_explorer_navigation(
     driver.drag_onto(&recording, &folder).await?;
     driver.wait_count("[data-test='library-row']", 0).await?;
     driver
-        .press_nth(
+        .press_key_on(
             "[data-folder='Session one'] [data-test='library-select-folder']",
-            0,
+            "ArrowRight",
+        )
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='library-select-folder'][aria-expanded='true'] > icon[name='folder-open']",
+            1,
         )
         .await?;
     driver

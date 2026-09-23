@@ -615,8 +615,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                     {editor}
                 } else {
                 <button type="button" class="folder-toggle" data-row="" data-test={select} {onkeydown} aria-expanded={props.expanded.to_string()} onclick={ontoggle}>
-                    <icon name={if props.expanded { "chevron-down" } else { "chevron-right" }} />
-                    <icon name={if props.expanded { "folder-open" } else { "folder" }} />
+                    <icon name={if props.expanded { "folder-open" } else { "folder" }} aria-hidden="true" />
                     <span class="folder-label">{props.label.clone()}</span>
                     if props.busy {
                         <icon name="arrow-path" class="folder-busy library-spinner" data-test={format!("{test}-folder-busy")} title={l10n.text("folder-busy")} />

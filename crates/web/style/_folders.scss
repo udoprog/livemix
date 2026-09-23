@@ -28,8 +28,7 @@
 
     > icon { width: 1.1rem; height: 1.1rem; flex-shrink: 0; }
 
-    > icon:first-child { width: 0.8rem; height: 0.8rem; color: $hint-color; }
-    > icon:nth-child(2) { --icon-color: #{$primary-color}; }
+    > icon:first-child { --icon-color: #{$primary-color}; }
 
     &:focus-visible { outline: 2px solid $primary-color; outline-offset: -2px; }
 }
