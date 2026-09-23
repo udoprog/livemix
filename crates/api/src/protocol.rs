@@ -1812,8 +1812,8 @@ pub struct VirtualNoteRequest {
 
 /// Piano-roll audition on MIDI channel zero, matching the notes the roll writes.
 /// Nonzero velocity strikes; zero releases. Only the lane is named: the server
-/// resolves playback routing and retains the strike destination for release when
-/// routing changes. Keys belong to the connection and are released on disconnect.
+/// owns routing and matching releases even when the destination changes. Keys
+/// belong to the connection and are released on disconnect.
 #[derive(Debug, Encode, Decode)]
 pub struct AuditionNoteRequest {
     pub track_id: TrackId,
