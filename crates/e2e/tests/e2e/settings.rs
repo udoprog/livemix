@@ -1698,3 +1698,138 @@ pub async fn the_rail_offers_exactly_the_pages_the_suite_presses(
 
     Ok(())
 }
+
+#[tracing::instrument(skip_all)]
+pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const AUTO: &str = "[data-test='server-port-auto']";
+    const FIXED: &str = "[data-test='server-port-fixed']";
+    const VALUE: &str = "[data-test='server-port-value']";
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, SERVER_PAGE).await?;
+    driver
+        .wait_count(&format!("{AUTO}[aria-pressed='true']"), 1)
+        .await?;
+    ensure!(driver.find_one_by(VALUE).await?.value().await? == "8140");
+    driver.wait_count("[data-test='server-unset']", 1).await?;
+    let panel = driver.find_one_by(".window-dock-center:has([data-window='settings']), .window-dock-right:has([data-window='settings'])").await?;
+    for (width, size) in [("704px", "wide"), ("320px", "narrow")] {
+        driver
+            .set_style(&panel, "flex", &format!("0 0 {width}"))
+            .await?;
+        driver.set_style(&panel, "width", width).await?;
+        for (selected, other, mode) in [(AUTO, FIXED, "auto"), (FIXED, AUTO, "fixed")] {
+            driver.press_nth(selected, 0).await?;
+            driver
+                .wait_count(&format!("{selected}.active[aria-pressed='true']"), 1)
+                .await?;
+            driver
+                .wait_count(&format!("{other}:not(.active)[aria-pressed='false']"), 1)
+                .await?;
+            driver
+                .wait_count(&format!("{selected} icon[name='check']"), 1)
+                .await?;
+            let button = driver.find_one_by(selected).await?;
+            let inactive = driver.find_one_by(other).await?;
+            button.scroll_into_view().await?;
+            let bounds = panel.rect().await?;
+            for selector in [AUTO, FIXED, VALUE] {
+                let rect = driver.find_one_by(selector).await?.rect().await?;
+                ensure!(
+                    rect.x >= bounds.x && rect.x + rect.width <= bounds.x + bounds.width,
+                    "{selector} escapes {size} panel: {}..{} outside {}..{}",
+                    rect.x,
+                    rect.x + rect.width,
+                    bounds.x,
+                    bounds.x + bounds.width
+                );
+            }
+            ensure!(
+                button.css("background-color").await? != inactive.css("background-color").await?
+            );
+            button.hover().await?;
+            driver
+                .snapshot(&format!("server-port-{size}-{mode}-hover"))
+                .await?;
+            button.focus().await?;
+            driver.press_key(Key::Tab).await?;
+            button.focus().await?;
+            driver
+                .wait_count(&format!("{selected}:focus-visible"), 1)
+                .await?;
+            driver
+                .snapshot(&format!("server-port-{size}-{mode}-focus"))
+                .await?;
+            driver.set_class(&button, "disabled", true).await?;
+            driver
+                .snapshot(&format!("server-port-{size}-{mode}-disabled-style"))
+                .await?;
+            driver.set_class(&button, "disabled", false).await?;
+        }
+    }
+    driver.press_nth(AUTO, 0).await?;
+    driver
+        .wait_count(&format!("{AUTO}[aria-pressed='true']"), 1)
+        .await?;
+    let field = driver.find_one_by(VALUE).await?;
+    field.clear().await?;
+    driver
+        .wait_count(&format!("{FIXED}[aria-pressed='true']"), 1)
+        .await?;
+    field.clear().await?;
+    field.send_keys("8157\u{e007}").await?;
+    ensure!(
+        field.value().await? == "8157",
+        "typed port value: {}",
+        field.value().await?
+    );
+    driver
+        .wait_count(&format!("{FIXED}[aria-pressed='true']"), 1)
+        .await?;
+    driver.wait_count(SERVER_APPLY, 1).await?;
+    driver.reload().await?;
+    driver
+        .wait_count(&format!("{FIXED}[aria-pressed='true']"), 1)
+        .await?;
+    ensure!(driver.find_one_by(VALUE).await?.value().await? == "8157");
+    driver
+        .find_one_by(AUTO)
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver
+        .wait_count(&format!("{AUTO}[aria-pressed='true']"), 1)
+        .await?;
+    ensure!(driver.find_one_by(VALUE).await?.value().await? == "8140");
+    driver
+        .find_one_by("[data-test='setting-server-address'] > label")
+        .await?
+        .double_click()
+        .await?;
+    driver.wait_count("[data-test='server-unset']", 1).await?;
+    driver.wait_count(SERVER_APPLY, 0).await?;
+    let attempts = livemix::sandbox::take_escapes();
+    ensure!(
+        !attempts.is_empty(),
+        "expected the existing stored-bind listener attempts"
+    );
+    for attempt in &attempts {
+        ensure!(
+            [
+                "asked to listen on localhost:0",
+                "asked to listen on localhost:8140",
+                "asked to listen on localhost:8157"
+            ]
+            .contains(&attempt.as_str()),
+            "unexpected sandbox attempt: {attempt}"
+        );
+    }
+    ensure!(
+        attempts.iter().any(|attempt| attempt.ends_with(":8157")),
+        "typed port was not sent to the bind listener"
+    );
+    Ok(())
+}

@@ -2047,11 +2047,12 @@ impl Settings {
 
         let port_field = html! {
             <input
-                class="input-text input-short segmented-field"
+                class="input-text"
                 type="number"
                 min="1"
                 max="65535"
                 data-test="server-port-value"
+                aria-label={self.l10n.text("server-port-fixed")}
                 value={fixed.to_string()}
                 onchange={onport}
             />
@@ -2167,19 +2168,16 @@ impl Settings {
                 )}
 
                 {self.field("server-port", "server-port-hint", html! {
-                    <div class="segmented-column segmented-table" data-test="server-port">
-                        {self.choice(
-                            self.l10n.text("server-port-auto"),
-                            auto,
-                            true,
-                            link.callback(|()| Msg::SetPort(None)),
-                        )}
-                        {self.choice_field(
-                            self.l10n.text("server-port-fixed"),
-                            !auto,
-                            link.callback(move |()| Msg::SetPort(Some(fixed))),
-                            port_field,
-                        )}
+                    <div class="server-port" data-test="server-port">
+                        <Toggle test="server-port-auto" active={auto} pressed={auto} onclick={link.callback(|_: MouseEvent| Msg::SetPort(None))}>
+                            if auto { <icon name="check" /> }
+                            {self.l10n.text("server-port-auto")}
+                        </Toggle>
+                        <Toggle test="server-port-fixed" active={!auto} pressed={!auto} onclick={link.callback(move |_: MouseEvent| Msg::SetPort(Some(fixed)))}>
+                            if !auto { <icon name="check" /> }
+                            {self.l10n.text("server-port-fixed")}
+                        </Toggle>
+                        {port_field}
                     </div>
                 })}
 
@@ -2703,33 +2701,6 @@ impl Settings {
         form::chooser_with(
             &self.l10n, key, hint, options, current, on_change, reset, custom,
         )
-    }
-
-    /// A choice that holds a field rather than only a label. The toggle itself
-    /// is not the press; the label inside it is, so the field beside it stays
-    /// reachable on its own.
-    fn choice_field(
-        &self,
-        label: impl Into<Html>,
-        active: bool,
-        on_pick: Callback<()>,
-        field: Html,
-    ) -> Html {
-        let label = label.into();
-        let onclick = on_pick.reform(|_: MouseEvent| ());
-
-        html! {
-            <toggle class={classes!(
-                "toggle-field",
-                "segmented-row",
-                active.then_some("active"),
-            )}>
-                <Toggle class="toggle-label" pressed={active} {onclick}>
-                    {label}
-                </Toggle>
-                {field}
-            </toggle>
-        }
     }
 
     /// What the wanted size would mean, said in the units the choice is actually

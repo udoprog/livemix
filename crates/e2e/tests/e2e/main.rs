@@ -297,6 +297,7 @@ e2e::harness! {
         solo_listening_settings_persist_without_retired_modes,
         solo_explains_whether_it_can_be_heard_as_monitors_change,
         every_settings_page_is_read_in_a_dock(graph),
+        server_port_modes_are_distinct_and_keep_bind_semantics,
         a_satellite_is_stored_and_waits_for_a_restart,
         a_note_keeps_its_paragraph_behind_the_mark,
         a_binary_setting_is_one_button_that_says_its_state,
