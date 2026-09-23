@@ -104,17 +104,29 @@ impl Shared {
         Self { inner }
     }
 
-    /// Construct fixture state with its own in-memory log source. Applications
-    /// provide their log dependency through [`Self::from_config_with_logging`].
-    #[inline]
+    #[cfg(test)]
     pub(crate) fn from_config(config: &Config, storage: Arc<dyn crate::Storage>) -> Result<Self> {
-        Self::from_config_with_logging(config, storage, Arc::new(crate::logging::Memory::new()))
+        Self::for_fixture(config, storage, crate::testing::PEAKS.into())
+    }
+
+    pub(crate) fn for_fixture(
+        config: &Config,
+        storage: Arc<dyn crate::Storage>,
+        peaks_directory: std::path::PathBuf,
+    ) -> Result<Self> {
+        Self::from_config_with_logging(
+            config,
+            storage,
+            peaks_directory,
+            Arc::new(crate::logging::Memory::new()),
+        )
     }
 
     /// Construct shared state with explicit take storage and client-visible logs.
     pub(crate) fn from_config_with_logging(
         config: &Config,
         storage: Arc<dyn crate::Storage>,
+        peaks_directory: std::path::PathBuf,
         logging: Arc<dyn crate::logging::Log>,
     ) -> Result<Self> {
         logging.set_level(
@@ -294,6 +306,7 @@ impl Shared {
                 live_peaks: Mutex::new(HashMap::new()),
                 commanding: Mutex::new(()),
                 tracks_directory: Mutex::new(std::path::PathBuf::new()),
+                peaks_directory,
                 library_scan: Arc::default(),
                 storage: Mutex::new(storage),
                 logging,
@@ -1489,6 +1502,7 @@ pub(super) struct Inner {
     live_peaks: Mutex<HashMap<SnippetId, crate::tracks::file::Peaks>>,
     commanding: Mutex<()>,
     tracks_directory: Mutex<std::path::PathBuf>,
+    peaks_directory: std::path::PathBuf,
     /// The look through the takes folder for recordings nothing names.
     library_scan: Arc<crate::tracks::scan::Scanner>,
     storage: Mutex<Arc<dyn crate::Storage>>,
@@ -2073,6 +2087,7 @@ mod tests {
         let shared = super::Shared::from_config_with_logging(
             &config,
             std::sync::Arc::new(crate::storage::Memory::new()),
+            crate::testing::PEAKS.into(),
             first.clone(),
         )
         .expect("shared state");

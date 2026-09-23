@@ -84,7 +84,7 @@ async fn recordings_move_onto_the_disk_once_and_only_as_far_as_they_can() {
 
     let (filed, taken, refused, removed, left) = {
         let db = livemix::Db::open(&database).expect("a database on the disk");
-        let library = Library::open(db, storage.clone(), &tracks)
+        let library = Library::open(db, storage.clone(), &tracks, &root.path().join("peaks"))
             .await
             .expect("a desk");
 
@@ -104,7 +104,7 @@ async fn recordings_move_onto_the_disk_once_and_only_as_far_as_they_can() {
 
     {
         let db = livemix::Db::open(&database).expect("the database again");
-        let library = Library::open(db, storage.clone(), &tracks)
+        let library = Library::open(db, storage.clone(), &tracks, &root.path().join("peaks"))
             .await
             .expect("the desk again");
 
@@ -165,7 +165,7 @@ async fn recordings_move_onto_the_disk_once_and_only_as_far_as_they_can() {
     assert_eq!(after, expected, "a file changed as well as moving");
 
     let db = livemix::Db::open(&database).expect("the database a third time");
-    let library = Library::open(db, storage.clone(), &tracks)
+    let library = Library::open(db, storage.clone(), &tracks, &root.path().join("peaks"))
         .await
         .expect("the desk a third time");
 

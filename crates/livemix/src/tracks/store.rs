@@ -2262,7 +2262,11 @@ mod tests {
             .tempdir_in(base)?;
 
         let config = Config::new();
-        let shared = Shared::from_config(&config, std::sync::Arc::new(crate::storage::Disk))?;
+        let shared = Shared::for_fixture(
+            &config,
+            std::sync::Arc::new(crate::storage::Disk),
+            dir.path().join("peaks"),
+        )?;
         let state = shared.shared();
 
         state.set_tracks_directory(dir.path().to_path_buf());

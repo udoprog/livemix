@@ -233,6 +233,7 @@ mod tests {
     fn something_that_is_not_a_wav_leaves_nothing_behind() {
         let files = Files {
             directory: std::path::PathBuf::from("/takes"),
+            peaks_directory: crate::testing::PEAKS.into(),
             storage: std::sync::Arc::new(crate::storage::Memory::new()),
         };
 
@@ -267,6 +268,7 @@ mod tests {
     fn a_midi_take_can_be_brought_onto_a_lane() {
         let files = Files {
             directory: std::path::PathBuf::from("/takes"),
+            peaks_directory: crate::testing::PEAKS.into(),
             storage: std::sync::Arc::new(crate::storage::Memory::new()),
         };
 

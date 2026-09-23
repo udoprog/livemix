@@ -29,6 +29,7 @@ impl Fixture {
         let player = Buffered::load(
             Files {
                 directory: "/takes".into(),
+                peaks_directory: crate::testing::PEAKS.into(),
                 storage: memory.clone(),
             },
             path.clone(),
@@ -191,6 +192,7 @@ fn live_take_player_starts_near_the_recording_head_and_resumes_a_backend_cursor(
     let player = Buffered::load(
         Files {
             directory: "/takes".into(),
+            peaks_directory: crate::testing::PEAKS.into(),
             storage: f.memory.clone(),
         },
         f.path.clone(),

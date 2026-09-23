@@ -210,6 +210,7 @@ pub struct Application<F = Pending<Exit>> {
     satellite: bool,
     serve_dir: Option<PathBuf>,
     tracks_dir: Option<PathBuf>,
+    peaks_dir: Option<PathBuf>,
     storage: Arc<dyn crate::Storage>,
     logging: Arc<dyn crate::logging::Log>,
     deferrable_channels: DeferrableChannels,
@@ -246,6 +247,7 @@ impl Application {
             satellite: false,
             serve_dir: None,
             tracks_dir: None,
+            peaks_dir: None,
             storage: Arc::new(storage),
             logging: crate::logging::tracing(),
             deferrable_channels: DeferrableChannels::default(),
@@ -328,6 +330,11 @@ impl Application {
     #[inline]
     pub(crate) fn with_tracks_dir(mut self, dir: impl AsRef<Path>) -> Self {
         self.tracks_dir = Some(dir.as_ref().to_owned());
+        self
+    }
+
+    pub(crate) fn with_peaks_dir(mut self, dir: impl AsRef<Path>) -> Self {
+        self.peaks_dir = Some(dir.as_ref().to_owned());
         self
     }
 
@@ -466,6 +473,7 @@ where
             satellite: self.satellite,
             serve_dir: self.serve_dir,
             tracks_dir: self.tracks_dir,
+            peaks_dir: self.peaks_dir,
             storage: self.storage,
             logging: self.logging,
             deferrable_channels: self.deferrable_channels,
@@ -501,9 +509,18 @@ where
             .await
             .context("loading configuration from database")?;
 
-        let shared =
-            Shared::from_config_with_logging(&config, self.storage.clone(), self.logging.clone())
-                .context("setting up shared state from config")?;
+        let peaks_directory = self
+            .peaks_dir
+            .clone()
+            .or_else(crate::tracks::default_peaks_directory)
+            .unwrap_or_default();
+        let shared = Shared::from_config_with_logging(
+            &config,
+            self.storage.clone(),
+            peaks_directory,
+            self.logging.clone(),
+        )
+        .context("setting up shared state from config")?;
 
         shared.set_db(db.clone());
 

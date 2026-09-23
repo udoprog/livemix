@@ -41,20 +41,34 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use api::TrackId;
+use api::{RecordingId, TrackId};
 use parking_lot::Mutex;
 
 use crate::storage::Storage;
 
-/// Where a mixer's recordings are kept: what a take is *called*, and where that
-/// name means something.
+/// Audio files and independent, identifier-keyed waveform summaries.
 #[derive(Clone)]
 pub(crate) struct Files {
     pub(crate) directory: PathBuf,
+    pub(crate) peaks_directory: PathBuf,
     pub(crate) storage: Arc<dyn Storage>,
 }
 
 impl Files {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn peaks_path(&self, recording_id: RecordingId) -> Option<PathBuf> {
+        if self.peaks_directory.as_os_str().is_empty() {
+            return None;
+        }
+
+        let [first, ..] = recording_id.get().to_be_bytes();
+        Some(
+            self.peaks_directory
+                .join(format!("{first:02x}"))
+                .join(format!("{recording_id}.peaks")),
+        )
+    }
+
     /// Whether there is anywhere to record at all.
     #[inline]
     pub(crate) fn is_unset(&self) -> bool {
@@ -81,6 +95,10 @@ pub(crate) fn default_directory() -> Option<std::path::PathBuf> {
             .data
             .join(api::TracksConfig::DEFAULT_DIRECTORY),
     )
+}
+
+pub(crate) fn default_peaks_directory() -> Option<PathBuf> {
+    Some(crate::sandbox::project()?.data.join("peaks"))
 }
 
 /// **What one direction of a track was made for**: the rate and width its
@@ -273,6 +291,75 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn default_tracks_and_peaks_roots_are_app_data_siblings() {
+        let data = crate::sandbox::project()
+            .expect("application directories")
+            .data;
+        assert_eq!(default_directory(), Some(data.join("tracks")));
+        assert_eq!(default_peaks_directory(), Some(data.join("peaks")));
+    }
+
+    #[test]
+    fn peaks_path_uses_the_identifier_and_its_first_byte_shard() {
+        let root = tempfile::tempdir().expect("isolated roots");
+        let files = Files {
+            directory: root.path().join("tracks"),
+            peaks_directory: root.path().join("peaks"),
+            storage: Arc::new(crate::storage::Memory::new()),
+        };
+
+        for (raw, expected) in [
+            (0, "00/AAAAAAAAAAA.peaks"),
+            (0x0123456789abcdef, "01/ASNFZ4mrze8.peaks"),
+            (0xff23456789abcdef, "ff/_yNFZ4mrze8.peaks"),
+        ] {
+            assert_eq!(
+                files.peaks_path(RecordingId::new(raw)),
+                Some(root.path().join("peaks").join(expected)),
+            );
+        }
+    }
+
+    #[test]
+    fn peaks_root_is_independent_of_custom_audio_directory() {
+        let root = tempfile::tempdir().expect("isolated application data");
+        let external = tempfile::tempdir().expect("isolated external audio");
+        let peaks = root.path().join("peaks");
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::for_fixture(
+            &config,
+            Arc::new(crate::storage::Memory::new()),
+            peaks.clone(),
+        )
+        .expect("a fixture desk");
+        let tracks = api::TracksConfig {
+            directory: Some(external.path().join("audio")),
+            ..Default::default()
+        };
+        let state = shared.shared();
+        state.set_tracks_directory(store::resolve_directory(&tracks).expect("custom audio"));
+        let files = state.track_files();
+        let id = RecordingId::new(0x0123456789abcdef);
+        let expected = peaks.join("01/ASNFZ4mrze8.peaks");
+        assert_eq!(files.directory(), external.path().join("audio"));
+        assert_eq!(files.peaks_directory, peaks);
+        assert_eq!(files.peaks_path(id), Some(expected.clone()));
+
+        state.set_tracks_directory(root.path().join("different-audio"));
+        assert_eq!(state.track_files().peaks_path(id), Some(expected));
+    }
+
+    #[test]
+    fn an_unavailable_peaks_root_never_yields_a_relative_write_path() {
+        let files = Files {
+            directory: "/takes".into(),
+            peaks_directory: PathBuf::new(),
+            storage: Arc::new(crate::storage::Memory::new()),
+        };
+        assert_eq!(files.peaks_path(RecordingId::new(1)), None);
+    }
 
     fn audio(
         format: Format,

@@ -10,6 +10,7 @@ use crate::{Application, Db};
 /// Where a test's takes are named: a name that means nothing to a filesystem,
 /// so that a stray write to disk fails rather than lands somewhere real.
 pub const TRACKS: &str = "/livemix-takes";
+pub const PEAKS: &str = "/livemix-peaks";
 
 /// **Start a livemix for a test**, keeping its takes in memory rather than on
 /// the machine running the suite, and confining the process it runs in (see
@@ -62,6 +63,7 @@ pub fn seeded(
         Application::new(listener, db, storage.clone())
             .with_logging(Arc::new(crate::logging::Memory::new()))
             .with_tracks_dir(TRACKS)
+            .with_peaks_dir(PEAKS)
             .without_ctrl_c(),
         storage,
     )
@@ -117,14 +119,15 @@ pub struct Row {
 }
 
 impl Library {
-    /// Load the desk in `db`, keeping its takes in `storage` under `tracks`.
+    /// Load the desk with explicit audio and peaks roots in its fixture storage.
     pub async fn open(
         db: Db,
         storage: Arc<dyn crate::Storage>,
         tracks: &std::path::Path,
+        peaks: &std::path::Path,
     ) -> anyhow::Result<Self> {
         let config = db.load().await?;
-        let shared = crate::Shared::from_config(&config, storage)?;
+        let shared = crate::Shared::for_fixture(&config, storage, peaks.to_owned())?;
         shared.set_db(db.clone());
         shared.shared().set_tracks_directory(tracks.to_owned());
         let client = shared.notify_client();

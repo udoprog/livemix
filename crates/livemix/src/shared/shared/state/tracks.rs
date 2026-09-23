@@ -1092,6 +1092,7 @@ impl<'a> SharedState<'a> {
     pub(crate) fn track_files(&self) -> crate::tracks::Files {
         crate::tracks::Files {
             directory: self.inner.tracks_directory.lock().clone(),
+            peaks_directory: self.inner.peaks_directory.clone(),
             storage: self.inner.storage.lock().clone(),
         }
     }
