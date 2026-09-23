@@ -34,6 +34,27 @@
     overflow: visible;
     list-style: none;
 
+    menu.page-menu {
+        padding: 0;
+        background: transparent;
+        box-shadow: none;
+    }
+
+    menu-item.menu-choice {
+        min-height: $soft-control-height;
+        border-radius: $border-radius-lg;
+        color: $hint-color;
+
+        &:hover {
+            color: $text-color;
+        }
+
+        &.active {
+            @include soft-lit;
+
+            font-weight: 500;
+        }
+    }
 }
 
 .settings-page-select {
@@ -55,24 +76,86 @@
 
 .form.narrow {
     grid-template-columns: minmax(0, 1fr);
-    row-gap: $padding-xs;
+    row-gap: $padding-sm;
 
     .form-field > * {
         grid-column: 1;
     }
 
     .form-field > .form-label {
+        margin-top: $padding + $padding-xs;
+    }
+
+    .segmented-table {
+        margin-bottom: $padding + $padding-xs;
+    }
+
+    .form-field:has(> toggle.form-switch) {
+        display: flex;
+        grid-column: 1 / -1;
+        align-items: center;
+        justify-content: space-between;
+        gap: $padding-lg + $padding-xs;
         margin-top: $padding-sm;
+
+        > .form-label {
+            margin: 0;
+        }
+
+        > toggle.form-switch {
+            flex-direction: row-reverse;
+            margin-right: $padding-xs;
+        }
+    }
+
+    .form-field:has(> span.form-label + .form-value):has(+ .form-rule, + .form-heading) {
+        box-shadow: none;
+    }
+
+    .form-field:has(> span.form-label + .form-value) {
+        display: flex;
+        grid-column: 1 / -1;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: $padding-lg + $padding-xs;
+        padding: $padding-sm + 1px 0;
+        box-shadow: inset 0 (-$ring-width) 0 0 color-mix(in srgb, #{$border-color} 60%, transparent);
+
+        > * {
+            margin: 0;
+        }
+
+        > .form-value {
+            text-align: right;
+        }
     }
 }
 
 .form-reading {
+    display: block;
+    padding: $padding $padding + $padding-xs;
+    border-radius: $border-radius-lg;
+    background: $sunken-color;
     font-family: $monospace-font;
+    font-size: 12px;
+    line-height: 1.45;
+    color: $hint-color;
     word-break: break-all;
-    opacity: 0.85;
+
+    .btn > & {
+        display: inline;
+        padding: 0;
+        background: none;
+        font-family: inherit;
+        font-size: inherit;
+        font-weight: 500;
+        color: inherit;
+    }
 }
 
 .form-reading-row {
+    align-items: start;
+
     .form-reading {
         flex: 1 1 12rem;
     }
@@ -96,11 +179,26 @@
     }
 }
 
-.server-port {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 6rem;
-    gap: $padding;
+.form .server-port {
+    display: flex;
 
-    > toggle { grid-column: 1; }
-    > input { grid-column: 2; grid-row: 2; min-width: 0; width: 100%; box-sizing: border-box; text-align: center; }
+    > toggle {
+        flex: 1 1 0;
+        padding: 0 $padding-lg;
+    }
+
+    > toggle.active > icon {
+        display: none;
+    }
+
+    > .input-text {
+        flex: 0 0 5.5rem;
+        width: 5.5rem;
+        min-width: 0;
+        height: $soft-control-height - 2 * $padding-xs;
+        min-height: 0;
+        box-sizing: border-box;
+        text-align: center;
+        font-size: $font-size-menu;
+    }
 }

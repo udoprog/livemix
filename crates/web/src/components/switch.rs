@@ -53,10 +53,7 @@ pub(crate) fn Switch(props: &Props) -> Html {
         },
         _ => html! {
             <>
-                <icon
-                    name={if on { "check" } else { "x-mark" }} class="form-switch-icon"
-                    aria-hidden="true"
-                />
+                <span class="switch-track" aria-hidden="true" />
                 <span>{l10n.text(if on { "settings-on" } else { "settings-off" })}</span>
             </>
         },

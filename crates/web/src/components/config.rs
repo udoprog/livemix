@@ -10,12 +10,13 @@ use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
-    BarHost, Boundary, Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas, FIRST_VIEW,
-    Feeding, Flow, Format, KindSelect, LayoutEditor, MidiFormat, MismatchPolicy, MixView,
-    NameField, Note, Number, NumberField, Point, ProtocolSelect, RelatedItem, RelatedToolbar,
-    SampleSource, Select, StripKey, StripLayoutConfig, TapSelect, TemplateView, Toggle,
-    TrackPlayback, Wired, boundary_widths, capture_offers, channel_name, channel_short_name,
-    controllers, form, nodes, player_feed_past_tap, point_has_audio, strip, strip_source_name,
+    BarHost, Block, Boundary, Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas,
+    FIRST_VIEW, Feeding, Flow, Format, KindSelect, LayoutEditor, MidiFormat, MismatchPolicy,
+    MixView, NameField, Note, Number, NumberField, Point, ProtocolSelect, RelatedItem,
+    RelatedToolbar, SampleSource, Select, StripKey, StripLayoutConfig, TapSelect, TemplateView,
+    Toggle, TrackPlayback, Wired, boundary_widths, capture_offers, channel_name,
+    channel_short_name, controllers, form, nodes, player_feed_past_tap, point_has_audio, strip,
+    strip_source_name,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
@@ -24,7 +25,7 @@ use crate::state::{self, Change, GlobalSamples, Listener};
 use crate::travel::Travel;
 use crate::ui::{
     ContextMenu, Help, MenuRow, OpenWindows, ProblemMark, RoutingAxis, RoutingEnd, RoutingFilter,
-    RoutingKind, RoutingSignal, RulesFilter, SizeWatch, WindowKind, said,
+    RoutingKind, RoutingSignal, RulesFilter, SizeWatch, WindowKind,
 };
 use crate::{Global, gain};
 
@@ -675,69 +676,44 @@ impl Component for Config {
                 "config-polarity",
                 self.l10n.text("control-polarity-hint"),
                 html! {
-                    <row class="wrap gap-sm">{for rows}</row>
+                    <row class="joined-toggles">{for rows}</row>
                 },
                 ctx.link().callback(|()| Msg::ClearPolarity),
             )
         });
 
         let switch_buttons = fader.as_ref().map(|(_, fader)| {
-            let mute_title = self.l10n.text("strip-mute");
-            let solo_title = self.l10n.text("strip-solo");
+            let mute = Block::new("mute", "config-mute", self.l10n.text("strip-mute"))
+                .named()
+                .body(html! { { self.l10n.text("strip-mute-label") } })
+                .pressed(fader.mute)
+                .onclick(ctx.link().callback(|_: MouseEvent| Msg::ToggleMute));
 
-            html! {
-                <>
-                    <button
-                        type="button"
-                        class="btn btn-square"
-                        data-test="config-mute"
-                        title={mute_title.clone()}
-                        aria-label={mute_title}
-                        aria-pressed={said(fader.mute)}
-                        onclick={ctx.link().callback(|_: MouseEvent| Msg::ToggleMute)}
-                    >
-                        {self.l10n.text("strip-mute-label")}
-                    </button>
-                    <button
-                        type="button"
-                        class="btn btn-square"
-                        data-test="config-solo"
-                        title={solo_title.clone()}
-                        aria-label={solo_title}
-                        aria-pressed={said(fader.solo)}
-                        onclick={ctx.link().callback(|_: MouseEvent| Msg::ToggleSolo)}
-                    >
-                        {self.l10n.text("strip-solo-label")}
-                    </button>
-                </>
-            }
+            let solo = Block::new("solo", "config-solo", self.l10n.text("strip-solo"))
+                .named()
+                .body(html! { { self.l10n.text("strip-solo-label") } })
+                .pressed(fader.solo)
+                .onclick(ctx.link().callback(|_: MouseEvent| Msg::ToggleSolo));
+
+            [mute, solo]
         });
 
         let record_button = record.map(|record| {
-            let title = self.l10n.text("strip-record");
-
-            html! {
-                <button
-                    type="button"
-                    class="btn btn-square"
-                    data-test="config-record"
-                    title={title.clone()}
-                    aria-label={title}
-                    aria-pressed={said(record)}
-                    onclick={ctx.link().callback(|_: MouseEvent| Msg::ToggleRecord)}
-                >
-                    <icon name="record-circle" />
-                </button>
-            }
+            Block::new("record", "config-record", self.l10n.text("strip-record"))
+                .named()
+                .icon("record-circle")
+                .pressed(record)
+                .onclick(ctx.link().callback(|_: MouseEvent| Msg::ToggleRecord))
         });
 
         let transport_buttons = (switch_buttons.is_some() || record_button.is_some()).then(|| {
+            let blocks = switch_buttons.into_iter().flatten().chain(record_button);
+
             html! {
-                <row class="form-wide wrap gap-sm" data-test="config-transport-buttons">
-                    <div class="segmented" data-test="config-transport-switches">
-                        {switch_buttons}
-                        {record_button}
-                    </div>
+                <row class="form-wide strip-presses" data-test="config-transport-buttons">
+                    <block-row class="segmented" data-test="config-transport-switches">
+                        {for blocks.map(Block::render)}
+                    </block-row>
                 </row>
             }
         });
@@ -1253,7 +1229,7 @@ impl Component for Config {
             );
 
             let mismatch = |boundary| boundary_widths(&self.global, &track, boundary).map(|(from, to)| html! {
-                <MismatchPolicy {boundary} {from} {to} fold={track.fold} onchange={ctx.link().callback(Msg::SetTrackFold)} />
+                <MismatchPolicy {boundary} {from} {to} fold={track.fold} form=true onchange={ctx.link().callback(Msg::SetTrackFold)} />
             });
             html! {
                 <>
@@ -1317,7 +1293,7 @@ impl Component for Config {
             self.setting(
                 "config-track-capture",
                 self.l10n.text("config-track-capture-hint"),
-                html! { <row class="wrap gap-sm">{for api::TrackCapture::ALL.map(toggle)}</row> },
+                html! { <row class="choice-track">{for api::TrackCapture::ALL.map(toggle)}</row> },
                 ctx.link()
                     .callback(|()| Msg::SetTrackCapture(api::TrackCapture::Both)),
             )

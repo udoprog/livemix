@@ -2,26 +2,45 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-.session-select,
-.session-option {
-    @include port-colour;
-
-    border-radius: $border-radius;
+@mixin session-dot {
+    content: '';
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--port-color, #{$hint-color});
 }
 
 .session-select {
     display: inline-flex;
     align-items: center;
-    gap: $text-gap-sm;
+    gap: $padding;
     max-width: 14em;
+    height: 26px;
 
-    padding: $padding-xs $padding-sm;
+    padding: 0 ($padding + $padding-xs);
     border: 0;
+    border-radius: $border-radius-lg;
 
+    background: transparent;
+    color: $text-color;
     font: inherit;
-    font-weight: bold;
+    font-size: $font-size-menu;
+    font-weight: 500;
 
-    @include ring($border-color);
+    &::before {
+        @include session-dot;
+    }
+
+    &:hover {
+        background: $raised-color;
+    }
+
+    .session-people {
+        font-size: 12px;
+        color: $hint-color;
+        opacity: 1;
+    }
 }
 
 .session-name {
@@ -50,6 +69,17 @@
 .session-option {
     align-items: stretch;
     gap: $text-gap-sm;
+    border-radius: $border-radius-md;
+    color: $text-color;
+    font-weight: 500;
+
+    &:not(.active):hover {
+        background: $raised-high-color;
+    }
+
+    &.active {
+        @include soft-lit;
+    }
 }
 
 .session-join {
@@ -59,6 +89,10 @@
 
 .session-join-name {
     flex: 1 1 auto;
+}
+
+.session-join::before {
+    @include session-dot;
 }
 
 .session-configure {
@@ -73,24 +107,12 @@ menu-item.session-item {
     }
 
     &:hover {
-        background: theme.alpha(var(--port-text-color, #{$light-text-color}), 15%);
+        background: transparent;
     }
 }
 
-.session-option.active {
-    @include ring(var(--port-text-color, #{$light-text-color}));
-}
-
-.session-add {
-    font-weight: bold;
-}
-
 .session-add-glyph {
-    --icon-color: #{$primary-color};
-}
-
-menu-item.session-add:hover {
-    background: theme.wash($primary-color, 18%);
+    --icon-color: #{$hint-color};
 }
 
 .session-identity {
@@ -99,3 +121,8 @@ menu-item.session-add:hover {
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius;
 }
+
+.session-option .menu-glyph {
+    --icon-color: currentColor;
+}
+

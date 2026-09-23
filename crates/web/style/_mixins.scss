@@ -485,6 +485,17 @@ $variants: (
     }
 }
 
+@mixin record-lit {
+    color: theme.lift($record-color, 15%);
+    background-color: theme.alpha($record-color, 24%);
+
+    --block-edge: transparent;
+
+    icon {
+        --icon-color: currentColor;
+    }
+}
+
 @mixin bare-blocks {
     gap: $padding-xs;
 
@@ -504,12 +515,7 @@ $variants: (
         }
 
         &.active.record {
-            color: theme.lift($record-color, 15%);
-            background-color: theme.alpha($record-color, 24%);
-
-            icon {
-                --icon-color: currentColor;
-            }
+            @include record-lit;
         }
     }
 }
@@ -532,3 +538,92 @@ $variants: (
         field-sizing: content;
     }
 }
+
+@mixin section-label {
+    color: $hint-color;
+    font-size: $font-size-menu;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    font-variant-caps: all-small-caps;
+    text-transform: none;
+}
+
+@mixin soft-lit {
+    color: theme.lift($primary-color, 30%);
+    background-color: theme.alpha($primary-color, 22%);
+}
+
+@mixin soft-field {
+    height: $soft-control-height;
+    min-height: $soft-control-height;
+    border-radius: $border-radius-lg;
+    background-color: $raised-color;
+    box-shadow: none;
+}
+
+@mixin choice-track($child) {
+    gap: $padding-xs;
+    padding: $padding-xs;
+    border-radius: $border-radius-xl;
+    background: $sunken-color;
+    box-shadow: none;
+
+    > #{$child} {
+        min-height: $soft-control-height - 2 * $padding-xs;
+        border-radius: $border-radius-lg;
+        background: transparent;
+        box-shadow: none;
+        font-size: $font-size-menu;
+        color: $hint-color;
+
+        &:not(.disabled):not(.active):hover {
+            background: $raised-color;
+            color: $text-color;
+        }
+
+        &.active {
+            @include soft-lit;
+        }
+
+        &.disabled {
+            opacity: 0.45;
+        }
+    }
+}
+
+@mixin press-row($fill: false) {
+    gap: $padding-xs;
+
+    > block {
+        flex: 0 0 auto;
+        height: $soft-control-height - 2px;
+        min-height: $soft-control-height - 2px;
+        min-width: 40px;
+
+        @if $fill {
+            flex: 1 1 0;
+            min-width: 0;
+        }
+
+        padding: 0 ($padding + $padding-xs);
+        border-radius: $border-radius-lg;
+        box-shadow: none;
+        font-size: 12px;
+        font-weight: 600;
+
+        --block-edge: transparent;
+
+        &:not(.active) {
+            background-color: $raised-color;
+        }
+
+        &:not(.active):not(.unavailable):hover {
+            background-color: $raised-high-color !important;
+        }
+
+        icon {
+            height: 13px;
+        }
+    }
+}
+

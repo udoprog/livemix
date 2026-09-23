@@ -3,6 +3,7 @@
 
 .layout-editor {
     grid-column: 1 / -1;
+    gap: $padding-xs;
     min-width: 0;
 }
 
@@ -13,6 +14,7 @@
 
 .layout-row {
     align-items: stretch;
+    gap: $padding-xs;
     min-width: 0;
 
     &.dragging {
@@ -28,7 +30,18 @@
     @include row-action;
 
     align-self: stretch;
+    width: 22px;
+    justify-content: center;
+    border-radius: $border-radius-lg 0 0 $border-radius-lg;
+    background: $raised-color;
+    color: $hint-color;
+    opacity: 1;
     cursor: grab;
+
+    &:hover {
+        background: $raised-high-color;
+        color: $text-color;
+    }
 
     &:active {
         cursor: grabbing;
@@ -43,17 +56,18 @@ layout-cell {
     align-items: center;
     gap: $text-gap-sm;
 
-    padding: $padding-xs $padding-sm;
-    border-radius: $border-radius-sm;
-    background-color: $input-background-color;
+    min-height: $soft-control-height - 2px;
+    padding: 0 $padding;
+    background-color: $raised-color;
     color: $text-color;
-    font-size: $text-row;
+    font-size: $font-size-menu;
     cursor: pointer;
     user-select: none;
 
-    @include ring($border-color);
+    &:hover {
+        background-color: $raised-high-color;
+    }
 
-    &:hover,
     &:focus-visible {
         @include ring($primary-color);
     }
@@ -78,8 +92,9 @@ layout-cell {
     @include ghost-add;
 
     flex: 0 0 auto;
-    padding: $padding-xs $padding-sm;
-    border-radius: $border-radius-sm;
+    width: 28px;
+    padding: 0;
+    border-radius: 0 $border-radius-lg $border-radius-lg 0;
 }
 
 .layout-add-row {
@@ -87,6 +102,6 @@ layout-cell {
 
     gap: $text-gap-sm;
     padding: $padding-sm;
-    border-radius: $border-radius-sm;
-    font-size: $text-row;
+    border-radius: $border-radius-lg;
+    font-size: $font-size-menu;
 }

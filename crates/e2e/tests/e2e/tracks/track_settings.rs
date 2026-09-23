@@ -206,7 +206,12 @@ pub async fn a_track_is_renamed_in_settings_and_reordered_by_dragging(
     for (width, label) in [("704px", "wide"), ("320px", "narrow")] {
         let panel = driver.find_one_by(CONFIG_WINDOW).await?;
         driver.set_style(&panel, "width", width).await?;
-        driver.wait_count("[data-window='config'] .form.narrow", usize::from(label == "narrow")).await?;
+        driver
+            .wait_count(
+                "[data-window='config'] .form.narrow",
+                usize::from(label == "narrow"),
+            )
+            .await?;
         driver
             .snapshot(&format!("track-settings-no-order-{label}"))
             .await?;
@@ -271,7 +276,7 @@ pub async fn one_mismatch_policy_follows_takes_taps_and_feeds(
     session: &mut Session,
 ) -> Result<()> {
     const POLICY: &str = "[data-test='track-mismatch-policy']";
-    const ACTIVE: &str = "[data-test='track-mismatch-policy'] block.active";
+    const ACTIVE: &str = "[data-test='track-mismatch-policy'] .active";
     import_take(driver, session).await?;
     set_kind(driver, "mono", "Mono").await?;
     let head = driver.find_one_by(LANE_HEAD).await?;

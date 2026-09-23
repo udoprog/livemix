@@ -132,6 +132,10 @@ strip {
         min-width: 0;
         min-height: 0;
 
+        > block-row.segmented:has(> block.mute) {
+            @include press-row($fill: true);
+        }
+
         >controls {
             flex: 1 1 auto;
             min-height: 0;

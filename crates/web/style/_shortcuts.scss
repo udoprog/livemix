@@ -1,18 +1,108 @@
 @use 'variables' as *;
+@use 'mixins' as *;
+
+.form.narrow .entity-table.shortcuts-table,
+.entity-table.shortcuts-table {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: $padding-xl + $padding-xs;
+    row-gap: 0;
+}
+
+.shortcuts-table {
+    > .entity-row {
+        align-items: center;
+        min-height: 34px;
+        padding: $padding 0;
+        box-shadow: inset 0 (-$ring-width) 0 0 color-mix(in srgb, #{$border-color} 55%, transparent);
+    }
+
+    > .entity-heading {
+        @include section-label;
+
+        margin-top: $padding-xl + $padding-xs;
+        padding-bottom: $padding-sm;
+
+        &:first-child {
+            margin-top: 0;
+        }
+    }
+}
 
 .shortcuts-does {
     font-family: $font-stack;
-    font-size: $text-sm;
+    font-size: $font-size-menu;
+    line-height: 1.35;
     color: $text-color;
     overflow-wrap: anywhere;
 }
 
 .shortcuts-chord {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: $padding-sm $padding;
     justify-self: end;
-    white-space: nowrap;
-    color: $heading-color;
+    max-width: 16rem;
+    font-family: $font-stack;
 }
 
-.form.narrow .shortcuts-chord {
-    justify-self: start;
+.chord {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+}
+
+kbd.key,
+.mouse-act {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    height: 20px;
+    min-width: 20px;
+    padding: 0 $padding;
+    border: $ring-width solid color-mix(in srgb, #{$border-color} 80%, #fff 12%);
+    border-radius: $border-radius-md;
+    color: $text-color;
+    font-family: $font-stack;
+    font-size: 11px;
+    font-weight: 500;
+}
+
+kbd.key {
+    padding-top: 1px;
+    border-bottom-width: 2px;
+}
+
+.mouse-act {
+    gap: $padding-sm;
+    padding-left: $padding-sm + 1px;
+}
+
+.mouse-glyph {
+    width: 10px;
+    height: 14px;
+    flex: 0 0 auto;
+}
+
+.mouse-body {
+    fill: none;
+    stroke: $hint-color;
+    stroke-width: 1.1;
+}
+
+.mouse-lit {
+    fill: $primary-color;
+}
+
+.chord-on,
+.chord-or {
+    color: $hint-color;
+    font-size: 11px;
+}
+
+.chord-on {
+    margin-left: 3px;
 }

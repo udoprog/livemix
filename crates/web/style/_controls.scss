@@ -40,6 +40,10 @@ block.solo {
 block.record {
     @include block-variant($record-color, $hover: true);
 
+    &.active {
+        @include record-lit;
+    }
+
     &.capturing {
         @include attention(record-pulse);
     }
@@ -48,6 +52,20 @@ block.record {
 @keyframes record-pulse {
     50% {
         opacity: $attention-floor;
+    }
+}
+
+.transport block.record.active:not(.capturing) {
+    animation: record-armed $attention-duration * 2.5 ease-in-out infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+        animation: none;
+    }
+}
+
+@keyframes record-armed {
+    50% {
+        background-color: theme.alpha($record-color, 50%);
     }
 }
 

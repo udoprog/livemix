@@ -2836,6 +2836,7 @@ shortcuts-search = Search
 shortcuts-search-hint = Filter by action, key or category.
 shortcuts-search-clear = Clear the search
 shortcuts-none = Nothing matches what you typed.
+shortcuts-or = or
 
 shortcuts-area-transport = Playing and recording
 shortcuts-area-timeline = Takes and lanes

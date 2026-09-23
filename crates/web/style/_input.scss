@@ -12,8 +12,8 @@ input {
     }
 }
 
-$range-track: 0.375rem;
-$range-thumb: 1rem;
+$range-track: 4px;
+$range-thumb: 14px;
 
 input[type='range'] {
     appearance: none;
@@ -35,9 +35,7 @@ input[type='range'] {
 @mixin range-track {
     height: $range-track;
     border-radius: $range-track;
-    background-color: $sunken-deep-color;
-
-    @include ring($border-color);
+    background-color: $raised-high-color;
 }
 
 @mixin range-thumb {
@@ -47,10 +45,8 @@ input[type='range'] {
     height: $range-thumb;
     border: 0;
     border-radius: 50%;
-    background-color: $raised-color;
-    box-shadow:
-        inset 0 0 0 $ring-width $border-color,
-        0 1px 2px $shadow-contact-color;
+    background-color: $light-color;
+    box-shadow: 0 1px 3px $shadow-contact-color;
 }
 
 input[type='range']::-webkit-slider-runnable-track {
@@ -184,7 +180,7 @@ input[type='range']::-moz-range-thumb {
 .input-unit-mark {
     flex: 0 0 auto;
     color: $hint-color;
-    font-size: $text-detail;
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
 }
 
@@ -207,7 +203,69 @@ input[type='range']::-moz-range-thumb {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
-    gap: $padding $padding-lg;
+    gap: ($padding + $padding-xs) ($padding-xl + $padding);
+    font-size: $font-size-form;
+
+    .input-text,
+    .btn.value-select {
+        @include soft-field;
+    }
+
+    .input-text:disabled {
+        opacity: 0.45;
+    }
+
+    .input-text:focus {
+        @include ring($primary-color);
+    }
+
+    .btn.value-select:hover {
+        background: $raised-high-color;
+    }
+
+    .segmented-table,
+    .server-port {
+        @include choice-track(toggle);
+    }
+
+    .segmented-table {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding: 3px;
+
+        > toggle {
+            flex: 0 0 auto;
+            min-height: $soft-control-height;
+        }
+    }
+
+    .choice-bar {
+        @include choice-track(block);
+
+        > block {
+            height: $soft-control-height - 2 * $padding-xs;
+            gap: $padding;
+            font-weight: normal;
+
+            --block-edge: transparent;
+
+            icon {
+                height: 14px;
+                --icon-color: currentColor;
+            }
+        }
+    }
+
+    > .banner.banner-warning {
+        padding: ($padding + $padding-xs) $padding-lg;
+        border-radius: $border-radius-lg;
+        background: theme.alpha($warning-color, 12%);
+        box-shadow: none;
+        color: theme.lift($warning-color, 20%);
+        font-size: $font-size-menu;
+        font-weight: 500;
+    }
 }
 
 .form.measured {
@@ -245,11 +303,149 @@ input[type='range']::-moz-range-thumb {
     justify-self: start;
 }
 
+.form-field > .btn,
+.form-reading-row > .btn,
+.form-field > toggle.btn {
+    @include soft-field;
+
+    gap: $padding + $padding-xs;
+    padding: 0 $padding-lg + $padding-xs;
+    font-size: $font-size-menu;
+    font-weight: 500;
+    color: $text-color;
+
+    &:not(.active):hover {
+        background: $raised-high-color;
+    }
+
+    &.active {
+        @include soft-lit;
+    }
+}
+
 .form-field > .form-label {
     grid-column: 1;
     justify-self: start;
+    font-weight: 500;
+    color: color-mix(in srgb, #{$text-color} 82%, transparent);
 
     @include helped;
+
+    > .form-help {
+        opacity: 0;
+        transition: opacity $transition-fast;
+    }
+
+    &:hover > .form-help {
+        opacity: 0.6;
+    }
+
+    > .form-help:focus-visible {
+        opacity: 1;
+    }
+}
+
+.form-field > toggle:not(.form-switch),
+.form-field > row.joined-toggles > toggle {
+    @include soft-field;
+
+    gap: $padding;
+    font-size: $font-size-menu;
+    color: $text-color;
+
+    &:not(.active):not(.disabled):hover {
+        background: $raised-high-color;
+    }
+
+    &.active {
+        @include soft-lit;
+    }
+
+    icon {
+        height: 13px;
+        --icon-color: currentColor;
+    }
+}
+
+.form-field > toggle:not(.form-switch) {
+    justify-content: flex-start;
+    padding: 0 $padding-lg;
+}
+
+.form-field > row.joined-toggles {
+    gap: $padding-xs;
+
+    > toggle {
+        border-radius: 0;
+    }
+
+    > toggle:first-child {
+        border-radius: $border-radius-lg 0 0 $border-radius-lg;
+    }
+
+    > toggle:last-child {
+        border-radius: 0 $border-radius-lg $border-radius-lg 0;
+    }
+
+    > toggle:only-child {
+        border-radius: $border-radius-lg;
+    }
+}
+
+.form > .strip-presses > block-row {
+    @include press-row;
+}
+
+.form-field > row.choice-track {
+    flex-wrap: nowrap;
+
+    @include choice-track(toggle);
+}
+
+.form-field > .segmented:not(.format):not(.segmented-table),
+.form > .segmented.form-wide {
+    gap: $padding-xs;
+    box-shadow: none;
+
+    > :is(.btn, .input-text) {
+        @include soft-field;
+
+        border-radius: 0;
+    }
+
+    > :is(.btn, .input-text):first-child {
+        border-radius: $border-radius-lg 0 0 $border-radius-lg;
+    }
+
+    > :is(.btn, .input-text):last-child {
+        border-radius: 0 $border-radius-lg $border-radius-lg 0;
+    }
+
+    > .btn {
+        width: $soft-control-height;
+        min-width: $soft-control-height;
+        padding: 0;
+    }
+
+    > .btn.value-select {
+        width: auto;
+        padding: 0 $padding + $padding-xs;
+    }
+
+    > .btn:not(.disabled):hover {
+        background: $raised-high-color;
+    }
+
+    > .btn.disabled {
+        opacity: 1;
+        color: $hint-color;
+
+        --icon-color: #{$hint-color};
+    }
+}
+
+.form-field:has(> span.form-label + .form-value) > .form-value {
+    font-weight: 500;
 }
 
 .form > .form-hint,
@@ -265,20 +461,14 @@ input[type='range']::-moz-range-thumb {
 }
 
 .form-heading {
-    font-size: $text-sm;
-    font-weight: bold;
-    color: $heading-color;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-
-    padding-bottom: $padding-xs;
-    border-bottom: 1px solid $border-color;
+    @include section-label;
+    @include helped;
 
     &:not(:first-child) {
-        margin-top: $padding;
+        margin-top: $padding-xl;
+        padding-top: $padding-lg + $padding-xs;
+        box-shadow: inset 0 $ring-width 0 0 $border-color;
     }
-
-    @include helped;
 }
 
 .form-rule {
@@ -370,15 +560,16 @@ input[type='range']::-moz-range-thumb {
 }
 
 .form-range-value {
-    min-width: 5em;
+    min-width: 4em;
     text-align: right;
-    font-weight: bold;
+    font-size: $font-size-menu;
+    font-weight: 500;
 
     &.clickable {
         @include bare-button;
 
         text-align: right;
-        font-weight: bold;
+        font-weight: 500;
     }
 }
 
@@ -464,6 +655,35 @@ inline-toggle {
     align-items: stretch;
 }
 
+.form .segmented.format {
+    gap: 0;
+    padding: $padding 0;
+    border-radius: $border-radius-xl;
+    background: $sunken-color;
+
+    > .format-field {
+        padding: 0 $padding + $padding-xs;
+        gap: $padding-xs;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+
+        + .format-field {
+            box-shadow: inset $ring-width 0 0 0 $border-color;
+        }
+
+        .form-hint {
+            font-size: 11px;
+            letter-spacing: 0.04em;
+        }
+
+        .form-value {
+            font-size: $font-size-menu;
+            font-weight: 500;
+        }
+    }
+}
+
 .format-field {
     display: flex;
     flex: 1 1 0;
@@ -493,9 +713,60 @@ inline-toggle {
 
 }
 
-icon.form-switch-icon {
+.form-switch:not(.form-switch-check) {
+    gap: $padding + $padding-xs;
+    min-height: $soft-control-height - 2 * $padding-xs;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+    color: $hint-color;
+    font-size: $font-size-menu;
+
+    &:not(.disabled):hover {
+        background: transparent;
+    }
+
+    &.active {
+        background: transparent;
+        color: $text-color;
+    }
+}
+
+$switch-track-width: 30px;
+$switch-track-height: 18px;
+$switch-knob: 12px;
+
+.switch-track {
+    position: relative;
     flex: 0 0 auto;
-    height: 1em;
+    width: $switch-track-width;
+    height: $switch-track-height;
+    border-radius: $switch-track-height * 0.5;
+    background: $sunken-color;
+
+    @include ring($border-color);
+
+    &::after {
+        content: '';
+        position: absolute;
+        top: ($switch-track-height - $switch-knob) * 0.5;
+        left: ($switch-track-height - $switch-knob) * 0.5;
+        width: $switch-knob;
+        height: $switch-knob;
+        border-radius: 50%;
+        background: $hint-color;
+        transition: transform $transition-fast;
+    }
+
+    .form-switch.active > & {
+        background: $primary-color;
+        box-shadow: none;
+
+        &::after {
+            background: $light-color;
+            transform: translateX($switch-track-width - $switch-track-height);
+        }
+    }
 }
 
 .form-switch-check {

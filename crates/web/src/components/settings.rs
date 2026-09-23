@@ -1601,26 +1601,13 @@ impl Settings {
 
         let unbound = udp_on && self.global.server().borrow().datagrams.is_none();
 
-        let datagrams = {
-            let toggle = link.callback(move |_: MouseEvent| Msg::SetDatagrams(!udp_on));
-
-            self.field(
-                "peers-udp",
-                "peers-udp-hint",
-                html! {
-                    <row class="form-reading-row wrap center gap-sm">
-                        <Toggle
-                            class="btn"
-                            test="peers-udp"
-                            pressed={udp_on}
-                            onclick={toggle}
-                        >
-                            {self.l10n.text("peers-udp")}
-                        </Toggle>
-                    </row>
-                },
-            )
-        };
+        let datagrams = self.field(
+            "peers-udp",
+            "peers-udp-hint",
+            html! {
+                <Switch on={udp_on} test="peers-udp" onchange={link.callback(Msg::SetDatagrams)} />
+            },
+        );
 
         let datagram_port = {
             let showing = mine
@@ -2089,14 +2076,7 @@ impl Settings {
                 "server-satellite",
                 "server-satellite-hint",
                 html! {
-                    <Toggle
-                        class="btn"
-                        test="server-satellite"
-                        pressed={on}
-                        onclick={link.callback(move |_: MouseEvent| Msg::SetSatellite(!on))}
-                    >
-                        {self.l10n.text("server-satellite")}
-                    </Toggle>
+                    <Switch {on} test="server-satellite" onchange={link.callback(Msg::SetSatellite)} />
                 },
             )
         };
@@ -3259,13 +3239,15 @@ fn db_range(test: &'static str, min: i32, max: i32, value: i32, on_change: Callb
     });
 
     let label = format!("{value} dB");
+    let fill = f64::from(value - min) / f64::from((max - min).max(1)) * 100.0;
 
     html! {
         <row class="center gap-lg">
             <input
-                class="form-range-input"
+                class="form-range-input bipolar"
                 type="range"
                 data-test={test}
+                style={format!("--range-from:0%;--range-to:{fill:.2}%")}
                 min={min.to_string()}
                 max={max.to_string()}
                 value={value.to_string()}

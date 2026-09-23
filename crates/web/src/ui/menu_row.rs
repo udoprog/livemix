@@ -17,6 +17,7 @@ pub(crate) struct MenuRow {
     busy: bool,
     active: bool,
     pressed: Option<bool>,
+    chosen: Option<bool>,
     danger: bool,
     opens: bool,
     anchor: Option<NodeRef>,
@@ -52,6 +53,7 @@ impl MenuRow {
             busy: false,
             active: false,
             pressed: None,
+            chosen: None,
             danger: false,
             opens: false,
             anchor: None,
@@ -92,6 +94,14 @@ impl MenuRow {
         self
     }
 
+    /// **A row that is one answer of several.** Lit when it is the answer in
+    /// force, with a radio mark so a reader sees the rows are alternatives.
+    pub(crate) fn choice(mut self, chosen: bool) -> Self {
+        self.active = chosen;
+        self.chosen = Some(chosen);
+        self
+    }
+
     /// The one press in a menu that cannot be pressed again to undo it. It is
     /// said in the colour rather than as a fill, this still being a row of a
     /// list; see `menu-item.danger`.
@@ -124,6 +134,7 @@ impl MenuRow {
             busy,
             active,
             pressed,
+            chosen,
             danger,
             opens,
             anchor,
@@ -147,7 +158,16 @@ impl MenuRow {
                     aria-hidden="true"
                 />
                 if let Some(label) = label {
-                    <span>{label}</span>
+                    <span class="fill">{label}</span>
+                }
+                if let Some(on) = pressed {
+                    <span class="switch-box menu-switch" aria-hidden="true">
+                        if on {
+                            <icon name="check" class="switch-check-icon" />
+                        }
+                    </span>
+                } else if chosen.is_some() {
+                    <span class="switch-box menu-switch menu-radio" aria-hidden="true" />
                 }
             </MenuItem>
         }

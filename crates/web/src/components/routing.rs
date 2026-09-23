@@ -3318,7 +3318,7 @@ impl Routing {
                 <div class="matrix-filter-set">
                     {for RoutingOrigin::ALL.into_iter().map(&origin)}
                 </div>
-                <div class="matrix-filter-set matrix-filter-set-external">
+                <div class="matrix-filter-set">
                     <span class="matrix-filter-set-name">
                         {self.l10n.text("routing-show-devices-short")}
                     </span>

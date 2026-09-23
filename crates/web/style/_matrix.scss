@@ -23,18 +23,20 @@
 }
 
 .matrix-filter-group-name {
-    min-width: 2.5em;
+    min-width: 3em;
 
     color: $hint-color;
-    font-weight: bold;
+    font-size: 12px;
+    font-weight: 600;
     white-space: nowrap;
     user-select: none;
 }
 
 .matrix-filter-set-name {
-    padding-inline: $padding-xs;
+    padding-inline: $padding ($padding + $padding-xs);
     color: $hint-color;
-    font-weight: bold;
+    font-size: 12px;
+    font-weight: 600;
     white-space: nowrap;
     user-select: none;
 }
@@ -114,11 +116,22 @@ line-meter.run-meter-line {
 
 .name.run-drift {
     display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
     white-space: nowrap;
 
     --drift: min(0px, calc(var(--name-max) - 100%));
 
-    animation: name-drift 12s ease-in-out infinite alternate;
+    @media (prefers-reduced-motion: no-preference) {
+        .head-name:hover > &,
+        .matrix-cell:hover & {
+            max-width: none;
+            overflow: visible;
+            animation: name-drift 12s ease-in-out infinite alternate;
+        }
+    }
 }
 
 .run-drift-x {
@@ -127,12 +140,6 @@ line-meter.run-meter-line {
 
 .run-drift-y {
     --drift-y: calc(-1 * var(--drift));
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .name.run-drift {
-        animation: none;
-    }
 }
 
 .matrix-cell .meter,
@@ -158,8 +165,11 @@ line-meter.run-meter-line {
     padding-inline-end: calc(1em + #{$padding * 2});
 }
 
-.matrix-filter-bar {
+.filter-bar.matrix-filter-bar {
+    gap: $padding;
     margin-inline: auto;
+    background: transparent;
+    box-shadow: none;
 }
 
 .matrix-filter-set {
@@ -169,13 +179,9 @@ line-meter.run-meter-line {
     align-items: center;
     gap: $padding-xs;
 
-    padding: $padding-sm;
-    border-radius: $border-radius;
-}
-
-.matrix-filter-set-external {
-    background-color: theme.sink($background-color, 34%);
-    box-shadow: inset 0 0 0 1px theme.fade($border-color, 65%);
+    padding: $padding-xs;
+    border-radius: $border-radius-xl;
+    background: $sunken-color;
 }
 
 .matrix-filter.unreachable {
@@ -183,7 +189,7 @@ line-meter.run-meter-line {
 }
 
 icon.matrix-filter-icon {
-    height: 1em;
+    height: 13px;
     --icon-color: currentColor;
 }
 
@@ -226,30 +232,31 @@ icon.matrix-filter-effect-icon {
     flex: 0 0 auto;
     gap: $padding-xs;
 
-    @include control-height($property: min-height);
-
-    padding: 0 $padding;
-    border-radius: $border-radius-sm;
-    background: $input-background-color;
+    height: $soft-control-height - 2 * $padding-xs;
+    padding: 0 $padding-lg;
+    border-radius: $border-radius-lg;
+    background: transparent;
     color: $hint-color;
+    font-size: $font-size-menu;
+    font-weight: 500;
     cursor: pointer;
     user-select: none;
     opacity: 0.6;
 
     &:hover {
         background: $raised-color;
+        color: $text-color;
         opacity: 1;
     }
 
     &.active {
-        @include lit;
+        @include soft-lit;
 
         opacity: 1;
     }
 
     &.matrix-filter-act {
-        @include square-control;
-
+        width: $soft-control-height - 2 * $padding-xs;
         padding: 0;
     }
 
@@ -529,8 +536,34 @@ icon.matrix-filter-effect-icon {
         --icon-color: #{$primary-color};
     }
 
-    &.off icon {
-        --icon-color: #{$hint-color};
+    &.off {
+        position: relative;
+
+        icon {
+            --icon-color: #{$hint-color};
+            opacity: 0;
+            transition: opacity $transition-fast;
+        }
+
+        &::before {
+            content: '';
+            position: absolute;
+            width: 4px;
+            height: 4px;
+            border-radius: 50%;
+            background: theme.alpha($hint-color, 45%);
+        }
+
+        &:hover,
+        &:focus-visible {
+            icon {
+                opacity: 1;
+            }
+
+            &::before {
+                display: none;
+            }
+        }
     }
 
     &.off:hover icon {

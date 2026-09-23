@@ -199,11 +199,8 @@ menu-label {
 
     margin-top: $padding;
     padding: $padding-lg ($padding + $padding-xs) $padding-sm;
-    color: $hint-color;
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    font-variant-caps: all-small-caps;
+    @include section-label;
+
     box-shadow: inset 0 $ring-width 0 0 $border-color;
 }
 
@@ -386,4 +383,112 @@ menu-item.menu-form {
     display: flex;
     flex-direction: column;
     gap: $text-gap-sm;
+}
+
+menu-item > .menu-switch {
+    margin-inline-start: auto;
+    font-size: 0.9em;
+}
+
+menu-item.active:has(> .menu-switch) {
+    font-weight: normal;
+}
+
+menu-item.active > .menu-switch {
+    @include lit;
+
+    --switch-edge: transparent;
+}
+
+.menu-radio {
+    border-radius: 50%;
+    background: transparent;
+
+    --switch-edge: #{$hint-color};
+}
+
+menu-item.active > .menu-radio {
+    background: radial-gradient(circle, #{$primary-color} 0 30%, transparent 36%);
+
+    --switch-edge: #{$primary-color};
+}
+
+menu > .segmented-table {
+    row-gap: 0;
+    column-gap: $padding-lg + $padding-xs;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+}
+
+menu toggle.segmented-row {
+    column-gap: $padding-lg + $padding-xs;
+    min-height: 28px;
+    padding: 0 ($padding + $padding-xs);
+    border-radius: $border-radius-md;
+    background: transparent;
+    box-shadow: none;
+    color: $text-color;
+    font-size: $font-size-menu;
+    font-weight: normal;
+
+    &:not(.active):hover {
+        background: $raised-high-color;
+    }
+
+    &.active {
+        @include soft-lit;
+    }
+
+    .choice-lead {
+        padding: 0;
+        border: 0;
+        color: $hint-color;
+        font-size: 12px;
+    }
+
+    &.active .choice-lead {
+        color: inherit;
+        opacity: 0.75;
+    }
+}
+
+menu .address-custom {
+    column-gap: $padding-lg + $padding-xs;
+    margin-top: $padding;
+    padding: ($padding + $padding-xs) 0 $padding-xs;
+    box-shadow: inset 0 $ring-width 0 0 $border-color;
+
+    > toggle {
+        justify-content: flex-start;
+        min-height: 28px;
+        padding: 0 ($padding + $padding-xs);
+        border-radius: $border-radius-md;
+        background: transparent;
+        box-shadow: none;
+        color: $hint-color;
+        font-size: $font-size-menu;
+
+        &:not(.active):hover {
+            background: $raised-high-color;
+            color: $text-color;
+        }
+
+        &.active {
+            @include soft-lit;
+        }
+    }
+
+    > .input-text {
+        height: 28px;
+        min-height: 28px;
+        border-radius: $border-radius-md;
+        background: $raised-color;
+        box-shadow: none;
+        font-size: $font-size-menu;
+
+        &:focus {
+            @include ring($primary-color);
+        }
+    }
 }

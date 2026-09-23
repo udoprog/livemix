@@ -32,6 +32,8 @@
 .raw-table .entity-name {
     max-width: 100%;
     overflow-wrap: anywhere;
+    font-size: 12px;
+    color: $text-color;
 }
 
 .form.narrow .entity-table,
@@ -170,23 +172,29 @@
 .entity-input {
     width: 100%;
     min-width: 0;
-    padding: $padding-sm $padding;
-    border-radius: $border-radius-sm;
-    background: transparent;
-    color: $text-color;
+    padding: $padding-sm ($padding + $padding-xs);
+    border: 0;
+    border-radius: $border-radius-lg;
+    background: $sunken-color;
+    color: $hint-color;
     font-family: $monospace-font;
-    font-size: $text-sm;
+    font-size: 12px;
 
     @include ring(var(--entity-edge, transparent));
 
+    &:is(input) {
+        height: 28px;
+    }
+
     &:hover {
-        background: $hover-background-color;
+        background: $raised-color;
     }
 
     &:focus {
         outline: none;
-        background: $hover-background-color;
-        --entity-edge: #{$border-color};
+        background: $sunken-color;
+        color: $text-color;
+        --entity-edge: #{$primary-color};
     }
 
     &:focus-visible {
@@ -238,5 +246,13 @@
 
     > line-meter {
         width: 100%;
+    }
+}
+
+.raw-table .entity-action {
+    opacity: 0.7;
+
+    &:hover {
+        opacity: 1;
     }
 }

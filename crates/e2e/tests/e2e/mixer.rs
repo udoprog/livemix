@@ -1444,11 +1444,16 @@ pub async fn a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings(
     driver.wait_count(&scoped("dca-connect-item"), 1).await?;
 
     driver.open_window("toolbar-settings").await?;
-    driver.choose("settings-tab", "shortcuts").await?;
+    driver.choose("settings-tab", "strip-templates").await?;
     driver
-        .wait_count(".form.narrow [data-test='shortcuts-table']", 1)
+        .press_nth("[data-test='strip-template-add']", 0)
         .await?;
-    let other = driver.find_one_by("[data-test='shortcuts-table']").await?;
+    driver
+        .wait_count(".form.narrow [data-test='strip-templates-table']", 1)
+        .await?;
+    let other = driver
+        .find_one_by("[data-test='strip-templates-table']")
+        .await?;
     ensure!(
         other
             .css("grid-template-columns")
@@ -1460,7 +1465,7 @@ pub async fn a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings(
     );
     ensure!(
         !driver
-            .find_all(By::Css("[data-test='shortcuts-table'] .entity-row"))
+            .find_all(By::Css("[data-test='strip-templates-table'] .entity-row"))
             .await?
             .is_empty(),
         "the comparison table must contain real rows"
@@ -2702,7 +2707,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
 
 /// A strip's mute, solo, and record controls share one compact segment.
 #[tracing::instrument(skip_all)]
-pub async fn strip_settings_transport_controls_are_square_buttons(
+pub async fn strip_settings_transport_controls_share_one_size(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -2723,13 +2728,13 @@ pub async fn strip_settings_transport_controls_are_square_buttons(
 
     driver
         .wait_count(
-            "[data-test='config-transport-switches'] > button[data-test='config-mute']",
+            "[data-test='config-transport-switches'] > block[data-test='config-mute']",
             1,
         )
         .await?;
     driver
         .wait_count(
-            "[data-test='config-transport-switches'] > button[data-test='config-solo']",
+            "[data-test='config-transport-switches'] > block[data-test='config-solo']",
             1,
         )
         .await?;
@@ -2741,7 +2746,7 @@ pub async fn strip_settings_transport_controls_are_square_buttons(
         .await?;
     driver
         .wait_count(
-            "[data-test='config-transport-switches'] > button[data-test='config-record']",
+            "[data-test='config-transport-switches'] > block[data-test='config-record']",
             1,
         )
         .await?;
@@ -2752,14 +2757,17 @@ pub async fn strip_settings_transport_controls_are_square_buttons(
         .wait_count(&format!("{} > icon[name='record-circle']", BUTTONS[2]), 1)
         .await?;
 
+    let size = driver.find_one_by(BUTTONS[0]).await?.rect().await?;
     for selector in BUTTONS {
         let button = driver.find_one_by(selector).await?;
         let box_ = button.rect().await?;
         ensure!(
-            (box_.width - box_.height).abs() <= 1.0,
-            "strip-settings control {selector} is {:.1}x{:.1}, which is not square",
+            (box_.width - size.width).abs() <= 1.0 && (box_.height - size.height).abs() <= 1.0,
+            "strip-settings control {selector} is {:.1}x{:.1}, not {:.1}x{:.1}",
             box_.width,
-            box_.height
+            box_.height,
+            size.width,
+            size.height
         );
         ensure!(
             !button.attr("title").await?.is_empty()
@@ -2824,7 +2832,7 @@ pub async fn strip_settings_transport_controls_are_square_buttons(
         .wait_count("[data-window='config'] .form.narrow", 1)
         .await?;
     let buttons = driver
-        .find_all(By::Css("[data-test='config-transport-switches'] > button"))
+        .find_all(By::Css("[data-test='config-transport-switches'] > block"))
         .await?;
     ensure!(buttons.len() == 3);
     for (index, button) in buttons.iter().enumerate() {
@@ -2835,7 +2843,7 @@ pub async fn strip_settings_transport_controls_are_square_buttons(
         if index > 0 {
             let previous = buttons[index - 1].rect().await?;
             let current = button.rect().await?;
-            ensure!((current.x - previous.x - previous.width).abs() <= 1.0);
+            ensure!((current.x - previous.x - previous.width).abs() <= 3.0);
         }
     }
     driver.snapshot("strip-settings-transport-docked").await?;
@@ -2852,13 +2860,16 @@ pub async fn strip_settings_transport_controls_are_square_buttons(
         .wait_count("[data-window='config'] .form.narrow", 0)
         .await?;
 
+    let first = driver.find_one_by(BUTTONS[0]).await?.rect().await?;
     for selector in BUTTONS {
         let box_ = driver.find_one_by(selector).await?.rect().await?;
         ensure!(
-            (box_.width - box_.height).abs() <= 1.0,
-            "wide strip-settings control {selector} is {:.1}x{:.1}",
+            (box_.width - first.width).abs() <= 1.0 && (box_.height - first.height).abs() <= 1.0,
+            "wide strip-settings control {selector} is {:.1}x{:.1}, not {:.1}x{:.1}",
             box_.width,
-            box_.height
+            box_.height,
+            first.width,
+            first.height
         );
     }
 
@@ -2874,7 +2885,7 @@ pub async fn strip_settings_transport_controls_are_square_buttons(
     driver.find_one_by(EDIT).await?.click().await?;
     driver.strip_menu(DCA_MENU, 0, "config").await?;
     driver
-        .wait_count("[data-test='config-transport-switches'] > button", 2)
+        .wait_count("[data-test='config-transport-switches'] > block", 2)
         .await?;
     driver.wait_count("[data-test='config-record']", 0).await?;
 

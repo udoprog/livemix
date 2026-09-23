@@ -83,7 +83,25 @@ pub(crate) enum Act {
     WheelAcross,
 }
 
+/// The mouse button an act is made with, lit on its glyph.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Button {
+    Left,
+    Right,
+    Wheel,
+}
+
 impl Act {
+    /// The button, or nothing for an act made on the keyboard.
+    fn button(self) -> Option<Button> {
+        match self {
+            Self::Key(_) | Self::Letter(_) => None,
+            Self::Press | Self::DoublePress | Self::Drag => Some(Button::Left),
+            Self::RightPress => Some(Button::Right),
+            Self::MiddlePress | Self::Wheel | Self::WheelAcross => Some(Button::Wheel),
+        }
+    }
+
     fn spell(self, l10n: &L10n) -> AttrValue {
         match self {
             Self::Key(key) => l10n.text(key),
@@ -176,6 +194,48 @@ impl Chord {
         }
 
         out
+    }
+
+    /// The chord drawn as keys and mouse presses.
+    fn view(&self, l10n: &L10n) -> Html {
+        let act = match self.act.button() {
+            Some(button) => html! {
+                <span class="mouse-act">
+                    {mouse_glyph(button)}
+                    <span>{self.act.spell(l10n)}</span>
+                </span>
+            },
+            None => html! { <kbd class="key">{self.act.spell(l10n)}</kbd> },
+        };
+
+        html! {
+            <span class="chord">
+                {for self.held.iter().map(|held| html! { <kbd class="key">{l10n.text(held.label())}</kbd> })}
+                {act}
+                if let Some(on) = self.on.spell(l10n) {
+                    <span class="chord-on">{on}</span>
+                }
+            </span>
+        }
+    }
+}
+
+/// A mouse outline with the button the act is made with lit.
+fn mouse_glyph(button: Button) -> Html {
+    let lit = match button {
+        Button::Left => html! { <path class="mouse-lit" d="M6 1.6A4.4 4.4 0 0 0 1.6 6H6z" /> },
+        Button::Right => html! { <path class="mouse-lit" d="M6 1.6A4.4 4.4 0 0 1 10.4 6H6z" /> },
+        Button::Wheel => {
+            html! { <rect class="mouse-lit" x="5.1" y="2.6" width="1.8" height="3" rx="0.9" /> }
+        }
+    };
+
+    html! {
+        <svg class="mouse-glyph" viewBox="0 0 12 16" aria-hidden="true">
+            <rect class="mouse-body" x="1" y="1" width="10" height="14" rx="5" />
+            <path class="mouse-body" d="M6 1v5M1 6h10" />
+            {lit}
+        </svg>
     }
 }
 
@@ -593,7 +653,7 @@ pub(crate) struct Props {
 /// spelled in the desk's own language are both found.
 struct Row {
     description: AttrValue,
-    chords: String,
+    chords: Html,
     hay: String,
 }
 
@@ -639,14 +699,30 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
             .map(|binding| {
                 let description = l10n.text(binding.description);
 
-                let chords = binding
+                let spelled = binding
                     .chords
                     .iter()
                     .map(|chord| chord.spell(&l10n))
                     .collect::<Vec<_>>()
                     .join(", ");
 
-                let hay = format!("{description}\u{1}{chords}\u{1}{group}").to_lowercase();
+                let hay = format!("{description}\u{1}{spelled}\u{1}{group}").to_lowercase();
+
+                let chords = binding
+                    .chords
+                    .iter()
+                    .enumerate()
+                    .map(|(n, chord)| {
+                        html! {
+                            <>
+                                if n > 0 {
+                                    <span class="chord-or">{l10n.text("shortcuts-or")}</span>
+                                }
+                                {chord.view(&l10n)}
+                            </>
+                        }
+                    })
+                    .collect::<Html>();
 
                 Row {
                     description,
@@ -711,6 +787,7 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
             </span>
 
             <EntityTable
+                class="shortcuts-table"
                 test="shortcuts-table"
                 columns="minmax(0, 1fr) auto"
                 empty={nothing.then(|| l10n.text("shortcuts-none"))}

@@ -46,7 +46,6 @@ const SESSION_JOIN_OTHER: &str = ".session-join:not(.active)";
 /// `background-color` is the colour it is actually drawn in.
 const SESSION_CONFIGURE: &str = "[data-test='session-configure']";
 const CONFIGURE_GLYPH: &str = "[data-test='session-configure'] icon";
-const SELECT_GLYPH: &str = "[data-test='session-select'] icon[name='rectangle-stack']";
 
 /// The same button, but read off a row that is not the session being looked
 /// through -- the one way to open the session window on a subject other than
@@ -627,18 +626,6 @@ pub async fn a_session_wears_its_colour_down_to_its_glyphs(
     ensure!(
         glyph_colour == worn,
         "the settings glyph is drawn in {glyph_colour} where the session is {worn}"
-    );
-
-    // The toolbar button is the other place a session is worn rather than named.
-    let button = driver.find_one_by(SESSION_SELECT).await?;
-    let button_colour = driver.computed(&button, "", "color").await?;
-
-    let stack = driver.find_one_by(SELECT_GLYPH).await?;
-    let stack_colour = driver.computed(&stack, "", "background-color").await?;
-
-    ensure!(
-        stack_colour == button_colour,
-        "the picker's glyph is drawn in {stack_colour} where the picker is {button_colour}"
     );
 
     Ok(())

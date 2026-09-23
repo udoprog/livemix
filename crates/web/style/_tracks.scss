@@ -352,6 +352,10 @@
         min-width: 0;
     }
 
+    > block-row.segmented {
+        @include press-row;
+    }
+
     > .rotary {
         flex: 0 0 auto;
     }
@@ -1038,36 +1042,41 @@ $velocity-lane: clamp(20px, 30%, 48px);
 
 .tracks-playback {
     align-items: center;
-    gap: $padding-sm;
+    gap: $padding;
     min-width: 0;
 
     > icon {
-        width: 22px;
-        height: 22px;
+        width: 12px;
+        height: 12px;
+        --icon-color: #{$hint-color};
     }
 
     > .track-playback {
         flex: 1;
+        gap: $padding-xs;
+        box-shadow: none;
     }
 
-    .value-select {
-        height: 28px;
-        padding: 0 ($padding + $padding-xs);
-        border-radius: $border-radius-md;
-        background: $input-background-color;
-        box-shadow: none;
-        font-size: 13px;
-    }
+    .btn {
+        @include soft-field;
 
-    .btn:not(.value-select) {
-        width: 28px;
-        height: 28px;
-        border-radius: $border-radius-md;
-        background: transparent;
-        box-shadow: none;
+        height: 26px;
+        min-height: 26px;
+        font-size: 12px;
 
         &:hover {
             background: $raised-high-color;
         }
+    }
+
+    .value-select {
+        padding: 0 ($padding + $padding-xs);
+        border-radius: $border-radius-lg 0 0 $border-radius-lg;
+    }
+
+    .btn:not(.value-select) {
+        width: 26px;
+        padding: 0;
+        border-radius: 0 $border-radius-lg $border-radius-lg 0;
     }
 }

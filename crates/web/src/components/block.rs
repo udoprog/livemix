@@ -22,6 +22,7 @@ pub(crate) struct Block {
     anchor: Option<NodeRef>,
     extra: Option<&'static str>,
     fill: bool,
+    named: bool,
     address: Option<ControlAddress>,
     learning: bool,
 }
@@ -46,6 +47,7 @@ impl Block {
             anchor: None,
             extra: None,
             fill: false,
+            named: false,
             address: None,
         }
     }
@@ -95,6 +97,13 @@ impl Block {
     }
 
     /// Take whatever the row has left over rather than an equal share of it.
+    /// Use the title as the accessible name, for a block whose visible body
+    /// is an abbreviation such as "M".
+    pub(crate) fn named(mut self) -> Self {
+        self.named = true;
+        self
+    }
+
     pub(crate) fn fill(mut self) -> Self {
         self.fill = true;
         self
@@ -122,6 +131,7 @@ impl Block {
             anchor,
             extra,
             fill,
+            named,
             address,
             learning,
         } = self;
@@ -153,6 +163,7 @@ impl Block {
                 tabindex={pressable.then_some("0")}
                 aria-pressed={toggle.then(|| said(active))}
                 aria-disabled={unavailable.then(|| said(true))}
+                aria-label={named.then(|| title.clone())}
                 {title}
                 {onclick}
                 {onkeydown}

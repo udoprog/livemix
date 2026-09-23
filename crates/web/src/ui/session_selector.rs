@@ -193,7 +193,6 @@ impl Component for SessionSelector {
                     data-test="session-select"
                     onclick={ctx.link().callback(|_: MouseEvent| Msg::Toggle(true))}
                 >
-                    <icon name="rectangle-stack" />
                     <span class="session-name">
                         {joined
                             .map(name)
@@ -218,7 +217,6 @@ impl Component for SessionSelector {
 
                         <menu-group>
                             <MenuItem
-                                class="session-add"
                                 title={self.l10n.text("session-add-hint")}
                                 test="session-add"
                                 onclick={ctx.link().callback(|_: MouseEvent| Msg::Add)}

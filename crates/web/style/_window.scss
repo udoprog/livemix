@@ -187,11 +187,17 @@
 }
 
 .window-title-lone {
-    flex: 1 1 auto;
-    gap: $text-gap-sm;
+    flex: 0 1 auto;
+    align-self: stretch;
+    gap: $padding;
+    min-width: 0;
+    padding: 0 $padding-lg;
+    box-shadow: inset 0 (-2px) 0 0 $primary-color;
 
-    height: $bar-control;
-    padding: 0 $padding;
+    .window-title-text {
+        flex: 0 1 auto;
+        color: $light-text-color;
+    }
 }
 
 .window-title-text {

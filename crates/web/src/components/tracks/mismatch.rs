@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::components::Block;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Boundary {
     Take,
@@ -14,12 +16,17 @@ pub(crate) struct Props {
     pub(crate) to: usize,
     pub(crate) fold: api::Fold,
     pub(crate) onchange: Callback<api::Fold>,
+    /// Drawn as a row of a settings form rather than of a menu.
+    #[prop_or_default]
+    pub(crate) form: bool,
 }
 
 pub(crate) fn audio_mismatch(from: usize, to: usize) -> bool {
     from != 0 && to != 0 && from != to
 }
 
+/// **Whether a track plays across a channel mismatch.** Silence, or summing
+/// down or spreading across, whichever way the widths differ.
 #[function_component]
 pub(crate) fn MismatchPolicy(props: &Props) -> Html {
     let l10n = crate::ctx::use_ctx::<L10n>();
@@ -62,15 +69,53 @@ pub(crate) fn MismatchPolicy(props: &Props) -> Html {
             "arrows-pointing-out",
         )
     };
+    let message = l10n.msg(
+        message,
+        &args([
+            ("take", props.from.to_string()),
+            ("track", props.to.to_string()),
+        ]),
+    );
+
     let choose = |fold| {
         let onchange = props.onchange.clone();
         Callback::from(move |_: MouseEvent| onchange.emit(fold))
     };
+
+    if props.form {
+        let refuse = Block::new("choice", refuse, l10n.text("tracks-fold-refuse"))
+            .icon("no-symbol")
+            .body(html! { <span>{l10n.text("tracks-fold-refuse-label")}</span> })
+            .pressed(props.fold == api::Fold::Refuse)
+            .onclick(choose(api::Fold::Refuse));
+        let natural = Block::new("choice", natural, l10n.text(title))
+            .icon(icon)
+            .body(html! { <span>{l10n.text(label)}</span> })
+            .pressed(props.fold == api::Fold::Natural)
+            .onclick(choose(api::Fold::Natural));
+
+        return html! {
+            <div class="form-field" data-test="track-mismatch-policy" data-boundary={boundary}>
+                <column class="gap-sm">
+                    <span class="form-hint">{message}</span>
+                    <block-row class="segmented choice-bar">
+                        {refuse.render()}
+                        {natural.render()}
+                    </block-row>
+                </column>
+            </div>
+        };
+    }
+
     html! {
         <menu-group data-test="track-mismatch-policy" data-boundary={boundary}>
-            <menu-note data-test={note}>{l10n.msg(message, &args([("take", props.from.to_string()), ("track", props.to.to_string())]))}</menu-note>
-            {menu_item("remove", refuse, l10n.text("tracks-fold-refuse").to_string(), l10n.text("tracks-fold-refuse-label").to_string(), html! { <icon name="no-symbol" /> }, Some(props.fold == api::Fold::Refuse), choose(api::Fold::Refuse))}
-            {menu_item("source", natural, l10n.text(title).to_string(), l10n.text(label).to_string(), html! { <icon name={icon} /> }, Some(props.fold == api::Fold::Natural), choose(api::Fold::Natural))}
+            <menu-note data-test={note}>{message}</menu-note>
+            {MenuRow::new(refuse, "no-symbol", l10n.text("tracks-fold-refuse"), l10n.text("tracks-fold-refuse-label"), choose(api::Fold::Refuse))
+                .choice(props.fold == api::Fold::Refuse)
+                .render()}
+            {MenuRow::new(natural, icon, l10n.text(title), l10n.text(label), choose(api::Fold::Natural))
+                .choice(props.fold == api::Fold::Natural)
+                .render()}
         </menu-group>
     }
 }

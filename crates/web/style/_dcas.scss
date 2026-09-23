@@ -59,7 +59,12 @@
 }
 
 .port-token {
-    @include lit;
+    background: $raised-color;
+    color: $text-color;
+    font-size: $font-size-menu;
+    font-weight: 500;
+    padding: $padding-xs ($padding + $padding-xs);
+    border-radius: $border-radius-md;
 }
 
 .bus-token {
