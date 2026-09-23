@@ -978,19 +978,17 @@ static VOICE: PluginDescriptor = PluginDescriptor {
 
 /// Parameter indices and layout for the pitch shifter.
 pub mod pitch {
-    /// [`TWELVE_TET`] and [`HERTZ`] multiply every partial by one ratio, expressed
-    /// as an interval or as detuning from the current fundamental. [`FREQUENCY`]
-    /// adds the same hertz to each partial, producing inharmonic output.
     pub static MODES: &[&str] = &["12-TET", "Hertz", "Frequency"];
 
     pub const TWELVE_TET: usize = 0;
     pub const HERTZ: usize = 1;
     pub const FREQUENCY: usize = 2;
 
-    /// **Whether a mode shifts by multiplying**, which is the delay line, as
-    /// against adding, which is the pair of all-pass chains. The two are
-    /// unrelated signal paths and crossing between them is a dip; moving between
-    /// two modes on the same side of this is not.
+    /// [`TWELVE_TET`] and [`HERTZ`] multiply every partial by one ratio, expressed
+    /// as an interval or as detuning from the current fundamental. [`FREQUENCY`]
+    /// adds the same hertz to each partial, producing inharmonic output.
+    /// Crossing between harmonic and additive paths uses a dip; changes within
+    /// the harmonic path do not.
     #[inline]
     pub fn is_harmonic(mode: usize) -> bool {
         matches!(mode, TWELVE_TET | HERTZ)

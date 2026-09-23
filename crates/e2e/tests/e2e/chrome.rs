@@ -699,9 +699,6 @@ async fn look(
     driver.set_window_size(DOCKED.0, DOCKED.1).await
 }
 
-/// No comparable content edge: routing starts with an empty matrix corner;
-/// surface removes body padding and centres its controls. Still measure their
-/// bands, omitting only the page-edge comparison.
 const NO_PAGE_EDGE: &[&str] = &["routing", "routing-narrowed", "surface"];
 
 /// How many rows are put back to the browser before a column is given up on.
@@ -721,6 +718,10 @@ const INK: i64 = 12;
 /// this guards against is `$padding-lg`, ten times either.
 const SLACK: i64 = 2;
 
+/// No comparable content edge: routing starts with an empty matrix corner;
+/// surface removes body padding and centres its controls. Still measure their
+/// bands, omitting only the page-edge comparison.
+///
 /// Compare rendered band and page insets to catch padding, margin, grid and
 /// child-position changes. Take the leftmost ink over all rows: a middle row
 /// may miss wrapped buttons or begin inside a strip rather than at its edge.
