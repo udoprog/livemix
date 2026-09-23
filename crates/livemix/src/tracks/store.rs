@@ -2982,6 +2982,67 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn take_mapping_follows_playback_layout_for_matching_refused_and_natural_widths()
+    -> anyhow::Result<()> {
+        for source_width in [1u8, 2] {
+            let mut rig = Rig::new()?;
+            let (id, mut capture, playback) = rig.lane()?;
+            let mut formats = stereo();
+            formats.capture.channels = source_width;
+            rig.shared.exchange().provision(id, formats);
+            if let Some(new) = rig.shared.exchange().claim_audio(id).capture {
+                capture = new;
+            }
+            rig.shared.shared().set_track_arm(id, true);
+            rig.rolling(true, true);
+            rig.store.begin().await?;
+            let samples = vec![0.5; 4800];
+            let channels = vec![samples.as_slice(); usize::from(source_width)];
+            assert!(capture.write(&channels, samples.len()));
+            rig.at(4800);
+            rig.store.work().await?;
+            rig.rolling(false, false);
+            rig.store.work().await?;
+            let mut playback = Some(playback);
+            for layout in [
+                api::TrackAudioLayout::Stereo,
+                api::TrackAudioLayout::Mono,
+                api::TrackAudioLayout::None,
+                api::TrackAudioLayout::Stereo,
+            ] {
+                rig.shared.shared().set_track_config(
+                    id,
+                    api::ConfigField::AudioLayout.key(),
+                    api::Value::i64(layout.to_stored()),
+                );
+                formats.playback.channels = layout.channels();
+                formats.playback.audio = layout.channels() != 0;
+                rig.shared.exchange().provision(id, formats);
+                if let Some(new) = rig.shared.exchange().claim_audio(id).playback {
+                    playback = Some(new);
+                }
+                if !formats.playback.audio {
+                    playback = None;
+                }
+                for fold in [api::Fold::Refuse, api::Fold::Natural] {
+                    rig.shared.shared().set_track_fold(id, fold);
+                    rig.seek(0);
+                    rig.rolling(true, false);
+                    rig.store.work().await?;
+                    let audible = playback.as_mut().is_some_and(Rig::heard);
+                    assert_eq!(
+                        audible,
+                        layout.channels() != 0
+                            && (layout.channels() == source_width || fold == api::Fold::Natural),
+                        "source {source_width}, layout {layout:?}, fold {fold:?}"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// **A take that does not fit where the lane is heard is refused, and
     /// folded once it is told to fold.**
     #[tokio::test]

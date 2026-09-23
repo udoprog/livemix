@@ -94,6 +94,7 @@ pub(crate) enum Msg {
     ReorderTrack(TrackId, i32),
     SetTrackTap(Insertion),
     SetTrackPlayback(Insertion),
+    SetTrackAudioLayout(api::TrackAudioLayout),
     SetTrackFeedPoint(Insertion),
     SetTrackFeed(Option<TrackTarget>),
     SetTrackCapture(api::TrackCapture),
@@ -475,6 +476,16 @@ impl Component for Config {
 
                 self.global
                     .set_track_tap(track_id, target, insertion, channels);
+                false
+            }
+            Msg::SetTrackAudioLayout(layout) => {
+                if let ConfigTarget::Track(track_id) = ctx.props().target {
+                    self.global.set_track_config(
+                        track_id,
+                        ConfigField::AudioLayout.key(),
+                        api::Value::i64(layout.to_stored()),
+                    );
+                }
                 false
             }
             Msg::SetTrackPlayback(insertion) => {
@@ -1267,6 +1278,24 @@ impl Component for Config {
             None
         }
         .map(|track| {
+            let audio_layout = self.setting(
+                "config-track-audio-layout",
+                self.l10n.text("config-track-audio-layout-hint"),
+                html! {
+                    <Select<api::TrackAudioLayout>
+                        current={track.audio_layout}
+                        options={vec![
+                            Choice::new(api::TrackAudioLayout::None, self.l10n.text("kind-none")).key("none"),
+                            Choice::new(api::TrackAudioLayout::Mono, self.l10n.text("kind-mono")).key("mono"),
+                            Choice::new(api::TrackAudioLayout::Stereo, self.l10n.text("kind-stereo")).key("stereo"),
+                        ]}
+                        prompt={self.l10n.text("config-track-audio-layout")}
+                        test="config-track-audio-layout"
+                        onchange={ctx.link().callback(Msg::SetTrackAudioLayout)} />
+                },
+                ctx.link().callback(|()| Msg::SetTrackAudioLayout(api::TrackAudioLayout::MISSING)),
+            );
+
             let fed = track.feed.is_some();
 
             let tap_usable = point_has_audio(&self.global, &track, Point::Tap);
@@ -1348,6 +1377,7 @@ impl Component for Config {
 
             html! {
                 <>
+                    {audio_layout}
                     {tap}
                     {playback}
                     {feed}

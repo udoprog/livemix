@@ -719,7 +719,7 @@ struct TakeTitle {
     len: u64,
     rate: f64,
     name: String,
-    mismatch: Option<(usize, usize, String)>,
+    mismatch: Option<(usize, usize)>,
     shadowed: bool,
     problem: Option<AttrValue>,
     title: AttrValue,

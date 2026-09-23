@@ -121,3 +121,32 @@ pub async fn a_track_is_renamed_and_reordered_from_its_settings(
 
     Ok(())
 }
+
+#[tracing::instrument(skip_all)]
+pub async fn track_audio_layout_is_changeable_and_survives_reload(
+    driver: &mut TestDriver,
+    _session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.find_one_by(SETTINGS).await?.click().await?;
+    const LAYOUT: &str = "[data-test='config-track-audio-layout']";
+    driver.wait_texts(LAYOUT, ["Stereo"]).await?;
+    for (choice, label) in [("mono", "Mono"), ("none", "None"), ("stereo", "Stereo")] {
+        driver.choose("config-track-audio-layout", choice).await?;
+        driver.wait_texts(LAYOUT, [label]).await?;
+        driver.reload().await?;
+        driver.wait_count(CONFIG_WINDOW, 1).await?;
+        driver.wait_texts(LAYOUT, [label]).await?;
+    }
+    let dock = driver.find_one_by(".window-dock-right").await?;
+    driver.set_style(&dock, "flex", "0 0 560px").await?;
+    driver.set_style(&dock, "width", "560px").await?;
+    driver.snapshot("track-audio-layout-wide").await?;
+    driver.set_style(&dock, "flex", "0 0 320px").await?;
+    driver.set_style(&dock, "width", "320px").await?;
+    driver.choose("config-track-audio-layout", "mono").await?;
+    driver.wait_texts(LAYOUT, ["Mono"]).await?;
+    driver.snapshot("track-audio-layout-narrow").await?;
+    Ok(())
+}

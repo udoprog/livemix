@@ -1529,34 +1529,8 @@ impl Tracks {
         }
     }
 
-    /// How wide the strip a lane is heard through is, if this copy knows.
-    fn feed_width(&self, track: &Track) -> Option<usize> {
-        let (target, _) = track.feeds()?;
-
-        match target {
-            TrackTarget::Port { id } => self
-                .global
-                .ports()
-                .borrow()
-                .get(&id)
-                .map(|p| p.kind.channels()),
-            TrackTarget::Bus { id } => self
-                .global
-                .buses()
-                .borrow()
-                .get(&id)
-                .map(|b| b.kind.channels()),
-        }
-    }
-
-    /// The recording's width and the feed's, when the two do not agree.
-    ///
-    /// **A MIDI take has no width to disagree about.** Its channel count is a
-    /// column a recording row has rather than a fact about what it plays, so
-    /// comparing it against a stereo strip marked every MIDI take as one that
-    /// would not fit.
     pub(crate) fn widths(&self, track: &Track, snippet: &Snippet) -> Option<(usize, usize)> {
-        let feed = self.feed_width(track)?.max(1);
+        let width = usize::from(track.audio_layout.channels());
 
         let recordings = self.global.recordings();
         let recordings = recordings.borrow();
@@ -1568,33 +1542,22 @@ impl Tracks {
 
         let take = usize::from(recording.channels.max(1));
 
-        (take != feed).then_some((take, feed))
+        (take != width).then_some((take, width))
     }
 
     /// Whether a take can be played where its lane is heard.
     pub(crate) fn fits(&self, track: &Track, snippet: &Snippet) -> bool {
-        track.fold != api::Fold::Refuse || self.widths(track, snippet).is_none()
+        self.widths(track, snippet)
+            .is_none_or(|(_, width)| width != 0 && track.fold != api::Fold::Refuse)
     }
 
     /// The two widths that do not agree, said as a sentence.
     pub(crate) fn mismatch(&self, track: &Track, snippet: &Snippet) -> Option<String> {
-        let (take, feed) = self.widths(track, snippet)?;
+        let (take, width) = self.widths(track, snippet)?;
 
         Some(self.l10n.msg(
             "tracks-take-mismatch",
-            &args([
-                ("take", take.to_string()),
-                ("feed", feed.to_string()),
-                ("name", self.feed_name(track)),
-            ]),
+            &args([("take", take.to_string()), ("track", width.to_string())]),
         ))
-    }
-
-    /// Which channel the lane is heard through, as a word.
-    pub(crate) fn feed_name(&self, track: &Track) -> String {
-        match track.feeds() {
-            Some((target, _)) => self.strip_name(target),
-            None => self.l10n.text("tracks-source-none").to_string(),
-        }
     }
 }

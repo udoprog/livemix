@@ -301,10 +301,7 @@ impl Tracks {
         let len = snippet.len();
         let rate = self.rate();
 
-        let mismatch = (!fits)
-            .then(|| self.widths(track, snippet))
-            .flatten()
-            .map(|(take, feed)| (take, feed, self.feed_name(track)));
+        let mismatch = (!fits).then(|| self.widths(track, snippet)).flatten();
 
         let mut titles = self.titles.borrow_mut();
 

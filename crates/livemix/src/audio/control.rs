@@ -241,6 +241,7 @@ pub(crate) type TrackHandles = (
     api::ChannelMap,
     (api::TrackTarget, api::Insertion),
     api::TrackCapture,
+    api::TrackAudioLayout,
     Arc<AtomicTrack>,
     Arc<std::sync::atomic::AtomicU64>,
 );
@@ -1148,14 +1149,24 @@ pub(crate) fn refresh_tracks(
                 t.channels,
                 feeds,
                 t.capture,
+                t.audio_layout,
                 t.control.clone(),
                 t.arrangement.clone(),
             ))
         }));
     }
 
-    for &(id, target, insertion, channels_map, feeds, wants, ref control, ref arrangement) in
-        read.iter()
+    for &(
+        id,
+        target,
+        insertion,
+        channels_map,
+        feeds,
+        wants,
+        layout,
+        ref control,
+        ref arrangement,
+    ) in read.iter()
     {
         live.insert(id);
 
@@ -1170,13 +1181,8 @@ pub(crate) fn refresh_tracks(
             },
         };
 
-        let playback = match track_width(&strip, mixer, feed_target) {
-            Some(channels) => channels,
-            None => match held {
-                Some(formats) => formats.playback.channels,
-                None => continue,
-            },
-        };
+        let playback = layout.channels();
+        let capture_fallback = track_width(&strip, mixer, feed_target).unwrap_or(0);
 
         // What a strip carries is read off its configuration rather than off a
         // negotiated channel format, because a lane is provisioned before
@@ -1220,14 +1226,19 @@ pub(crate) fn refresh_tracks(
             None => (false, false),
         };
 
-        let (playback_audio, playback_notes) = offered(feed_target);
+        let (feed_audio, playback_notes) = offered(feed_target);
+        let playback_audio = playback != 0 && feed_audio;
 
         let formats = crate::tracks::Formats {
             capture: crate::tracks::Format {
                 rate,
                 audio: capture_audio,
                 notes: capture_notes,
-                channels: if capture == 0 { playback } else { capture },
+                channels: if capture == 0 {
+                    capture_fallback
+                } else {
+                    capture
+                },
             },
             playback: crate::tracks::Format {
                 rate,
@@ -1278,12 +1289,8 @@ pub(crate) fn refresh_tracks(
     mixer.playbacks.want(playbacks.drain(..));
 }
 
-/// How wide a track's rings have to be, which is how wide the strip it taps
-/// is. `None` means the strip itself could not be resolved yet - the port or
-/// bus is gone, or has not been attached - and is what tells `refresh_tracks`
-/// to hold the previous provisioning rather than replace it. A MIDI-only
-/// strip resolves fine and is `Some(0)`: it has no audio to carry, not an
-/// unknown width, and a track on it must still be provisioned.
+/// Endpoint audio width for capture. `None` is unresolved; `Some(0)` is
+/// a resolved endpoint with no audio, whose MIDI may still be used.
 pub(crate) fn track_width(
     strip: impl Fn(ApiPortId) -> Option<(usize, Direction)>,
     mixer: &Processor,
@@ -1883,15 +1890,101 @@ mod tests {
         );
     }
 
-    /// **A track on a MIDI-only channel is still a track.** `track_width`
-    /// answers `None` for a port with no audio channels at all, and
-    /// `refresh_tracks` reads that the same way it reads "the port isn't
-    /// attached yet" - by skipping the track's row entirely, before either of
-    /// its `WantedCapture`/`WantedPlayback` is pushed. That is right the first
-    /// time a genuinely audio-width lane's port has not negotiated a format
-    /// yet, but a MIDI-only channel never will negotiate one: there is no
-    /// audio format to wait for, so the skip is permanent and the track is
-    /// silently unprovisionable for as long as the port stays MIDI-only.
+    #[test]
+    fn track_playback_layout_changes_keep_capture_and_midi_rings_independent() {
+        use crate::mixer::testing::Rig;
+        use api::{Direction, Kind, TrackAudioLayout, TrackTarget};
+        let shared = crate::shared::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let client = shared.notify_client();
+        let state = shared.shared();
+        let port = state.add_port(Direction::Input, Kind::Mono, true);
+        let feed = state.add_port(Direction::Input, Kind::Stereo, true);
+        let mut rig = Rig::builder()
+            .duration(64)
+            .mixed_input(Kind::Mono)
+            .mixed_input(Kind::Stereo)
+            .mixed_output(Kind::Stereo)
+            .direct(0, 0)
+            .direct(1, 0)
+            .build();
+        rig.mixer.inputs[0].id = port;
+        rig.mixer.inputs[1].id = feed;
+        rig.mixer.graph_rate = 48_000;
+        let id = state
+            .add_track(
+                Some(TrackTarget::Port { id: port }),
+                api::Insertion::PreFader,
+            )
+            .unwrap();
+        let mut scratch = super::TrackScratch::default();
+        let strip = |id| {
+            if id == port {
+                Some((0, Direction::Input))
+            } else if id == feed {
+                Some((1, Direction::Input))
+            } else {
+                None
+            }
+        };
+        super::refresh_tracks(&mut scratch, &mut rig.mixer, &client, strip);
+        let (_, mut disk) = shared.exchange().claim_disk(id);
+        let mut midi = disk.playback_events.take().unwrap();
+        let capture = shared.exchange().formats(id).unwrap().capture;
+        for playing in [false, true] {
+            rig.set_transport(playing, false);
+            for layout in [
+                TrackAudioLayout::Mono,
+                TrackAudioLayout::None,
+                TrackAudioLayout::Stereo,
+            ] {
+                state.set_track_config(
+                    id,
+                    api::ConfigField::AudioLayout.key(),
+                    api::Value::i64(layout.to_stored()),
+                );
+                super::refresh_tracks(&mut scratch, &mut rig.mixer, &client, strip);
+                let formats = shared.exchange().formats(id).unwrap();
+                assert_eq!(formats.capture, capture);
+                assert_eq!(formats.playback.channels, layout.channels());
+                assert_eq!(formats.playback.audio, layout != TrackAudioLayout::None);
+                assert!(formats.playback.notes);
+                let (_, ends) = shared.exchange().claim_disk(id);
+                assert!(ends.capture.is_none());
+                assert!(ends.playback_events.is_none());
+                assert_eq!(ends.playback.is_some(), layout != TrackAudioLayout::None);
+                rig.cycle().unwrap();
+                if playing {
+                    assert!(midi.write(0, crate::mixer::MIDI_1_0, &[0x90, 60, 100]));
+                    rig.cycle().unwrap();
+                    assert!(
+                        rig.published_midi(0)
+                            .iter()
+                            .any(|(_, bytes)| bytes == &[0x90, 60, 100])
+                    );
+                }
+            }
+        }
+        state.set_track_feed(
+            id,
+            Some(api::TrackFeed {
+                target: TrackTarget::Port { id: feed },
+                insertion: api::Insertion::PreFader,
+            }),
+        );
+        super::refresh_tracks(&mut scratch, &mut rig.mixer, &client, strip);
+        assert_eq!(shared.exchange().formats(id).unwrap().playback.channels, 2);
+        state.set_track_config(id, api::ConfigField::AudioLayout.key(), api::Value::i64(1));
+        super::refresh_tracks(&mut scratch, &mut rig.mixer, &client, strip);
+        assert_eq!(shared.exchange().formats(id).unwrap().playback.channels, 1);
+        state.set_track_feed(id, None);
+        super::refresh_tracks(&mut scratch, &mut rig.mixer, &client, strip);
+        assert_eq!(shared.exchange().formats(id).unwrap().playback.channels, 1);
+    }
+
     #[test]
     fn a_track_on_a_midi_only_channel_still_gets_provisioned() {
         use api::{Direction, Kind, TrackTarget};
@@ -1930,11 +2023,13 @@ mod tests {
             (id == port_id).then_some((0, Direction::Input))
         });
 
-        assert!(
-            shared.exchange().formats(track_id).is_some(),
-            "a MIDI-only channel's own track was never provisioned, so nothing \
-             it plays back can ever reach the channel it taps"
-        );
+        let formats = shared.exchange().formats(track_id).unwrap();
+        assert_eq!(formats.playback.channels, 2);
+        assert!(!formats.playback.audio);
+        assert!(formats.playback.notes);
+        let (_, ends) = shared.exchange().claim_disk(track_id);
+        assert!(ends.playback.is_none());
+        assert!(ends.playback_events.is_some());
     }
 
     /// **A lane records the half its target is actually carrying**, not the

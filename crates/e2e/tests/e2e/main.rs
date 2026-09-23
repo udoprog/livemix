@@ -466,6 +466,7 @@ e2e::harness! {
         a_lane_names_its_channel_in_the_channels_colour(desk),
         a_lanes_colour_is_chosen_in_its_settings(desk),
         most_of_the_lane_menu_moved_to_its_settings_page,
+        track_audio_layout_is_changeable_and_survives_reload,
         a_track_is_renamed_and_reordered_from_its_settings,
         a_lane_is_dragged_into_place_by_its_head(desk),
         a_lane_head_is_aimed_by_enter_the_way_a_click_aims_it(desk),

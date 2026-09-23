@@ -3207,6 +3207,14 @@ pub enum TrackAudioLayout {
 }
 
 impl TrackAudioLayout {
+    pub const fn channels(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Mono => 1,
+            Self::Stereo => 2,
+        }
+    }
+
     /// New tracks and missing database rows intentionally start in stereo.
     pub const MISSING: Self = Self::Stereo;
 

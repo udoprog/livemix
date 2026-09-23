@@ -1232,6 +1232,8 @@ config-track-title = Track
 config-track-order = Order
 config-track-move-up = Move this track up
 config-track-move-down = Move this track down
+config-track-audio-layout = Audio layout
+config-track-audio-layout-hint = How many audio channels this track plays. None turns off audio playback and keeps MIDI.
 config-track-tap = Recording tap
 config-track-tap-hint = Where this lane's recording is picked up along the channel.
 config-track-tap-deaf-hint = Where this lane's recording is picked up along the channel. The player feeds this channel past this point, so none of it reaches the recording. Pick a point after the player's feed, or move that feed earlier.
@@ -1578,7 +1580,7 @@ tracks-menu-playhead = Playhead
 tracks-feed-tap = Recording source
 
 # A take that cannot be played where its lane is heard, and the two ways out.
-tracks-take-mismatch = Recorded with { $take } channels, played into { $name } with { $feed }
+tracks-take-mismatch = Recorded with { $take } channels; this track plays { $track }
 tracks-take-rate-mismatch = Recorded at { $take } Hz; playback is { $graph } Hz. This take is silent because livemix does not resample recordings.
 tracks-take-users-hint = { $count ->
         [one] Only this take uses the recording. Removing this take keeps the file in the Library until you remove it there.
