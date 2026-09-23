@@ -27,13 +27,16 @@ controls from shared components. Matrix and patchbay styling should agree.
 
 | Need | Existing component |
 | --- | --- |
-| Pressed state in a form | `Toggle`; `Switch` for a labeled form switch |
+| On/off setting in a form | `Switch` (a sliding switch with On/Off beside it) |
+| Pressed state in a form | `Toggle` |
 | Compact icon press outside a form | `InlineToggle` |
 | Pressable value display | `PressReadout` |
 | Menu action or confirmation | `MenuItem`, `ContextMenu`, `Confirm` |
 | Field, number, color or explanation | `form`, `TextInput`, `NumberField`, `ColorSelect`, `Note` |
 | Repeated table, filter or notice | `EntityTable`, `FilterBar`, `Banner` |
 | Console control | `Channel`, `Meter`, `Rotary`, `Slider` |
+| Mute, solo or arm press | `Block` in a `block-row`; `Block::named` when the body is an abbreviation such as "M" |
+| Count on a toolbar press | the `badge` field of `RelatedItem` |
 
 Use the existing pressable behavior for keyboard activation and ARIA state.
 Menu openers expose expanded/has-popup state, not a false pressed state.
@@ -60,11 +63,16 @@ a global select-option count no longer indicates whether a menu is open.
 ## Menus
 
 Use `MenuRow::glyph` / `MenuItem` in `<menu-group class="segmented">` for compact
-glyph bars. Preserve accessible labels and state-dependent tooltips; use active
-state for toggles, danger styling for destructive actions, and disabled styling
-without removing slots. Labeled list actions use normal menu rows. Do not add a
-second labeled button style inside menus. Existing address-bound console
-controls need separate consideration before conversion.
+glyph bars. Preserve accessible labels and state-dependent tooltips; use danger
+styling for destructive actions and disabled styling without removing slots.
+Labeled list actions use normal menu rows. Do not add a second labeled button
+style inside menus. Existing address-bound console controls need separate
+consideration before conversion.
+
+A row that switches a state on and off is `MenuRow::toggle`, which draws a
+check box at its end. Rows that are alternatives to each other are
+`MenuRow::choice`, which draws a radio mark. Style both by `.active`, not by
+`aria-pressed`.
 
 ## Styling and measurements
 
@@ -77,3 +85,44 @@ Reuse `grip($vertical)` in `_mixins.scss` for draggable dividers. Callers own
 placement, thickness, z-index and held-state selector. Reuse the pre/post-fader
 tint mixins and localized explanations for plugin slots and matrix effect bands.
 A tint must not be the only explanation of signal position.
+
+## Visual language
+
+Surfaces and tints carry state; outlines do not. The shared pieces live in
+`_mixins.scss`; reach for them before writing a one-off.
+
+- **Fields and pickers:** `soft-field`. A filled `$raised-color` surface,
+  `$soft-control-height` tall, `$border-radius-lg`, no ring. Hover lifts to
+  `$raised-high-color`; focus rings in the primary colour. A disabled field
+  dims instead of turning into an outline.
+- **Chosen or on:** `soft-lit`, a primary tint with lifted primary text.
+  Solid `lit` is kept for mute and solo.
+- **Armed record:** `record-lit`, the same red tint wherever a record press is
+  armed: strips, lane heads, strip settings, menus and the transport. The
+  transport's record press also pulses slowly while armed.
+- **Short sets of choices:** `choice-track(child)`, a recessed
+  `$sunken-color` track holding transparent options, with `soft-lit` on the
+  chosen one. Used for Capture, the audio backend, the port and routing filters.
+- **Mute, solo and arm rows:** `press-row($fill)`, separate 28px blocks with a
+  small gap and small letters. Strips pass `$fill: true` to share their width.
+- **Section headings and menu labels:** `section-label` (small caps in the hint
+  colour). A hairline above a heading separates sections; no underline.
+- **Joined controls** (a field and its button, a picker and its tap): a 2px gap,
+  with only the outer corners rounded.
+- **Read-only values** in a narrow form are one key/value row, value
+  right-aligned, with a faint divider.
+- **On/off settings** in a narrow form keep the switch on the label's line.
+- **Text sizes:** forms `$font-size-form`, menus and list rows
+  `$font-size-menu`, details and hints 12px.
+- **Quiet by default:** row actions are icon-only and transparent until
+  hovered; secondary actions such as a folder's own buttons appear on hover;
+  destructive text actions turn red only on hover.
+- **Selection:** a soft primary tint. Consecutive selected rows merge into one
+  block, and a row's check mark toggles just that row.
+- **Alignment:** within a window, boxes share one left and right edge, and the
+  icons in the title, toolbar, navigation and rows line up on one column.
+- **Window titles:** a window alone in its dock draws its title as a single
+  active tab.
+- **Keys and mouse presses** in shortcuts are chips: `kbd.key` for a key, with a
+  slightly heavier bottom edge, and `.mouse-act` for a mouse press, with the
+  pressed button lit on its glyph.
