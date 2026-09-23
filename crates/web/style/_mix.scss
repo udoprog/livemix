@@ -77,18 +77,21 @@ strip {
 
     width: calc(var(--strip-units, 2) * #{$strip-unit});
 
-    >channel>span {
-        min-width: 0;
-        @include truncate;
+    > channel {
+        justify-content: safe center;
+        padding: 0 $padding 3px;
+    }
 
-        font-size: clamp(
-            #{$font-size-xs},
-            calc(
-                (var(--strip-units, 2) * #{$strip-unit} - #{$padding-lg * 2}) /
-                (var(--name-len, 6) * #{$glyph-advance})
-            ),
-            $text-base
-        );
+    > channel > span {
+        display: inline-block;
+        flex: none;
+        white-space: nowrap;
+        font-size: 13px;
+        font-weight: 500;
+
+        --drift-x: min(0px, calc(var(--strip-units, 2) * #{$strip-unit} - #{$padding * 2} - 100%));
+
+        animation: name-drift 8s ease-in-out infinite alternate;
     }
 
     &.dragging {
@@ -194,23 +197,27 @@ strip {
     min-width: auto;
 
     .group-title {
-        width: max-content;
-        min-width: 100%;
         max-width: $group-title-width-max;
 
-        font-size: $text-base;
-        font-family: $monospace-font;
+        min-width: 0;
+        width: auto;
+        contain: inline-size;
+
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: $hint-color;
         display: flex;
         flex-direction: row;
         align-items: center;
         justify-content: center;
         gap: $text-gap-sm;
-        border-radius: $border-radius;
-        background-color: $input-background-color;
-        padding: $padding-sm;
+        padding: $padding 0;
 
         > icon {
             flex: none;
+            height: 13px;
         }
     }
 
@@ -603,6 +610,25 @@ strip.hidden {
     opacity: 0.55;
 }
 
+strip[data-units="1"] {
+    block.plugins > span:not(.plugin-count),
+    chain-slot:not(.chain-fader) .chain-slot-glyph,
+    chain-slot.chain-fader .chain-name {
+        display: none;
+    }
+
+    chain-slot {
+        justify-content: center;
+        padding-inline: $padding-xxs;
+    }
+}
+
 .chain.dragging chain-drop.target.copying {
     @include ring($primary-color);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    strip > channel > span {
+        animation: none;
+    }
 }

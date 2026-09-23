@@ -99,7 +99,7 @@ mod link_toggle;
 pub(crate) use self::link_toggle::LinkToggle;
 
 mod channel;
-pub(crate) use self::channel::{Channel, channel_side, name_length};
+pub(crate) use self::channel::{Channel, channel_side};
 
 mod ballistics;
 pub(crate) use self::ballistics::{Attack, Release};

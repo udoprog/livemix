@@ -102,7 +102,7 @@ line-meter.run-meter-line {
     inset: 0 0 0 auto;
 }
 
-@keyframes matrix-drift {
+@keyframes name-drift {
     from {
         translate: 0 0;
     }
@@ -118,7 +118,7 @@ line-meter.run-meter-line {
 
     --drift: min(0px, calc(var(--name-max) - 100%));
 
-    animation: matrix-drift 12s ease-in-out infinite alternate;
+    animation: name-drift 12s ease-in-out infinite alternate;
 }
 
 .run-drift-x {

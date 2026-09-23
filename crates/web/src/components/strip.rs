@@ -14,7 +14,7 @@ use crate::components::{
     Meter, MidiReadout, MixView, MixViewId, PeakReadout, PluginPicker, Readout, Rotary,
     SampleSource, Scale, StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates,
     StripWidget, TapSelect, TemplateView, ValueField, block_row, channel_name, col_with,
-    menu_row_middle, name_length,
+    menu_row_middle,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -2648,7 +2648,7 @@ impl Component for Strip {
                     ondblclick={presses.config.clone()}
                     data_test="strip-menu"
                 >
-                    <span style={name_length(&name)}>{name.clone()}</span>
+                    <span>{name.clone()}</span>
                 </Channel>
             }
         };

@@ -1,17 +1,10 @@
 //! One channel of the mixer, wherever it is named.
 
 use api::Style;
-use unicode_width::UnicodeWidthStr;
 use yew::prelude::*;
 
 use crate::components::{LineMeter, Meter, SampleSource, controllers};
 use crate::ui::press;
-
-/// How much room a name asks for, as the one custom property the stylesheet
-/// sizes it by.
-pub(crate) fn name_length(name: &str) -> AttrValue {
-    AttrValue::from(format!("--name-len: {}", name.width().max(1)))
-}
 
 /// Which side of a stereo pair a channel is, in the short form a label or a
 /// column head has room for. A channel with no pair to be a side of is M, and

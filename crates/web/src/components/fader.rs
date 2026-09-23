@@ -21,13 +21,12 @@ const TRAVEL_INSET: f64 = 0.07;
 /// How much of the travel the thumb is allowed to take.
 const THUMB_OF_HEIGHT: f64 = TRAVEL_INSET * 2.0;
 
-/// And how tall it stands against the width it is drawn at, which is what it
-/// does everywhere there is room: at the mixer's own proportions the two
-/// answers meet, which is where the numbers come from.
-const THUMB_OF_WIDTH: f64 = 1.08;
-
 /// How wide the thumb stands against its own height.
 const THUMB_RATIO: f64 = 0.5;
+
+/// How much of a narrow box the thumb may fill. A narrow strip keeps the cap's
+/// height and gives up only its width, so faders side by side read as one row.
+const THUMB_OF_WIDTH: f64 = 0.9;
 
 /// The corner of the cap, as a share of its *height*.
 const THUMB_CORNER: f64 = 13.0 / 400.0;
@@ -228,6 +227,7 @@ fn thin(marks: &[Mark], travel: f64, gap: f64, labelled: bool) -> Vec<usize> {
 #[derive(Debug, Default, PartialEq)]
 struct Drawn {
     thumb: f64,
+    thumb_width: f64,
     label: f64,
     major: f64,
     minor: f64,
@@ -242,10 +242,13 @@ impl Drawn {
 
         let label = step((width * LABEL_OF_WIDTH).min(LABEL_MAX), LABEL_STEP);
 
+        let thumb = step((height * THUMB_OF_HEIGHT).max(THUMB_MIN), THUMB_STEP);
+
         Self {
-            thumb: step(
-                (width * THUMB_OF_WIDTH)
-                    .min(height * THUMB_OF_HEIGHT)
+            thumb,
+            thumb_width: step(
+                (thumb * THUMB_RATIO)
+                    .min(width * THUMB_OF_WIDTH)
                     .max(THUMB_MIN),
                 THUMB_STEP,
             ),
@@ -714,7 +717,7 @@ impl Fader {
             self.scale = scale_of(&self.marks, &drawn, width, height);
         }
 
-        self.thumb = (drawn.thumb, drawn.thumb * THUMB_RATIO);
+        self.thumb = (drawn.thumb, drawn.thumb_width);
         self.drawn = drawn;
         true
     }
