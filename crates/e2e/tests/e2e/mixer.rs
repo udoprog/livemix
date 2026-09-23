@@ -2698,13 +2698,13 @@ pub async fn a_strips_settings_are_behind_its_menu(
     Ok(())
 }
 
-/// **A strip's transport controls are compact squares, with its two fader
-/// switches kept together and its record arm standing apart.**
+/// A strip's mute, solo, and record controls share one compact segment.
 #[tracing::instrument(skip_all)]
 pub async fn strip_settings_transport_controls_are_square_buttons(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
+    const DCA_MENU: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
     const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
     const BUTTONS: [&str; 3] = [
         "[data-test='config-mute']",
@@ -2734,13 +2734,13 @@ pub async fn strip_settings_transport_controls_are_square_buttons(
     driver
         .wait_count(
             "[data-test='config-transport-buttons'] > button[data-test='config-record']",
-            1,
+            0,
         )
         .await?;
     driver
         .wait_count(
-            "[data-test='config-transport-switches'] [data-test='config-record']",
-            0,
+            "[data-test='config-transport-switches'] > button[data-test='config-record']",
+            1,
         )
         .await?;
 
@@ -2774,8 +2774,31 @@ pub async fn strip_settings_transport_controls_are_square_buttons(
             .await?;
     }
 
+    let panel = driver.find_one_by("[data-window='config']").await?;
+    driver.set_style(&panel, "width", "320px").await?;
+    driver
+        .wait_count("[data-window='config'] .form.narrow", 1)
+        .await?;
+    let buttons = driver
+        .find_all(By::Css("[data-test='config-transport-switches'] > button"))
+        .await?;
+    ensure!(buttons.len() == 3);
+    for (index, button) in buttons.iter().enumerate() {
+        ensure!(
+            button.attr("data-test").await?
+                == ["config-mute", "config-solo", "config-record"][index]
+        );
+        if index > 0 {
+            let previous = buttons[index - 1].rect().await?;
+            let current = button.rect().await?;
+            ensure!((current.x - previous.x - previous.width).abs() <= 1.0);
+        }
+    }
     driver.snapshot("strip-settings-transport-docked").await?;
-    driver.set_window_size(2400, 1000).await?;
+    driver.set_style(&panel, "width", "704px").await?;
+    driver
+        .wait_count("[data-window='config'] .form.narrow", 0)
+        .await?;
 
     for selector in BUTTONS {
         let box_ = driver.find_one_by(selector).await?.rect().await?;
@@ -2788,6 +2811,20 @@ pub async fn strip_settings_transport_controls_are_square_buttons(
     }
 
     driver.snapshot("strip-settings-transport-wide").await?;
+    driver
+        .press_nth("[data-window='config'] [data-test='window-close']", 0)
+        .await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-dca']", 0).await?;
+    driver
+        .wait_count("strip[data-target-type='dca']", 1)
+        .await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.strip_menu(DCA_MENU, 0, "config").await?;
+    driver
+        .wait_count("[data-test='config-transport-switches'] > button", 2)
+        .await?;
+    driver.wait_count("[data-test='config-record']", 0).await?;
 
     Ok(())
 }

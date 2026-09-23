@@ -728,7 +728,7 @@ impl Component for Config {
             let solo_title = self.l10n.text("strip-solo");
 
             html! {
-                <div class="segmented" data-test="config-transport-switches">
+                <>
                     <button
                         type="button"
                         class="btn btn-square"
@@ -751,7 +751,7 @@ impl Component for Config {
                     >
                         {self.l10n.text("strip-solo-label")}
                     </button>
-                </div>
+                </>
             }
         });
 
@@ -776,8 +776,10 @@ impl Component for Config {
         let transport_buttons = (switch_buttons.is_some() || record_button.is_some()).then(|| {
             html! {
                 <row class="form-wide wrap gap-sm" data-test="config-transport-buttons">
-                    {switch_buttons}
-                    {record_button}
+                    <div class="segmented" data-test="config-transport-switches">
+                        {switch_buttons}
+                        {record_button}
+                    </div>
                 </row>
             }
         });
