@@ -483,7 +483,6 @@ strip-inspect-title = Inspect
 # they sit in the signal rather than what either does — and was only half true,
 # since a bus has a balance and no head at all. They are split by the kind of
 # answer each gives: a polarity is a switch, and a trim and a balance are levels.
-strip-record-title = Record
 strip-resize = Width: { $units } units. Drag to resize.
 strip-polarity-title = Polarity
 # Holds whichever of the two the strip has: an input port is trimmed, a stereo

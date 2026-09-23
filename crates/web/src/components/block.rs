@@ -178,8 +178,9 @@ pub(crate) fn menu_row(blocks: impl IntoIterator<Item = Block>) -> Html {
     block_row_of(blocks, classes!("menu-row"))
 }
 
-/// The same, gathered in the middle of the menu rather than started from its
-/// edge, for a run short enough that a left edge reads as a stray.
+/// The same, gathered in the middle rather than started from its edge, for a
+/// run short enough that a left edge reads as a stray, such as a strip's lone
+/// polarity switch.
 pub(crate) fn menu_row_middle(blocks: impl IntoIterator<Item = Block>) -> Html {
     block_row_of(blocks, classes!("menu-row", "menu-row-middle"))
 }

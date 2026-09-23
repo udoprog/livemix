@@ -13,7 +13,7 @@ use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Fader, Feeding, InlineToggle, Landing,
     Meter, MidiReadout, MixView, MixViewId, PeakReadout, PluginPicker, Readout, Rotary,
     SampleSource, Scale, StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates,
-    StripWidget, TapSelect, TemplateView, ValueField, block_row, channel_name, col_with,
+    StripWidget, TapSelect, TemplateView, ValueField, block_row, channel_name, col_with, menu_row,
     menu_row_middle,
 };
 use crate::ctx::link_ctx;
@@ -3067,7 +3067,7 @@ impl Component for Strip {
 
                     if look.polarity.is_some() {
                         <menu-label>{self.l10n.text("strip-polarity-title")}</menu-label>
-                        {menu_row_middle(menu_polarity)}
+                        {menu_row(menu_polarity)}
                     }
 
                     if menu_knobs.is_some() {
