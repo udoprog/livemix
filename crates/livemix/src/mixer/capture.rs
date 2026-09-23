@@ -1,16 +1,3 @@
-//! Recording capture copies, configured on the control plane by [`Captures::want`].
-//! [`Captures::taps`] avoids preparing audio slices for unarmed points.
-//!
-//! Capture precedes playback injection at each tap, preventing self-recording.
-//! It records arrivals; the point's meter also includes playback.
-//! The lane arm is authoritative; the strip arm is only a proxy and must not be
-//! checked independently. Audio and MIDI capture are selected separately by
-//! `api::TrackCapture`, narrowed to the point's capabilities. MIDI events carry
-//! transport-frame timestamps in their own ring; a lane can fill both rings.
-//!
-//! A full ring drops and counts the block. The process callback cannot wait or
-//! allocate; the disk side reports the loss.
-
 use std::sync::Arc;
 
 use api::{ChannelMap, Insertion, MAX_CHANNELS, TrackId, TrackTarget};
@@ -119,7 +106,18 @@ impl Capture {
 /// press no cycle will stamp is a press nothing can record.
 const AUDITIONED: usize = 64;
 
-/// Every track capturing, and where each of them taps.
+/// Recording capture copies, configured on the control plane by [`Captures::want`].
+/// [`Captures::taps`] avoids preparing audio slices for unarmed points.
+///
+/// Capture precedes playback injection at each tap, preventing self-recording.
+/// It records arrivals; the point's meter also includes playback.
+/// The lane arm is authoritative; the strip arm is only a proxy and must not be
+/// checked independently. Audio and MIDI capture are selected separately by
+/// `api::TrackCapture`, narrowed to the point's capabilities. MIDI events carry
+/// transport-frame timestamps in their own ring; a lane can fill both rings.
+///
+/// A full ring drops and counts the block. The process callback cannot wait or
+/// allocate; the disk side reports the loss.
 #[derive(Default)]
 pub(crate) struct Captures {
     tracks: Vec<Capture>,

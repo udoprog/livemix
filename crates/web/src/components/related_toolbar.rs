@@ -1,18 +1,14 @@
-//! Shared window-toolbar buttons. Menus require a name and caret; other labels
-//! are chosen per button. Visible text is the accessible name, falling back to
-//! the tooltip for bare glyphs. Pressed buttons share the app's lit state.
-//!
-//! No current toolbar item uses `danger`. Before adding one, account for
-//! `[aria-pressed]` overriding `.btn-danger`; `.active` preserves its own colour.
-
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::ui::{press, said};
 
-/// One square on the toolbar: what it wears, what hovering says, and what a
-/// press does. `test` names it to the browser tests, the way every other press
-/// on the page is named.
+/// Shared window-toolbar buttons. Menus require a name and caret; other labels
+/// are chosen per button. Visible text is the accessible name, falling back to
+/// the tooltip for bare glyphs. Pressed buttons share the app's lit state.
+///
+/// No current toolbar item uses `danger`. Before adding one, account for
+/// `[aria-pressed]` overriding `.btn-danger`; `.active` preserves its own colour.
 #[derive(Clone, PartialEq)]
 pub(crate) struct RelatedItem {
     pub(crate) test: &'static str,

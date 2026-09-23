@@ -1,6 +1,3 @@
-//! Browser assertions and frames for window titlebars, menu bands and content
-//! alignment. Menus are also checked as their rows change with window state.
-
 use crate::settings::APPEARANCE_PAGE;
 use anyhow::{Context, Result, bail, ensure};
 use e2e::{Session, TestDriver};

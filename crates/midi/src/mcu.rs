@@ -1,11 +1,3 @@
-//! Mackie Control input vocabulary: notes `0x00..=0x70`, two continuous
-//! controllers and nine faders. MCU assigns meaning by position (for example,
-//! strip 3 uses pitch bend on channel 3), unlike a raw MIDI mapping. Faders
-//! carry 14-bit values, beyond the seven-bit note/controller triggers.
-//!
-//! Output-only lamps (`0x71..=0x76`), sysex displays and meters are excluded.
-//! `tests::no_two_controls_claim_the_same_note` checks note assignments.
-
 use musli::{Decode, Encode};
 
 use crate::message::{BEND_CENTRE, MidiControl, MidiControlKind};
@@ -22,7 +14,13 @@ const VPOT_CC: u8 = 0x10;
 /// a step and not a position, exactly as a V-pot's is.
 const JOG_CC: u8 = 0x3c;
 
-/// Which named control on an MCU controller a message belongs to.
+/// Mackie Control input vocabulary: notes `0x00..=0x70`, two continuous
+/// controllers and nine faders. MCU assigns meaning by position (for example,
+/// strip 3 uses pitch bend on channel 3), unlike a raw MIDI mapping. Faders
+/// carry 14-bit values, beyond the seven-bit note/controller triggers.
+///
+/// Output-only lamps (`0x71..=0x76`), sysex displays and meters are excluded.
+/// `tests::no_two_controls_claim_the_same_note` checks note assignments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct McuControl {

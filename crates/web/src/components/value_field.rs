@@ -1,12 +1,3 @@
-//! Editable parameter readout whose caller parses the displayed format. Enter
-//! commits, Escape restores, and blur commits valid input or restores invalid
-//! input. Invalid text uses the shared `.invalid` indicator.
-//!
-//! When left-click already has an action, `menu` exposes editing on right-click
-//! without delaying that action to detect a double-click. The input requests one
-//! character of width, then stretches to the existing readout column so editing
-//! does not shrink adjacent sliders.
-
 use core::marker::PhantomData;
 
 use wasm_bindgen::JsCast;
@@ -53,11 +44,15 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     pub(crate) oncommit: Callback<T>,
 }
 
-/// **What is typed is held here** rather than read back off the reading, which
-/// keeps a repaint from typing over a hand mid-number; see [`NumberField`], which
-/// learned it the hard way.
+/// Editable parameter readout whose caller parses the displayed format. Enter
+/// commits, Escape restores, and blur commits valid input or restores invalid
+/// input. Invalid text uses the shared `.invalid` indicator.
 ///
-/// [`NumberField`]: crate::components::NumberField
+/// When left-click already has an action, `menu` exposes editing on right-click
+/// without delaying that action to detect a double-click. The input requests one
+/// character of width, then stretches to the existing readout column so editing
+/// does not shrink adjacent sliders.
+/// Typed state is held separately so repainting cannot overwrite an edit.
 pub(crate) struct ValueField<T> {
     typed: Option<AttrValue>,
     field: NodeRef,

@@ -1,8 +1,3 @@
-//! Interpret seven-bit hardware values according to each binding. Relative
-//! encoders require an explicit dialect (two's complement, sign-and-magnitude
-//! or offset-64); the message cannot identify it reliably. Absolute controls
-//! need [`Takeover`] to avoid jumping the mix to the hardware's position.
-
 use core::fmt;
 use core::str::FromStr;
 
@@ -11,7 +6,10 @@ use musli::{Decode, Encode};
 /// The largest value a controller message carries.
 pub const MIDI_MAX: i32 = 127;
 
-/// What kind of thing is sending, and so what its value means.
+/// Interpret seven-bit hardware values according to each binding. Relative
+/// encoders require an explicit dialect (two's complement, sign-and-magnitude
+/// or offset-64); the message cannot identify it reliably. Absolute controls
+/// need [`Takeover`] to avoid jumping the mix to the hardware's position.
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum MidiMode {

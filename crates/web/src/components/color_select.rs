@@ -1,8 +1,3 @@
-//! Shared editor for band and optional text colour, emitting a complete [`Style`]
-//! through [`Props::onchange`]. The caller owns persistence and keeps only the
-//! fields its entity supports. `auto` supplies the seeded style for list rows;
-//! `text=false` hides text-colour editing for band-only entities.
-
 use api::{Color, Style};
 use yew::prelude::*;
 
@@ -48,7 +43,10 @@ fn shown(chosen: Color, auto: Color) -> Color {
     if auto != Color::EMPTY { auto } else { UNCHOSEN }
 }
 
-/// The unified colour editor: a trigger, and the popover it opens.
+/// Shared editor for band and optional text colour, emitting a complete [`Style`]
+/// through [`Props::onchange`]. The caller owns persistence and keeps only the
+/// fields its entity supports. `auto` supplies the seeded style for list rows;
+/// `text=false` hides text-colour editing for band-only entities.
 #[function_component]
 pub(crate) fn ColorSelect(props: &Props) -> Html {
     let l10n = use_ctx::<L10n>();

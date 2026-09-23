@@ -1,7 +1,3 @@
-//! MIDI 1.0 decoding shared by the server's live-state fold and the browser's
-//! message log so both interpret the same bytes. Only MIDI 1.0 is supported;
-//! unrecognized packets are [`MidiMessage::Unknown`], displayed as raw bytes.
-
 use musli::{Decode, Encode};
 
 /// The high nibble of each voice message, which is what says what it is.
@@ -60,7 +56,9 @@ impl MidiControlKind {
     }
 }
 
-/// One MIDI 1.0 message, read.
+/// MIDI 1.0 decoding shared by the server's live-state fold and the browser's
+/// message log so both interpret the same bytes. Only MIDI 1.0 is supported;
+/// unrecognized packets are [`MidiMessage::Unknown`], displayed as raw bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MidiMessage {
     Voice {
