@@ -5379,6 +5379,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn saved_project_reopens_tracks_in_saved_order_after_restart() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+        let expected = [
+            (30, "First", api::TrackAudioLayout::Mono),
+            (10, "Second", api::TrackAudioLayout::None),
+            (20, "Third", api::TrackAudioLayout::Stereo),
+        ];
+        for (order, &(id, name, layout)) in expected.iter().enumerate() {
+            let id = api::TrackId::new(id);
+            let mut track = crate::shared::Track::new(
+                id,
+                order as u32,
+                name.to_owned(),
+                None,
+                Insertion::PostFader,
+            );
+            track.audio_layout = layout;
+            state.tracks().lock().insert(id, track);
+        }
+        let project = state.save_project("Ordered lanes", 123).unwrap();
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+        let loaded = db.load().await?;
+        for (order, &(id, _, layout)) in expected.iter().enumerate() {
+            let saved = &loaded.projects[&project].tracks[&api::TrackId::new(id)];
+            assert_eq!(saved.order, order as u32);
+            assert_eq!(saved.audio_layout, layout);
+        }
+        let restarted = Shared::from_config(&loaded, storage)?;
+        let state = restarted.shared();
+        state.open_project(project).unwrap();
+        let tracks = state.tracks().lock();
+        let mut ordered = tracks.values().collect::<Vec<_>>();
+        ordered.sort_by_key(|track| (track.order, track.id));
+        assert_eq!(
+            ordered
+                .iter()
+                .map(|track| (track.name.as_str(), track.audio_layout))
+                .collect::<Vec<_>>(),
+            expected
+                .iter()
+                .map(|&(_, name, layout)| (name, layout))
+                .collect::<Vec<_>>()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn track_audio_layout_round_trips_live_and_project_rows() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
         let config = db.load().await?;

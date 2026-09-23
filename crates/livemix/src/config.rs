@@ -1057,13 +1057,15 @@ impl Project {
 
     #[inline]
     pub(crate) fn to_shared(&self) -> shared::Project {
+        let mut tracks = self.tracks.values().collect::<Vec<_>>();
+        tracks.sort_by_key(|track| (track.order, track.id));
         shared::Project::of(
             self.id,
             self.name.clone(),
             self.saved,
             self.folder.clone(),
-            self.tracks
-                .values()
+            tracks
+                .into_iter()
                 .map(|t| shared::StoredTrack::of(&t.to_shared()))
                 .collect(),
         )
