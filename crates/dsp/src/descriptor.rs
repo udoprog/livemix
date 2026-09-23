@@ -41,22 +41,9 @@ impl SignalRole {
     }
 }
 
-/// **What a plugin puts out that nothing upstream handed it.** A channel
-/// carries audio when something on it can *produce* audio, and a plugin in the
-/// chain is one of the two things that can be that something; the other is a
-/// route into it. This is what lets a strip with a generator on it and nothing
-/// routed in stay live.
-///
-/// **It is static per kind, and deliberately not read off a parameter.** A
-/// generator turned all the way down or mixed all the way out is still a
-/// source: what its knobs are set to is a runtime value, and greying that
-/// followed a knob would move as the knob was turned. What is honoured instead
-/// is whether the slot is enabled, which is a stored choice somebody made.
-///
-/// **A synthesizer is the conditional case.** It takes notes in and puts
-/// samples out, so it is a source exactly where notes reach it and silent
-/// everywhere else - which is a fact about the host and not about the plugin,
-/// and is why the answer is asked with a question rather than read off a table.
+/// Audio a plugin can produce without an upstream audio route. This is static
+/// per kind and gated by slot enablement, not gain or mix parameters. Synths are
+/// conditional sources: the host must determine whether MIDI reaches them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     /// Nothing of its own: what leaves is what arrived, shaped.
@@ -991,21 +978,9 @@ static VOICE: PluginDescriptor = PluginDescriptor {
 
 /// Parameter indices and layout for the pitch shifter.
 pub mod pitch {
-    /// **The three things "shift the pitch" can mean**, which are different
-    /// enough that one control cannot say them all.
-    ///
-    /// [`TWELVE_TET`] and [`HERTZ`] are the same operation asked two ways: every
-    /// partial is multiplied by one ratio, so a voice stays a voice a distance
-    /// away. The first spells that distance as an interval, in notes and cents
-    /// of twelve-tone equal temperament, which is how a musician says it; the
-    /// second spells it as a number of hertz *against whatever is playing*,
-    /// which is how a detune is asked for -- two hertz off a held note is a
-    /// beat, and saying that as an interval means knowing the note first.
-    ///
-    /// [`FREQUENCY`] is a different operation. It *adds* the same number of
-    /// hertz to every partial instead of multiplying, which pulls them off the
-    /// harmonic series they were on -- inharmonic by construction, and the
-    /// reason a frequency shifter sounds like metal rather than like a singer.
+    /// [`TWELVE_TET`] and [`HERTZ`] multiply every partial by one ratio, expressed
+    /// as an interval or as detuning from the current fundamental. [`FREQUENCY`]
+    /// adds the same hertz to each partial, producing inharmonic output.
     pub static MODES: &[&str] = &["12-TET", "Hertz", "Frequency"];
 
     pub const TWELVE_TET: usize = 0;
@@ -1038,16 +1013,9 @@ pub mod pitch {
         ((notes as f32 + cents / 100.0) / 12.0).exp2()
     }
 
-    /// **The same ratio, asked for in hertz against what is playing.** A shift
-    /// of `hz` on a `fundamental`-hertz note is the ratio that puts it `hz`
-    /// higher, and every partial above it moves by the same ratio rather than by
-    /// the same hertz -- which is what keeps it a note.
-    ///
-    /// Held to the travel [`ratio_of`] reaches, because the two modes ask the
-    /// same machinery for the same thing and one of them must not be able to ask
-    /// for more: a thousand hertz off a low note is an interval no shifter of
-    /// this construction can make. Where nothing periodic is playing there is no
-    /// note to be a number of hertz away from, and the answer is unity.
+    /// Ratio moving the fundamental by `hz` while preserving harmonic spacing.
+    /// Clamp to [`ratio_of`]'s travel, since both modes share the same shifter.
+    /// Without a periodic fundamental, return unity.
     #[inline]
     pub fn ratio_from_hz(hz: f32, fundamental: Option<f32>) -> f32 {
         let Some(fundamental) = fundamental.filter(|f| *f > 0.0) else {

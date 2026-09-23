@@ -1,20 +1,7 @@
-//! Turning a seven-bit number into a move.
-//!
-//! A control surface's hardware is several things wearing one envelope: every one
-//! arrives as a value from 0 to 127, and what it means depends on what sent it. A
-//! fader is saying where it is, an endless encoder which way it turned, a button
-//! that it was pressed. Nothing in the message says which, so it is a choice on
-//! the binding.
-//!
-//! Relative is three modes because a signed seven-bit number has three spellings
-//! in the wild — two's complement, sign-and-magnitude, offset-64 — and a surface
-//! sends one without saying which. They agree near zero and disagree completely
-//! once the encoder is turned quickly, so the dialect is asked for rather than
-//! sniffed.
-//!
-//! Absolute needs a take-over rule because the hardware has a position and the mix
-//! has a position: a fader at the bottom mapped to a channel at −6 dB throws it to
-//! silence the instant anybody brushes it. See [`Takeover`].
+//! Interpret seven-bit hardware values according to each binding. Relative
+//! encoders require an explicit dialect (two's complement, sign-and-magnitude
+//! or offset-64); the message cannot identify it reliably. Absolute controls
+//! need [`Takeover`] to avoid jumping the mix to the hardware's position.
 
 use core::fmt;
 use core::str::FromStr;
@@ -148,21 +135,9 @@ impl FromStr for Takeover {
     }
 }
 
-/// **How much of a control's travel one mapping is allowed to reach.**
-///
-/// A control has a span - a fader is a thousand steps, a trim is six hundred
-/// tenths of a decibel - and a mapping sweeps the whole of it unless somebody
-/// narrows it. Narrowing is what makes a short throw useful: a fader given the
-/// six decibels either side of unity moves the mix by an amount a hand can
-/// place, where the same fader over the whole travel spends most of its length
-/// in the range nobody mixes in.
-///
-/// Held in the control's own integer positions rather than as a fraction, so it
-/// is the same number the form prints and the same number [`apply`] is handed.
-/// It is stored on the mapping and therefore has to survive a control whose span
-/// is not what it was when the range was set, which is what [`Self::within`] is
-/// for: it clamps rather than refusing, an out-of-range end being a narrowing
-/// that has lost its meaning rather than a mapping that should stop working.
+/// Reachable range in the control's own integer positions, matching [`apply`]
+/// and displayed values. [`Self::within`] clamps it if the control's span changes
+/// so an obsolete range does not disable the mapping.
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct MidiRange {
@@ -237,6 +212,8 @@ pub fn apply(
 }
 
 /// [`apply`], for a message that carries more than seven bits of value.
+/// Relative detents scale with travel width and need no takeover. Inverted
+/// ranges reverse their direction but keep sorted clamp bounds.
 pub fn apply_wide(
     mode: MidiMode,
     takeover: Takeover,
@@ -285,23 +262,11 @@ pub fn apply_wide(
                 };
             }
 
-            // A detent is a step of the *travel*, not of the seven bits: an
-            // encoder on a fader should take about as many turns as a fader
-            // takes inches, and the same encoder on a switch should take one.
-            //
-            // Off the *width* of the span rather than off its ends, and clamped
-            // to them sorted: a range may be given its ends the other way round
-            // to invert the control, which makes `high - low` negative and would
-            // otherwise both shrink every step to one and hand `clamp` a pair it
-            // panics on. Turning the encoder forward then walks toward `high`
-            // whichever end that is, which is what inverting it means.
             let (bottom, top) = (low.min(high), low.max(high));
             let step = ((top - bottom) / MIDI_MAX).max(1) * if high < low { -1 } else { 1 };
 
             Outcome {
                 position: Some((current + delta * step).clamp(bottom, top)),
-                // An encoder is always driving. It says how far to move rather
-                // than where to be, so there is nothing for it to disagree with.
                 grip: Grip::Held,
             }
         }

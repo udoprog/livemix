@@ -1,40 +1,10 @@
-//! The Mackie Control vocabulary: which named control a raw MIDI message is.
+//! Mackie Control input vocabulary: notes `0x00..=0x70`, two continuous
+//! controllers and nine faders. MCU assigns meaning by position (for example,
+//! strip 3 uses pitch bend on channel 3), unlike a raw MIDI mapping. Faders
+//! carry 14-bit values, beyond the seven-bit note/controller triggers.
 //!
-//! A fixed, positional language, which is why this can exist: nothing about an MCU
-//! message says what it is for, but the assignment is part of the protocol rather
-//! than something a device chooses — strip 3's fader is pitch bend on channel 3.
-//! So a message on a connection somebody said was MCU can be decoded into the
-//! control it names, where the same bytes on a raw connection can only be matched.
-//!
-//! A mapping cannot be written by hand for these: a fader is 14-bit pitch bend,
-//! where `api`'s `Trigger` names a note or controller and reads seven bits; and the
-//! numbering is the protocol's, so a hand-written `note 0x1a` is an assignment
-//! somebody looked up, with nothing on the row saying which control they meant.
-//!
-//! # The whole table, not the strips
-//!
-//! This began as the eight controls a strip has, which is what a mapping needs
-//! and all a mapping needs: a desk is driven by faders and buttons over strips.
-//! It is not what a *monitor* needs. A controller's transport row, its modifiers and
-//! its jog wheel are the messages somebody is most likely to be staring at when
-//! they open the traffic window, because they are the ones that did not do what
-//! was expected — and a vocabulary that had only the strips answered "note 94"
-//! for the play key, which is the question restated rather than answered.
-//!
-//! So the table here is the protocol's own, in full: notes `0x00..=0x70`, the
-//! two continuous controllers, and the nine faders. Every entry is checked
-//! against every other by `tests::no_two_controls_claim_the_same_note`, which is
-//! what makes a table this long safe to read off a manual.
-//!
-//! # What is not here
-//!
-//! **The lamps.** Notes `0x71..=0x76` are the SMPTE and beats LEDs, the rude
-//! solo light and the relay click: a controller is *told* those and never sends
-//! them, so decoding one would name a control nobody can press.
-//!
-//! **The displays.** The timecode readout, the scribble strips and the meters
-//! are sysex and are a different conversation, one about what the desk says
-//! rather than what the controller did.
+//! Output-only lamps (`0x71..=0x76`), sysex displays and meters are excluded.
+//! `tests::no_two_controls_claim_the_same_note` checks note assignments.
 
 use musli::{Decode, Encode};
 
@@ -145,20 +115,9 @@ impl McuControl {
         (control == *self).then_some(value)
     }
 
-    /// Where the value a message carries sits, as a span the mixer's own
-    /// arithmetic is measured against.
-    ///
-    /// **A fader's top is `127 << 7`, not the top of a pitch bend.** A controller
-    /// sweeps the coarse byte and leaves the fine one at zero, so the highest
-    /// value one actually sends is `0x3F80` and not `0x3FFF` -- and dividing by
-    /// the wider number left the last 0.78% of every mapped travel unreachable.
-    /// Measured: a fader pushed to its stop stopped at +9.7 dBFS on a control
-    /// whose top is +10, which is `16256 * 1000 / 16383 = 992` of a thousand-step
-    /// travel, exactly.
-    ///
-    /// A controller that does send both halves is not harmed: `apply_wide` clamps
-    /// the value to this, so its last fraction of an inch lands on the top
-    /// instead of past it.
+    /// MCU faders top out at `127 << 7` (`0x3F80`) when only the coarse byte
+    /// varies. Scaling against `0x3FFF` would leave the last 0.78% unreachable.
+    /// `apply_wide` clamps controllers using both bytes to this span.
     pub fn span(&self) -> i32 {
         match self.kind {
             McuKind::Fader => 127 << 7,
@@ -785,17 +744,8 @@ mod tests {
     use super::*;
     use crate::MidiMessage;
 
-    /// **The two readings of one message agree, whatever channel it came on.**
-    ///
-    /// The log decodes from the wire and the live table folds from a
-    /// [`MidiControl`], and they are two halves of one window: a message the
-    /// log calls "V-pot press 5" and the table calls "Ch 2, Note 36" is a
-    /// window arguing with itself.
-    ///
-    /// The channel is the part that had it wrong. [`McuControl::decode`]
-    /// matches on the status nibble alone, so a button on channel two decodes;
-    /// folding insisted on channel one, so the same message named itself two
-    /// ways depending on which half of the window was asked.
+    /// Wire decoding and live-state folding must name the same MCU control on
+    /// every MIDI channel, not only channel one.
     #[test]
     fn a_message_folds_the_way_it_decodes() {
         // A button, a V-pot and a fader, each on a channel that is not the
@@ -1195,17 +1145,8 @@ mod tests {
         }
     }
 
-    /// **A fader pushed to its stop reaches the top of the travel it drives.**
-    ///
-    /// Reported: a mapped gain stopped at +9.7 dBFS where its top is +10. A
-    /// controller sweeps the coarse byte and leaves the fine one at zero, so the
-    /// highest it sends is `0x3F80`; measured against the whole of a pitch bend
-    /// that is `16256 * 1000 / 16383 = 992` of a thousand-step travel, and 992
-    /// on a fader's top segment is 9.67 dB.
-    ///
-    /// Through `apply_wide` rather than against `span` alone, because the
-    /// shortfall was in the arithmetic that *uses* it and a test of the constant
-    /// would have passed with the constant wrong.
+    /// A coarse-byte fader at `0x3F80` must reach the mapped travel's top.
+    /// Exercise `apply_wide`, since checking `span` alone misses scaling errors.
     #[test]
     fn a_fader_at_its_stop_reaches_the_top_of_the_travel() {
         use crate::binding::{Grip, MidiMode, Takeover, apply_wide};

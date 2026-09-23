@@ -1,27 +1,6 @@
-//! What one raw MIDI 1.0 message says.
-//!
-//! livemix carries a message without reading it — routing a keyboard into a
-//! synth is bytes in and bytes out, and `api`'s `Trigger` reads only the two
-//! kinds a mapping can listen for. This is the third reader, and the only one
-//! that has to understand *everything*: a monitor exists to say what arrived,
-//! and a window that could only name a controller message would be a window
-//! that says nothing about the controller somebody is trying to debug.
-//!
-//! # Why the decoding is here and not in the window that draws it
-//!
-//! Two things read it, and they must agree. The server folds every message into
-//! what each source is *currently* doing (see `livemix`'s `shared::monitor`),
-//! and the browser draws each logged message as a line. Written twice, the fold
-//! and the line would eventually disagree about what a message was — and the
-//! one place that shows up is a monitor, whose whole job is to be believed.
-//!
-//! # Only MIDI 1.0
-//!
-//! The same limit `mixer::notes` states and for the same reason: UMP is a
-//! different encoding, and a decoder that guessed at it would name messages
-//! nobody sent. A packet this cannot read is [`MidiMessage::Unknown`], which is
-//! an answer — the monitor prints the bytes, and the bytes are what somebody
-//! comparing against a manual actually wants.
+//! MIDI 1.0 decoding shared by the server's live-state fold and the browser's
+//! message log so both interpret the same bytes. Only MIDI 1.0 is supported;
+//! unrecognized packets are [`MidiMessage::Unknown`], displayed as raw bytes.
 
 use musli::{Decode, Encode};
 
@@ -96,15 +75,15 @@ pub enum MidiMessage {
 }
 
 impl MidiMessage {
-    /// Read one message.
+    /// Read one complete MIDI 1.0 message; running status is unsupported.
+    /// Data bytes must have their high bit clear: a status byte in a data position
+    /// starts another message, not an out-of-range value.
     pub fn read(data: &[u8]) -> MidiMessage {
         let Some(&status) = data.first() else {
             return MidiMessage::Unknown;
         };
 
         if status < SYSTEM_MIN {
-            // A data byte where a status byte should be: running status, or a
-            // continuation of something this was not given the start of.
             return MidiMessage::Unknown;
         }
 
@@ -114,19 +93,6 @@ impl MidiMessage {
 
         let channel = status & 0x0f;
 
-        // **A data byte has its high bit clear, and one that does not is the
-        // next message rather than this one's.** That is the whole of how MIDI
-        // 1.0 says where a message ends, and taking a status byte as a value is
-        // reading past the end into somebody else's bytes: a note-on whose
-        // velocity is `0xcf` is a note-on that was cut short and a new message
-        // beginning, not a key struck at 207.
-        //
-        // It matters because nothing upstream filters this. The graph hands
-        // over whatever arrived — a UMP packet a newer bridge sent, a run cut
-        // by a full buffer — and a value out of range is drawn by the monitor,
-        // scaled by a mapping, and read as a velocity by a meter. Found by
-        // `arbitrary_bytes_are_read_without_panicking_or_lying`, on bytes no
-        // working controller sends and any wire can carry.
         let data_byte = |index: usize| data.get(index).copied().filter(|b| *b < SYSTEM_MIN);
 
         let a = data_byte(1);
@@ -395,16 +361,8 @@ mod tests {
     }
 }
 
-/// **What one MIDI note number is called.**
-///
-/// The twelve pitch classes and the octave, so `60` reads as `C4` and `0` as
-/// `C-1`. Sharps rather than flats, which is arbitrary and is the commoner of
-/// the two on hardware.
-///
-/// **`60` is `C4` here**, which is the convention the MIDI specification uses.
-/// A great deal of hardware calls it `C3` instead, so a number read off a
-/// manual may sit an octave from where this puts it -- said out loud because a
-/// reader has no way to tell which was meant from the name alone.
+/// Pitch name with sharps and octave: `60` is `C4`, `0` is `C-1`. Some hardware
+/// uses `C3` for `60`; this follows the MIDI specification's octave convention.
 pub fn note_name(note: u8) -> String {
     const NAMES: [&str; 12] = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",

@@ -1799,21 +1799,10 @@ pub struct SetVirtualInstrumentRequest {
     pub enabled: bool,
 }
 
-/// One strike on the virtual instrument. The server synthesizes the MIDI 1.0
-/// bytes: `velocity` other than zero is a note on, zero a note off.
-///
-/// **`channel` is the MIDI channel the event is generated on**, counted from
-/// zero as the wire counts it - not the mixer channel the device is named on.
-/// It is carried here rather than chosen downstream because a release has to go
-/// out on the channel its strike used, and only the keyboard knows which that
-/// was.
-///
-/// **Who is holding the key is not carried.** A browser closed, reloaded or
-/// dropped by the network while a key is down never gets to send the release,
-/// so the desk takes the connection a strike arrived on as what holds the key,
-/// and sends the release for it when that connection goes. Two browsers playing
-/// the device therefore hold their own keys and release only their own, which
-/// is not something a browser could say anything useful about anyway.
+/// Virtual-instrument strike: nonzero velocity is MIDI 1.0 note-on, zero note-off.
+/// `channel` is the zero-based MIDI channel, retained for the matching release.
+/// The server owns keys by connection and releases only that connection's keys
+/// on disconnect, including browser reloads and network loss.
 #[derive(Debug, Encode, Decode)]
 pub struct VirtualNoteRequest {
     pub channel: u8,
@@ -1821,22 +1810,10 @@ pub struct VirtualNoteRequest {
     pub velocity: u8,
 }
 
-/// One pitch pressed in the piano roll, heard where the lane it belongs to
-/// plays back. The server synthesizes the MIDI 1.0 bytes: `velocity` other than
-/// zero is a note on, zero the release of the note it names.
-///
-/// **The destination is not carried.** A press names the lane and nothing else,
-/// because where a lane plays back is the desk's answer and it can move between
-/// a strike and its release; naming it here would let the two disagree, and a
-/// release sent where the strike never reached leaves a note down. The channel
-/// is left out for a similar reason: the roll writes its notes on channel zero,
-/// and an audition is the note it is about to write.
-///
-/// **Nor is who is holding it.** A browser closed, reloaded or dropped by the
-/// network while a key is down never gets to send the release, so the desk
-/// takes the connection a press arrived on as what holds the pitch, and lets go
-/// of it when that connection goes. Two browsers on the same lane therefore
-/// hold their own pitches and release only their own.
+/// Piano-roll audition on MIDI channel zero, matching the notes the roll writes.
+/// Nonzero velocity strikes; zero releases. Only the lane is named: the server
+/// resolves playback routing and retains the strike destination for release when
+/// routing changes. Keys belong to the connection and are released on disconnect.
 #[derive(Debug, Encode, Decode)]
 pub struct AuditionNoteRequest {
     pub track_id: TrackId,
@@ -3193,18 +3170,11 @@ pub enum FileIssue {
     /// covers fewer frames than the take really holds. Fixed by an ordinary
     /// rebuild, never by touching the file.
     Peaks,
-    /// **The file carries something an ordinary header rewrite would
-    /// silently drop.** Only ever reported alongside [`FileIssue::HeaderLength`]:
-    /// it says why that issue cannot be fixed by an ordinary repair, not a
-    /// problem of its own. `items` and `discarded_bytes` are the quantified,
-    /// itemized preview of exactly what an explicit repair would discard --
-    /// never the header-length mismatch above, a recovered audio length, or
-    /// an output file-size difference dressed up as the amount lost. `token`
-    /// binds accepting this preview to this exact file; pass it back as
-    /// [`RepairRecordingRequest::accept_loss`] to authorize the rewrite. Any
-    /// audio loss from the rewrite itself is always zero: a repair always
-    /// copies a take's real audio bytes through unchanged, so what this
-    /// describes is exclusively ancillary chunks and format fields.
+    /// Ancillary chunks or format fields an ordinary header rewrite would drop.
+    /// Only accompanies [`FileIssue::HeaderLength`]. `items` and `discarded_bytes`
+    /// quantify that loss, not the header mismatch or output-size difference; audio
+    /// bytes are always copied unchanged. Return the file-bound `token` as
+    /// [`RepairRecordingRequest::accept_loss`] to authorize the explicit repair.
     UnsupportedForRewrite {
         items: Vec<RepairLossItem>,
         discarded_bytes: u64,

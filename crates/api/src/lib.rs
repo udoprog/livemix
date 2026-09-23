@@ -2285,18 +2285,10 @@ impl PluginWidth {
     }
 }
 
-/// **Which of a plugin's own ports are joined to the chain it stands in, and how
-/// each joined one is wired to it channel by channel.**
-///
-/// An input joined to the chain reads what the chain carries where the plugin
-/// stands; an output joined to it carries the chain onward, and where more than
-/// one output is joined they sum into it. One bit per port, indexed as the
-/// plugin's descriptor indexes them.
-///
-/// **The chain is a route like any other**, so each of those joins carries a
-/// [`ChannelMap`] — the strip's channels into the plugin's on the way in, and
-/// the plugin's into the strip's on the way out. Unset it is the natural fold
-/// between the two widths, which is the whole of what the chain used to be.
+/// Plugin ports joined to the chain, indexed by the descriptor. Inputs read the
+/// chain at the plugin; joined outputs sum into the onward chain. Each join has a
+/// [`ChannelMap`]: strip-to-plugin for inputs, plugin-to-strip for outputs. An
+/// unset map uses the natural fold between widths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub struct ChainPorts {
     pub inputs: u8,
@@ -2690,16 +2682,9 @@ impl Insertion {
         matches!(self, Insertion::PreFader)
     }
 
-    /// The equivalent insertion point restricted to the four a strip with
-    /// chains around its fader offers, which is every point but the sentinel.
-    /// The four real points answer themselves, so this narrows away the
-    /// never-written value and nothing else.
-    ///
-    /// This is the narrowing for a target that has chains to sit around, and
-    /// [`Insertion::to_chain`] is the one for a target that does not. Reaching
-    /// for the wrong one is a silent loss rather than an error, since both are
-    /// total: `to_chain` on a port would fold either FX point onto the plain
-    /// one beside it and throw away a tap the strip genuinely offers.
+    /// Restrict to the four real insertion points, preserving both FX points.
+    /// Use this for strips with chains; [`Insertion::to_chain`] would silently fold
+    /// their FX taps onto the adjacent plain taps.
     #[inline]
     pub fn to_tap(self) -> Insertion {
         Insertion::from_tap_index(self.tap_index())
@@ -3253,20 +3238,9 @@ impl Kind {
         }
     }
 
-    /// The equivalent layout restricted to the three a picker offers, which is
-    /// every layout but the sentinel. The three real ones answer themselves, so
-    /// this narrows away the never-written value and nothing else.
-    ///
-    /// Unlike [`Insertion`], this has no counterpart to choose between. An
-    /// insertion needs a pair because what a target offers differs -- a strip
-    /// with chains around its fader has four points where a send has two -- but
-    /// every writer of a layout offers the same three, and both a port and a
-    /// bus are stored as [`Kind::None`] in their own right. So there is no
-    /// per-target split here to give a second name to.
-    ///
-    /// The sentinel resolves to [`Kind::Mono`], which is where every other
-    /// reading of it already puts it: [`Kind::channels`] counts it as one and
-    /// the layout picker shows it as mono.
+    /// Restrict to the three selectable layouts. The sentinel resolves to
+    /// [`Kind::Mono`], matching [`Kind::channels`] and the layout picker. Unlike
+    /// [`Insertion`], layouts need no target-specific narrowing.
     #[inline]
     pub const fn to_layout(self) -> Kind {
         match self {
@@ -3425,26 +3399,14 @@ impl ::sqll::BindValue for Signal {
     }
 }
 
-/// **Which halves of a channel are in play, samples and messages.** A bus is
-/// not one kind or the other: it holds a sum of samples and a merge of messages
-/// side by side, takes whichever half a source gives it, and is walked by
-/// whichever of the two passes has anything to do. This says which.
+/// Independent audio and MIDI carries. Buses can sum samples and merge messages
+/// side by side.
 ///
-/// **Two different questions are answered in this shape, and the surface asks
-/// only the first.** [`Carries::configured`] is what a channel is *set up* to
-/// carry: its audio layout and its MIDI flag, the two things somebody chose in
-/// its settings. Ports and buses both answer it, and a strip is drawn from it -
-/// which meter bands it has, and which of its controls can mean anything. So a
-/// MIDI-enabled channel with nothing arriving still shows an idle band, and a
-/// channel keeps its shape while routing changes under it. A channel that is
-/// set up to carry nothing at all is the one that greys.
-///
-/// The desk publishes a second answer on every port and bus: what actually
-/// reaches it, worked out where routes, chains and negotiated formats are all
-/// in view. A channel carries audio there only where something can actually
-/// produce it - a route handing it samples, a lane or a recording pointed at
-/// it, or a generator plugin in its own chain. The mixer runs its passes off
-/// that reading, and nothing on screen greys because of it.
+/// [`Carries::configured`] describes the chosen layout and MIDI flag and drives
+/// strip appearance, even when nothing arrives. Only a channel configured for
+/// neither greys out. The desk separately publishes effective carries from
+/// routes, negotiated formats, playback and generators; those drive mixer passes,
+/// not strip appearance.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Carries {
     pub audio: bool,
