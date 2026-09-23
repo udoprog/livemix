@@ -466,6 +466,8 @@ e2e::harness! {
         a_lane_names_its_channel_in_the_channels_colour(desk),
         a_lanes_colour_is_chosen_in_its_settings(desk),
         most_of_the_lane_menu_moved_to_its_settings_page,
+        lane_menu_removal_confirms_and_keeps_library_recordings,
+        lane_menu_removal_is_refused_if_recording_starts_after_confirmation(internal_audio),
         track_audio_layout_is_changeable_and_survives_reload,
         one_mismatch_policy_follows_takes_taps_and_feeds,
         a_track_is_renamed_and_reordered_from_its_settings,

@@ -35,10 +35,12 @@ pub async fn most_of_the_lane_menu_moved_to_its_settings_page(
         "[data-test='lane-menu-colour']",
         "[data-test='lane-menu-up']",
         "[data-test='lane-menu-down']",
-        "[data-test='lane-menu-remove']",
     ] {
         driver.wait_count(gone, 0).await?;
     }
+    driver
+        .wait_count("[data-test='lane-menu-remove']", 1)
+        .await?;
 
     driver.snapshot("lane-menu-thinned").await?;
 
@@ -48,6 +50,111 @@ pub async fn most_of_the_lane_menu_moved_to_its_settings_page(
 
     driver.snapshot("track-settings-page").await?;
 
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn lane_menu_removal_confirms_and_keeps_library_recordings(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const REMOVE: &str = "[data-test='lane-menu-remove']";
+    const CONFIRM: &str = "[data-test='lane-remove-confirm']";
+    import_take(driver, session).await?;
+    driver
+        .press_nth("[data-window='config'] [data-test='window-close']", 0)
+        .await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.press_nth(REMOVE, 0).await?;
+    driver.wait_count(CONFIRM, 1).await?;
+    ensure!(
+        driver
+            .find_one_by("[data-test='confirm-cost']")
+            .await?
+            .text()
+            .await?
+            .contains("1")
+    );
+    driver.snapshot("lane-remove-confirm").await?;
+    let panel = driver.find_one_by("[data-window='tracks']").await?;
+    driver.set_style(&panel, "min-width", "0").await?;
+    driver.set_style(&panel, "width", "320px").await?;
+    driver
+        .wait_until("tracks panel reaches narrow width", async || {
+            Ok((panel.rect().await?.width - 320.0).abs() < 1.0)
+        })
+        .await?;
+    driver.snapshot("lane-remove-confirm-narrow").await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(CONFIRM, 0).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.wait_count(TAKE, 1).await?;
+    ensure!(driver.focused_test().await?.as_deref() == Some("lane-head"));
+    driver.press_key_on(LANE_HEAD, "ContextMenu").await?;
+    driver
+        .find_one_by(REMOVE)
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver.wait_count(CONFIRM, 1).await?;
+    driver
+        .find_one_by(CONFIRM)
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver.wait_count(LANE_HEAD, 0).await?;
+    driver.wait_count(TAKE, 0).await?;
+    driver.open_window("toolbar-library").await?;
+    driver.wait_count("[data-test='library-row']", 1).await?;
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn lane_menu_removal_is_refused_if_recording_starts_after_confirmation(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const REMOVE: &str = "[data-test='lane-menu-remove']";
+    const CONFIRM: &str = "[data-test='lane-remove-confirm']";
+    one_lane(driver).await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.press_nth(REMOVE, 0).await?;
+    driver.wait_count(CONFIRM, 1).await?;
+    driver
+        .in_new_tab("tracks", async || {
+            driver.find_one_by(TRANSPORT_RECORD).await?.click().await?;
+            driver.find_one_by(TRANSPORT_PLAY).await?.click().await?;
+            driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+            Ok(())
+        })
+        .await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver.press_nth(CONFIRM, 0).await?;
+    driver.wait_count("[data-test='toolbar-error']", 1).await?;
+    ensure!(
+        driver
+            .find_one_by("[data-test='toolbar-error']")
+            .await?
+            .attr("title")
+            .await?
+            .contains("Stop its recording")
+    );
+    driver.wait_count(LANE_HEAD, 1).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+    driver.snapshot("lane-remove-recording-refusal").await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver
+        .wait_count("[data-test='lane-remove-recording']", 1)
+        .await?;
+    ensure!(
+        driver
+            .find_one_by(REMOVE)
+            .await?
+            .attr("aria-disabled")
+            .await?
+            == "true"
+    );
     Ok(())
 }
 

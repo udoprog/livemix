@@ -394,7 +394,7 @@ impl Tracks {
                     ondblclick={presses.edit.clone()}
                     oncontextmenu={presses.menu.clone()}
                     onpointerdown={presses.swallow.clone()}
-                    onkeydown={press()}
+                    onkeydown={presses.keys.clone()}
                 >
                     <column class="tracks-title">
                         <span class="tracks-name" data-test="lane-name">
@@ -518,7 +518,30 @@ impl Tracks {
         }
     }
 
-    /// What a take's own menu offers.
+    pub(super) fn lane_remove_prompt(&self, ctx: &Context<Self>) -> Html {
+        let Some(id) = self.removing_lane else {
+            return Html::default();
+        };
+        let tracks = self.global.tracks().borrow();
+        let Some(track) = tracks.get(&id) else {
+            return Html::default();
+        };
+        let (_, anchor) = self.lane_anchors(id);
+        html! {
+            <Confirm
+                prompt={self.l10n.text("config-remove-prompt")}
+                cost={self.l10n.msg("config-remove-cascade-track", &args([("count", track.snippets.len().to_string())]))}
+                action={self.l10n.text("config-remove")}
+                {anchor}
+                restore_focus=true
+                onconfirm={ctx.link().callback(|()| Msg::RemoveLane)}
+                oncancel={ctx.link().callback(|()| Msg::ArmRemoveLane(None))}
+                test="lane-remove-confirm"
+            />
+        }
+    }
+
+    /// What a lane's own menu offers.
     fn lane_menu(&self, ctx: &Context<Self>, track: &Track, room: Room) -> Html {
         let Some(aimed) = self.menu_lane.filter(|m| m.at == track.id) else {
             return Html::default();
@@ -526,6 +549,7 @@ impl Tracks {
 
         let link = ctx.link();
         let track_id = track.id;
+        let recording = track.snippets.values().any(|snippet| snippet.recording);
         let icon = |name: &'static str| html! { <icon name={name} class="lane-glyph" /> };
 
         let at = |control| ControlAddress::Track {
@@ -655,6 +679,16 @@ impl Tracks {
                     None,
                     link.callback(move |_: MouseEvent| Msg::Configure(track_id)),
                 )])}
+                {MenuRow::new(
+                    "lane-menu-remove",
+                    "trash",
+                    self.l10n.text(if recording { "tracks-remove-track-recording" } else { "config-remove" }),
+                    self.l10n.text("config-remove"),
+                    link.callback(move |_: MouseEvent| Msg::ArmRemoveLane(Some(track_id))),
+                ).danger().disabled(recording).render()}
+                if recording {
+                    <menu-note data-test="lane-remove-recording">{self.l10n.text("tracks-remove-track-recording")}</menu-note>
+                }
             </ContextMenu>
         }
     }

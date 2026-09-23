@@ -439,9 +439,7 @@ impl Tracks {
         }
     }
 
-    /// The question this window asks before a batch of takes goes for good.
-    /// A lane itself is removed from its own settings page now, which carries
-    /// the same kind of prompt for whatever it is aimed at.
+    /// Confirm removal of takes or of the lane chosen in its context menu.
     pub(crate) fn prompts(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
@@ -471,7 +469,7 @@ impl Tracks {
             }
         });
 
-        html! { <>{takes}</> }
+        html! { <>{takes}{self.lane_remove_prompt(ctx)}</> }
     }
 
     /// Whether this take is the only one playing its recording.

@@ -446,6 +446,7 @@ pub(crate) struct LanePresses {
     /// double-click on one of those is not free for opening notes.
     pub(crate) edit: Callback<MouseEvent>,
     pub(crate) menu: Callback<MouseEvent>,
+    pub(crate) keys: Callback<KeyboardEvent>,
     pub(crate) pick_source: Callback<MouseEvent>,
     pub(crate) carry_start: Callback<DragEvent>,
     pub(crate) carry_end: Callback<DragEvent>,
@@ -529,6 +530,21 @@ impl LanePresses {
                 e.prevent_default();
                 e.stop_propagation();
                 Msg::LaneMenu(Some(Aimed::of(track_id, &e)))
+            }),
+            keys: link.batch_callback(move |e: KeyboardEvent| {
+                if e.key() != "ContextMenu" && !(e.key() == "F10" && e.shift_key()) {
+                    press().emit(e);
+                    return None;
+                }
+                let head = e.current_target()?.dyn_into::<web_sys::Element>().ok()?;
+                e.prevent_default();
+                e.stop_propagation();
+                let rect = head.get_bounding_client_rect();
+                Some(Msg::LaneMenu(Some(Aimed {
+                    at: track_id,
+                    x: rect.left(),
+                    y: rect.bottom(),
+                })))
             }),
             pick_source: link
                 .callback(move |_: MouseEvent| Msg::Pick(Some(Picking::Strip(track_id)))),
@@ -1045,6 +1061,8 @@ pub(crate) enum Msg {
     Paste,
     MenuFor(Option<Aimed<SnippetId>>),
     LaneMenu(Option<Aimed<TrackId>>),
+    ArmRemoveLane(Option<TrackId>),
+    RemoveLane,
     PlayheadTo(u64),
     SeekEnd,
     GrabPlayhead(f64, bool),
@@ -1281,6 +1299,7 @@ pub(crate) struct Tracks {
     picking: Option<Picking>,
     anchor: NodeRef,
     menu_lane: Option<Aimed<TrackId>>,
+    removing_lane: Option<TrackId>,
     zoom_menu: Option<(f64, f64)>,
     lane_drag: Option<LaneDrag>,
     anchors: RefCell<HashMap<TrackId, (NodeRef, NodeRef)>>,
@@ -1424,6 +1443,7 @@ impl Component for Tracks {
             library_drag: None,
             picking: None,
             menu_lane: None,
+            removing_lane: None,
             zoom_menu: None,
             lane_drag: None,
             anchor: NodeRef::default(),
@@ -1583,6 +1603,12 @@ impl Component for Tracks {
 
                     if self.menu_lane.is_some_and(|m| tracks.get(&m.at).is_none()) {
                         self.menu_lane = None;
+                    }
+                    if self
+                        .removing_lane
+                        .is_some_and(|id| tracks.get(&id).is_none())
+                    {
+                        self.removing_lane = None;
                     }
 
                     let alive = |snippet: &SnippetId| {
@@ -2405,6 +2431,17 @@ impl Component for Tracks {
                 self.global.copy_snippets(snippets);
 
                 false
+            }
+            Msg::ArmRemoveLane(id) => {
+                self.menu_lane = None;
+                self.removing_lane = id;
+                true
+            }
+            Msg::RemoveLane => {
+                if let Some(id) = self.removing_lane.take() {
+                    self.global.remove_track(id);
+                }
+                true
             }
             Msg::LaneMenu(aimed) => {
                 if self.menu_lane == aimed {
