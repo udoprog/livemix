@@ -669,7 +669,7 @@ e2e::harness! {
     },
     library_removed::{
         trash_from_file_keeps_single_delete_and_empty_actions,
-        a_set_aside_take_is_listed_in_removed_and_put_back_onto_a_lane(retired),
+        a_set_aside_take_returns_to_the_library_without_adding_a_lane(retired),
         recordings_are_deleted_from_the_disk_from_the_library,
     },
     library_scan::{

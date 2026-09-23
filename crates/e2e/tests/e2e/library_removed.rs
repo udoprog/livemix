@@ -14,10 +14,9 @@ const REMOVED_ROW: &str = "[data-test='library-removed-row']";
 const REMOVED_NONE: &str = "[data-test='library-removed-none']";
 const CONFIRM: &str = "[data-test='library-removed-confirm']";
 
-/// **A take an earlier desk set aside is listed in Removed, with where it is,
-/// and comes back onto a lane of its own when restored.**
+/// A set-aside take returns to the Library without changing the timeline.
 #[tracing::instrument(skip_all)]
-pub async fn a_set_aside_take_is_listed_in_removed_and_put_back_onto_a_lane(
+pub async fn a_set_aside_take_returns_to_the_library_without_adding_a_lane(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -50,9 +49,17 @@ pub async fn a_set_aside_take_is_listed_in_removed_and_put_back_onto_a_lane(
     driver.wait_count(REMOVED_ROW, 0).await?;
     driver.wait_count(REMOVED_NONE, 1).await?;
 
+    driver
+        .press_nth("[data-test='library-removed-back']", 0)
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
     driver.open_window("toolbar-tracks").await?;
-    driver.wait_count("[data-test='lane-head']", 1).await?;
-    driver.wait_count("[data-test='take']", 1).await?;
+    driver.wait_count("[data-test='lane-head']", 0).await?;
+    driver.wait_count("[data-test='take']", 0).await?;
+    driver.reload().await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver.wait_count("[data-test='lane-head']", 0).await?;
+    driver.wait_count("[data-test='take']", 0).await?;
 
     Ok(())
 }
