@@ -1278,7 +1278,7 @@ impl Component for Projects {
                             <icon name="x-mark" />
                         </button>
                     </header>
-                    <ExplorerNav test="projects" folder={self.folder.clone()} search={self.folder_search.clone()} folders={self.folders.clone()} contents={self.projects.iter().map(|project| ExplorerSearchContent { id: project.project_id.to_string(), name: self.title(project), search: self.title(project), folder: project.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
+                    <ExplorerNav test="projects" carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.folder.clone()} search={self.folder_search.clone()} folders={self.folders.clone()} contents={self.projects.iter().map(|project| ExplorerSearchContent { id: project.project_id.to_string(), name: self.title(project), search: self.title(project), folder: project.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
                     if !self.selection.is_empty() {
                         <div class="projects-selection" data-test="projects-selection" onkeydown={onlistkey.clone()}>
                             <row class="wrap">

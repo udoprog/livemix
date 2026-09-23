@@ -69,6 +69,8 @@ pub(crate) struct ExplorerNavProps {
     pub(crate) onopen: Callback<String>,
     pub(crate) onchoose: Callback<ExplorerSearchChoice>,
     pub(crate) onsearch: Callback<String>,
+    pub(crate) carries: &'static str,
+    pub(crate) onfile: Callback<(String, String)>,
 }
 
 /// An item that can be found from either filesystem explorer.  The host owns
@@ -125,7 +127,7 @@ pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
         <div class="explorer-nav" data-test={format!("{test}-explorer")}>
             <button type="button" class="btn" data-test={format!("{test}-parent")} disabled={props.folder.is_empty()} title={l10n.text("folder-parent")} aria-label={l10n.text("folder-parent")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(parent.clone())) }}><icon name="arrow-left" /></button>
             <nav class="explorer-path" aria-label={l10n.text("folder-path")} data-test={format!("{test}-path")}>
-                {for path.into_iter().map(|(folder, label)| html! { <button type="button" class="btn explorer-path-part" data-test={format!("{test}-path-part")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(folder.clone())) }}>{label}</button> })}
+                {for path.into_iter().map(|(folder, label)| html! { <ExplorerPathPart key={folder.clone()} test={test.clone()} folder={folder.clone()} {label} carries={props.carries} onfile={props.onfile.clone()} onopen={props.onopen.clone()} /> })}
             </nav>
             <span class="segmented explorer-search">
                 <input class="input-text fill" data-test={format!("{test}-folder-search")} type="search" placeholder={l10n.text("folder-search")} aria-label={l10n.text("folder-search")} value={props.search.clone()} onclick={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} onfocus={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} oninput={{ let onsearch = props.onsearch.clone(); let matches_open = matches_open.clone(); Callback::from(move |event: InputEvent| { matches_open.set(true); onsearch.emit(event.target_unchecked_into::<web_sys::HtmlInputElement>().value()); }) }} onkeydown={{ let onsearch = props.onsearch.clone(); Callback::from(move |event: KeyboardEvent| if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); onsearch.emit(String::new()); }) }} />
@@ -402,20 +404,21 @@ fn carries(event: &DragEvent, kind: &str) -> bool {
     })
 }
 
-/// **One folder**: a heading that opens and closes it, a menu for renaming
-/// and removing it, and what is filed in it underneath. The whole of it takes
-/// a row carried onto it, open or closed, and says so while one is over it.
-#[function_component]
-pub(crate) fn Folder(props: &FolderProps) -> Html {
-    let l10n = use_ctx::<L10n>();
-    let test = &props.test;
-    let unfiled = props.folder.is_empty();
+struct FolderDrop {
+    over: bool,
+    section: NodeRef,
+    ondragover: Callback<DragEvent>,
+    ondragleave: Callback<DragEvent>,
+    ondrop: Callback<DragEvent>,
+}
+
+#[hook]
+fn use_folder_drop(kind: &'static str, onfile: Callback<String>) -> FolderDrop {
     let over = use_state_eq(|| false);
     let section = use_node_ref();
 
     let ondragover = {
         let over = over.clone();
-        let kind = props.carries;
         Callback::from(move |event: DragEvent| {
             if carries(&event, kind) {
                 event.prevent_default();
@@ -450,8 +453,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
 
     let ondrop = {
         let over = over.clone();
-        let kind = props.carries;
-        let onfile = props.onfile.clone();
+        let onfile = onfile.clone();
         Callback::from(move |event: DragEvent| {
             over.set(false);
 
@@ -470,6 +472,65 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
             }
         })
     };
+
+    FolderDrop {
+        over: *over,
+        section,
+        ondragover,
+        ondragleave,
+        ondrop,
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct ExplorerPathPartProps {
+    test: AttrValue,
+    folder: String,
+    label: AttrValue,
+    carries: &'static str,
+    onfile: Callback<(String, String)>,
+    onopen: Callback<String>,
+}
+
+#[function_component]
+fn ExplorerPathPart(props: &ExplorerPathPartProps) -> Html {
+    let onfile = {
+        let onfile = props.onfile.clone();
+        let folder = props.folder.clone();
+        Callback::from(move |carried| onfile.emit((carried, folder.clone())))
+    };
+    let FolderDrop {
+        over,
+        section,
+        ondragover,
+        ondragleave,
+        ondrop,
+    } = use_folder_drop(props.carries, onfile);
+    let onclick = {
+        let onopen = props.onopen.clone();
+        let folder = props.folder.clone();
+        Callback::from(move |_| onopen.emit(folder.clone()))
+    };
+    html! {
+        <button ref={section} type="button" class={classes!("btn", "explorer-path-part", over.then_some("drop-target"))} data-test={format!("{}-path-part", props.test)} data-path={props.folder.clone()} {onclick} {ondragover} {ondragleave} {ondrop}>{props.label.clone()}</button>
+    }
+}
+
+/// **One folder**: a heading that opens and closes it, a menu for renaming
+/// and removing it, and what is filed in it underneath. The whole of it takes
+/// a row carried onto it, open or closed, and says so while one is over it.
+#[function_component]
+pub(crate) fn Folder(props: &FolderProps) -> Html {
+    let l10n = use_ctx::<L10n>();
+    let test = &props.test;
+    let unfiled = props.folder.is_empty();
+    let FolderDrop {
+        over,
+        section,
+        ondragover,
+        ondragleave,
+        ondrop,
+    } = use_folder_drop(props.carries, props.onfile.clone());
 
     let ontoggle = {
         let ontoggle = props.ontoggle.clone();

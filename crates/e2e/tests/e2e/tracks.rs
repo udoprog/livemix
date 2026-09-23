@@ -12659,3 +12659,172 @@ pub async fn library_batches_leave_refused_recordings_and_finish_the_rest(
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
     Ok(())
 }
+
+async fn check_breadcrumb_filing(
+    driver: &mut TestDriver,
+    session: &mut Session,
+    host: &str,
+) -> Result<()> {
+    one_lane(driver).await?;
+    for name in ["First", "Second"] {
+        save_project_as(driver, name).await?;
+    }
+    driver.open_window("toolbar-library").await?;
+    for name in ["one.wav", "two.wav"] {
+        let wav = session.write_wav(name, 44_100, 32)?;
+        driver.library_import(&wav.display().to_string()).await?;
+    }
+    if host == "projects" {
+        open_projects(driver).await?;
+    }
+    let (row, source, wrong_source) = if host == "library" {
+        (
+            "[data-test='library-row']",
+            "[data-test='library-recording-playback']",
+            PROJECT_SUMMARY,
+        )
+    } else {
+        (
+            PROJECT_CARD,
+            PROJECT_SUMMARY,
+            "[data-test='library-recording-playback']",
+        )
+    };
+    let path = format!("[data-test='{host}-path-part']");
+    let crumb = |folder: &str| format!("{path}[data-path='{folder}']");
+    let selected = format!("{row}[aria-selected='true']");
+    driver.wait_count(row, 2).await?;
+    for (parent, name, folder) in [
+        ("", "Parent", "Parent"),
+        ("Parent", "Child", "Parent/Child"),
+    ] {
+        let new_folder = format!("[data-test='{host}-new-folder-action']");
+        if host == "library" {
+            driver.library_file_command(&new_folder).await?;
+        } else {
+            driver.press_nth(&new_folder, 0).await?;
+        }
+        driver
+            .find_one_by(&format!("[data-test='{host}-new-folder']"))
+            .await?
+            .send_keys(name)
+            .await?;
+        driver.press_key(Key::Enter).await?;
+        let target = format!("[data-test='{host}-folder-item'][data-folder='{folder}']");
+        driver.wait_count(&target, 1).await?;
+        driver.press_key_with_ctrl(row, "a").await?;
+        driver.wait_count(&selected, 2).await?;
+        driver
+            .drag_onto(
+                &driver.find_nth(source, 0).await?,
+                &driver.find_one_by(&target).await?,
+            )
+            .await?;
+        driver.wait_count(row, 0).await?;
+        driver.wait_count(&crumb(parent), 1).await?;
+        driver
+            .press_nth(&format!("{target} [data-test='{host}-select-folder']"), 0)
+            .await?;
+        driver.wait_count(row, 2).await?;
+    }
+    driver.wait_texts(&path, ["/", "Parent", "Child"]).await?;
+    driver.press_key_with_ctrl(row, "a").await?;
+    driver.wait_count(&selected, 2).await?;
+    let payload = driver.find_nth(source, 0).await?;
+    driver
+        .drag_onto(&payload, &driver.find_one_by(&crumb("Parent/Child")).await?)
+        .await?;
+    driver.wait_count(row, 2).await?;
+    driver.wait_count(&format!("{path}.drop-target"), 0).await?;
+    let parent = driver.find_one_by(&crumb("Parent")).await?;
+    if host == "library" {
+        open_projects(driver).await?;
+    }
+    let wrong = driver.find_nth(wrong_source, 0).await?;
+    driver.drag_over(&wrong, &parent).await?;
+    driver.wait_count(&format!("{path}.drop-target"), 0).await?;
+    driver.drag_onto(&wrong, &parent).await?;
+    if host == "library" {
+        close_projects(driver).await?;
+    }
+    driver.wait_count(row, 2).await?;
+    driver.wait_count(&selected, 2).await?;
+    driver.drag_over(&payload, &parent).await?;
+    driver
+        .wait_count(&format!("{}.drop-target", crumb("Parent")), 1)
+        .await?;
+    driver
+        .snapshot(&format!("{host}-breadcrumb-drag-ancestor"))
+        .await?;
+    driver.drag_off(&parent).await?;
+    driver.wait_count(&format!("{path}.drop-target"), 0).await?;
+    driver.drag_onto(&payload, &parent).await?;
+    driver.wait_count(row, 0).await?;
+    driver.wait_texts(&path, ["/", "Parent", "Child"]).await?;
+    driver.wait_count(&format!("{path}.drop-target"), 0).await?;
+    driver
+        .find_one_by(&crumb("Parent"))
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver.wait_count(row, 2).await?;
+    driver.wait_texts(&path, ["/", "Parent"]).await?;
+    driver.press_key_with_ctrl(row, "a").await?;
+    driver.wait_count(&selected, 2).await?;
+    let root = driver.find_one_by(&crumb("")).await?;
+    let payload = driver.find_nth(source, 0).await?;
+    driver.drag_over(&payload, &root).await?;
+    driver
+        .wait_count(&format!("{}.drop-target", crumb("")), 1)
+        .await?;
+    let panel = driver
+        .find_one_by(if host == "library" {
+            ".window-dock-right"
+        } else {
+            ".projects-panel"
+        })
+        .await?;
+    for (width, size) in [("704px", "wide"), ("320px", "narrow")] {
+        if host == "library" {
+            driver
+                .set_style(&panel, "flex", &format!("0 0 {width}"))
+                .await?;
+        }
+        driver.set_style(&panel, "width", width).await?;
+        root.scroll_into_view().await?;
+        driver
+            .snapshot(&format!("{host}-breadcrumb-drag-root-{size}"))
+            .await?;
+    }
+    driver.drag_onto(&payload, &root).await?;
+    driver.wait_count(row, 0).await?;
+    driver.wait_texts(&path, ["/", "Parent"]).await?;
+    driver.wait_count(&format!("{path}.drop-target"), 0).await?;
+    driver.press_nth(&crumb(""), 0).await?;
+    driver.wait_count(row, 2).await?;
+    driver.wait_texts(&path, ["/"]).await?;
+    driver.reload().await?;
+    if host == "projects" {
+        driver.wait_window("tracks").await?;
+        open_projects(driver).await?;
+    }
+    driver.wait_count(row, 2).await?;
+    driver.wait_texts(&path, ["/"]).await?;
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn library_batches_file_through_root_and_ancestor_breadcrumbs(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    check_breadcrumb_filing(driver, session, "library").await
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn project_batches_file_through_root_and_ancestor_breadcrumbs(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    check_breadcrumb_filing(driver, session, "projects").await
+}
