@@ -131,7 +131,12 @@
     .library-spinner { animation-duration: 2.5s; }
 }
 
-.library-activity { width: min(24rem, calc(100vw - 2rem)); }
+.related-toolbar .library-activity-trigger { min-width: 8rem; }
+.library-activity {
+    width: 24rem;
+    max-width: min(var(--pop-max-width, 24rem), calc(100vw - 2rem));
+    min-height: 4rem;
+}
 
 .library-activity-row {
     display: flex;

@@ -228,6 +228,7 @@ impl Component for LibraryActivity {
 
         let item = RelatedItem {
             test: "library-activity",
+            class: classes!("library-activity-trigger"),
             icon: match (failed, running) {
                 (true, _) => "exclamation-triangle",
                 (false, true) => "arrow-path",
@@ -278,8 +279,8 @@ impl Component for LibraryActivity {
                             if let Some(reason) = entry.failed {
                                 <span class="library-activity-reason" data-test="library-activity-reason">{reason}</span>
                             }
-                            if let Some(progress) = entry.progress {
-                                <progress max="100" value={format!("{progress:.0}")} aria-label={self.l10n.text("library-activity-progress")} />
+                            if !failed {
+                                <progress max="100" value={entry.progress.map(|progress| format!("{progress:.0}"))} aria-label={self.l10n.text("library-activity-progress")} />
                             }
                         </div>
                     </MenuItem>
@@ -293,6 +294,7 @@ impl Component for LibraryActivity {
                     anchor={self.anchor.clone()}
                     restore_focus=true
                     class="library-activity"
+                    within_window=true
                     test="library-activity-menu"
                     on_close={link.callback(|()| Msg::Open(false))}
                 >

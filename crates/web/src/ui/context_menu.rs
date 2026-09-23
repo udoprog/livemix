@@ -36,6 +36,9 @@ pub(crate) struct Props {
     pub(crate) test: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) anchor: NodeRef,
+    /// Keep a window-specific menu inside the window that owns its trigger.
+    #[prop_or_default]
+    pub(crate) within_window: bool,
     #[prop_or_default]
     pub(crate) at: Option<(f64, f64)>,
     /// Whether opening this covers the page with a click-to-dismiss catcher,
@@ -68,6 +71,7 @@ pub(crate) struct ContextMenu {
     menu: NodeRef,
     pointer: NodeRef,
     placed: Option<(f64, f64, f64, f64)>,
+    window_placement: Option<popover::Placement>,
     homes: Vec<web_sys::Element>,
     anchor_focus: bool,
     home_anchor: Option<NodeRef>,
@@ -128,6 +132,7 @@ impl Component for ContextMenu {
             menu: NodeRef::default(),
             pointer: NodeRef::default(),
             placed: None,
+            window_placement: None,
             homes,
             anchor_focus: ctx.props().anchor_focus,
             home_anchor: ctx
@@ -196,13 +201,24 @@ impl Component for ContextMenu {
         let from = anchor.get_bounding_client_rect();
         let placed = (rect.width(), rect.height(), from.left(), from.top());
 
-        if self.placed == Some(placed) {
+        let window_placement = ctx
+            .props()
+            .within_window
+            .then(|| popover::placement_in_window(&anchor, &menu))
+            .flatten();
+        if self.placed == Some(placed) && self.window_placement == window_placement {
             return;
         }
 
         self.placed = Some(placed);
+        self.window_placement = window_placement;
 
-        if let Err(e) = popover::place(&anchor, &menu) {
+        let placement = if ctx.props().within_window {
+            popover::place_in_window(&anchor, &menu)
+        } else {
+            popover::place(&anchor, &menu)
+        };
+        if let Err(e) = placement {
             self.errors.emit(e);
         }
     }

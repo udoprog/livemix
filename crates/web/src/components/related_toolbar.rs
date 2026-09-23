@@ -12,6 +12,7 @@ use crate::ui::{press, said};
 #[derive(Clone, PartialEq)]
 pub(crate) struct RelatedItem {
     pub(crate) test: &'static str,
+    pub(crate) class: Classes,
     pub(crate) icon: &'static str,
     /// What hovering and focusing say, naming the window a press opens.
     pub(crate) tooltip: AttrValue,
@@ -50,6 +51,7 @@ impl Default for RelatedItem {
     fn default() -> Self {
         Self {
             test: "",
+            class: Classes::new(),
             icon: "",
             tooltip: AttrValue::default(),
             onpress: Callback::noop(),
@@ -101,6 +103,7 @@ fn related_button(item: &RelatedItem) -> Html {
             class={classes!(
                 "btn",
                 "related-button",
+                item.class.clone(),
                 item.label.is_some().then_some("related-labelled"),
                 item.danger.then_some("btn-danger"),
                 item.disabled.then_some("disabled"),

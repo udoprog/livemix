@@ -654,6 +654,7 @@ e2e::harness! {
         the_language_picker_lists_the_locales_livemix_ships,
     },
     library::{
+        waveform_activity_geometry_stays_stable_through_progress,
         the_library_stands_its_commands_in_one_file_menu,
         file_history_tracks_check_and_repair_while_they_run,
         a_waveform_rebuild_progress_survives_reload_and_reaches_other_clients,

@@ -2812,3 +2812,124 @@ pub async fn a_missing_waveform_rebuilds_in_activity_and_appears_without_another
     driver.snapshot("automatic-waveform-complete").await?;
     Ok(())
 }
+
+pub async fn waveform_activity_geometry_stays_stable_through_progress(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    use livemix::Storage;
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    let wav = session.write_wav("geometry.wav", 48_000, 131_072)?;
+    driver.library_import(&wav.display().to_string()).await?;
+    driver.wait_count(ROW, 1).await?;
+    driver.library_rename(0, "A very long waveform recording name that must stay on one truncated line throughout rebuilding").await?;
+    driver.expand_library_recordings().await?;
+    let file = driver.find_one_by(ROW).await?.attr("data-file").await?;
+    let path = std::path::Path::new(livemix::testing::TRACKS).join(file);
+    let length = session.storage().read(&path)?.len() as u64;
+    const MENU: &str = "[data-test='library-activity-menu']";
+    const TRIGGER: &str = "[data-test='library-activity']";
+    const BAR: &str = "[data-test='library-activity-operation'] progress";
+    for (size, width) in [("docked", None), ("wide", Some(704)), ("narrow", Some(320))] {
+        if size == "wide" {
+            driver.press_nth(LIBRARY_FLOAT, 0).await?;
+        }
+        let panel = driver.find_one_by(LIBRARY_WINDOW).await?;
+        if let Some(width) = width {
+            driver.set_style(&panel, "left", "100px").await?;
+            driver.set_style(&panel, "min-width", "0").await?;
+            driver
+                .set_style(&panel, "width", &format!("{width}px"))
+                .await?;
+            driver
+                .wait_until("library reaches the requested width", async || {
+                    Ok((panel.rect().await?.width - f64::from(width)).abs() < 1.0)
+                })
+                .await?;
+        }
+        let bounds = panel.rect().await?;
+        let gate = session.storage().hold_reads(&path, 0);
+        driver.press_nth("[data-test='library-rebuild']", 0).await?;
+        driver
+            .wait_count("[data-test='library-activity'][aria-busy='true']", 1)
+            .await?;
+        driver.open_library_activity().await?;
+        let initial = driver.find_one_by(MENU).await?.rect().await?;
+        let anchor = driver.find_one_by(TRIGGER).await?.rect().await?;
+        for (phase, fraction) in [("unknown", 0), ("early", 8), ("middle", 50), ("late", 95)] {
+            if fraction > 0 {
+                gate.allow_through(length * fraction / 100);
+                driver
+                    .wait_until("progress reaches next measured phase", async || {
+                        let values = driver.find_all_attrs(BAR, "value").await?;
+                        Ok(values
+                            .first()
+                            .and_then(|value| value.parse::<f64>().ok())
+                            .is_some_and(|v| v > (fraction as f64 - 5.0)))
+                    })
+                    .await?;
+            }
+            let menu = driver.find_one_by(MENU).await?.rect().await?;
+            let trigger = driver.find_one_by(TRIGGER).await?.rect().await?;
+            ensure!(
+                (menu.x - initial.x).abs() < 0.5
+                    && (menu.y - initial.y).abs() < 0.5
+                    && (menu.width - initial.width).abs() < 0.5
+                    && (menu.height - initial.height).abs() < 0.5,
+                "{size}/{phase}: activity menu moved from {initial:?} to {menu:?}"
+            );
+            ensure!(
+                (trigger.x - anchor.x).abs() < 0.5
+                    && (trigger.y - anchor.y).abs() < 0.5
+                    && (trigger.width - anchor.width).abs() < 0.5
+                    && (trigger.height - anchor.height).abs() < 0.5,
+                "{size}/{phase}: activity trigger moved"
+            );
+            ensure!(
+                menu.x >= bounds.x && menu.x + menu.width <= bounds.x + bounds.width,
+                "{size}/{phase}: menu {menu:?} escapes Library {bounds:?}"
+            );
+            let text = driver
+                .find_one_by("[data-test='library-activity-operation'] .library-activity-file")
+                .await?
+                .rect()
+                .await?;
+            let bar = driver.find_one_by(BAR).await?.rect().await?;
+            ensure!(
+                text.x >= menu.x
+                    && text.x + text.width <= menu.x + menu.width
+                    && bar.width >= 100.0,
+                "{size}/{phase}: filename or progress region does not fit"
+            );
+            driver
+                .snapshot(&format!("waveform-activity-{size}-{phase}"))
+                .await?;
+        }
+        drop(gate);
+        driver
+            .wait_count("[data-test='library-activity-none']", 1)
+            .await?;
+        let menu = driver.find_one_by(MENU).await?.rect().await?;
+        let trigger = driver.find_one_by(TRIGGER).await?.rect().await?;
+        ensure!(
+            (menu.x - initial.x).abs() < 0.5
+                && (menu.y - initial.y).abs() < 0.5
+                && (menu.width - initial.width).abs() < 0.5
+                && (menu.height - initial.height).abs() < 0.5,
+            "{size}/complete: activity menu moved from {initial:?} to {menu:?}"
+        );
+        ensure!(
+            (trigger.x - anchor.x).abs() < 0.5
+                && (trigger.y - anchor.y).abs() < 0.5
+                && (trigger.width - anchor.width).abs() < 0.5
+                && (trigger.height - anchor.height).abs() < 0.5,
+            "{size}/complete: activity trigger moved from {anchor:?} to {trigger:?}"
+        );
+        driver
+            .snapshot(&format!("waveform-activity-{size}-complete"))
+            .await?;
+        driver.close_menu().await?;
+    }
+    Ok(())
+}
