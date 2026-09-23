@@ -23,8 +23,37 @@ Then open the URL Trunk prints. The dev build does not embed the frontend, so no
 `trunk build` is needed first; edit and reload.
 
 Only one livemix runs per desktop session. A second launch opens the existing
-instance. To run multiple instances, pass `--no-single-instance` and use
-separate `--db` files.
+instance. For a secondary development desk on Linux, use `--no-single-instance`,
+a private database, and private XDG data, config, state and cache directories.
+Changing `--db` alone still shares recording and log directories: startup can
+move recordings unknown to the new database and rotate the existing desk's logs.
+
+Check `ss -ltnp` for unused backend and frontend ports first. The example below
+uses 8141 and 8081; change both the backend address and proxy URL if needed.
+Run the backend from the repository root:
+
+```sh
+scratch_desk=$(mktemp -d /tmp/livemix-desk.XXXXXX)
+mkdir -p "$scratch_desk/xdg/data" "$scratch_desk/xdg/config" \
+    "$scratch_desk/xdg/state" "$scratch_desk/xdg/cache"
+XDG_DATA_HOME="$scratch_desk/xdg/data" \
+XDG_CONFIG_HOME="$scratch_desk/xdg/config" \
+XDG_STATE_HOME="$scratch_desk/xdg/state" \
+XDG_CACHE_HOME="$scratch_desk/xdg/cache" \
+cargo run -p livemix -- --bind localhost:8141 --no-single-instance \
+    --db "$scratch_desk/desk.db"
+```
+
+In another terminal at the repository root, copy the Trunk config and adjust its
+existing WebSocket proxy:
+
+```sh
+sed 's|ws://localhost:8140/ws|ws://localhost:8141/ws|' Trunk.toml > Trunk.secondary.toml
+trunk serve --config Trunk.secondary.toml --port 8081 --no-autoreload
+```
+
+Stop both processes when finished and remove `Trunk.secondary.toml`. Keep the
+scratch directory if you want to retain that desk's database and recordings.
 
 ## Shipping a single binary
 
