@@ -292,11 +292,8 @@ fn resolved(
     })
 }
 
-/// **The pass one set-aside file was retired under**, resolved the same way
-/// [`list`] resolves every entry. Used to tell a recording
-/// [`api::RetiredPass::LibraryRemoved`] restores straight back into the
-/// library apart from an ordinary retired take, which restores onto a fresh
-/// lane instead.
+/// Resolve a file's retirement pass as [`list`] does, including the
+/// LibraryRemoved marker used when restoring an existing identity.
 pub(crate) fn pass_of(
     storage: &dyn Storage,
     tracks: &Path,
@@ -370,7 +367,7 @@ pub(crate) fn remove(
 /// **Clear the mark on a take set aside where it is**, answering whether
 /// there was one: the file never moved, so this is the whole of bringing it
 /// back. A take an earlier desk moved aside is not touched, and answers
-/// `false`; [`take_back`] is how that one comes back.
+/// `false`; [`take_back_with`] is how that one comes back.
 ///
 /// The sidecar note is the only half of the mark this clears. Answering
 /// `true` leaves the database's own row standing, and the caller owes it a
@@ -397,10 +394,8 @@ pub(crate) fn unmark(
     Ok(true)
 }
 
-/// **Drop the database's row for a take that was not deleted after all**,
-/// owed by whoever [`unmark`] answered `true` or [`take_back`] answered
-/// audio to. Awaited beside the blocking work rather than inside it, for the
-/// reason [`known`] gives.
+/// Forget a retirement after successful unmarking or import. Run outside the
+/// blocking worker, as with [`known`].
 pub(crate) async fn forget(db: Option<&Db>, name: &str) {
     if let Some(db) = db
         && let Err(error) = db.forget_retired_take(name).await
@@ -413,18 +408,15 @@ pub(crate) async fn forget(db: Option<&Db>, name: &str) {
     }
 }
 
-/// **Take one back out of the list**, answering the audio it held. The file and
-/// everything beside it go - what comes back onto a lane is written afresh
-/// under a name of its own, so a restore that fails part way cannot leave the
-/// same audio in both places. Its database row, if it had one, is the caller's
-/// to [`forget`] once this answers: a take taken back was not deleted after
-/// all.
-pub(crate) fn take_back(
+/// Import a retired file before removing its original copy and retirement mark.
+/// The caller cleans any new output if importing or removal fails.
+pub(crate) fn take_back_with<T>(
     storage: &dyn Storage,
     tracks: &Path,
     file_name: &str,
     known: &Known,
-) -> Result<Vec<u8>> {
+    import: impl FnOnce(&[u8]) -> Result<T>,
+) -> Result<T> {
     let name = bare(file_name)?;
 
     let Some(path) = locate(storage, tracks, name, known) else {
@@ -435,10 +427,27 @@ pub(crate) fn take_back(
         .read(&path)
         .with_context(|| anyhow::anyhow!("Reading {}", path.display()))?;
 
+    let imported = import(&bytes)?;
     delete(storage, &path)?;
 
     tracing::info!(file = name, "Took a set-aside recording back");
-    Ok(bytes)
+    Ok(imported)
+}
+
+#[cfg(test)]
+fn take_back(
+    storage: &dyn Storage,
+    tracks: &Path,
+    file_name: &str,
+    known: &Known,
+) -> Result<Vec<u8>> {
+    take_back_with(
+        storage,
+        tracks,
+        file_name,
+        known,
+        |bytes| Ok(bytes.to_vec()),
+    )
 }
 
 /// Remove every one of them, answering the names removed. Their database

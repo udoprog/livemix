@@ -304,6 +304,9 @@ mod concurrent_take_tests;
 #[cfg(test)]
 mod delete_tests;
 
+#[cfg(test)]
+mod restore_tests;
+
 async fn load_take_player(
     shared: &shared::SharedState<'_>,
     request: &api::LoadTakePlayerRequest,
@@ -5359,25 +5362,46 @@ fn retired_file_stem(file: &str) -> &str {
         .unwrap_or(file)
 }
 
-/// **Bring one set-aside file back, on request.**
-///
-/// A file marked removed where it is never moved, so bringing it back into
-/// the library is clearing that mark ([`crate::tracks::retired::unmark`]).
-/// What follows is about files an earlier desk moved aside.
-///
-/// A file [`remove_recording`] set aside -- [`api::RetiredPass::LibraryRemoved`]
-/// -- goes back into the library under its own id: that row was never
-/// touched when it left (see [`remove_recording`]'s own doc comment), so
-/// clearing [`removed`](shared::Recording::removed) is the whole of the
-/// answer once the audio itself is back on disk, and a take still naming
-/// that id plays again the moment this finishes, with no new lane and no new
-/// take. So does any file whose recording row this desk still holds, whatever
-/// pass set it aside and whether or not a note says so: its takes still name
-/// that row, and it is the audio they are missing. Anything else retired --
-/// [`api::RetiredPass::Startup`], [`api::RetiredPass::AfterRecording`] or
-/// [`api::RetiredPass::Forgotten`] -- was already unlinked from every lane
-/// before it was set aside, so it comes back onto a fresh one of its own
-/// instead, under a freshly minted id.
+fn import_retired_recording(
+    files: &crate::tracks::Files,
+    recording_id: api::RecordingId,
+    stem: &str,
+    retired: &str,
+    known: &crate::tracks::retired::Known,
+) -> Result<crate::tracks::import::Imported> {
+    let storage = files.storage();
+    let wav = crate::tracks::file::wav_path(files.directory(), stem);
+    let midi = crate::tracks::midi::path(files.directory(), stem);
+    if storage.exists(&wav) || storage.exists(&midi) {
+        anyhow::bail!("restored recording destination already exists");
+    }
+    let had_peaks = files
+        .peaks_path(recording_id)
+        .is_some_and(|path| storage.exists(&path));
+    let result = crate::tracks::retired::take_back_with(
+        storage,
+        files.directory(),
+        retired,
+        known,
+        |bytes| crate::tracks::import::store(files, recording_id, stem, bytes),
+    );
+    if result.is_err() {
+        for path in [&wav, &midi] {
+            if storage.exists(path)
+                && let Err(error) = storage.remove(path)
+            {
+                tracing::warn!(?error, ?path, "Cleaning failed restore output");
+            }
+        }
+        if !had_peaks && let Err(error) = files.remove_peaks(recording_id) {
+            tracing::warn!(?error, ?recording_id, "Cleaning failed restore waveform");
+        }
+    }
+    result
+}
+
+/// Restore linked recordings under their existing identity; unlinked files
+/// become visible library-only recordings under a fresh identity.
 async fn restore_retired_take(
     shared: &shared::SharedState<'_>,
     file: String,
@@ -5436,12 +5460,7 @@ async fn restore_retired_take(
         let restoring = file.clone();
 
         blocking::spawn("restore-library-recording", move || {
-            let bytes =
-                crate::tracks::retired::take_back(&*storage, &directory, &restoring, &known)?;
-            // The bytes are validated as something livemix can read the
-            // same way any other import is, even though what they describe
-            // is already known -- this row was never touched by removing it.
-            crate::tracks::import::store(&taken, recording_id, &stem, &bytes)
+            import_retired_recording(&taken, recording_id, &stem, &restoring, &known)
         })
         .await??;
 
@@ -5459,8 +5478,7 @@ async fn restore_retired_take(
     let restoring = file.clone();
 
     let imported = blocking::spawn("restore-retired-take", move || {
-        let bytes = crate::tracks::retired::take_back(&*storage, &directory, &restoring, &known)?;
-        let imported = crate::tracks::import::store(&taken, recording_id, &stem, &bytes)?;
+        let imported = import_retired_recording(&taken, recording_id, &stem, &restoring, &known)?;
         if let Some(old_id) = orphaned_id
             && let Err(error) = taken.remove_peaks(old_id)
         {
@@ -5472,11 +5490,7 @@ async fn restore_retired_take(
 
     crate::tracks::retired::forget(db.as_ref(), &file).await;
 
-    let Some(track_id) = shared.add_track(None, api::Insertion::PostFader) else {
-        return Err(anyhow::anyhow!("could not create a lane for restored take"));
-    };
-
-    shared.import_recording(recording_id, track_id, 0, &imported, started);
+    shared.add_library_recording(recording_id, &imported, started);
     Ok(recording_id)
 }
 
@@ -6349,6 +6363,7 @@ mod tests {
         );
 
         let tracks = state.tracks().lock();
+        assert_eq!(tracks.len(), 1);
         assert_eq!(
             tracks
                 .get(&track_id)
@@ -6463,6 +6478,9 @@ mod tests {
             .import_recording(recording_id, track_id, 0, &imported, started)
             .expect("a take on the lane");
 
+        let peaks = state.track_files().peaks_path(recording_id).unwrap();
+        memory.write(&peaks, b"old summary").unwrap();
+
         let set_aside = crate::tracks::retired::directory(std::path::Path::new(DIRECTORY))
             .join(file::wav_name(&stem));
         memory
@@ -6482,6 +6500,11 @@ mod tests {
             .await
             .expect("a restore");
 
+        assert!(
+            memory.exists(&peaks),
+            "waveform remains keyed by the existing recording id"
+        );
+        assert_ne!(memory.read(&peaks).unwrap(), b"old summary");
         assert_eq!(restored, recording_id, "back under the row the take names");
         assert!(
             memory.read(&wav_path).is_ok(),
