@@ -1000,3 +1000,13 @@ $velocity-lane: clamp(20px, 30%, 48px);
         flex: 0 0 auto;
     }
 }
+
+.tracks-playback {
+    align-items: center;
+    gap: $padding-xs;
+    min-width: 0;
+
+    > .track-playback {
+        flex: 1;
+    }
+}

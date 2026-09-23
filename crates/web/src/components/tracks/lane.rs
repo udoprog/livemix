@@ -394,6 +394,7 @@ impl Tracks {
                     ondblclick={presses.edit.clone()}
                     oncontextmenu={presses.menu.clone()}
                     onpointerdown={presses.swallow.clone()}
+                    onpointerup={presses.release_head.clone()}
                     onkeydown={presses.keys.clone()}
                 >
                     <column class="tracks-title">
@@ -407,6 +408,7 @@ impl Tracks {
                                 class="tracks-source"
                                 data-test="lane-source"
                                 title={self.l10n.text("tracks-source-prompt")}
+                                aria-label={format!("{}: {}, {}", self.l10n.text("tracks-source-prompt"), self.source_name(track), self.l10n.text(track.insertion.label()))}
                                 onclick={presses.pick_source.clone()}
                             >
                                 <span class="tracks-strip">{self.source_name(track)}</span>
@@ -414,6 +416,12 @@ impl Tracks {
                             </button>
                         }
                     </column>
+                    if room.playback {
+                        <row class="tracks-playback" title={self.l10n.text("track-playback-destination")}>
+                            <icon name="play" aria-hidden="true" />
+                            <TrackPlayback {track_id} />
+                        </row>
+                    }
                     {self.track_controls(ctx, track, room.stacked)}
                     {self.lane_menu(ctx, track, room)}
                     <span

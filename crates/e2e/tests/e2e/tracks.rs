@@ -54,6 +54,7 @@ pub use vertical_view::{lane_scroll_survives_reload, pitch_view_survives_reload}
 mod track_settings;
 pub use track_settings::{
     a_track_is_renamed_in_settings_and_reordered_by_dragging,
+    header_playback_and_settings_agree_without_dragging_controls,
     lane_menu_removal_confirms_and_keeps_library_recordings,
     lane_menu_removal_is_refused_if_recording_starts_after_confirmation,
     most_of_the_lane_menu_moved_to_its_settings_page,
@@ -2487,7 +2488,11 @@ pub async fn the_head_grip_resizes_where_the_head_itself_reorders(
         })
         .await?;
 
-    driver.find_first(LANE_HEAD).await?.drag_by(0, 40).await?;
+    driver
+        .find_first("[data-test='lane-name']")
+        .await?
+        .drag_by(0, 40)
+        .await?;
 
     driver.wait_count(CARRIED, 1).await?;
 

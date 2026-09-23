@@ -85,6 +85,8 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     #[prop_or_default]
     pub(crate) current_label: Option<AttrValue>,
     pub(crate) prompt: AttrValue,
+    #[prop_or_default]
+    pub(crate) aria_label: Option<AttrValue>,
     /// Whether the menu the button opens says what it is. Nothing here heads
     /// the button itself, which says only its current answer either way. False
     /// where the caller has already said it, a section heading above the
@@ -176,6 +178,7 @@ where
                 ref={anchor.clone()}
                 type="button"
                 class={classes!("btn", "value-select", "fill", props.disabled.then_some("disabled"))}
+                aria-label={props.aria_label.clone()}
                 aria-haspopup="menu"
                 aria-expanded={open.to_string()}
                 disabled={props.disabled}

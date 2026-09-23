@@ -13,8 +13,8 @@ use musli_web::web03::prelude::*;
 use crate::Global;
 use crate::components::{
     BarHost, Block, ConfigTarget, ControlAddress, Grab, GridMenu, NameField, Note, NoteKey,
-    PianoRoll, Pitch, QuantizeMenu, Readout, RollBand, Rotary, Swatch, TransportBar, Waveform,
-    block_row, menu_row, quantize_label, timecode,
+    PianoRoll, Pitch, QuantizeMenu, Readout, RollBand, Rotary, Swatch, TrackPlayback, TransportBar,
+    Waveform, block_row, menu_row, quantize_label, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -98,7 +98,7 @@ const FOLLOW_PADDING_MAX: f64 = 0.4;
 const FOLLOW_PADDING_MIN_PX: f64 = 32.0;
 
 /// How tall a lane is before anybody has resized one, in pixels.
-const LANE_HEIGHT: u32 = 108;
+const LANE_HEIGHT: u32 = 144;
 
 /// The shortest a lane may be dragged.
 const MIN_LANE_HEIGHT: u32 = 48;
@@ -365,11 +365,13 @@ enum Gesture {
 struct Room {
     stacked: bool,
     source: bool,
+    playback: bool,
 }
 
 impl Room {
     /// Off `$input-height` (32px), the head's 4px padding and its 4px gaps: a
     /// row of buttons is 32, the name about 20 and the line under it about 15.
+    /// Playback gets a full row only above the recording band and gain controls.
     /// Each number is where the thing it names stops fitting under the ones
     /// above it — a control drawn where there is no room is one the head clips,
     /// which reads as broken rather than as put away.
@@ -377,6 +379,7 @@ impl Room {
         Self {
             stacked: height >= 68,
             source: height >= 84,
+            playback: height >= 144,
         }
     }
 }
@@ -464,6 +467,7 @@ pub(crate) struct LanePresses {
     pub(crate) drop_lane: Callback<PointerEvent>,
     pub(crate) cancel_lane: Callback<PointerEvent>,
     pub(crate) swallow: Callback<PointerEvent>,
+    pub(crate) release_head: Callback<PointerEvent>,
     /// **The one wheel handler the lane's timeline carries**, because an
     /// element has one. It reads the modifier first and hands the notch to the
     /// axis that claims it: `alt` is the lane's keyboard, and everything else
@@ -488,6 +492,7 @@ impl LanePresses {
             })
         };
 
+        let control_press = Rc::new(Cell::new(false));
         Self {
             wheel,
             arm: link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)),
@@ -549,9 +554,22 @@ impl LanePresses {
                 .callback(move |_: MouseEvent| Msg::Pick(Some(Picking::Strip(track_id)))),
             carry_start: {
                 let resizing = resizing.clone();
+                let control_press = control_press.clone();
 
                 link.batch_callback(move |e: DragEvent| {
-                    if resizing.get() {
+                    let control = e
+                        .target_dyn_into::<web_sys::Element>()
+                        .and_then(|target| {
+                            target
+                                .closest(
+                                    "button, input, select, textarea, rotary, [contenteditable]",
+                                )
+                                .ok()
+                                .flatten()
+                        })
+                        .is_some();
+                    let from_control = control_press.replace(false);
+                    if resizing.get() || from_control || control {
                         e.prevent_default();
                         e.stop_propagation();
                         return None;
@@ -648,7 +666,17 @@ impl LanePresses {
                 Msg::DropLane
             }),
             cancel_lane: link.callback(|_: PointerEvent| Msg::CancelLane),
-            swallow: Callback::from(|e: PointerEvent| e.stop_propagation()),
+            swallow: {
+                let control_press = control_press.clone();
+                Callback::from(move |e: PointerEvent| {
+                    // Native dragstart names the draggable ancestor, not the
+                    // control where the pointer went down.
+                    control_press.set(e.target_dyn_into::<web_sys::Element>()
+                        .and_then(|target| target.closest("button, input, select, textarea, rotary, [contenteditable]").ok().flatten()).is_some());
+                    e.stop_propagation();
+                })
+            },
+            release_head: Callback::from(move |_: PointerEvent| control_press.set(false)),
         }
     }
 }

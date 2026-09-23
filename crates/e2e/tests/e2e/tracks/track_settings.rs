@@ -385,3 +385,175 @@ pub async fn one_mismatch_policy_follows_takes_taps_and_feeds(
     driver.wait_count(POLICY, 0).await?;
     Ok(())
 }
+
+#[tracing::instrument(skip_all)]
+pub async fn header_playback_and_settings_agree_without_dragging_controls(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const DEST: &str = "[data-test='track-playback-target']";
+    const POINT: &str = "[data-test='track-playback-point']";
+    const SOURCE: &str = "[data-test='lane-source']";
+    one_lane(driver).await?;
+    let source = driver.find_one_by(SOURCE).await?.text().await?;
+    ensure!(
+        driver
+            .find_one_by(SOURCE)
+            .await?
+            .attr("aria-label")
+            .await?
+            .starts_with("Recording channel:")
+    );
+    ensure!(
+        driver
+            .find_one_by(DEST)
+            .await?
+            .attr("aria-label")
+            .await?
+            .starts_with("Playback destination:")
+    );
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver
+        .find_one_by(POINT)
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver
+        .wait_count(&format!("{POINT}[aria-expanded='true']"), 1)
+        .await?;
+    driver.press_key(Key::Escape).await?;
+    driver
+        .wait_count(&format!("{POINT}[aria-expanded='false']"), 1)
+        .await?;
+    driver.choose("track-playback-point", "pre-fx").await?;
+    driver
+        .wait_count(
+            &format!("{CONFIG_TRACK_FEED_POINT}[data-point='pre-fx']"),
+            1,
+        )
+        .await?;
+    driver
+        .wait_texts(CONFIG_TRACK_FEED, ["Recording source"])
+        .await?;
+    driver.choose("config-track-feed-point", "post").await?;
+    driver
+        .wait_count(&format!("{POINT}[data-point='post']"), 1)
+        .await?;
+    driver.choose("track-playback-target", "main").await?;
+    driver.wait_texts(CONFIG_TRACK_FEED, ["main"]).await?;
+    driver.choose("track-playback-point", "pre").await?;
+    driver
+        .wait_count(&format!("{CONFIG_TRACK_FEED_POINT}[data-point='pre']"), 1)
+        .await?;
+    driver.choose("config-track-feed-point", "post-fx").await?;
+    driver
+        .wait_count(&format!("{POINT}[data-point='post-fx']"), 1)
+        .await?;
+    driver.choose("config-track-feed", "tap").await?;
+    driver.wait_texts(DEST, ["Recording source"]).await?;
+    driver
+        .wait_count(&format!("{POINT}[data-point='post']"), 1)
+        .await?;
+    driver.wait_texts(SOURCE, [&source]).await?;
+    driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
+    driver.choose("config-track-tap", "pre-fx").await?;
+    driver
+        .wait_count("[data-test='lane-source'][aria-label*='Pre-fader + FX']", 1)
+        .await?;
+    driver
+        .wait_count(&format!("{POINT}[data-point='post']"), 1)
+        .await?;
+    driver.reload().await?;
+    driver
+        .wait_count(&format!("{POINT}[data-point='post']"), 1)
+        .await?;
+    driver.snapshot("header-playback-default").await?;
+    driver
+        .press_nth("[data-window='config'] [data-test='window-close']", 0)
+        .await?;
+    driver
+        .find_one_by(HEAD_GRIP)
+        .await?
+        .drag_by(-200, 0)
+        .await?;
+    driver.drop_held().await?;
+    driver
+        .wait_until("minimum head width", async || {
+            Ok((head_width(driver).await? - 160.0).abs() < 1.0)
+        })
+        .await?;
+    let head = driver.find_one_by(LANE_HEAD).await?.rect().await?;
+    for selector in [
+        DEST,
+        POINT,
+        SOURCE,
+        "[data-test='lane-head'] [data-test='arm']",
+    ] {
+        let control = driver.find_one_by(selector).await?.rect().await?;
+        ensure!(
+            control.x >= head.x
+                && control.x + control.width <= head.x + head.width + 1.0
+                && control.y >= head.y
+                && control.y + control.height <= head.y + head.height + 1.0,
+            "header control overflows minimum head: {selector}: {control:?} in {head:?}"
+        );
+    }
+    driver.snapshot("header-playback-minimum-width").await?;
+    driver.find_one_by(LANE_GRIP).await?.drag_by(0, -28).await?;
+    driver.drop_held().await?;
+    driver.wait_count(DEST, 0).await?;
+    let compact = lane_height(driver).await?;
+    driver.snapshot("header-playback-compact").await?;
+    driver.reload().await?;
+    driver.wait_count(DEST, 0).await?;
+    ensure!(
+        (lane_height(driver).await? - compact).abs() < 1.0,
+        "explicit compact height was lost"
+    );
+    driver.find_one_by(LANE_GRIP).await?.drag_by(0, 80).await?;
+    driver.drop_held().await?;
+    driver.wait_count(DEST, 1).await?;
+    driver.press_nth("[data-test='add-track']", 0).await?;
+    driver.press_nth("[data-test='track-pick-none']", 0).await?;
+    driver.wait_count(LANE_HEAD, 2).await?;
+    let before = names(driver).await?;
+    let heads = driver.find_all(By::Css(LANE_HEAD)).await?;
+    let destination = driver.find_nth(DEST, 0).await?;
+    driver.native_drag_over(&destination, &heads[1]).await?;
+    driver
+        .wait_count("[data-test='lane-head'].dragging", 0)
+        .await?;
+    driver.native_release().await?;
+    ensure!(
+        names(driver).await? == before,
+        "a playback control reordered a lane"
+    );
+    driver.press_key(Key::Escape).await?;
+    let handle = driver.find_nth("[data-test='lane-name']", 0).await?;
+    let landing = driver.find_nth("[data-test='lane-name']", 1).await?;
+    driver.native_drag_over(&handle, &landing).await?;
+    driver
+        .wait_count("[data-test='lane-head'].dragging", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='lane-head'].drop-target", 1)
+        .await?;
+    // geckodriver carries a native drag but emits no drop or dragend on
+    // release. Verify its native start/target above, then exercise the drop.
+    if e2e::harness::engine() == e2e::Engine::Firefox {
+        driver.release_all_input().await?;
+        driver.drag_onto(&heads[0], &heads[1]).await?;
+    } else {
+        driver.native_release().await?;
+    }
+    driver
+        .wait_count("[data-test='lane-head'].dragging", 0)
+        .await?;
+    driver
+        .wait_until("normal lane drag to reorder", async || {
+            Ok(names(driver).await? == vec![before[1].clone(), before[0].clone()])
+        })
+        .await?;
+    Ok(())
+}

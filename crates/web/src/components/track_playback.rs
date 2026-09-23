@@ -37,6 +37,13 @@ pub(crate) fn TrackPlayback(props: &Props) -> Html {
     let disabled = !point_has_audio(&global, &track, Point::Feed);
     let target = track.feed.map(|feed| feed.target);
     let target_label = target.map(|target| AttrValue::from(strip_name(&global, &l10n, target)));
+    let target_aria = format!(
+        "{}: {}",
+        l10n.text("track-playback-destination"),
+        target_label
+            .clone()
+            .unwrap_or_else(|| AttrValue::from(l10n.text("tracks-feed-tap").to_string()))
+    );
     let onchange_target = {
         let global = global.clone();
         let id = props.track_id;
@@ -82,7 +89,7 @@ pub(crate) fn TrackPlayback(props: &Props) -> Html {
         <span class="segmented track-playback">
             <Select<Option<TrackTarget>> current={target} current_label={target_label}
                 options={feed_choices(&global, &l10n)} prompt={l10n.text("track-playback-destination")}
-                test={props.target_test.clone()} onchange={onchange_target} />
+                test={props.target_test.clone()} aria_label={target_aria} onchange={onchange_target} />
             <Select<Insertion> {current} {disabled} {button}
                 options={insertion_choices(&l10n, Insertion::ALL)} prompt={l10n.text("track-playback-point")}
                 test={props.point_test.clone()} onchange={onchange_point} />

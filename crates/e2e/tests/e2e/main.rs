@@ -475,6 +475,7 @@ e2e::harness! {
         track_audio_layout_is_changeable_and_survives_reload,
         one_mismatch_policy_follows_takes_taps_and_feeds,
         a_track_is_renamed_in_settings_and_reordered_by_dragging,
+        header_playback_and_settings_agree_without_dragging_controls,
         a_lane_is_dragged_into_place_by_its_head(desk),
         a_lane_head_is_aimed_by_enter_the_way_a_click_aims_it(desk),
         the_head_grip_resizes_where_the_head_itself_reorders(desk),
