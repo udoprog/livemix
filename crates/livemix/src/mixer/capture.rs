@@ -1,53 +1,15 @@
-//! Copies of the signal a recording track is capturing.
+//! Recording capture copies, configured on the control plane by [`Captures::want`].
+//! [`Captures::taps`] avoids preparing audio slices for unarmed points.
 //!
-//! Shaped like [`super::Keys`], and for the same reasons: the set is
-//! established on the control plane by [`Captures::want`] as tracks are
-//! attached, so the process callback walks that set rather than discovering
-//! routes. The audio copy helpers ask [`Captures::taps`] before preparing channel
-//! slices, so a point with no armed audio capture does not materialize a copy.
+//! Capture precedes playback injection at each tap, preventing self-recording.
+//! It records arrivals; the point's meter also includes playback.
+//! The lane arm is authoritative; the strip arm is only a proxy and must not be
+//! checked independently. Audio and MIDI capture are selected separately by
+//! `api::TrackCapture`, narrowed to the point's capabilities. MIDI events carry
+//! transport-frame timestamps in their own ring; a lane can fill both rings.
 //!
-//! ## The rule this exists to hold
-//!
-//! At every tap point, in signal order:
-//!
-//! ```text
-//! tap(analysis, at)    the meter and the spectrum
-//! capture(at)          what arrived here      <- this module
-//! inject(at)           what a track plays in  <- super::Playback
-//! ```
-//!
-//! Capture reads before injection, so a track can never record itself: the overdub
-//! rule made structural rather than checked. It also means this and the meter
-//! beside it read different signals — the meter shows what the point carries,
-//! playback included, and a recorder shows what reached it.
-//!
-//! ## Whether a track is capturing
-//!
-//! The track's own arm and nothing else: a lane is where a take comes from. The
-//! button on a strip is a proxy for the lanes tapping it, derived from exactly what
-//! is read here, so anding the two asks one question twice — and since they are
-//! separate cells they can be made to disagree, which would answer "no" while both
-//! controls say yes.
-//!
-//! ## What a lane takes, which is not one kind
-//!
-//! A lane says which kinds it takes off its point (`api::TrackCapture`,
-//! narrowed by what the point offers), and the two answers are `audio` and
-//! `notes` here. Messages go into a ring of their own
-//! ([`Capture::take_events`]), each stamped with the transport frame it fell on
-//! so the disk side has nothing to infer. Everything else is the same, the rule
-//! above included: capture reads before injection, on both halves.
-//!
-//! **A lane can take both**, which is a lane tapping a bus: a bus is livemix's
-//! own summing point and holds samples and messages side by side, where a port
-//! carries the one kind its format was negotiated as. Such a lane fills two
-//! rings in one cycle and the disk side writes a take of each.
-//!
-//! ## A block that does not fit is lost, and counted
-//!
-//! The ring holds a couple of seconds; past that the block is dropped and the ring
-//! counts it, reported by the disk side because that is the end allowed to log.
-//! Waiting is not available in the process callback and neither is growing.
+//! A full ring drops and counts the block. The process callback cannot wait or
+//! allocate; the disk side reports the loss.
 
 use std::sync::Arc;
 
@@ -254,21 +216,9 @@ impl Captures {
         }
     }
 
-    /// **One pitch the piano roll played into a lane**, kept for a cycle to
-    /// stamp rather than written where it arrives.
-    ///
-    /// A press lands between cycles, where neither the frame it falls on nor
-    /// whether the lane is capturing is settled yet: [`Captures::poll`] is what
-    /// reads the arm and the transport, and for this cycle it has not run. So
-    /// the message waits, and the poll that decides the lane is capturing is
-    /// the one that stamps it.
-    ///
-    /// **That is the whole of the gate.** A press is recorded on exactly the
-    /// terms a message off the wire is -- the transport rolling and recording,
-    /// and the lane armed -- because it is written through the same arm rather
-    /// than through a second copy of the question. A press that misses any of
-    /// them still sounds: [`super::Playbacks::audition`] is a different path
-    /// and does not read this one.
+    /// Queue a piano-roll press until [`Captures::poll`] assigns its transport
+    /// frame and applies the ordinary rolling, recording and lane-arm gates.
+    /// [`super::Playbacks::audition`] sounds it independently of those gates.
     pub(crate) fn audition(&mut self, track: TrackId, note: u8, velocity: u8) {
         if self.auditioned.len() >= AUDITIONED {
             return;

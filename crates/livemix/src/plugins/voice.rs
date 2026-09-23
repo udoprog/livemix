@@ -44,30 +44,13 @@ const PHASER_MAX_HZ: f32 = 1200.0;
 /// How much of the phaser's own output goes back into it.
 const PHASER_FEEDBACK: f32 = 0.6;
 
-/// **How long a voice's feedback takes to fall to [`SILENT`], in seconds.**
-///
-/// Each pass round a loop multiplies by its gain, so what is still to come out
-/// is how many passes it takes to become inaudible times how long one pass is,
-/// with a pass counted for the input's own trip before the first repeat as the
-/// echo next door does. The alien's pass is the flanger's longest delay. The
-/// underwater's is the group delay of [`PHASER_STAGES`] first-order all-passes,
-/// which is `1 / (pi * corner)` a stage at the bottom of the band and shorter
-/// everywhere above it, so [`PHASER_MIN_HZ`] is the slowest the loop can come
-/// round.
-///
-/// Both work out to the same number of milliseconds whatever the sample rate,
-/// which is why this answers in seconds and the caller converts.
-///
-/// **The same number is also how long the loop takes to fill**, which is the
-/// use [`Voice::voice_sample`] puts it to. A loop that has been running for
-/// less than this holds less of itself than a settled one, so a line filled at
-/// a swap is not a warm line however long the swap is given: the alien wants
-/// 132 ms, against the 12 ms of the single lap [`FLANGE_MS`] describes.
-///
-/// **Measured** against a full-scale tone, worst over sweep position, sweep
-/// speed and rate: the underwater falls 60 dB in 92 ms and the alien in 120 ms,
-/// inside the 123 ms and 132 ms this bounds them at. Neither moved by more than
-/// a millisecond between 8 kHz and 192 kHz.
+/// Feedback decay to [`SILENT`], including the input's first lap. Alien uses
+/// the longest flanger delay; underwater uses the slowest group delay of
+/// [`PHASER_STAGES`] all-passes: `1 / (pi * PHASER_MIN_HZ)` per stage. Seconds
+/// keep this independent of sample rate. The same bound is the warm-up time
+/// used by [`Voice::voice_sample`]; filling a line once does not settle feedback.
+/// Measured worst-case decays are 92 ms underwater and 120 ms alien, within
+/// the 123 ms and 132 ms bounds across 8--192 kHz.
 fn feedback_seconds(voice: usize) -> f32 {
     let (gain, pass) = match voice {
         param::UNDERWATER => (
@@ -372,45 +355,11 @@ impl Voice {
         }
     }
 
-    /// **Whether the flanger's loop is worth running on a block nothing is
-    /// going through.**
-    ///
-    /// The loop is kept running under every voice because taking up the alien
-    /// reads a line that has to have been running for [`feedback_seconds`] to
-    /// hold itself. None of that applies once the input has gone: what a
-    /// flanger fed silence holds is silence, so the work has an answer that is
-    /// known without doing it.
-    ///
-    /// **What it cannot do is stop on the first quiet block**, the way
-    /// `Shift::search` is gated. That leaves the line holding the last loud
-    /// thing that went through, frozen rather than decaying, for the alien to
-    /// read as a ghost of it. **Measured** against this gate, on a 220 Hz tone
-    /// at `amount` 50: stopping on the first quiet block differs by 0.082, or
-    /// -21.8 dBFS, at both 48 and 192 kHz.
-    ///
-    /// It is a narrow window -- the alien has to be taken up within
-    /// [`FLANGE_MS`] of the signal stopping, since its own arm runs the loop
-    /// whatever this says and flushes the line within one lap. Asked with the
-    /// signal returning to a strip that had been quiet for longer than that,
-    /// the two agree to -121 dBFS. Narrow is not none, and the sound it makes
-    /// is the one keeping the line warm exists to avoid, arriving from the
-    /// other side.
-    ///
-    /// So this counts the input out rather than the block: the loop runs until
-    /// the signal has been gone for as long as the loop takes to fall to
-    /// [`SILENT`], the line is zeroed once at that point, and only then does
-    /// the work stop. A zeroed line and a frozen write head read as silence at
-    /// every delay, which is what belongs there.
-    ///
-    /// **The count is read as it stood when the block began, not as it will
-    /// stand when the block ends.** A block can be longer than the decay --
-    /// `a_feedback_voice_rings_out_inside_the_tail_it_declares` hands the
-    /// plugin the whole of one -- and reading it the other way round wipes a
-    /// ring-out that this same block has still to render. Late by up to a block
-    /// is free; early by any amount is the artefact.
-    ///
-    /// Returns whether the loop should run, and zeroes the lines once when it
-    /// stops.
+    /// Keep the flanger warm for voice switches until silent input has lasted
+    /// [`feedback_seconds`], then zero its lines once and stop. Stopping at the
+    /// first quiet block freezes old audio that a subsequent alien switch exposes.
+    /// Read the silence count at block entry: a block may span the entire decay,
+    /// and clearing against its end would erase the tail still owed by that block.
     fn flanging(&mut self, sounding: bool, frames: usize, rate: f32) -> bool {
         if sounding {
             self.quiet_for = 0;
@@ -873,37 +822,12 @@ mod tests {
         );
     }
 
-    /// **The two voices with feedback ring out inside the budget they
-    /// declare, and the budget is not enormous.** Neither holds a delay line
-    /// whose length is the answer -- the alien is a flanger reading itself
-    /// back and the underwater four all-passes in a loop -- so what they still
-    /// owe is a decay, and the number that settles it has to be measured
-    /// rather than assumed. The threshold is [`super::SILENT`], the same 60 dB
-    /// down the echo counts a repeat over at; the input is a full-scale tone,
-    /// which is the loudest a budget has to cover.
-    ///
-    /// **The sweep is parked at eight positions round its cycle**, because
-    /// where it stands is what sets how long one pass round the loop takes: the
-    /// flanger's longest delay and the phaser's lowest corner are its slowest,
-    /// and neither is at an end of the travel. `amount` at zero is the slowest
-    /// sweep there is, so setting the position once holds it there through the
-    /// tone and the silence after it. Two tones, because how far a flanger has
-    /// to fall depends on what is in the line when the input stops.
-    ///
-    /// **What the tone does on the way through is not read.** Four all-passes
-    /// summed back against the input notch it, and a pure tone sitting in a
-    /// notch comes out at nothing at all -- which says the phaser is working,
-    /// not that the loop is empty. So the tone is checked for full scale at the
-    /// input, and the decay is read after the input stops, where there is
-    /// nothing left for the loop's own content to cancel against.
-    ///
-    /// The reading is asserted to be within a tenth of what was measured as
-    /// well as inside the budget. **Measured**: the underwater falls 60 dB in
-    /// 92 ms and the alien in 118 ms, and neither moves with the sample rate,
-    /// which is the claim `feedback_seconds` answering in seconds rests on.
-    /// The worst reading is also asserted to be more than half the budget, so a
-    /// budget that covered the decay by being enormous fails here rather than
-    /// passing quietly.
+    /// Feedback tails must reach [`super::SILENT`] within their declared budget
+    /// without an excessive budget. Park the sweep at eight positions and use two
+    /// full-scale tones to cover delay/corner and stored-phase differences. Measure
+    /// after input stops; phaser cancellation during the tone can hide loop energy.
+    /// Check rate independence and measured decays (92 ms underwater, 118 ms alien)
+    /// within 10%, with the worst decay exceeding half the budget.
     #[test]
     fn a_feedback_voice_rings_out_inside_the_tail_it_declares() {
         for (voice, measured) in [(param::UNDERWATER, 92.0f32), (param::ALIEN, 118.0)] {
@@ -1075,44 +999,12 @@ mod tests {
         );
     }
 
-    /// **A dip aimed at a third voice while it is still falling**, which is the
-    /// voice reading of the pitch shifter's redirect next door and the mirror
-    /// of the swap test below: that one leaves a shifting voice for another
-    /// shifting one and lands on a voice that shifts nothing, this one falls
-    /// toward the voice that shifts nothing and is pulled back onto the
-    /// shifting path before it arrives.
-    ///
-    /// Which direction it goes matters, because `shifts` gates the pitch search
-    /// and the window in both [`Voice::reconfigure`] and `process`: a redirect
-    /// that put the shifting path back has to have the search running for it by
-    /// the time the fall lands, and there is nowhere to read that from but a
-    /// cycle that actually ran.
-    ///
-    /// **A voice has no side to be on**, so unlike a mode this cannot reverse:
-    /// every voice is a crossing, and the fall already under way is simply
-    /// re-aimed. What that costs is nothing at all - measured, the run is
-    /// sample-for-sample what a plugin asked for the third voice at the top of
-    /// the same fall puts out, because a destination is not read until `fade`
-    /// reaches zero and this one never was.
-    ///
-    /// **Four plugins take the same tone in step**: the one under test, one
-    /// aimed at [`param::GIANT`] from the top of the same fall rather than
-    /// part-way down it, and one settled on each of [`param::GIANT`] and
-    /// [`param::CHIPMUNK`] throughout. The second says the redirect cost
-    /// nothing, and the last two are the sound it has to arrive at and the
-    /// sound it has to stop making.
-    ///
-    /// Where it landed is read off the zero crossings of those last two rather
-    /// than off their samples: a shifted tone is still a tone, so how often it
-    /// crosses zero going up is its pitch, and the pitch is the whole of what
-    /// separates one shifting voice from another. The samples themselves cannot
-    /// answer it, because where a delay line is read from depends on how it was
-    /// got to and two plugins on the same voice settle a phase apart.
-    ///
-    /// The blocks are 512 frames rather than the whole stretch at once: the
-    /// pitch search runs once a block, so a swap driven by one enormous block
-    /// reads a window found before it started and measures an artefact of the
-    /// test rather than the plugin.
+    /// Redirect a falling dip back onto a shifting voice before landing. The
+    /// search must already be running at landing. Compare sample-for-sample with
+    /// a plugin aimed at that destination from the start of the fall.
+    /// Settled source/destination references identify arrival by zero crossings,
+    /// not samples, because their delay-line phases differ. Use 512-frame blocks
+    /// so block-latched pitch searches update throughout the transition.
     #[test]
     fn a_voice_swap_redirected_to_a_third_voice_costs_nothing() {
         const BLOCK: usize = 512;
@@ -1339,16 +1231,9 @@ mod tests {
         ((re * re + im * im).sqrt() / n as f64) as f32
     }
 
-    /// **A shifted tone is a tone, not a smear.**
-    ///
-    /// The two reads of a two-tap shifter sit half a window apart, and line up
-    /// only where that half is a whole number of periods of what is going
-    /// through. Anywhere else they comb, and the comb sweeps -- heard as the
-    /// shift being dirty, and measured here as energy landing anywhere but the
-    /// partial the shift asks for. Before the window was locked to the pitch
-    /// that was 4.8 times the partial's own energy; an *odd* number of periods
-    /// is worse than no lock at all. So this guards the arithmetic in
-    /// `Shift::window` that keeps the count even.
+    /// Guard the even-period window in `Shift::window`: two taps half a window
+    /// apart must align to whole periods, otherwise their moving comb spreads
+    /// energy outside the requested partial. Odd period counts also fail.
     #[test]
     fn a_shifted_tone_puts_its_energy_where_the_shift_says() {
         const N: usize = 8192;
@@ -1543,29 +1428,10 @@ mod tests {
         }
     }
 
-    /// **A swap onto a shifting voice does not step once the dip is over.**
-    ///
-    /// The dip is 12 ms down and 12 ms back, so anything the swap does after
-    /// about 25 ms is out in the open with nothing fading over it. A voice
-    /// swap used to put a step there: the landing wiped the shifter's delay
-    /// lines, and the second of the two taps sits half a window behind the
-    /// write head, so it read the hole that left until the write head lapped
-    /// it -- and crossed from silence to full-scale audio in one sample.
-    ///
-    /// **Measured before the lines were kept warm**, on a 220 Hz tone at
-    /// `amount` 50: every swap landing on a chipmunk stepped 0.219 at 34.73 ms,
-    /// on a giant 0.164 at 36.25 ms, and on a demon 0.103 at 35.46 ms -- the
-    /// same to five decimals from all six other voices, because what the lap
-    /// depends on is the window and the destination's ratio and neither is a
-    /// property of where the swap came from. The arrival time held to 0.01 ms
-    /// from 44.1 kHz to 192 kHz; only the size moved, with where the tone
-    /// happened to be when the tap crossed. Against the 0.023 the settled
-    /// chipmunk slews on its own that is sixteen times over.
-    ///
-    /// The reading is against a plugin left on the destination throughout
-    /// rather than against a fixed number, because what a voice slews on its
-    /// own is the only thing a step has to be judged by, and a sweeping voice
-    /// does not slew the same at every point of its sweep.
+    /// A shifting-voice swap must not step after its 24 ms dip. Clearing delay
+    /// lines at landing leaves a hole that the delayed tap exits after the fade.
+    /// Compare against a settled destination's own slew, since a fixed threshold
+    /// would ignore normal sweep-dependent changes.
     #[test]
     fn a_voice_swap_onto_a_shifting_voice_does_not_step_once_the_dip_is_over() {
         const BLOCK: usize = 512;
@@ -1673,37 +1539,11 @@ mod tests {
         }
     }
 
-    /// **A swap onto the alien does not step once the fall is over.**
-    ///
-    /// The alien is a flanger reading its own output back, and the read tap
-    /// sits up to [`super::FLANGE_MS`] behind the write head. A landing that
-    /// left the line empty put a hole there for the tap to sit in until the
-    /// write head lapped it, and crossing out of that hole is a step from
-    /// silence into full-scale audio in one sample.
-    ///
-    /// **The landing phase is swept, and that is the point of this test.** How
-    /// far behind the write head the tap sits is where the shared sweep happens
-    /// to be when the voice lands, and the underwater is the voice that leaves
-    /// it mid-travel. At the bottom of the sweep the delay is a millisecond and
-    /// the lap is over before the fade has risen a tenth; near the top it is
-    /// twelve, and the lap arrives at 23 to 24 ms with the fade at 0.92 to
-    /// 1.00 -- out from under the dip entirely, because [`super::FLANGE_MS`]
-    /// and `SWAP_MS` happen to be the same number.
-    ///
-    /// **A test that lands once misses it, and this one is exactly that test
-    /// with the phase swept.** Run against a line left cold, the worst landing
-    /// steps 0.193 at 44.1 kHz, 0.229 at 48, 0.219 at 96 and 0.197 at 192 --
-    /// eight to thirty-seven times what a settled alien slews. But only 37 of
-    /// the 64 phases fail at 44.1 kHz, 42 at 48, 53 at 96 and 61 at 192: a
-    /// single landing would let this through two times in five at the rate
-    /// most desks run at.
-    ///
-    /// The reading is from the end of the fall rather than from the request,
-    /// because that is where the voice being left stops contributing anything:
-    /// the fade is zero there, and everything after it is the alien alone.
-    /// `alone` is what a plugin left on the alien throughout slews at its own
-    /// worst over a whole turn of its sweep, because a fixed number cannot say
-    /// what a sweeping voice is allowed to do.
+    /// An alien landing must not expose a cold flanger line after the fade.
+    /// Sweep landing phase: the longest read delay emerges from the hole near
+    /// 24 ms, while shorter delays hide it under the dip. A single phase can miss
+    /// the defect. Measure from the end of the fall, against the worst slew of a
+    /// settled alien over a complete sweep.
     #[test]
     fn a_voice_swap_onto_the_alien_does_not_step_once_the_fall_is_over() {
         const BLOCK: usize = 256;
@@ -1973,25 +1813,10 @@ mod tests {
         }
     }
 
-    /// **A strip that goes quiet and comes back lands on the alien without a
-    /// step.**
-    ///
-    /// The gate zeroes the flanger's line and stops running it once the signal
-    /// has been gone long enough for what it held to have decayed. That is the
-    /// one thing that could put back the splice keeping the line warm exists to
-    /// avoid, so it is landed on from the far side of an idle stretch here:
-    /// tone, silence for longer than the loop's own decay, tone again, and then
-    /// the swap.
-    ///
-    /// The signal is given the loop's decay to come back in before the landing,
-    /// because a line that has only just started running holds a fraction of
-    /// itself whether or not a gate stopped it -- a strip that has been playing
-    /// for ten milliseconds has a cold loop either way, and that is the plugin's
-    /// own warm-up rather than anything this gate does.
-    ///
-    /// `amount` is 100 rather than 50 so a whole turn of the sweep is a third of
-    /// a second rather than six tenths, which is what makes sweeping the landing
-    /// phase across all of it affordable twice over.
+    /// After silence gates and clears the flanger, resumed input and an alien
+    /// landing must remain smooth. Allow one feedback decay time to warm up before
+    /// landing; a newly fed loop is cold even without gating. Use amount 100 to
+    /// cover the full landing-phase sweep in a third of a second.
     #[test]
     fn a_strip_that_goes_quiet_and_comes_back_lands_on_the_alien_without_a_step() {
         const BLOCK: usize = 256;
@@ -2110,19 +1935,9 @@ mod tests {
         }
     }
 
-    /// **The shifter's lines stop being kept once the signal they hold has
-    /// gone, and not before.**
-    ///
-    /// The mirror of `the_flanger_loop_stops_once_what_it_holds_has_decayed`
-    /// for the other path a voice keeps warm behind itself, and simpler for the
-    /// reason [`Shift::holding`] gives: the line holds the signal rather than
-    /// what a loop made of it, so what has to elapse is the length of the read
-    /// rather than the life of a feedback path.
-    ///
-    /// The line is much longer than it is ever read over -- it is provisioned
-    /// for [`super::super::delay_line::MAX_RATE`] -- so "still holds something"
-    /// is asked of the whole of it. That is enough to catch a gate that zeroed
-    /// early, which is the failure that matters, because zeroing is all at once.
+    /// Keep shifter lines until their last readable signal is gone, then clear
+    /// them. Unlike feedback, the bound is the read length. Inspect the entire
+    /// MAX_RATE-sized allocation to detect an early all-at-once clear.
     #[test]
     fn the_shifters_lines_stop_being_kept_once_the_signal_has_gone() {
         const BLOCK: usize = 256;

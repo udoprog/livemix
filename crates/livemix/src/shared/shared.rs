@@ -39,18 +39,10 @@ fn keyable(host: ChainHost, source: KeySource) -> KeySource {
     }
 }
 
-/// **Whether `host` may deliver a tap where `tap` points.**
-///
-/// Never into the port the chain itself runs on, which is a feedback path. And
-/// into a **bus** only from an *input* port's chain: a bus takes its sources
-/// while the cycle is mixing buses, which is after the input ports have been
-/// read and at or before every other chain there is, so a tap raised anywhere
-/// else could not reach it in the same cycle -- and would be silent rather than
-/// late, since nothing holds a rendered block across the boundary. See the tap
-/// section of `AGENTS.md`.
-/// `hosted_on` is the direction of the port the chain runs on, where it runs on
-/// a port at all — read before the plugins lock, which is the order the tree
-/// keeps.
+/// Reject feedback into the host port. Only input-port chains may tap buses:
+/// bus mixing follows input processing, and later chains have no buffered block
+/// to deliver in the same cycle. Read `hosted_on` before acquiring the plugins
+/// lock to preserve lock order.
 fn tappable(host: ChainHost, tap: PluginTap, hosted_on: Option<Direction>) -> bool {
     match tap.to {
         TapTarget::Port { id } => !matches!(host, ChainHost::Port { id: on } if on == id),

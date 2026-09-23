@@ -933,19 +933,9 @@ impl Db {
         Db::open_at(path.as_ref(), Create::Yes)
     }
 
-    /// Open the configuration database at `path` without bringing one into
-    /// being, answering `None` when there is none there.
-    ///
-    /// This is what a question about a stored desk opens with. Asking what a
-    /// session holds must leave the machine exactly as it found it, and
-    /// [`open`](Self::open) does not: it makes the configuration directory, the
-    /// file and every migration, so asking about a desk that was never
-    /// configured quietly brings a whole default one into being and then
-    /// answers about it.
-    ///
-    /// `None` means the file is not there, which is an answer rather than a
-    /// failure and is left to the caller to phrase. An error means it is there
-    /// and could not be opened.
+    /// Open an existing configuration without creating directories, a database or
+    /// migrations as [`Self::open`] would. Return `None` for a missing file and an
+    /// error for an existing file that cannot be opened.
     pub fn open_existing(path: impl AsRef<Path>) -> Result<Option<Db>> {
         let path = path.as_ref();
 
@@ -1117,16 +1107,9 @@ impl Db {
         Ok(rows)
     }
 
-    /// Whether this desk has a session with that id at all.
-    ///
-    /// A different question from the one [`session_settings`](Self::session_settings)
-    /// answers, and telling them apart is the whole reason this exists. A
-    /// session is a row in `sessions`; what it holds is rows in `session_config`
-    /// carrying that id. So a session that was never created and a session that
-    /// exists and holds nothing both read back as no settings at all, and
-    /// nothing about the settings can separate them. The default session is
-    /// seeded by the first migration and cannot be removed, so a desk always has
-    /// at least this one.
+    /// Check the session row, not its settings: [`Self::session_settings`] returns
+    /// no settings for both a missing session and an existing empty one. The initial
+    /// migration seeds the default session, which cannot be removed.
     pub async fn session_exists(&self, session_id: SessionId) -> Result<bool> {
         let mut r = self.pool.clone().shared().await?;
 
@@ -1245,21 +1228,13 @@ impl Db {
         Ok(())
     }
 
-    /// **Record where recordings' files are going, in one transaction held
-    /// open around `moving`**, which moves them on the disk: the rows are
-    /// written first, then the files are moved, then the rows are committed.
-    /// A move the disk refuses rolls the rows back; rows that will not commit
-    /// after the files moved are answered as [`MoveFailure::Commit`] for the
-    /// caller to put the files back. `retired` re-keys removed-in-place marks
-    /// from the old path to the new one in the same transaction.
+    /// Write destination rows, run `moving`, then commit in one transaction.
+    /// Disk failure rolls rows back; [`MoveFailure::Commit`] tells the caller to
+    /// restore files after commit failure. Re-key `retired` marks atomically.
     ///
-    /// Blocking: this is the one place in the desk that takes a database
-    /// permit with `block_on`. The transaction has to stay open across
-    /// `moving`, and every caller is a synchronous function already on a
-    /// blocking thread, so there is nowhere to await it. Library callers are
-    /// admitted asynchronously before their blocking task is submitted, so a
-    /// second file request cannot occupy a blocking thread while the first is
-    /// waiting for permit holders to run their statements.
+    /// Blocking callers hold the database permit across `moving`. Library requests
+    /// acquire admission asynchronously before submitting blocking work, so waiting
+    /// file requests cannot starve permit holders of blocking threads.
     pub(crate) fn move_files(
         &self,
         moves: &[FileMove],
