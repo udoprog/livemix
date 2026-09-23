@@ -2976,8 +2976,8 @@ impl Settings {
         }
     }
 
-    /// Store where livemix should listen. Storing is emphatically not applying:
-    /// see [`Settings::server_page`].
+    /// Persist server settings. An explicit address moves the live listener;
+    /// clearing it or changing satellite mode takes effect after restart.
     fn store_server(&mut self, ctx: &Context<Self>, next: api::ServerConfig) {
         if next == ctx.props().server {
             return;
