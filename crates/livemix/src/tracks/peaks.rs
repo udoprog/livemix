@@ -114,8 +114,9 @@ impl Cache {
         })
     }
 
-    /// Always recompute from audio. Return `Ok(false)` if this recording
-    /// already has a rebuild running.
+    /// Splice rebuilt buckets over the stored summary. Return `None` for
+    /// fallback to `window` when progress is absent, the stored tail cannot
+    /// be loaded, or its resolution or channel count differs from progress.
     pub(crate) async fn rebuilding_window(
         &self,
         storage: Arc<dyn Storage>,
