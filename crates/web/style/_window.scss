@@ -82,12 +82,11 @@
 
         background: var(--background-color);
         border-radius: $border-radius-lg;
-        @include raised;
+        box-shadow:
+            0 0 0 $ring-width $window-edge-color,
+            0 10px 30px rgba(0, 0, 0, 0.5),
+            0 2px 6px rgba(0, 0, 0, 0.3);
         overflow: hidden;
-
-        > .window-panel > .window-title {
-            background: $sunken-deep-color;
-        }
     }
 
     &-maximized {
@@ -108,6 +107,9 @@
     min-height: 0;
     background: $input-background-color;
     border-radius: $border-radius-lg;
+    box-shadow:
+        0 0 0 $ring-width $window-edge-color,
+        0 4px 16px rgba(0, 0, 0, 0.25);
     overflow: hidden;
 }
 
@@ -168,19 +170,19 @@
 }
 
 .window-title {
+    align-items: stretch;
     gap: $bar-gap;
-    min-height: $tab-height + $bar-gap;
-    padding: $bar-gap $padding;
+    min-height: 34px;
+    padding: 0 $padding;
     font-size: $text-bar;
-    font-weight: bold;
+    font-weight: 500;
     user-select: none;
     cursor: grab;
 
-    background: $sunken-color;
-
-    &:has(> .window-tabs) {
-        padding-bottom: 0;
-    }
+    background: $window-chrome-color;
+    box-shadow:
+        inset 0 $ring-width 0 0 $lit-edge-color,
+        inset 0 (-$ring-width) 0 0 $border-color;
 }
 
 .window-title-lone {
@@ -200,29 +202,38 @@
 }
 
 .window-actions {
+    display: inline-flex;
+    align-self: center;
+    gap: $padding-xxs;
     margin-inline-start: auto;
+
+    > .window-btn:last-child:not(:first-child) {
+        margin-inline-start: $padding-sm;
+    }
 }
 
 .window-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: $border-radius;
+    border-radius: $border-radius-md;
     cursor: pointer;
-    opacity: 0.7;
+
+    --icon-color: #{$hint-color};
 
     @include pressable;
 
-    width: $bar-control;
-    height: $bar-control;
+    width: 28px;
+    height: 28px;
 
     icon {
-        height: 50%;
+        height: 15px;
     }
 
     &:hover {
-        opacity: 1;
-        background: $hover-color;
+        background: $raised-high-color;
+
+        --icon-color: #{$text-color};
     }
 
     &.active {
@@ -297,20 +308,31 @@ $resize-cursors: (
 }
 
 .window-panel > .related-toolbar {
+    gap: $padding-xxs;
     margin-block-end: 0;
-    padding: $padding-sm $padding;
-    background: $background-color;
+    padding: $padding-sm ($padding + $padding-xs);
+    background: $window-chrome-color;
+
+    .related-button {
+        height: 28px;
+        min-width: 28px;
+        border-radius: $border-radius-md;
+        background: transparent;
+        box-shadow: none;
+
+        &:hover {
+            background: $raised-high-color !important;
+        }
+    }
+
+    .related-labelled {
+        padding: 0 ($padding + $padding-xs);
+        font-weight: 500;
+    }
 }
 
 .window-panel > .related-toolbar:not(:has(> .window-bar-menus > *)) {
     display: none;
-}
-
-.window-panel:not(:has(> .related-toolbar > .window-bar-menus > *))
-    > .window-title
-    .window-tabs
-    > .tab.active {
-    background: $input-background-color;
 }
 
 .window-bar-menus {

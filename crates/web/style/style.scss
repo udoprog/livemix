@@ -537,8 +537,9 @@ toggle.toolbar-item {
 
 .window-tabs {
     flex: 1 1 0;
+    align-items: stretch;
     min-width: 0;
-    gap: $bar-gap;
+    gap: $padding-xxs;
     overflow-x: auto;
     scrollbar-width: none;
 
@@ -567,10 +568,12 @@ toggle.toolbar-item {
     > .tab {
         cursor: grab;
         flex: none;
-        height: $tab-height;
-        padding: 0 $padding;
-        border-radius: $border-radius $border-radius 0 0;
+        height: auto;
+        gap: $padding;
+        padding: 0 $padding-lg;
+        border-radius: 0;
         box-shadow: none;
+        font-weight: 500;
 
         &:has(> .tab-close) {
             padding-right: $padding-sm;
@@ -580,14 +583,14 @@ toggle.toolbar-item {
         color: $hint-color;
 
         &:hover {
-            background: $hover-color;
+            background: transparent;
             color: $text-color;
         }
 
         &.active {
-            background: $background-color;
+            background: transparent;
             color: $light-text-color;
-            box-shadow: none;
+            box-shadow: inset 0 -2px 0 0 $primary-color;
         }
 
         &.tab-dragging {

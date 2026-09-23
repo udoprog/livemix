@@ -83,6 +83,8 @@ $shadow-color: var(--shadow-color);
 $shadow-contact-color: var(--shadow-contact-color);
 
 $lit-edge-color: var(--lit-edge-color);
+$window-chrome-color: color-mix(in srgb, #{$raised-color} 45%, #{$background-color});
+$window-edge-color: color-mix(in srgb, #{$border-color} 85%, #fff 8%);
 
 $plot-background-color: var(--sunken-deep-color);
 $plot-grid-color: var(--plot-grid-color);
