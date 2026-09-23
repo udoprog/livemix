@@ -2,8 +2,10 @@
 @use 'mixins' as *;
 
 .toolbar-quantum {
+    color: $hint-color;
+    font-size: $text-detail;
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
-    opacity: 0.8;
 }
 
 .clock-options {
