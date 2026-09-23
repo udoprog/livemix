@@ -54,6 +54,16 @@ projects-overlay {
     flex-shrink: 0;
 }
 
+.projects-selection {
+    padding: $padding $padding-lg;
+    border-bottom: 1px solid $border-color;
+
+    p {
+        margin: $padding-sm 0 0;
+        color: $hint-color;
+    }
+}
+
 .projects-list {
     flex: 1;
     min-height: 0;

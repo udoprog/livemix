@@ -4150,6 +4150,9 @@ pub async fn several_projects_are_selected_and_acted_on_together(
     open_projects(driver).await?;
     driver.wait_count(PROJECT_CARD, 3).await?;
     driver
+        .wait_count("[data-test='projects-selection']", 0)
+        .await?;
+    driver
         .find_one_by("[data-test='projects-new-folder-action']")
         .await?
         .click()
@@ -4195,6 +4198,73 @@ pub async fn several_projects_are_selected_and_acted_on_together(
     driver
         .wait_count(&format!("{}[aria-selected='false']", row(1)), 1)
         .await?;
+
+    driver
+        .wait_texts("[data-test='projects-selection-count']", ["2 selected"])
+        .await?;
+    driver
+        .wait_texts(
+            "[data-test='projects-delete-selected']",
+            ["Delete selected"],
+        )
+        .await?;
+    driver
+        .wait_texts(
+            ".projects-selection p",
+            ["Drag a selected project onto a folder to move the selection."],
+        )
+        .await?;
+    let panel = driver.find_one_by(".projects-panel").await?;
+    for (width, shot) in [
+        ("704px", "projects-batch-actions-wide"),
+        ("320px", "projects-batch-actions-narrow"),
+    ] {
+        driver.set_style(&panel, "width", width).await?;
+        let button = driver
+            .find_one_by("[data-test='projects-delete-selected']")
+            .await?
+            .rect()
+            .await?;
+        let label = driver
+            .find_one_by("[data-test='projects-delete-selected'] span")
+            .await?
+            .rect()
+            .await?;
+        let bar = driver
+            .find_one_by("[data-test='projects-selection']")
+            .await?
+            .rect()
+            .await?;
+        ensure!(
+            label.x >= button.x && label.x + label.width <= button.x + button.width,
+            "delete label is clipped"
+        );
+        ensure!(
+            button.x >= bar.x && button.x + button.width <= bar.x + bar.width,
+            "delete action escapes selection bar"
+        );
+        driver.snapshot(shot).await?;
+    }
+    driver.set_style(&panel, "width", "").await?;
+
+    driver
+        .press_nth(&format!("{} {PROJECT_OPEN}", row(0)), 0)
+        .await?;
+    driver.wait_texts(".menu-prompt", ["Open Third?"]).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(PROJECT_OPEN_CONFIRM, 0).await?;
+    driver.wait_count(SELECTED, 2).await?;
+
+    driver
+        .press_nth(&format!("{} {PROJECT_REMOVE}", row(1)), 0)
+        .await?;
+    driver
+        .wait_texts(".menu-prompt", ["Delete Second?"])
+        .await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(PROJECT_REMOVE_CONFIRM, 0).await?;
+    driver.wait_count(SELECTED, 2).await?;
+    driver.wait_count(PROJECT_CARD, 3).await?;
 
     // Escape lets go of the selection, and only a second one closes.
     driver.press_key(Key::Escape).await?;
@@ -4257,9 +4327,25 @@ pub async fn several_projects_are_selected_and_acted_on_together(
         .wait_count("[data-test='project'] .selection-mark.checked", 2)
         .await?;
 
-    // Delete asks once for both, naming how many.
-    driver.find_one_by(&row(0)).await?.focus().await?;
-    driver.press_key(Key::Delete).await?;
+    driver
+        .find_one_by("[data-test='projects-delete-selected']")
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
+    driver.wait_count(PROJECT_REMOVE_CONFIRM, 1).await?;
+    driver
+        .wait_texts(".menu-prompt", ["Delete 2 projects?"])
+        .await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(PROJECT_REMOVE_CONFIRM, 0).await?;
+    driver.wait_count(SELECTED, 2).await?;
+    ensure!(driver.focused_test().await?.as_deref() == Some("projects-delete-selected"));
+
+    driver
+        .find_one_by("[data-test='projects-delete-selected']")
+        .await?
+        .send_keys("\u{e007}")
+        .await?;
     driver.wait_count(PROJECT_REMOVE_CONFIRM, 1).await?;
     driver
         .wait_texts(".menu-prompt", ["Delete 2 projects?"])

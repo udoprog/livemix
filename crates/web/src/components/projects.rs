@@ -61,6 +61,7 @@ pub(crate) enum Msg {
     CommitRename,
     Renamed(ProjectId, api::ProjectResponse),
     ArmRemove(Option<ProjectId>),
+    ArmRemoveSelected,
     Remove(ProjectId),
     /// Delete everything the warning was asked about.
     RemoveMany,
@@ -113,6 +114,8 @@ pub(crate) struct Projects {
     busy: HashSet<ProjectId>,
     confirm_open: Option<ProjectId>,
     confirm_remove: Option<ProjectId>,
+    selection_remove: NodeRef,
+    removing_selection: bool,
     /// What the delete warning is about: the project it was asked from, or
     /// every selected one when that project is among them.
     remove_set: Vec<ProjectId>,
@@ -413,7 +416,7 @@ impl Projects {
                     {prompt}
                     {cost}
                     action={self.l10n.text("project-remove-action")}
-                    anchor={remove_anchor.clone()}
+                    anchor={if self.removing_selection { self.selection_remove.clone() } else { remove_anchor.clone() }}
                     onconfirm={link.callback(|()| Msg::RemoveMany)}
                     oncancel={link.callback(|()| Msg::ArmRemove(None))}
                     test="project-remove-confirm"
@@ -501,6 +504,7 @@ impl Projects {
         });
 
         let selected = self.selection.contains(id);
+        let batch = self.selection.acting_on(id).len() > 1;
 
         html! {
             <article class={classes!("project-card", selected.then_some("selected"))} data-test="project" data-project-id={id.to_string()} key={id.to_string()} tabindex="0" data-row="" aria-selected={selected.to_string()} {onclick} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
@@ -525,7 +529,7 @@ impl Projects {
                             oncancel={link.callback(|()| Msg::BeginRename(None))}
                         />
                     } else {
-                        <span class="project-text" draggable={(!busy).to_string()} title={self.l10n.text("projects-drag-hint")} {ondragstart}>
+                        <span class="project-text" draggable={(!busy).to_string()} title={self.l10n.text(if batch { "projects-selection-drag-hint" } else { "projects-drag-hint" })} {ondragstart}>
                             <span class="project-name" data-test="project-name">{name.clone()}</span>
                             <span class="project-summary" data-test="project-summary" title={detail.clone()}>{detail}</span>
                         </span>
@@ -535,7 +539,7 @@ impl Projects {
                         <button ref={open_anchor.clone()} type="button" class={classes!("btn", "btn-primary", open_blocked.then_some("disabled"))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
                             {busy_icon("arrow-up-tray", busy)}
                         </button>
-                        <button ref={remove_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} disabled={busy} data-test="project-remove" title={self.l10n.text("project-remove")} aria-label={self.l10n.text("project-remove")} onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}>
+                        <button ref={remove_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} disabled={busy} data-test="project-remove" title={self.l10n.text(if batch { "projects-delete-selected" } else { "project-remove" })} aria-label={self.l10n.text(if batch { "projects-delete-selected" } else { "project-remove" })} onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}>
                             <icon name="trash" />
                         </button>
                         <button ref={menu_anchor.clone()} type="button" class="btn project-more" data-test="project-menu" title={self.l10n.text("project-menu")} aria-label={self.l10n.text("project-menu")} aria-haspopup="menu" onclick={link.callback(move |event: MouseEvent| Msg::Menu(Some((id, Some((event.client_x() as f64, event.client_y() as f64))))))}>
@@ -808,6 +812,8 @@ impl Component for Projects {
             busy: HashSet::new(),
             confirm_open: None,
             confirm_remove: None,
+            selection_remove: NodeRef::default(),
+            removing_selection: false,
             remove_set: Vec::new(),
             selection: Selection::default(),
             follow: None,
@@ -957,7 +963,14 @@ impl Component for Projects {
                 self.ask(ctx);
                 true
             }
+            Msg::ArmRemoveSelected => {
+                self.remove_set = self.selection.picked().to_vec();
+                self.confirm_remove = self.remove_set.first().copied();
+                self.removing_selection = true;
+                true
+            }
             Msg::ArmRemove(id) => {
+                self.removing_selection = false;
                 self.remove_set = id
                     .map(|id| self.selection.acting_on(id))
                     .unwrap_or_default();
@@ -1193,6 +1206,11 @@ impl Component for Projects {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
+        let selection_busy = self
+            .selection
+            .picked()
+            .iter()
+            .any(|id| self.busy.contains(id));
 
         let onkeydown = link.batch_callback(|event: KeyboardEvent| {
             (event.key() == "Escape").then_some(Msg::Escape)
@@ -1261,6 +1279,17 @@ impl Component for Projects {
                         </button>
                     </header>
                     <ExplorerNav test="projects" folder={self.folder.clone()} search={self.folder_search.clone()} folders={self.folders.clone()} contents={self.projects.iter().map(|project| ExplorerSearchContent { id: project.project_id.to_string(), name: self.title(project), search: self.title(project), folder: project.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
+                    if !self.selection.is_empty() {
+                        <div class="projects-selection" data-test="projects-selection" onkeydown={onlistkey.clone()}>
+                            <row class="wrap">
+                                <span class="fill" data-test="projects-selection-count" role="status">{self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))}</span>
+                                <button ref={self.selection_remove.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="projects-delete-selected" disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
+                                    <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("projects-delete-selected")}</span>
+                                </button>
+                            </row>
+                            <p>{self.l10n.text("projects-selection-drag-hint")}</p>
+                        </div>
+                    }
                     <div class="projects-list" data-test="projects-list" data-rows="" onkeydown={onlistkey}>
                         if self.failed {
                             <p class="folder-empty" role="alert" data-test="projects-failed">{self.l10n.text("projects-load-failed")}</p>
