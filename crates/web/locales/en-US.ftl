@@ -1450,7 +1450,6 @@ toolbar-clear-solo = Clear solo
 toolbar-clear-solo-hint = Clear all solo selections
 
 # The tracks window: the transport across the top, then a lane per track.
-tracks-empty = No tracks. Arm a mixer strip to add one.
 # The project bar above the transport: which project this is, starting and
 # opening one, and the two ways of saving it.
 tracks-project-hint = The project you are working in. Opens starting, opening and saving projects.

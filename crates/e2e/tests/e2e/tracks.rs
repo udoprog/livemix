@@ -1249,15 +1249,15 @@ pub async fn a_take_sends_the_playhead_to_either_end_from_one_run(
     Ok(())
 }
 
-/// The empty window's reading, and the button that makes the first lane.
+/// The empty window, and the button that makes the first lane.
 const TRACKS_EMPTY: &str = "[data-test='tracks-empty']";
 const ADD_TRACK: &str = "[data-test='add-track']";
 const TRACK_PICK_NONE: &str = "[data-test='track-pick-none']";
 
 /// **The first lane is made from the empty window.** A window with no tracks
-/// draws its empty reading and nothing else, so the add-track press has to be
-/// there too - a window that could not begin would be a mixer nobody could
-/// bring a lane onto without first arming a channel on the mixer page.
+/// draws only the add-track press - a window that could not begin would be a
+/// mixer nobody could bring a lane onto without first arming a channel on the
+/// mixer page.
 #[tracing::instrument(skip_all)]
 pub async fn the_first_track_is_added_from_an_empty_list(
     driver: &mut TestDriver,

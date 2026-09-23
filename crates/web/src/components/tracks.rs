@@ -3288,7 +3288,6 @@ impl Component for Tracks {
                         data-test="tracks-empty"
                         style={format!("--head-width: {}px", self.head_width())}
                     >
-                        <span class="tracks-empty-said">{self.l10n.text("tracks-empty")}</span>
                         <button
                             ref={self.anchor.clone()}
                             type="button"
@@ -3299,6 +3298,7 @@ impl Component for Tracks {
                             onclick={link.callback(|_: MouseEvent| Msg::Pick(Some(Picking::Add)))}
                         >
                             <icon name="plus" />
+                            <span>{self.l10n.text("tracks-add")}</span>
                         </button>
                     </section>
                 </column>

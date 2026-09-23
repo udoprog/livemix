@@ -122,14 +122,7 @@
 .tracks-empty {
     display: grid;
     @include tracks-head-columns;
-    row-gap: $padding-sm;
-    padding-block: $padding-xl;
-    padding-inline-end: $padding-xl;
-    color: $hint-color;
-}
-
-.tracks-empty-said {
-    grid-column: 1;
+    align-content: start;
 }
 
 .tracks-ruler {
@@ -464,9 +457,6 @@
     margin: $padding-sm;
     padding: 0;
     border-radius: $border-radius;
-}
-
-.tracks-lanes > .tracks-add {
     gap: $padding;
     font-size: 13px;
 
