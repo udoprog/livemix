@@ -49,7 +49,14 @@ impl Moving {
         }
 
         if crate::sandbox::is_confined() {
-            crate::sandbox::escape(format!("asked to listen on {wanted}"));
+            let port = self
+                .inner
+                .as_ref()
+                .and_then(|listener| listener.local_addr().ok())
+                .map(|address| address.port());
+            if !crate::sandbox::observed_bind_attempt(port, &bind) {
+                crate::sandbox::escape(format!("asked to listen on {wanted}"));
+            }
             return false;
         }
 

@@ -13,9 +13,9 @@
 //! Escapes are kept rather than panicked on, so the desk goes on running and
 //! the suite can fail the test that caused one by name; see [`take_escapes`].
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Result, bail};
 use parking_lot::Mutex;
@@ -37,6 +37,7 @@ struct Confinement {
     root: PathBuf,
     serving: Mutex<HashSet<u16>>,
     escapes: Mutex<Vec<String>>,
+    bind_observers: Arc<Mutex<HashMap<u16, BindObservation>>>,
 }
 
 static CONFINED: OnceLock<Confinement> = OnceLock::new();
@@ -56,6 +57,7 @@ pub fn confine(root: impl Into<PathBuf>) -> Result<()> {
         root: root.clone(),
         serving: Mutex::new(HashSet::new()),
         escapes: Mutex::new(Vec::new()),
+        bind_observers: Arc::default(),
     });
 
     if confinement.root != root {
@@ -67,6 +69,97 @@ pub fn confine(root: impl Into<PathBuf>) -> Result<()> {
     }
 
     Ok(())
+}
+
+struct BindObservation {
+    expected: Vec<api::Bind>,
+    seen: Arc<Mutex<Vec<api::Bind>>>,
+}
+
+impl BindObservation {
+    fn record(&self, bind: &api::Bind) -> bool {
+        if !self.expected.contains(bind) {
+            return false;
+        }
+        self.seen.lock().push(bind.clone());
+        true
+    }
+}
+
+/// An observation of refused binds for one confined listener. Dropping it
+/// restores ordinary escape reporting for that listener.
+pub struct BindAttempts {
+    observers: Arc<Mutex<HashMap<u16, BindObservation>>>,
+    listener_port: u16,
+    seen: Arc<Mutex<Vec<api::Bind>>>,
+}
+
+impl BindAttempts {
+    /// Read only this listener's matched attempts.
+    pub fn snapshot(&self) -> Vec<api::Bind> {
+        self.seen.lock().clone()
+    }
+}
+
+impl Drop for BindAttempts {
+    fn drop(&mut self) {
+        self.observers.lock().remove(&self.listener_port);
+    }
+}
+
+/// Observe exact expected bind requests from a single confined listener.
+/// Every request is still refused; unexpected requests remain escapes.
+pub fn observe_bind_attempts(listener_port: u16, expected: Vec<api::Bind>) -> Result<BindAttempts> {
+    let Some(confined) = CONFINED.get() else {
+        bail!("Bind observations require a confined process");
+    };
+    register_bind_observer(
+        Arc::clone(&confined.bind_observers),
+        listener_port,
+        expected,
+    )
+}
+
+fn register_bind_observer(
+    registry: Arc<Mutex<HashMap<u16, BindObservation>>>,
+    listener_port: u16,
+    expected: Vec<api::Bind>,
+) -> Result<BindAttempts> {
+    let mut observers = registry.lock();
+    if observers.contains_key(&listener_port) {
+        bail!("Listener {listener_port} already has a bind observer");
+    }
+    let seen = Arc::default();
+    observers.insert(
+        listener_port,
+        BindObservation {
+            expected,
+            seen: Arc::clone(&seen),
+        },
+    );
+    drop(observers);
+    Ok(BindAttempts {
+        observers: registry,
+        listener_port,
+        seen,
+    })
+}
+
+pub(crate) fn observed_bind_attempt(listener_port: Option<u16>, bind: &api::Bind) -> bool {
+    let Some(confined) = CONFINED.get() else {
+        return false;
+    };
+    record_bind_attempt(&confined.bind_observers.lock(), listener_port, bind)
+}
+
+fn record_bind_attempt(
+    observers: &HashMap<u16, BindObservation>,
+    listener_port: Option<u16>,
+    bind: &api::Bind,
+) -> bool {
+    listener_port
+        .and_then(|port| observers.get(&port))
+        .is_some_and(|observer| observer.record(bind))
 }
 
 /// The root this process is confined to, if it is.
@@ -208,5 +301,43 @@ mod tests {
         assert!(super::admit(Path::new("/anywhere"), "a test"));
         assert!(super::may_dial("stage-left", 8140));
         assert!(super::take_escapes().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod bind_observation_tests {
+    use super::*;
+
+    #[test]
+    fn expected_binds_are_observed_only_for_the_registered_listener() {
+        let expected = api::Bind::local();
+        let mut other = expected.clone();
+        other.port = 8157;
+        let observers = Arc::default();
+        let handle = register_bind_observer(Arc::clone(&observers), 12345, vec![expected.clone()])
+            .expect("register");
+        assert!(
+            register_bind_observer(Arc::clone(&observers), 12345, vec![expected.clone()]).is_err()
+        );
+        assert!(!record_bind_attempt(
+            &observers.lock(),
+            Some(54321),
+            &expected
+        ));
+        assert!(!record_bind_attempt(&observers.lock(), None, &expected));
+        assert!(!record_bind_attempt(&observers.lock(), Some(12345), &other));
+        assert!(handle.snapshot().is_empty());
+        assert!(record_bind_attempt(
+            &observers.lock(),
+            Some(12345),
+            &expected
+        ));
+        assert_eq!(handle.snapshot(), vec![expected.clone()]);
+        drop(handle);
+        assert!(!record_bind_attempt(
+            &observers.lock(),
+            Some(12345),
+            &expected
+        ));
     }
 }

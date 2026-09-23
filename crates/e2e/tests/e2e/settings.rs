@@ -1702,11 +1702,21 @@ pub async fn the_rail_offers_exactly_the_pages_the_suite_presses(
 #[tracing::instrument(skip_all)]
 pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
     driver: &mut TestDriver,
-    _: &mut Session,
+    session: &mut Session,
 ) -> Result<()> {
     const AUTO: &str = "[data-test='server-port-auto']";
     const FIXED: &str = "[data-test='server-port-fixed']";
     const VALUE: &str = "[data-test='server-port-value']";
+    let attempts = livemix::sandbox::observe_bind_attempts(
+        session.port(),
+        [0, 8140, 8157]
+            .into_iter()
+            .map(|port| api::Bind {
+                port,
+                ..api::Bind::local()
+            })
+            .collect(),
+    )?;
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.choose(SETTINGS_TAB, SERVER_PAGE).await?;
@@ -1811,25 +1821,10 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
         .await?;
     driver.wait_count("[data-test='server-unset']", 1).await?;
     driver.wait_count(SERVER_APPLY, 0).await?;
-    let attempts = livemix::sandbox::take_escapes();
-    ensure!(
-        !attempts.is_empty(),
-        "expected the existing stored-bind listener attempts"
-    );
-    for attempt in &attempts {
-        ensure!(
-            [
-                "asked to listen on localhost:0",
-                "asked to listen on localhost:8140",
-                "asked to listen on localhost:8157"
-            ]
-            .contains(&attempt.as_str()),
-            "unexpected sandbox attempt: {attempt}"
-        );
-    }
-    ensure!(
-        attempts.iter().any(|attempt| attempt.ends_with(":8157")),
-        "typed port was not sent to the bind listener"
-    );
+    driver
+        .wait_until("the typed port to reach this listener", async || {
+            Ok(attempts.snapshot().iter().any(|bind| bind.port == 8157))
+        })
+        .await?;
     Ok(())
 }
