@@ -156,7 +156,7 @@ menu-group.segmented {
         border-radius: $border-radius-md;
 
         &:not(.active) {
-            background-color: transparent;
+            background-color: $raised-color;
 
             --block-edge: transparent;
         }
@@ -200,10 +200,10 @@ menu-label {
     margin-top: $padding;
     padding: $padding-lg ($padding + $padding-xs) $padding-sm;
     color: $hint-color;
-    font-size: 10.5px;
+    font-size: 13px;
     font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-variant-caps: all-small-caps;
     box-shadow: inset 0 $ring-width 0 0 $border-color;
 }
 

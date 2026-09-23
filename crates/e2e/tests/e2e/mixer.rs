@@ -2662,34 +2662,36 @@ pub async fn a_strips_settings_are_behind_its_menu(
         .find_all(By::Css("menu [data-test='polarity']"))
         .await?;
 
-    let (Some(first), Some(last)) = (switches.first(), switches.last()) else {
+    let Some(first) = switches.first() else {
         bail!("the menu holds no polarity switch");
     };
 
-    let (first, last) = (first.rect().await?, last.rect().await?);
+    let first = first.rect().await?;
 
-    let menu = driver.find_one_by("menu").await?.rect().await?;
+    let glyphs = driver
+        .find_all(By::Css(
+            "menu menu-group:not(.segmented) menu-item .menu-glyph",
+        ))
+        .await?;
 
-    let left = first.x - menu.x;
-    let right = (menu.x + menu.width) - (last.x + last.width);
+    let Some(glyph) = glyphs.first() else {
+        bail!("the menu holds no list row to line the switches up with");
+    };
+
+    let glyph = glyph.rect().await?;
 
     ensure!(
-        (left - right).abs() < 2.0,
-        "the polarity switches are not gathered in the middle: \
-         {left} to their left and {right} to their right"
+        (first.x - glyph.x).abs() < 2.0,
+        "the polarity switches do not start where the rows' glyphs do: \
+         {} against {}",
+        first.x,
+        glyph.x
     );
 
     driver
         .wait_texts(
             "menu menu-label",
-            [
-                "Wiring",
-                "Mixers",
-                "Record",
-                "Polarity",
-                "Levels",
-                "Meter tap",
-            ],
+            ["Wiring", "Mixers", "Polarity", "Levels", "Meter tap"],
         )
         .await?;
 
