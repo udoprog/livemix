@@ -591,18 +591,14 @@ toggle.segmented-row {
     background-color: $background-color;
 }
 
-.toggle-label {
-    border: 0;
-    padding: 0;
-    background: none;
-    color: inherit;
-    font: inherit;
-    text-align: inherit;
-    cursor: pointer;
-}
+.address-custom {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    gap: $padding;
+    padding: $padding-sm $padding-lg;
 
-toggle.toggle-field {
-    cursor: default;
+    > .input-text { width: 100%; box-sizing: border-box; }
 }
 
 .btn.value-select {

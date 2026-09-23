@@ -1828,3 +1828,125 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
         .await?;
     Ok(())
 }
+
+#[tracing::instrument(skip_all)]
+pub async fn address_choices_keep_selection_separate_from_custom_input(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    let _attempts =
+        livemix::sandbox::observe_bind_attempts(session.port(), vec![api::Bind::local()])?;
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    let panel = driver.find_one_by(".window-dock-center:has([data-window='settings']), .window-dock-right:has([data-window='settings'])").await?;
+    for (page, host) in [
+        (SERVER_PAGE, "server-host"),
+        (NETWORK_PAGE, "peers-udp-host"),
+    ] {
+        driver.choose(SETTINGS_TAB, page).await?;
+        if page == NETWORK_PAGE {
+            driver
+                .wait_count("[data-test='peers-udp-host']:disabled", 1)
+                .await?;
+            driver.snapshot("address-udp-disabled-entry").await?;
+            driver.press_nth("[data-test='peers-udp']", 0).await?;
+        }
+        for (width, size) in [("704px", "wide"), ("320px", "narrow")] {
+            driver
+                .set_style(&panel, "flex", &format!("0 0 {width}"))
+                .await?;
+            driver.set_style(&panel, "width", width).await?;
+            driver
+                .press_nth(&format!("[data-test='{host}']"), 0)
+                .await?;
+            let menu = driver
+                .find_one_by(&format!("menu:has([data-test='{host}-menu'])"))
+                .await?;
+            driver.set_style(&menu, "max-width", width).await?;
+            let custom = format!("[data-test='{host}-custom-choice']");
+            let selected_row = format!("[data-test='{host}-row'][aria-pressed='true']");
+            driver.wait_count(&selected_row, 1).await?;
+            driver.snapshot(&format!("{host}-{size}-known")).await?;
+            let known = driver.find_one_by(&selected_row).await?;
+            known.hover().await?;
+            known.focus().await?;
+            driver.press_key(Key::Tab).await?;
+            known.focus().await?;
+            driver
+                .snapshot(&format!("{host}-{size}-known-focus"))
+                .await?;
+            driver.set_class(&known, "disabled", true).await?;
+            driver
+                .snapshot(&format!("{host}-{size}-known-disabled-style"))
+                .await?;
+            driver.set_class(&known, "disabled", false).await?;
+            driver.press_nth(&custom, 0).await?;
+            driver.wait_count(&selected_row, 0).await?;
+            driver
+                .wait_count(&format!("{custom}.active[aria-pressed='true']"), 1)
+                .await?;
+            let button = driver.find_one_by(&custom).await?;
+            let field = driver
+                .find_one_by(&format!("[data-test='{host}-custom']"))
+                .await?;
+            ensure!(button.css("background-color").await? != field.css("background-color").await?);
+            button.hover().await?;
+            driver
+                .snapshot(&format!("{host}-{size}-custom-hover"))
+                .await?;
+            button.focus().await?;
+            driver.press_key(Key::Tab).await?;
+            button.focus().await?;
+            driver
+                .wait_count(&format!("{custom}:focus-visible"), 1)
+                .await?;
+            driver
+                .snapshot(&format!("{host}-{size}-custom-focus"))
+                .await?;
+            driver.set_class(&button, "disabled", true).await?;
+            driver
+                .snapshot(&format!("{host}-{size}-custom-disabled-style"))
+                .await?;
+            driver.set_class(&button, "disabled", false).await?;
+            let bounds = menu.rect().await?;
+            for item in [&button, &field] {
+                let rect = item.rect().await?;
+                ensure!(
+                    rect.x >= bounds.x && rect.x + rect.width <= bounds.x + bounds.width,
+                    "custom control escapes {host} {size} menu"
+                );
+            }
+            driver.press_key(Key::Escape).await?;
+        }
+    }
+    driver.choose(SETTINGS_TAB, AUDIO_PAGE).await?;
+    for (width, size) in [("704px", "wide"), ("320px", "narrow")] {
+        driver
+            .set_style(&panel, "flex", &format!("0 0 {width}"))
+            .await?;
+        driver.set_style(&panel, "width", width).await?;
+        let selector = "[data-test='setting-clock-backend'] toggle";
+        driver
+            .find_one_by("[data-test='setting-clock-backend'] > label")
+            .await?
+            .double_click()
+            .await?;
+        driver.snapshot(&format!("backend-{size}-default")).await?;
+        let button = driver.find_nth(selector, 0).await?;
+        driver.set_class(&button, "active", true).await?;
+        button.hover().await?;
+        button.focus().await?;
+        driver.press_key(Key::Tab).await?;
+        button.focus().await?;
+        driver
+            .snapshot(&format!("backend-{size}-selected-focus-style"))
+            .await?;
+        driver.set_class(&button, "disabled", true).await?;
+        driver
+            .snapshot(&format!("backend-{size}-disabled-style"))
+            .await?;
+        driver.set_class(&button, "disabled", false).await?;
+        driver.set_class(&button, "active", false).await?;
+    }
+    Ok(())
+}

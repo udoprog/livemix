@@ -7283,6 +7283,11 @@ pub async fn a_takes_menu_opens_the_editor_on_that_take_alone(
     );
 
     driver.snapshot("tracks-note-editor-one-take").await?;
+    for (width, size) in [(1600, "wide"), (320, "narrow")] {
+        driver.set_window_size(width, 900).await?;
+        driver.snapshot(&format!("take-readout-{size}")).await?;
+    }
+    driver.set_window_size(1600, 900).await?;
 
     driver.find_one_by(LANE_HEAD).await?.double_click().await?;
     driver.wait_count(EDITOR, 1).await?;
