@@ -240,10 +240,6 @@ pub async fn trash_confirmation_follows_its_trigger(
         .press_nth("[data-test='library-remove-confirm']", 0)
         .await?;
     driver.wait_count(LIBRARY_ROW, 0).await?;
-    // Start with synchronized removed flags; same-origin removal sync is
-    // tracked separately in board card 7f646e8c.
-    driver.reload().await?;
-    driver.wait_count(LIBRARY_ROW, 0).await?;
     driver.library_file_command(REMOVED_OPEN).await?;
     driver.wait_count(REMOVED_ROW, 12).await?;
     driver
@@ -354,5 +350,58 @@ pub async fn trash_confirmation_follows_its_trigger(
             Ok(driver.focused_test().await?.as_deref() == Some("library-removed-empty"))
         })
         .await?;
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn trash_tracks_remote_removal_after_local_restore(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    for name in ["restore-one.wav", "restore-two.wav"] {
+        session.put_take(name, 44_100, 441)?;
+    }
+    driver
+        .library_file_command("[data-test='library-refresh']")
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 2).await?;
+    driver.press_key_with_ctrl(LIBRARY_ROW, "a").await?;
+    driver
+        .press_nth("[data-test='library-remove-selected']", 0)
+        .await?;
+    driver
+        .press_nth("[data-test='library-remove-confirm']", 0)
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 0).await?;
+    driver.library_file_command(REMOVED_OPEN).await?;
+    driver.wait_count(REMOVED_ROW, 2).await?;
+    driver
+        .press_nth("[data-test='library-removed-name']", 0)
+        .await?;
+    driver
+        .find_nth("[data-test='library-removed-name']", 1)
+        .await?
+        .extend_click()
+        .await?;
+    driver
+        .press_nth("[data-test='library-removed-restore']", 1)
+        .await?;
+    driver.wait_count(REMOVED_ROW, 0).await?;
+    driver
+        .in_new_tab("library", async || {
+            driver.wait_count(LIBRARY_ROW, 2).await?;
+            driver.press_key_on(LIBRARY_ROW, "Escape").await?;
+            driver.press_nth("[data-test='library-menu']", 0).await?;
+            driver.press_nth("[data-test='library-remove']", 0).await?;
+            driver
+                .press_nth("[data-test='library-remove-confirm']", 0)
+                .await?;
+            driver.wait_count(LIBRARY_ROW, 1).await?;
+            Ok(())
+        })
+        .await?;
+    driver.wait_count(REMOVED_ROW, 1).await?;
     Ok(())
 }

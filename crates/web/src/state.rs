@@ -1873,6 +1873,46 @@ struct Stated {
 }
 
 impl GlobalState {
+    // Own-channel state echoes are suppressed, so successful replies must
+    // publish the same flag change locally before their caller rereads Trash.
+    fn removed_reply(&self, id: RecordingId, response: &api::RemoveRecordingResponse) {
+        if response.removed && response.refusal.is_none() {
+            self.set_removed(id, true);
+        }
+    }
+
+    fn restored_reply(&self, file: &str, response: &api::RetiredTakeResponse) {
+        if response.refusal.is_some() {
+            return;
+        }
+        let id = self
+            .recordings
+            .borrow()
+            .values()
+            .find(|recording| recording.removed && recording.file == file)
+            .map(|recording| recording.id);
+        if let Some(id) = id {
+            self.set_removed(id, false);
+        }
+    }
+
+    fn set_removed(&self, id: RecordingId, removed: bool) {
+        let changed = self
+            .recordings
+            .borrow_mut()
+            .get_mut(&id)
+            .is_some_and(|recording| {
+                if recording.removed == removed {
+                    return false;
+                }
+                recording.removed = removed;
+                true
+            });
+        if changed {
+            self.tracks_changed.emit(Change::All);
+        }
+    }
+
     /// Put one request on the wire, over the channel that must already be open.
     fn dispatch<T>(state: &Rc<GlobalState>, message: Message, body: T)
     where
@@ -2586,7 +2626,7 @@ impl Global {
                 .channel
                 .borrow()
                 .request()
-                .body(api::RestoreRetiredTakeRequest { file })
+                .body(api::RestoreRetiredTakeRequest { file: file.clone() })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else {
@@ -2595,7 +2635,10 @@ impl Global {
                         state.requests.borrow_mut().remove(&key);
                         match result.and_then(|packet| packet.decode::<api::RetiredTakeResponse>())
                         {
-                            Ok(response) => done.emit(response),
+                            Ok(response) => {
+                                state.restored_reply(&file, &response);
+                                done.emit(response);
+                            }
                             Err(error) => state
                                 .errors
                                 .emit(Error::new(Message::RestoringRetiredTake, error)),
@@ -6157,7 +6200,10 @@ impl Global {
                         match result
                             .and_then(|packet| packet.decode::<api::RemoveRecordingResponse>())
                         {
-                            Ok(response) => on_done.emit(response),
+                            Ok(response) => {
+                                state.removed_reply(recording_id, &response);
+                                on_done.emit(response);
+                            }
                             Err(error) => {
                                 state
                                     .errors
@@ -7907,6 +7953,8 @@ mod tests {
         BusId, Channel, ConfigField, ControllerId, DcaId, Direction, Insertion, Kind, Polarity,
         PortId, RecordingId, Signal, Style,
     };
+    use std::{cell::RefCell, rc::Rc};
+    use yew::Callback;
 
     use super::{
         BTreeSet, Bus, Dca, Entry, Fader, Global, HashMap, Peaks, Port, Recording,
@@ -8152,6 +8200,86 @@ mod tests {
 
     fn global() -> Global {
         Global::new(ErrorSink::new(yew::Callback::noop()))
+    }
+
+    #[test]
+    fn successful_remove_and_restore_replies_publish_flags_without_borrowing_during_notifications()
+    {
+        let global = global();
+        let id = RecordingId::new(1);
+        global.recordings().borrow_mut().insert(
+            id,
+            Recording {
+                id,
+                file: "take.wav".into(),
+                rate: 48_000,
+                signal: Signal::Audio,
+                channels: 1,
+                format: api::SampleFormat::Float32,
+                frames: 1,
+                revision: 0,
+                started: 0,
+                name: "new".into(),
+                folder: String::new(),
+                removed: false,
+            },
+        );
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let listener = {
+            let seen = seen.clone();
+            let global = global.clone();
+            global.clone().on_tracks(Callback::from(move |_| {
+                seen.borrow_mut()
+                    .push(global.recordings().borrow()[&id].removed);
+            }))
+        };
+        for refusal in [
+            api::ActionRefusal::Busy,
+            api::ActionRefusal::Missing,
+            api::ActionRefusal::Failed,
+        ] {
+            global.state.removed_reply(
+                id,
+                &api::RemoveRecordingResponse {
+                    removed: false,
+                    refusal: Some(refusal),
+                },
+            );
+        }
+        global
+            .state
+            .removed_reply(id, &api::RemoveRecordingResponse::default());
+        assert!(!global.recordings().borrow()[&id].removed);
+        assert!(seen.borrow().is_empty());
+        let removed = api::RemoveRecordingResponse {
+            removed: true,
+            refusal: None,
+        };
+        global.state.removed_reply(id, &removed);
+        global.state.removed_reply(id, &removed);
+        assert!(global.recordings().borrow()[&id].removed);
+        for refusal in [
+            api::ActionRefusal::Busy,
+            api::ActionRefusal::Missing,
+            api::ActionRefusal::Failed,
+        ] {
+            global.state.restored_reply(
+                "take.wav",
+                &api::RetiredTakeResponse {
+                    refusal: Some(refusal),
+                },
+            );
+        }
+        global
+            .state
+            .restored_reply("other.wav", &api::RetiredTakeResponse { refusal: None });
+        assert!(global.recordings().borrow()[&id].removed);
+        global
+            .state
+            .restored_reply("take.wav", &api::RetiredTakeResponse { refusal: None });
+        assert!(!global.recordings().borrow()[&id].removed);
+        assert_eq!(*seen.borrow(), [true, false]);
+        drop(listener);
     }
 
     #[test]

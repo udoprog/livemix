@@ -679,6 +679,7 @@ e2e::harness! {
         every_restore_identity_has_activity_through_reconnect_and_batch_completion,
     },
     library_removed::{
+        trash_tracks_remote_removal_after_local_restore,
         trash_confirmation_follows_its_trigger,
         trash_from_file_keeps_single_delete_and_empty_actions,
         a_set_aside_take_returns_to_the_library_without_adding_a_lane(retired),
