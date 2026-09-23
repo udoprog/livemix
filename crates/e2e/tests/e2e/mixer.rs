@@ -2765,6 +2765,15 @@ pub async fn strip_settings_transport_controls_are_square_buttons(
             "strip-settings control {selector} lost its tooltip or label"
         );
 
+        driver.set_style(&button, "transition", "none").await?;
+        let name = driver.find_one_by("[data-test='config-name']").await?;
+        name.hover().await?;
+        let unpressed = button.css("background-color").await?;
+        button.hover().await?;
+        ensure!(
+            button.css("background-color").await? != unpressed,
+            "unpressed hover feedback disappeared for {selector}"
+        );
         let before = button.pressed().await?;
         button.click().await?;
         driver
@@ -2772,6 +2781,39 @@ pub async fn strip_settings_transport_controls_are_square_buttons(
                 Ok(driver.find_one_by(selector).await?.pressed().await? != before)
             })
             .await?;
+        name.hover().await?;
+        let selected_background = button.css("background-color").await?;
+        let selected_ink = button.css("color").await?;
+        button.hover().await?;
+        ensure!(
+            button.css("background-color").await? == selected_background,
+            "pressed hover lost its selected background for {selector}"
+        );
+        ensure!(
+            button.css("color").await? == selected_ink,
+            "pressed hover changed its contrasting ink for {selector}"
+        );
+        driver.press_key(Key::Tab).await?;
+        button.focus().await?;
+        ensure!(
+            button.css("outline-style").await? != "none",
+            "keyboard focus ring disappeared for {selector}"
+        );
+        ensure!(
+            button.css("background-color").await? == selected_background,
+            "pressed focus lost its selected background for {selector}"
+        );
+        if selector == BUTTONS[2] {
+            ensure!(
+                driver
+                    .find_one_by(&format!("{selector} > icon"))
+                    .await?
+                    .css("--icon-color")
+                    .await?
+                    == "currentColor",
+                "record icon does not follow the contrasting button ink"
+            );
+        }
     }
 
     let panel = driver.find_one_by("[data-window='config']").await?;
@@ -2795,6 +2837,14 @@ pub async fn strip_settings_transport_controls_are_square_buttons(
         }
     }
     driver.snapshot("strip-settings-transport-docked").await?;
+    driver
+        .press_nth("[data-window='config'] [data-test='window-float']", 0)
+        .await?;
+    driver
+        .wait_count(".window-floating[data-window='config']", 1)
+        .await?;
+    let panel = driver.find_one_by("[data-window='config']").await?;
+    driver.set_style(&panel, "left", "100px").await?;
     driver.set_style(&panel, "width", "704px").await?;
     driver
         .wait_count("[data-window='config'] .form.narrow", 0)

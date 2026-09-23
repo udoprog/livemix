@@ -453,7 +453,7 @@ $variants: (
         background-color: $block-lit-color;
     }
 
-    &:not(.disabled):not(.active):hover {
+    &:not(.disabled):not(.active):not([aria-pressed='true']):hover {
         background-color: $raised-high-color !important;
     }
 
