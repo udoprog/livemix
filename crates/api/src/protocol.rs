@@ -2580,6 +2580,7 @@ pub struct TrackUpdatedEvent {
     pub target: Option<TrackTarget>,
     pub insertion: Insertion,
     pub playback_insertion: Insertion,
+    pub audio_layout: crate::TrackAudioLayout,
     pub channels: ChannelMap,
     pub feed: Option<TrackFeed>,
     pub fold: Fold,

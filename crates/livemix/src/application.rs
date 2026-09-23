@@ -597,8 +597,8 @@ where
             }
 
             match db.load_cache(api::ConfigField::History).await {
-                Ok(Some(bytes)) => match musli::storage::from_slice(&bytes) {
-                    Ok(history) => shared.shared().restore_history(history),
+                Ok(Some(bytes)) => match shared.shared().restore_history_blob(&bytes) {
+                    Ok(()) => {}
                     Err(error) => {
                         tracing::error!(
                             "Discarding unreadable edit history: {error}. \

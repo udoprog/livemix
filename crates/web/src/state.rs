@@ -382,6 +382,7 @@ pub(crate) struct Track {
     pub(crate) target: Option<TrackTarget>,
     pub(crate) insertion: Insertion,
     pub(crate) playback_insertion: Insertion,
+    pub(crate) audio_layout: api::TrackAudioLayout,
     pub(crate) channels: ChannelMap,
     pub(crate) feed: Option<api::TrackFeed>,
     pub(crate) fold: api::Fold,
@@ -412,6 +413,10 @@ impl Track {
                 ),
                 None => false,
             },
+            ConfigField::AudioLayout => set(
+                &mut self.audio_layout,
+                value.as_i64().and_then(api::TrackAudioLayout::from_stored),
+            ),
             ConfigField::PlaybackInsertion => match value.as_i64() {
                 Some(insertion) => set(
                     &mut self.playback_insertion,

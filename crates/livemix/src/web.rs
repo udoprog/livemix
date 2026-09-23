@@ -1039,6 +1039,25 @@ impl Reporting<'_> {
     }
 }
 
+fn track_event(track_id: api::TrackId, t: &shared::Track) -> api::StateEvent {
+    api::StateEvent::TrackUpdated(api::TrackUpdatedEvent {
+        track_id,
+        order: t.order,
+        target: t.target,
+        insertion: t.insertion,
+        playback_insertion: t.playback_insertion,
+        audio_layout: t.audio_layout,
+        channels: t.channels,
+        feed: t.feed,
+        fold: t.fold,
+        capture: t.capture,
+        armed: t.state.armed,
+        gain: t.state.gain,
+        muted: t.state.muted,
+        soloed: t.state.soloed,
+    })
+}
+
 async fn handler(
     ws: WebSocketUpgrade,
     State(WebState {
@@ -1807,26 +1826,6 @@ async fn handler(
             meter: bus.meter_insertion,
             analyze: bus.analyze,
             record: bus.record,
-        })
-    }
-
-    /// The wire form of a recording track's columns. Its configuration travels
-    /// separately, one event per key, exactly as a bus's does.
-    fn track_event(track_id: api::TrackId, t: &shared::Track) -> api::StateEvent {
-        api::StateEvent::TrackUpdated(api::TrackUpdatedEvent {
-            track_id,
-            order: t.order,
-            target: t.target,
-            insertion: t.insertion,
-            playback_insertion: t.playback_insertion,
-            channels: t.channels,
-            feed: t.feed,
-            fold: t.fold,
-            capture: t.capture,
-            armed: t.state.armed,
-            gain: t.state.gain,
-            muted: t.state.muted,
-            soloed: t.state.soloed,
         })
     }
 
@@ -5407,6 +5406,29 @@ async fn restore_retired_take(
 #[cfg(test)]
 mod tests {
     use super::{apply_track_feed, apply_track_tap, restored_history_target, take_player_error};
+
+    #[test]
+    fn track_audio_layout_event_reports_authoritative_value() {
+        let id = api::TrackId::new(1);
+        let mut track =
+            crate::shared::Track::new(id, 0, String::new(), None, api::Insertion::PostFader);
+        for layout in [
+            api::TrackAudioLayout::None,
+            api::TrackAudioLayout::Mono,
+            api::TrackAudioLayout::Stereo,
+        ] {
+            track.audio_layout = layout;
+            let event = super::track_event(id, &track);
+            let bytes = musli::descriptive::to_vec(&event).unwrap();
+            let decoded: api::StateEvent = musli::descriptive::from_slice(&bytes).unwrap();
+            let api::StateEvent::TrackUpdated(event) = decoded else {
+                panic!("track event")
+            };
+            assert_eq!(event.track_id, id);
+            assert_eq!(event.audio_layout, layout);
+            assert_eq!(event.capture, api::TrackCapture::Both);
+        }
+    }
 
     /// **A reset arriving as a request resolves per strip, and the narrowing
     /// belongs below this layer.** The state layer has always resolved the

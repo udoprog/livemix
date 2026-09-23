@@ -403,6 +403,7 @@ pub(crate) struct StoredTrack {
     target: Option<TrackTarget>,
     insertion: Insertion,
     playback_insertion: Insertion,
+    audio_layout: api::TrackAudioLayout,
     channels: ChannelMap,
     feed: Option<api::TrackFeed>,
     fold: api::Fold,
@@ -444,6 +445,7 @@ impl StoredTrack {
             target: track.target,
             insertion: track.insertion,
             playback_insertion: track.playback_insertion,
+            audio_layout: track.audio_layout,
             channels: track.channels,
             feed: track.feed,
             fold: track.fold,
@@ -491,6 +493,7 @@ impl StoredTrack {
             self.target,
             self.insertion,
             self.playback_insertion,
+            self.audio_layout,
             self.channels,
             self.feed,
             self.fold,
@@ -573,6 +576,9 @@ pub(crate) struct History {
     claim: Option<HistoryClaim>,
 }
 
+const HISTORY_MAGIC: &[u8] = b"livemix-history\0";
+const HISTORY_VERSION: u32 = 1;
+
 /// Keep the in-flight operation named while newer edits truncate or evict its
 /// slot. The claim is runtime-only: disk work is never resumed from the cache.
 #[derive(Debug)]
@@ -629,6 +635,7 @@ pub struct Track {
     pub(crate) target: Option<TrackTarget>,
     pub(crate) insertion: Insertion,
     pub(crate) playback_insertion: Insertion,
+    pub(crate) audio_layout: api::TrackAudioLayout,
     pub(crate) channels: ChannelMap,
     pub(crate) feed: Option<api::TrackFeed>,
     pub(crate) fold: api::Fold,
@@ -672,6 +679,7 @@ impl Track {
             target,
             insertion,
             insertion,
+            api::TrackAudioLayout::MISSING,
             ChannelMap::AUTO,
             None,
             api::Fold::default(),
@@ -692,6 +700,7 @@ impl Track {
         target: Option<TrackTarget>,
         insertion: Insertion,
         playback_insertion: Insertion,
+        audio_layout: api::TrackAudioLayout,
         channels: ChannelMap,
         feed: Option<api::TrackFeed>,
         fold: api::Fold,
@@ -708,6 +717,7 @@ impl Track {
             target,
             insertion,
             playback_insertion,
+            audio_layout,
             channels,
             feed,
             fold,
@@ -749,6 +759,17 @@ impl Track {
                 }
                 None => false,
             },
+            ConfigField::AudioLayout => {
+                let Some(layout) = value.as_i64().and_then(api::TrackAudioLayout::from_stored)
+                else {
+                    return false;
+                };
+                if self.audio_layout == layout {
+                    return false;
+                }
+                self.audio_layout = layout;
+                true
+            }
             ConfigField::PlaybackInsertion => match value.as_i64() {
                 Some(insertion) => {
                     let insertion = Insertion::from_stored(insertion);
@@ -773,6 +794,7 @@ impl Track {
             ConfigField::Name => self.name.clone(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
             ConfigField::Height => return Some(Value::i64(i64::from(self.height))),
+            ConfigField::AudioLayout => return Some(Value::i64(self.audio_layout.to_stored())),
             ConfigField::PlaybackInsertion => {
                 return Some(Value::i64(self.playback_insertion.to_stored()));
             }
@@ -2363,9 +2385,28 @@ impl<'a> SharedState<'a> {
         }
     }
 
-    /// The history, encoded for the `cache` row it is stored in.
     pub(crate) fn history_blob(&self) -> Result<Vec<u8>> {
-        Ok(musli::storage::to_vec(&*self.inner.undo.lock())?)
+        let mut bytes = HISTORY_MAGIC.to_vec();
+        bytes.extend_from_slice(&HISTORY_VERSION.to_le_bytes());
+        bytes.extend_from_slice(&musli::storage::to_vec(&*self.inner.undo.lock())?);
+        Ok(bytes)
+    }
+
+    pub(crate) fn restore_history_blob(&self, bytes: &[u8]) -> Result<()> {
+        let Some((version, payload)) = bytes
+            .strip_prefix(HISTORY_MAGIC)
+            .and_then(|bytes| bytes.split_first_chunk::<4>())
+        else {
+            anyhow::bail!("Unsupported edit history envelope");
+        };
+        let version = u32::from_le_bytes(*version);
+        anyhow::ensure!(
+            version == HISTORY_VERSION,
+            "Unsupported edit history version {version}"
+        );
+        let history = musli::storage::from_slice(payload)?;
+        self.restore_history(history);
+        Ok(())
     }
 
     /// Put a stored history back.
@@ -6047,7 +6088,7 @@ mod tests {
             // Persisting the split must retain both sides, not the original
             // requested batch or merely its successful inverse.
             let bytes = state.history_blob().unwrap();
-            state.restore_history(musli::storage::from_slice(&bytes).unwrap());
+            state.restore_history_blob(&bytes).unwrap();
             for index in [1, 3] {
                 storage.fail_write(&takes[index].1);
             }
@@ -7208,6 +7249,93 @@ mod tests {
         assert_eq!(library.len(), 1, "{library:?}");
         assert_eq!(library[0].uses[0].track_id, track_id);
         assert_eq!(library[0].uses.len(), 1, "{:?}", library[0].uses);
+    }
+
+    #[test]
+    fn track_audio_layout_config_preserves_midi_and_notifies_changes() {
+        let shared =
+            Shared::from_config(&crate::config::Config::new(), Arc::new(Memory::new())).unwrap();
+        let client = shared.notify_client();
+        let state = client.shared();
+        let id = state.add_track(None, Insertion::PostFader).unwrap();
+        assert_eq!(
+            state.tracks().lock()[&id].audio_layout,
+            api::TrackAudioLayout::Stereo
+        );
+        while client.next().is_some() {}
+        for layout in [
+            api::TrackAudioLayout::None,
+            api::TrackAudioLayout::Mono,
+            api::TrackAudioLayout::Stereo,
+        ] {
+            state.set_track_config(
+                id,
+                ConfigField::AudioLayout.key(),
+                Value::i64(layout.to_stored()),
+            );
+            {
+                let tracks = state.tracks().lock();
+                let track = &tracks[&id];
+                assert_eq!(track.audio_layout, layout);
+                assert_eq!(
+                    track.config(ConfigField::AudioLayout).unwrap().as_i64(),
+                    Some(layout.to_stored())
+                );
+                assert_eq!(track.capture, api::TrackCapture::Both);
+            }
+            assert!(std::iter::from_fn(|| client.next()).any(|(_, event)| matches!(event,
+                ClientEvent::TrackConfigChanged(changed, key) if changed == id && key == ConfigField::AudioLayout.key())));
+            state.set_track_config(
+                id,
+                ConfigField::AudioLayout.key(),
+                Value::i64(layout.to_stored()),
+            );
+            assert!(client.next().is_none());
+        }
+        for invalid in [-1, 3, 99] {
+            state.set_track_config(id, ConfigField::AudioLayout.key(), Value::i64(invalid));
+            assert_eq!(
+                state.tracks().lock()[&id].audio_layout,
+                api::TrackAudioLayout::Stereo
+            );
+            assert!(client.next().is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn track_audio_layout_history_round_trips_and_rejects_other_envelopes() {
+        let shared =
+            Shared::from_config(&crate::config::Config::new(), Arc::new(Memory::new())).unwrap();
+        let state = shared.shared();
+        for layout in [
+            api::TrackAudioLayout::None,
+            api::TrackAudioLayout::Mono,
+            api::TrackAudioLayout::Stereo,
+        ] {
+            let id = state.add_track(None, Insertion::PostFader).unwrap();
+            state.set_track_config(
+                id,
+                ConfigField::AudioLayout.key(),
+                Value::i64(layout.to_stored()),
+            );
+            state.remove_track(id);
+            let bytes = state.history_blob().unwrap();
+            assert!(bytes.starts_with(HISTORY_MAGIC));
+            for version in [0u32, 2] {
+                let mut unsupported = bytes.clone();
+                unsupported[HISTORY_MAGIC.len()..HISTORY_MAGIC.len() + 4]
+                    .copy_from_slice(&version.to_le_bytes());
+                assert!(state.restore_history_blob(&unsupported).is_err());
+                assert_eq!(state.history_blob().unwrap(), bytes);
+            }
+            let unversioned = musli::storage::to_vec(&*state.inner.undo.lock()).unwrap();
+            assert!(state.restore_history_blob(&unversioned).is_err());
+            assert_eq!(state.history_blob().unwrap(), bytes);
+            state.restore_history(History::default());
+            state.restore_history_blob(&bytes).unwrap();
+            assert!(state.undo().await);
+            assert_eq!(state.tracks().lock()[&id].audio_layout, layout);
+        }
     }
 
     #[test]

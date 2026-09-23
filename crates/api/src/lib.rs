@@ -129,7 +129,7 @@ pub use self::peer::Peer;
 /// representation. This is deliberately independent from musli-web's envelope
 /// version: that version protects the envelope, while this one protects the
 /// livemix API carried inside it.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// The first message a livemix server sends after websocket negotiation.
 ///
@@ -3193,6 +3193,39 @@ impl ::sqll::BindValue for TrackCapture {
 pub struct TrackFeed {
     pub target: TrackTarget,
     pub insertion: Insertion,
+}
+
+/// A track's audio layout; MIDI remains independent.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq)]
+pub enum TrackAudioLayout {
+    #[musli(Text, name = "none")]
+    None,
+    #[musli(Text, name = "mono")]
+    Mono,
+    #[musli(Text, name = "stereo")]
+    Stereo,
+}
+
+impl TrackAudioLayout {
+    /// New tracks and missing database rows intentionally start in stereo.
+    pub const MISSING: Self = Self::Stereo;
+
+    pub const fn to_stored(self) -> i64 {
+        match self {
+            Self::None => 0,
+            Self::Mono => 1,
+            Self::Stereo => 2,
+        }
+    }
+
+    pub const fn from_stored(value: i64) -> Option<Self> {
+        match value {
+            0 => Some(Self::None),
+            1 => Some(Self::Mono),
+            2 => Some(Self::Stereo),
+            _ => Option::None,
+        }
+    }
 }
 
 /// The audio channel layout, independent of whether a strip supports MIDI.

@@ -2589,6 +2589,7 @@ fn dca_ops(d: &crate::shared::Dca, ops: &mut Vec<Op>) {
 pub(crate) fn track_value(t: &crate::shared::Track, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(t.order)),
+        ConfigField::AudioLayout => Value::i64(t.audio_layout.to_stored()),
         ConfigField::Insertion => Value::i64(t.insertion.to_stored()),
         ConfigField::Channels => Value::i64(i64::from(t.channels.to_bits())),
         ConfigField::FeedInsertion => Value::i64(t.feed?.insertion.to_stored()),
@@ -3306,6 +3307,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 target,
                 insertion: Insertion::Unknown,
                 playback_insertion: Insertion::Unknown,
+                audio_layout: api::TrackAudioLayout::MISSING,
                 channels: ChannelMap::AUTO,
                 feed,
                 fold: api::Fold::Refuse,
@@ -3557,6 +3559,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 target,
                 insertion: Insertion::Unknown,
                 playback_insertion: Insertion::Unknown,
+                audio_layout: api::TrackAudioLayout::MISSING,
                 channels: ChannelMap::AUTO,
                 feed,
                 fold: api::Fold::Refuse,
@@ -5249,8 +5252,7 @@ mod tests {
             .await?
             .expect("a stored history");
 
-        let history = musli::storage::from_slice(&blob)?;
-        state.restore_history(history);
+        state.restore_history_blob(&blob)?;
 
         let at = || {
             state
@@ -5374,6 +5376,122 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn track_audio_layout_round_trips_live_and_project_rows() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+        let mut expected = Vec::new();
+        for layout in [
+            api::TrackAudioLayout::None,
+            api::TrackAudioLayout::Mono,
+            api::TrackAudioLayout::Stereo,
+        ] {
+            let id = state.add_track(None, Insertion::PostFader).unwrap();
+            state.set_track_config(
+                id,
+                ConfigField::AudioLayout.key(),
+                Value::i64(layout.to_stored()),
+            );
+            state.set_track_config(
+                id,
+                ConfigField::Name.key(),
+                Value::from(layout.to_stored().to_string()),
+            );
+            expected.push((id, layout));
+        }
+        let project_id = state.save_project("Layouts", 123).unwrap();
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+        let loaded = db.load().await?;
+        for (id, layout) in &expected {
+            assert_eq!(loaded.tracks[id].audio_layout, *layout);
+            assert_eq!(
+                loaded.projects[&project_id].tracks[id].audio_layout,
+                *layout
+            );
+        }
+        let restarted = Shared::from_config(&loaded, storage)?;
+        let state = restarted.shared();
+        state.open_project(project_id).unwrap();
+        let tracks = state.tracks().lock();
+        assert_eq!(tracks.len(), expected.len());
+        for track in tracks.values() {
+            assert_eq!(track.audio_layout.to_stored().to_string(), track.name);
+            assert_eq!(track.capture, api::TrackCapture::Both);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn track_audio_layout_missing_rows_default_to_stereo_but_zero_stays_off() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+        let db = Db::open(&path)?.without_default_desk();
+        db.load().await?;
+        drop(db);
+        {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            for sql in [
+                "INSERT INTO tracks (id) VALUES (10), (11)",
+                "INSERT INTO track_config (track_id, key, value) VALUES (11, 'audio-layout', '0')",
+                "INSERT INTO projects (id) VALUES (20)",
+                "INSERT INTO project_tracks (project_id, id) VALUES (20, 10), (20, 11)",
+                "INSERT INTO project_track_config (project_id, track_id, key, value) VALUES (20, 11, 'audio-layout', '0')",
+            ] {
+                c.execute(sql)?;
+            }
+        }
+        let db = Db::open(&path)?.without_default_desk();
+        let loaded = db.load().await?;
+        for tracks in [
+            &loaded.tracks,
+            &loaded.projects[&api::ProjectId::new(20)].tracks,
+        ] {
+            assert_eq!(
+                tracks[&api::TrackId::new(10)].audio_layout,
+                api::TrackAudioLayout::Stereo
+            );
+            assert_eq!(
+                tracks[&api::TrackId::new(11)].audio_layout,
+                api::TrackAudioLayout::None
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn track_audio_layout_writer_reads_authoritative_state() {
+        let mut track = crate::shared::Track::new(
+            api::TrackId::new(1),
+            0,
+            String::new(),
+            None,
+            Insertion::PostFader,
+        );
+        for layout in [
+            api::TrackAudioLayout::None,
+            api::TrackAudioLayout::Mono,
+            api::TrackAudioLayout::Stereo,
+        ] {
+            track.audio_layout = layout;
+            let mut ops = Vec::new();
+            track_ops(&track, &mut ops);
+            let written = ops.iter().find_map(|op| match op {
+                Op::UpsertTrackConfig { key, value, .. }
+                    if *key == ConfigField::AudioLayout.key() =>
+                {
+                    value.as_i64()
+                }
+                _ => None,
+            });
+            assert_eq!(written, Some(layout.to_stored()));
+        }
     }
 
     /// **A project comes back as what was saved**, down to the lane's name and
@@ -6384,7 +6502,7 @@ mod tests {
             let client = restarted.notify_client();
             let state = client.shared();
             let history = db.load_cache(ConfigField::History).await?.unwrap();
-            state.restore_history(musli::storage::from_slice(&history)?);
+            state.restore_history_blob(&history)?;
 
             assert!(state.undo().await);
             assert!(db.drain(&client));
@@ -6435,9 +6553,7 @@ mod tests {
             let shared =
                 Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))?;
             let history = db.load_cache(ConfigField::History).await?.unwrap();
-            shared
-                .shared()
-                .restore_history(musli::storage::from_slice(&history)?);
+            shared.shared().restore_history_blob(&history)?;
             Ok(shared)
         }
 

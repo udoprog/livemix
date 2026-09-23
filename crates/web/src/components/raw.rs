@@ -1021,7 +1021,8 @@ impl Raw {
             | ConfigField::Color
             | ConfigField::TextColor
             | ConfigField::Height
-            | ConfigField::PlaybackInsertion => {
+            | ConfigField::PlaybackInsertion
+            | ConfigField::AudioLayout => {
                 if let Some(value) = value {
                     self.global.set_track_config(id, key, value);
                 }
@@ -1350,6 +1351,7 @@ mod tests {
                 target: None,
                 insertion: Insertion::PreFader,
                 playback_insertion: Insertion::PreFader,
+                audio_layout: api::TrackAudioLayout::MISSING,
                 channels: ChannelMap::AUTO,
                 feed: None,
                 fold: Default::default(),

@@ -1459,6 +1459,7 @@ impl Component for App {
                         target,
                         insertion,
                         playback_insertion,
+                        audio_layout,
                         channels,
                         feed,
                         fold,
@@ -1478,6 +1479,7 @@ impl Component for App {
                                     && t.target == target
                                     && t.insertion == insertion
                                     && t.playback_insertion == playback_insertion
+                                    && t.audio_layout == audio_layout
                                     && t.channels == channels
                                     && t.feed == feed
                                     && t.fold == fold
@@ -1496,6 +1498,7 @@ impl Component for App {
                                 t.target = target;
                                 t.insertion = insertion;
                                 t.playback_insertion = playback_insertion;
+                                t.audio_layout = audio_layout;
                                 t.channels = channels;
                                 t.feed = feed;
                                 t.fold = fold;
@@ -1516,6 +1519,7 @@ impl Component for App {
                                     target,
                                     insertion,
                                     playback_insertion,
+                                    audio_layout,
                                     channels,
                                     feed,
                                     fold,

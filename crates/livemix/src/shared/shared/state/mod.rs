@@ -144,7 +144,14 @@ mod tests {
 
         assert_eq!(
             track,
-            BTreeSet::from([Name, Color, TextColor, Height, PlaybackInsertion])
+            BTreeSet::from([
+                Name,
+                Color,
+                TextColor,
+                Height,
+                PlaybackInsertion,
+                AudioLayout
+            ])
         );
         assert_eq!(
             port,
