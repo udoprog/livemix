@@ -54,6 +54,7 @@ pub use vertical_view::{lane_scroll_survives_reload, pitch_view_survives_reload}
 mod track_settings;
 pub use track_settings::{
     a_track_is_renamed_in_settings_and_reordered_by_dragging,
+    compact_lane_controls_fit_across_height_boundaries,
     header_playback_and_settings_agree_without_dragging_controls,
     lane_menu_removal_confirms_and_keeps_library_recordings,
     lane_menu_removal_is_refused_if_recording_starts_after_confirmation,

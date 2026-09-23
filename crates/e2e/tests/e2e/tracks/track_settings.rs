@@ -562,3 +562,96 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
         .await?;
     Ok(())
 }
+
+/// Everything a lane head draws that has to be seen whole to be read or used.
+const HEAD_PARTS: &str = "[data-test='lane-head'] :is(.tracks-title, button, block, rotary)";
+
+/// **A lane head only draws what fits in it.** Every height either side of
+/// where the head changes what it shows, at the narrowest head there is, keeps
+/// its controls inside the head rather than clipped by its bottom edge, and
+/// what the head puts away is still in the lane menu.
+#[tracing::instrument(skip_all)]
+pub async fn compact_lane_controls_fit_across_height_boundaries(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+
+    driver
+        .find_one_by(HEAD_GRIP)
+        .await?
+        .drag_by(-200, 0)
+        .await?;
+    driver.drop_held().await?;
+
+    let mut clipped = Vec::new();
+
+    for height in [48, 67, 68, 83, 84, 87, 88, 89, 107, 108, 109, 143, 144, 145] {
+        set_lane_height(driver, height).await?;
+
+        let head = driver.find_one_by(LANE_HEAD).await?.rect().await?;
+
+        for part in driver.find_all(By::Css(HEAD_PARTS)).await? {
+            let rect = part.rect().await?;
+
+            if rect.x < head.x - 0.5
+                || rect.y < head.y - 0.5
+                || rect.x + rect.width > head.x + head.width + 0.5
+                || rect.y + rect.height > head.y + head.height + 0.5
+            {
+                let name = match part.attr("data-test").await? {
+                    name if name.is_empty() => part.attr("class").await?,
+                    name => name,
+                };
+                clipped.push(format!(
+                    "{height}px: {name} ends at {:.2}x{:.2}, head at {:.2}x{:.2}",
+                    rect.x + rect.width - head.x,
+                    rect.y + rect.height - head.y,
+                    head.width,
+                    head.height,
+                ));
+            }
+        }
+    }
+
+    ensure!(clipped.is_empty(), "clipped by the lane head: {clipped:#?}");
+
+    set_lane_height(driver, 88).await?;
+    driver.reload().await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    ensure!(
+        (lane_height(driver).await? - 88.0).abs() < 1.0,
+        "the lane height did not survive a reload"
+    );
+
+    driver.wait_count("[data-test='lane-source']", 0).await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(MENU_SOURCE, 1).await?;
+
+    Ok(())
+}
+
+/// Drag the lane's grip until the lane is `height` pixels tall. A drag starts
+/// with an 8px step, so the lane is taken past every height tested first and
+/// then brought down to the one asked for.
+async fn set_lane_height(driver: &TestDriver, height: i64) -> Result<()> {
+    let current = lane_height(driver).await? as i64;
+    driver
+        .find_one_by(LANE_GRIP)
+        .await?
+        .drag_by(0, 300 - current - 8)
+        .await?;
+    driver.drop_held().await?;
+    driver
+        .find_one_by(LANE_GRIP)
+        .await?
+        .drag_by(0, height - 300 + 8)
+        .await?;
+    driver.drop_held().await?;
+    driver
+        .wait_until("the lane to reach the height asked for", async || {
+            Ok((lane_height(driver).await? - height as f64).abs() < 1.0)
+        })
+        .await
+}

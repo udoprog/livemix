@@ -270,6 +270,10 @@
         @include drop-target($offset: -$focus-ring-width, $radius: 0);
     }
 
+    .tracks-controls > .rotary {
+        padding-block: 0;
+    }
+
     block-row {
         flex-wrap: wrap;
         justify-content: flex-start;

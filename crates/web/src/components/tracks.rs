@@ -369,16 +369,16 @@ struct Room {
 }
 
 impl Room {
-    /// Off `$input-height` (32px), the head's 4px padding and its 4px gaps: a
-    /// row of buttons is 32, the name about 20 and the line under it about 15.
-    /// Playback gets a full row only above the recording band and gain controls.
-    /// Each number is where the thing it names stops fitting under the ones
-    /// above it — a control drawn where there is no room is one the head clips,
-    /// which reads as broken rather than as put away.
+    /// Off the head's 4px padding and gaps at its narrowest: the name band is
+    /// about 30px and 50 with the source line under it, a row of buttons is
+    /// 32, and buttons beside the labelled gain dial are about 46. Each number
+    /// is where the thing it names stops fitting under the ones above it - a
+    /// control drawn where there is no room is one the head clips, which reads
+    /// as broken rather than as put away.
     fn of(height: u32) -> Self {
         Self {
-            stacked: height >= 68,
-            source: height >= 84,
+            stacked: height >= 88,
+            source: height >= 108,
             playback: height >= 144,
         }
     }
