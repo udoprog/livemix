@@ -2735,6 +2735,8 @@ pub struct RecordingOperationProgress {
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct RecordingOperation {
     pub id: u64,
+    /// A label for file work without a Library recording row yet.
+    pub file: Option<String>,
     pub recording_id: RecordingId,
     pub action: RecordingHistoryAction,
     pub started: u64,

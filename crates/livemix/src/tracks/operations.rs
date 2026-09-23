@@ -8,6 +8,7 @@ use parking_lot::Mutex;
 #[derive(Default)]
 struct State {
     revision: u64,
+    restore_ids: HashMap<std::path::PathBuf, api::RecordingId>,
     operations: HashMap<api::RecordingId, api::RecordingOperation>,
 }
 
@@ -40,6 +41,26 @@ impl Operations {
         self.begin_after(recording_id, action, 0)
     }
 
+    pub(crate) fn begin_restore(
+        self: &Arc<Self>,
+        path: std::path::PathBuf,
+        recording_id: Option<api::RecordingId>,
+        file: String,
+        after: u64,
+    ) -> Option<Operation> {
+        let id = recording_id.unwrap_or_else(|| {
+            *self
+                .state
+                .lock()
+                .restore_ids
+                .entry(path)
+                .or_insert_with(api::RecordingId::random)
+        });
+        let operation = self.begin_after(id, api::RecordingHistoryAction::Restored, after)?;
+        self.update(id, operation.id, |op| op.file = Some(file));
+        Some(operation)
+    }
+
     pub(crate) fn begin_after(
         self: &Arc<Self>,
         recording_id: api::RecordingId,
@@ -66,6 +87,7 @@ impl Operations {
             recording_id,
             api::RecordingOperation {
                 id,
+                file: None,
                 recording_id,
                 action,
                 started,
@@ -157,6 +179,32 @@ impl Drop for Operation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_stem_restore_requests_share_admission_by_full_path() {
+        let operations = Arc::new(Operations::default());
+        let path = std::path::PathBuf::from("/takes/plain.wav");
+        let first = operations
+            .begin_restore(path.clone(), None, "plain.wav".into(), 0)
+            .unwrap();
+        assert!(
+            operations
+                .begin_restore(path.clone(), None, "plain.wav".into(), 0)
+                .is_none()
+        );
+        let other = operations
+            .begin_restore("/other/plain.wav".into(), None, "plain.wav".into(), 0)
+            .unwrap();
+        assert_ne!(first.entry().recording_id, other.entry().recording_id);
+        assert_ne!(first.id(), other.id());
+        assert_eq!(first.entry().file.as_deref(), Some("plain.wav"));
+        let id = first.entry().recording_id;
+        first.finish(api::RecordingHistoryOutcome::Failed);
+        let retry = operations
+            .begin_restore(path, None, "plain.wav".into(), 0)
+            .unwrap();
+        assert_eq!(retry.entry().recording_id, id);
+    }
 
     #[test]
     fn operation_start_times_follow_durable_history_even_if_the_clock_moves_back() {

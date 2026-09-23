@@ -129,7 +129,7 @@ pub use self::peer::Peer;
 /// representation. This is deliberately independent from musli-web's envelope
 /// version: that version protects the envelope, while this one protects the
 /// livemix API carried inside it.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// The first message a livemix server sends after websocket negotiation.
 ///
@@ -4805,6 +4805,28 @@ mod tests {
         TrackActionResponse, TrackBatchResponse, TrackCapture, TrackTarget, ValueExt,
         WaveformOutcome, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
     };
+
+    #[test]
+    fn recording_restore_operation_round_trips_filename_and_indeterminate_progress() {
+        let event = super::RecordingOperationsEvent {
+            revision: 1,
+            operations: vec![super::RecordingOperation {
+                id: 1,
+                file: Some("plain-name.wav".into()),
+                recording_id: super::RecordingId::new(7),
+                action: super::RecordingHistoryAction::Restored,
+                started: 100,
+                progress: None,
+                outcome: None,
+                detail: None,
+            }],
+        };
+        let bytes = musli::descriptive::to_vec(&event).unwrap();
+        assert_eq!(
+            musli::descriptive::from_slice::<super::RecordingOperationsEvent>(&bytes).unwrap(),
+            event
+        );
+    }
 
     #[test]
     fn protocol_handshake_has_a_pinned_id_and_body() {

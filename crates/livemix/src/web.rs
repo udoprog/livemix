@@ -218,18 +218,21 @@ async fn restore_with_history(
 ) -> api::RetiredTakeResponse {
     let old_id = retired_recording(shared, &file)
         .or_else(|| crate::tracks::file::stem_recording_id(retired_file_stem(&file)));
-    let operation = if let Some(id) = old_id {
-        let Some(operation) =
-            begin_recording_operation(shared, cache, id, api::RecordingHistoryAction::Restored)
-        else {
-            return api::RetiredTakeResponse {
-                refusal: Some(api::ActionRefusal::Busy),
-            };
+    let after = old_id
+        .and_then(|id| shared.recording(id))
+        .and_then(|row| row.history.first().map(|entry| entry.at))
+        .unwrap_or(0);
+    let Some(operation) = cache.operations.begin_restore(
+        shared.track_files().directory().join(&file),
+        old_id,
+        file.clone(),
+        after,
+    ) else {
+        return api::RetiredTakeResponse {
+            refusal: Some(api::ActionRefusal::Busy),
         };
-        Some(operation)
-    } else {
-        None
     };
+    let started = operation.entry().started;
     let (restored_id, refusal) = if shared.track_files().is_unset() {
         (old_id, Some(api::ActionRefusal::Missing))
     } else {
@@ -238,12 +241,11 @@ async fn restore_with_history(
             api::ActionRefusal::Failed
         })
     };
-    if let Some(operation) = operation {
-        finish_recording_operation(shared, operation, history_outcome(refusal), None);
-    }
+    finish_recording_operation(shared, operation, history_outcome(refusal), None);
     if let Some(id) = restored_id.filter(|id| Some(*id) != old_id) {
-        shared.add_recording_history(
+        shared.add_recording_history_at(
             id,
+            started,
             api::RecordingHistoryAction::Restored,
             history_outcome(refusal),
             None,

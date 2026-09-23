@@ -272,3 +272,102 @@ async fn restore_refuses_to_overwrite_an_existing_linked_destination() {
     assert!(state.recording(id).is_some());
     assert!(state.tracks().lock().is_empty());
 }
+
+#[tokio::test]
+async fn restore_activity_tracks_each_identity_and_deduplicates_unlinked_filenames() {
+    use std::time::Duration;
+    let memory = Arc::new(Memory::new());
+    let shared = crate::Shared::from_config(&crate::config::Config::new(), memory.clone()).unwrap();
+    shared.shared().set_tracks_directory(DIRECTORY.into());
+    let cache = Arc::new(crate::tracks::peaks::Cache::default());
+    let mut names = Vec::new();
+    let mut gates = Vec::new();
+    let mut jobs = Vec::new();
+    for index in 0..3 {
+        let (id, mut path) = seed(&memory, api::RetiredPass::Startup, index != 2);
+        if index == 0 {
+            let imported = crate::tracks::import::describe(&memory.read(&path).unwrap()).unwrap();
+            shared.shared().add_library_recording(id, &imported, 0);
+            let moved = retired::directory(Path::new(DIRECTORY)).join(path.file_name().unwrap());
+            memory.rename(&path, &moved).unwrap();
+            memory
+                .rename(&retired::note_path(&path), &retired::note_path(&moved))
+                .unwrap();
+            path = moved;
+        } else if index == 2 {
+            let moved = Path::new(DIRECTORY).join("plain-name.wav");
+            memory.rename(&path, &moved).unwrap();
+            memory
+                .rename(&retired::note_path(&path), &retired::note_path(&moved))
+                .unwrap();
+            path = moved;
+        }
+        gates.push(memory.hold_reads(&path, 0));
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        names.push(name.clone());
+        let desk = shared.clone();
+        let cache = cache.clone();
+        jobs.push(tokio::spawn(async move {
+            super::restore_with_history(&desk.shared(), &cache, name).await
+        }));
+    }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while cache.operations.snapshot().operations.len() != 3 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let running = cache.operations.snapshot().operations;
+    assert!(
+        running
+            .iter()
+            .all(|op| op.outcome.is_none() && op.progress.is_none())
+    );
+    for name in &names {
+        assert_eq!(
+            running
+                .iter()
+                .filter(|op| op.file.as_ref() == Some(name))
+                .count(),
+            1
+        );
+    }
+    assert_eq!(
+        super::restore_with_history(&shared.shared(), &cache, names[2].clone())
+            .await
+            .refusal,
+        Some(api::ActionRefusal::Busy)
+    );
+    assert_eq!(cache.operations.snapshot().operations, running);
+    drop(gates);
+    for (index, job) in jobs.into_iter().enumerate() {
+        assert_eq!(
+            job.await.unwrap().refusal,
+            (index == 2).then_some(api::ActionRefusal::Failed)
+        );
+    }
+    let finished = cache.operations.snapshot().operations;
+    for before in running {
+        let after = finished.iter().find(|op| op.id == before.id).unwrap();
+        assert_eq!(after.recording_id, before.recording_id);
+        assert_eq!(after.started, before.started);
+        assert_eq!(after.file, before.file);
+        assert_eq!(
+            after.outcome,
+            Some(if after.file.as_ref() == Some(&names[2]) {
+                api::RecordingHistoryOutcome::Failed
+            } else {
+                api::RecordingHistoryOutcome::Succeeded
+            })
+        );
+    }
+    let state = shared.shared();
+    assert_eq!(state.recordings().lock().len(), 2);
+    for row in state.recordings().lock().values() {
+        assert!(row.history.iter().any(|entry| entry.action
+            == api::RecordingHistoryAction::Restored
+            && entry.outcome == api::RecordingHistoryOutcome::Succeeded
+            && finished.iter().any(|op| op.started == entry.at)));
+    }
+}

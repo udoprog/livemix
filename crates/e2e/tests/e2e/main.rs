@@ -15,6 +15,7 @@ mod language;
 mod library;
 mod library_disk;
 mod library_removed;
+mod library_restore_activity;
 mod library_scan;
 mod logs;
 mod matrix;
@@ -671,6 +672,9 @@ e2e::harness! {
     library_disk::{
         library_folders_and_names_are_the_takes_folders_own,
         a_folder_is_made_inside_a_folder_from_its_own_button,
+    },
+    library_restore_activity::{
+        every_restore_identity_has_activity_through_reconnect_and_batch_completion,
     },
     library_removed::{
         trash_from_file_keeps_single_delete_and_empty_actions,

@@ -381,6 +381,7 @@ impl LibraryActivity {
                 .names
                 .get(&op.recording_id)
                 .cloned()
+                .or_else(|| op.file.clone().map(AttrValue::from))
                 .unwrap_or_default();
 
             // A failed line names what was being done, not what would have

@@ -2135,6 +2135,7 @@ mod import_feedback_tests {
     #[test]
     fn a_pending_history_row_keeps_its_identity_through_completion_and_fetch() {
         let mut operation = api::RecordingOperation {
+            file: None,
             id: 1,
             recording_id: RecordingId::new(7),
             action: api::RecordingHistoryAction::Rebuilt,
@@ -2175,6 +2176,7 @@ mod import_feedback_tests {
         let old = history_rows(&[stored.clone(), stored.clone()], None);
         assert_ne!(old[0].key, old[1].key);
         let operation = api::RecordingOperation {
+            file: None,
             id: 2,
             recording_id: RecordingId::new(7),
             action: api::RecordingHistoryAction::Repaired,
@@ -2297,6 +2299,7 @@ mod import_feedback_tests {
     #[test]
     fn a_pending_row_reconciles_into_the_completed_list_once_it_finishes() {
         let operation = api::RecordingOperation {
+            file: None,
             id: 9,
             recording_id: RecordingId::new(3),
             action: api::RecordingHistoryAction::Checked,
