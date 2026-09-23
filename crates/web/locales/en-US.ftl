@@ -1563,7 +1563,6 @@ tracks-library-take-ghost = New take
 # records, and what it plays. They were "Records" and "Playback", a verb and a
 # noun for two halves of one question.
 tracks-menu-tap = Recording
-tracks-menu-lane = Track
 tracks-menu-heard = Playback
 tracks-menu-playhead = Playhead
 
@@ -1586,7 +1585,6 @@ tracks-take-name = Name
 tracks-take-name-hint = Renaming a take does not rename or move its file.
 tracks-import = Import a WAV at the playhead. Sample rate and format are preserved.
 tracks-settings-open = Open this track's settings
-tracks-settings-open-label = Settings
 tracks-fold-refuse = Keep audio silent at mismatched channel counts on this track
 tracks-fold-refuse-label = Don't play
 tracks-fold-down = Sum channels to fit the narrower destination

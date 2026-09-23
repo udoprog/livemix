@@ -558,7 +558,6 @@ impl Tracks {
         let link = ctx.link();
         let track_id = track.id;
         let recording = track.snippets.values().any(|snippet| snippet.recording);
-        let icon = |name: &'static str| html! { <icon name={name} class="lane-glyph" /> };
 
         let at = |control| ControlAddress::Track {
             track: track_id,
@@ -610,7 +609,27 @@ impl Tracks {
                 at={aimed.point()}
                 on_close={link.callback(|()| Msg::LaneMenu(None))}
             >
-                {menu_row(mute.into_iter().chain(solo).chain([arm]))}
+                <menu-group class="segmented">
+                    {for mute.map(Block::render)}
+                    {for solo.map(Block::render)}
+                    {arm.render()}
+                    {MenuRow::glyph(
+                        "lane-menu-settings",
+                        "cog-6-tooth",
+                        self.l10n.text("tracks-settings-open"),
+                        link.callback(move |_: MouseEvent| Msg::Configure(track_id)),
+                    ).render()}
+                    {MenuRow::glyph(
+                        "lane-menu-remove",
+                        "trash",
+                        self.l10n.text(if recording { "tracks-remove-track-recording" } else { "config-remove" }),
+                        link.callback(move |_: MouseEvent| Msg::ArmRemoveLane(Some(track_id))),
+                    ).danger().disabled(recording).render()}
+                </menu-group>
+
+                if recording {
+                    <menu-note data-test="lane-remove-recording">{self.l10n.text("tracks-remove-track-recording")}</menu-note>
+                }
 
                 if !room.stacked {
                     <div class="lane-field">
@@ -630,20 +649,19 @@ impl Tracks {
                 }
 
                 <menu-label>{self.l10n.text("tracks-menu-tap")}</menu-label>
-                {block_row([
-                    Block::new("source", "lane-menu-source", self.l10n.text("tracks-source-prompt"))
-                        .extra("lane-item")
-                        .fill()
-                        .body(html! {
-                            <>
-                                {self.strip_swatch(track.target)}
-                                <span class="lane-item-label">{self.source_name(track)}</span>
-                            </>
-                        })
-                        .onclick(link.callback(move |_: MouseEvent| {
+                <menu-group>
+                    <MenuItem
+                        test="lane-menu-source"
+                        title={self.l10n.text("tracks-source-prompt")}
+                        opens=true
+                        onclick={link.callback(move |_: MouseEvent| {
                             Msg::Pick(Some(Picking::Strip(track_id)))
-                        })),
-                ])}
+                        })}
+                    >
+                        {self.strip_swatch(track.target)}
+                        <span class="lane-item-label">{self.source_name(track)}</span>
+                    </MenuItem>
+                </menu-group>
 
                 {for [Boundary::Tap, Boundary::Feed].into_iter().filter_map(|boundary| {
                     let (from, to) = boundary_widths(&self.global, track, boundary)?;
@@ -651,52 +669,24 @@ impl Tracks {
                 })}
 
                 <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
-
-                    {block_row([menu_block(
-                        "source",
+                <menu-group>
+                    {MenuRow::new(
                         "lane-menu-edit-notes",
-                        self.l10n.text("tracks-editor-open").to_string(),
-                        self.l10n.text("tracks-editor-open-label").to_string(),
-                        icon("pencil-square"),
-                        None,
+                        "pencil-square",
+                        self.l10n.text("tracks-editor-open"),
+                        self.l10n.text("tracks-editor-open-label"),
                         link.callback(move |_: MouseEvent| Msg::EditNotes(track_id)),
-                    )])}
-
-                if self.lane_is_midi(track) {
-                    if self.pitch.contains_key(&track_id) {
-                        {block_row([menu_block(
-                            "source",
+                    ).render()}
+                    if self.lane_is_midi(track) && self.pitch.contains_key(&track_id) {
+                        {MenuRow::new(
                             "lane-menu-fit-notes",
-                            self.l10n.text("tracks-notes-fit").to_string(),
-                            self.l10n.text("tracks-notes-fit-name").to_string(),
-                            icon("arrows-pointing-out"),
-                            None,
+                            "arrows-pointing-out",
+                            self.l10n.text("tracks-notes-fit"),
+                            self.l10n.text("tracks-notes-fit-name"),
                             link.callback(move |_: MouseEvent| Msg::FitPitch(track_id)),
-                        )])}
+                        ).render()}
                     }
-                }
-
-                <menu-label>{self.l10n.text("tracks-menu-lane")}</menu-label>
-
-                {block_row([menu_block(
-                    "source",
-                    "lane-menu-settings",
-                    self.l10n.text("tracks-settings-open").to_string(),
-                    self.l10n.text("tracks-settings-open-label").to_string(),
-                    icon("cog-6-tooth"),
-                    None,
-                    link.callback(move |_: MouseEvent| Msg::Configure(track_id)),
-                )])}
-                {MenuRow::new(
-                    "lane-menu-remove",
-                    "trash",
-                    self.l10n.text(if recording { "tracks-remove-track-recording" } else { "config-remove" }),
-                    self.l10n.text("config-remove"),
-                    link.callback(move |_: MouseEvent| Msg::ArmRemoveLane(Some(track_id))),
-                ).danger().disabled(recording).render()}
-                if recording {
-                    <menu-note data-test="lane-remove-recording">{self.l10n.text("tracks-remove-track-recording")}</menu-note>
-                }
+                </menu-group>
             </ContextMenu>
         }
     }

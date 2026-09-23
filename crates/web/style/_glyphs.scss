@@ -103,12 +103,6 @@
     --icon-color: currentColor;
 }
 
-.lane-glyph {
-    flex: 0 0 auto;
-    height: 1.1em;
-    margin: 0;
-}
-
 block.link.active .block-glyph {
     --icon-color: #{$success-color};
 }

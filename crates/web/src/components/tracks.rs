@@ -14,7 +14,7 @@ use crate::Global;
 use crate::components::{
     BarHost, Block, ConfigTarget, ControlAddress, Grab, GridMenu, NameField, Note, NoteKey,
     PianoRoll, Pitch, QuantizeMenu, Readout, RollBand, Rotary, Swatch, TrackPlayback, TransportBar,
-    Waveform, block_row, menu_row, quantize_label, timecode,
+    Waveform, block_row, quantize_label, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
