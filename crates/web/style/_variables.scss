@@ -16,6 +16,7 @@ $text-gap: 0.5em;
 
 $border-radius-sm: 1px;
 $border-radius: 3px;
+$border-radius-md: 4px;
 $border-radius-lg: 6px;
 
 $ring-width: 1px;
@@ -135,7 +136,7 @@ $text-bar: 0.75em;
 $text-base: 1em;
 $text-lg: 1.25em;
 $text-xl: 1.6em;
-$font-size-menu: $font-size * math.div($text-bar, $text-row);
+$font-size-menu: 13px;
 $monospace-font: 'Fira Code', monospace;
 
 

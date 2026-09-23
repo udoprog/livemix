@@ -25,15 +25,46 @@ menu {
     overflow-y: auto;
     overscroll-behavior: contain;
 
-    padding: $bar-gap;
+    min-width: 200px;
+    padding: $padding;
     font-size: $font-size-menu;
 
     --input-background-color: var(--overlay-color);
     --raised-color: var(--overlay-raised-color);
 
-    background: $overlay-color;
+    background: color-mix(in srgb, var(--overlay-raised-color) 75%, #{$background-color});
     border-radius: $border-radius-lg;
-    @include raised($lifted: true);
+    box-shadow:
+        0 0 0 $ring-width color-mix(in srgb, #{$border-color} 60%, #fff 8%),
+        0 10px 30px rgba(0, 0, 0, 0.5),
+        0 2px 6px rgba(0, 0, 0, 0.3);
+
+    > :last-child {
+        margin-bottom: $padding-xs;
+    }
+
+    > block-row {
+        justify-content: flex-start;
+        padding: $padding-xs ($padding + $padding-xs);
+
+        &.segmented > .rotary {
+            flex: 0 0 auto;
+        }
+    }
+
+    > button.value-select {
+        width: 100%;
+        height: 30px;
+        margin-top: $padding-xs;
+        padding: 0 ($padding + $padding-xs);
+        gap: $padding + $padding-xs;
+        border-radius: $border-radius-md;
+    }
+
+    .rotary,
+    .rotary * {
+        font-size: 11px;
+    }
 }
 
 menu.page-menu {
@@ -43,6 +74,7 @@ menu.page-menu {
 
     flex: 0 0 auto;
     width: 100%;
+    min-width: 0;
     max-width: none;
     max-height: 100%;
 
@@ -62,10 +94,11 @@ menu-header {
 
     min-height: $bar-control;
     margin-inline: -$bar-gap;
-    padding: $bar-gap ($padding + $bar-gap);
+    padding: $padding-sm ($padding + $padding-xs) ($padding + $padding-xs);
     border-bottom: $ring-width solid $border-color;
     color: $light-text-color;
-    font-size: $text-row;
+    font-size: $font-size-menu;
+    font-weight: 600;
 
     .focus {
         font-weight: bold;
@@ -106,10 +139,31 @@ menu-group.columns {
 
 menu-group.segmented {
     flex-wrap: wrap;
+    gap: $padding-xs;
+    padding: 0 $padding-xs;
 
     > menu-item {
         flex: 1 1 0;
         justify-content: center;
+        box-shadow: none;
+
+        @include control-min-width;
+    }
+
+    > block {
+        flex: 1 1 0;
+        min-height: 28px;
+        border-radius: $border-radius-md;
+
+        &:not(.active) {
+            background-color: transparent;
+
+            --block-edge: transparent;
+        }
+
+        &:not(.active):not(.disabled):hover {
+            background-color: $raised-high-color !important;
+        }
 
         @include control-min-width;
     }
@@ -137,17 +191,20 @@ menu-item.menu-offer {
 }
 
 .menu-row-middle {
-    justify-content: center;
+    justify-content: flex-start;
 }
 
 menu-label {
     @include helped;
 
-    padding: $padding-sm $padding $bar-gap;
+    margin-top: $padding;
+    padding: $padding-lg ($padding + $padding-xs) $padding-sm;
     color: $hint-color;
-    font-size: $font-size-sm;
+    font-size: 10.5px;
     font-weight: 600;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    box-shadow: inset 0 $ring-width 0 0 $border-color;
 }
 
 menu-note {
@@ -177,19 +234,19 @@ menu-item {
     flex: 0 0 auto;
     flex-direction: row;
     align-items: center;
-    gap: $text-gap;
+    gap: $padding + $padding-xs;
     min-width: 0;
 
-    padding: $bar-gap $padding;
-    min-height: $bar-control;
-    border-radius: $border-radius;
+    padding: 0 ($padding + $padding-xs);
+    min-height: 28px;
+    border-radius: $border-radius-md;
     color: $text-color;
     text-align: left;
     font-size: $text-row;
     cursor: pointer;
 
     &:hover {
-        background: $hover-background-color;
+        background: $raised-high-color;
     }
 
     @include pressable;
@@ -205,6 +262,10 @@ menu-item {
         &:hover {
             background: theme.fade($danger-color, 85%);
         }
+    }
+
+    &:not(:hover) > icon.danger {
+        --icon-color: #{$hint-color};
     }
 
     &.disabled {

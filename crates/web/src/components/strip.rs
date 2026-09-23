@@ -2110,17 +2110,6 @@ impl Component for Strip {
             .render()
         };
 
-        let glyph_bar = html! {
-            <menu-group class="segmented">
-                {config_press.row().render()}
-                {raw}
-                {for shown_press.as_ref().map(|press| press.row().render())}
-                {for remove_press.as_ref().map(|press| {
-                    press.row().anchor(self.remove_anchor.clone()).render()
-                })}
-            </menu-group>
-        };
-
         let strip_presses = look.editing.then(|| {
             let mut blocks = Vec::new();
 
@@ -2866,7 +2855,17 @@ impl Component for Strip {
             }
         });
 
-        let menu_record = record.clone();
+        let glyph_bar = html! {
+            <menu-group class="segmented">
+                {for record.clone().map(Block::render)}
+                {config_press.row().render()}
+                {raw}
+                {for shown_press.as_ref().map(|press| press.row().render())}
+                {for remove_press.as_ref().map(|press| {
+                    press.row().anchor(self.remove_anchor.clone()).render()
+                })}
+            </menu-group>
+        };
         let menu_polarity = polarity.clone();
         let menu_knobs = knobs;
 
@@ -3064,11 +3063,6 @@ impl Component for Strip {
                         <menu-group>
                             {for watch}
                         </menu-group>
-                    }
-
-                    if menu_record.is_some() {
-                        <menu-label>{self.l10n.text("strip-record-title")}</menu-label>
-                        {menu_row_middle(menu_record)}
                     }
 
                     if look.polarity.is_some() {
