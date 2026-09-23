@@ -158,9 +158,9 @@ pub async fn lane_menu_removal_is_refused_if_recording_starts_after_confirmation
     Ok(())
 }
 
-/// **A track is renamed and put in order from its own settings page.**
+/// Rename in settings, then drag the lane; both changes survive a reload.
 #[tracing::instrument(skip_all)]
-pub async fn a_track_is_renamed_and_reordered_from_its_settings(
+pub async fn a_track_is_renamed_in_settings_and_reordered_by_dragging(
     driver: &mut TestDriver,
     _session: &mut Session,
 ) -> Result<()> {
@@ -201,28 +201,34 @@ pub async fn a_track_is_renamed_and_reordered_from_its_settings(
         })
         .await?;
 
-    driver.press_nth(MOVE_DOWN, 0).await?;
+    driver.wait_count(MOVE_UP, 0).await?;
+    driver.wait_count(MOVE_DOWN, 0).await?;
+    for (width, label) in [("704px", "wide"), ("320px", "narrow")] {
+        let panel = driver.find_one_by(CONFIG_WINDOW).await?;
+        driver.set_style(&panel, "width", width).await?;
+        driver
+            .snapshot(&format!("track-settings-no-order-{label}"))
+            .await?;
+    }
+    driver
+        .press_nth("[data-window='config'] [data-test='window-close']", 0)
+        .await?;
+    driver.wait_count(CONFIG_WINDOW, 0).await?;
+    let heads = driver.find_all(By::Css(LANE_HEAD)).await?;
+    driver.drag_onto(&heads[0], &heads[1]).await?;
     driver
         .wait_until("the renamed lane to move second", async || {
             Ok(names(driver).await?.get(1).map(String::as_str) == Some("Kick"))
         })
         .await?;
 
-    driver.press_nth(MOVE_UP, 0).await?;
-    driver
-        .wait_until("the renamed lane to move back first", async || {
-            Ok(names(driver).await?.first().map(String::as_str) == Some("Kick"))
-        })
-        .await?;
-
-    driver.close_menu().await?;
     driver.reload().await?;
     driver.wait_window("tracks").await?;
     driver.wait_count(LANE_HEAD, 2).await?;
 
     let restored = names(driver).await?;
     ensure!(
-        restored.first().map(String::as_str) == Some("Kick") && restored.get(1) == before.get(1),
+        restored.get(1).map(String::as_str) == Some("Kick") && restored.first() == before.get(1),
         "the rename or the order did not reach the desk: {restored:?}"
     );
 

@@ -91,7 +91,6 @@ pub(crate) enum Msg {
     SetLayout(StripLayoutConfig),
     SetTemplateView(TemplateView),
     SetFormWidth(f64),
-    ReorderTrack(TrackId, i32),
     SetTrackTap(Insertion),
     SetTrackPlayback(Insertion),
     SetTrackAudioLayout(api::TrackAudioLayout),
@@ -455,10 +454,6 @@ impl Component for Config {
 
                 self.narrow = narrow;
                 true
-            }
-            Msg::ReorderTrack(track_id, delta) => {
-                self.global.reorder_track(track_id, delta);
-                false
             }
             Msg::SetTrackTap(insertion) => {
                 let ConfigTarget::Track(track_id) = ctx.props().target else {
@@ -1241,44 +1236,6 @@ impl Component for Config {
         let track_heading = matches!(ctx.props().target, ConfigTarget::Track(_))
             .then(|| form::heading(&self.l10n, "config-track-title", None));
 
-        let track_fields = if let ConfigTarget::Track(track_id) = ctx.props().target {
-            let up = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::ReorderTrack(track_id, -1));
-            let down = ctx
-                .link()
-                .callback(move |_: MouseEvent| Msg::ReorderTrack(track_id, 1));
-
-            Some(form::unmarked(
-                &self.l10n,
-                "config-track-order",
-                html! {
-                    <div class="segmented">
-                        <button
-                            type="button"
-                            class="btn"
-                            data-test="config-track-move-up"
-                            title={self.l10n.text("config-track-move-up")}
-                            onclick={up}
-                        >
-                            <icon name="chevron-up" />
-                        </button>
-                        <button
-                            type="button"
-                            class="btn"
-                            data-test="config-track-move-down"
-                            title={self.l10n.text("config-track-move-down")}
-                            onclick={down}
-                        >
-                            <icon name="chevron-down" />
-                        </button>
-                    </div>
-                },
-            ))
-        } else {
-            None
-        };
-
         let track_point_fields = if let ConfigTarget::Track(track_id) = ctx.props().target {
             self.global.tracks().borrow().get(&track_id).cloned()
         } else {
@@ -1697,7 +1654,6 @@ impl Component for Config {
                 {identity_fields}
                 {controller_fields}
                 {track_heading}
-                {track_fields}
                 {track_point_fields}
                 {track_capture_field}
                 {track_format_fields}

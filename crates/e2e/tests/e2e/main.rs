@@ -471,7 +471,7 @@ e2e::harness! {
         lane_menu_removal_is_refused_if_recording_starts_after_confirmation(internal_audio),
         track_audio_layout_is_changeable_and_survives_reload,
         one_mismatch_policy_follows_takes_taps_and_feeds,
-        a_track_is_renamed_and_reordered_from_its_settings,
+        a_track_is_renamed_in_settings_and_reordered_by_dragging,
         a_lane_is_dragged_into_place_by_its_head(desk),
         a_lane_head_is_aimed_by_enter_the_way_a_click_aims_it(desk),
         the_head_grip_resizes_where_the_head_itself_reorders(desk),

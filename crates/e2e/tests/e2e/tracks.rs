@@ -53,10 +53,10 @@ pub use vertical_view::{lane_scroll_survives_reload, pitch_view_survives_reload}
 
 mod track_settings;
 pub use track_settings::{
-    a_track_is_renamed_and_reordered_from_its_settings,
-    most_of_the_lane_menu_moved_to_its_settings_page,
+    a_track_is_renamed_in_settings_and_reordered_by_dragging,
     lane_menu_removal_confirms_and_keeps_library_recordings,
     lane_menu_removal_is_refused_if_recording_starts_after_confirmation,
+    most_of_the_lane_menu_moved_to_its_settings_page,
     one_mismatch_policy_follows_takes_taps_and_feeds,
     track_audio_layout_is_changeable_and_survives_reload,
 };
@@ -2291,8 +2291,7 @@ pub async fn a_lanes_colour_is_chosen_in_its_settings(
     Ok(())
 }
 
-/// **A lane is put in order by dragging its head**, not only by the two arrows
-/// in its settings.
+/// A lane is put in order by dragging its head.
 #[tracing::instrument(skip_all)]
 pub async fn a_lane_is_dragged_into_place_by_its_head(
     driver: &mut TestDriver,
