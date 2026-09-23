@@ -3409,6 +3409,7 @@ impl Component for Tracks {
                         onclick={link.callback(|_: MouseEvent| Msg::Pick(Some(Picking::Add)))}
                     >
                         <icon name="plus" />
+                        <span>{self.l10n.text("tracks-add")}</span>
                     </button>
                     {self.band_mark()}
                 </section>

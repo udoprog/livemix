@@ -484,3 +484,51 @@ $variants: (
         --icon-color: currentColor;
     }
 }
+
+@mixin bare-blocks {
+    gap: $padding-xs;
+
+    > block {
+        border-radius: $border-radius-lg;
+        background-color: transparent;
+
+        --block-edge: transparent;
+
+        &:not(.disabled):hover {
+            background-color: $raised-color !important;
+        }
+
+        &.active:not(.record) {
+            color: theme.lift($primary-color, 30%);
+            background-color: theme.alpha($primary-color, 22%);
+        }
+
+        &.active.record {
+            color: theme.lift($record-color, 15%);
+            background-color: theme.alpha($record-color, 24%);
+
+            icon {
+                --icon-color: currentColor;
+            }
+        }
+    }
+}
+
+@mixin soft-clock {
+    height: 30px;
+    padding: 0 $padding-lg;
+    border-radius: $border-radius-lg;
+    box-shadow: none;
+    color: $text-color;
+    font-family: $font-stack;
+    font-size: $text-detail;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    text-align: center;
+
+    &:is(input) {
+        min-width: 0;
+        border: 0;
+        field-sizing: content;
+    }
+}

@@ -1,6 +1,5 @@
 @use 'variables' as *;
 @use 'mixins' as *;
-@use 'theme';
 
 .transport {
     min-width: auto;
@@ -45,35 +44,14 @@ input.transport-clock {
     > block-row {
         width: 11rem;
         min-width: 0;
-        gap: $padding-xxs;
     }
 
-    > block-row.segmented > block {
-        border-radius: $border-radius-lg;
-        background-color: transparent;
-
-        --block-edge: transparent;
-
-        &:not(.disabled):hover {
-            background-color: $raised-color !important;
-        }
-
-        &.active:not(.record) {
-            color: theme.lift($primary-color, 30%);
-            background-color: theme.alpha($primary-color, 22%);
-        }
+    > block-row.segmented {
+        @include bare-blocks;
     }
 
     > .transport-clock {
-        height: 30px;
-        padding: 0 $padding-lg;
-        border-radius: $border-radius-lg;
-        box-shadow: none;
-        color: $text-color;
-        font-family: $font-stack;
-        font-size: $text-detail;
-        font-weight: 500;
-        letter-spacing: 0.02em;
+        @include soft-clock;
     }
 
     > block-row:has(> block.panic) {

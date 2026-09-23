@@ -352,7 +352,8 @@ $resize-cursors: (
     padding: $padding;
     overflow: auto;
 
-    &:has(> .surface) {
+    &:has(> .surface),
+    &:has(> * > .tracks) {
         padding: 0;
     }
 }

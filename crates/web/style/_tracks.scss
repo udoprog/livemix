@@ -13,19 +13,43 @@
 }
 
 .tracks-bar {
-    padding: $padding;
-    border-bottom: 1px solid $border-color;
+    gap: $padding-lg;
+    padding: $padding-sm $padding-lg;
     flex: 0 0 auto;
     flex-wrap: wrap;
+    background: $window-chrome-color;
+    box-shadow: inset 0 (-$ring-width) 0 0 $border-color;
 
     block-row > block,
     .tab {
         @include control-min-width;
     }
+
+    block-row.segmented {
+        @include bare-blocks;
+    }
+
+    .transport-clock {
+        @include soft-clock;
+    }
+
+    > * + *:not(.tracks-zoom) {
+        padding-inline-start: $padding-lg;
+        box-shadow: inset $ring-width 0 0 0 $border-color;
+    }
 }
 
 .tracks-zoom {
     margin-left: auto;
+
+    .tracks-span {
+        background: transparent;
+        box-shadow: none;
+        color: $hint-color;
+        font-family: $font-stack;
+        font-size: $text-detail;
+        font-weight: 500;
+    }
 }
 
 .tracks-said {
@@ -55,6 +79,7 @@
     min-height: 0;
     overflow-y: auto;
     scrollbar-gutter: stable;
+    scrollbar-width: thin;
     position: relative;
     user-select: none;
     display: grid;
@@ -225,12 +250,18 @@
     position: relative;
     height: var(--lane-height);
     overflow: hidden;
-    padding: $padding-sm;
+    gap: $padding;
+    padding: $padding + $padding-xs $padding-lg;
     border-bottom: 1px solid $border-color;
     border-right: 1px solid $border-color;
-    background: $background-color;
+    background: $window-chrome-color;
     color: $text-color;
     cursor: pointer;
+
+    .rotary,
+    .rotary * {
+        font-size: 11px;
+    }
 
     button,
     input,
@@ -274,13 +305,16 @@
 .tracks-title {
     gap: $padding-xxs;
 
+    margin-inline: -$padding-sm;
     padding: $padding-xs $padding-sm;
-    border-radius: $border-radius;
+    border-radius: $border-radius-md;
     overflow: hidden;
 
     flex: 0 0 auto;
 
     @include port-colour;
+
+    background-color: var(--port-color, transparent);
 }
 
 %tracks-band-line {
@@ -309,9 +343,9 @@
     width: 100%;
     line-height: 1.2;
     margin: 0;
-    padding: $padding-xs;
+    padding: 0;
     font-weight: 600;
-    font-size: inherit;
+    font-size: 14px;
     font-family: inherit;
     min-width: 0;
     color: inherit;
@@ -366,11 +400,13 @@
     align-items: baseline;
     gap: $padding-sm;
     min-width: 0;
-    font-size: $text-sm;
     color: inherit;
     text-align: left;
 
     @extend %tracks-band-line;
+
+    padding: 0;
+    font-size: 11.5px;
 }
 
 .tracks-strip {
@@ -428,6 +464,15 @@
     margin: $padding-sm;
     padding: 0;
     border-radius: $border-radius;
+}
+
+.tracks-lanes > .tracks-add {
+    gap: $padding;
+    font-size: 13px;
+
+    icon {
+        height: 14px;
+    }
 }
 
 .tracks-head-grip {
@@ -1003,10 +1048,36 @@ $velocity-lane: clamp(20px, 30%, 48px);
 
 .tracks-playback {
     align-items: center;
-    gap: $padding-xs;
+    gap: $padding-sm;
     min-width: 0;
+
+    > icon {
+        width: 22px;
+        height: 22px;
+    }
 
     > .track-playback {
         flex: 1;
+    }
+
+    .value-select {
+        height: 28px;
+        padding: 0 ($padding + $padding-xs);
+        border-radius: $border-radius-md;
+        background: $input-background-color;
+        box-shadow: none;
+        font-size: 13px;
+    }
+
+    .btn:not(.value-select) {
+        width: 28px;
+        height: 28px;
+        border-radius: $border-radius-md;
+        background: transparent;
+        box-shadow: none;
+
+        &:hover {
+            background: $raised-high-color;
+        }
     }
 }
