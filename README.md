@@ -85,8 +85,8 @@ consistent across all three.
 
 ## Examples
 
-* [capture_sine](crates/livemix/examples/capture_sine.rs) sets up an input port
-  and a timer which writes the captured data to a wav file.
+* [capture_sine](crates/client/examples/capture_sine/main.rs) is a PipeWire
+  client that records its input to a WAV file.
 
 ## Timing diagnostics
 
