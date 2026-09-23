@@ -12830,3 +12830,90 @@ pub async fn project_batches_file_through_root_and_ancestor_breadcrumbs(
 ) -> Result<()> {
     check_breadcrumb_filing(driver, session, "projects").await
 }
+
+async fn check_explorer_search_containment(driver: &mut TestDriver, host: &str) -> Result<()> {
+    let panel = driver
+        .find_one_by(if host == "library" {
+            ".window-dock-right"
+        } else {
+            ".projects-panel"
+        })
+        .await?;
+    let nav = format!("[data-test='{host}-explorer']");
+    let search = format!("[data-test='{host}-folder-search']");
+    let clear = format!("[data-test='{host}-folder-search-clear']");
+    let matches = format!("[data-test='{host}-folder-matches']");
+    for (width, size) in [("704px", "wide"), ("320px", "narrow")] {
+        if host == "library" {
+            driver
+                .set_style(&panel, "flex", &format!("0 0 {width}"))
+                .await?;
+        }
+        driver.set_style(&panel, "width", width).await?;
+        for state in ["empty", "populated", "cleared"] {
+            match state {
+                "populated" => {
+                    driver
+                        .find_one_by(&search)
+                        .await?
+                        .send_keys("First")
+                        .await?;
+                    driver.wait_count(&matches, 1).await?;
+                    driver.wait_count(&format!("{clear}:enabled"), 1).await?;
+                }
+                "cleared" => {
+                    driver.press_nth(&clear, 0).await?;
+                    driver.wait_count(&matches, 0).await?;
+                    driver.wait_count(&format!("{clear}:disabled"), 1).await?;
+                }
+                _ => {}
+            }
+            let outer = panel.rect().await?;
+            let bounds = driver.find_one_by(&nav).await?.rect().await?;
+            for selector in [&search, &clear] {
+                let rect = driver.find_one_by(selector).await?.rect().await?;
+                ensure!(
+                    rect.width > 0.0
+                        && rect.x >= bounds.x - 1.0
+                        && rect.x + rect.width <= bounds.x + bounds.width + 1.0
+                        && rect.x >= outer.x - 1.0
+                        && rect.x + rect.width <= outer.x + outer.width + 1.0,
+                    "{host} {size} {state}: {selector} escapes explorer or panel"
+                );
+            }
+            let field = driver.find_one_by(&search).await?.rect().await?;
+            let button = driver.find_one_by(&clear).await?.rect().await?;
+            ensure!(
+                field.x + field.width <= button.x + 1.0,
+                "search field overlaps its clear control"
+            );
+            driver
+                .snapshot(&format!("{host}-search-{size}-{state}"))
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn library_search_stays_inside_wide_and_narrow_panels(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    driver.open_window("toolbar-library").await?;
+    let wav = session.write_wav("First.wav", 44_100, 32)?;
+    driver.library_import(&wav.display().to_string()).await?;
+    check_explorer_search_containment(driver, "library").await
+}
+
+#[tracing::instrument(skip_all)]
+pub async fn project_search_stays_inside_wide_and_narrow_panels(
+    driver: &mut TestDriver,
+    _session: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+    save_project_as(driver, "First").await?;
+    open_projects(driver).await?;
+    check_explorer_search_containment(driver, "projects").await
+}

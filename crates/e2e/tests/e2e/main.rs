@@ -606,6 +606,8 @@ e2e::harness! {
         a_project_folder_is_made_inside_a_project_folder,
         projects_answer_the_keyboard_like_a_file_manager,
         several_projects_are_selected_and_acted_on_together,
+        library_search_stays_inside_wide_and_narrow_panels,
+        project_search_stays_inside_wide_and_narrow_panels,
         library_batches_file_through_root_and_ancestor_breadcrumbs,
         project_batches_file_through_root_and_ancestor_breadcrumbs,
         the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_one,

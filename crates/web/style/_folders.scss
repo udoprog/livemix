@@ -56,6 +56,7 @@
 .explorer-path-part { flex: 0 0 auto; white-space: nowrap; }
 .explorer-path-part.drop-target { @include drop-target($offset: -$focus-ring-width, $radius: $border-radius); }
 .explorer-search { width: min(15rem, 38%); min-width: 8rem; }
+.explorer-search > .input-text { min-width: 0; }
 .explorer-matches { position: absolute; z-index: 2; inset: calc(100% - #{$padding}) $padding auto auto; display: grid; width: min(24rem, calc(100% - #{2 * $padding})); box-sizing: border-box; max-height: 12rem; overflow: auto; padding: $padding-sm; border: 1px solid $border-color; border-radius: $border-radius; background: $sunken-color; }
 .explorer-matches > .btn { width: 100%; min-width: 0; height: auto; padding-block: $padding-sm; text-align: start; text-wrap: wrap; overflow-wrap: anywhere; }
 .explorer-match { display: grid; gap: $padding-xs; }
