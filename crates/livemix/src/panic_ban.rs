@@ -1,6 +1,4 @@
-//! `AGENTS.md`'s "Panicking is banned" is a rule nothing checked before this:
-//! `clippy::unwrap_used` would say nothing, since `cargo clippy` runs
-//! nowhere in this tree, and `cargo test` is what actually runs here.
+//! Enforce the project ban on panicking operations outside tests.
 
 #[cfg(test)]
 mod tests {
@@ -226,7 +224,7 @@ mod tests {
             assert!(
                 allowed,
                 "{file}:{line} looks like a panic: `{text}`\n\
-                 AGENTS.md bans this outside tests. If it is genuinely \
+                 Project policy bans this outside tests. If it is genuinely \
                  unreachable, write the proof beside the call (see \
                  ui/markdown.rs in crates/web) and add it to ALLOWED here \
                  with the same reason.",

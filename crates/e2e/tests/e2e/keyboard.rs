@@ -290,7 +290,7 @@ pub async fn virtual_instrument_reaches_a_regular_input_without_hardware(
 /// open with no mix view behind them. The reload below would then restore
 /// exactly that and wait out the whole page-load timeout for a marker nothing
 /// was going to publish. It reads as a page that failed to mount and is not
-/// one; see AGENTS.md.
+/// one.
 #[tracing::instrument(skip_all)]
 pub async fn the_instruments_channel_outlives_a_restart_and_still_plays(
     driver: &mut TestDriver,

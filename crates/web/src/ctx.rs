@@ -1,16 +1,6 @@
-//! Reading state that a `ContextProvider` above a component hands down, without
-//! the panic that `use_context::<T>().expect(...)` or
-//! `link.context::<T>(cb).expect(...)` reach for by default. See `AGENTS.md`,
-//! "Panicking is banned": a missing provider is a bug in the tree above this
-//! component, not a runtime condition, so the component renders with
-//! [`ContextFallback::fallback`] instead of taking the whole desk down over it.
-//! The miss is still logged, once per type, so the bug is not silent.
-//!
-//! `use_ctx` runs on every render - on the frame rate, for anything watching a
-//! meter - so a miss must not become a per-render cost. The fallback is built
-//! once per type per thread and handed out as a clone thereafter; every
-//! [`ContextFallback`] implementor here is `Rc`-backed, so that clone is a
-//! pointer copy, not a rebuild. See [`cached_fallback`].
+//! Read provider state without aborting the desk when a provider is missing.
+//! Components use [`ContextFallback::fallback`] to keep rendering; fallback
+//! construction and missing-provider logging happen once per type per thread.
 
 use std::any::{Any, TypeId, type_name};
 use std::cell::RefCell;

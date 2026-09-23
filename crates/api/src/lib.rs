@@ -2487,8 +2487,7 @@ impl ChainPorts {
 /// **A bus is only reachable from an input port's chain**, and that is the
 /// cycle's doing rather than a rule anybody chose: a bus takes its sources in
 /// `mix_buses`, which is after `read_inputs` -- where an input port's chain runs
-/// -- and at or before every other chain there is. See the tap section of
-/// `AGENTS.md`.
+/// -- and at or before every other chain there is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, tag = "type")]
 pub enum TapTarget {

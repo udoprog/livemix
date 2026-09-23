@@ -12239,7 +12239,7 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
 /// rendering and by nothing else, and the editor standing over one leaves
 /// none. The reload restores exactly that arrangement and then waits out
 /// the whole page-load timeout for a marker nothing was going to publish, which
-/// reads as a page that failed to mount and is not one; see AGENTS.md. The
+/// reads as a page that failed to mount and is not one. The
 /// editor is opened again afterwards, which asks the desk what it is on rather
 /// than remembering it in the browser.
 #[tracing::instrument(skip_all)]

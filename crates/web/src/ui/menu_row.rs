@@ -5,7 +5,7 @@ use yew::prelude::*;
 use crate::ui::MenuItem;
 
 /// **One row of a menu.** A run of these with no label is the glyph bar over a
-/// menu - see `components/strip.rs`'s `glyph_bar` and `UI_COMPONENTS.md` §12 -
+/// menu - see `components/strip.rs`'s `glyph_bar` and `DESIGN.md`, Menus -
 /// a row that keeps its word (`label`) is a list entry further down instead.
 pub(crate) struct MenuRow {
     test: &'static str,

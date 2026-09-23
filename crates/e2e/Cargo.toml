@@ -3,18 +3,8 @@ name = "e2e"
 edition = "2024"
 publish = false
 
-# **The suite is the only test target `cargo test -p e2e` runs.** Without this,
-# it also builds a libtest binary for the library and one for its doctests, and
-# hands *them* whatever was typed after `--` — so `--parallel 2` is refused by a
-# harness that was never meant to see it, before the suite has run at all.
-#
-# The library does have unit tests, and `test = false` means **nothing runs them
-# unless they are asked for by name**: `cargo test -p e2e --lib`, which
-# `cargo test --workspace` does not do either. They are the pure string work
-# neither the suite nor a browser can reach — which Chrome install is the newest,
-# what a capability string parses to — so they are worth keeping and worth
-# knowing about. Run them with `cargo test -p e2e --lib`, which is the second
-# half of the sweep the root `AGENTS.md` describes.
+# Keep custom harness arguments out of libtest/doctest.
+# Pure helper tests require an explicit `cargo test -p e2e --lib`.
 [lib]
 test = false
 doctest = false

@@ -1039,7 +1039,7 @@ const TAB_FOLDED: &str = "button[data-test='settings-tab']";
 const MAXIMIZE: &str = "[data-window='settings'] [data-test='window-maximize']";
 
 /// **The page list stands open where there is room for it and folds where there
-/// is not**, and turns the page either way. See `UI_COMPONENTS.md` §9.
+/// is not**, and turns the page either way. See `DESIGN.md`, Choices.
 #[tracing::instrument(skip_all)]
 pub async fn the_settings_pages_stand_open_when_there_is_room(
     driver: &mut TestDriver,

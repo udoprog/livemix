@@ -2056,9 +2056,7 @@ const NODE_OPEN: &str = "[data-window^='routing:'] \
                          [data-test='routing-actions'][data-axis='from'][data-kind='device'] \
                          [data-test='routing-open']:not([aria-disabled])";
 
-/// The one window a graph port is wired from. It was two — the desk's two sides
-/// were two patchbays — and both open the same matrix now; see *One drawing, two
-/// matrices* in `AGENTS.md`.
+/// Both patchbay directions open the same routing matrix.
 const MATRIX: &str = "toolbar-routing";
 
 /// One line of the machine's, which is one port out in the graph. **Scoped by

@@ -1244,8 +1244,7 @@ impl Props {
 /// width is where the endpoint's own chain would render what it hears - a
 /// MIDI-enabled port with no audio width stays silent whatever reaches it, so
 /// offering the endpoint there would be a route nothing could ever be
-/// delivered through. See *A synthesizer converts a kind, and a bus is still
-/// the adapter* in `AGENTS.md`.
+/// delivered through.
 fn chain_carries_midi(host: ChainHost, width: usize, midi_enabled: bool) -> bool {
     match host {
         ChainHost::Bus { .. } => true,

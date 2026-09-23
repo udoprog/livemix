@@ -324,9 +324,7 @@ pub async fn a_device_leads_to_the_page_that_configures_it(
 /// narrower than a drag could ever produce, with no assertion anywhere to
 /// catch what that does to the values in it.
 ///
-/// `AGENTS.md`'s *a count that can only ever be zero proves nothing* applies
-/// to overflow the same way it applies to a count: the panel has to be shown
-/// actually cramped first, or a passing assertion proves nothing. The DSP
+/// Show that the panel is cramped before asserting overflow behavior. The DSP
 /// panel's own values are read-only text of varying length ("Not known yet"
 /// beside a bare "0"), which is exactly the shape that wraps normally right up
 /// until a container this narrow makes wrapping insufficient and a word gets

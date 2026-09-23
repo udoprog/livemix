@@ -5827,8 +5827,7 @@ fn a_cycle_leaves_a_bus_of_notes_carrying_its_notes_and_no_audio() {
 /// written down, and an empty slot is not a channel and says nothing at all.
 ///
 /// **A bare MIDI channel has no audio width for its chain to render into**, so
-/// it stays silent whatever plugin stands on it - see *A synthesizer converts a
-/// kind, and a bus is still the adapter* in `AGENTS.md`. The plugin below needs
+/// it stays silent whatever plugin stands on it. The plugin below needs
 /// a channel with an audio width beside its MIDI one to have anywhere to put
 /// what it makes.
 #[test]
@@ -7537,8 +7536,7 @@ fn encoded_settings(
 ///
 /// A bus is the only host that holds a merge of messages and a sum of samples
 /// side by side, which is what a plugin converting one into the other needs and
-/// what no port has. See *A synthesizer converts a kind, and a bus is still the
-/// adapter* in `AGENTS.md`.
+/// what no port has.
 fn instrument_bus(kind: api::PluginKind, overrides: &[(usize, f32)]) -> Rig {
     let mut rig = Rig::builder()
         .duration(64)

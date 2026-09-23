@@ -152,7 +152,6 @@ impl Taps {
     /// into.** Called from `Bus::mix`, which is where that block is — and which
     /// is why a tap can only reach a bus from an *input* port's chain: that is
     /// the one chain that has already run by the time a bus takes its sources.
-    /// See the tap section of `AGENTS.md`.
     pub(crate) fn deliver_bus(&self, bus: api::BusId, channels: &mut [Vec<f32>], width: usize) {
         for route in &self.routes {
             if route.to.bus() != Some(bus) {

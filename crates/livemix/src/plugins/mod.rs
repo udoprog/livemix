@@ -438,9 +438,7 @@ pub(crate) enum Control<'a> {
 /// is what lets a synthesizer render a block from notes without a queue of its
 /// own.
 ///
-/// **A bus is the only host that hands over anything.** See
-/// `Processor::mix_buses`, and *A synthesizer converts a kind, and a bus is
-/// still the adapter* in `AGENTS.md` for why.
+/// Only buses supply messages here; see `Processor::mix_buses`.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Messages<'a> {
     events: Option<&'a crate::mixer::Events>,
