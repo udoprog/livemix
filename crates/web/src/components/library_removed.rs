@@ -30,7 +30,7 @@ pub(crate) struct Props {
 /// What a delete is about to reach.
 #[derive(Clone, PartialEq)]
 pub(crate) enum Deleting {
-    Picked(Vec<String>),
+    Picked { files: Vec<String>, trigger: String },
     All,
 }
 
@@ -60,6 +60,7 @@ pub(crate) struct LibraryRemoved {
     deleting: Option<Deleting>,
     problems: HashMap<String, &'static str>,
     anchor: NodeRef,
+    row_anchors: HashMap<String, NodeRef>,
     _recordings: crate::state::Listener<crate::state::Change<api::TrackId>>,
     /// The recordings the desk last said were in Trash, so only a change to
     /// which ones are reads the list again.
@@ -144,6 +145,7 @@ impl Component for LibraryRemoved {
             deleting: None,
             problems: HashMap::new(),
             anchor: NodeRef::default(),
+            row_anchors: HashMap::new(),
             _recordings,
             trashed: BTreeSet::new(),
             asking: false,
@@ -191,6 +193,23 @@ impl Component for LibraryRemoved {
                 let takes = Rc::new(response.takes);
                 self.picked
                     .retain(|file| takes.iter().any(|take| &take.file == file));
+                self.row_anchors
+                    .retain(|file, _| takes.iter().any(|take| &take.file == file));
+                for take in takes.iter() {
+                    self.row_anchors.entry(take.file.clone()).or_default();
+                }
+                // A confirmation must never outlive the rows it describes.
+                let still_present = match &self.deleting {
+                    Some(Deleting::Picked { files, trigger }) => {
+                        self.row_anchors.contains_key(trigger)
+                            && files.iter().all(|file| self.row_anchors.contains_key(file))
+                    }
+                    Some(Deleting::All) => !takes.is_empty(),
+                    None => true,
+                };
+                if !still_present {
+                    self.deleting = None;
+                }
                 self.takes = Some(takes);
                 true
             }
@@ -239,7 +258,7 @@ impl Component for LibraryRemoved {
             }
             Msg::Delete => {
                 match self.deleting.take() {
-                    Some(Deleting::Picked(files)) => {
+                    Some(Deleting::Picked { files, .. }) => {
                         for file in files {
                             let deleted = file.clone();
                             let done = ctx
@@ -284,12 +303,16 @@ impl Component for LibraryRemoved {
         let link = ctx.link();
         let takes = self.takes.clone().unwrap_or_default();
 
-        let confirm = self.deleting.clone().map(|deleting| {
+        let confirm = self.deleting.clone().and_then(|deleting| {
+            let anchor = match &deleting {
+                Deleting::Picked { trigger, .. } => self.row_anchors.get(trigger)?.clone(),
+                Deleting::All => self.anchor.clone(),
+            };
             let prompt = match &deleting {
-                Deleting::Picked(files) if files.len() == 1 => self
+                Deleting::Picked { files, .. } if files.len() == 1 => self
                     .l10n
                     .msg("retired-remove-prompt", &args([("name", shown(&files[0]))])),
-                Deleting::Picked(files) => self.l10n.msg(
+                Deleting::Picked { files, .. } => self.l10n.msg(
                     "library-removed-delete-many-prompt",
                     &args([("count", files.len())]),
                 ),
@@ -298,20 +321,21 @@ impl Component for LibraryRemoved {
                     .msg("retired-remove-all-prompt", &args([("count", takes.len())])),
             };
 
-            html! {
+            Some(html! {
                 <Confirm
                     {prompt}
                     cost={self.l10n.text("retired-remove-cost")}
                     action={self.l10n.text(match deleting {
                         Deleting::All => "retired-remove-all-action",
-                        Deleting::Picked(_) => "retired-remove-action",
+                        Deleting::Picked { .. } => "retired-remove-action",
                     })}
-                    anchor={self.anchor.clone()}
+                    {anchor}
+                    restore_focus=true
                     onconfirm={link.callback(|()| Msg::Delete)}
                     oncancel={link.callback(|()| Msg::ArmDelete(None))}
                     test="library-removed-confirm"
                 />
-            }
+            })
         });
 
         let rows = takes.iter().map(|take| {
@@ -332,8 +356,9 @@ impl Component for LibraryRemoved {
 
             let delete = {
                 let files = self.acting_on(&file);
+                let trigger = file.clone();
                 link.callback(move |_: MouseEvent| {
-                    Msg::ArmDelete(Some(Deleting::Picked(files.clone())))
+                    Msg::ArmDelete(Some(Deleting::Picked { files: files.clone(), trigger: trigger.clone() }))
                 })
             };
 
@@ -350,7 +375,7 @@ impl Component for LibraryRemoved {
             });
 
             html! {
-                <div class={classes!("library-removed-row", picked.then_some("selected"))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
+                <div key={file.clone()} class={classes!("library-removed-row", picked.then_some("selected"))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
                     <button type="button" class="library-removed-name" data-test="library-removed-name" title={take.path.clone()} onclick={onpick}>
                         <span class="library-recording-name">{shown(&file)}</span>
                         <span class="library-removed-meta">
@@ -369,7 +394,7 @@ impl Component for LibraryRemoved {
                     <button type="button" class="btn" data-test="library-removed-restore" title={restore_label.clone()} aria-label={restore_label} onclick={restore}>
                         <icon name="arrow-uturn-left" />
                     </button>
-                    <button type="button" class="btn btn-danger" data-test="library-removed-delete" title={self.l10n.text("retired-remove-action")} aria-label={self.l10n.text("retired-remove-action")} onclick={delete}>
+                    <button type="button" tabindex="0" ref={self.row_anchors.get(&file).cloned().unwrap_or_default()} class="btn btn-danger" data-test="library-removed-delete" data-file={file.clone()} title={self.l10n.text("retired-remove-action")} aria-label={self.l10n.text("retired-remove-action")} onclick={delete}>
                         <icon name="x-circle" />
                     </button>
                 </div>
@@ -386,7 +411,7 @@ impl Component for LibraryRemoved {
                     <strong class="library-removed-title">{self.l10n.text("library-removed")}</strong>
                     <span class="folder-count">{takes.len()}</span>
                     if !takes.is_empty() {
-                        <button type="button" ref={self.anchor.clone()} class="btn btn-danger" data-test="library-removed-empty" onclick={link.callback(|_: MouseEvent| Msg::ArmDelete(Some(Deleting::All)))}>
+                        <button type="button" tabindex="0" ref={self.anchor.clone()} class="btn btn-danger" data-test="library-removed-empty" onclick={link.callback(|_: MouseEvent| Msg::ArmDelete(Some(Deleting::All)))}>
                             <icon name="x-circle" />
                             <span>{self.l10n.text("library-removed-empty")}</span>
                         </button>

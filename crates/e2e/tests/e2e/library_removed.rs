@@ -215,3 +215,144 @@ pub async fn trash_from_file_keeps_single_delete_and_empty_actions(
     driver.wait_count(REMOVED_OPEN, 0).await?;
     Ok(())
 }
+
+/// Row and selection deletion stay by their initiating control after scrolling;
+/// cancellation and a concurrent restore do not leave a stale confirmation.
+#[tracing::instrument(skip_all)]
+pub async fn trash_confirmation_follows_its_trigger(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    for n in 0..12 {
+        session.put_take(&format!("anchor-{n:02}.wav"), 44_100, 441)?;
+    }
+    driver
+        .library_file_command("[data-test='library-refresh']")
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 12).await?;
+    driver.press_key_with_ctrl(LIBRARY_ROW, "a").await?;
+    driver
+        .press_nth("[data-test='library-remove-selected']", 0)
+        .await?;
+    driver
+        .press_nth("[data-test='library-remove-confirm']", 0)
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 0).await?;
+    // Start with synchronized removed flags; same-origin removal sync is
+    // tracked separately in board card 7f646e8c.
+    driver.reload().await?;
+    driver.wait_count(LIBRARY_ROW, 0).await?;
+    driver.library_file_command(REMOVED_OPEN).await?;
+    driver.wait_count(REMOVED_ROW, 12).await?;
+    driver
+        .press_nth("[data-window='library'] [data-test='window-float']", 0)
+        .await?;
+    let panel = driver.find_one_by(LIBRARY_WINDOW).await?;
+    driver.set_style(&panel, "left", "100px").await?;
+    driver.set_style(&panel, "top", "100px").await?;
+    driver.set_style(&panel, "height", "440px").await?;
+    driver.set_style(&panel, "min-width", "0").await?;
+    let row = |n| format!("{REMOVED_ROW}[data-file='anchor-{n:02}.wav']");
+    let delete = |n| format!("{} [data-test='library-removed-delete']", row(n));
+    let menu = "menu:has([data-test='library-removed-confirm'])";
+    for (width, label) in [("704px", "wide"), ("320px", "narrow")] {
+        driver.set_style(&panel, "width", width).await?;
+        for selected in [false, true] {
+            driver
+                .press_nth(
+                    &format!("{} [data-test='library-removed-name']", row(10)),
+                    0,
+                )
+                .await?;
+            if selected {
+                driver
+                    .find_one_by(&format!("{} [data-test='library-removed-name']", row(11)))
+                    .await?
+                    .extend_click()
+                    .await?;
+            }
+            let trigger = driver.find_one_by(&delete(11)).await?;
+            trigger.scroll_into_view().await?;
+            trigger.click().await?;
+            driver.wait_count(CONFIRM, 1).await?;
+            let button = trigger.rect().await?;
+            let popup = driver.find_one_by(menu).await?.rect().await?;
+            ensure!(
+                (popup.y - button.y - button.height - 4.0).abs() < 3.0
+                    || (button.y - popup.y - popup.height - 4.0).abs() < 3.0,
+                "confirmation is not beside its row: button={button:?}, popup={popup:?}"
+            );
+            driver
+                .snapshot(&format!(
+                    "trash-anchor-{label}-{}",
+                    if selected { "selection" } else { "single" }
+                ))
+                .await?;
+            driver.press_key(Key::Escape).await?;
+            driver
+                .wait_count(CONFIRM, 0)
+                .await
+                .context("after row cancellation")?;
+            driver
+                .wait_until("focus to return to the triggering row", async || {
+                    Ok(driver.focused_attr("data-file").await?.as_deref() == Some("anchor-11.wav"))
+                })
+                .await?;
+        }
+    }
+    driver.press_nth(&delete(11), 0).await?;
+    driver.wait_count(CONFIRM, 1).await?;
+    driver
+        .in_new_tab("library", async || {
+            driver.library_file_command(REMOVED_OPEN).await?;
+            driver.wait_count(REMOVED_ROW, 12).await?;
+            driver
+                .press_nth(
+                    &format!("{} [data-test='library-removed-restore']", row(11)),
+                    0,
+                )
+                .await?;
+            driver.wait_count(REMOVED_ROW, 11).await?;
+            Ok(())
+        })
+        .await?;
+    driver.wait_count(REMOVED_ROW, 11).await?;
+    driver
+        .wait_count(CONFIRM, 0)
+        .await
+        .context("after concurrent restore")?;
+    // The remaining keyed row gets its own anchor after the list changes.
+    driver.press_nth(&delete(10), 0).await?;
+    driver.wait_count(CONFIRM, 1).await?;
+    let button = driver.find_one_by(&delete(10)).await?.rect().await?;
+    let popup = driver.find_one_by(menu).await?.rect().await?;
+    ensure!(
+        (popup.y - button.y - button.height - 4.0).abs() < 3.0,
+        "refreshed row reused a stale anchor"
+    );
+    driver.press_key_on(CONFIRM, "Escape").await?;
+    driver
+        .wait_count(CONFIRM, 0)
+        .await
+        .context("after reopening remaining row")?;
+    let empty = "[data-test='library-removed-empty']";
+    driver.find_one_by(empty).await?.scroll_into_view().await?;
+    driver.press_nth(empty, 0).await?;
+    driver.wait_count(CONFIRM, 1).await?;
+    let button = driver.find_one_by(empty).await?.rect().await?;
+    let popup = driver.find_one_by(menu).await?.rect().await?;
+    ensure!(
+        (popup.y - button.y - button.height - 4.0).abs() < 3.0,
+        "Empty Trash lost its toolbar anchor"
+    );
+    driver.snapshot("trash-anchor-empty-narrow").await?;
+    driver.press_key(Key::Escape).await?;
+    driver
+        .wait_until("focus to return to Empty Trash", async || {
+            Ok(driver.focused_test().await?.as_deref() == Some("library-removed-empty"))
+        })
+        .await?;
+    Ok(())
+}
