@@ -295,6 +295,9 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
             >
                 <icon name={icon} class="menu-glyph" />
                 <span class="fill">{l10n.text(label)}</span>
+                if active {
+                    <span class="menu-open-mark" aria-hidden="true" />
+                }
             </MenuItem>
         }
     };
