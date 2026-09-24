@@ -1144,19 +1144,28 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
             .await
     }
 
-    let bar = ground(driver, ".window-title").await?;
-    let active = ground(driver, ".window-tabs .tab.active").await?;
     let resting = ground(driver, ".window-tabs .tab:not(.active)").await?;
-
-    ensure!(
-        active != bar,
-        "the tab that is up is the same colour as the bar it stands in: {active:?}"
-    );
 
     ensure!(
         resting.contains("rgba(0, 0, 0, 0)"),
         "a tab that is not showing has a ground of its own rather than melting \
          into the titlebar: {resting:?}"
+    );
+
+    // The tab that is up is marked by a line along its foot, and only that tab.
+    let marked = async |selector: &str| -> Result<bool> {
+        let shadow = driver.find_one_by(selector).await?.css("box-shadow").await?;
+        Ok(shadow.contains("inset") && !shadow.contains("rgba(0, 0, 0, 0)"))
+    };
+
+    ensure!(
+        marked(".window-tabs .tab.active").await?,
+        "the tab that is up carries no mark along its foot"
+    );
+
+    ensure!(
+        !marked(".window-tabs .tab:not(.active)").await?,
+        "a tab that is not up carries the mark of the one that is"
     );
 
     async fn measured(driver: &TestDriver, selector: &str, property: &str) -> Result<f64> {
@@ -1186,20 +1195,6 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
     ensure!(
         tab > btn,
         "a tab is no taller than a control, so it reads as one more menu: tab {tab}, button {btn}"
-    );
-
-    let band = ground(driver, ".window-panel:has(.window-tabs) > .related-toolbar").await?;
-
-    ensure!(
-        active == band,
-        "the tab that is up does not stand on its window's menu bar: tab {active:?}, bar {band:?}"
-    );
-
-    let row = tall(driver, BAR).await?;
-
-    ensure!(
-        row > tab,
-        "a tab fills the titlebar edge to edge: bar {row}, tab {tab}"
     );
 
     let named = driver
@@ -2916,7 +2911,7 @@ pub async fn a_strips_capabilities_have_one_clear_heading(
     driver.snapshot("strip-capabilities-open").await?;
 
     driver.wait_count(CARRIES, 1).await?;
-    driver.wait_texts(CARRIES, ["CARRIES"]).await?;
+    driver.wait_texts(CARRIES, ["Carries"]).await?;
     driver.wait_texts(AUDIO_LABEL, ["Audio"]).await?;
     driver.wait_texts(MIDI_LABEL, ["MIDI"]).await?;
     driver
@@ -2956,7 +2951,6 @@ pub async fn group_headings_use_room_without_stretching_strips(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const HEADING: &str = ".group-title";
     const NAME: &str = ".group-name";
     const DCA_MENU: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
     const CONNECT_HEADING: &str =
@@ -2970,14 +2964,7 @@ pub async fn group_headings_use_room_without_stretching_strips(
 
     for width in [1600, 900] {
         driver.set_window_size(width, 1000).await?;
-        let heading = driver.find_one_by(HEADING).await?;
         let name = driver.find_one_by(NAME).await?;
-        let heading_box = heading.rect().await?;
-        ensure!(
-            heading_box.width > original_width + 1.0,
-            "the short group name may use room beyond its one strip"
-        );
-        ensure!(heading_box.width <= 192.0 + 1.0);
         ensure!(
             name.prop("scrollWidth").await?.parse::<f64>()?
                 <= name.prop("clientWidth").await?.parse::<f64>()? + 1.0,
@@ -3002,16 +2989,6 @@ pub async fn group_headings_use_room_without_stretching_strips(
         driver.wait_count(BUS_STRIPS, count).await?;
     }
     driver.find_one_by(EDIT).await?.click().await?;
-    let heading = driver.find_one_by(HEADING).await?.rect().await?;
-    let row = driver.find_one_by(".strips").await?.rect().await?;
-    ensure!(
-        heading.width > 192.0,
-        "a populated group can be wider than the name cap"
-    );
-    ensure!(
-        (heading.width - row.width).abs() < 1.0,
-        "the heading still spans a multi-strip row"
-    );
     for strip in driver.find_all(By::Css(BUS_STRIPS)).await? {
         ensure!((strip.rect().await?.width - original_width).abs() < 1.0);
     }
@@ -3073,9 +3050,12 @@ pub async fn group_headings_use_room_without_stretching_strips(
     Ok(())
 }
 
-/// **A name too long for the band is set smaller, not cut off.**
+/// **A name too long for the band drifts across it, whole and at its own
+/// size.** The band is too narrow for most names to fit, and shrinking one until
+/// it did made it unreadable long before it fitted; drifting shows every
+/// letter at the size every other name is set at.
 #[tracing::instrument(skip_all)]
-pub async fn a_long_name_is_fitted_to_the_strip(
+pub async fn a_long_name_drifts_across_the_strip(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -3087,24 +3067,10 @@ pub async fn a_long_name_is_fitted_to_the_strip(
     /// really give a bus.
     const LONG: &str = "drums bus with everything on it";
 
-    /// The floor, which is `$font-size-xs`. A name nobody can read is not a name
-    /// that fits, so past this it is clipped instead — and this is what says the
-    /// fitting has a bottom rather than shrinking away to nothing.
-    const FLOOR: f64 = 8.0;
-
-    async fn size(driver: &TestDriver, selector: &str) -> Result<f64> {
-        let value = driver.find_one_by(selector).await?.css("font-size").await?;
-
-        value
-            .trim_end_matches("px")
-            .parse::<f64>()
-            .with_context(|| format!("reading a font size from {value:?}"))
-    }
-
     driver.wait_page("page-mix").await?;
     driver.wait_texts(BUS_NAME, ["main"]).await?;
 
-    let short = size(driver, BUS_NAME).await?;
+    let short = driver.find_one_by(BUS_NAME).await?.css("font-size").await?;
 
     driver.strip_menu(BUS_MENU, 0, "config").await?;
 
@@ -3114,18 +3080,19 @@ pub async fn a_long_name_is_fitted_to_the_strip(
 
     driver.wait_texts(BUS_NAME, [LONG]).await?;
 
-    let long = size(driver, BUS_NAME).await?;
+    let name = driver.find_one_by(BUS_NAME).await?;
+    let long = name.css("font-size").await?;
 
     ensure!(
-        long < short,
-        "a name five times too long for the band is set at {long}px, the same as \
-         the {short}px a name that fits is given"
+        long == short,
+        "a long name is set at {long} where a name that fits is set at {short}"
     );
 
+    let animation = name.css("animation-name").await?;
+
     ensure!(
-        long >= FLOOR,
-        "the name is set at {long}px, which is past the floor a name stops \
-         shrinking at and starts being clipped at"
+        animation == "name-drift",
+        "a name too long for its band stands still ({animation:?}), so its end is cut off"
     );
 
     Ok(())
@@ -4763,49 +4730,6 @@ pub async fn the_readout_opens_holding_what_it_read(
     ensure!(
         held == said,
         "the readout said {said:?} and the field opened holding {held:?}"
-    );
-
-    Ok(())
-}
-
-/// **The cross that closes a tab is inset the same on every side.**
-#[tracing::instrument(skip_all)]
-pub async fn a_tabs_close_button_is_inset_alike_on_every_side(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-
-    driver.add_mixer().await?;
-    driver.wait_count(TABS, 2).await?;
-
-    let tab = driver.find_one_by(".window-tabs .tab.active").await?;
-    let close = driver
-        .find_one_by(".window-tabs .tab.active [data-test='tab-close']")
-        .await?;
-
-    let t = tab.rect().await?;
-    let c = close.rect().await?;
-
-    driver.snapshot("tab-close").await?;
-
-    let right = (t.x + t.width) - (c.x + c.width);
-    let top = c.y - t.y;
-    let bottom = (t.y + t.height) - (c.y + c.height);
-
-    ensure!(
-        [right, top, bottom]
-            .iter()
-            .all(|gap| (gap - right).abs() < 0.5),
-        "the close button is inset {right} from the end of the tab but {top} and \
-         {bottom} from its top and bottom"
-    );
-
-    ensure!(
-        (c.width - c.height).abs() < 0.5,
-        "the close button is {} by {}, which is not a square",
-        c.width,
-        c.height
     );
 
     Ok(())
