@@ -2426,7 +2426,9 @@ pub async fn a_lane_head_is_aimed_by_enter_the_way_a_click_aims_it(
         "the lane head must be focusable"
     );
 
-    driver.find_all(By::Css(LANE_NAME)).await?[0].click().await?;
+    driver.find_all(By::Css(LANE_NAME)).await?[0]
+        .click()
+        .await?;
     driver
         .wait_until("the first lane to become aimed by a click", async || {
             Ok(aimed_index(driver).await? == Some(0))

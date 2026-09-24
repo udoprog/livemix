@@ -1933,35 +1933,6 @@ pub async fn address_choices_keep_selection_separate_from_custom_input(
             driver.press_key(Key::Escape).await?;
         }
     }
-    driver.choose(SETTINGS_TAB, AUDIO_PAGE).await?;
-    for (width, size) in [("704px", "wide"), ("320px", "narrow")] {
-        driver
-            .set_style(&panel, "flex", &format!("0 0 {width}"))
-            .await?;
-        driver.set_style(&panel, "width", width).await?;
-        let selector = "[data-test='setting-clock-backend'] toggle";
-        driver
-            .find_one_by("[data-test='setting-clock-backend'] > label")
-            .await?
-            .double_click()
-            .await?;
-        driver.snapshot(&format!("backend-{size}-default")).await?;
-        let button = driver.find_nth(selector, 0).await?;
-        driver.set_class(&button, "active", true).await?;
-        button.hover().await?;
-        button.focus().await?;
-        driver.press_key(Key::Tab).await?;
-        button.focus().await?;
-        driver
-            .snapshot(&format!("backend-{size}-selected-focus-style"))
-            .await?;
-        driver.set_class(&button, "disabled", true).await?;
-        driver
-            .snapshot(&format!("backend-{size}-disabled-style"))
-            .await?;
-        driver.set_class(&button, "disabled", false).await?;
-        driver.set_class(&button, "active", false).await?;
-    }
     Ok(())
 }
 

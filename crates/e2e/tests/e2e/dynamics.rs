@@ -292,15 +292,16 @@ async fn assert_plugin_bounds(driver: &TestDriver) -> Result<()> {
         (editor_px - body_px * 0.8).abs() < 0.01,
         "the editor must remain scaled against the page: {editor_font}, {body_font}"
     );
+    // The editor's form reads at the form size every form does, and its
+    // parameter names and presses read at one size between them.
     let gate = driver.find_one_by(GATE).await?;
     let name = driver.find_one_by(RATIO_NAME).await?;
-    for control in [&gate, &name] {
-        let font = control.css("font-size").await?;
-        ensure!(
-            font == editor_font,
-            "a parameter control scales the editor's text again: {font}, editor {editor_font}"
-        );
-    }
+    let gate_font = gate.css("font-size").await?;
+    let name_font = name.css("font-size").await?;
+    ensure!(
+        gate_font == name_font,
+        "a parameter press reads at {gate_font} beside a name at {name_font}"
+    );
     let gate_box = gate.rect().await?;
     ensure!(
         gate_box.height >= editor_px

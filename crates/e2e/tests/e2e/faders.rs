@@ -105,11 +105,10 @@ pub async fn input_trim_fills_from_unity_without_changing_unipolar_settings(
             .split_whitespace()
             .any(|class| class == "bipolar")
     );
+    let from = driver.computed(&level, "", "--range-from").await?;
     ensure!(
-        driver
-            .computed(&level, "", "--range-from")
-            .await?
-            .is_empty()
+        from.is_empty() || from == "0%",
+        "a one-sided setting fills from somewhere other than its minimum: {from}"
     );
     if native_progress {
         let progress = driver

@@ -113,9 +113,11 @@ pub async fn recording_and_solo_share_a_readable_attention_cadence(
     ensure!(record.css("animation-name").await? == "none");
     record.click().await?;
     driver.wait_count(&format!("{RECORD}.active"), 1).await?;
+    // Armed, the press breathes slowly on its tint; only capturing pulses it.
+    let armed = if reduced { "none" } else { "record-armed" };
     ensure!(
-        record.css("animation-name").await? == "none",
-        "arming alone must not pulse"
+        record.css("animation-name").await? == armed,
+        "an armed record press does not breathe as armed"
     );
     driver
         .find_one_by(".toolbar-transport [data-test='play']")
@@ -141,7 +143,7 @@ pub async fn recording_and_solo_share_a_readable_attention_cadence(
         .click()
         .await?;
     driver.wait_count(&format!("{RECORD}.capturing"), 0).await?;
-    ensure!(record.css("animation-name").await? == "none");
+    ensure!(record.css("animation-name").await? == armed);
     driver
         .wait_until("the record button's opacity to return after capture", async || {
             Ok(record.css("opacity").await? == "1")
@@ -150,6 +152,7 @@ pub async fn recording_and_solo_share_a_readable_attention_cadence(
     ensure!(record.css("opacity").await? == "1");
     record.click().await?;
     driver.wait_count(&format!("{RECORD}.active"), 0).await?;
+    ensure!(record.css("animation-name").await? == "none");
     Ok(())
 }
 

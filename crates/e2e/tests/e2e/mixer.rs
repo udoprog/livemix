@@ -1154,7 +1154,11 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
 
     // The tab that is up is marked by a line along its foot, and only that tab.
     let marked = async |selector: &str| -> Result<bool> {
-        let shadow = driver.find_one_by(selector).await?.css("box-shadow").await?;
+        let shadow = driver
+            .find_one_by(selector)
+            .await?
+            .css("box-shadow")
+            .await?;
         Ok(shadow.contains("inset") && !shadow.contains("rgba(0, 0, 0, 0)"))
     };
 
