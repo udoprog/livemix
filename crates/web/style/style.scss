@@ -413,6 +413,8 @@ toggle.controller-name-press {
 }
 
 .empty-note {
+    margin: 0;
+
     @include empty-note;
 }
 

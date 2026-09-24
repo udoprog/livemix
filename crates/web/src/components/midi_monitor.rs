@@ -1127,7 +1127,7 @@ impl MidiMonitor {
                 </row>
 
                 if empty {
-                    <p class="config-empty" data-test="midi-devices-none">
+                    <p class="empty-note" data-test="midi-devices-none">
                         {self.l10n.text("midi-devices-none")}
                     </p>
                 } else {
