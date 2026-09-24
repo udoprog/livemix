@@ -478,6 +478,7 @@ e2e::harness! {
         a_track_is_renamed_in_settings_and_reordered_by_dragging,
         compact_lane_controls_fit_across_height_boundaries,
         header_playback_and_settings_agree_without_dragging_controls,
+        a_lanes_source_is_picked_alike_in_settings_and_head,
         a_lane_is_dragged_into_place_by_its_head(desk),
         a_lane_head_is_aimed_by_enter_the_way_a_click_aims_it(desk),
         the_head_grip_resizes_where_the_head_itself_reorders(desk),

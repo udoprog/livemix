@@ -74,19 +74,9 @@ pub(crate) fn TrackPlayback(props: &Props) -> Html {
         l10n.text("track-playback-point"),
         l10n.text(current.label())
     ));
-    let test = props.point_test.clone();
-    let button = Callback::from(move |face: Face| {
-        html! {
-            <button type="button" class="btn playback-point" ref={face.anchor}
-                title={title.clone()} aria-label={title.clone()} aria-haspopup="menu"
-                aria-expanded={face.open.to_string()} disabled={face.disabled}
-                data-test={test.clone()} data-point={current.short()} onclick={face.onclick}>
-                {menu_tap_glyph(current)}
-            </button>
-        }
-    });
+    let button = point_button(current, title, props.point_test.clone());
     html! {
-        <span class="segmented track-playback">
+        <span class="segmented track-route">
             <Select<Option<TrackTarget>> current={target} current_label={target_label}
                 options={feed_choices(&global, &l10n)} prompt={l10n.text("track-playback-destination")}
                 test={props.target_test.clone()} aria_label={target_aria} onchange={onchange_target} />
@@ -95,4 +85,23 @@ pub(crate) fn TrackPlayback(props: &Props) -> Html {
                 test={props.point_test.clone()} onchange={onchange_point} />
         </span>
     }
+}
+
+/// **The insertion point beside a track's strip picker**, drawn as its glyph
+/// alone: the source row and the playback row both end in this one button.
+pub(crate) fn point_button(
+    current: Insertion,
+    title: AttrValue,
+    test: AttrValue,
+) -> Callback<Face, Html> {
+    Callback::from(move |face: Face| {
+        html! {
+            <button type="button" class="btn route-point" ref={face.anchor}
+                title={title.clone()} aria-label={title.clone()} aria-haspopup="menu"
+                aria-expanded={face.open.to_string()} disabled={face.disabled}
+                data-test={test.clone()} data-point={current.short()} onclick={face.onclick}>
+                {menu_tap_glyph(current)}
+            </button>
+        }
+    })
 }

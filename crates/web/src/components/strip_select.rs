@@ -51,12 +51,18 @@ pub(crate) fn strip_swatch(global: &Global, l10n: &L10n, target: Option<TrackTar
     html! { <Swatch color={style.color} label={strip_name(global, l10n, target)} /> }
 }
 
-/// **Every strip a feed could target**, grouped the way the lane's own
-/// picker grouped them (inputs, then outputs, then buses), plus the one
-/// answer a feed has that a tap does not: falling back to whatever the lane
-/// already taps, offered first and ungrouped.
+/// **Every strip a feed could target**: whatever the lane already taps,
+/// offered first and ungrouped, then every strip a lane could record from.
 pub(crate) fn feed_choices(global: &Global, l10n: &L10n) -> Vec<Choice<Option<TrackTarget>>> {
     let mut options = vec![Choice::new(None, l10n.text("tracks-feed-tap").to_string()).key("tap")];
+    options.extend(source_choices(global, l10n));
+    options
+}
+
+/// **Every strip a lane could record from**, grouped the way the lane's own
+/// picker groups them: inputs, then outputs, then buses.
+pub(crate) fn source_choices(global: &Global, l10n: &L10n) -> Vec<Choice<Option<TrackTarget>>> {
+    let mut options = Vec::new();
 
     let ports = global.ports().borrow();
 

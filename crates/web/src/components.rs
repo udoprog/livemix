@@ -271,13 +271,16 @@ mod number_select;
 pub(crate) use self::number_select::NumberSelect;
 
 mod track_playback;
-pub(crate) use self::track_playback::TrackPlayback;
+pub(crate) use self::track_playback::{TrackPlayback, point_button};
+
+mod track_source;
+pub(crate) use self::track_source::TrackSource;
 
 mod tap_select;
 pub(crate) use self::tap_select::TapSelect;
 
 mod strip_select;
-pub(crate) use self::strip_select::{feed_choices, player_choices};
+pub(crate) use self::strip_select::{feed_choices, player_choices, source_choices};
 
 mod format;
 pub(crate) use self::format::{Format, MidiFormat, field};

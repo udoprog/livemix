@@ -399,6 +399,7 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
     const DEST: &str = "[data-test='track-playback-target']";
     const POINT: &str = "[data-test='track-playback-point']";
     const SOURCE: &str = "[data-test='lane-source']";
+    const SOURCE_POINT: &str = "[data-test='lane-source-point']";
     one_lane(driver).await?;
     let source = driver.find_one_by(SOURCE).await?.text().await?;
     ensure!(
@@ -407,7 +408,7 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
             .await?
             .attr("aria-label")
             .await?
-            .starts_with("Recording channel:")
+            .starts_with("Recording source:")
     );
     ensure!(
         driver
@@ -461,10 +462,16 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
         .wait_count(&format!("{POINT}[data-point='post']"), 1)
         .await?;
     driver.wait_texts(SOURCE, [&source]).await?;
-    driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
+    driver
+        .wait_count(&format!("{CONFIG_TRACK_TAP}[data-point='pre']"), 1)
+        .await?;
     driver.choose("config-track-tap", "pre-fx").await?;
     driver
-        .wait_count("[data-test='lane-source'][aria-label*='Pre-fader + FX']", 1)
+        .wait_count(&format!("{SOURCE_POINT}[data-point='pre-fx']"), 1)
+        .await?;
+    driver.choose("lane-source-point", "post").await?;
+    driver
+        .wait_count(&format!("{CONFIG_TRACK_TAP}[data-point='post']"), 1)
         .await?;
     driver
         .wait_count(&format!("{POINT}[data-point='post']"), 1)
@@ -493,6 +500,7 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
         DEST,
         POINT,
         SOURCE,
+        SOURCE_POINT,
         "[data-test='lane-head'] [data-test='arm']",
     ] {
         let control = driver.find_one_by(selector).await?.rect().await?;
@@ -560,6 +568,70 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
             Ok(names(driver).await? == vec![before[1].clone(), before[0].clone()])
         })
         .await?;
+    Ok(())
+}
+
+/// **A lane's recording source is picked in its settings the way its playback
+/// destination is**, and the lane head carries the same picker: a pick on
+/// either shows on both, and only strips are offered, never a fallback.
+#[tracing::instrument(skip_all)]
+pub async fn a_lanes_source_is_picked_alike_in_settings_and_head(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SOURCE: &str = "[data-test='lane-source']";
+    const CONFIG_SOURCE: &str = "[data-test='config-track-source']";
+    const OFFERED: &str = "menu [data-test='select-option']";
+
+    one_lane(driver).await?;
+    let first = driver.find_one_by(SOURCE).await?.text().await?;
+
+    driver.windows_run("toolbar-mixers", "mixers-open").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver
+        .wait_count("[data-window='config'] .track-route", 2)
+        .await?;
+    driver
+        .wait_count("[data-test='lane-head'] .track-route", 2)
+        .await?;
+    driver.wait_texts(CONFIG_SOURCE, [&first]).await?;
+
+    driver.press_nth(CONFIG_SOURCE, 0).await?;
+    driver
+        .wait_until("the source picker to open", async || {
+            Ok(!driver.find_all(By::Css(OFFERED)).await?.is_empty())
+        })
+        .await?;
+    let offered = driver.find_all_attrs(OFFERED, "data-choice").await?;
+    ensure!(
+        offered.contains(&first) && !offered.iter().any(|choice| choice == "tap"),
+        "the source picker offers {offered:?}"
+    );
+    let Some(second) = offered
+        .iter()
+        .find(|choice| **choice != first && choice.as_str() != "main")
+        .cloned()
+    else {
+        bail!("no second input among {offered:?}");
+    };
+    driver.press_key(Key::Escape).await?;
+
+    driver.choose("config-track-source", &second).await?;
+    driver.wait_texts(SOURCE, [&second]).await?;
+
+    driver.choose("lane-source", &first).await?;
+    driver.wait_texts(CONFIG_SOURCE, [&first]).await?;
+
+    driver.reload().await?;
+    driver.wait_texts(SOURCE, [&first]).await?;
     Ok(())
 }
 

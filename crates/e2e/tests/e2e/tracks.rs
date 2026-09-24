@@ -53,6 +53,7 @@ pub use vertical_view::{lane_scroll_survives_reload, pitch_view_survives_reload}
 
 mod track_settings;
 pub use track_settings::{
+    a_lanes_source_is_picked_alike_in_settings_and_head,
     a_track_is_renamed_in_settings_and_reordered_by_dragging,
     compact_lane_controls_fit_across_height_boundaries,
     header_playback_and_settings_agree_without_dragging_controls,
@@ -115,6 +116,13 @@ const MENU_SOURCE: &str = "[data-test='lane-menu-source']";
 const CONFIG_TRACK_TAP: &str = "[data-test='config-track-tap']";
 const CONFIG_TRACK_FEED: &str = "[data-test='config-track-feed']";
 const CONFIG_TRACK_FEED_POINT: &str = "[data-test='config-track-feed-point']";
+
+/// Wait for the settings page to show the lane recording at `point`.
+async fn wait_tap(driver: &TestDriver, point: &str) -> Result<()> {
+    driver
+        .wait_count(&format!("{CONFIG_TRACK_TAP}[data-point='{point}']"), 1)
+        .await
+}
 
 /// Replace what a field holds: End, enough backspaces to clear the longest
 /// interval, then the text. The same gesture `raw_settings` uses, and for the
@@ -625,7 +633,7 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
             1,
         )
         .await?;
-    driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
+    wait_tap(driver, "pre").await?;
     driver.reload().await?;
     driver
         .wait_count(
@@ -662,7 +670,7 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
             1,
         )
         .await?;
-    driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
+    wait_tap(driver, "pre").await?;
     driver.choose("config-track-feed", "input1").await?;
     let point = driver.find_one_by(CONFIG_TRACK_FEED_POINT).await?;
     let title = point.attr("title").await?;
@@ -774,7 +782,7 @@ async fn set_kind(driver: &TestDriver, choice: &str, shown: &str) -> Result<()> 
 /// hangs the gesture on the whole row, so the reset is a double-click anywhere
 /// in the field that is not the picker. The label is that spot - a double-click
 /// on the picker itself opens and closes its menu on the way.
-const CONFIG_TRACK_TAP_RESET: &str = "[data-test='setting-config-track-tap'] .form-label";
+const CONFIG_TRACK_TAP_RESET: &str = "[data-test='setting-track-recording-source'] .form-label";
 
 /// **Resetting a lane's recording tap puts it where a fresh lane on that strip
 /// would land, and asks the desk where that is rather than naming a point
@@ -822,15 +830,13 @@ pub async fn resetting_a_lanes_tap_lands_on_the_strips_own_default(
 
     // A lane records pre-fader until it is told otherwise, so this is the
     // answer the reset has to come back to rather than a value set up here.
-    driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
+    wait_tap(driver, "pre").await?;
 
     driver.choose("config-track-tap", "post-fx").await?;
-    driver
-        .wait_texts(CONFIG_TRACK_TAP, ["Post-fader + FX"])
-        .await?;
+    wait_tap(driver, "post-fx").await?;
 
     press_reset(driver).await?;
-    driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
+    wait_tap(driver, "pre").await?;
 
     // The same press on a strip that defaults somewhere else. An output port
     // takes post-fader + FX, the one point no other strip here resolves to.
@@ -860,12 +866,10 @@ pub async fn resetting_a_lanes_tap_lands_on_the_strips_own_default(
     // has to be asked for again: the source pick was made from the lane head,
     // and opening the mixer and the tracks window left it behind.
     track_points(driver, [false, false]).await?;
-    driver.wait_texts(CONFIG_TRACK_TAP, ["Pre-fader"]).await?;
+    wait_tap(driver, "pre").await?;
 
     press_reset(driver).await?;
-    driver
-        .wait_texts(CONFIG_TRACK_TAP, ["Post-fader + FX"])
-        .await?;
+    wait_tap(driver, "post-fx").await?;
 
     Ok(())
 }

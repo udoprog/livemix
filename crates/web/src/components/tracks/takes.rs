@@ -445,7 +445,7 @@ impl Tracks {
 
         let takes = (self.removing_takes && !self.selected.is_empty()).then(|| {
             let anchor = match self.removing_from {
-                Some(track_id) => self.lane_anchors(track_id).1,
+                Some(track_id) => self.lane_anchor(track_id),
                 None => self.edit_anchor.clone(),
             };
 

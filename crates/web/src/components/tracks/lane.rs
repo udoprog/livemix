@@ -27,20 +27,13 @@ pub(crate) fn stack(mut ordered: Vec<Placed<'_>>) -> (Vec<(Placed<'_>, usize)>, 
 }
 
 impl Tracks {
-    /// The strips a lane can be made on, or repointed to.
-    pub(super) fn lane_anchors(&self, track_id: TrackId) -> (NodeRef, NodeRef) {
+    /// Where a lane's head stands, for a menu that places itself against it.
+    pub(crate) fn lane_anchor(&self, track_id: TrackId) -> NodeRef {
         self.anchors
             .borrow_mut()
             .entry(track_id)
-            .or_insert_with(|| (NodeRef::default(), NodeRef::default()))
+            .or_default()
             .clone()
-    }
-
-    /// Where a lane's source picker places itself.
-    pub(crate) fn lane_source_anchor(&self, track_id: TrackId) -> NodeRef {
-        let (source, head) = self.lane_anchors(track_id);
-
-        if source.get().is_some() { source } else { head }
     }
 
     /// How tall a lane is drawn.
@@ -335,7 +328,7 @@ impl Tracks {
             track.style.port_style()
         );
 
-        let (source_anchor, head_anchor) = self.lane_anchors(track_id);
+        let head_anchor = self.lane_anchor(track_id);
 
         let lane_class = classes!(
             "tracks-lane",
@@ -401,23 +394,15 @@ impl Tracks {
                         <span class="tracks-name" data-test="lane-name">
                             {self.lane_name(track)}
                         </span>
-                        if room.source {
-                            <button
-                                ref={source_anchor}
-                                type="button"
-                                class="tracks-source"
-                                data-test="lane-source"
-                                title={self.l10n.text("tracks-source-prompt")}
-                                aria-label={format!("{}: {}, {}", self.l10n.text("tracks-source-prompt"), self.source_name(track), self.l10n.text(track.insertion.label()))}
-                                onclick={presses.pick_source.clone()}
-                            >
-                                <span class="tracks-strip">{self.source_name(track)}</span>
-                                <span class="tracks-point">{self.l10n.text(track.insertion.label())}</span>
-                            </button>
-                        }
                     </column>
+                    if room.source {
+                        <row class="tracks-route" title={self.l10n.text("track-recording-source")}>
+                            <icon name="microphone" aria-hidden="true" />
+                            <TrackSource {track_id} />
+                        </row>
+                    }
                     if room.playback {
-                        <row class="tracks-playback" title={self.l10n.text("track-playback-destination")}>
+                        <row class="tracks-route" title={self.l10n.text("track-playback-destination")}>
                             <icon name="play" aria-hidden="true" />
                             <TrackPlayback {track_id} />
                         </row>
@@ -534,7 +519,7 @@ impl Tracks {
         let Some(track) = tracks.get(&id) else {
             return Html::default();
         };
-        let (_, anchor) = self.lane_anchors(id);
+        let anchor = self.lane_anchor(id);
         html! {
             <Confirm
                 prompt={self.l10n.text("config-remove-prompt")}

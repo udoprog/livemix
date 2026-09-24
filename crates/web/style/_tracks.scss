@@ -314,27 +314,6 @@
     background-color: var(--port-color, transparent);
 }
 
-%tracks-band-line {
-    width: 100%;
-    margin: 0;
-    padding: $padding-xs;
-    background: transparent;
-    border: 0;
-    border-radius: $border-radius-sm;
-    color: inherit;
-    font-family: inherit;
-
-    &:hover {
-        @include ring($border-color);
-    }
-
-    &:focus-visible {
-        outline: none;
-
-        @include ring($primary-color);
-    }
-}
-
 .tracks-name {
     display: block;
     width: 100%;
@@ -394,34 +373,6 @@
 
 .tracks-buttons {
     gap: $padding-xxs;
-}
-
-.tracks-source {
-    display: flex;
-    align-items: baseline;
-    gap: $padding-sm;
-    min-width: 0;
-    color: inherit;
-    text-align: left;
-
-    @extend %tracks-band-line;
-
-    padding: 0;
-    font-size: 11.5px;
-}
-
-.tracks-strip {
-    min-width: 0;
-    @include truncate;
-    opacity: 0.8;
-}
-
-.tracks-point {
-    flex: 0 0 auto;
-    opacity: 0.6;
-    white-space: nowrap;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
 }
 
 .tracks-lane.aimed {
@@ -1025,7 +976,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
     }
 }
 
-.track-playback {
+.track-route {
     min-width: 0;
     max-width: 100%;
 
@@ -1040,13 +991,13 @@ $velocity-lane: clamp(20px, 30%, 48px);
         }
     }
 
-    > .playback-point {
+    > .route-point {
         --menu-glyph: 1.25em;
         flex: 0 0 auto;
     }
 }
 
-.tracks-playback {
+.tracks-route {
     align-items: center;
     gap: $padding;
     min-width: 0;
@@ -1057,7 +1008,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
         --icon-color: #{$hint-color};
     }
 
-    > .track-playback {
+    > .track-route {
         flex: 1;
         gap: $padding-xs;
         box-shadow: none;

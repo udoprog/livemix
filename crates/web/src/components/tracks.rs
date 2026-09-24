@@ -13,8 +13,8 @@ use musli_web::web03::prelude::*;
 use crate::Global;
 use crate::components::{
     BarHost, Block, ConfigTarget, ControlAddress, Grab, GridMenu, NameField, Note, NoteKey,
-    PianoRoll, Pitch, QuantizeMenu, Readout, RollBand, Rotary, Swatch, TrackPlayback, TransportBar,
-    Waveform, block_row, quantize_label, timecode,
+    PianoRoll, Pitch, QuantizeMenu, Readout, RollBand, Rotary, Swatch, TrackPlayback, TrackSource,
+    TransportBar, Waveform, block_row, quantize_label, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -369,8 +369,8 @@ struct Room {
 }
 
 impl Room {
-    /// Off the head's 4px padding and gaps at its narrowest: the name band is
-    /// about 30px and 50 with the source line under it, a row of buttons is
+    /// Off the head's 4px padding and gaps: the name band is about 30px, a
+    /// source or playback row of pickers about 30 more, a row of buttons is
     /// 32, and buttons beside the labelled gain dial are about 46. Each number
     /// is where the thing it names stops fitting under the ones above it - a
     /// control drawn where there is no room is one the head clips, which reads
@@ -449,7 +449,6 @@ pub(crate) struct LanePresses {
     pub(crate) edit: Callback<MouseEvent>,
     pub(crate) menu: Callback<MouseEvent>,
     pub(crate) keys: Callback<KeyboardEvent>,
-    pub(crate) pick_source: Callback<MouseEvent>,
     pub(crate) carry_start: Callback<DragEvent>,
     pub(crate) carry_end: Callback<DragEvent>,
     pub(crate) carry_over: Callback<DragEvent>,
@@ -550,8 +549,6 @@ impl LanePresses {
                     y: rect.bottom(),
                 })))
             }),
-            pick_source: link
-                .callback(move |_: MouseEvent| Msg::Pick(Some(Picking::Strip(track_id)))),
             carry_start: {
                 let resizing = resizing.clone();
                 let control_press = control_press.clone();
@@ -1290,7 +1287,7 @@ pub(crate) struct Tracks {
     removing_lane: Option<TrackId>,
     zoom_menu: Option<(f64, f64)>,
     lane_drag: Option<LaneDrag>,
-    anchors: RefCell<HashMap<TrackId, (NodeRef, NodeRef)>>,
+    anchors: RefCell<HashMap<TrackId, NodeRef>>,
     ruler: NodeRef,
     /// **The note editor's own ruler**, which is a second element and so a
     /// second reference. The two stand in the same column and are the same
@@ -3715,7 +3712,7 @@ impl Tracks {
                 })}
                 anchor={match picking {
                     Picking::Add => self.anchor.clone(),
-                    Picking::Strip(track_id) => self.lane_source_anchor(track_id),
+                    Picking::Strip(track_id) => self.lane_anchor(track_id),
                 }}
                 on_close={link.callback(|()| Msg::Pick(None))}
             >

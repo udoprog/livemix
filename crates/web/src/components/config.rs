@@ -12,11 +12,10 @@ use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
     BarHost, Block, Boundary, Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas,
     FIRST_VIEW, Feeding, Flow, Format, KindSelect, LayoutEditor, MidiFormat, MismatchPolicy,
-    MixView, NameField, Note, Number, NumberField, Point, ProtocolSelect, RelatedItem,
-    RelatedToolbar, SampleSource, Select, StripKey, StripLayoutConfig, Switch, TapSelect,
-    TemplateView, Toggle, TrackPlayback, Wired, boundary_widths, capture_offers, channel_name,
-    channel_short_name, controllers, form, nodes, player_feed_past_tap, point_has_audio, strip,
-    strip_source_name,
+    MixView, NameField, Note, Number, NumberField, ProtocolSelect, RelatedItem, RelatedToolbar,
+    SampleSource, Select, StripKey, StripLayoutConfig, Switch, TapSelect, TemplateView, Toggle,
+    TrackPlayback, TrackSource, Wired, boundary_widths, capture_offers, channel_name,
+    channel_short_name, controllers, form, nodes, player_feed_past_tap, strip, strip_source_name,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
@@ -1189,27 +1188,18 @@ impl Component for Config {
                 ctx.link().callback(|()| Msg::SetTrackAudioLayout(api::TrackAudioLayout::MISSING)),
             );
 
-            let tap_usable = point_has_audio(&self.global, &track, Point::Tap);
-
             let tap_hint = self
                 .l10n
                 .text(if player_feed_past_tap(&self.global, &track) {
-                    "config-track-tap-deaf-hint"
+                    "track-recording-deaf-hint"
                 } else {
-                    "config-track-tap-hint"
+                    "track-recording-hint"
                 });
 
             let tap = self.setting(
-                "config-track-tap",
+                "track-recording-source",
                 tap_hint,
-                html! {
-                    <TapSelect
-                        current={track.insertion}
-                        prompt={self.l10n.text("config-track-tap")}
-                        test="config-track-tap"
-                        disabled={!tap_usable}
-                        onchange={ctx.link().callback(Msg::SetTrackTap)} />
-                },
+                html! { <TrackSource track_id={track.id} target_test="config-track-source" point_test="config-track-tap" /> },
                 ctx.link()
                     .callback(|()| Msg::SetTrackTap(Insertion::Unknown)),
             );
