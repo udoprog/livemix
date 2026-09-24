@@ -43,6 +43,19 @@ pub(crate) enum ConfigTarget {
 }
 
 impl ConfigTarget {
+    /// The word for what this target edits, as a message key.
+    pub(crate) fn noun(self) -> &'static str {
+        match self {
+            ConfigTarget::Port(..) => "config-noun-port",
+            ConfigTarget::BusInput(..) => "config-noun-send",
+            ConfigTarget::Bus(..) => "config-noun-bus",
+            ConfigTarget::Dca(..) => "config-noun-dca",
+            ConfigTarget::Controller(..) => "config-noun-controller",
+            ConfigTarget::Node(..) => "config-noun-node",
+            ConfigTarget::Track(..) => "config-noun-track",
+        }
+    }
+
     /// The same target, as the thing a DCA rides, when it is one.
     #[inline]
     fn dca_target(self) -> Option<DcaTarget> {

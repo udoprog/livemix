@@ -556,6 +556,7 @@ $variants: (
 @mixin empty-page {
     display: grid;
     place-items: center;
+    align-self: start;
     margin: 0;
     padding: $padding-xl;
     text-align: center;

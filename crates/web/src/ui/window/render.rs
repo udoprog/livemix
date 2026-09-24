@@ -246,8 +246,18 @@ impl WindowManager {
                         <Config {target} {remove} {confirm} menus={self.page_menus(id)} />
                     }
                 }
-                None => html! {
-                    <p class="config-empty">{self.l10n.text("config-empty")}</p>
+                None => match self.aim_of(WindowKind::Config, |ui| ui.config_target) {
+                    Some(gone) => html! {
+                        <p class="config-empty" data-test="config-gone">
+                            {self.l10n.msg(
+                                "config-gone",
+                                &args([("noun", self.l10n.text(gone.noun()).to_string())]),
+                            )}
+                        </p>
+                    },
+                    None => html! {
+                        <p class="config-empty">{self.l10n.text("config-empty")}</p>
+                    },
                 },
             },
             WindowKind::Dsp => html! {
@@ -656,7 +666,12 @@ impl WindowManager {
             .config_aim()
             .and_then(|target| self.config_name(target))
         else {
-            return self.l10n.text("window-config");
+            return match self.aim_of(WindowKind::Config, |ui| ui.config_target) {
+                Some(gone) if self.config_aim().is_none() => {
+                    super::removed(&self.l10n, gone.noun())
+                }
+                _ => self.l10n.text("window-config"),
+            };
         };
 
         AttrValue::from(

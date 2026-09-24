@@ -662,9 +662,12 @@ impl WindowKind {
                 };
 
                 let ports = global.ports().borrow();
-                let name = ports.get(&port).map(|p| p.name.as_str()).unwrap_or("?");
 
-                AttrValue::from(l10n.msg(key, &args([("name", name)])))
+                let Some(port) = ports.get(&port) else {
+                    return removed(l10n, "config-noun-port");
+                };
+
+                AttrValue::from(l10n.msg(key, &args([("name", port.name.as_str())])))
             }
             WindowKind::Routing(filter) => {
                 if let Some((host, plugin_id)) = filter.effect {
@@ -672,7 +675,7 @@ impl WindowKind {
 
                     let Some(plugin) = plugins.chain(host).iter().find(|p| p.id == plugin_id)
                     else {
-                        return l10n.text("window-routing");
+                        return l10n.text("window-fx-plugin-gone");
                     };
 
                     let name = match host {
@@ -694,10 +697,13 @@ impl WindowKind {
 
                 if let Some(bus_id) = filter.from.to_bus().or_else(|| filter.to.to_bus()) {
                     let buses = global.buses().borrow();
-                    let name = buses.get(&bus_id).map(|b| b.name.as_str()).unwrap_or("?");
+
+                    let Some(bus) = buses.get(&bus_id) else {
+                        return removed(l10n, "config-noun-bus");
+                    };
 
                     return AttrValue::from(
-                        l10n.msg("window-routing-bus", &args([("name", name)])),
+                        l10n.msg("window-routing-bus", &args([("name", bus.name.as_str())])),
                     );
                 }
 
@@ -713,7 +719,10 @@ impl WindowKind {
                 };
 
                 let ports = global.ports().borrow();
-                let name = ports.get(&port_id).map(|p| p.name.as_str()).unwrap_or("?");
+
+                let Some(name) = ports.get(&port_id).map(|p| p.name.as_str()) else {
+                    return removed(l10n, "config-noun-port");
+                };
 
                 AttrValue::from(l10n.msg(
                     "window-routing-port",
@@ -748,6 +757,14 @@ impl WindowKind {
             }
         }
     }
+}
+
+/// The title of a window whose subject has been removed, named by `noun`.
+fn removed(l10n: &L10n, noun: &str) -> AttrValue {
+    AttrValue::from(l10n.msg(
+        "window-config-gone",
+        &args([("noun", l10n.text(noun).to_string())]),
+    ))
 }
 
 /// Per-window view state: where the window currently lives.
