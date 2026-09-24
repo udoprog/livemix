@@ -571,6 +571,7 @@ $variants: (
 }
 
 @mixin quiet-press {
+    flex: none;
     border-radius: $border-radius-lg;
     background: transparent;
     box-shadow: none;

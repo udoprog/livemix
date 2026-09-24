@@ -597,7 +597,7 @@ impl Rules {
 
             html! {
                 <Toggle
-                    class="toggle-bar quiet"
+                    class="btn quiet"
                     title={self.l10n.text("rules-enabled-hint")}
                     test="rule-enabled"
                     active={on}
