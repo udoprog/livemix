@@ -797,7 +797,7 @@ impl Tracks {
                 }
 
                 <menu-label>{self.l10n.text("tracks-menu-playhead")}</menu-label>
-                <menu-group>
+                <menu-group class="segmented">
                     {row(
                         "playhead-to-start",
                         "playhead-start",
