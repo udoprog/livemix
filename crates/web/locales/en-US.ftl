@@ -2375,7 +2375,6 @@ tracks-take-file-missing = This take's audio file is no longer in the takes fold
 tracks-take-past-end = This take starts past the end of its recording's audio file, so it has nothing to play. Move it or remove it.
 tracks-take-recording-removed = This take's recording was removed from the library. Restore it from Trash in the library, or remove the take.
 tracks-take-library = Find this take's recording in the Library, with its file history
-tracks-take-library-label = Show in Library
 tracks-take-problem-log = See the full error for this take in file history
 tracks-take-problem-log-label = View file history
 # The small player a take opens: play, pause and restart, independent of the
