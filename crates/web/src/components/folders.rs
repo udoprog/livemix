@@ -587,12 +587,13 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
         })
     };
 
-    let onmenu = {
+    let oncontextmenu = (!unfiled).then(|| {
         let onmenu = props.onmenu.clone();
         Callback::from(move |event: MouseEvent| {
+            event.prevent_default();
             onmenu.emit((event.client_x() as f64, event.client_y() as f64))
         })
-    };
+    });
 
     let onadd = props.onadd.clone().map(|onadd| {
         Callback::from(move |event: MouseEvent| {
@@ -609,7 +610,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
 
     html! {
         <section ref={section} class={classes!("folder", props.selected.then_some("selected"), over.then_some("drop-target"))} aria-busy={props.busy.then_some("true")} data-test={format!("{test}-folder-item")} data-folder={props.folder.clone()} {ondragover} {ondragleave} {ondrop}>
-            <div class="folder-heading">
+            <div class="folder-heading" {oncontextmenu}>
                 if let Some(editor) = props.renaming.clone() {
                     <icon name="folder" class="folder-glyph" aria-hidden="true" />
                     {editor}
@@ -627,11 +628,6 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                     if let Some(onadd) = onadd {
                         <button type="button" class="btn folder-add" data-test={format!("{test}-folder-add")} aria-label={l10n.text("folder-add")} title={l10n.text("folder-add")} onclick={onadd}>
                             <icon name="folder-plus" />
-                        </button>
-                    }
-                    if !unfiled {
-                        <button type="button" class="btn folder-more" data-test={format!("{test}-folder-menu")} aria-label={l10n.text("folder-actions")} title={l10n.text("folder-actions")} aria-haspopup="menu" onclick={onmenu}>
-                            <icon name="ellipsis-horizontal" />
                         </button>
                     }
                 </span>

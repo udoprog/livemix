@@ -1396,7 +1396,7 @@ impl Library {
         let history_page_rows = &history_completed[history_start..history_end];
 
         html! {
-            <article class={classes!("library-card", expanded.then_some("expanded"), selected.then_some("selected"))} aria-selected={selected.to_string()} {onclick} data-test="library-row" data-recording-id={id.to_string()} data-file={recording.file.clone()} tabindex="0" data-row="" key={id.to_string()} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
+            <article ref={more_anchor.clone()} class={classes!("library-card", expanded.then_some("expanded"), selected.then_some("selected"))} aria-selected={selected.to_string()} {onclick} data-test="library-row" data-recording-id={id.to_string()} data-file={recording.file.clone()} tabindex="0" data-row="" key={id.to_string()} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
                 <div class="library-card-heading">
                     {self.selection.mark(id)}
                     <button type="button" class={classes!("btn", "library-play", (!playable || busy || playing).then_some("disabled"))} disabled={!playable || busy || playing} aria-busy={playing.to_string()} data-test="library-play" title={self.l10n.text("library-play")} aria-label={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
@@ -1433,9 +1433,6 @@ impl Library {
                     if let Some(problem) = problem.clone() {
                         <ProblemMark message={AttrValue::from(problem)} test="library-problem" history=true onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
                     }
-                    <button ref={more_anchor.clone()} type="button" class="btn library-more" data-test="library-menu" title={self.l10n.text("library-menu")} aria-label={self.l10n.text("library-menu")} aria-haspopup="menu" onclick={link.callback(move |event: MouseEvent| Msg::Menu(Some((id, (event.client_x() as f64, event.client_y() as f64)))))}>
-                        <icon name="ellipsis-horizontal" />
-                    </button>
                 </div>
                 <RecordingProgress recording_id={id} />
                 if expanded {

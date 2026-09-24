@@ -2663,7 +2663,6 @@ library-relink-refused-failed = Could not copy that file into the takes folder.
 folder-empty = Empty folder
 folder-name = Folder name
 folder-save = Save folder
-folder-actions = Folder actions
 folder-add = New folder inside this one
 folder-rename = Rename
 folder-remove = Remove folder

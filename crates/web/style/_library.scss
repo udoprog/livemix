@@ -174,7 +174,6 @@
 .library-recording-toggle > icon { color: $hint-color; width: 0.8rem; height: 0.8rem; }
 .library-recording-playback[draggable=true] { cursor: grab; }
 .library-recording-details { user-select: text; }
-.library-more { color: $hint-color; }
 .library-recording-details {
     display: flex;
     flex-direction: column;
