@@ -521,7 +521,7 @@ impl Logs {
 
         let rows = api::LogLevel::ALL.into_iter().map(|level| {
             MenuRow::new(
-                "logs-level-option",
+                level_key(level),
                 "funnel",
                 self.l10n.text(level_key(level)),
                 self.l10n.text(level_key(level)),

@@ -1305,8 +1305,8 @@ pub async fn library_logical_folders_can_be_managed(
     driver.press_nth("[data-test='library-parent']", 0).await?;
     driver.wait_count("[data-test='library-row']", 0).await?;
     driver
-        .press_nth(
-            "[data-folder='Session one'] [data-test='library-folder-menu']",
+        .context_press_nth(
+            "[data-folder='Session one'] [data-test='library-select-folder']",
             0,
         )
         .await?;
@@ -1331,8 +1331,8 @@ pub async fn library_logical_folders_can_be_managed(
         .wait_count("[data-test='library-folder-editor']", 0)
         .await?;
     driver
-        .press_nth(
-            "[data-folder='Session one renamed'] [data-test='library-folder-menu']",
+        .context_press_nth(
+            "[data-folder='Session one renamed'] [data-test='library-select-folder']",
             0,
         )
         .await?;
@@ -1357,8 +1357,8 @@ pub async fn library_logical_folders_can_be_managed(
         .wait_count("[data-test='library-folder-item']", 3)
         .await?;
     driver
-        .press_nth(
-            "[data-folder='Emptied'] [data-test='library-folder-menu']",
+        .context_press_nth(
+            "[data-folder='Emptied'] [data-test='library-select-folder']",
             0,
         )
         .await?;
@@ -1949,9 +1949,7 @@ pub async fn several_recordings_are_selected_and_acted_on_together(
         .await?
         .text()
         .await?;
-    driver
-        .press_nth(&format!("{} [data-test='library-menu']", row(1)), 0)
-        .await?;
+    driver.context_press_nth(&row(1), 0).await?;
     driver.press_nth("[data-test='library-remove']", 0).await?;
     driver
         .wait_texts(

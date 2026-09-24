@@ -995,13 +995,15 @@ pub async fn the_width_place_and_arrangement_of_a_dca_are_stored_from_its_own_ro
     Ok(())
 }
 
-/// The controllers window, one controller in it, and the switch that gives a
-/// controller its feedback port. `controller-wire-out` is drawn only where that
-/// port exists, so it is what says the desk has made one.
+/// The controllers window, one controller in it, the cog that opens its
+/// settings, and the switch there that gives a controller its feedback port.
+/// The settings offer a ghost to wire that port only where it exists, so the
+/// ghost is what says the desk has made one.
 const CONTROLLERS_ENTRY: &str = "toolbar-controllers";
 const CONTROLLER_ROW: &str = "[data-test='controller']";
-const CONTROLLER_FEEDBACK: &str = "[data-test='controller-feedback']";
-const CONTROLLER_WIRE_OUT: &str = "[data-test='controller-wire-out']";
+const CONTROLLER_CONFIG: &str = "[data-test='controller-config']";
+const CONFIG_FEEDBACK: &str = "[data-test='config-feedback']";
+const CONFIG_ADD_FEEDBACK: &str = "[data-test='config-controller-add-feedback']";
 
 /// The two rows of a controller's menu that open one of its ports, and the
 /// window either lands in - one raw window stands for every target, so which
@@ -1050,6 +1052,9 @@ pub async fn an_open_controller_menu_follows_feedback_port_changes_in_a_second_w
 }
 
 async fn feedback_menu_follows_port_changes(driver: &TestDriver) -> Result<()> {
+    driver.press_nth(CONTROLLER_CONFIG, 0).await?;
+    driver.wait_count(CONFIG_FEEDBACK, 1).await?;
+
     driver.context_press_nth(CONTROLLER_ROW, 0).await?;
     driver.wait_count(MENU_RAW_CONTROL, 1).await?;
     driver.wait_count(MENU_RAW_FEEDBACK, 0).await?;
@@ -1057,10 +1062,10 @@ async fn feedback_menu_follows_port_changes(driver: &TestDriver) -> Result<()> {
     for expected in [1, 0, 1] {
         // Keyboard activation changes the setting without the outside
         // pointer-down that dismisses the menu.
-        let feedback = driver.find_first(By::Css(CONTROLLER_FEEDBACK)).await?;
+        let feedback = driver.find_first(By::Css(CONFIG_FEEDBACK)).await?;
         feedback.focus().await?;
         feedback.send_keys(" ").await?;
-        driver.wait_count(CONTROLLER_WIRE_OUT, expected).await?;
+        driver.wait_count(CONFIG_ADD_FEEDBACK, expected).await?;
         driver.wait_count(MENU_RAW_CONTROL, 1).await?;
         driver.wait_count(MENU_RAW_FEEDBACK, expected).await?;
     }
@@ -1092,7 +1097,6 @@ pub async fn a_controllers_ports_are_reached_from_its_own_menu(
 
     driver.wait_page("page-mix").await?;
     driver.open_window(CONTROLLERS_ENTRY).await?;
-    driver.wait_count(CONTROLLER_WIRE_OUT, 0).await?;
 
     driver.context_press_nth(CONTROLLER_ROW, 0).await?;
     driver.wait_count(MENU_RAW_CONTROL, 1).await?;
@@ -1108,8 +1112,9 @@ pub async fn a_controllers_ports_are_reached_from_its_own_menu(
     close_raw(driver, PORT_WINDOW).await?;
 
     driver.open_window(CONTROLLERS_ENTRY).await?;
-    driver.press_nth(CONTROLLER_FEEDBACK, 0).await?;
-    driver.wait_count(CONTROLLER_WIRE_OUT, 1).await?;
+    driver.press_nth(CONTROLLER_CONFIG, 0).await?;
+    driver.press_nth(CONFIG_FEEDBACK, 0).await?;
+    driver.wait_count(CONFIG_ADD_FEEDBACK, 1).await?;
 
     driver.context_press_nth(CONTROLLER_ROW, 0).await?;
     driver.wait_count(MENU_RAW_FEEDBACK, 1).await?;

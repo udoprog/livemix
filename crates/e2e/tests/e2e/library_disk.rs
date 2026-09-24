@@ -30,7 +30,9 @@ async fn wait_disk(
 /// Rename the one recording from its menu, typing `name` over what the field
 /// holds.
 async fn rename(driver: &TestDriver, name: &str) -> Result<()> {
-    driver.press_nth("[data-test='library-menu']", 0).await?;
+    driver
+        .context_press_nth("[data-test='library-row']", 0)
+        .await?;
     driver
         .press_nth("[data-test='library-menu-rename']", 0)
         .await?;

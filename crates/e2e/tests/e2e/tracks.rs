@@ -1211,7 +1211,7 @@ const TO_START: &str = "[data-test='playhead-to-start']";
 const TO_END: &str = "[data-test='playhead-to-end']";
 
 /// **The two ends of a take are one question with two answers**, so they are one
-/// run of two buttons and not two rows of a list.
+/// joined run of two buttons and not two rows of a list.
 #[tracing::instrument(skip_all)]
 pub async fn a_take_sends_the_playhead_to_either_end_from_one_run(
     driver: &mut TestDriver,
@@ -1238,9 +1238,10 @@ pub async fn a_take_sends_the_playhead_to_either_end_from_one_run(
     let width = start.prop("offsetWidth").await?.parse::<f64>()?;
     let right = end.prop("offsetLeft").await?.parse::<f64>()?;
 
+    // Joined, as DESIGN.md joins controls: a 2px gap and nothing wider.
     ensure!(
-        (left + width - right).abs() <= 1.0,
-        "there is a gap between the two ends: {left}+{width} against {right}"
+        right - (left + width) <= 2.0 + 0.5,
+        "the two ends stand apart rather than joined: {left}+{width} against {right}"
     );
 
     driver.find_one_by(TO_END).await?.click().await?;
@@ -3552,7 +3553,7 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     const NEW_FOLDER_FIELD: &str = "[data-test='projects-new-folder']";
     const CREATE_FOLDER: &str = "[data-test='projects-create-folder']";
     const FOLDER_ITEM: &str = "[data-test='projects-folder-item']";
-    const FOLDER_MENU: &str = "[data-test='projects-folder-menu']";
+    const FOLDER_MENU: &str = "[data-test='projects-select-folder']";
     const RENAME_FOLDER: &str = "[data-test='projects-rename-folder']";
     const FOLDER_NAME: &str = "[data-test='projects-folder-name']";
     const REMOVE_FOLDER: &str = "[data-test='projects-remove-folder']";
@@ -3660,7 +3661,10 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     driver.wait_texts(PROJECT_NAME, ["Late set"]).await?;
 
     driver
-        .press_nth("[data-folder='Gigs'] [data-test='projects-folder-menu']", 0)
+        .context_press_nth(
+            "[data-folder='Gigs'] [data-test='projects-select-folder']",
+            0,
+        )
         .await?;
     driver.press_nth(RENAME_FOLDER, 0).await?;
     driver
@@ -3674,8 +3678,8 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     driver.wait_count("[data-folder='Gigs']", 0).await?;
 
     driver
-        .press_nth(
-            "[data-folder='Tours'] [data-test='projects-folder-menu']",
+        .context_press_nth(
+            "[data-folder='Tours'] [data-test='projects-select-folder']",
             0,
         )
         .await?;
@@ -3694,7 +3698,7 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     driver.find_one_by(CREATE_FOLDER).await?.click().await?;
     driver.wait_count(FOLDER_ITEM, 3).await?;
     driver
-        .press_nth(&format!("[data-folder='Spare'] {FOLDER_MENU}"), 0)
+        .context_press_nth(&format!("[data-folder='Spare'] {FOLDER_MENU}"), 0)
         .await?;
     driver.press_nth(REMOVE_FOLDER, 0).await?;
     driver.wait_count(FOLDER_ITEM, 3).await?;
@@ -3861,7 +3865,7 @@ pub async fn an_empty_project_folder_is_kept_by_the_desk(
     const NEW_FOLDER_FIELD: &str = "[data-test='projects-new-folder']";
     const CREATE_FOLDER: &str = "[data-test='projects-create-folder']";
     const FOLDER_ITEM: &str = "[data-test='projects-folder-item']";
-    const FOLDER_MENU: &str = "[data-test='projects-folder-menu']";
+    const FOLDER_MENU: &str = "[data-test='projects-select-folder']";
     const REMOVE_FOLDER: &str = "[data-test='projects-remove-folder']";
     const SPARE: &str = "[data-folder='Spare']";
 
@@ -3929,7 +3933,7 @@ pub async fn an_empty_project_folder_is_kept_by_the_desk(
     driver.wait_count(SPARE, 1).await?;
 
     driver
-        .press_nth(&format!("{SPARE} {FOLDER_MENU}"), 0)
+        .context_press_nth(&format!("{SPARE} {FOLDER_MENU}"), 0)
         .await?;
     driver.press_nth(REMOVE_FOLDER, 0).await?;
     driver
@@ -3996,7 +4000,7 @@ pub async fn a_project_folder_is_made_inside_a_project_folder(
     const NEW_FOLDER_FIELD: &str = "[data-test='projects-new-folder']";
     const CREATE_FOLDER: &str = "[data-test='projects-create-folder']";
     const FOLDER_ITEM: &str = "[data-test='projects-folder-item']";
-    const FOLDER_MENU: &str = "[data-test='projects-folder-menu']";
+    const FOLDER_MENU: &str = "[data-test='projects-select-folder']";
     const RENAME_FOLDER: &str = "[data-test='projects-rename-folder']";
     const FOLDER_NAME: &str = "[data-test='projects-folder-name']";
     const GIGS: &str = "[data-folder='Gigs']";
@@ -4056,7 +4060,7 @@ pub async fn a_project_folder_is_made_inside_a_project_folder(
     driver.wait_count(WINTER, 1).await?;
 
     driver
-        .press_nth(&format!("{WINTER} {FOLDER_MENU}"), 0)
+        .context_press_nth(&format!("{WINTER} {FOLDER_MENU}"), 0)
         .await?;
     driver.press_nth(RENAME_FOLDER, 0).await?;
     driver
@@ -13099,5 +13103,32 @@ pub async fn external_files_import_to_captured_library_breadcrumbs(
     driver.wait_count(ROW, 2).await?;
     driver.press_nth("[data-test='library-folder-item'][data-folder='Parent'] [data-test='library-select-folder']", 0).await?;
     driver.wait_count(ROW, 2).await?;
+    Ok(())
+}
+
+/// **A take is removed from its own menu.** The menu opens on a bar of the
+/// take's primary presses, like a lane's, and removing is one of them; it asks
+/// first, and the take stays until the answer is given.
+#[tracing::instrument(skip_all)]
+pub async fn a_take_is_removed_from_its_own_menu(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TAKE_REMOVE: &str = "menu [data-test='take-remove']";
+    const TAKE_REMOVE_CONFIRM: &str = "[data-test='take-remove-confirm']";
+
+    import_take(driver, session).await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    driver.context_press_nth(TAKE, 0).await?;
+    driver.press_nth(TAKE_REMOVE, 0).await?;
+
+    driver.wait_count(TAKE_REMOVE, 0).await?;
+    driver.wait_count(TAKE_REMOVE_CONFIRM, 1).await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    driver.press_nth(TAKE_REMOVE_CONFIRM, 0).await?;
+    driver.wait_count(TAKE, 0).await?;
+
     Ok(())
 }

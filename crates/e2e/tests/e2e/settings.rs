@@ -1478,12 +1478,18 @@ pub async fn every_gesture_is_listed_and_a_search_narrows_it(
     Ok(())
 }
 
-/// The two icon-only presses standing side by side on a controller's row: a
-/// `.btn` that is a `<button>`, and a `.btn` that is a `<toggle>`. They are the
-/// one place on the desk where the two skins are adjacent and carry the same
-/// content, which is what makes them the pair to measure.
-const ROW_BUTTON: &str = "[data-test='controller-mappings']";
-const ROW_TOGGLE: &str = "[data-test='controller-feedback']";
+/// The two icon-only presses standing side by side on a connection rule's row:
+/// Reapply is a `<button>` and the on/off press is a `<toggle>`, both worn quiet.
+/// They are the one place on the desk where the two skins are adjacent and carry
+/// the same content, which is what makes them the pair to measure.
+const ROW_BUTTON: &str = "[data-test='rule-reapply']";
+const ROW_TOGGLE: &str = "[data-test='rule-enabled']";
+const RULE_EDIT: &str = "[data-test='mix-edit']";
+const RULE_ADD_INPUT: &str = "[data-test='add-input']";
+const RULE_PORT_STRIPS: &str = "strip[data-target-type='port']";
+const RULE_PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const RULE_WINDOW: &str = "[data-window^='rules:']";
+const RULE_ADD: &str = "[data-test='rule-add']";
 const CONTROLLERS_ENTRY: &str = "toolbar-controllers";
 const CONTROLLER_ROW: &str = "[data-test='controller']";
 const CONTROLLER_ADD: &str = "[data-test='controller-add']";
@@ -1504,13 +1510,18 @@ pub async fn a_press_and_a_toggle_beside_it_are_the_same_size(
     _: &mut Session,
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
-    driver.open_window(CONTROLLERS_ENTRY).await?;
 
-    let before = driver.find_all(By::Css(CONTROLLER_ROW)).await?.len();
-    driver.press_nth(CONTROLLER_ADD, 0).await?;
-    driver.wait_count(CONTROLLER_ROW, before + 1).await?;
+    driver.find_one_by(RULE_EDIT).await?.click().await?;
+    driver.press_nth(RULE_ADD_INPUT, 0).await?;
+    driver.wait_count(RULE_PORT_STRIPS, 1).await?;
+    driver.find_one_by(RULE_EDIT).await?.click().await?;
 
-    driver.snapshot("controller-row-presses").await?;
+    driver.strip_menu(RULE_PORT_MENU, 0, "rules").await?;
+    driver.wait_count(RULE_WINDOW, 1).await?;
+    driver.press_nth(RULE_ADD, 0).await?;
+    driver.wait_count(ROW_BUTTON, 1).await?;
+
+    driver.snapshot("rule-row-presses").await?;
 
     let button = driver.find_one_by(ROW_BUTTON).await?;
     let toggle = driver.find_one_by(ROW_TOGGLE).await?;
@@ -1577,19 +1588,20 @@ pub async fn a_press_and_a_toggle_beside_it_are_the_same_size(
     Ok(())
 }
 
-/// **A controller's colour is chosen on its own row, and the row wears the
-/// answer.** The trigger opens the one colour editor, a roll puts a colour on
-/// the controller, and clearing gives back the colour it would have had
-/// anyway. A controller carries a band and the colour its name is written in,
-/// so the editor stands both up -- which is what tells this row apart from a
-/// mixer's, where only the band is chosen.
+/// **A controller's colour is chosen in its settings, and its row wears the
+/// answer.** The row's gear opens the settings, whose colour editor rolls a
+/// colour onto the controller, and clearing gives back the colour it would
+/// have had anyway. A controller carries a band and the colour its name is
+/// written in, so the editor stands both up -- which is what tells it apart
+/// from a mixer's, where only the band is chosen.
 #[tracing::instrument(skip_all)]
-pub async fn a_controllers_colour_is_chosen_on_its_own_row(
+pub async fn a_controllers_colour_is_chosen_in_its_settings(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const TRIGGER: &str = "[data-test='controller'] [data-test='colour-select']";
-    const SWATCH: &str = "[data-test='controller'] [data-test='colour-select'] .swatch";
+    const GEAR: &str = "[data-test='controller'] [data-test='controller-config']";
+    const TRIGGER: &str = "[data-window='config'] [data-test='colour-select']";
+    const DOT: &str = "[data-test='controller'] .controller-dot";
     const FIELD: &str = "menu .segmented input[type='color']";
 
     driver.wait_page("page-mix").await?;
@@ -1600,16 +1612,18 @@ pub async fn a_controllers_colour_is_chosen_on_its_own_row(
     let row = driver.find_all(By::Css(CONTROLLER_ROW)).await?.len();
     driver.press_nth(CONTROLLER_ADD, 0).await?;
     driver.wait_count(CONTROLLER_ROW, row + 1).await?;
-    driver.wait_count(TRIGGER, row + 1).await?;
+    driver.wait_count(DOT, row + 1).await?;
 
     // What the desk chose for it, which is what clearing has to give back.
     let seeded = driver
-        .find_nth(By::Css(SWATCH), row)
+        .find_nth(By::Css(DOT), row)
         .await?
         .css("background-color")
         .await?;
 
-    driver.press_nth(TRIGGER, row).await?;
+    driver.press_nth(GEAR, row).await?;
+    driver.wait_count(TRIGGER, 1).await?;
+    driver.press_nth(TRIGGER, 0).await?;
 
     // A controller wears a band and a name, so the editor stands both up.
     driver.wait_count(FIELD, 2).await?;
@@ -1620,8 +1634,8 @@ pub async fn a_controllers_colour_is_chosen_on_its_own_row(
 
     driver
         .wait_until("the row to leave the colour the desk chose", async || {
-            let swatch = driver.find_nth(By::Css(SWATCH), row).await?;
-            Ok(swatch.css("background-color").await? != seeded)
+            let dot = driver.find_nth(By::Css(DOT), row).await?;
+            Ok(dot.css("background-color").await? != seeded)
         })
         .await?;
 
@@ -1633,8 +1647,8 @@ pub async fn a_controllers_colour_is_chosen_on_its_own_row(
         .wait_until(
             "the row to go back to the colour it would have had",
             async || {
-                let swatch = driver.find_nth(By::Css(SWATCH), row).await?;
-                Ok(swatch.css("background-color").await? == seeded)
+                let dot = driver.find_nth(By::Css(DOT), row).await?;
+                Ok(dot.css("background-color").await? == seeded)
             },
         )
         .await?;
@@ -1948,5 +1962,55 @@ pub async fn address_choices_keep_selection_separate_from_custom_input(
         driver.set_class(&button, "disabled", false).await?;
         driver.set_class(&button, "active", false).await?;
     }
+    Ok(())
+}
+
+/// **Every settings page stands its controls on one edge.** Each page's label
+/// column was once as wide as its own longest label, so turning from Audio to
+/// Appearance moved every control sideways. The pages are read with room to
+/// stand wide, since a narrow form puts its labels above the controls and has
+/// no column to compare.
+#[tracing::instrument(skip_all)]
+pub async fn every_settings_page_shares_one_label_column(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const FORM: &str = ".settings-page .form";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.press_nth(MAXIMIZE, 0).await?;
+    driver.wait_count(TAB_MENU, 1).await?;
+
+    let mut columns = Vec::new();
+
+    for page in [METERS_PAGE, AUDIO_PAGE, NETWORK_PAGE, APPEARANCE_PAGE] {
+        driver.choose(SETTINGS_TAB, page).await?;
+        driver
+            .wait_count(
+                &format!("[data-test='settings-tab'][data-choice='{page}']"),
+                1,
+            )
+            .await?;
+
+        let form = driver.find_first(By::Css(FORM)).await?;
+        let template = driver.computed(&form, "", "grid-template-columns").await?;
+        let label = template
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        columns.push((page, label));
+    }
+
+    let (first, width) = &columns[0];
+
+    for (page, other) in &columns[1..] {
+        ensure!(
+            other == width,
+            "the {page} page's labels are {other} wide against {first}'s {width}"
+        );
+    }
+
     Ok(())
 }

@@ -89,9 +89,7 @@ pub async fn recordings_are_deleted_from_the_disk_from_the_library(
 
     let row = |name: &str| format!("{LIBRARY_ROW}[data-file='{name}']");
 
-    driver
-        .press_nth(&format!("{} [data-test='library-menu']", row("one.wav")), 0)
-        .await?;
+    driver.context_press_nth(&row("one.wav"), 0).await?;
     driver.press_nth("[data-test='library-delete']", 0).await?;
     driver
         .press_nth("[data-test='library-delete-confirm']", 0)
@@ -104,9 +102,7 @@ pub async fn recordings_are_deleted_from_the_disk_from_the_library(
         .await?;
 
     for name in ["two.wav", "three.wav"] {
-        driver
-            .press_nth(&format!("{} [data-test='library-menu']", row(name)), 0)
-            .await?;
+        driver.context_press_nth(&row(name), 0).await?;
         driver.press_nth("[data-test='library-remove']", 0).await?;
         driver
             .press_nth("[data-test='library-remove-confirm']", 0)
@@ -165,7 +161,9 @@ pub async fn trash_from_file_keeps_single_delete_and_empty_actions(
         .await?;
     driver.wait_count(LIBRARY_ROW, 2).await?;
     for _ in 0..2 {
-        driver.press_nth("[data-test='library-menu']", 0).await?;
+        driver
+            .context_press_nth("[data-test='library-row']", 0)
+            .await?;
         driver.press_nth("[data-test='library-remove']", 0).await?;
         driver
             .press_nth("[data-test='library-remove-confirm']", 0)
@@ -393,7 +391,9 @@ pub async fn trash_tracks_remote_removal_after_local_restore(
         .in_new_tab("library", async || {
             driver.wait_count(LIBRARY_ROW, 2).await?;
             driver.press_key_on(LIBRARY_ROW, "Escape").await?;
-            driver.press_nth("[data-test='library-menu']", 0).await?;
+            driver
+                .context_press_nth("[data-test='library-row']", 0)
+                .await?;
             driver.press_nth("[data-test='library-remove']", 0).await?;
             driver
                 .press_nth("[data-test='library-remove-confirm']", 0)

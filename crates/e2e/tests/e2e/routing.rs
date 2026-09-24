@@ -803,10 +803,11 @@ async fn fader_side_titles(driver: &TestDriver, pre: &str, post: &str) -> Result
 ///
 /// The two washes had drifted apart -- the rail's slots at 8%, its gaps at 25%,
 /// and the matrix at 22% through a rule naming an element the matrix had
-/// stopped drawing, so the matrix showed no tint at all. They are one mixin
-/// now. The matrix's own glyphs say something else entirely and must go on
-/// saying it: a link for a made route, a plus for an offered one, a minus for
-/// a crossing that cannot be made.
+/// stopped drawing, so the matrix showed no tint at all. The rail's are one
+/// mixin now; the matrix draws an effect in its strip's colour and colours the
+/// effect's power glyph by side instead. The matrix's own crossing glyphs say
+/// something else entirely and must go on saying it: a link for a made route,
+/// a plus for an offered one, a minus for a crossing that cannot be made.
 #[tracing::instrument(skip_all)]
 pub async fn each_side_of_the_fader_wears_its_own_tint(
     driver: &mut TestDriver,
@@ -866,11 +867,23 @@ pub async fn each_side_of_the_fader_wears_its_own_tint(
     driver.wait_count(SLOT_PRE, 1).await?;
     driver.wait_count(SLOT_POST, 1).await?;
 
-    let pre = tint(driver, SLOT_PRE).await?;
-    let post = tint(driver, SLOT_POST).await?;
+    // The matrix draws an effect's row in its strip's own colour, so the side
+    // is carried by the effect's power glyph rather than by a second wash.
+    let glyph = async |selector: &str| -> Result<String> {
+        let power = driver
+            .find_one_by(&format!("{selector} .run-effect-power"))
+            .await?;
+        driver.computed(&power, "", "color").await
+    };
+
+    let pre = glyph(SLOT_PRE).await?;
+    let post = glyph(SLOT_POST).await?;
 
     driver.snapshot("fader-tint-matrix").await?;
-    tells_the_sides_apart("matrix", pre, post)?;
+    ensure!(
+        pre != post,
+        "the matrix's pre-fader and post-fader power glyphs both read {pre:?}, so nothing tells them apart"
+    );
     fader_side_titles(driver, SLOT_PRE, SLOT_POST).await?;
 
     for selector in [SLOT_PRE, SLOT_POST] {
@@ -1516,15 +1529,12 @@ const CONTROLLER: &str = "[data-test='controller']";
 const CONTROLLER_ADD: &str = "[data-test='controller-add']";
 const CONTROLLER_NAME: &str = "[data-test='controller-name']";
 const CONTROLLER_REMOVE: &str = "[data-test='controller-remove']";
-const CONTROLLER_FEEDBACK: &str = "[data-test='controller-feedback']";
 /// The press that puts the controllers window away, so the mixer behind it is
 /// drawn again.
 const CONTROLLERS_CLOSE: &str = "//*[@data-window='controllers']//*[@data-test='window-close']";
 const CONTROLLER_REMOVE_CONFIRM: &str = "[data-test='controller-remove-confirm']";
 /// The cog on a row, which opens the window that says what a controller *is*,
-/// and the feedback switch as that window spells it. The row carries a switch of
-/// its own under another name; this is the one standing beside the reading it
-/// changes.
+/// and the feedback switch in that window, which is the only place it stands.
 const CONTROLLER_CONFIG: &str = "[data-test='controller-config']";
 const CONFIG_FEEDBACK: &str = "[data-test='config-feedback']";
 
@@ -1542,6 +1552,24 @@ const CONFIG_FEEDBACK_ROW: &str = "[data-test='config-controller-feedback']";
 /// press that goes and picks the device.
 const CONFIG_ADD_CONTROL: &str = "[data-test='config-controller-add-control']";
 const CONFIG_ADD_FEEDBACK: &str = "[data-test='config-controller-add-feedback']";
+
+/// Switch the controller at `nth` on the page between telling its hardware
+/// back and not, from its settings.
+async fn switch_feedback(driver: &TestDriver, nth: usize) -> Result<()> {
+    driver.press_nth(CONTROLLER_CONFIG, nth).await?;
+    driver.wait_count(CONFIG_FEEDBACK, 1).await?;
+    driver.press_nth(CONFIG_FEEDBACK, 0).await?;
+    Ok(())
+}
+
+/// Go and pick the device for one side of the controller at `nth`, through the
+/// `ghost` its settings offer for a side joined to nothing.
+async fn wire_side(driver: &TestDriver, nth: usize, ghost: &str) -> Result<()> {
+    driver.press_nth(CONTROLLER_CONFIG, nth).await?;
+    driver.wait_count(ghost, 1).await?;
+    driver.press_nth(ghost, 0).await?;
+    Ok(())
+}
 
 /// A source line of the matrix, which is where an input port stands. The
 /// destination half is `TO_LINE`, above.
@@ -1582,7 +1610,7 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
     name.clear().await?;
     name.send_keys("Minilab\u{e007}").await?;
 
-    driver.press_nth(CONTROLLER_FEEDBACK, mine).await?;
+    switch_feedback(driver, mine).await?;
 
     driver
         .find_one_by(By::XPath(CONTROLLERS_CLOSE))
@@ -1604,7 +1632,7 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
     named(driver, FROM_HEAD, 1, "made").await?;
 
     driver.open_window("toolbar-controllers").await?;
-    driver.press_nth(CONTROLLER_FEEDBACK, mine).await?;
+    switch_feedback(driver, mine).await?;
 
     driver
         .find_one_by(By::XPath(CONTROLLERS_CLOSE))
@@ -1914,11 +1942,6 @@ pub async fn a_device_head_narrows_only_its_own_axis(
     Ok(())
 }
 
-/// The controller made below, and the two presses on its row that go and find
-/// the hardware for each half of it.
-const WIRE_CONTROL: &str = "[data-test='controller-wire-in']";
-const WIRE_FEEDBACK: &str = "[data-test='controller-wire-out']";
-
 /// **The control and feedback presses pin the controller's port and leave the
 /// devices standing to pick from.**
 #[tracing::instrument(skip_all)]
@@ -1935,14 +1958,10 @@ pub async fn the_control_and_feedback_presses_pin_the_controllers_port(
 
     let mine = before;
 
-    driver.press_nth(CONTROLLER_FEEDBACK, mine).await?;
-    driver
-        .wait_until("the controller to be given both of its ports", async || {
-            Ok(driver.find_all(By::Css(WIRE_FEEDBACK)).await?.len() == before + 1)
-        })
-        .await?;
+    switch_feedback(driver, mine).await?;
+    driver.wait_count(CONFIG_ADD_FEEDBACK, 1).await?;
 
-    driver.press_nth(WIRE_CONTROL, mine).await?;
+    wire_side(driver, mine, CONFIG_ADD_CONTROL).await?;
     driver.wait_count(MATRIX, 1).await?;
 
     driver.wait_count(TO_CHIP, 1).await?;
@@ -1968,7 +1987,7 @@ pub async fn the_control_and_feedback_presses_pin_the_controllers_port(
 
     driver.press_nth(TO_CLEAR, 0).await?;
     driver.open_window("toolbar-controllers").await?;
-    driver.press_nth(WIRE_FEEDBACK, mine).await?;
+    wire_side(driver, mine, CONFIG_ADD_FEEDBACK).await?;
 
     driver.wait_count(FROM_CHIP, 1).await?;
     driver.wait_count(TO_CHIP, 0).await?;
@@ -2020,7 +2039,7 @@ pub async fn a_controllers_port_row_names_what_is_joined_to_it(
     driver.wait_count(CONFIG_CONTROL_PORT, 0).await?;
 
     driver.open_window("toolbar-controllers").await?;
-    driver.press_nth(WIRE_CONTROL, mine).await?;
+    wire_side(driver, mine, CONFIG_ADD_CONTROL).await?;
     driver.wait_count(MATRIX, 1).await?;
 
     driver
@@ -2037,18 +2056,12 @@ pub async fn a_controllers_port_row_names_what_is_joined_to_it(
     driver.wait_count(CONFIG_CONTROL_PORT, 1).await?;
 
     driver.open_window("toolbar-controllers").await?;
-    driver.press_nth(CONTROLLER_FEEDBACK, mine).await?;
-    driver
-        .wait_until("the controller to be given its mouth", async || {
-            Ok(driver.find_all(By::Css(WIRE_FEEDBACK)).await?.len() == before + 1)
-        })
-        .await?;
-
-    driver.press_nth(CONTROLLER_CONFIG, mine).await?;
+    switch_feedback(driver, mine).await?;
+    driver.wait_count(CONFIG_ADD_FEEDBACK, 1).await?;
     driver.wait_count(CONFIG_FEEDBACK_PORT, 0).await?;
 
     driver.open_window("toolbar-controllers").await?;
-    driver.press_nth(WIRE_FEEDBACK, mine).await?;
+    wire_side(driver, mine, CONFIG_ADD_FEEDBACK).await?;
     driver.wait_count(MATRIX, 1).await?;
 
     driver
@@ -2093,7 +2106,7 @@ pub async fn an_unplugged_controllers_device_is_marked_not_connected(
 
     let mine = before;
 
-    driver.press_nth(WIRE_CONTROL, mine).await?;
+    wire_side(driver, mine, CONFIG_ADD_CONTROL).await?;
     driver.wait_count(MATRIX, 1).await?;
 
     driver
@@ -2445,6 +2458,44 @@ pub async fn the_edit_window_asks_the_same_two_questions(
     switch(driver, TO_OUTPUTS, true).await?;
     switch(driver, TO_MIDI, false).await?;
     switch(driver, FROM_INPUTS, true).await?;
+
+    Ok(())
+}
+
+/// **A controller's settings say it was removed, under a title that says what
+/// went.** The window stays where it was put rather than turning into the
+/// placeholder for a window that was never aimed at anything.
+#[tracing::instrument(skip_all)]
+pub async fn a_removed_controllers_settings_say_so(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const CONFIG_GONE: &str = "[data-window='config'] [data-test='config-gone']";
+    const CONFIG_TITLE: &str = "[data-window='config'] .window-title-text";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window("toolbar-controllers").await?;
+
+    let before = driver.find_all(By::Css(CONTROLLER)).await?.len();
+    driver.press_nth(CONTROLLER_ADD, 0).await?;
+    driver.wait_count(CONTROLLER, before + 1).await?;
+
+    driver.press_nth(CONTROLLER_CONFIG, before).await?;
+    driver.wait_count(CONFIG_FEEDBACK, 1).await?;
+    driver.wait_count(CONFIG_GONE, 0).await?;
+
+    driver.press_nth(CONTROLLER_REMOVE, before).await?;
+    driver.press_nth(CONTROLLER_REMOVE_CONFIRM, 0).await?;
+    driver.wait_count(CONTROLLER, before).await?;
+
+    driver.wait_count(CONFIG_GONE, 1).await?;
+    driver.wait_count(CONFIG_FEEDBACK, 0).await?;
+    driver
+        .wait_texts(CONFIG_GONE, ["This controller has been removed."])
+        .await?;
+    driver
+        .wait_texts(CONFIG_TITLE, ["Removed controller"])
+        .await?;
 
     Ok(())
 }

@@ -30,8 +30,8 @@ const LOGS_LIST: &str = "[data-test='logs-list']";
 
 /// The rows of the level menu these tests reach for, and the note that appears
 /// under it once the level is one the audio thread pays for.
-const LEVEL_INFO: &str = "[data-choice='info']";
-const LEVEL_DEBUG: &str = "[data-choice='debug']";
+const LEVEL_INFO: &str = "[data-test='logs-level-info']";
+const LEVEL_DEBUG: &str = "[data-test='logs-level-debug']";
 const LEVEL_COST: &str = "[data-test='logs-level-cost']";
 
 /// The way out of the window, for the half of the level test that is about
