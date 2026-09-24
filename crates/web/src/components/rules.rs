@@ -527,7 +527,7 @@ impl Rules {
                     }
                 </row>
                 if rows.is_empty() && present {
-                    <span class="form-hint">{self.l10n.text("rules-none")}</span>
+                    <span class="empty-note">{self.l10n.text("rules-none")}</span>
                 } else {
                     {for rows}
                 }
@@ -734,7 +734,7 @@ impl Rules {
                     <Help text={self.l10n.text("rules-matches-hint")} />
                 </span>
                 if count == 0 {
-                    <span class="form-hint" data-test="rule-no-matches">
+                    <span class="empty-note" data-test="rule-no-matches">
                         {self.l10n.text("rules-matches-none")}
                     </span>
                 } else {

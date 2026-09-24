@@ -12,7 +12,7 @@
 
 .player-identity { display: flex; align-items: center; gap: $padding-sm; }
 .player-title { display: grid; gap: $padding-sm; flex: 1; min-width: 0; }
-.player-empty { display: grid; justify-items: center; text-align: center; gap: $padding-lg; padding: 2rem $padding; color: $hint-color; }
+.player-empty { display: grid; justify-items: center; text-align: center; gap: $padding-lg; padding: 2rem $padding; @include empty-note; }
 .player-empty > icon { width: 2rem; height: 2rem; color: $primary-color; }
 .player-empty p { margin: 0; }
 .player-file.primary { color: $heading-color; font: inherit; font-weight: 600; }

@@ -95,13 +95,32 @@ icon.matrix-kind {
 
 line-meter.run-meter-line {
     position: absolute;
-    inset: auto 0 0;
+    inset: auto 0 3px;
     width: auto;
+    border-radius: 2px;
+
+    > .cover {
+        background: theme.wash(var(--port-color, #{$input-background-color}), 10%, $sunken-deep-color);
+    }
+
+    > .peak {
+        opacity: 0.5;
+    }
 }
 
 .meter.run-meter-column {
     position: absolute;
-    inset: 0 0 0 auto;
+    inset: 0 3px 0 auto;
+    border-radius: 2px;
+    overflow: hidden;
+
+    > .meter-cover {
+        background: theme.wash(var(--port-color, #{$input-background-color}), 10%, $sunken-deep-color);
+    }
+
+    > .meter-peak {
+        opacity: 0.5;
+    }
 }
 
 @keyframes name-drift {
@@ -182,6 +201,27 @@ line-meter.run-meter-line {
     padding: $padding-xs;
     border-radius: $border-radius-xl;
     background: $sunken-color;
+
+    > toggle.matrix-filter {
+        border-radius: $border-radius-lg;
+        background: transparent;
+        box-shadow: none;
+        color: $hint-color;
+
+        &:not(.active) {
+            opacity: 0.6;
+
+            &:hover {
+                background: $raised-color;
+                color: $text-color;
+            }
+        }
+
+        &.active {
+            background: $raised-color;
+            color: $text-color;
+        }
+    }
 }
 
 .matrix-filter.unreachable {
@@ -199,9 +239,14 @@ icon.matrix-filter-act-icon {
 }
 
 .matrix-filter-name {
-    font-weight: bold;
+    font-weight: 500;
     line-height: 1;
     white-space: nowrap;
+}
+
+.matrix-filter-bar .entity-tag {
+    padding: $padding-xs + 1px $padding + $padding-xs;
+    border-radius: $border-radius-lg;
 }
 
 .entity-tag.matrix-filter-effect {
@@ -357,20 +402,26 @@ icon.matrix-filter-effect-icon {
 }
 
 .matrix-cell run-band.effect {
+    border-radius: $border-radius-lg;
+
     &.pre-fader {
-        @include pre-fader-tint;
+        --effect-tone: #{$danger-color};
 
         &:hover {
-            @include pre-fader-tint($fader-tint-keen);
+            @include pre-fader-tint(14%);
         }
     }
 
     &.post-fader {
-        @include post-fader-tint;
+        --effect-tone: #{$success-color};
 
         &:hover {
-            @include post-fader-tint($fader-tint-keen);
+            @include post-fader-tint(14%);
         }
+    }
+
+    > .run-effect-power icon {
+        --icon-color: #{theme.lift(var(--effect-tone), 20%)};
     }
 }
 
@@ -499,19 +550,23 @@ icon.matrix-filter-effect-icon {
     background-color: transparent;
 }
 
+.matrix-cell.matrix-shade {
+    --port-tint: #{theme.wash(var(--port-color, #{$input-background-color}), 20%)};
+}
+
 .matrix-cell.matrix-shade-column {
-    box-shadow: -$padding 0 0 0 var(--port-color, #{$input-background-color});
+    box-shadow: (-$padding - $padding-xxs) 0 0 0 var(--port-tint);
 }
 
 .matrix-cell.matrix-shade-row {
-    box-shadow: 0 (-$padding) 0 0 var(--port-color, #{$input-background-color});
+    box-shadow: 0 (-$padding - $padding-xxs) 0 0 var(--port-tint);
 }
 
 .matrix-cell.matrix-shade-column.matrix-shade-row {
     box-shadow:
-        -$padding 0 0 0 var(--port-color, #{$input-background-color}),
-        0 (-$padding) 0 0 var(--port-color, #{$input-background-color}),
-        -$padding (-$padding) 0 0 var(--port-color, #{$input-background-color});
+        (-$padding - $padding-xxs) 0 0 0 var(--port-tint),
+        0 (-$padding - $padding-xxs) 0 0 var(--port-tint),
+        (-$padding - $padding-xxs) (-$padding - $padding-xxs) 0 0 var(--port-tint);
 }
 
 .link-toggle {

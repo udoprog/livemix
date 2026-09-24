@@ -185,8 +185,9 @@
 
 .rta-empty {
     @include center;
+    @include empty-note;
+
     height: 100%;
-    color: $plot-rule-color;
 }
 
 .rta-sources {
@@ -198,7 +199,7 @@
 }
 
 .rta-sources-empty {
-    color: $hint-color;
+    @include empty-note;
 }
 
 .rta-source {

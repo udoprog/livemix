@@ -67,6 +67,18 @@
 
 .entity-actions {
     justify-content: flex-end;
+
+    .segmented {
+        gap: $padding-xs;
+    }
+
+    :is(.btn, toggle.btn):not(.value-select) {
+        @include quiet-press;
+    }
+
+    .btn-danger:hover {
+        color: $danger-color;
+    }
 }
 
 .entity-ghost {
@@ -82,8 +94,8 @@
     grid-column: 1 / -1;
     min-width: 0;
     padding-block: $padding-sm;
-    color: $hint-color;
-    font-size: $text-sm;
+
+    @include empty-note;
 }
 
 .entity-heading {
@@ -126,6 +138,21 @@
     @include truncate;
 }
 
+.controller-dot {
+    justify-self: center;
+    width: 10px;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--port-color, #{$hint-color});
+}
+
+.controller-protocol {
+    justify-self: end;
+    color: $hint-color;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
 .entity-row > .controller-name {
     justify-self: start;
     max-width: 100%;
@@ -135,10 +162,17 @@
     grid-column: 1 / -1;
     flex-direction: column;
     align-items: stretch;
+    gap: $padding-xs;
     margin-top: -$padding-sm;
 
     > line-meter {
         width: auto;
+        height: 3px;
+        border-radius: 2px;
+
+        > .cover {
+            background: $sunken-color;
+        }
     }
 }
 

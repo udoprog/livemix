@@ -33,28 +33,6 @@
     min-height: 0;
     overflow: visible;
     list-style: none;
-
-    menu.page-menu {
-        padding: 0;
-        background: transparent;
-        box-shadow: none;
-    }
-
-    menu-item.menu-choice {
-        min-height: $soft-control-height;
-        border-radius: $border-radius-lg;
-        color: $hint-color;
-
-        &:hover {
-            color: $text-color;
-        }
-
-        &.active {
-            @include soft-lit;
-
-            font-weight: 500;
-        }
-    }
 }
 
 .settings-page-select {

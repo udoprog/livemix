@@ -8,8 +8,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    ColorSelect, ConfigTarget, Confirm, ControllerMenu, EntityTable, FilterBar, LineMeter, Meter,
-    ProtocolSelect, SampleSource, Toggle, form,
+    ConfigTarget, Confirm, ControllerMenu, EntityTable, FilterBar, LineMeter, Meter, SampleSource,
+    Toggle, form,
 };
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
@@ -348,10 +348,6 @@ pub(crate) enum Msg {
     Narrow(Option<ControllerId>),
     ArmRemove(Option<ControllerId>),
     Remove(ControllerId),
-    Recolor(ControllerId, Style),
-    Share(ControllerId, bool),
-    SetProtocol(ControllerId, MidiProtocol),
-    SetFeedback(ControllerId, bool),
     Drag(Option<ControllerId>),
     DragOver(Option<ControllerId>),
     DropOn(ControllerId),
@@ -458,18 +454,10 @@ impl Component for Controllers {
                 remove(&self.global, id);
                 true
             }
-            Msg::Recolor(id, style) => {
-                let band = set_color(&self.global, id, style.color);
-                let text = set_text_color(&self.global, id, style.text_color);
-                band || text
-            }
-            Msg::Share(id, advertise) => set_advertise(&self.global, id, advertise),
             Msg::ArmRemove(armed) => {
                 self.confirm_remove = armed;
                 true
             }
-            Msg::SetProtocol(id, protocol) => set_protocol(&self.global, id, protocol),
-            Msg::SetFeedback(id, feedback) => set_feedback(&self.global, id, feedback),
             Msg::Drag(id) => {
                 self.dragging = id;
 
@@ -735,9 +723,6 @@ impl Controllers {
     fn row(&self, ctx: &Context<Self>, id: ControllerId, held: &Controller) -> Html {
         let link = ctx.link();
 
-        let feedback = held.feedback;
-        let advertise = held.advertise;
-
         let armed = self.confirm_remove == Some(id);
         let anchor = self.remove_anchor.clone();
         let narrowed = ctx.props().only == Some(id);
@@ -814,11 +799,7 @@ impl Controllers {
                 >
                     <icon name="bars-3" />
                 </span>
-                <ColorSelect
-                    style={held.style()}
-                    auto={Style::seeded(id.get())}
-                    title={self.l10n.text("controllers-color")}
-                    onchange={link.callback(move |style| Msg::Recolor(id, style))} />
+                <span class="controller-dot" aria-hidden="true" />
                 <ControllerName
                     controller={id}
                     test="controller-name"
@@ -828,10 +809,9 @@ impl Controllers {
                         Msg::Narrow((!narrowed).then_some(id))
                     })}
                 />
-                <ProtocolSelect
-                    value={held.protocol}
-                    test="controller-protocol"
-                    onchange={link.callback(move |protocol| Msg::SetProtocol(id, protocol))} />
+                <span class="controller-protocol" data-test="controller-protocol">
+                    {self.l10n.text(protocol_key(held.protocol))}
+                </span>
                 <div class="actions entity-actions">
                     <div class="segmented">
                         if let Some(control) = side(&self.global, id, Direction::Input) {
@@ -841,26 +821,6 @@ impl Controllers {
                                 RoutingKind::Control(Direction::Input),
                                 "controller-wire-in",
                             )}
-                            <button
-                                type="button"
-                                class="btn"
-                                data-test="controller-wire-in"
-                                title={self.l10n.text("controllers-set-control-device")}
-                                onclick={
-                                    let open_windows = self.open_windows.clone();
-                                    Callback::from(move |_: MouseEvent| {
-                                        open_windows.show_routing(RoutingFilter::wiring(
-                                            RoutingAxis::To,
-                                            RoutingEnd::port(control),
-                                            RoutingKind::Control(Direction::Input),
-                                            &[RoutingKind::Devices],
-                                            Some(RoutingSignal::Midi),
-                                        ));
-                                    })
-                                }
-                            >
-                                <icon name="arrow-right-end-on-rectangle" />
-                            </button>
                         }
 
                         if let Some(feedback) = side(&self.global, id, Direction::Output) {
@@ -870,26 +830,6 @@ impl Controllers {
                                 RoutingKind::Control(Direction::Output),
                                 "controller-wire-out",
                             )}
-                            <button
-                                type="button"
-                                class="btn"
-                                data-test="controller-wire-out"
-                                title={self.l10n.text("controllers-set-feedback-device")}
-                                onclick={
-                                    let open_windows = self.open_windows.clone();
-                                    Callback::from(move |_: MouseEvent| {
-                                        open_windows.show_routing(RoutingFilter::wiring(
-                                            RoutingAxis::From,
-                                            RoutingEnd::port(feedback),
-                                            RoutingKind::Control(Direction::Output),
-                                            &[RoutingKind::Devices],
-                                            Some(RoutingSignal::Midi),
-                                        ));
-                                    })
-                                }
-                            >
-                                <icon name="arrow-right-start-on-rectangle" />
-                            </button>
                         }
                     </div>
                     <button
@@ -916,33 +856,6 @@ impl Controllers {
                     >
                         <icon name="cog-6-tooth" />
                     </button>
-                    <div class="segmented">
-                    <Toggle
-                        class={classes!("btn", held.feedback.then_some("btn-primary"))}
-                        test="controller-feedback"
-                        pressed={held.feedback}
-                        title={match held.feedback {
-                            true => self.l10n.text("controllers-feedback-on"),
-                            false => self.l10n.text("controllers-feedback-off"),
-                        }}
-                        onclick={link.callback(move |_: MouseEvent| {
-                            Msg::SetFeedback(id, !feedback)
-                        })}
-                    >
-                        <icon name="arrow-uturn-left" />
-                    </Toggle>
-                    <Toggle
-                        class={classes!("btn", held.advertise.then_some("btn-primary"))}
-                        test="controller-share"
-                        pressed={held.advertise}
-                        title={self.l10n.text("controllers-share-hint")}
-                        onclick={link.callback(move |_: MouseEvent| {
-                            Msg::Share(id, !advertise)
-                        })}
-                    >
-                        <icon name="globe-alt" />
-                    </Toggle>
-                    </div>
                     <button
                         ref={anchor}
                         type="button"

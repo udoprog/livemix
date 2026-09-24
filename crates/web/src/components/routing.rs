@@ -2772,6 +2772,7 @@ impl Routing {
                 onkeydown={press()}
             >
                 <InlineToggle
+                    class="run-effect-power"
                     test="routing-power"
                     control={engaged.to_string()}
                     pressed={enabled}

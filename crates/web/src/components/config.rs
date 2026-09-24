@@ -13,8 +13,8 @@ use crate::components::{
     BarHost, Block, Boundary, Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas,
     FIRST_VIEW, Feeding, Flow, Format, KindSelect, LayoutEditor, MidiFormat, MismatchPolicy,
     MixView, NameField, Note, Number, NumberField, Point, ProtocolSelect, RelatedItem,
-    RelatedToolbar, SampleSource, Select, StripKey, StripLayoutConfig, TapSelect, TemplateView,
-    Toggle, TrackPlayback, Wired, boundary_widths, capture_offers, channel_name,
+    RelatedToolbar, SampleSource, Select, StripKey, StripLayoutConfig, Switch, TapSelect,
+    TemplateView, Toggle, TrackPlayback, Wired, boundary_widths, capture_offers, channel_name,
     channel_short_name, controllers, form, nodes, player_feed_past_tap, point_has_audio, strip,
     strip_source_name,
 };
@@ -1020,21 +1020,11 @@ impl Component for Config {
                 "config-feedback",
                 self.l10n.text("config-feedback-hint"),
                 html! {
-                    <Toggle
-                        active={feedback}
-                        pressed={feedback}
+                    <Switch
+                        on={feedback}
                         test="config-feedback"
-                        onclick={ctx.link().callback(move |_: MouseEvent| {
-                            Msg::SetFeedback(!feedback)
-                        })}
-                    >
-                        <icon name={if feedback { "arrow-uturn-left" } else { "no-symbol" }} />
-                        <span>{self.l10n.text(if feedback {
-                            "config-feedback-on"
-                        } else {
-                            "config-feedback-off"
-                        })}</span>
-                    </Toggle>
+                        onchange={ctx.link().callback(Msg::SetFeedback)}
+                    />
                 },
                 ctx.link().callback(|()| Msg::SetFeedback(false)),
             );
@@ -1045,21 +1035,11 @@ impl Component for Config {
                 "config-advertise",
                 self.l10n.text("config-advertise-hint"),
                 html! {
-                    <Toggle
-                        active={advertise}
-                        pressed={advertise}
+                    <Switch
+                        on={advertise}
                         test="config-advertise"
-                        onclick={ctx.link().callback(move |_: MouseEvent| {
-                            Msg::SetAdvertise(!advertise)
-                        })}
-                    >
-                        <icon name={if advertise { "globe-alt" } else { "no-symbol" }} />
-                        <span>{self.l10n.text(if advertise {
-                            "config-advertise-on"
-                        } else {
-                            "config-advertise-off"
-                        })}</span>
-                    </Toggle>
+                        onchange={ctx.link().callback(Msg::SetAdvertise)}
+                    />
                 },
                 ctx.link().callback(|()| Msg::SetAdvertise(false)),
             );

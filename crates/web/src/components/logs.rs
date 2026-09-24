@@ -10,11 +10,11 @@ use yew::prelude::*;
 use api::ConfigKey;
 
 use crate::Global;
-use crate::components::{Choice, Note, Select, TextInput, Toggle};
+use crate::components::{BarHost, Note, RelatedItem, RelatedToolbar, TextInput};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::Ticker;
+use crate::ui::{ContextMenu, MenuRow, Ticker};
 
 /// How often the tail is asked for, in milliseconds.
 const POLL_MS: i32 = 1_000;
@@ -35,6 +35,7 @@ pub(crate) enum Msg {
     LevelChanged,
     SetSearch(String),
     SetFollow(bool),
+    LevelMenu(bool),
     Scrolled,
     OpenFolder,
 }
@@ -45,6 +46,8 @@ pub(crate) struct Props {
     /// asked -- see [`crate::ui::WindowKind::Logs`].
     #[prop_or_default]
     pub(crate) jump: Option<(u64, u64)>,
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
 }
 
 pub(crate) struct Logs {
@@ -60,6 +63,8 @@ pub(crate) struct Logs {
     missed: u64,
     search: String,
     follow: bool,
+    level_menu: bool,
+    level_anchor: NodeRef,
     list: NodeRef,
     scroll: bool,
     target: NodeRef,
@@ -112,6 +117,8 @@ impl Component for Logs {
             missed: 0,
             search: String::new(),
             follow: !jumping,
+            level_menu: false,
+            level_anchor: NodeRef::default(),
             list: NodeRef::default(),
             scroll: false,
             target: NodeRef::default(),
@@ -215,6 +222,14 @@ impl Component for Logs {
                 self.scroll = follow;
                 true
             }
+            Msg::LevelMenu(open) => {
+                if self.level_menu == open {
+                    return false;
+                }
+
+                self.level_menu = open;
+                true
+            }
             Msg::Scrolled => {
                 let follow = self.at_bottom();
 
@@ -316,11 +331,6 @@ impl Component for Logs {
                 .collect()
         };
 
-        let levels = api::LogLevel::ALL
-            .into_iter()
-            .map(|level| Choice::new(level, self.l10n.text(level_key(level))).key(level.key()))
-            .collect::<Vec<_>>();
-
         let cost = (level > api::LogLevel::Info).then(|| {
             html! {
                 <Note
@@ -333,16 +343,9 @@ impl Component for Logs {
 
         html! {
             <column class="logs-page">
-                <div class="logs-bar">
-                    <Select<api::LogLevel>
-                        current={level}
-                        options={levels}
-                        prompt={self.l10n.text("logs-level")}
-                        help={self.l10n.text("logs-level-hint")}
-                        test="logs-level"
-                        onchange={link.callback(Msg::SetLevel)}
-                    />
+                {self.command_bar(ctx, level)}
 
+                <div class="logs-bar">
                     <TextInput
                         value={self.search.clone()}
                         placeholder={self.l10n.text("logs-search")}
@@ -351,26 +354,6 @@ impl Component for Logs {
                         oninput={link.callback(Msg::SetSearch)}
                         onreset={link.callback(|()| Msg::SetSearch(String::new()))}
                     />
-
-                    <Toggle
-                        class="toggle-bar"
-                        active={self.follow}
-                        pressed={self.follow}
-                        test="logs-follow"
-                        title={self.l10n.text("logs-follow-hint")}
-                        onclick={link.callback({
-                            let follow = self.follow;
-                            move |_: MouseEvent| Msg::SetFollow(!follow)
-                        })}
-                    >
-                        <icon
-                            name={if self.follow { "pause" } else { "play" }}
-                            class="toggle-glyph"
-                        />
-                        <span>{self.l10n.text("logs-follow")}</span>
-                    </Toggle>
-
-                    {self.folder(ctx)}
                 </div>
 
                 {cost}
@@ -478,22 +461,87 @@ impl Logs {
         }
     }
 
-    /// The path the files are at, and the button that opens it there.
-    fn folder(&self, ctx: &Context<Self>) -> Html {
-        let Some(path) = self.global.server().borrow().logs.clone() else {
-            return Html::default();
-        };
+    /// **The window's own band.** The level the server logs at, whether the
+    /// list keeps to its newest line, and where the files are on disk.
+    fn command_bar(&self, ctx: &Context<Self>, level: api::LogLevel) -> Html {
+        let link = ctx.link();
+        let follow = self.follow;
+
+        let mut items = vec![
+            RelatedItem {
+                test: "logs-level",
+                icon: "funnel",
+                tooltip: self.l10n.text("logs-level-hint"),
+                label: Some(self.l10n.text(level_key(level))),
+                opens: true,
+                node_ref: self.level_anchor.clone(),
+                onpress: link.callback(|_: MouseEvent| Msg::LevelMenu(true)),
+                ..Default::default()
+            },
+            RelatedItem {
+                test: "logs-follow",
+                icon: if follow { "pause" } else { "play" },
+                tooltip: self.l10n.text("logs-follow-hint"),
+                label: Some(self.l10n.text("logs-follow")),
+                pressed: Some(follow),
+                onpress: link.callback(move |_: MouseEvent| Msg::SetFollow(!follow)),
+                ..Default::default()
+            },
+        ];
+
+        if let Some(path) = self.global.server().borrow().logs.clone() {
+            items.push(RelatedItem {
+                test: "logs-folder",
+                icon: "folder-open",
+                tooltip: AttrValue::from(format!("{}\n{path}", self.l10n.text("logs-folder-hint"))),
+                onpress: link.callback(|_: MouseEvent| Msg::OpenFolder),
+                ..Default::default()
+            });
+        }
 
         html! {
-            <button
-                type="button"
-                class="btn"
-                data-test="logs-folder"
-                title={format!("{}\n{path}", self.l10n.text("logs-folder-hint"))}
-                onclick={ctx.link().callback(|_: MouseEvent| Msg::OpenFolder)}
+            <>
+                <RelatedToolbar
+                    label={self.l10n.text("logs-level")}
+                    host={ctx.props().menus.clone()}
+                    {items}
+                />
+                {self.level_menu(ctx, level)}
+            </>
+        }
+    }
+
+    /// The levels the server can log at, one of them chosen.
+    fn level_menu(&self, ctx: &Context<Self>, current: api::LogLevel) -> Html {
+        if !self.level_menu {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+
+        let rows = api::LogLevel::ALL.into_iter().map(|level| {
+            MenuRow::new(
+                "logs-level-option",
+                "funnel",
+                self.l10n.text(level_key(level)),
+                self.l10n.text(level_key(level)),
+                link.batch_callback(move |_: MouseEvent| {
+                    vec![Msg::LevelMenu(false), Msg::SetLevel(level)]
+                }),
+            )
+            .choice(level == current)
+            .render()
+        });
+
+        html! {
+            <ContextMenu
+                icon="funnel"
+                prompt={self.l10n.text("logs-level")}
+                anchor={self.level_anchor.clone()}
+                on_close={link.callback(|()| Msg::LevelMenu(false))}
             >
-                <icon name="folder-open" />
-            </button>
+                <menu-group>{ for rows }</menu-group>
+            </ContextMenu>
         }
     }
 

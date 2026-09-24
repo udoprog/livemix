@@ -2,7 +2,7 @@
 @use 'variables' as *;
 
 .config-empty {
-    color: $hint-color;
+    @include empty-page;
 }
 
 .related-toolbar {

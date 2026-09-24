@@ -18,10 +18,8 @@
 .expander-title {
     flex: 0 0 auto;
     min-width: 0;
-    color: $heading-color;
-    font-weight: bold;
-    font-size: $text-sm;
 
+    @include section-label;
     @include helped;
 }
 
@@ -31,16 +29,18 @@
     @include truncate;
     text-align: end;
     color: $hint-color;
-    font-size: $text-sm;
+    font-size: 12px;
 }
 
 .expander-head:not(:has(> .expander-summary)) > .expander-title {
     flex: 1 1 auto;
 }
 
-.expander-toggle {
+.btn.expander-toggle {
     flex: 0 0 auto;
     padding: 0 $padding-sm;
+
+    @include quiet-press;
 }
 
 icon.expander-toggle-icon {

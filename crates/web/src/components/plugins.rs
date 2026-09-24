@@ -13,9 +13,9 @@ use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
-    Channel, Choice, ControlAddress, InlineToggle, LinkToggle, PluginOutsWatch, RelatedItem,
-    RelatedToolbar, SampleSource, Select, Slider, Switch, TapSelect, TextInput, Toggle, ValueField,
-    channel_side, form, plugin_curve, row_with,
+    BarHost, Channel, Choice, ControlAddress, InlineToggle, LinkToggle, PluginOutsWatch,
+    RelatedItem, RelatedToolbar, SampleSource, Select, Slider, Switch, TapSelect, TextInput,
+    Toggle, ValueField, channel_side, form, plugin_curve, row_with,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -110,6 +110,8 @@ pub(crate) struct Props {
     pub(crate) section: Option<Section>,
     #[prop_or_default]
     pub(crate) onsection: Callback<Option<Section>>,
+    #[prop_or_default]
+    pub(crate) menus: BarHost,
 }
 
 pub(crate) struct Plugins {
@@ -431,9 +433,9 @@ impl Component for Plugins {
     }
 
     /// The window is a grid of one column; the toolbar row only exists when
-    /// there is a toolbar to put in it, so a missing or empty
-    /// [`RelatedToolbar`] does not leave the editor stretched into a row
-    /// meant for a row above it.
+    /// [`RelatedToolbar`] draws a band of its own, so an empty toolbar or one
+    /// portalled into the window's chrome does not leave the editor stretched
+    /// into a row meant for a row above it.
     fn view(&self, ctx: &Context<Self>) -> Html {
         let host = ctx.props().host;
         let selected = self.editing(ctx, host);
@@ -441,7 +443,8 @@ impl Component for Plugins {
             .as_ref()
             .map(|plugin| self.related(host, plugin.id))
             .unwrap_or_default();
-        let has_related = !related.is_empty();
+        let menus = ctx.props().menus.clone();
+        let has_related = !related.is_empty() && matches!(menus, BarHost::Own);
 
         html! {
             <div
@@ -453,6 +456,7 @@ impl Component for Plugins {
                         <>
                             <RelatedToolbar
                                 label={self.l10n.text("config-related-label")}
+                                host={menus}
                                 items={related}
                             />
                             {self.editor(ctx, plugin)}
@@ -705,8 +709,7 @@ impl Plugins {
             }
         };
 
-        let heading = (!matches!(plugin.kind, PluginKind::Eq))
-            .then(|| form::heading(&self.l10n, "fx-parameters", None));
+        let heading = form::heading(&self.l10n, "fx-parameters", None);
 
         html! {
             <column class="plugin-editor" data-test="plugin-editor">
@@ -1297,7 +1300,7 @@ impl Plugins {
             let onclick = link.callback(move |_: MouseEvent| Msg::AddBand(id, None));
 
             html! {
-                <button type="button" class="chip chip-dashed" {onclick} title={self.l10n.text("eq-add-band")}>
+                <button type="button" class="eq-add" {onclick} title={self.l10n.text("eq-add-band")}>
                     <icon name="plus" />
                 </button>
             }
@@ -1326,8 +1329,6 @@ impl Plugins {
 
         let output = eq_ui::param(eq::OUTPUT_GAIN);
 
-        let chips = sections.chain(add);
-
         html! {
             <>
                 <div class="form-wide">
@@ -1344,7 +1345,10 @@ impl Plugins {
                 />
                 </div>
 
-                {row_with("wrap gap-sm form-wide", chips)}
+                <row class="gap-sm form-wide">
+                    <row class="wrap eq-sections">{ for sections }</row>
+                    {add}
+                </row>
 
                 <header class="eq-section-head form-wide">
                     <button
@@ -1525,7 +1529,8 @@ impl Plugins {
         let beside = row_with("center", extra.beside);
 
         let value = match param.unit {
-            Unit::Bool | Unit::Choice(..) => html! {
+            Unit::Bool => html! { <span class="plugin-param-value" /> },
+            Unit::Choice(..) => html! {
                 <span class="plugin-param-value">{printed}</span>
             },
             _ => html! {

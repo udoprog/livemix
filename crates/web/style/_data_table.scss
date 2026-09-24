@@ -57,8 +57,7 @@
 }
 
 .data-empty {
-    color: $hint-color;
-    font-size: $text-sm;
+    @include empty-note;
 }
 
 .data-table.actionable {
@@ -95,12 +94,13 @@
     gap: $text-gap-sm;
     grid-column: 1 / -1;
     min-width: 0;
-    padding: $padding-xs $padding-sm;
+    padding: $padding-sm $padding;
     border: 0;
-    border-radius: $border-radius-sm;
+    border-radius: $border-radius-lg;
     background: transparent;
     color: $text-color;
-    font-size: inherit;
+    font: inherit;
+    font-size: $font-size-menu;
     text-align: left;
     cursor: pointer;
 
@@ -124,7 +124,7 @@
     flex: 1;
     min-width: 0;
     @include truncate;
-    font-weight: bold;
+    font-weight: 500;
     color: $heading-color;
 }
 
@@ -132,7 +132,7 @@
     flex: none;
     color: $hint-color;
     font-family: $monospace-font;
-    font-size: $text-sm;
+    font-size: 12px;
 }
 
 .data-open.revealed .data-open-name {

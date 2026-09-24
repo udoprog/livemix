@@ -1155,26 +1155,29 @@ impl Component for Rta {
             })
             .collect::<Html>();
 
-            let freq_labels = freqs.iter().map(|&f| {
-                let x = x_of(f);
+            let freq_labels = freqs
+                .iter()
+                .filter(|&&f| !(bars_shown && f == 0.0))
+                .map(|&f| {
+                    let x = x_of(f);
 
-                let edge = if f == 0.0 {
-                    Some("rta-frequency-label-start")
-                } else if x / VB_W >= LABEL_EDGE_FRACTION {
-                    Some("rta-frequency-label-end")
-                } else {
-                    None
-                };
+                    let edge = if f == 0.0 {
+                        Some("rta-frequency-label-start")
+                    } else if x / VB_W >= LABEL_EDGE_FRACTION {
+                        Some("rta-frequency-label-end")
+                    } else {
+                        None
+                    };
 
-                html! {
-                    <span
-                        class={classes!("rta-axis-label", "rta-frequency-label", edge)}
-                        style={format!("left: {}%", x / VB_W * 100.0)}
-                    >
-                        {fmt_freq(f)}
-                    </span>
-                }
-            });
+                    html! {
+                        <span
+                            class={classes!("rta-axis-label", "rta-frequency-label", edge)}
+                            style={format!("left: {}%", x / VB_W * 100.0)}
+                        >
+                            {fmt_freq(f)}
+                        </span>
+                    }
+                });
 
             let gap = VB_W / bands.len().max(1) as f64 * 0.14;
 

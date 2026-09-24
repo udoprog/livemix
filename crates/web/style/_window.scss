@@ -334,6 +334,10 @@ $resize-cursors: (
         &:hover {
             background: $raised-high-color !important;
         }
+
+        &[aria-pressed='true'] {
+            @include soft-lit;
+        }
     }
 
     .related-labelled {

@@ -145,7 +145,7 @@ input[type='range']::-moz-range-thumb {
     &.input-rule {
         flex: 1;
         font-family: $monospace-font;
-        font-size: $text-sm;
+        font-size: $font-size-menu;
     }
 
     &.invalid {
@@ -160,6 +160,9 @@ input[type='range']::-moz-range-thumb {
 .input-text.value-field {
     min-width: $reading-width;
     height: $slider-height;
+    border-radius: $border-radius-lg;
+    background-color: $raised-color;
+    box-shadow: none;
     padding: 0 $padding-sm;
     text-align: right;
     font-variant-numeric: tabular-nums;
@@ -206,7 +209,7 @@ input[type='range']::-moz-range-thumb {
     gap: ($padding + $padding-xs) ($padding-xl + $padding);
     font-size: $font-size-form;
 
-    .input-text,
+    .input-text:not(.value-field),
     .btn.value-select {
         @include soft-field;
     }

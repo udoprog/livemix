@@ -9,17 +9,23 @@
 .logs-bar {
     @include toolbar;
 
-    > .btn.value-select {
-        flex: 0 0 auto;
-        width: 9em;
-    }
-
     > .segmented {
         flex: 1 1 auto;
+        gap: $padding-xs;
         min-width: 0;
 
         > .input-text {
             min-width: 0;
+
+            @include soft-field;
+
+            border-radius: $border-radius-lg 0 0 $border-radius-lg;
+        }
+
+        > .btn {
+            @include soft-field;
+
+            border-radius: 0 $border-radius-lg $border-radius-lg 0;
         }
     }
 }
@@ -30,18 +36,13 @@
     overflow: auto;
 
     background: $sunken-color;
-    border-radius: $border-radius;
+    border-radius: $border-radius-lg;
     padding: $padding-sm;
-
-    @include ring($border-color);
 }
 
 .log-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: $padding-xs $padding;
-    padding: $padding-xs $padding-sm;
+    padding: $padding-xs + 1px $padding;
+    line-height: 1.5;
     border-radius: $border-radius-sm;
 
     font-family: $monospace-font;
@@ -50,6 +51,14 @@
 
     &:nth-child(even) {
         background: $hover-color;
+    }
+
+    > span {
+        margin-right: $padding;
+    }
+
+    > .log-message {
+        margin-right: 0;
     }
 }
 
@@ -60,14 +69,11 @@
 
 .log-level {
     text-transform: uppercase;
-    font-size: $text-sm;
+    font-size: 0.9em;
     font-weight: bold;
     letter-spacing: 0.05em;
     white-space: nowrap;
     color: $hint-color;
-
-    min-width: 4.5em;
-    text-align: right;
 }
 
 .log-line[data-level='error'] > .log-level {
@@ -86,15 +92,11 @@
     color: $text-color;
 }
 
-.log-target {
-    color: $hint-color;
-
-    min-width: 0;
+.log-target,
+.log-message {
     overflow-wrap: anywhere;
 }
 
-.log-message {
-    flex: 1 1 14em;
-    min-width: 0;
-    overflow-wrap: anywhere;
+.log-target {
+    color: $hint-color;
 }

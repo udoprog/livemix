@@ -78,12 +78,26 @@ menu.page-menu {
     max-width: none;
     max-height: 100%;
 
-    padding: $padding-xs;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
 
-    background: $sunken-color;
-    border-radius: $border-radius;
+    menu-item.menu-choice {
+        min-height: $soft-control-height;
+        border-radius: $border-radius-lg;
+        font-size: $font-size-menu;
+        color: $hint-color;
 
-    @include ring($border-color);
+        &:hover {
+            color: $text-color;
+        }
+
+        &.active {
+            @include soft-lit;
+
+            font-weight: 500;
+        }
+    }
 }
 
 menu-header {

@@ -76,7 +76,7 @@
 .folder.selected > .folder-heading { background: theme.alpha($primary-color, 10%); }
 .folder.drop-target { @include drop-target($offset: 0, $radius: $border-radius-lg); }
 .folder-items { padding: 0 0 $padding-sm; }
-.folder-empty { margin: 0; padding: $padding-xl; color: $hint-color; font-size: $text-sm; }
+.folder-empty { margin: 0; padding: $padding-xl; @include empty-note; }
 
 .name-editor { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: $padding; min-width: 0; }
 .name-editor-problem { flex-basis: 100%; margin: 0; color: $danger-color; font-size: $text-sm; }
@@ -235,7 +235,7 @@
 .explorer-matches > .btn.explorer-match { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: $padding-xs $padding-lg; width: 100%; text-align: start; }
 .explorer-match-name { font-weight: 500; }
 .explorer-match-path, .explorer-search-empty { color: $hint-color; font-size: 12px; }
-.explorer-search-empty { margin: 0; padding: $padding-sm; }
+.explorer-search-empty { margin: 0; padding: $padding-sm; @include empty-note; }
 @media (max-width: 30rem) { .explorer-nav { flex-wrap: wrap; } .explorer-search { width: 100%; } }
 
 .folder-heading > .folder-glyph { --icon-color: #{$primary-color}; width: 1.1rem; height: 1.1rem; flex-shrink: 0; margin-inline: $padding-lg 0; }

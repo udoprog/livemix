@@ -4,7 +4,8 @@
 @use 'mixins' as *;
 
 .dsp-headroom-value {
-    font-size: $text-xl;
+    font-size: 18px;
+    font-weight: 600;
     line-height: 1;
 }
 
@@ -21,12 +22,10 @@
 
 .dsp-bar {
     position: relative;
-    height: $padding-lg;
+    height: $padding;
     overflow: hidden;
     background: $sunken-deep-color;
     border-radius: $border-radius;
-
-    @include ring($border-color);
 
     &::after {
         content: '';
@@ -65,6 +64,9 @@
 .dsp-chart-label {
     position: absolute;
     right: $padding-sm;
+    padding: 1px $padding-xs;
+    border-radius: $border-radius-sm;
+    background: theme.alpha($plot-background-color, 80%);
     color: $plot-rule-color;
     font-size: $text-sm;
     font-variant-numeric: tabular-nums;
@@ -202,9 +204,11 @@
     gap: $text-gap-sm;
 }
 
-.expander-action {
+.btn.expander-action {
     flex: 0 0 auto;
     padding: 0 $padding-sm;
+
+    @include quiet-press;
 }
 
 icon.expander-action-icon {

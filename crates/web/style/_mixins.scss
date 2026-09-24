@@ -476,8 +476,8 @@ $variants: (
     }
 }
 @mixin port-colour {
-    background-color: var(--port-color, #{$input-background-color});
-    color: var(--port-text-color, inherit);
+    background-color: theme.wash(var(--port-color, #{$input-background-color}), 20%);
+    color: theme.lift(var(--port-color, currentColor), 35%);
 
     icon:where(:not(.primary, .success, .danger, .warning)),
     .tap {
@@ -546,6 +546,33 @@ $variants: (
     letter-spacing: 0.06em;
     font-variant-caps: all-small-caps;
     text-transform: none;
+}
+
+@mixin empty-note {
+    color: $hint-color;
+    font-size: $font-size-menu;
+}
+
+@mixin empty-page {
+    display: grid;
+    place-items: center;
+    margin: 0;
+    padding: $padding-xl;
+    text-align: center;
+
+    @include empty-note;
+}
+
+@mixin quiet-press {
+    border-radius: $border-radius-lg;
+    background: transparent;
+    box-shadow: none;
+    color: $hint-color;
+
+    &:hover {
+        background: $raised-color;
+        color: $text-color;
+    }
 }
 
 @mixin soft-lit {

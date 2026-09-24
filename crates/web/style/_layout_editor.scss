@@ -8,8 +8,7 @@
 }
 
 .layout-empty {
-    color: $hint-color;
-    font-size: $text-sm;
+    @include empty-note;
 }
 
 .layout-row {

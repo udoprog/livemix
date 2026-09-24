@@ -295,20 +295,24 @@ impl Component for Inspector {
                     detail={self.l10n.text("inspector-hint-detail")}
                 />
             },
-            self.filter_row(ctx),
-            form::setting(
-                &self.l10n,
-                "inspector-bookkeeping",
-                "inspector-bookkeeping-hint",
-                html! {
-                    <Switch
-                        on={self.bookkeeping}
-                        onchange={ontoggle}
-                        test="inspector-bookkeeping"
-                    />
-                },
-                None,
-            ),
+            html! {
+                <div class={form::class(false)}>
+                    {self.filter_row(ctx)}
+                    {form::setting(
+                        &self.l10n,
+                        "inspector-bookkeeping",
+                        "inspector-bookkeeping-hint",
+                        html! {
+                            <Switch
+                                on={self.bookkeeping}
+                                onchange={ontoggle}
+                                test="inspector-bookkeeping"
+                            />
+                        },
+                        None,
+                    )}
+                </div>
+            },
             html! { <div class="data-table">{rows}</div> },
         ])
     }

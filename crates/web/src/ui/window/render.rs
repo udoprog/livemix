@@ -236,7 +236,7 @@ impl WindowManager {
                 let section = ui.section;
                 let onsection = self.plugin_section(ctx, WindowKind::Plugin(host, plugin));
                 html! {
-                    <Plugins {host} focus={plugin} {section} {onsection} />
+                    <Plugins {host} focus={plugin} {section} {onsection} menus={self.page_menus(id)} />
                 }
             }
             WindowKind::Config => match self.config_aim() {
@@ -253,7 +253,9 @@ impl WindowManager {
             WindowKind::Dsp => html! {
                 <Dsp view={ui.dsp_view} onview={self.on_dsp_view.clone()} />
             },
-            WindowKind::Logs => html! { <Logs jump={self.open_windows.log_jump_of()} /> },
+            WindowKind::Logs => html! {
+                <Logs jump={self.open_windows.log_jump_of()} menus={self.page_menus(id)} />
+            },
             WindowKind::Keyboard => html! { <Keyboard /> },
             WindowKind::Player => self.player_body(ctx),
             WindowKind::Library => html! { <Library menus={self.page_menus(id)} /> },

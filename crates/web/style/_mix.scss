@@ -79,7 +79,19 @@ strip {
 
     > channel {
         justify-content: safe center;
-        padding: 0 $padding 3px;
+        padding: 0 $padding 5px;
+        border-radius: $border-radius-lg;
+
+        &:hover {
+            background-color: theme.wash(var(--port-color, #{$input-background-color}), 30%);
+        }
+
+        > line-meter {
+            left: 5px;
+            right: 5px;
+            bottom: 3px;
+            border-radius: 2px;
+        }
     }
 
     > channel > span {

@@ -410,12 +410,10 @@ toggle.controller-name-press {
     &.bypassed {
         opacity: 0.5;
     }
+}
 
-    &-dashed {
-        @include dashed-ring($border-color);
-
-        box-shadow: none;
-    }
+.empty-note {
+    @include empty-note;
 }
 
 .status-label {

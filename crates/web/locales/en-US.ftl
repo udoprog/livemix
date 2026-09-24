@@ -1278,12 +1278,8 @@ config-colour-hint = Colour band for this { $noun }. Clear to remove the band.
 config-protocol = Protocol
 config-protocol-hint = Protocol used to read controls and send feedback.
 config-feedback = Feedback
-config-feedback-on = Control and feedback
-config-feedback-off = Control only
 config-feedback-hint = Send mixer values back to motorised faders and button lights. Enabling this adds a feedback output.
 config-advertise = Sharing
-config-advertise-on = Shared with peers
-config-advertise-off = This machine only
 config-advertise-hint = Make this controller available to connected peers for mapping.
 config-controller-connections = Connections
 config-controller-control = Control from
@@ -1739,7 +1735,6 @@ controllers-none-remote = No shared controllers available.
 # renamed where everything else about it is set, and named here only to be
 # picked out and gone to.
 controllers-narrow-hint = Show this controller on its own. Press again to show all of them.
-controllers-color = Controller colour
 # The menu a controller opens wherever it is named: the controllers page, the
 # mappings window's group headings, and the traffic window's list and log. Every
 # row is somewhere to go, and what changes a controller is changed there. Named
@@ -1762,14 +1757,8 @@ controller-menu-raw = Stored settings
 controller-menu-raw-control = Stored: control port
 controller-menu-raw-feedback = Stored: feedback port
 controller-menu-open = Open this controller's menu
-controllers-share-hint = Make this controller available to connected peers.
 controllers-mappings-hint = Show what answers to this controller, in the Mappings window.
 controllers-config-hint = Edit this controller's settings
-# The two presses that open the matrix with one of a controller's ports already
-# pinned, so the only thing left to pick is the device on the other axis. Named
-# for what the reader is setting, not for which way the desk hears it.
-controllers-set-control-device = Set control device
-controllers-set-feedback-device = Set feedback device
 controllers-device-failed = The device refused this connection. Open the matrix to try another device or connection.
 controllers-device-absent = Device not connected. Plug it back in, or open the matrix to pick another device.
 controllers-remove-hint = Remove this controller and its ports
@@ -1777,8 +1766,6 @@ controllers-remove = Remove
 controllers-remove-prompt = Remove this controller?
 controllers-remove-cost = This removes its ports. Its { $mappings } mappings need a replacement controller in Mappings.
 controllers-reorder-hint = Drag to reorder
-controllers-feedback-on = Feedback enabled
-controllers-feedback-off = Feedback disabled
 controllers-from = From { $machine }
 controllers-listen-hint = Add this shared controller for use in local mappings.
 controllers-drive-hint = Send feedback to this controller's motors and lights. Only one machine can send feedback at a time.

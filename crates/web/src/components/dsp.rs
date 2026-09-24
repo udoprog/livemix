@@ -917,7 +917,7 @@ impl Component for Dsp {
                 )}
 
                 if focus.is_empty() {
-                    <span class="form-hint">{l10n.text("dsp-region-empty")}</span>
+                    <span class="empty-note">{l10n.text("dsp-region-empty")}</span>
                 } else {
                     <>
                         {self.section(
