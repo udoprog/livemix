@@ -145,9 +145,10 @@ pub async fn recording_and_solo_share_a_readable_attention_cadence(
     driver.wait_count(&format!("{RECORD}.capturing"), 0).await?;
     ensure!(record.css("animation-name").await? == armed);
     driver
-        .wait_until("the record button's opacity to return after capture", async || {
-            Ok(record.css("opacity").await? == "1")
-        })
+        .wait_until(
+            "the record button's opacity to return after capture",
+            async || Ok(record.css("opacity").await? == "1"),
+        )
         .await?;
     ensure!(record.css("opacity").await? == "1");
     record.click().await?;
