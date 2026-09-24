@@ -3433,25 +3433,15 @@ impl Component for Library {
             }
         });
         let shown_pending = self.pending_imports.iter().collect::<Vec<_>>();
+        // The selection bar stands below the list: a row's first press brings
+        // it up, and above the list it would move the row out from under a
+        // double-click's second press.
         html! {
             <column class={classes!("library-page", self.narrow.then_some("narrow"))} ref={self.root.clone()}>
                 {self.command_bar(ctx)}
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
                 <ExplorerNav test="library" onimport={link.callback(|(files, folder)| Msg::ImportFiles(files, folder))} carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: if recording.name.is_empty() { recording.file.clone() } else { recording.name.clone() }, search: format!("{} {}", recording.name, recording.file), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
-                if !self.showing_removed && !self.selection.is_empty() {
-                    <div class="library-selection" data-test="library-selection" onkeydown={onlistkey.clone()}>
-                        <row>
-                            <span class="fill" data-test="library-selection-count" role="status">{self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))}</span>
-                            <button ref={self.selection_remove.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="library-remove-selected" title={self.l10n.text("library-selection-remove-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
-                                <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("library-remove")}</span>
-                            </button>
-                            <button ref={self.selection_delete.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="library-delete-selected" title={self.l10n.text("library-selection-delete-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmDeleteSelected)}>
-                                <icon name="x-circle" aria-hidden="true" /><span>{self.l10n.text("library-delete")}</span>
-                            </button>
-                        </row>
-                    </div>
-                }
                 <div class="library-list">
                     if let Some(problem) = &self.import_problem {
                         <div class="library-import-alert">
@@ -3464,7 +3454,7 @@ impl Component for Library {
                             <span>{self.l10n.text("library-move-problem-summary")}{" "}{problem.clone()}</span>
                         </div>
                     }
-                    <div class="library-browser" data-test="library-table" data-rows="" onkeydown={onlistkey}>
+                    <div class="library-browser" data-test="library-table" data-rows="" onkeydown={onlistkey.clone()}>
                         if self.showing_removed {
                             <LibraryRemoved
                                 onback={link.callback(|()| Msg::ShowRemoved(false))}
@@ -3488,6 +3478,19 @@ impl Component for Library {
                         }
                     </div>
                 </div>
+                if !self.showing_removed && !self.selection.is_empty() {
+                    <div class="library-selection" data-test="library-selection" onkeydown={onlistkey}>
+                        <row>
+                            <span class="fill" data-test="library-selection-count" role="status">{self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))}</span>
+                            <button ref={self.selection_remove.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="library-remove-selected" title={self.l10n.text("library-selection-remove-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
+                                <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("library-remove")}</span>
+                            </button>
+                            <button ref={self.selection_delete.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="library-delete-selected" title={self.l10n.text("library-selection-delete-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmDeleteSelected)}>
+                                <icon name="x-circle" aria-hidden="true" /><span>{self.l10n.text("library-delete")}</span>
+                            </button>
+                        </row>
+                    </div>
+                }
                 {self.card_menu(ctx)}
                 {self.folder_menu(ctx)}
             </column>

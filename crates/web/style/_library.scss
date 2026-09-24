@@ -37,7 +37,8 @@ $library-bleed: $icon-column - $padding;
 }
 
 .library-selection {
-    margin: 0 (-$library-bleed) ($padding + $padding-xs);
+    flex: none;
+    margin: 0 (-$library-bleed) $padding-sm;
     padding: 3px;
     border-radius: $border-radius-xl;
     background: theme.alpha($primary-color, 14%);
