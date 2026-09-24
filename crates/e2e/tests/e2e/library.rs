@@ -230,6 +230,21 @@ pub async fn file_history_tracks_check_and_repair_while_they_run(
     let wav = session.write_wav("pending-maintenance.wav", 44_100, 131_072)?;
     driver.library_import(&wav.display().to_string()).await?;
     driver.wait_count("[data-test='library-row']", 1).await?;
+
+    // An import builds the waveform, so take it away again: the check has to
+    // find something for the repair to have anything to do.
+    use livemix::Storage;
+
+    let id: api::RecordingId = driver
+        .find_one_by("[data-test='library-row']")
+        .await?
+        .attr("data-recording-id")
+        .await?
+        .parse()?;
+    session
+        .storage()
+        .remove(&livemix::testing::peaks_path(id))?;
+
     driver.expand_library_recordings().await?;
     let file = driver
         .find_one_by("[data-test='library-row']")
@@ -1123,15 +1138,14 @@ pub async fn a_library_recording_shows_check_history(
             .any(|class| class == "success"),
         "a successful history outcome is not visibly classified"
     );
+    // An import builds the recording's waveform, so the check finds nothing
+    // wrong, and the history says so rather than standing an empty line.
     let detail = driver
         .find_one_by("[data-test='library-history-detail']")
         .await?
         .text()
         .await?;
-    assert_eq!(
-        detail,
-        "The waveform preview for this recording is missing or incomplete."
-    );
+    assert_eq!(detail, "No problems found in this recording's audio file.");
     driver.snapshot("library-history-docked").await?;
     for wide in [false, true] {
         if wide {
@@ -1727,27 +1741,20 @@ pub async fn the_library_answers_the_keyboard_like_a_file_manager(
     driver.find_one_by(&row(&ids[0])).await?.focus().await?;
     driver.press_key(Key::Down).await?;
     focused("data-recording-id", &ids[1]).await?;
+    // The folder being shown has no row of its own, so the first thing in
+    // the list is the folder inside it.
     driver.press_key(Key::Home).await?;
-    focused("data-test", "library-select-unfiled").await?;
-    driver.press_key(Key::Down).await?;
     focused("data-test", "library-select-folder").await?;
     driver.press_key(Key::Right).await?;
     driver
         .wait_texts("[data-test='library-path-part']", ["/", "Set two"])
         .await?;
-    driver
-        .find_one_by("[data-test='library-select-folder']")
-        .await?
-        .focus()
-        .await?;
-    driver.press_key(Key::Left).await?;
+    // Inside a folder its heading is not drawn; the way back up is the back
+    // press beside the path.
+    driver.press_nth("[data-test='library-parent']", 0).await?;
     driver
         .wait_texts("[data-test='library-path-part']", ["/"])
         .await?;
-    driver.find_one_by(&row(&ids[0])).await?.focus().await?;
-    driver.press_key(Key::Left).await?;
-    focused("data-test", "library-select-unfiled").await?;
-
     driver.find_one_by(&row(&ids[0])).await?.focus().await?;
     driver.press_key(Key::F2).await?;
     driver
