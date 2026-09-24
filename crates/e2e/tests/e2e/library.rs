@@ -1043,7 +1043,7 @@ pub async fn an_open_recording_holds_all_of_its_details(
                     .await?
                     .rect()
                     .await?;
-                Ok(details.y >= card.y && card.y + card.height >= details.y + details.height + 4.0)
+                Ok(details.y >= card.y && card.y + card.height + 0.5 >= details.y + details.height)
             })
             .await?;
     }

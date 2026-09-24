@@ -189,7 +189,8 @@ async fn add_folder(driver: &TestDriver, inside: &str, name: &str) -> Result<()>
 
 /// **A folder's own +folder makes a folder inside it**, named where it will
 /// stand, and the new one is drawn inside its parent and made inside its
-/// directory. The top folder's makes one inside the root.
+/// directory. The folder being shown draws no heading of its own, so the top
+/// one is made from File's new folder instead.
 #[tracing::instrument(skip_all)]
 pub async fn a_folder_is_made_inside_a_folder_from_its_own_button(
     driver: &mut TestDriver,
@@ -206,7 +207,15 @@ pub async fn a_folder_is_made_inside_a_folder_from_its_own_button(
     driver.press_nth("[data-test='library-refresh']", 0).await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
 
-    add_folder(driver, "", "Drums").await?;
+    driver
+        .library_file_command("[data-test='library-new-folder-action']")
+        .await?;
+    driver
+        .find_one_by("[data-test='library-new-folder']")
+        .await?
+        .send_keys("Drums")
+        .await?;
+    driver.press_key(Key::Enter).await?;
     wait_disk(driver, session, "the top folder's new folder", |disk| {
         disk.is_dir(&takes.join("Drums"))
     })
