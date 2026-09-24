@@ -715,6 +715,7 @@ impl Library {
                 }
                 if let Some(detail) = &entry.detail {
                     <span class="library-history-detail" data-test="library-history-detail">{match detail {
+                        api::RecordingHistoryDetail::Check { issues } if issues.is_empty() => self.l10n.text("library-check-ok").to_string(),
                         api::RecordingHistoryDetail::Check { issues } => issues.iter().map(|issue| self.check_summary(recording, &api::CheckRecordingResponse { operation_id: None, checked: true, refusal: None, repairable: false, needs_rewrite: false, issues: vec![issue.clone()] })).collect::<Vec<_>>().join(" "),
                         api::RecordingHistoryDetail::Repair { file, waveform, accepted_loss_bytes } => {
                             let outcome = format!("{}; {}", self.history_file_outcome(*file), self.history_waveform_outcome(*waveform));
