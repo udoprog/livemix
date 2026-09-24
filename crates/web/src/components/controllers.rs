@@ -336,6 +336,19 @@ pub(crate) fn set_advertise(global: &Global, id: ControllerId, advertise: bool) 
     })
 }
 
+/// The colour a controller's row wears: its own, or the one the desk would
+/// give it where none is stored, which is what the settings' editor offers as
+/// its automatic choice.
+fn worn_style(id: ControllerId, held: &Controller) -> Style {
+    let style = held.style();
+
+    if style.color == api::Color::EMPTY {
+        Style::seeded(id.get())
+    } else {
+        style
+    }
+}
+
 /// What a press on the page asks for.
 pub(crate) enum Msg {
     Changed,
@@ -760,7 +773,7 @@ impl Controllers {
                 )}
                 data-test="controller"
                 data-controller={id.to_string()}
-                style={held.style().port_style()}
+                style={worn_style(id, held).port_style()}
                 key={id.to_string()}
                 ondragover={link.callback(move |e: DragEvent| {
                     e.prevent_default();
