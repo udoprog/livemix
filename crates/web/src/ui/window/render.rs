@@ -248,7 +248,7 @@ impl WindowManager {
                 }
                 None => match self.aim_of(WindowKind::Config, |ui| ui.config_target) {
                     Some(gone) => html! {
-                        <p class="config-empty" data-test="config-gone">
+                        <p class="empty-page" data-test="config-gone">
                             {self.l10n.msg(
                                 "config-gone",
                                 &args([("noun", self.l10n.text(gone.noun()).to_string())]),
@@ -256,7 +256,7 @@ impl WindowManager {
                         </p>
                     },
                     None => html! {
-                        <p class="config-empty">{self.l10n.text("config-empty")}</p>
+                        <p class="empty-page">{self.l10n.text("config-empty")}</p>
                     },
                 },
             },
@@ -316,7 +316,7 @@ impl WindowManager {
                     }
                 }
                 None => html! {
-                    <p class="config-empty">{self.l10n.text("session-empty")}</p>
+                    <p class="empty-page">{self.l10n.text("session-empty")}</p>
                 },
             },
         }

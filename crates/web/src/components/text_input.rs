@@ -105,7 +105,7 @@ pub(crate) fn TextInput(props: &Props) -> Html {
     });
 
     html! {
-        <div class="segmented">
+        <div class="joined">
             <input
                 class="input-text"
                 type="text"

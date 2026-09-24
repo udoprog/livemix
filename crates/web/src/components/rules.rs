@@ -305,7 +305,7 @@ impl Component for Rules {
                 />
                 {self.filter_bar(ctx)}
                 if sections.is_empty() {
-                    <p class="config-empty">{self.l10n.text(nothing)}</p>
+                    <p class="empty-page">{self.l10n.text(nothing)}</p>
                 } else {
                     {for sections}
                 }
@@ -597,7 +597,7 @@ impl Rules {
 
             html! {
                 <Toggle
-                    class="toggle-bar"
+                    class="toggle-bar quiet"
                     title={self.l10n.text("rules-enabled-hint")}
                     test="rule-enabled"
                     active={on}
@@ -611,7 +611,7 @@ impl Rules {
 
         let reapply = html! {
             <button
-                class="btn"
+                class="btn quiet"
                 title={self.l10n.text("rules-reapply-hint")}
                 data-test="rule-reapply"
                 onclick={ctx.link().callback(move |_: MouseEvent| Msg::Reapply(link))}
@@ -624,7 +624,7 @@ impl Rules {
             <column class="rules-rule" key={link.to_string()}>
                 <row class="center">
                     <input
-                        class={classes!("input-text", "input-rule", parsed.is_err().then_some("invalid"))}
+                        class={classes!("input-text", "input-rule", "soft-field", parsed.is_err().then_some("invalid"))}
                         type="text"
                         spellcheck="false"
                         autocapitalize="off"
@@ -639,7 +639,7 @@ impl Rules {
                     {reapply}
 
                     <button
-                        class="btn btn-danger"
+                        class="btn btn-danger quiet"
                         title={self.l10n.text("rules-remove-hint")}
                         data-test="rule-remove"
                         onclick={ctx.link().callback(move |_: MouseEvent| Msg::Remove(id))}

@@ -29,18 +29,16 @@
     @include truncate;
     text-align: end;
     color: $hint-color;
-    font-size: 12px;
+    font-size: $font-size-detail;
 }
 
 .expander-head:not(:has(> .expander-summary)) > .expander-title {
     flex: 1 1 auto;
 }
 
-.btn.expander-toggle {
+.expander-toggle {
     flex: 0 0 auto;
     padding: 0 $padding-sm;
-
-    @include quiet-press;
 }
 
 icon.expander-toggle-icon {

@@ -244,7 +244,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
         html! {
             <column class="help-search gap-sm">
-                <span class="segmented">
+                <span class="joined">
                     <input
                         type="search"
                         class="input-text fill"
@@ -397,7 +397,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
                     <button
                         type="button"
-                        class="btn btn-primary"
+                        class="btn btn-primary soft-field"
                         data-test="help-later"
                         onclick={onclose}
                     >

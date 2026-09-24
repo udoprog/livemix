@@ -107,16 +107,28 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
   small gap and small letters. Strips pass `$fill: true` to share their width.
 - **Section headings and menu labels:** `section-label` (small caps in the hint
   colour). A hairline above a heading separates sections; no underline.
-- **Joined controls** (a field and its button, a picker and its tap): a 2px gap,
-  with only the outer corners rounded.
+- **Joined controls** (a field and its button, a picker and its tap): the
+  `.joined` class, a 2px gap with only the outer corners rounded and soft
+  fields inside. `TextInput` wears it. A lone soft field or button outside a
+  form takes `.soft-field`.
 - **Read-only values** in a narrow form are one key/value row, value
   right-aligned, with a faint divider.
 - **On/off settings** in a narrow form keep the switch on the label's line.
 - **Text sizes:** forms `$font-size-form`, menus and list rows
-  `$font-size-menu`, details and hints 12px.
+  `$font-size-menu`, details and hints `$font-size-detail`, a single leading
+  figure `$font-size-headline`.
 - **Quiet by default:** row actions are icon-only and transparent until
   hovered; secondary actions such as a folder's own buttons appear on hover;
-  destructive text actions turn red only on hover.
+  destructive text actions turn red only on hover. A table row's actions are
+  `.entity-action`; a control-sized quiet press is `.quiet` on a `.btn` or
+  `Toggle`, tinted with `soft-lit` while pressed.
+- **Strip colour:** `port-colour` washes the surface with `$port-tint` of the
+  strip's colour and lifts its text; `port-wash($amount)` gives the same wash
+  at another strength. A meter drawn inside such a band uses `meter-track`,
+  inset `$meter-inset` with a track in the band's own colour.
+- **Empty messages:** `.empty-page` for a window or panel with nothing to show,
+  centred at the top; `.empty-note` for an empty list or section, in place.
+  Both are hint-coloured at `$font-size-menu`.
 - **Selection:** a soft primary tint. Consecutive selected rows merge into one
   block, and a row's check mark toggles just that row.
 - **Alignment:** within a window, boxes share one left and right edge, and the

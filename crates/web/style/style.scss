@@ -251,8 +251,8 @@ h6 {
 .entity-tag {
     @include truncate;
 
-    padding: $padding-xs $padding-sm;
-    border-radius: $border-radius-sm;
+    padding: $padding-xs $padding;
+    border-radius: $border-radius-lg;
     user-select: none;
 
     @include port-colour;
@@ -413,9 +413,44 @@ toggle.controller-name-press {
 }
 
 .empty-note {
+    grid-column: 1 / -1;
     margin: 0;
 
     @include empty-note;
+}
+
+.empty-page {
+    @include empty-page;
+}
+
+.section-label {
+    @include section-label;
+}
+
+.btn.soft-field,
+.input-text.soft-field {
+    @include soft-field;
+}
+
+.btn.quiet,
+toggle.quiet {
+    @include quiet-press;
+}
+
+.joined {
+    gap: $padding-xs;
+
+    > .input-text,
+    > .btn {
+        @include soft-field;
+    }
+
+    > .input-text {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    @include segmented;
 }
 
 .status-label {

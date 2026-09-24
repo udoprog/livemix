@@ -46,33 +46,10 @@ help-overlay {
     flex-wrap: wrap;
     justify-content: flex-end;
 
-    > .btn {
-        padding-inline: $padding-lg;
-
-        @include soft-field;
-    }
 }
 
 .help-search {
     flex: 0 0 auto;
-
-    > .segmented {
-        gap: $padding-xs;
-
-        > .input-text {
-            min-width: 0;
-
-            @include soft-field;
-
-            border-radius: $border-radius-lg 0 0 $border-radius-lg;
-        }
-
-        > .btn {
-            @include soft-field;
-
-            border-radius: 0 $border-radius-lg $border-radius-lg 0;
-        }
-    }
 }
 
 .help-hits {

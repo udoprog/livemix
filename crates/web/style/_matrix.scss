@@ -95,32 +95,17 @@ icon.matrix-kind {
 
 line-meter.run-meter-line {
     position: absolute;
-    inset: auto 0 3px;
+    inset: auto 0 $meter-inset;
     width: auto;
-    border-radius: 2px;
 
-    > .cover {
-        background: theme.wash(var(--port-color, #{$input-background-color}), 10%, $sunken-deep-color);
-    }
-
-    > .peak {
-        opacity: 0.5;
-    }
+    @include meter-track;
 }
 
 .meter.run-meter-column {
     position: absolute;
-    inset: 0 3px 0 auto;
-    border-radius: 2px;
-    overflow: hidden;
+    inset: 0 $meter-inset 0 auto;
 
-    > .meter-cover {
-        background: theme.wash(var(--port-color, #{$input-background-color}), 10%, $sunken-deep-color);
-    }
-
-    > .meter-peak {
-        opacity: 0.5;
-    }
+    @include meter-track;
 }
 
 @keyframes name-drift {
@@ -202,25 +187,26 @@ line-meter.run-meter-line {
     border-radius: $border-radius-xl;
     background: $sunken-color;
 
-    > toggle.matrix-filter {
-        border-radius: $border-radius-lg;
-        background: transparent;
-        box-shadow: none;
-        color: $hint-color;
+}
 
-        &:not(.active) {
-            opacity: 0.6;
+.matrix-filter {
+    border-radius: $border-radius-lg;
+    background: transparent;
+    box-shadow: none;
+    color: $hint-color;
 
-            &:hover {
-                background: $raised-color;
-                color: $text-color;
-            }
-        }
+    &:not(.active) {
+        opacity: 0.6;
 
-        &.active {
+        &:hover {
             background: $raised-color;
             color: $text-color;
         }
+    }
+
+    &.active {
+        background: $raised-color;
+        color: $text-color;
     }
 }
 
@@ -242,11 +228,6 @@ icon.matrix-filter-act-icon {
     font-weight: 500;
     line-height: 1;
     white-space: nowrap;
-}
-
-.matrix-filter-bar .entity-tag {
-    padding: $padding-xs + 1px $padding + $padding-xs;
-    border-radius: $border-radius-lg;
 }
 
 .entity-tag.matrix-filter-effect {
@@ -408,7 +389,7 @@ icon.matrix-filter-effect-icon {
         --effect-tone: #{$danger-color};
 
         &:hover {
-            @include pre-fader-tint(14%);
+            @include pre-fader-tint($fader-tint-soft);
         }
     }
 
@@ -416,13 +397,14 @@ icon.matrix-filter-effect-icon {
         --effect-tone: #{$success-color};
 
         &:hover {
-            @include post-fader-tint(14%);
+            @include post-fader-tint($fader-tint-soft);
         }
     }
 
-    > .run-effect-power icon {
-        --icon-color: #{theme.lift(var(--effect-tone), 20%)};
-    }
+}
+
+.run-effect-power {
+    color: theme.lift(var(--effect-tone), 20%);
 }
 
 .matrix-cell.matrix-axis-cell {
@@ -548,10 +530,6 @@ icon.matrix-filter-effect-icon {
 
 .matrix-cell.matrix-shade run-band {
     background-color: transparent;
-}
-
-.matrix-cell.matrix-shade {
-    --port-tint: #{theme.wash(var(--port-color, #{$input-background-color}), 20%)};
 }
 
 .matrix-cell.matrix-shade-column {

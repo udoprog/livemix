@@ -9,24 +9,8 @@
 .logs-bar {
     @include toolbar;
 
-    > .segmented {
+    > .joined {
         flex: 1 1 auto;
-        gap: $padding-xs;
-        min-width: 0;
-
-        > .input-text {
-            min-width: 0;
-
-            @include soft-field;
-
-            border-radius: $border-radius-lg 0 0 $border-radius-lg;
-        }
-
-        > .btn {
-            @include soft-field;
-
-            border-radius: 0 $border-radius-lg $border-radius-lg 0;
-        }
     }
 }
 
@@ -35,13 +19,11 @@
     min-height: 0;
     overflow: auto;
 
-    background: $sunken-color;
-    border-radius: $border-radius-lg;
-    padding: $padding-sm;
+    @include well;
 }
 
 .log-line {
-    padding: $padding-xs + 1px $padding;
+    padding: $padding-xs $padding;
     line-height: 1.5;
     border-radius: $border-radius-sm;
 
@@ -52,14 +34,12 @@
     &:nth-child(even) {
         background: $hover-color;
     }
+}
 
-    > span {
-        margin-right: $padding;
-    }
-
-    > .log-message {
-        margin-right: 0;
-    }
+.log-at,
+.log-level,
+.log-target {
+    margin-right: $padding;
 }
 
 .log-at {

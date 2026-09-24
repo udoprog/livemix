@@ -463,7 +463,7 @@ impl Component for Plugins {
                         </>
                     },
                     None => html! {
-                        <div class="plugin-empty">{self.l10n.text("fx-gone")}</div>
+                        <div class="empty-page">{self.l10n.text("fx-gone")}</div>
                     },
                 } }
             </div>
@@ -1528,22 +1528,25 @@ impl Plugins {
 
         let beside = row_with("center", extra.beside);
 
-        let value = match param.unit {
-            Unit::Bool => html! { <span class="plugin-param-value" /> },
-            Unit::Choice(..) => html! {
-                <span class="plugin-param-value">{printed}</span>
-            },
-            _ => html! {
-                <ValueField<Setting>
-                    class={classes!("plugin-param-value")}
-                    reading={AttrValue::from(printed)}
-                    title={self.l10n.text("fx-value-type")}
-                    disabled={taken}
-                    parse={Callback::from(move |typed: AttrValue| parse_setting(param, &typed))}
-                    oncommit={link.callback(move |setting: Setting| {
-                        Msg::SetParam(id, param, setting)
-                    })} />
-            },
+        let (body, value) = match param.unit {
+            Unit::Bool | Unit::Choice(..) => (
+                html! { <div class="plugin-param-wide">{body}</div> },
+                Html::default(),
+            ),
+            _ => (
+                body,
+                html! {
+                    <ValueField<Setting>
+                        class={classes!("plugin-param-value")}
+                        reading={AttrValue::from(printed)}
+                        title={self.l10n.text("fx-value-type")}
+                        disabled={taken}
+                        parse={Callback::from(move |typed: AttrValue| parse_setting(param, &typed))}
+                        oncommit={link.callback(move |setting: Setting| {
+                            Msg::SetParam(id, param, setting)
+                        })} />
+                },
+            ),
         };
 
         let reading = html! {

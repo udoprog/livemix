@@ -38,7 +38,6 @@
 }
 
 .data-table > .data-heading,
-.data-table > .data-empty,
 .data-table > .data-nested {
     grid-column: 1 / -1;
     min-width: 0;
@@ -54,10 +53,6 @@
     &:not(:first-child) {
         margin-top: $padding;
     }
-}
-
-.data-empty {
-    @include empty-note;
 }
 
 .data-table.actionable {
@@ -132,7 +127,7 @@
     flex: none;
     color: $hint-color;
     font-family: $monospace-font;
-    font-size: 12px;
+    font-size: $font-size-detail;
 }
 
 .data-open.revealed .data-open-name {

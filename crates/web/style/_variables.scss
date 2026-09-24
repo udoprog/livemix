@@ -139,8 +139,10 @@ $text-bar: 0.75em;
 $text-base: 1em;
 $text-lg: 1.25em;
 $text-xl: 1.6em;
+$font-size-detail: 12px;
 $font-size-menu: 13px;
 $font-size-form: 14px;
+$font-size-headline: 18px;
 $monospace-font: 'Fira Code', monospace;
 
 
@@ -175,6 +177,13 @@ $band-min: 4em;
 $levels-size: 100px;
 $meter-marker-width: 2px;
 $meter-width: 4px;
+$meter-radius: 2px;
+$meter-inset: 3px;
+$port-tint: 20%;
+$port-tint-keen: 30%;
+$port-tint-track: 10%;
+$dot-size: 10px;
+$dot-size-sm: 6px;
 $meter-rung: 8px;
 $meter-pitch: 10px;
 $meter-midi-color: #ffe14a;
@@ -193,6 +202,7 @@ $chain-height-min: 3rem;
 
 $fader-tint: 22%;
 $fader-tint-keen: 44%;
+$fader-tint-soft: 14%;
 
 $keyboard-height: 96px;
 $keyboard-height-max: 240px;

@@ -571,7 +571,7 @@ impl Component for MidiMonitor {
             };
 
             html! {
-                <p class="config-empty" data-test="midi-monitor-empty">
+                <p class="empty-page" data-test="midi-monitor-empty">
                     {self.l10n.text(empty)}
                 </p>
             }
@@ -860,7 +860,7 @@ impl MidiMonitor {
 
         let controls = if source.state.is_empty() {
             html! {
-                <span class="data-empty" data-test="midi-source-quiet">
+                <span class="empty-note" data-test="midi-source-quiet">
                     {self.l10n.text("midi-monitor-no-controls")}
                 </span>
             }

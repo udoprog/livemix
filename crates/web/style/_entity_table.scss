@@ -67,18 +67,6 @@
 
 .entity-actions {
     justify-content: flex-end;
-
-    .segmented {
-        gap: $padding-xs;
-    }
-
-    :is(.btn, toggle.btn):not(.value-select) {
-        @include quiet-press;
-    }
-
-    .btn-danger:hover {
-        color: $danger-color;
-    }
 }
 
 .entity-ghost {
@@ -140,16 +128,15 @@
 
 .controller-dot {
     justify-self: center;
-    width: 10px;
-    aspect-ratio: 1;
-    border-radius: 50%;
     background: var(--port-color, #{$hint-color});
+
+    @include dot($dot-size);
 }
 
 .controller-protocol {
     justify-self: end;
     color: $hint-color;
-    font-size: 12px;
+    font-size: $font-size-detail;
     white-space: nowrap;
 }
 
@@ -167,12 +154,8 @@
 
     > line-meter {
         width: auto;
-        height: 3px;
-        border-radius: 2px;
 
-        > .cover {
-            background: $sunken-color;
-        }
+        @include meter-track;
     }
 }
 

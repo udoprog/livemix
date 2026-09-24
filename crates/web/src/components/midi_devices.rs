@@ -668,7 +668,7 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
 
         let body = if rows.is_empty() {
             html! {
-                <p class="config-empty" data-test={format!("{}-none", props.test)}>
+                <p class="empty-page" data-test={format!("{}-none", props.test)}>
                     {l10n.text("midi-add-device-none")}
                 </p>
             }

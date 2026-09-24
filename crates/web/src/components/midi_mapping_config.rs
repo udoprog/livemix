@@ -269,7 +269,7 @@ impl Component for MidiMappingConfig {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let Some(mapping) = self.mapping(ctx) else {
             return html! {
-                <p class="config-empty">{self.l10n.text("midi-config-gone")}</p>
+                <p class="empty-page">{self.l10n.text("midi-config-gone")}</p>
             };
         };
 

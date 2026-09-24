@@ -243,7 +243,7 @@ impl Component for Raw {
 
         if self.asked && !self.present {
             return html! {
-                <p class="config-empty">{self.l10n.text("raw-gone")}</p>
+                <p class="empty-page">{self.l10n.text("raw-gone")}</p>
             };
         }
 

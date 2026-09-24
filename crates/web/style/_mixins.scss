@@ -475,8 +475,14 @@ $variants: (
         }
     }
 }
+@function port-wash($amount, $ground: $input-background-color) {
+    @return theme.wash(var(--port-color, #{$input-background-color}), $amount, $ground);
+}
+
 @mixin port-colour {
-    background-color: theme.wash(var(--port-color, #{$input-background-color}), 20%);
+    --port-tint: #{port-wash($port-tint)};
+
+    background-color: var(--port-tint);
     color: theme.lift(var(--port-color, currentColor), 35%);
 
     icon:where(:not(.primary, .success, .danger, .warning)),
@@ -574,6 +580,48 @@ $variants: (
         background: $raised-color;
         color: $text-color;
     }
+
+    &.active,
+    &[aria-pressed='true'] {
+        @include soft-lit;
+    }
+
+    &.btn-danger:hover {
+        color: $danger-color;
+    }
+}
+
+@mixin meter-track {
+    border-radius: $meter-radius;
+    overflow: hidden;
+
+    > .cover,
+    > .meter-cover {
+        background: port-wash($port-tint-track, $sunken-deep-color);
+    }
+
+    > .peak,
+    > .meter-peak {
+        opacity: 0.5;
+    }
+}
+
+@mixin dot($size) {
+    flex: none;
+    width: $size;
+    aspect-ratio: 1;
+    border-radius: 50%;
+}
+
+@mixin well {
+    background: $sunken-color;
+    border-radius: $border-radius-lg;
+    padding: $padding-sm;
+}
+
+@mixin field-label {
+    font-weight: 500;
+    color: color-mix(in srgb, #{$text-color} 82%, transparent);
 }
 
 @mixin soft-lit {

@@ -1461,7 +1461,7 @@ impl Component for Rta {
 
             if rows.is_empty() {
                 return html! {
-                    <column class="rta-sources rta-sources-empty">
+                    <column class="rta-sources empty-note">
                         {self.l10n.text("rta-empty")}
                     </column>
                 };

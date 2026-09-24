@@ -128,9 +128,7 @@
     max-height: 24rem;
     overflow: auto;
 
-    background: $sunken-color;
-    border-radius: $border-radius-lg;
-    padding: $padding-sm;
+    @include well;
 }
 
 .midi-line {

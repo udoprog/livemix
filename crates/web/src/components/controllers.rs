@@ -701,7 +701,7 @@ impl Controllers {
         Some(html! {
             <button
                 type="button"
-                class="btn"
+                class="entity-action"
                 data-test={test}
                 title={self.l10n.text(title)}
                 onclick={Callback::from(move |_: MouseEvent| {
@@ -834,7 +834,7 @@ impl Controllers {
                     </div>
                     <button
                         type="button"
-                        class="btn"
+                        class="entity-action"
                         data-test="controller-mappings"
                         title={self.l10n.text("controllers-mappings-hint")}
                         onclick={
@@ -849,7 +849,7 @@ impl Controllers {
                     </button>
                     <button
                         type="button"
-                        class="btn"
+                        class="entity-action"
                         data-test="controller-config"
                         title={self.l10n.text("controllers-config-hint")}
                         onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
@@ -859,7 +859,7 @@ impl Controllers {
                     <button
                         ref={anchor}
                         type="button"
-                        class="btn btn-danger"
+                        class="entity-action"
                         data-test="controller-remove"
                         title={self.l10n.text("controllers-remove-hint")}
                         onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}

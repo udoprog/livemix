@@ -273,7 +273,7 @@ impl Component for Inspector {
                 "inspector-empty"
             };
 
-            html! { <p class="config-empty">{self.l10n.text(empty)}</p> }
+            html! { <p class="empty-page">{self.l10n.text(empty)}</p> }
         } else {
             listed
                 .into_iter()
@@ -648,7 +648,7 @@ impl Inspector {
             .collect::<Vec<_>>();
 
         if shown.is_empty() {
-            return html! { <span class="data-empty">{"-"}</span> };
+            return html! { <span class="empty-note">{"-"}</span> };
         }
 
         shown
@@ -749,7 +749,7 @@ impl Inspector {
 
         let body = open.then(|| {
             let port_rows = if owned.is_empty() {
-                html! { <span class="data-empty">{self.l10n.text("inspector-no-ports")}</span> }
+                html! { <span class="empty-note">{self.l10n.text("inspector-no-ports")}</span> }
             } else {
                 owned
                     .into_iter()

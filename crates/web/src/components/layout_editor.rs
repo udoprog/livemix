@@ -373,7 +373,7 @@ impl Component for LayoutEditor {
             <>
             <column class="layout-editor gap-sm" data-test={ctx.props().test.clone()}>
                 if layout.rows().is_empty() {
-                    <span class="layout-empty">{self.l10n.text("strip-layout-empty")}</span>
+                    <span class="empty-note">{self.l10n.text("strip-layout-empty")}</span>
                 }
 
                 { for rows }

@@ -4,7 +4,7 @@
 @use 'mixins' as *;
 
 .dsp-headroom-value {
-    font-size: 18px;
+    font-size: $font-size-headline;
     font-weight: 600;
     line-height: 1;
 }
@@ -64,7 +64,7 @@
 .dsp-chart-label {
     position: absolute;
     right: $padding-sm;
-    padding: 1px $padding-xs;
+    padding: $padding-xxs $padding-xs;
     border-radius: $border-radius-sm;
     background: theme.alpha($plot-background-color, 80%);
     color: $plot-rule-color;
@@ -204,11 +204,9 @@
     gap: $text-gap-sm;
 }
 
-.btn.expander-action {
+.expander-action {
     flex: 0 0 auto;
     padding: 0 $padding-sm;
-
-    @include quiet-press;
 }
 
 icon.expander-action-icon {

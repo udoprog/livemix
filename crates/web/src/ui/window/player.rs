@@ -1103,7 +1103,7 @@ impl WindowManager {
         html! {
             <section class="player-playlist">
                 <div class="player-playlist-heading">
-                    <strong>{self.l10n.text("take-playlist")}</strong>
+                    <strong class="section-label">{self.l10n.text("take-playlist")}</strong>
                     <label title={self.l10n.text("take-playlist-play-through-hint")}><span>{self.l10n.text("take-playlist-play-through")}</span>{toggle}</label>
                 </div>
                 <EntityTable

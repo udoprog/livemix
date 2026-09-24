@@ -3,6 +3,8 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+$eq-handle-size: 28px;
+
 .plugin-window {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -132,21 +134,16 @@
 .plugin-param {
     display: contents;
 
-    &:has(> .plugin-param-value:empty) {
-        > .plugin-param-value {
-            display: none;
-        }
+}
 
-        > .plugin-param-name + * {
-            grid-column: span 2;
-        }
-    }
+.plugin-param-wide {
+    grid-column: span 2;
 }
 
 .plugin-param-name {
     white-space: normal;
-    font-weight: 500;
-    color: color-mix(in srgb, #{$text-color} 82%, transparent);
+
+    @include field-label;
 }
 
 .plugin-param-value {
@@ -227,8 +224,8 @@
     position: absolute;
     display: grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: $eq-handle-size;
+    height: $eq-handle-size;
     border-radius: 50%;
     transform: translate(-50%, -50%);
     will-change: transform;
@@ -266,10 +263,6 @@
     inset: 0;
     cursor: grabbing;
     touch-action: none;
-}
-
-.plugin-empty {
-    @include empty-page;
 }
 
 .transfer-plot {

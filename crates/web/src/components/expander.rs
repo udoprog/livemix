@@ -58,7 +58,7 @@ pub(crate) fn Expander(props: &Props) -> Html {
 
                 <button
                     type="button"
-                    class="btn expander-toggle"
+                    class="btn expander-toggle quiet"
                     aria-expanded={props.open.to_string()}
                     data-test={toggle_test}
                     title={l10n.text(if props.open {

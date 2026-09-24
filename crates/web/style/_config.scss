@@ -1,10 +1,6 @@
 @use 'mixins' as *;
 @use 'variables' as *;
 
-.config-empty {
-    @include empty-page;
-}
-
 .related-toolbar {
     display: flex;
     flex: 0 0 auto;

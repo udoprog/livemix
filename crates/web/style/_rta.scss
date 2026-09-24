@@ -198,10 +198,6 @@
     font-size: $text-sm;
 }
 
-.rta-sources-empty {
-    @include empty-note;
-}
-
 .rta-source {
     display: flex;
     align-items: center;

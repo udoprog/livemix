@@ -1209,7 +1209,7 @@ impl Dsp {
         html! {
             <button
                 type="button"
-                class="btn expander-action"
+                class="btn expander-action quiet"
                 data-test="dsp-device-configure"
                 title={self.l10n.text("dsp-device-configure")}
                 {onclick}

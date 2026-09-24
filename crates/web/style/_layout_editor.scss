@@ -7,10 +7,6 @@
     min-width: 0;
 }
 
-.layout-empty {
-    @include empty-note;
-}
-
 .layout-row {
     align-items: stretch;
     gap: $padding-xs;

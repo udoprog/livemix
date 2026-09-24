@@ -320,7 +320,7 @@ impl Component for Logs {
 
         let body = if shown.is_empty() {
             html! {
-                <p class="config-empty" data-test="logs-empty">
+                <p class="empty-page" data-test="logs-empty">
                     {self.l10n.text("logs-empty")}
                 </p>
             }

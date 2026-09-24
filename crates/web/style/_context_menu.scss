@@ -508,10 +508,8 @@ menu .address-custom {
 }
 
 .menu-open-mark {
-    flex: none;
-    width: 6px;
-    aspect-ratio: 1;
     margin-inline: $padding-sm;
-    border-radius: 50%;
     background: $primary-color;
+
+    @include dot($dot-size-sm);
 }

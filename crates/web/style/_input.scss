@@ -158,11 +158,11 @@ input[type='range']::-moz-range-thumb {
 }
 
 .input-text.value-field {
+    @include soft-field;
+
     min-width: $reading-width;
     height: $slider-height;
-    border-radius: $border-radius-lg;
-    background-color: $raised-color;
-    box-shadow: none;
+    min-height: 0;
     padding: 0 $padding-sm;
     text-align: right;
     font-variant-numeric: tabular-nums;
@@ -204,7 +204,7 @@ input[type='range']::-moz-range-thumb {
 
 .form {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: minmax(var(--form-label-min, min-content), auto) minmax(0, 1fr);
     align-items: center;
     gap: ($padding + $padding-xs) ($padding-xl + $padding);
     font-size: $font-size-form;
@@ -329,8 +329,8 @@ input[type='range']::-moz-range-thumb {
 .form-field > .form-label {
     grid-column: 1;
     justify-self: start;
-    font-weight: 500;
-    color: color-mix(in srgb, #{$text-color} 82%, transparent);
+
+    @include field-label;
 
     @include helped;
 
