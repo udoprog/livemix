@@ -270,8 +270,21 @@
         @include drop-target($offset: -$focus-ring-width, $radius: 0);
     }
 
-    .tracks-controls > .rotary {
-        padding-block: 0;
+    .tracks-controls {
+        flex-wrap: nowrap;
+
+        > .rotary {
+            padding-block: 0;
+        }
+
+        > block-row.segmented {
+            flex-wrap: nowrap;
+
+            > block {
+                flex: 0 1 40px;
+                min-width: $input-height;
+            }
+        }
     }
 
     block-row {
