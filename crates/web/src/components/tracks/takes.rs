@@ -444,6 +444,11 @@ impl Tracks {
         let link = ctx.link();
 
         let takes = (self.removing_takes && !self.selected.is_empty()).then(|| {
+            let anchor = match self.removing_from {
+                Some(track_id) => self.lane_anchors(track_id).1,
+                None => self.edit_anchor.clone(),
+            };
+
             let alone = self
                 .selected
                 .iter()
@@ -461,7 +466,7 @@ impl Tracks {
                         &args([("count", alone.to_string())]),
                     )}
                     action={self.l10n.text("tracks-remove")}
-                    anchor={self.edit_anchor.clone()}
+                    {anchor}
                     onconfirm={link.callback(|()| Msg::RemoveSnippet)}
                     oncancel={link.callback(|()| Msg::ArmRemoveTakes(false))}
                     test="take-remove-confirm"
@@ -508,7 +513,6 @@ impl Tracks {
         let snippet_id = snippet.id;
         let start = snippet.at;
         let end = snippet.at.saturating_add(snippet.len());
-        let icon = |name: &'static str| html! { <icon name={name} /> };
 
         let track_id = track.id;
         let widths = self.widths(track, snippet);
@@ -536,7 +540,7 @@ impl Tracks {
             .filter(|s| s.recording_id() == snippet.recording_id())
             .count();
 
-        let mut heard = vec![
+        let mut primary = vec![
             MenuRow::glyph(
                 "take-mute",
                 "speaker-x-mark",
@@ -553,7 +557,7 @@ impl Tracks {
         ];
 
         if can_play {
-            heard.push(
+            primary.push(
                 MenuRow::glyph(
                     "take-play",
                     "play",
@@ -563,7 +567,7 @@ impl Tracks {
                 .render(),
             );
 
-            heard.push(
+            primary.push(
                 MenuRow::glyph(
                     "take-add-to-playlist",
                     "queue-list",
@@ -574,12 +578,26 @@ impl Tracks {
             );
         }
 
+        if let Some(recording) = recording {
+            let recording_id = recording.id;
+
+            primary.push(
+                MenuRow::glyph(
+                    "take-show-in-library",
+                    "rectangle-stack",
+                    self.l10n.text("tracks-take-library"),
+                    link.callback(move |_: MouseEvent| Msg::ShowInLibrary(recording_id)),
+                )
+                .render(),
+            );
+        }
+
         if recording.is_some_and(|r| !r.signal.is_midi()) {
             let recording_id = snippet.recording_id();
             let rebuilding = self.rebuilding_peaks.contains(&recording_id)
                 || self.global.recording_rebuilding(recording_id);
 
-            heard.push(
+            primary.push(
                 MenuRow::glyph(
                     "take-rebuild-peaks",
                     "arrow-path",
@@ -600,6 +618,31 @@ impl Tracks {
             );
         }
 
+        primary.push(
+            MenuRow::glyph(
+                "take-remove",
+                "trash",
+                self.l10n.text("tracks-take-remove"),
+                link.callback(move |_: MouseEvent| Msg::ArmRemoveTake(track_id, snippet_id)),
+            )
+            .danger()
+            .render(),
+        );
+
+        let row = |test: &'static str,
+                   glyph: &'static str,
+                   hint: &str,
+                   label: &str,
+                   onclick: Callback<MouseEvent>| {
+            MenuRow::new(
+                test,
+                glyph,
+                self.l10n.text(hint),
+                self.l10n.text(label),
+                onclick,
+            )
+        };
+
         html! {
             <ContextMenu
                 icon="map-pin"
@@ -607,6 +650,8 @@ impl Tracks {
                 at={aimed.point()}
                 on_close={link.callback(|()| Msg::MenuFor(None))}
             >
+                <menu-group class="segmented">{for primary}</menu-group>
+
                 if let Some(recording) = recording {
                     <crate::ui::RecordingProgress recording_id={recording.id} />
                     <menu-identity>
@@ -651,21 +696,6 @@ impl Tracks {
                         oncommit={link.callback(move |name: String| Msg::RenameTake(snippet_id, name))}
                     />
 
-                    {menu_item(
-                        "source",
-                        "take-show-in-library",
-                        self.l10n.text("tracks-take-library").to_string(),
-                        self.l10n.text("tracks-take-library-label").to_string(),
-                        icon("rectangle-stack"),
-                        None,
-                        {
-                            let recording_id = recording.id;
-                            link.callback(move |_: MouseEvent| Msg::ShowInLibrary(recording_id))
-                        },
-                    )}
-                }
-
-                if let Some(recording) = recording {
                     {self.rate_note(recording)}
 
                     if recording.signal.is_midi() {
@@ -685,18 +715,16 @@ impl Tracks {
                 if let Some(problem) = problem {
                     <menu-note data-test="take-problem">{problem}</menu-note>
                     <menu-group>
-                        {menu_item(
-                            "source",
+                        {row(
                             "take-problem-log",
-                            self.l10n.text("tracks-take-problem-log").to_string(),
-                            self.l10n.text("tracks-take-problem-log-label").to_string(),
-                            icon("document-text"),
-                            None,
+                            "document-text",
+                            "tracks-take-problem-log",
+                            "tracks-take-problem-log-label",
                             {
                                 let recording_id = snippet.recording_id();
                                 link.callback(move |_: MouseEvent| Msg::ShowInLibrary(recording_id))
                             },
-                        )}
+                        ).render()}
                     </menu-group>
                 }
 
@@ -707,107 +735,84 @@ impl Tracks {
                 if joinable || faded {
                     <menu-group>
                         if joinable {
-                            {menu_item(
-                                "source",
+                            {row(
                                 "take-join",
-                                self.l10n.text("tracks-join").to_string(),
-                                self.l10n.text("tracks-join-label").to_string(),
-                                icon("arrows-pointing-in"),
-                                None,
+                                "arrows-pointing-in",
+                                "tracks-join",
+                                "tracks-join-label",
                                 link.callback(|_: MouseEvent| Msg::JoinSelected),
-                            )}
+                            ).render()}
                         }
                         if faded {
-                            {menu_item(
-                                "source",
+                            {row(
                                 "take-separate",
-                                self.l10n.text("tracks-part").to_string(),
-                                self.l10n.text("tracks-part-label").to_string(),
-                                icon("arrows-pointing-out"),
-                                None,
+                                "arrows-pointing-out",
+                                "tracks-part",
+                                "tracks-part-label",
                                 link.callback(|_: MouseEvent| Msg::PartSelected),
-                            )}
+                            ).render()}
                         }
                     </menu-group>
                 }
 
                 if self.is_midi(snippet) {
                     <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
-                    {block_row([menu_block(
-                        "source",
-                        "take-edit-notes",
-                        self.l10n.text("tracks-take-edit-notes").to_string(),
-                        self.l10n.text("tracks-take-edit-notes-label").to_string(),
-                        icon("pencil-square"),
-                        None,
-                        link.callback(move |_: MouseEvent| Msg::EditTakeNotes(snippet_id)),
-                    )])}
-                    {block_row([
-                        menu_block(
-                            "source",
+                    <menu-group>
+                        {row(
+                            "take-edit-notes",
+                            "pencil-square",
+                            "tracks-take-edit-notes",
+                            "tracks-take-edit-notes-label",
+                            link.callback(move |_: MouseEvent| Msg::EditTakeNotes(snippet_id)),
+                        ).render()}
+                        {row(
                             "notes-all",
-                            self.l10n.text("tracks-notes-all").to_string(),
-                            self.l10n.text("tracks-notes-all-label").to_string(),
-                            icon("squares-2x2"),
-                            None,
+                            "squares-2x2",
+                            "tracks-notes-all",
+                            "tracks-notes-all-label",
                             link.callback(|_: MouseEvent| Msg::PickAllNotes),
-                        ),
-                        menu_block(
-                            "remove",
-                            "notes-remove",
-                            self.l10n.text("tracks-notes-remove").to_string(),
-                            self.l10n.text("tracks-notes-remove-label").to_string(),
-                            icon("trash"),
-                            None,
-                            link.callback(|_: MouseEvent| Msg::RemoveNotes),
-                        ),
-                    ])}
-                    {block_row([
-                        menu_block(
-                            "source",
+                        ).render()}
+                        {row(
                             "notes-louder",
-                            self.l10n.text("tracks-notes-louder").to_string(),
-                            self.l10n.text("tracks-notes-louder-label").to_string(),
-                            icon("chevron-double-up"),
-                            None,
+                            "chevron-double-up",
+                            "tracks-notes-louder",
+                            "tracks-notes-louder-label",
                             link.callback(|_: MouseEvent| Msg::NudgeVelocity(VELOCITY_STEP)),
-                        ),
-                        menu_block(
-                            "source",
+                        ).render()}
+                        {row(
                             "notes-softer",
-                            self.l10n.text("tracks-notes-softer").to_string(),
-                            self.l10n.text("tracks-notes-softer-label").to_string(),
-                            icon("chevron-double-down"),
-                            None,
+                            "chevron-double-down",
+                            "tracks-notes-softer",
+                            "tracks-notes-softer-label",
                             link.callback(|_: MouseEvent| Msg::NudgeVelocity(-VELOCITY_STEP)),
-                        ),
-                    ])}
+                        ).render()}
+                        {row(
+                            "notes-remove",
+                            "trash",
+                            "tracks-notes-remove",
+                            "tracks-notes-remove-label",
+                            link.callback(|_: MouseEvent| Msg::RemoveNotes),
+                        ).danger().render()}
+                    </menu-group>
                 }
 
-                <menu-label>{self.l10n.text("tracks-menu-heard")}</menu-label>
-                <menu-group class="segmented">{for heard}</menu-group>
-
                 <menu-label>{self.l10n.text("tracks-menu-playhead")}</menu-label>
-                {block_row([
-                    menu_block(
-                        "play",
+                <menu-group>
+                    {row(
                         "playhead-to-start",
-                        self.l10n.text("tracks-playhead-to-start").to_string(),
-                        self.l10n.text("tracks-playhead-to-start-label").to_string(),
-                        icon("playhead-start"),
-                        None,
+                        "playhead-start",
+                        "tracks-playhead-to-start",
+                        "tracks-playhead-to-start-label",
                         link.callback(move |_: MouseEvent| Msg::PlayheadTo(start)),
-                    ),
-                    menu_block(
-                        "play",
+                    ).render()}
+                    {row(
                         "playhead-to-end",
-                        self.l10n.text("tracks-playhead-to-end").to_string(),
-                        self.l10n.text("tracks-playhead-to-end-label").to_string(),
-                        icon("playhead-end"),
-                        None,
+                        "playhead-end",
+                        "tracks-playhead-to-end",
+                        "tracks-playhead-to-end-label",
                         link.callback(move |_: MouseEvent| Msg::PlayheadTo(end)),
-                    ),
-                ])}
+                    ).render()}
+                </menu-group>
             </ContextMenu>
         }
     }

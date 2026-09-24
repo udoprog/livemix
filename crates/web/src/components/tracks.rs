@@ -817,51 +817,6 @@ pub(crate) fn resolved(tail: &PeaksTail, tries: u32) -> bool {
     tail.answered || tries >= MAX_EMPTY_RETRIES
 }
 
-/// One item of a menu: the button a head wears, carrying its glyph and a word
-/// for what it does.
-fn menu_item(
-    purpose: &'static str,
-    test: &'static str,
-    title: String,
-    label: String,
-    glyph: Html,
-    pressed: Option<bool>,
-    onclick: Callback<MouseEvent>,
-) -> Html {
-    menu_block(purpose, test, title, label, glyph, pressed, onclick).render()
-}
-
-/// The same, as the [`Block`] itself.
-///
-/// The block fills the width of the menu and never its height. A `menu` and a
-/// `menu-group` both stack down the page, so a block left to flex along that
-/// axis loses the fixed height its glyph is a percentage of and draws nothing
-/// at all; `_context_menu.scss` holds it to its own height for that reason.
-fn menu_block(
-    purpose: &'static str,
-    test: &'static str,
-    title: String,
-    label: String,
-    glyph: Html,
-    pressed: Option<bool>,
-    onclick: Callback<MouseEvent>,
-) -> Block {
-    let mut block = Block::new(purpose, test, title).extra("lane-item").fill();
-
-    if let Some(pressed) = pressed {
-        block = block.pressed(pressed);
-    }
-
-    block
-        .body(html! {
-            <>
-                {glyph}
-                <span class="lane-item-label">{label}</span>
-            </>
-        })
-        .onclick(onclick)
-}
-
 /// How far to push a take through its lane's run so that `want` of the takes it
 /// is drawn over end up above it.
 fn pushed_to(column: &[usize], from: usize, want: usize) -> i32 {
@@ -1108,6 +1063,7 @@ pub(crate) enum Msg {
     RetapStrip(TrackId, TrackTarget),
     SetFold(TrackId, api::Fold),
     ArmRemoveTakes(bool),
+    ArmRemoveTake(TrackId, SnippetId),
     Pick(Option<Picking>),
     ClearSelection,
     PointerCancelled,
@@ -1288,6 +1244,9 @@ pub(crate) struct Tracks {
     snap_open: bool,
     snap_anchor: NodeRef,
     removing_takes: bool,
+    /// The lane whose take menu asked for the removal, which the prompt
+    /// stands beside instead of the Edit menu.
+    removing_from: Option<TrackId>,
     /// **Which project the timeline came from**, so the editor can say where
     /// it is and save back over it without asking for a name.
     current_project: Option<api::LibraryProject>,
@@ -1496,6 +1455,7 @@ impl Component for Tracks {
             snap_open: false,
             snap_anchor: NodeRef::default(),
             removing_takes: false,
+            removing_from: None,
             current_project: None,
             _projects,
             project_menu: false,
@@ -1852,6 +1812,18 @@ impl Component for Tracks {
                 }
 
                 self.removing_takes = arm;
+                self.removing_from = None;
+                true
+            }
+            Msg::ArmRemoveTake(track_id, snippet_id) => {
+                if !self.selected.contains(&snippet_id) {
+                    self.selected.clear();
+                    self.selected.insert(snippet_id);
+                }
+
+                self.menu = None;
+                self.removing_takes = true;
+                self.removing_from = Some(track_id);
                 true
             }
             Msg::Configure(track_id) => {
@@ -2248,6 +2220,7 @@ impl Component for Tracks {
             }
             Msg::RemoveSnippet => {
                 self.removing_takes = false;
+                self.removing_from = None;
 
                 if self.selected.is_empty() {
                     return false;

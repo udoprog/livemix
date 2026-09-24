@@ -28,7 +28,7 @@ pub(crate) fn stack(mut ordered: Vec<Placed<'_>>) -> (Vec<(Placed<'_>, usize)>, 
 
 impl Tracks {
     /// The strips a lane can be made on, or repointed to.
-    fn lane_anchors(&self, track_id: TrackId) -> (NodeRef, NodeRef) {
+    pub(super) fn lane_anchors(&self, track_id: TrackId) -> (NodeRef, NodeRef) {
         self.anchors
             .borrow_mut()
             .entry(track_id)

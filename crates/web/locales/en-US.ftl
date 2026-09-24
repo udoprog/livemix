@@ -1560,7 +1560,6 @@ tracks-library-take-ghost = New take
 # records, and what it plays. They were "Records" and "Playback", a verb and a
 # noun for two halves of one question.
 tracks-menu-tap = Recording
-tracks-menu-heard = Playback
 tracks-menu-playhead = Playhead
 
 # Where a lane is heard, as opposed to where it records from. The two are the
@@ -2361,6 +2360,7 @@ tracks-playhead-to-start-label = Start
 tracks-playhead-to-end = Put the playhead where this take ends
 tracks-playhead-to-end-label = End
 tracks-take-play = Play this take
+tracks-take-remove = Remove this take
 tracks-take-add-to-playlist = Add to the Player's playlist
 tracks-take-rebuild-peaks = Rebuild this take's waveform from its audio. A long take can take a while; the waveform redraws once it is done.
 tracks-take-rebuild-peaks-recording = Stop recording before rebuilding this take's waveform.
