@@ -216,6 +216,7 @@ icon.expander-action-icon {
 }
 
 .toolbar-count {
+    min-width: 3ch;
     font-size: $text-detail;
     font-variant-numeric: tabular-nums;
     font-weight: 500;
