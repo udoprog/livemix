@@ -99,6 +99,9 @@ async fn arm(driver: &TestDriver, index: usize) -> Result<()> {
     driver.wait_count("menu", 0).await
 }
 const LANE_HEAD: &str = "[data-test='lane-head']";
+/// The lane's name, which is where a double-click on its head lands clear of
+/// the presses the head also carries.
+const LANE_NAME: &str = "[data-test='lane-name']";
 
 /// The lane menu's own way to say which strip it records from. What it plays
 /// back through instead, and where on either strip, are both set from the
@@ -2423,7 +2426,7 @@ pub async fn a_lane_head_is_aimed_by_enter_the_way_a_click_aims_it(
         "the lane head must be focusable"
     );
 
-    heads[0].click().await?;
+    driver.find_all(By::Css(LANE_NAME)).await?[0].click().await?;
     driver
         .wait_until("the first lane to become aimed by a click", async || {
             Ok(aimed_index(driver).await? == Some(0))
@@ -5060,7 +5063,7 @@ pub async fn the_tracks_view_survives_reload_and_is_shared_on_tab_open(
     reload_view(driver).await?;
     tracing::info!(view = ?rapid, "PASS rapid wheel changes and immediate reload");
 
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR_RULER, 1).await?;
     let ticks = driver.find_all_texts(LIST_TICK).await?;
     ensure!(!ticks.is_empty() && driver.find_all_texts(EDITOR_TICK).await? == ticks);
@@ -6208,10 +6211,11 @@ pub async fn a_short_take_leaves_the_velocity_lane_out(
 
     driver.wait_count(VELOCITY_LANE, 1).await?;
 
+    // As short as the lane goes: the head's own controls set its floor.
     driver
         .find_one_by("[data-test='lane-grip']")
         .await?
-        .drag_by(0, -50)
+        .drag_by(0, -100)
         .await?;
 
     driver.drop_held().await?;
@@ -7111,7 +7115,7 @@ async fn abandon_painted_note(
 
     driver.reload().await?;
     driver.wait_count(TAKE, 1).await?;
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR_ROLL, 1).await?;
     driver.wait_count(EDITOR_NOTE, was.len()).await?;
     ensure!(
@@ -7298,7 +7302,7 @@ pub async fn a_takes_menu_opens_the_editor_on_that_take_alone(
     }
     driver.set_window_size(1600, 900).await?;
 
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR, 1).await?;
     driver.wait_count(EDITOR_TAKE, 2).await?;
 
@@ -7702,7 +7706,7 @@ async fn show_pane(driver: &TestDriver) -> Result<()> {
     driver.wait_count(LANE_HEAD, 1).await?;
 
     if driver.find_all(By::Css(EDITOR)).await?.is_empty() {
-        driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+        driver.find_one_by(LANE_NAME).await?.double_click().await?;
     }
 
     driver.wait_count(EDITOR, 1).await?;
@@ -7719,7 +7723,7 @@ async fn capturing_midi_lane(
 ) -> Result<Vec<(u64, u64)>> {
     one_midi_lane(driver, session).await?;
 
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR, 1).await?;
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
     driver.wait_count(EDITOR_MIDDLE_C, 1).await?;
@@ -7951,7 +7955,7 @@ pub async fn a_recorded_take_undoes_whole_and_redoes_with_its_notes(
 async fn capturing_bare_midi_lane(driver: &mut TestDriver) -> Result<()> {
     bare_midi_lane(driver).await?;
 
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR, 1).await?;
     driver.wait_count(EDITOR_MIDDLE_C, 1).await?;
 
@@ -8065,7 +8069,7 @@ pub async fn a_lost_browser_releases_the_pitch_it_was_sounding(
 
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR, 1).await?;
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
 
@@ -8832,7 +8836,7 @@ async fn roll_tool(driver: &TestDriver, tool: &str) -> Result<()> {
 
 /// Paint in the enlarged editor, then return to measuring the lane alone.
 async fn paint_editor_note(driver: &TestDriver, x: f64, y: f64) -> Result<()> {
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR_ROLL, 1).await?;
     roll_tool(driver, "paint").await?;
     let count = driver.find_all(By::Css(EDITOR_NOTE)).await?.len();
@@ -9394,7 +9398,7 @@ pub async fn the_pane_draws_the_grid_the_lane_draws(
 ) -> Result<()> {
     import_midi(driver, session).await?;
 
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR, 1).await?;
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
 
@@ -9457,7 +9461,7 @@ pub async fn an_empty_track_opens_an_editor_that_can_draw_its_first_note(
     _: &mut Session,
 ) -> Result<()> {
     one_lane(driver).await?;
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR, 1).await?;
     driver
         .wait_count("[data-test='note-editor-empty']", 1)
@@ -9491,7 +9495,7 @@ pub async fn an_empty_track_opens_an_editor_that_can_draw_its_first_note(
 async fn open_editor(driver: &mut TestDriver, session: &e2e::Session) -> Result<()> {
     import_midi(driver, session).await?;
 
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
 
     driver.wait_count(EDITOR, 1).await?;
     driver.wait_count(EDITOR_ROLL, 1).await?;
@@ -9516,7 +9520,7 @@ pub async fn removing_the_edited_track_closes_the_pane_and_leaves_other_lanes_us
         .click()
         .await?;
     driver.wait_count(LANE_HEAD, 2).await?;
-    driver.find_all(By::Css(LANE_HEAD)).await?[0]
+    driver.find_all(By::Css(LANE_NAME)).await?[0]
         .double_click()
         .await?;
     driver.wait_count(EDITOR, 1).await?;
@@ -9566,7 +9570,7 @@ pub async fn removing_the_edited_track_closes_the_pane_and_leaves_other_lanes_us
         "the closed editor still reserves half the list"
     );
 
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver
         .wait_count("[data-test='note-editor-empty']", 1)
         .await?;
@@ -9627,7 +9631,7 @@ pub async fn a_double_click_on_a_midi_track_opens_the_note_editor(
 
     driver.snapshot("tracks-note-editor").await?;
 
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR, 0).await?;
 
     Ok(())
@@ -10149,7 +10153,7 @@ pub async fn the_piano_pane_previews_a_take_move_and_cancellation_discards_it(
 
     driver.reload().await?;
     driver.wait_count(TAKE, 1).await?;
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR_ROLL, 1).await?;
     ensure!(
         (aligned_take(driver, &snippet).await? - original).abs() <= 1.0,
@@ -10167,7 +10171,7 @@ pub async fn the_piano_pane_previews_a_take_move_and_cancellation_discards_it(
     ensure!((aligned_take(driver, &snippet).await? - moved).abs() <= 1.0);
     driver.reload().await?;
     driver.wait_count(TAKE, 1).await?;
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR_ROLL, 1).await?;
     ensure!(
         (aligned_take(driver, &snippet).await? - moved).abs() <= 1.0,
@@ -10212,7 +10216,7 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
     // First watch the source lose the whole selection, then the destination
     // gain it. Cancelling either preview leaves both stored owners untouched.
     for (edited, cancel) in [(0, true), (1, true), (1, false)] {
-        driver.find_all(By::Css(LANE_HEAD)).await?[edited]
+        driver.find_all(By::Css(LANE_NAME)).await?[edited]
             .double_click()
             .await?;
         driver.wait_count(EDITOR, 1).await?;
@@ -10322,7 +10326,7 @@ pub async fn a_carried_selection_previews_and_lands_in_the_edited_lane(
     undo(driver).await?;
     driver.wait_count(TAKE, 2).await?;
     ensure!(take_placements(driver).await? == moved);
-    driver.find_all(By::Css(LANE_HEAD)).await?[1]
+    driver.find_all(By::Css(LANE_NAME)).await?[1]
         .double_click()
         .await?;
     driver.wait_count("[data-test='editor-take']", 2).await?;
@@ -10460,7 +10464,7 @@ pub async fn the_note_editor_keeps_its_split_across_reload(
     _: &mut Session,
 ) -> Result<()> {
     one_lane(driver).await?;
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR, 1).await?;
     let before = driver.find_one_by(EDITOR_SEAM).await?.attr("style").await?;
     driver
@@ -10477,7 +10481,7 @@ pub async fn the_note_editor_keeps_its_split_across_reload(
     let moved = driver.find_one_by(EDITOR_SEAM).await?.attr("style").await?;
     driver.reload().await?;
     driver.wait_count(LANE_HEAD, 1).await?;
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR, 1).await?;
     ensure!(
         driver.find_one_by(EDITOR_SEAM).await?.attr("style").await? == moved,
@@ -10495,7 +10499,7 @@ pub async fn the_note_editor_keeps_its_split_across_reload(
         .await?;
     driver.reload().await?;
     driver.wait_count(LANE_HEAD, 1).await?;
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR, 1).await?;
     ensure!(
         driver.find_one_by(EDITOR_SEAM).await?.attr("style").await? == before,
@@ -11056,7 +11060,7 @@ pub async fn a_razor_cut_note_has_one_editable_onset_and_quantizes_once(
     .await?;
     driver.wait_count(TAKE, 2).await?;
     take_up(driver, "hand").await?;
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES + 1).await?;
     let continuation = format!("{EDITOR_NOTE}.piano-note-continuation");
     driver.wait_count(&continuation, 1).await?;
@@ -11125,7 +11129,7 @@ pub async fn a_razor_cut_note_has_one_editable_onset_and_quantizes_once(
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES + 1).await?;
     driver.reload().await?;
     driver.wait_count(LANE_HEAD, 1).await?;
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES + 1).await?;
     Ok(())
 }
@@ -11180,7 +11184,7 @@ pub async fn quantize_puts_the_notes_on_the_grid_and_leaves_the_ones_on_it(
     let (across, grid) = scale(driver).await?;
     ensure!(grid > 0, "a grid step of no frames");
 
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
 
     let played = editor_starts(driver).await?;
@@ -11275,7 +11279,7 @@ pub async fn quantize_undo_and_redo_cover_every_take(
             .await?;
         driver.wait_count(TAKE, index + 1).await?;
     }
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR_NOTE, 4).await?;
     pick_quantize(driver, QUANTIZE_SPACING, "1s").await?;
     let before = quantize_note_data(driver).await?;
@@ -11343,7 +11347,7 @@ pub async fn quantize_moves_the_picked_notes_and_leaves_the_rest(
     let (across, grid) = scale(driver).await?;
     ensure!(grid > 0, "a grid step of no frames");
 
-    driver.find_one_by(LANE_HEAD).await?.double_click().await?;
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
     driver.wait_count(EDITOR_NOTE, SEEDED_NOTES).await?;
 
     let by = ((across * 0.3).round() as i64).max(6);

@@ -220,8 +220,8 @@ pub async fn a_track_is_renamed_in_settings_and_reordered_by_dragging(
         .press_nth("[data-window='config'] [data-test='window-close']", 0)
         .await?;
     driver.wait_count(CONFIG_WINDOW, 0).await?;
-    let heads = driver.find_all(By::Css(LANE_HEAD)).await?;
-    driver.drag_onto(&heads[0], &heads[1]).await?;
+    let lane_names = driver.find_all(By::Css(LANE_NAME)).await?;
+    driver.drag_onto(&lane_names[0], &lane_names[1]).await?;
     driver
         .wait_until("the renamed lane to move second", async || {
             Ok(names(driver).await?.get(1).map(String::as_str) == Some("Kick"))
