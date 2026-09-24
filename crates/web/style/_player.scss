@@ -22,6 +22,7 @@
 .player-output > icon { width: 1rem; height: 1rem; }
 .player-playlist { border-top: 1px solid $border-color; padding-top: $padding-xl; }
 .player-playlist-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: $padding-lg; margin-bottom: $padding-lg; }
+.player-playlist-heading > strong { @include section-label; }
 .player-playlist-heading label { display: inline-flex; align-items: center; gap: $padding; color: $hint-color; font-size: $text-sm; }
 .player-clock { margin-inline-start: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .player-clock > span { color: $hint-color; font-size: $text-sm; }
