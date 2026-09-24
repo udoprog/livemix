@@ -356,10 +356,11 @@ $resize-cursors: (
 
 .window-body {
     --window-bleed: #{$padding};
+    --window-bleed-inline: #{$icon-column};
 
     flex: 1 1 auto;
     min-height: 0;
-    padding: $padding;
+    padding: $padding $icon-column;
     overflow: auto;
 
     &:has(> .surface),

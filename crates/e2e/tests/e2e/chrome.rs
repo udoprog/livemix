@@ -251,7 +251,7 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
 
         driver.find_one_by(SLOT).await?.click().await?;
         driver.wait_count(PLUGIN, 1).await?;
-        look(driver, PLUGIN, "plugin", theme, false).await?;
+        look(driver, PLUGIN, "plugin", theme, true).await?;
         close(driver, PLUGIN).await?;
 
         driver.add_surface().await?;
@@ -372,8 +372,9 @@ async fn menu_hangs_under(driver: &TestDriver, from: &str) -> Result<()> {
 }
 
 /// **A window whose page stands no menus wears no bar at all**, and one whose
-/// page does wears it as before. The tab that is up stands on the bar's colour
-/// when there is one, so with none it takes the page's instead.
+/// page does wears it as before. The tab that is up has no ground of its own and
+/// is marked by its foot line alone, so it reads as the same tab whether a bar or
+/// the page hangs under it.
 ///
 /// Which windows those are is read off the page rather than listed here: a
 /// page's menus come and go with what it is showing, and a window added later
@@ -397,6 +398,7 @@ pub async fn a_window_with_no_menus_wears_no_bar(
     driver.snapshot("window-bar-docked").await?;
 
     let mut kinds = (0, 0);
+    let mut marks = Vec::new();
 
     for key in driver.find_all_attrs(TABS, "data-tab").await? {
         driver.raise_tab_key(&key).await?;
@@ -404,24 +406,28 @@ pub async fn a_window_with_no_menus_wears_no_bar(
         let window = format!("[data-window='{key}']");
         driver.wait_count(&window, 1).await?;
 
-        if band_is_empty(driver, &window).await? {
-            let tab = driver
-                .find_one_by(&format!("{window} .window-tabs > .tab.active"))
-                .await?
-                .css("background-color")
-                .await?;
-            let page = driver
-                .find_one_by(&format!("{window} {WINDOW_PANEL}"))
-                .await?
-                .css("background-color")
-                .await?;
+        let bare = band_is_empty(driver, &window).await?;
 
-            ensure!(
-                tab == page,
-                "{window}'s tab that is up stands on {tab}, but with no bar under it the page \
-                 it opens onto is {page}, so the tab reads as cut off from its window"
-            );
+        let tab = driver
+            .find_one_by(&format!("{window} .window-tabs > .tab.active"))
+            .await?;
+        let ground = tab.css("background-color").await?;
+        let foot = tab.css("box-shadow").await?;
 
+        ensure!(
+            ground == "rgba(0, 0, 0, 0)",
+            "{window}'s tab that is up stands on {ground}, a ground of its own that the bar or \
+             page under it does not share"
+        );
+
+        ensure!(
+            foot.contains("inset"),
+            "{window}'s tab that is up wears {foot:?}, no foot line to say it is the one up"
+        );
+
+        marks.push((window, bare, foot));
+
+        if bare {
             kinds.0 += 1;
         } else {
             kinds.1 += 1;
@@ -435,6 +441,18 @@ pub async fn a_window_with_no_menus_wears_no_bar(
         kinds.0,
         kinds.1
     );
+
+    if let Some((first, _, line)) = marks.first() {
+        for (window, bare, foot) in &marks {
+            let under = if *bare { "the page" } else { "a bar" };
+
+            ensure!(
+                foot == line,
+                "{window}'s tab that is up, over {under}, wears {foot:?} where {first}'s wears \
+                 {line:?}; the tab that is up is marked the same whatever hangs under it"
+            );
+        }
+    }
 
     Ok(())
 }
@@ -1926,7 +1944,6 @@ pub async fn every_menu_speaks_at_the_bands_size(
     menu_rows_stand_on_the_band(driver, "a strip's menu", &band_text).await?;
     menu_labels_speak_small(driver, "a strip's menu").await?;
 
-
     driver.press_nth("menu [data-test='config']", 0).await?;
     driver.wait_count(CONFIG, 1).await?;
     driver.close_menu().await?;
@@ -2180,9 +2197,26 @@ async fn fits(
     }
 
     for line in driver.overflowing(&el).await? {
+        if is_field_value(&line) {
+            tracing::info!(window = key, "{line}");
+            continue;
+        }
+
         tracing::warn!(window = key, "{line}");
         found.push(format!("{key}: {line}"));
     }
 
     Ok(())
+}
+
+/// Whether an overflow is a one-line field running its own value on past its
+/// box sideways, which a field does by nature and scrolls under the caret: a
+/// stored setting's JSON is longer than any window. Only the value runs over;
+/// a field whose box is pushed out still overflows whatever holds it.
+fn is_field_value(line: &str) -> bool {
+    let Some((_, by)) = line.split_once(" over by ") else {
+        return false;
+    };
+
+    line.starts_with("input.") && by.split_once('x').is_some_and(|(_, y)| y == "0")
 }

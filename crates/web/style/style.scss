@@ -656,9 +656,8 @@ toggle.toolbar-item {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    align-self: stretch;
-    margin: $padding-sm 0;
-    aspect-ratio: 1;
+    width: $bar-control;
+    height: $bar-control;
     border-radius: $border-radius;
     color: $hint-color;
     opacity: 0;

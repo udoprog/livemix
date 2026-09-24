@@ -9,8 +9,8 @@
     gap: $bar-gap;
     grid-column: 1 / -1;
 
-    margin: calc(-1 * var(--window-bleed, 0px)) calc(-1 * var(--window-bleed, 0px)) $padding;
-    padding: $bar-gap max(var(--window-bleed, 0px), #{$bar-gap});
+    margin: calc(-1 * var(--window-bleed, 0px)) calc(-1 * var(--window-bleed-inline, 0px)) $padding;
+    padding: $bar-gap max(var(--window-bleed-inline, 0px) - #{$padding-lg - $padding-xs}, #{$bar-gap});
 
     font-size: $text-bar;
 

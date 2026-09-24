@@ -2,6 +2,8 @@
 @use 'mixins' as *;
 @use 'theme';
 
+$library-bleed: $icon-column - $padding;
+
 .library-page {
     height: 100%;
     min-height: 0;
@@ -30,8 +32,12 @@
     > span { min-width: 0; color: $hint-color; font-size: $text-sm; }
 }
 
+.library-page > .explorer-nav {
+    padding-inline: 0;
+}
+
 .library-selection {
-    margin: 0 $padding-sm ($padding + $padding-xs);
+    margin: 0 (-$library-bleed) ($padding + $padding-xs);
     padding: 3px;
     border-radius: $border-radius-xl;
     background: theme.alpha($primary-color, 14%);
@@ -71,7 +77,7 @@
     }
 }
 
-.library-list { flex: 1; min-height: 0; overflow: auto; padding: 0 $padding-sm $padding-lg; }
+.library-list { flex: 1; min-height: 0; overflow: auto; margin-inline: -$library-bleed; padding: 0 0 $padding-lg; }
 .library-browser { padding: 0; }
 .library-browser > .folder > .folder-heading { display: none; }
 .library-recording-playback {
@@ -127,7 +133,7 @@
     align-items: center;
     gap: $padding + $padding-xs;
     min-height: 36px;
-    padding: 0 $padding-sm 0 $padding-xs;
+    padding: 0 $padding-sm 0 $library-bleed;
 
     > .btn {
         width: 26px;
@@ -351,7 +357,7 @@
     align-items: center;
     gap: $padding + $padding-xs;
     min-height: 36px;
-    padding: 0 $padding-sm 0 $padding-xs;
+    padding: 0 $padding-sm 0 $library-bleed;
 
     > .btn {
         width: 26px;

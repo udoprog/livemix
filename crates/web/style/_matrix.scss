@@ -171,6 +171,7 @@ line-meter.run-meter-line {
 
 .filter-bar.matrix-filter-bar {
     gap: $padding;
+    font-size: $font-size-menu;
     margin-inline: auto;
     background: transparent;
     box-shadow: none;
@@ -263,7 +264,6 @@ icon.matrix-filter-effect-icon {
     border-radius: $border-radius-lg;
     background: transparent;
     color: $hint-color;
-    font-size: $font-size-menu;
     font-weight: 500;
     cursor: pointer;
     user-select: none;

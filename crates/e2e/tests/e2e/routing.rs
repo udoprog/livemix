@@ -478,6 +478,10 @@ pub async fn the_signal_filter_leaves_this_desks_own_lines_alone(
     Ok(())
 }
 
+/// The menu size, which a choice track's options speak at. See `DESIGN.md`,
+/// short sets of choices.
+const CHOICE_TEXT: &str = "13px";
+
 /// **The switches stand over the matrix and the words they left stand on it.**
 #[tracing::instrument(skip_all)]
 pub async fn the_filters_stand_over_the_matrix_and_the_words_stay_on_it(
@@ -506,12 +510,10 @@ pub async fn the_filters_stand_over_the_matrix_and_the_words_stay_on_it(
 
     let bar = driver.find_one_by(FILTER_BAR).await?;
     let bar_font = bar.css("font-size").await?;
-    let body_font = driver.find_one_by("body").await?.css("font-size").await?;
     let bar_px = bar_font.trim_end_matches("px").parse::<f64>()?;
-    let body_px = body_font.trim_end_matches("px").parse::<f64>()?;
     ensure!(
-        (bar_px - body_px * 0.8).abs() < 0.01,
-        "the filter bar must retain its own scale: {bar_font}, body {body_font}"
+        bar_font == CHOICE_TEXT,
+        "the filter bar must speak at a choice track's {CHOICE_TEXT}, not {bar_font}"
     );
     let labels = driver
         .find_all(By::Css(
