@@ -1913,12 +1913,6 @@ pub async fn every_menu_speaks_at_the_bands_size(
 
     let band = driver.find_one_by(&format!("{MIX} {WINDOW_BAND}")).await?;
     let band_text = band.css("font-size").await?;
-    let band_button = driver
-        .find_first(&format!("{MIX} {WINDOW_BAND} .related-button"))
-        .await?
-        .rect()
-        .await?
-        .height;
 
     driver
         .context_press_nth(&format!("{MIX} {TITLE}"), 0)
