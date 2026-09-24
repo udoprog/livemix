@@ -2717,7 +2717,7 @@ fn balance_control(l10n: &L10n, knob: i32, on_change: Callback<i32>) -> Html {
     html! {
         <row class="center gap-lg">
             <input
-                class="form-range-input bipolar"
+                class="form-range-input banded bipolar"
                 type="range"
                 data-test="config-balance-range"
                 style={format!("--range-from:{:.2}%;--range-to:{:.2}%", travel.from * 100.0, travel.to * 100.0)}
@@ -2753,7 +2753,7 @@ fn trim_control(l10n: &L10n, trim: f32, test: &'static str, on_change: Callback<
     html! {
         <row class="center gap-lg">
             <input
-                class="form-range-input bipolar"
+                class="form-range-input banded bipolar"
                 type="range"
                 data-test={test}
                 style={format!("--range-from:{:.2}%;--range-to:{:.2}%", travel.from * 100.0, travel.to * 100.0)}

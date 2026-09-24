@@ -63,7 +63,7 @@ input[type='range']::-moz-range-progress {
     background-color: $primary-color;
 }
 
-@mixin bipolar-range-track {
+@mixin banded-range-track {
     background-image: linear-gradient(to right,
         transparent var(--range-from),
         $primary-color var(--range-from),
@@ -74,12 +74,12 @@ input[type='range']::-moz-range-progress {
     background-repeat: no-repeat;
 }
 
-input[type='range'].bipolar::-webkit-slider-runnable-track {
-    @include bipolar-range-track;
+input[type='range'].banded::-webkit-slider-runnable-track {
+    @include banded-range-track;
 }
 
-input[type='range'].bipolar::-moz-range-track {
-    @include bipolar-range-track;
+input[type='range'].banded::-moz-range-track {
+    @include banded-range-track;
 }
 
 input[type='range'].bipolar::-moz-range-progress {

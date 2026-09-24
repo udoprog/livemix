@@ -3244,7 +3244,7 @@ fn db_range(test: &'static str, min: i32, max: i32, value: i32, on_change: Callb
     html! {
         <row class="center gap-lg">
             <input
-                class="form-range-input bipolar"
+                class="form-range-input banded"
                 type="range"
                 data-test={test}
                 style={format!("--range-from:0%;--range-to:{fill:.2}%")}
