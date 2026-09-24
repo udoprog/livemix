@@ -135,7 +135,6 @@ $text-xs: 0.5em;
 $text-sm: 0.7em;
 $text-detail: 0.8em;
 $text-row: 0.9em;
-$text-bar: 0.75em;
 $text-base: 1em;
 $text-lg: 1.25em;
 $text-xl: 1.6em;
@@ -143,6 +142,7 @@ $font-size-detail: 12px;
 $font-size-menu: 13px;
 $font-size-form: 14px;
 $font-size-headline: 18px;
+$text-bar: $font-size-menu;
 $monospace-font: 'Fira Code', monospace;
 
 
