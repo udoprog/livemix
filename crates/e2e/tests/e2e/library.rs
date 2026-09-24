@@ -1052,6 +1052,86 @@ pub async fn an_open_recording_holds_all_of_its_details(
     Ok(())
 }
 
+/// **An open recording's check, rebuild and history buttons say what they
+/// do**, docked, floating wide and floating at 320px, each with its whole
+/// word showing inside the card.
+#[tracing::instrument(skip_all)]
+pub async fn an_open_recordings_maintenance_buttons_say_what_they_do(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const BUTTONS: [(&str, &str); 3] = [
+        ("library-check", "Check file"),
+        ("library-rebuild", "Rebuild waveform"),
+        ("library-history-toggle", "File history"),
+    ];
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    let wav = session.write_wav("labelled.wav", 44_100, 32)?;
+    driver.library_import(&wav.display().to_string()).await?;
+    driver.wait_count(ROW, 1).await?;
+    driver.expand_library_recordings().await?;
+
+    for (size, width) in [("docked", None), ("wide", Some(704)), ("narrow", Some(320))] {
+        if size == "wide" {
+            driver.press_nth(LIBRARY_FLOAT, 0).await?;
+            driver.wait_count(".window-floating", 1).await?;
+        }
+        if let Some(width) = width {
+            let panel = driver.find_one_by(LIBRARY_WINDOW).await?;
+            driver.set_style(&panel, "left", "100px").await?;
+            driver.set_style(&panel, "min-width", "0").await?;
+            driver
+                .set_style(&panel, "width", &format!("{width}px"))
+                .await?;
+            driver
+                .wait_until("library reaches the requested width", async || {
+                    Ok((panel.rect().await?.width - f64::from(width)).abs() < 1.0)
+                })
+                .await?;
+        }
+        for (test, label) in BUTTONS {
+            let selector = format!("[data-test='{test}']");
+            driver.wait_texts(selector.as_str(), [label]).await?;
+            driver
+                .wait_until(
+                    format_args!("{size}: {test} to show its whole label inside the details"),
+                    async || {
+                        let card = driver
+                            .find_one_by("[data-test='library-recording-details']")
+                            .await?
+                            .rect()
+                            .await?;
+                        let button = driver.find_one_by(selector.as_str()).await?;
+                        let rect = button.rect().await?;
+                        let text = driver
+                            .find_one_by(format!("{selector} > span").as_str())
+                            .await?
+                            .rect()
+                            .await?;
+                        let scroll: f64 = button.prop("scrollWidth").await?.parse()?;
+                        let client: f64 = button.prop("clientWidth").await?.parse()?;
+                        Ok(rect.x >= card.x - 0.5
+                            && rect.x + rect.width <= card.x + card.width + 0.5
+                            && scroll <= client + 0.5
+                            && text.x >= rect.x
+                            && text.x + text.width <= rect.x + rect.width + 0.5
+                            && text.y >= rect.y
+                            && text.y + text.height <= rect.y + rect.height + 0.5)
+                    },
+                )
+                .await?;
+        }
+        driver
+            .snapshot(&format!("library-maintenance-{size}"))
+            .await?;
+    }
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 pub async fn a_library_recording_shows_check_history(
     driver: &mut TestDriver,
     session: &mut Session,

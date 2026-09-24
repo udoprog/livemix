@@ -1447,15 +1447,18 @@ impl Library {
                         }
                         <div class="library-card-maintenance">
                             if !recording.signal.is_midi() {
-                                <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-check" title={self.l10n.text("library-check")} aria-label={self.l10n.text("library-check-action")} disabled={busy} aria-busy={checking.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Check(id))}>
+                                <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-check" title={self.l10n.text("library-check")} disabled={busy} aria-busy={checking.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Check(id))}>
                                     {operation_icon("check", checking)}
+                                    <span>{self.l10n.text("library-check-action")}</span>
                                 </button>
-                                <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-rebuild" title={self.l10n.text("library-rebuild")} aria-label={self.l10n.text("library-rebuild-action")} disabled={busy} aria-busy={rebuilding.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::RebuildPeaks(id))}>
+                                <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-rebuild" title={self.l10n.text("library-rebuild")} disabled={busy} aria-busy={rebuilding.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::RebuildPeaks(id))}>
                                     {operation_icon("arrow-path", rebuilding)}
+                                    <span>{self.l10n.text("library-rebuild-action")}</span>
                                 </button>
                             }
-                            <button type="button" class={classes!("btn", "library-history-toggle", history_loading.then_some("disabled"))} data-test="library-history-toggle" title={self.l10n.text("library-history")} aria-label={self.l10n.text("library-history")} disabled={history_loading} aria-busy={history_loading.to_string()} aria-expanded={history_open.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleHistory(id))}>
+                            <button type="button" class={classes!("btn", "library-history-toggle", history_loading.then_some("disabled"))} data-test="library-history-toggle" disabled={history_loading} aria-busy={history_loading.to_string()} aria-expanded={history_open.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleHistory(id))}>
                                 {operation_icon("clock", history_loading)}
+                                <span>{self.l10n.text("library-history")}</span>
                             </button>
                         </div>
                         if let Some(check) = check {
