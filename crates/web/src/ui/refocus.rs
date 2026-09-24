@@ -107,9 +107,15 @@ pub(crate) fn walk_rows(event: &web_sys::KeyboardEvent) -> bool {
             return false;
         };
 
+        // A row a page keeps but does not draw, such as a folder's own heading
+        // where that folder is the one being shown, cannot take the keyboard.
         let rows = (0..rows.length())
             .filter_map(|n| rows.item(n))
             .filter_map(|row| row.dyn_into::<Element>().ok())
+            .filter(|row| {
+                row.dyn_ref::<HtmlElement>()
+                    .is_some_and(|row| row.offset_parent().is_some())
+            })
             .collect::<Vec<_>>();
 
         let at = rows.iter().position(|row| *row == from);
