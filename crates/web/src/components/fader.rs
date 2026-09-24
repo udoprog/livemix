@@ -40,15 +40,15 @@ const THUMB_MIN: f64 = 6.0;
 /// pixels. A mark is a rule one to three pixels thick, so this is about the
 /// *gap*: below it a ladder reads as one hatched block rather than as a scale,
 /// and a scale nobody can count is a scale that is only texture.
-const MARK_GAP: f64 = 6.0;
+const MARK_GAP: f64 = 9.0;
 
 /// The same for the numbers, as a multiple of the size they are set at.
 const LABEL_GAP: f64 = 1.35;
 
 /// The label column, as a share of the width, and the two tick lengths.
 const LABEL_COLUMN: f64 = 0.30;
-const MAJOR_LENGTH: f64 = 0.25;
-const MINOR_LENGTH: f64 = 0.60;
+const MAJOR_LENGTH: f64 = 0.32;
+const MINOR_LENGTH: f64 = 0.20;
 
 /// How a number on the scale is sized: a share of the width, because the column
 /// it has to fit in is the only thing that constrains how big it may be set.
@@ -758,7 +758,7 @@ fn scale_of(marks: &[Mark], drawn: &Drawn, width: f64, height: f64) -> Html {
             aria-hidden="true"
         >
             <path class="fader-tick" d={major} style={format!("stroke-width:{:.2}", drawn.major)} />
-            <path class="fader-tick" d={minor} style={format!("stroke-width:{:.2}", drawn.minor)} />
+            <path class="fader-tick minor" d={minor} style={format!("stroke-width:{:.2}", drawn.minor)} />
         </svg>
     });
 
