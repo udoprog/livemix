@@ -101,6 +101,10 @@ struct Lane {
     audio: Cursor,
     notes: NoteCursor,
     readers: HashMap<String, file::Reader>,
+    /// Take files already warned about as unreadable, so a missing file is
+    /// logged once rather than on every tick; forgotten once the file reads
+    /// again or no take on the lane plays it.
+    unreadable: HashSet<String>,
     takes: HashMap<String, midi::Take>,
 }
 
@@ -328,6 +332,7 @@ impl Store {
                 audio: Cursor::default(),
                 notes: NoteCursor::default(),
                 readers: HashMap::new(),
+                unreadable: HashSet::new(),
                 takes: HashMap::new(),
             });
 
@@ -1265,7 +1270,10 @@ fn play(
                     match file::open(files.storage(), &path) {
                         Ok(reader) => reader,
                         Err(error) => {
-                            tracing::warn!(?path, ?error, "Could not read a take");
+                            if lane.unreadable.insert(snippet.file.clone()) {
+                                tracing::warn!(?path, ?error, "Could not read a take");
+                            }
+
                             continue;
                         }
                     }
@@ -1284,8 +1292,16 @@ fn play(
                     file::fold_frames(&mut reader, offset, snippet.format, out, channels, folding)
                 };
 
-                if let Err(error) = read {
-                    tracing::warn!(?error, "Could not read a take");
+                match read {
+                    Ok(_) => {
+                        lane.unreadable.remove(&snippet.file);
+                    }
+                    Err(error) => {
+                        if lane.unreadable.insert(snippet.file.clone()) {
+                            let path = files.directory().join(&snippet.file);
+                            tracing::warn!(?path, ?error, "Could not read a take");
+                        }
+                    }
                 }
             }
 
@@ -1325,6 +1341,8 @@ fn play(
 
         lane.readers
             .retain(|file, _| track.takes.iter().any(|take| take.file == *file));
+        lane.unreadable
+            .retain(|file| track.takes.iter().any(|take| take.file == *file));
 
         for (c, out) in planar.iter_mut().take(channels).enumerate() {
             out.clear();
@@ -3199,6 +3217,67 @@ mod tests {
         );
 
         assert!(!Rig::heard(&mut out));
+
+        Ok(())
+    }
+
+    /// **A take whose file is gone is reported once, not on every tick**, however
+    /// long the transport plays over it or wherever it seeks to.
+    #[tokio::test]
+    async fn a_missing_take_is_reported_once() -> anyhow::Result<()> {
+        crate::logging::collecting();
+
+        let rig = Rig::new()?;
+        let (track_id, _into, mut out) = rig.lane()?;
+        let mut rig = rig;
+        let state = rig.shared.shared();
+
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 2,
+            signal: api::Signal::Audio,
+            format: api::SampleFormat::Float32,
+            frames: 480_000,
+        };
+
+        let recording_id = api::RecordingId::random();
+        state
+            .import_recording(recording_id, track_id, 0, &imported, 0)
+            .expect("a take on the lane");
+
+        let file = state
+            .recording(recording_id)
+            .map(|r| r.file)
+            .expect("the take's recording");
+
+        let after = crate::logging::since(0).next.saturating_sub(1);
+
+        rig.seek(0);
+        rig.rolling(true, false);
+
+        for tick in 0..8u64 {
+            if tick == 4 {
+                rig.seek(0);
+            } else {
+                rig.at(tick * 4_800);
+            }
+
+            rig.store.work().await?;
+            Rig::heard(&mut out);
+        }
+
+        let reported = crate::logging::since(after)
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.message.contains("Could not read a take") && entry.message.contains(&file)
+            })
+            .count();
+
+        assert_eq!(
+            reported, 1,
+            "the missing take {file} was reported {reported} times"
+        );
 
         Ok(())
     }
