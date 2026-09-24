@@ -670,8 +670,10 @@ impl LanePresses {
                 let control_press = control_press.clone();
                 Callback::from(move |e: PointerEvent| {
                     // Native dragstart names the draggable ancestor, not the
-                    // control where the pointer went down.
-                    control_press.set(e.target_dyn_into::<web_sys::Element>()
+                    // control where the pointer went down. Only a press that
+                    // can start a drag counts: a right-click opens the menu and
+                    // never sees its release here.
+                    control_press.set(e.button() == 0 && e.target_dyn_into::<web_sys::Element>()
                         .and_then(|target| target.closest("button, input, select, textarea, rotary, [contenteditable]").ok().flatten()).is_some());
                     e.stop_propagation();
                 })
