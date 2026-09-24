@@ -3222,9 +3222,10 @@ impl ws::Handler for MyHandler {
                 let storage = files.storage.clone();
                 let db = shared.db();
                 let known = crate::tracks::retired::known(db.as_ref()).await;
+                let removed = crate::tracks::retired::removed_rows(&shared);
 
                 let takes = blocking::spawn("retired-takes", move || {
-                    crate::tracks::retired::list(&*storage, &directory, &known)
+                    crate::tracks::retired::trash(&*storage, &directory, &known, &removed)
                 })
                 .await??;
 
@@ -5403,7 +5404,9 @@ fn import_retired_recording(
 }
 
 /// Restore linked recordings under their existing identity; unlinked files
-/// become visible library-only recordings under a fresh identity.
+/// become visible library-only recordings under a fresh identity. A removed
+/// recording with nothing set aside, its audio already gone when it was
+/// removed, comes back as it was, still missing its audio.
 async fn restore_retired_take(
     shared: &shared::SharedState<'_>,
     file: String,
@@ -5453,6 +5456,23 @@ async fn restore_retired_take(
 
         if unmarked {
             crate::tracks::retired::forget(db.as_ref(), &file).await;
+            shared.set_recording_removed(recording_id, false);
+            return Ok(recording_id);
+        }
+
+        let set_aside = {
+            let directory = directory.clone();
+            let storage = storage.clone();
+            let file = file.clone();
+            let known = known.clone();
+
+            blocking::spawn("retired-take-set-aside", move || {
+                crate::tracks::retired::is_set_aside(&*storage, &directory, &file, &known)
+            })
+            .await?
+        };
+
+        if held && !set_aside {
             shared.set_recording_removed(recording_id, false);
             return Ok(recording_id);
         }
@@ -6605,6 +6625,103 @@ mod tests {
         .expect("a listing");
         assert_eq!(listed.len(), 1, "the set-aside audio is left alone");
         assert_eq!(listed[0].file, file::wav_name(&stem));
+    }
+
+    /// **A recording removed while its audio was already gone is in Trash**,
+    /// can be restored from there, and deleted for good from there. With no
+    /// file to set aside, removing one only marked its row, and Trash, which
+    /// only listed files, never showed it.
+    #[tokio::test]
+    async fn a_recording_removed_without_its_audio_is_listed_in_trash_and_restorable() {
+        use crate::tracks::import::Imported;
+        use crate::tracks::retired;
+
+        const DIRECTORY: &str = "/takes";
+        let tracks = std::path::Path::new(DIRECTORY);
+
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).unwrap();
+        let db = crate::Db::open(format!(
+            "file:trash-without-audio-{}?mode=memory&cache=shared",
+            api::RecordingId::random()
+        ))
+        .expect("a database");
+        shared.set_db(db);
+        let state = shared.shared();
+        state.set_tracks_directory(tracks.to_path_buf());
+
+        let imported = Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 5,
+            signal: api::Signal::Audio,
+        };
+
+        let add = || {
+            let id = api::RecordingId::random();
+            state.add_library_recording(id, &imported, 1);
+            id
+        };
+        let restored = add();
+        let deleted = add();
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let named = api::RecordingId::random();
+        state
+            .import_recording(named, track_id, 0, &imported, 1)
+            .expect("a take on the lane");
+
+        for id in [restored, deleted, named] {
+            let response = remove_recording(&state, id).await;
+            assert_eq!(response.refusal, None);
+            assert!(response.removed);
+        }
+
+        let file = |id| state.recording(id).expect("a row").file;
+
+        let in_trash = async || {
+            let known = retired::known(state.db().as_ref()).await;
+            let mut files =
+                retired::trash(&*memory, tracks, &known, &retired::removed_rows(&state))
+                    .expect("a listing")
+                    .into_iter()
+                    .map(|take| take.file)
+                    .collect::<Vec<_>>();
+            files.sort();
+            files
+        };
+
+        let mut all = vec![file(restored), file(deleted), file(named)];
+        all.sort();
+        assert_eq!(in_trash().await, all, "every removal is in Trash");
+
+        restore_retired_take(&state, file(restored))
+            .await
+            .expect("a restore");
+        assert!(
+            !state.recording(restored).expect("the row").removed,
+            "back in the Library, still missing its audio"
+        );
+
+        retired::remove_for_good(&state, Some(file(deleted)))
+            .await
+            .expect("a delete");
+        assert!(state.recording(deleted).is_none(), "nothing names it");
+
+        retired::remove_for_good(&state, Some(file(named)))
+            .await
+            .expect("a delete");
+        assert!(
+            state.recording(named).is_some(),
+            "the take on the lane still names it"
+        );
+
+        assert_eq!(
+            in_trash().await,
+            Vec::<String>::new(),
+            "restored and deleted ones leave Trash"
+        );
     }
 
     /// **A rebuild on a finished take reads the audio and replaces whatever

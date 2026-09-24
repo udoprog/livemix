@@ -692,6 +692,7 @@ e2e::harness! {
         trash_from_file_keeps_single_delete_and_empty_actions,
         a_set_aside_take_returns_to_the_library_without_adding_a_lane(retired),
         recordings_are_deleted_from_the_disk_from_the_library,
+        a_recording_removed_without_its_audio_is_in_trash,
     },
     library_failure_report::{
         failed_uploads_open_a_scrollable_keyboard_report,

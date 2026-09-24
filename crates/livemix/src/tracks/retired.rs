@@ -261,6 +261,101 @@ pub(crate) fn list(
     Ok(takes)
 }
 
+/// Recordings taken out of the Library, by file name, with when each was
+/// taken out in Unix seconds: read from the desk by [`removed_rows`] and
+/// handed to what runs on a blocking thread.
+pub(crate) type Removed = Vec<(String, u64)>;
+
+/// **Every recording marked removed**, and when it last was.
+pub(crate) fn removed_rows(shared: &SharedState<'_>) -> Removed {
+    shared
+        .recordings()
+        .lock()
+        .values()
+        .filter(|r| r.removed && !r.file.is_empty())
+        .map(|r| {
+            let at = r
+                .history
+                .iter()
+                .filter(|entry| {
+                    entry.action == api::RecordingHistoryAction::Retired
+                        && entry.outcome == api::RecordingHistoryOutcome::Succeeded
+                })
+                .map(|entry| entry.at / 1000)
+                .max()
+                .unwrap_or(0);
+
+            (r.file.clone(), at)
+        })
+        .collect()
+}
+
+/// **Removed recordings whose audio was already gone when they were taken
+/// out**: nothing was set aside, so [`list`] finds no file for them, yet
+/// they are in Trash all the same and are listed from their rows. One whose
+/// retirement is recorded, in the database or beside the file, is not: that
+/// is a take already deleted for good whose row something still names.
+fn without_audio(
+    storage: &dyn Storage,
+    tracks: &Path,
+    known: &Known,
+    removed: &[(String, u64)],
+) -> Vec<api::RetiredTake> {
+    removed
+        .iter()
+        .filter_map(|(name, at)| {
+            let here = super::tree::resolve(tracks, name)?;
+
+            let kept = storage.exists(&here)
+                || storage.exists(&directory(tracks).join(super::tree::file_name_of(name)))
+                || marked(storage, &here, name, known);
+
+            (!kept).then(|| api::RetiredTake {
+                file: name.clone(),
+                path: here.display().to_string(),
+                pass: api::RetiredPass::LibraryRemoved,
+                at: *at,
+                bytes: 0,
+            })
+        })
+        .collect()
+}
+
+/// **Everything in Trash**, newest first: every take [`list`] finds, and
+/// every removed recording whose audio was already gone.
+pub(crate) fn trash(
+    storage: &dyn Storage,
+    tracks: &Path,
+    known: &Known,
+    removed: &[(String, u64)],
+) -> Result<Vec<api::RetiredTake>> {
+    let mut takes = list(storage, tracks, known)?;
+    let listed = takes
+        .iter()
+        .map(|take| take.file.clone())
+        .collect::<HashSet<_>>();
+
+    takes.extend(
+        without_audio(storage, tracks, known, removed)
+            .into_iter()
+            .filter(|take| !listed.contains(&take.file)),
+    );
+
+    takes.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.file.cmp(&b.file)));
+    Ok(takes)
+}
+
+/// Whether `file_name` names a take set aside on the disk, in the takes
+/// folder or the one an earlier desk moved them into.
+pub(crate) fn is_set_aside(
+    storage: &dyn Storage,
+    tracks: &Path,
+    file_name: &str,
+    known: &Known,
+) -> bool {
+    bare(file_name).is_ok() && locate(storage, tracks, file_name, known).is_some()
+}
+
 /// How long the file at `path` is, from its end rather than its contents:
 /// a set-aside take can be gigabytes, and the list is read on every look.
 fn size(storage: &dyn Storage, path: &Path) -> std::io::Result<u64> {
@@ -484,7 +579,9 @@ pub(crate) async fn remove_for_good_locked(
     file: Option<String>,
 ) -> Result<Vec<api::RecordingId>> {
     let files = shared.track_files();
-    let known = known(shared.db().as_ref()).await;
+    let db = shared.db();
+    let known = known(db.as_ref()).await;
+    let removed = removed_rows(shared);
     let recordings = shared
         .recordings()
         .lock()
@@ -492,23 +589,41 @@ pub(crate) async fn remove_for_good_locked(
         .map(|r| (r.id, r.file.clone()))
         .collect::<Vec<_>>();
 
-    let gone = blocking::spawn(
+    let tracks = files.directory().to_owned();
+
+    let (gone, without) = blocking::spawn(
         "remove-retired-takes",
-        move || -> Result<HashSet<String>> {
+        move || -> Result<(HashSet<String>, Vec<String>)> {
             let directory = files.directory();
             let storage = files.storage();
             let names = match file {
                 Some(file) => vec![file],
-                None => list(storage, directory, &known)?
+                None => trash(storage, directory, &known, &removed)?
                     .into_iter()
                     .map(|take| take.file)
                     .collect(),
             };
+            let without_audio = without_audio(storage, directory, &known, &removed)
+                .into_iter()
+                .map(|take| take.file)
+                .collect::<HashSet<_>>();
             let mut gone = HashSet::new();
+            let mut without = Vec::new();
             for name in names {
                 let name = bare(&name)?;
-                let path = locate(storage, directory, name, &known)
-                    .with_context(|| format!("{name} is not a set-aside take"))?;
+                let Some(path) = locate(storage, directory, name, &known) else {
+                    if !without_audio.contains(name) {
+                        anyhow::bail!("{name} is not a set-aside take");
+                    }
+
+                    for (id, _) in recordings.iter().filter(|(_, file)| file == name) {
+                        files.remove_peaks(*id)?;
+                    }
+
+                    gone.insert(name.to_owned());
+                    without.push(name.to_owned());
+                    continue;
+                };
                 let current = directory.join(name);
                 if path == current || !storage.exists(&current) {
                     let mut ids = recordings
@@ -533,12 +648,31 @@ pub(crate) async fn remove_for_good_locked(
                     gone.insert(name.to_owned());
                 }
             }
-            Ok(gone)
+            Ok((gone, without))
         },
     )
     .await??;
 
-    Ok(shared.forget_recordings(|r| gone.contains(&r.file)))
+    let forgotten = shared.forget_recordings(|r| gone.contains(&r.file));
+
+    // A row something still names outlives the delete; recording its
+    // retirement keeps it from being listed in Trash again, as the row left
+    // behind by a deleted file is.
+    for name in without {
+        let kept = shared.recordings().lock().values().any(|r| r.file == name);
+
+        if kept {
+            record(
+                db.as_ref(),
+                &tracks,
+                &tracks.join(&name),
+                api::RetiredPass::LibraryRemoved,
+            )
+            .await;
+        }
+    }
+
+    Ok(forgotten)
 }
 
 /// **Forget recordings left behind by earlier desks**: removed from the

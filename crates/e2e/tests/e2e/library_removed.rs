@@ -405,3 +405,46 @@ pub async fn trash_tracks_remote_removal_after_local_restore(
     driver.wait_count(REMOVED_ROW, 1).await?;
     Ok(())
 }
+
+/// **A recording removed after its audio went missing is in Trash**, and
+/// comes back to the Library from there.
+#[tracing::instrument(skip_all)]
+pub async fn a_recording_removed_without_its_audio_is_in_trash(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    let path = session.put_take("gone.wav", 44_100, 441)?;
+    driver
+        .library_file_command("[data-test='library-refresh']")
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+
+    session.storage().remove(&path)?;
+
+    driver
+        .context_press_nth("[data-test='library-row']", 0)
+        .await?;
+    driver.press_nth("[data-test='library-remove']", 0).await?;
+    driver
+        .press_nth("[data-test='library-remove-confirm']", 0)
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 0).await?;
+
+    driver.library_file_command(REMOVED_OPEN).await?;
+    driver
+        .wait_count("[data-test='library-removed-row'][data-file='gone.wav']", 1)
+        .await?;
+
+    driver
+        .press_nth("[data-test='library-removed-restore']", 0)
+        .await?;
+    driver.wait_count(REMOVED_NONE, 1).await?;
+    driver
+        .press_nth("[data-test='library-removed-back']", 0)
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+
+    Ok(())
+}
