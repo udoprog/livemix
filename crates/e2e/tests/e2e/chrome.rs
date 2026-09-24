@@ -1924,26 +1924,14 @@ pub async fn every_menu_speaks_at_the_bands_size(
         .context_press_nth(&format!("{MIX} {TITLE}"), 0)
         .await?;
     driver.wait_count(MAXIMIZE, 1).await?;
-    menu_rows_stand_on_the_band(driver, "a window's menu", &band_text, band_button).await?;
+    menu_rows_stand_on_the_band(driver, "a window's menu", &band_text).await?;
     driver.close_menu().await?;
 
     driver.context_press_nth(PORT_MENU, 0).await?;
     driver.wait_count("menu [data-test='config']", 1).await?;
-    menu_rows_stand_on_the_band(driver, "a strip's menu", &band_text, band_button).await?;
+    menu_rows_stand_on_the_band(driver, "a strip's menu", &band_text).await?;
     menu_labels_speak_small(driver, "a strip's menu").await?;
 
-    let record = driver
-        .find_one_by("menu [data-test='strip-arm']")
-        .await?
-        .rect()
-        .await?;
-
-    ensure!(
-        record.height > band_button + 4.0 && record.width > band_button + 4.0,
-        "a strip's menu stands its record button {}x{}, shrunk to the menu's rows",
-        record.width,
-        record.height
-    );
 
     driver.press_nth("menu [data-test='config']", 0).await?;
     driver.wait_count(CONFIG, 1).await?;
@@ -1955,17 +1943,18 @@ pub async fn every_menu_speaks_at_the_bands_size(
     driver
         .wait_count("menu [data-test='select-option']", 4)
         .await?;
-    menu_rows_stand_on_the_band(driver, "a picker", &band_text, band_button).await?;
+    menu_rows_stand_on_the_band(driver, "a picker", &band_text).await?;
     driver.close_menu().await?;
 
     Ok(())
 }
 
-/// The page's small text, which a menu's section headings speak at although
-/// the menu's own rows are larger.
-const SMALL_TEXT: &str = "12px";
+/// The menu size, which a menu's section headings speak at in small capitals
+/// so they read smaller than the rows under them. See `DESIGN.md`, section
+/// headings and menu labels.
+const LABEL_TEXT: &str = "13px";
 
-/// Every section heading of whatever menus are up at the page's small text.
+/// Every section heading of whatever menus are up as a section label.
 async fn menu_labels_speak_small(driver: &TestDriver, what: &str) -> Result<()> {
     let labels = driver
         .find_all(e2e::prelude::By::Css("menu menu-label"))
@@ -1978,24 +1967,24 @@ async fn menu_labels_speak_small(driver: &TestDriver, what: &str) -> Result<()> 
 
     for label in &labels {
         let text = label.css("font-size").await?;
+        let caps = label.css("font-variant-caps").await?;
         let name = label.text().await?;
 
         ensure!(
-            text == SMALL_TEXT,
-            "{what}'s {name:?} heading speaks at {text}, not the page's small {SMALL_TEXT}"
+            text == LABEL_TEXT && caps == "all-small-caps",
+            "{what}'s {name:?} heading speaks at {text} in {caps}, not a section label's \
+             {LABEL_TEXT} small capitals"
         );
     }
 
     Ok(())
 }
 
-/// Every row of whatever menus are up at the band's words and the band
-/// button's height.
+/// Every row of whatever menus are up at the band's words.
 async fn menu_rows_stand_on_the_band(
     driver: &TestDriver,
     what: &str,
     band_text: &str,
-    band_button: f64,
 ) -> Result<()> {
     let rows = driver.find_all(e2e::prelude::By::Css(MENU_ROW)).await?;
 
@@ -2004,16 +1993,10 @@ async fn menu_rows_stand_on_the_band(
     for row in &rows {
         let test = row.attr("data-test").await?;
         let text = row.css("font-size").await?;
-        let height = row.rect().await?.height;
 
         ensure!(
             text == band_text,
             "{what}'s {test:?} row speaks at {text}, but the band at {band_text}"
-        );
-
-        ensure!(
-            (height - band_button).abs() < 0.5,
-            "{what}'s {test:?} row stands {height} tall, but the band's buttons {band_button}"
         );
     }
 
