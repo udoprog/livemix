@@ -53,21 +53,18 @@ pub(crate) fn limits(l10n: &L10n, clock: &GraphClockEvent) -> AttrValue {
         return unknown();
     };
 
-    AttrValue::from(
-        l10n.msg(
+    let (min, max) = (min.to_string(), max.to_string());
+
+    AttrValue::from(match clock.quantum_limit {
+        Some(limit) => l10n.msg(
             "clock-limits-value",
-            &args([
-                ("min", min.to_string()),
-                ("max", max.to_string()),
-                (
-                    "limit",
-                    clock
-                        .quantum_limit
-                        .map_or_else(|| unknown().to_string(), |l| l.to_string()),
-                ),
-            ]),
+            &args([("min", min), ("max", max), ("limit", limit.to_string())]),
         ),
-    )
+        None => l10n.msg(
+            "clock-limits-value-open",
+            &args([("min", min), ("max", max)]),
+        ),
+    })
 }
 
 #[derive(Properties, PartialEq)]

@@ -826,6 +826,7 @@ clock-default-quantum = Default quantum
 clock-default-rate = Default rate
 clock-limits = Quantum limits
 clock-limits-value = { $min } to { $max } frames, hard limit { $limit }
+clock-limits-value-open = { $min } to { $max } frames
 # The same range where the device counts in units of its own, which turns it
 # from an interval into a list. Without the step, "128 to 480" reads as though
 # any size between them could be asked for, and most of them cannot.
