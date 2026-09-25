@@ -2017,8 +2017,8 @@ mod tests {
         for playing in [false, true] {
             rig.set_transport(playing, false);
             for layout in [
-                TrackAudioLayout::Mono,
                 TrackAudioLayout::None,
+                TrackAudioLayout::Mono,
                 TrackAudioLayout::Stereo,
             ] {
                 state.set_track_config(
@@ -2106,7 +2106,7 @@ mod tests {
         });
 
         let formats = shared.exchange().formats(track_id).unwrap();
-        assert_eq!(formats.playback.channels, 2);
+        assert_eq!(formats.playback.channels, 0);
         assert!(!formats.playback.audio);
         assert!(formats.playback.notes);
         let (_, ends) = shared.exchange().claim_disk(track_id);

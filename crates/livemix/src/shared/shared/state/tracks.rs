@@ -1238,10 +1238,13 @@ impl<'a> SharedState<'a> {
 
             let insertion = self.resolve_insertion(insertion, target);
 
-            tracks.insert(
-                track_id,
-                Track::new(track_id, order, String::new(), target, insertion),
-            );
+            let mut track = Track::new(track_id, order, String::new(), target, insertion);
+
+            if let Some(layout) = target.and_then(|target| self.strip_layout(target)) {
+                track.audio_layout = layout;
+            }
+
+            tracks.insert(track_id, track);
         }
 
         self.notify_created(ClientEvent::TrackUpdated(track_id));
@@ -1259,6 +1262,34 @@ impl<'a> SharedState<'a> {
             TrackTarget::Port { id } => Some(self.inner.ports.lock().get(&id)?.name.clone()),
             TrackTarget::Bus { id } => Some(self.inner.buses.lock().get(&id)?.name.clone()),
         }
+    }
+
+    /// The audio layout a track made on a strip starts with: the strip's own.
+    fn strip_layout(&self, target: TrackTarget) -> Option<api::TrackAudioLayout> {
+        let kind = match target {
+            TrackTarget::Port { id } => self.inner.ports.lock().get(&id)?.kind,
+            TrackTarget::Bus { id } => self.inner.buses.lock().get(&id)?.kind,
+        };
+
+        match kind {
+            api::Kind::None => Some(api::TrackAudioLayout::None),
+            api::Kind::Mono => Some(api::TrackAudioLayout::Mono),
+            api::Kind::Stereo => Some(api::TrackAudioLayout::Stereo),
+            api::Kind::Unknown => None,
+        }
+    }
+
+    /// Whether a track's audio width differs from the strip it records or the
+    /// one it plays into, where both sides carry audio.
+    fn audio_mismatched(&self, track: &Track) -> bool {
+        let width = usize::from(track.audio_layout.channels());
+        let strip_width = |target| self.strip_layout(target).map(|l| usize::from(l.channels()));
+        let differs = |other: Option<usize>| {
+            other.is_some_and(|other| width != 0 && other != 0 && other != width)
+        };
+
+        (track.capture.audio() && differs(track.target.and_then(strip_width)))
+            || differs(track.feeds().and_then(|(target, _)| strip_width(target)))
     }
 
     /// What a track is *called*: its own name, or the strip it records.
@@ -1324,8 +1355,12 @@ impl<'a> SharedState<'a> {
     /// track is given and what a desk stored before the two were separate is
     /// loaded with, so that a take plays back through the processing it was
     /// recorded through.
+    ///
+    /// A new audio layout that no longer matches the track's strips turns on
+    /// summing or spreading, so the track is heard rather than refused.
     pub(crate) fn set_track_config(&self, track_id: TrackId, key: ConfigKey, value: Value) {
         let mut resolved = false;
+        let mut folded = false;
 
         {
             let mut tracks = self.inner.tracks.lock();
@@ -1348,10 +1383,22 @@ impl<'a> SharedState<'a> {
             if !track.set_config(key, &value) {
                 return;
             }
+
+            if ConfigField::from_key(&key) == Some(ConfigField::AudioLayout)
+                && track.fold == api::Fold::Refuse
+                && self.audio_mismatched(track)
+            {
+                track.fold = api::Fold::Natural;
+                folded = true;
+            }
         }
 
         self.answering(resolved)
             .notify(ClientEvent::TrackConfigChanged(track_id, key));
+
+        if folded {
+            self.as_desk().notify(ClientEvent::TrackUpdated(track_id));
+        }
     }
 
     /// Point a track at a different strip, or a different point on one.
@@ -7129,6 +7176,58 @@ mod tests {
             track.feeds(),
             Some((target, api::Insertion::PostFaderEffects)),
             "only the playback tap moved"
+        );
+    }
+
+    /// **A track made on a strip takes its audio layout, and a layout switch
+    /// away from it sums or spreads rather than going silent.**
+    #[test]
+    fn a_track_inherits_its_strips_layout_and_folds_when_switched() {
+        let config = crate::config::Config::new();
+        let shared = Shared::from_config(&config, std::sync::Arc::new(Memory::new())).unwrap();
+        let state = shared.shared();
+        let port = state.add_port(api::Direction::Input, api::Kind::Mono, false);
+        let bus = *config.buses.keys().next().unwrap();
+
+        let track = state
+            .add_track(Some(TrackTarget::Port { id: port }), Insertion::Unknown)
+            .unwrap();
+        let read = |f: fn(&Track) -> (api::TrackAudioLayout, api::Fold)| {
+            f(state.tracks().lock().get(&track).unwrap())
+        };
+        assert_eq!(
+            read(|t| (t.audio_layout, t.fold)),
+            (api::TrackAudioLayout::Mono, api::Fold::Refuse)
+        );
+
+        let unset = state.add_track(None, Insertion::Unknown).unwrap();
+        assert_eq!(
+            state.tracks().lock().get(&unset).unwrap().audio_layout,
+            api::TrackAudioLayout::MISSING
+        );
+
+        let stereo = state
+            .add_track(Some(TrackTarget::Bus { id: bus }), Insertion::Unknown)
+            .unwrap();
+        state.set_track_config(
+            stereo,
+            ConfigField::AudioLayout.key(),
+            Value::i64(api::TrackAudioLayout::None.to_stored()),
+        );
+        assert_eq!(
+            state.tracks().lock().get(&stereo).unwrap().fold,
+            api::Fold::Refuse,
+            "no audio on the track is not a mismatch"
+        );
+
+        state.set_track_config(
+            track,
+            ConfigField::AudioLayout.key(),
+            Value::i64(api::TrackAudioLayout::Stereo.to_stored()),
+        );
+        assert_eq!(
+            read(|t| (t.audio_layout, t.fold)),
+            (api::TrackAudioLayout::Stereo, api::Fold::Natural)
         );
     }
 

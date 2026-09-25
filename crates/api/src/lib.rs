@@ -3218,7 +3218,8 @@ impl TrackAudioLayout {
         }
     }
 
-    /// New tracks and missing database rows intentionally start in stereo.
+    /// Missing database rows and tracks on no strip intentionally start in
+    /// stereo; a track made on a strip takes that strip's layout.
     pub const MISSING: Self = Self::Stereo;
 
     pub const fn to_stored(self) -> i64 {

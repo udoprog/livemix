@@ -241,6 +241,8 @@ pub async fn a_track_is_renamed_in_settings_and_reordered_by_dragging(
     Ok(())
 }
 
+/// **A track's audio layout starts as its strip's, and a switch away from it
+/// sums down and spreads across rather than going silent.**
 #[tracing::instrument(skip_all)]
 pub async fn track_audio_layout_is_changeable_and_survives_reload(
     driver: &mut TestDriver,
@@ -251,6 +253,13 @@ pub async fn track_audio_layout_is_changeable_and_survives_reload(
     driver.find_one_by(SETTINGS).await?.click().await?;
     const LAYOUT: &str = "[data-test='config-track-audio-layout']";
     driver.wait_texts(LAYOUT, ["Stereo"]).await?;
+    driver.choose("config-track-audio-layout", "mono").await?;
+    driver
+        .wait_texts(
+            "[data-test='track-mismatch-policy'] .active",
+            ["Sum down", "Spread across"],
+        )
+        .await?;
     for (choice, label) in [("mono", "Mono"), ("none", "None"), ("stereo", "Stereo")] {
         driver.choose("config-track-audio-layout", choice).await?;
         driver.wait_texts(LAYOUT, [label]).await?;

@@ -2212,6 +2212,7 @@ mod tests {
                         api::ConfigField::AudioLayout.key(),
                         api::Value::i64(layout.to_stored()),
                     );
+                    state.set_track_fold(track, fold);
                     refresh_tracks(&mut scratch, &mut mixer.mixer, &client, |_| {
                         Some((0, Direction::Input))
                     });
