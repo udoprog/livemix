@@ -1767,7 +1767,11 @@ controllers-device-absent = Device not connected. Plug it back in, or open the m
 controllers-remove-hint = Remove this controller and its ports
 controllers-remove = Remove
 controllers-remove-prompt = Remove this controller?
-controllers-remove-cost = This removes its ports. Its { $mappings } mappings need a replacement controller in Mappings.
+controllers-remove-cost = { $mappings ->
+        [0] This removes its ports.
+        [one] This removes its ports. Its mapping needs a replacement controller in Mappings.
+       *[other] This removes its ports. Its { $mappings } mappings need a replacement controller in Mappings.
+    }
 controllers-reorder-hint = Drag to reorder
 controllers-from = From { $machine }
 controllers-listen-hint = Add this shared controller for use in local mappings.

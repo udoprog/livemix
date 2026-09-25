@@ -752,7 +752,7 @@ impl Controllers {
                     prompt={self.l10n.text("controllers-remove-prompt")}
                     cost={self.l10n.msg(
                         "controllers-remove-cost",
-                        &args([("mappings", mappings.to_string())]),
+                        &args([("mappings", mappings)]),
                     )}
                     action={self.l10n.text("controllers-remove")}
                     anchor={self.remove_anchor.clone()}

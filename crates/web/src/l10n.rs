@@ -453,6 +453,25 @@ mod tests {
         assert!(two.contains("2") && two.contains("mappings"), "{two}");
     }
 
+    /// **A controller with no mappings has none to warn about.**
+    #[test]
+    fn controller_removal_cost_mentions_mappings_only_when_some_exist() {
+        let l10n = L10n::new(Locale::EN_US);
+
+        let say = |count: usize| {
+            l10n.msg(
+                "controllers-remove-cost",
+                &args([("mappings", FluentValue::from(count))]),
+            )
+        };
+
+        let none = say(0);
+        assert!(!none.contains("mapping"), "{none}");
+
+        let some = say(3);
+        assert!(some.contains('3') && some.contains("mappings"), "{some}");
+    }
+
     #[test]
     fn detect_matches_the_primary_subtag() {
         assert_eq!(detect("en-GB"), Locale::EN_US);
