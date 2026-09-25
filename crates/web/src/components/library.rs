@@ -23,7 +23,7 @@ use crate::components::folders::{
 };
 use crate::components::library_activity::{ImportActivity, operation_label, outcome_text};
 use crate::components::library_names::{
-    folder_refusal, library_refusal, name_refusal, sibling_folder,
+    folder_refusal, library_refusal, name_refusal, recording_name, sibling_folder,
 };
 use crate::components::library_removed::LibraryRemoved;
 use crate::components::name_editor::NameEditor;
@@ -535,8 +535,10 @@ impl Library {
             self.recordings
                 .iter()
                 .map(|r| {
-                    let name = if r.name.is_empty() { &r.file } else { &r.name };
-                    (r.recording_id, AttrValue::from(name.clone()))
+                    (
+                        r.recording_id,
+                        AttrValue::from(recording_name(&self.l10n, r)),
+                    )
                 })
                 .collect(),
         )
@@ -1091,14 +1093,7 @@ impl Library {
                 <Confirm
                     prompt={self.l10n.msg(
                         "library-repair-prompt",
-                        &args([(
-                            "name",
-                            if recording.name.is_empty() {
-                                recording.file.clone()
-                            } else {
-                                recording.name.clone()
-                            },
-                        )]),
+                        &args([("name", recording_name(&self.l10n, recording))]),
                     )}
                     cost={self.l10n.text("library-repair-cost")}
                     action={self.l10n.text("library-repair")}
@@ -1113,11 +1108,7 @@ impl Library {
         let armed_repair_loss = self.confirm_repair_loss == Some(id);
 
         let repair_loss_confirm = armed_repair_loss.then(|| {
-            let name = if recording.name.is_empty() {
-                recording.file.clone()
-            } else {
-                recording.name.clone()
-            };
+            let name = recording_name(&self.l10n, recording);
 
             let cost = check
                 .and_then(loss_preview)
@@ -1145,11 +1136,7 @@ impl Library {
         let armed_remove = self.confirm_remove == Some(id);
 
         let remove_confirm = armed_remove.then(|| {
-            let name = if recording.name.is_empty() {
-                recording.file.clone()
-            } else {
-                recording.name.clone()
-            };
+            let name = recording_name(&self.l10n, recording);
 
             let many = self.remove_set.len();
 
@@ -1205,7 +1192,7 @@ impl Library {
                     .msg("library-delete-many-prompt", &args([("count", many)]))
             } else {
                 self.l10n
-                    .msg("library-delete-prompt", &args([("name", recording.name.clone())]))
+                    .msg("library-delete-prompt", &args([("name", recording_name(&self.l10n, recording))]))
             };
 
             html! {
@@ -1364,11 +1351,7 @@ impl Library {
                 .recording_running(id, api::RecordingHistoryAction::Checked);
         let busy = self.busy(id);
         let playing = self.global.player_loading() == Some(id);
-        let name = if recording.name.is_empty() {
-            &recording.file
-        } else {
-            &recording.name
-        };
+        let name = recording_name(&self.l10n, recording);
         let duration =
             crate::components::timecode(recording.frames as f64 / f64::from(recording.rate.max(1)));
         let history_open = self.expanded_history.contains(&id);
@@ -2574,7 +2557,7 @@ impl Component for Library {
             Msg::BeginRename(id) => {
                 self.rename_text = id
                     .and_then(|id| self.recordings.iter().find(|r| r.recording_id == id))
-                    .map(|r| r.name.clone())
+                    .map(|r| recording_name(&self.l10n, r))
                     .unwrap_or_default();
                 self.renaming = id;
                 self.rename_problem = None;
@@ -2591,6 +2574,14 @@ impl Component for Library {
                 };
 
                 let name = self.rename_text.trim().to_owned();
+
+                if self
+                    .recordings
+                    .iter()
+                    .any(|r| r.recording_id == id && recording_name(&self.l10n, r) == name)
+                {
+                    return true;
+                }
 
                 if let Some(refusal) = name_refusal(&name) {
                     self.renaming = Some(id);
@@ -3444,7 +3435,7 @@ impl Component for Library {
                 {self.command_bar(ctx)}
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
-                <ExplorerNav test="library" onimport={link.callback(|(files, folder)| Msg::ImportFiles(files, folder))} carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: if recording.name.is_empty() { recording.file.clone() } else { recording.name.clone() }, search: format!("{} {}", recording.name, recording.file), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
+                <ExplorerNav test="library" onimport={link.callback(|(files, folder)| Msg::ImportFiles(files, folder))} carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: recording_name(&self.l10n, recording), search: format!("{} {} {}", recording_name(&self.l10n, recording), recording.name, recording.file), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
                 <div class="library-list">
                     if let Some(problem) = &self.import_problem {
                         <div class="library-import-alert">

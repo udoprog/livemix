@@ -1062,8 +1062,6 @@ pub async fn a_take_names_the_file_it_plays_and_who_else_plays_it(
 /// The way from a take back to the recording behind it.
 const TAKE_SHOW_IN_LIBRARY: &str = "[data-test='take-show-in-library']";
 const LIBRARY_HISTORY: &str = "[data-test='library-history']";
-const LIBRARY_OPENED_ON: &str =
-    "[data-test='library-row'].expanded [data-test='library-recording-title']";
 
 /// **A take's menu opens the Library on that take's own recording, not merely
 /// on the Library.** Two takes of two different files, so the assertion is
@@ -1112,7 +1110,16 @@ pub async fn a_takes_menu_opens_the_library_on_that_takes_own_recording(
     driver.wait_count("[data-window='library']", 1).await?;
     driver.wait_count(LIBRARY_HISTORY, 1).await?;
     driver
-        .wait_texts(LIBRARY_OPENED_ON, [files[1].trim_end_matches(".wav")])
+        .wait_count(
+            &format!(
+                "[data-test='library-row'].expanded[data-file='{}']",
+                files[1]
+            ),
+            1,
+        )
+        .await?;
+    driver
+        .wait_count("[data-test='library-row'].expanded", 1)
         .await?;
     driver.snapshot("library-opened-on-take").await?;
 

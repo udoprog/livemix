@@ -1085,6 +1085,28 @@ pub struct TestDriver {
 }
 
 impl TestDriver {
+    /// **`epoch_ms` on the browser's own clock**: its month (from one), day,
+    /// hour and minute, for a test reading a time the page shows in the
+    /// reader's zone.
+    pub async fn local_clock(&self, epoch_ms: u64) -> Result<[u32; 4]> {
+        let read = self
+            .inner
+            .execute(
+                "const d = new Date(arguments[0]); \
+                 return [d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()]",
+                vec![serde_json::json!(epoch_ms)],
+            )
+            .await?;
+        let parts = read.json().as_array().context("clock array")?;
+        let mut clock = [0; 4];
+
+        for (slot, part) in clock.iter_mut().zip(parts) {
+            *slot = u32::try_from(part.as_u64().context("clock part")?)?;
+        }
+
+        Ok(clock)
+    }
+
     /// **Every matching rendered text in one browser observation.**
     ///
     /// A live viewer can replace its rows while WebDriver walks a list of

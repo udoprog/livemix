@@ -3,9 +3,10 @@
 //! the obvious cases never make the trip, though the desk has the last word,
 //! and put in plain words when it refuses.
 
+use wasm_bindgen::JsValue;
 use yew::AttrValue;
 
-use crate::l10n::L10n;
+use crate::l10n::{FluentValue, L10n, args};
 
 /// How long a file name may be, in bytes.
 const LONGEST: usize = 250;
@@ -65,9 +66,108 @@ pub(crate) fn library_refusal(l10n: &L10n, refusal: api::LibraryRefusal) -> Attr
     })
 }
 
+/// The taps an older recording's file name ends with, as it spelled them.
+const WRITTEN_TAPS: [(&str, api::Insertion); 4] = [
+    (" at Pre-fader", api::Insertion::PreFader),
+    (" at Post-fader", api::Insertion::PostFader),
+    (" at Pre-fader + FX", api::Insertion::PreFaderEffects),
+    (" at Post-fader + FX", api::Insertion::PostFaderEffects),
+];
+
+/// A moment on the reader's own clock, to the minute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Clock {
+    pub(crate) month: u32,
+    pub(crate) day: u32,
+    pub(crate) hour: u32,
+    pub(crate) minute: u32,
+}
+
+impl Clock {
+    /// `epoch_ms` in the reader's own zone.
+    fn local(epoch_ms: u64) -> Self {
+        let date = js_sys::Date::new(&JsValue::from_f64(epoch_ms as f64));
+
+        Self {
+            month: date.get_month() + 1,
+            day: date.get_date(),
+            hour: date.get_hours(),
+            minute: date.get_minutes(),
+        }
+    }
+}
+
+/// **What a recording is called where somebody reads it.** A recording is
+/// unnamed while its file keeps the name the desk wrote for it: the stamp, its
+/// own identifier and the strip it came from. It then reads as that strip and
+/// when it was started. Anything else was named by somebody and reads as is.
+pub(crate) fn recording_name(l10n: &L10n, recording: &api::LibraryRecording) -> String {
+    let name = if recording.name.is_empty() {
+        &recording.file
+    } else {
+        &recording.name
+    };
+
+    let started = (recording.started != 0).then(|| Clock::local(recording.started));
+    reading(l10n, name, recording.recording_id, started)
+}
+
+/// [`recording_name`] for the file `name` of recording `id`, started at
+/// `started` on the reader's clock.
+pub(crate) fn reading(
+    l10n: &L10n,
+    name: &str,
+    id: api::RecordingId,
+    started: Option<Clock>,
+) -> String {
+    let (Some((written, source)), Some(started)) = (api::written_stem(name), started) else {
+        return name.to_owned();
+    };
+
+    if written != id {
+        return name.to_owned();
+    }
+
+    let when = l10n.msg(
+        "library-recording-when",
+        &args::<_, FluentValue<'_>>([
+            ("month", started.month.into()),
+            ("day", started.day.into()),
+            (
+                "time",
+                format!("{:02}:{:02}", started.hour, started.minute).into(),
+            ),
+        ]),
+    );
+
+    if source.is_empty() {
+        return when;
+    }
+
+    let source = WRITTEN_TAPS
+        .iter()
+        .find_map(|&(written, insertion)| {
+            let strip = source.strip_suffix(written)?;
+            Some(l10n.msg(
+                "library-recording-tapped",
+                &args([
+                    ("source", strip.to_owned()),
+                    ("tap", l10n.text(insertion.label()).to_string()),
+                ]),
+            ))
+        })
+        .unwrap_or_else(|| source.to_owned());
+
+    l10n.msg(
+        "library-recording-reading",
+        &args([("source", source), ("when", when)]),
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{folder_refusal, name_refusal, sibling_folder};
+    use super::{Clock, folder_refusal, name_refusal, reading, sibling_folder};
+    use crate::l10n::{L10n, Locale};
 
     #[test]
     fn a_name_the_disk_cannot_hold_is_caught_before_sending() {
@@ -91,5 +191,55 @@ mod tests {
         );
         assert_eq!(sibling_folder("a/b", "c"), "a/c");
         assert_eq!(sibling_folder("a", "c"), "c");
+    }
+
+    const CLOCK: Clock = Clock {
+        month: 9,
+        day: 21,
+        hour: 5,
+        minute: 6,
+    };
+
+    /// **An unnamed recording reads as its strip and when it was started**,
+    /// and one somebody renamed keeps its name.
+    #[test]
+    fn an_unnamed_recording_reads_as_its_strip_and_start() {
+        let l10n = L10n::new(Locale::EN_US);
+        let id = api::RecordingId::new(7);
+        let stem = format!("20260921T052646-{id}");
+
+        assert_eq!(
+            reading(&l10n, &format!("{stem}-Vocals"), id, Some(CLOCK)),
+            "Vocals, Sep 21 05:06"
+        );
+        assert_eq!(
+            reading(
+                &l10n,
+                &format!("{stem}-to discord at Post-fader + FX"),
+                id,
+                Some(CLOCK)
+            ),
+            "to discord, Post-fader + FX, Sep 21 05:06"
+        );
+        assert_eq!(reading(&l10n, &stem, id, Some(CLOCK)), "Sep 21 05:06");
+        assert_eq!(
+            reading(&l10n, "Chorus take", id, Some(CLOCK)),
+            "Chorus take"
+        );
+        assert_eq!(
+            reading(
+                &l10n,
+                &format!("{stem}-Vocals"),
+                api::RecordingId::new(8),
+                Some(CLOCK)
+            ),
+            format!("{stem}-Vocals"),
+            "a file carrying another recording's stamp was named by somebody"
+        );
+        assert_eq!(
+            reading(&l10n, &format!("{stem}-Vocals"), id, None),
+            format!("{stem}-Vocals"),
+            "with no start to read, the file name is all there is"
+        );
     }
 }

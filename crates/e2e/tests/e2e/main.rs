@@ -700,6 +700,7 @@ e2e::harness! {
     },
     library_scan::{
         a_recording_dropped_into_the_takes_folder_is_found_on_refresh,
+        an_unnamed_recording_reads_as_its_strip_and_start,
     },
     logs::{
         a_line_logged_while_the_window_is_open_arrives_in_it,

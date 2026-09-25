@@ -2460,6 +2460,22 @@ retired-remove-all-prompt = Delete all { $count } removed recordings from the di
 
 library-name = Name
 library-rename = Rename
+library-recording-reading = { $source }, { $when }
+library-recording-tapped = { $source }, { $tap }
+library-recording-when = { $month ->
+    [1] Jan
+    [2] Feb
+    [3] Mar
+    [4] Apr
+    [5] May
+    [6] Jun
+    [7] Jul
+    [8] Aug
+    [9] Sep
+    [10] Oct
+    [11] Nov
+   *[12] Dec
+} { $day } { $time }
 library-rename-save = Save the new name
 library-recording-details = Details
 cancel = Cancel

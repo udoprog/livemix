@@ -336,27 +336,7 @@ impl PeakWriter {
 /// identifier. `None` for anything else, a file nobody here wrote or one
 /// whose name has been tampered with.
 pub(crate) fn stem_recording_id(stem: &str) -> Option<RecordingId> {
-    let (stamp, id) = stem.split_once('-')?;
-    let (id, suffix) = id.get(..11).zip(id.get(11..))?;
-
-    if !suffix.is_empty() && !suffix.starts_with('-') {
-        return None;
-    }
-    let stamp = stamp.as_bytes();
-
-    if stamp.len() != 15 || stamp[8] != b'T' {
-        return None;
-    }
-
-    if !stamp
-        .iter()
-        .enumerate()
-        .all(|(at, byte)| at == 8 || byte.is_ascii_digit())
-    {
-        return None;
-    }
-
-    id.parse().ok()
+    api::written_stem(stem).map(|(id, _)| id)
 }
 
 /// The stem a recording started at `started` is written under.

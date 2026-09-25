@@ -647,17 +647,6 @@ pub struct Track {
     pub(crate) arrangement: Arc<AtomicU64>,
 }
 
-/// The English tap-point text stored in a newly-recorded name. The web uses
-/// the matching [`Insertion::label`] key when it draws the same choice.
-fn insertion_name(insertion: Insertion) -> &'static str {
-    match insertion {
-        Insertion::Unknown | Insertion::PostFader => "Post-fader",
-        Insertion::PreFader => "Pre-fader",
-        Insertion::PreFaderEffects => "Pre-fader + FX",
-        Insertion::PostFaderEffects => "Post-fader + FX",
-    }
-}
-
 impl Track {
     /// A track that has just been created, taking the default state. Its
     /// record and playback taps start equal: a track whose playback point
@@ -1675,12 +1664,8 @@ impl<'a> SharedState<'a> {
     ) -> Option<(RecordingId, SnippetId)> {
         let recording_id = RecordingId::random();
         let snippet_id = SnippetId::random();
-        let (target, insertion) = {
-            let tracks = self.inner.tracks.lock();
-            let track = tracks.get(&track_id)?;
-            (track.target, track.insertion)
-        };
-        let name = self.recording_tap_name(target, insertion);
+        let target = self.inner.tracks.lock().get(&track_id)?.target;
+        let name = self.recording_source_name(target);
 
         {
             let mut tracks = self.inner.tracks.lock();
@@ -1727,18 +1712,13 @@ impl<'a> SharedState<'a> {
         Some((recording_id, snippet_id))
     }
 
-    /// The name a new recording and its first take keep from the tap that
-    /// started them. Later source or tap changes are choices for later takes.
-    fn recording_tap_name(&self, target: Option<TrackTarget>, insertion: Insertion) -> String {
-        let Some(target) = target else {
-            return String::new();
-        };
-
-        let Some(source) = self.strip_name(target) else {
-            return String::new();
-        };
-
-        format!("{source} at {}", insertion_name(insertion))
+    /// The name a new recording and its first take keep from the strip that
+    /// started them: the strip alone, without its tap. Later source changes
+    /// are choices for later takes.
+    fn recording_source_name(&self, target: Option<TrackTarget>) -> String {
+        target
+            .and_then(|target| self.strip_name(target))
+            .unwrap_or_default()
     }
 
     /// Take a file livemix did not record into a lane, as a finished take.
@@ -7148,10 +7128,11 @@ mod tests {
         );
     }
 
-    /// **A recording and its first take keep the source and tap that started
-    /// them, while later recordings name the later choice.**
+    /// **A recording and its first take are named for the strip that started
+    /// them alone, whatever its tap, and keep that name when the strip is
+    /// renamed later.**
     #[test]
-    fn recordings_name_the_tap_that_started_them() {
+    fn recordings_name_the_strip_that_started_them() {
         let config = crate::config::Config::new();
         let shared = Shared::from_config(&config, std::sync::Arc::new(Memory::new())).unwrap();
         let state = shared.shared();
@@ -7165,20 +7146,20 @@ mod tests {
         );
         let track = state.add_track(Some(target), Insertion::PreFader).unwrap();
 
-        for (insertion, name) in [
-            (Insertion::PreFader, "Music at Pre-fader"),
-            (Insertion::PreFaderEffects, "Music at Pre-fader + FX"),
-            (Insertion::PostFader, "Music at Post-fader"),
-            (Insertion::PostFaderEffects, "Music at Post-fader + FX"),
+        for insertion in [
+            Insertion::PreFader,
+            Insertion::PreFaderEffects,
+            Insertion::PostFader,
+            Insertion::PostFaderEffects,
         ] {
             state.set_track_tap(track, Some(target), insertion, ChannelMap::AUTO);
             let (recording, snippet) = state
                 .begin_recording(track, 0, RATE, api::Signal::Audio, 1, 0)
                 .unwrap();
-            assert_eq!(state.recording(recording).unwrap().name, name);
+            assert_eq!(state.recording(recording).unwrap().name, "Music");
             assert_eq!(
                 state.tracks().lock().get(&track).unwrap().snippets[&snippet].name,
-                name
+                "Music"
             );
         }
 
@@ -7191,13 +7172,10 @@ mod tests {
             Value::from(String::from("Renamed")),
         );
         state.set_track_tap(track, Some(target), Insertion::PreFader, ChannelMap::AUTO);
-        assert_eq!(
-            state.recording(recording).unwrap().name,
-            "Music at Post-fader + FX"
-        );
+        assert_eq!(state.recording(recording).unwrap().name, "Music");
         assert_eq!(
             state.tracks().lock().get(&track).unwrap().snippets[&snippet].name,
-            "Music at Post-fader + FX"
+            "Music"
         );
 
         assert!(state.set_recording_config(

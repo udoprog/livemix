@@ -61,6 +61,9 @@ pub use self::country::{Country, ParseCountryErr};
 mod locale;
 pub use self::locale::{Locale, ParseLocaleErr};
 
+mod recording_stem;
+pub use self::recording_stem::written_stem;
+
 mod rule;
 pub use self::rule::{
     InvalidPattern, ParseRuleError, Pattern, Properties, Rule, RuleErrorKind, Span, Union,

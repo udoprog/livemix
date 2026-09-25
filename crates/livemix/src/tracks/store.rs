@@ -2636,7 +2636,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recorded_audio_and_midi_takes_keep_their_starting_tap_name_after_a_rescan()
+    async fn recorded_audio_and_midi_takes_keep_their_starting_strip_name_after_a_rescan()
     -> anyhow::Result<()> {
         const MIDI: u32 = 2;
 
@@ -2690,10 +2690,11 @@ mod tests {
         let names = state.library_recordings();
         assert_eq!(names.len(), 2, "one finished file of each kind");
         for recording in &names {
-            assert!(
-                recording.name.contains("Vocal at Pre-fader + FX"),
-                "{}",
-                recording.name
+            assert!(recording.name.ends_with("-Vocal"), "{}", recording.name);
+            assert_eq!(
+                api::written_stem(&recording.name),
+                Some((recording.recording_id, "Vocal")),
+                "the file is the stamp, the id and the strip alone"
             );
         }
         assert_eq!(rig.wavs()?.len(), 1);
@@ -2719,7 +2720,7 @@ mod tests {
                 .find(|recording| recording.signal == signal)
                 .expect("the scanned recording kind");
             assert!(
-                recording.name.contains("Vocal at Pre-fader + FX"),
+                recording.name.ends_with("-Vocal"),
                 "{signal:?}: {}",
                 recording.name
             );
