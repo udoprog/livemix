@@ -326,6 +326,7 @@ e2e::harness! {
         a_press_and_a_toggle_beside_it_are_the_same_size,
         every_settings_page_shares_one_label_column,
         a_controllers_colour_is_chosen_in_its_settings,
+        a_controllers_settings_are_headed,
     },
     keys::{
         only_a_plugin_with_a_key_input_is_offered_one,

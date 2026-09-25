@@ -1278,6 +1278,7 @@ config-channel-hint = Channel position reported to the audio system.
 config-colour = Colour
 config-colour-title = Colour for this { $noun }
 config-colour-hint = Colour band for this { $noun }. Clear to remove the band.
+config-controller-title = Controller
 config-protocol = Protocol
 config-protocol-hint = Protocol used to read controls and send feedback.
 config-feedback = Feedback

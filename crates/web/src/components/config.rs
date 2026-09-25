@@ -1153,6 +1153,7 @@ impl Component for Config {
 
             html! {
                 <>
+                    {form::heading(&self.l10n, "config-controller-title", None)}
                     {protocol}
                     {feedback_field}
                     {advertise_field}

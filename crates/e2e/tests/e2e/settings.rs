@@ -1494,6 +1494,32 @@ const CONTROLLERS_ENTRY: &str = "toolbar-controllers";
 const CONTROLLER_ROW: &str = "[data-test='controller']";
 const CONTROLLER_ADD: &str = "[data-test='controller-add']";
 
+/// **A controller's own settings stand under a heading, as its connections
+/// do.** Its name and colour are what every settings page opens with; what
+/// follows them is the controller's, and is named as such.
+#[tracing::instrument(skip_all)]
+pub async fn a_controllers_settings_are_headed(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const GEAR: &str = "[data-test='controller'] [data-test='controller-config']";
+    const HEADINGS: &str = "[data-window='config'] h3.form-heading";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(CONTROLLERS_ENTRY).await?;
+
+    let row = driver.find_all(By::Css(CONTROLLER_ROW)).await?.len();
+    driver.press_nth(CONTROLLER_ADD, 0).await?;
+    driver.wait_count(CONTROLLER_ROW, row + 1).await?;
+
+    driver.press_nth(GEAR, row).await?;
+    driver
+        .wait_texts(HEADINGS, ["Controller", "Connections"])
+        .await?;
+
+    Ok(())
+}
+
 /// **A press and a toggle beside it are the same size, glyph and text alike,
 /// and a press holding nothing but a glyph is square.**
 ///
