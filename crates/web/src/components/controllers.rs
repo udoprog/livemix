@@ -219,18 +219,23 @@ pub(crate) fn edit(
     true
 }
 
-/// Make one, at the end of the user's order.
+/// Make one, at the end of the user's order, named after the lowest free number.
 pub(crate) fn add(global: &Global) {
-    let order = controllers(global)
+    let held = controllers(global);
+
+    let order = held
         .last()
         .map(|(_, held)| held.order.saturating_add(1))
         .unwrap_or_default();
+
+    let name = Controller::next_name(held.iter().filter_map(|(_, held)| held.name.as_deref()));
 
     let id = ControllerId::new(crate::ui::random_u64());
 
     let style = Style::seeded(id.get());
 
     let held = Controller {
+        name: Some(name),
         order,
         color: style.color,
         text_color: style.text_color,

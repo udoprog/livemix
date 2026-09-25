@@ -1668,6 +1668,61 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
     Ok(())
 }
 
+/// **A new controller is named like any other new thing**: the lowest free
+/// number, read in its row, its settings and the ports Routing draws for it.
+#[tracing::instrument(skip_all)]
+pub async fn a_new_controller_reads_a_numbered_name(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const CONFIG_TITLE: &str = "[data-window='config'] .window-title-text";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window("toolbar-controllers").await?;
+    driver.wait_count(CONTROLLER, 0).await?;
+
+    driver.press_nth(CONTROLLER_ADD, 0).await?;
+    driver.wait_count(CONTROLLER, 1).await?;
+    driver.press_nth(CONTROLLER_ADD, 0).await?;
+    driver.wait_count(CONTROLLER, 2).await?;
+
+    driver
+        .wait_texts(CONTROLLER_NAME, ["Controller 1", "Controller 2"])
+        .await?;
+
+    driver.press_nth(CONTROLLER_CONFIG, 1).await?;
+    driver.wait_count(CONFIG_NAME, 1).await?;
+
+    driver
+        .wait_until("the settings to name the second controller", async || {
+            let field = driver.find_one_by(By::Css(CONFIG_NAME)).await?;
+            let title = driver.find_one_by(By::Css(CONFIG_TITLE)).await?;
+            Ok(field.prop("value").await? == "Controller 2"
+                && title.text().await?.contains("Controller 2"))
+        })
+        .await?;
+
+    driver
+        .find_one_by(By::XPath(CONTROLLERS_CLOSE))
+        .await?
+        .click()
+        .await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver
+        .wait_until("Routing to name both controllers' ports", async || {
+            let names = driver.find_all_texts(By::Css(FROM_HEAD)).await?;
+            Ok(["Controller 1", "Controller 2"]
+                .iter()
+                .all(|want| names.iter().any(|name| name.contains(want))))
+        })
+        .await?;
+
+    Ok(())
+}
+
 /// **Switching a controller's motors on and off makes and unmakes its output
 /// port**, which is what the switch *is*: there is no flag anywhere else that
 /// could disagree about whether a controller has them. With the switch off

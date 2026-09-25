@@ -229,6 +229,8 @@ impl SharedState<'_> {
     /// Supply missing controller ports and retire only automatically managed
     /// joins. Explicit port rows take precedence over subscription and feedback.
     pub(crate) fn reconcile_controller_ports(&self) {
+        self.name_unnamed_controllers();
+
         let subscribed = self.subscribed_controllers();
 
         for (id, held) in self.controllers() {
@@ -260,6 +262,37 @@ impl SharedState<'_> {
             }
 
             self.name_controller_ports(id, &held);
+        }
+    }
+
+    /// Give every controller without a name the one a new controller takes, in
+    /// the user's order, so none is ever shown by its identifier.
+    fn name_unnamed_controllers(&self) {
+        let mut held = self.controllers();
+
+        if held.iter().all(|(_, held)| held.name.is_some()) {
+            return;
+        }
+
+        held.sort_by_key(|&(id, ref held)| (held.order, id));
+
+        let mut taken = held
+            .iter()
+            .filter_map(|(_, held)| held.name.clone())
+            .collect::<Vec<_>>();
+
+        for (id, mut held) in held {
+            if held.name.is_some() {
+                continue;
+            }
+
+            let name = Controller::next_name(taken.iter().map(String::as_str));
+            taken.push(name.clone());
+            held.name = Some(name);
+
+            if let Some(payload) = held.encode() {
+                self.as_desk().set_config(Controller::key(id), payload);
+            }
         }
     }
 
@@ -1276,8 +1309,56 @@ mod tests {
 
         assert_eq!(
             state.ports().lock().get(&named).unwrap().name,
-            format!("{bare} Control")
+            "Controller 1 Control"
         );
+    }
+
+    /// **A controller nobody named is given the name a new one takes**, in the
+    /// user's order and around names already taken, and the name is stored.
+    #[test]
+    fn an_unnamed_controller_is_given_a_name() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let state = shared.shared();
+
+        let rows = [
+            (0x71, None, 2),
+            (0x72, Some("Controller 1"), 0),
+            (0x73, None, 1),
+            (0x74, Some("Minilab"), 3),
+        ];
+
+        for (id, name, order) in rows {
+            let held = Controller {
+                name: name.map(str::to_owned),
+                order,
+                ..Controller::default()
+            };
+
+            state.set_config(
+                Controller::key(ControllerId::new(id)),
+                held.encode().unwrap(),
+            );
+        }
+
+        state.reconcile_controller_ports();
+
+        let name_of = |id: u64| {
+            state
+                .controllers()
+                .into_iter()
+                .find(|&(held, _)| held == ControllerId::new(id))
+                .and_then(|(_, held)| held.name)
+        };
+
+        assert_eq!(name_of(0x73).as_deref(), Some("Controller 2"));
+        assert_eq!(name_of(0x71).as_deref(), Some("Controller 3"));
+        assert_eq!(name_of(0x72).as_deref(), Some("Controller 1"));
+        assert_eq!(name_of(0x74).as_deref(), Some("Minilab"));
     }
 
     /// **A controller's port is not a client's to remove.**

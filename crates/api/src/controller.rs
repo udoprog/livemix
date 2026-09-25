@@ -131,6 +131,24 @@ impl Controller {
         self.name.clone().unwrap_or_else(|| id.to_string())
     }
 
+    /// The name a new controller takes: `Controller N`, for the lowest `N` no
+    /// name in `taken` already has.
+    pub fn next_name<'a>(taken: impl IntoIterator<Item = &'a str>) -> String {
+        let taken = taken.into_iter().collect::<std::collections::HashSet<_>>();
+
+        let mut n = 1u32;
+
+        loop {
+            let name = format!("Controller {n}");
+
+            if !taken.contains(name.as_str()) {
+                return name;
+            }
+
+            n = n.saturating_add(1);
+        }
+    }
+
     /// Read one back, or `None` for a row this build cannot understand.
     pub fn decode(value: &Value) -> Option<Self> {
         let stored: Stored<'_> = value.decode()?;
@@ -237,5 +255,24 @@ mod tests {
         );
 
         assert_eq!(held.protocol, MidiProtocol::Raw);
+    }
+
+    /// **A new controller takes the lowest free number**, filling a gap left by
+    /// one removed or renamed before counting past the end.
+    #[test]
+    fn a_new_controller_is_named_by_the_lowest_free_number() {
+        assert_eq!(Controller::next_name([]), "Controller 1");
+        assert_eq!(
+            Controller::next_name(["Controller 1", "Controller 2"]),
+            "Controller 3"
+        );
+        assert_eq!(
+            Controller::next_name(["Controller 1", "Controller 3", "Minilab"]),
+            "Controller 2"
+        );
+        assert_eq!(
+            Controller::next_name(["Controller 2", "controller 1"]),
+            "Controller 1"
+        );
     }
 }
