@@ -73,7 +73,7 @@ pub async fn lane_menu_removal_confirms_and_keeps_library_recordings(
             .await?
             .text()
             .await?
-            .contains("1")
+            .contains("removes its take.")
     );
     driver.snapshot("lane-remove-confirm").await?;
     let panel = driver.find_one_by("[data-window='tracks']").await?;
