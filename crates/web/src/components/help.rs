@@ -201,7 +201,10 @@ pub(crate) fn Help(props: &Props) -> Html {
 
         let at = (*hit).min(hits.len().saturating_sub(1));
 
-        let reading = (!hits.is_empty()).then(|| format!("{}/{}", at + 1, hits.len()));
+        let reading = match hits.len() {
+            0 => String::from("0/0"),
+            total => format!("{}/{total}", at + 1),
+        };
         let empty = query.trim().is_empty();
 
         let onclear = {
@@ -268,7 +271,9 @@ pub(crate) fn Help(props: &Props) -> Html {
                     </button>
                 </span>
 
-                {row_with(classes!("center"), [walk])}
+                if !empty {
+                    {row_with(classes!("center"), [walk])}
+                }
             </column>
         }
     });

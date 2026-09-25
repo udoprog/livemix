@@ -367,6 +367,7 @@ pub async fn control_surface_help_is_reached_from_the_rail_links_and_search(
         .await?;
     driver.wait_count(MARKS, 0).await?;
     driver.wait_count(CURRENT, 0).await?;
+    driver.wait_texts(HITS, ["0/0"]).await?;
     Ok(())
 }
 
@@ -401,6 +402,8 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
     driver.wait_count(RAIL, 1).await?;
 
     driver.wait_count(MARKS, 0).await?;
+    driver.wait_count(HITS, 0).await?;
+    driver.wait_count(FORWARD, 0).await?;
 
     driver.find_one_by(SEARCH).await?.send_keys("rule").await?;
 
@@ -482,6 +485,7 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
         .await?;
 
     driver.wait_count(MARKS, 0).await?;
+    driver.wait_count(HITS, 0).await?;
 
     let cleared = driver.find_one_by(SEARCH).await?.value().await?;
     ensure!(cleared.is_empty(), "the field still reads {cleared:?}");
