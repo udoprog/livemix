@@ -2546,46 +2546,37 @@ pub async fn a_titlebar_past_its_tabs_still_offers_a_tab(
     Ok(())
 }
 
-/// **The playhead reads the same wherever it is drawn.**
+/// **The transport stands once, in the toolbar.** The tracks window keeps its
+/// own bar for how the timeline is read, but playing, stopping and recording
+/// are pressed where they are pressed from every other window, and the
+/// playhead there is set in a reading weight rather than as prose.
 #[tracing::instrument(skip_all)]
-pub async fn the_playhead_reads_the_same_in_both_places(
+pub async fn the_transport_stands_only_in_the_toolbar(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
+    const CLOCK: &str = "[data-test='transport-clock']";
+
     driver.wait_page("page-mix").await?;
 
     driver.open_window("toolbar-tracks").await?;
-
     driver
-        .wait_count("[data-test='transport-clock']", 2)
+        .wait_count("[data-test='tracks-timeline-bar']", 1)
         .await?;
 
-    let clocks = driver
-        .find_all(By::Css("[data-test='transport-clock']"))
-        .await?;
+    for part in ["play", "stop", "record", "transport-clock"] {
+        let everywhere = format!("[data-test='{part}']");
+        let toolbar = format!(".toolbar-transport [data-test='{part}']");
 
-    let mut seen = Vec::new();
-
-    for clock in &clocks {
-        let mut style = Vec::new();
-
-        for property in ["font-weight", "font-family", "font-size", "color"] {
-            style.push(clock.css(property).await?);
-        }
-
-        seen.push(style);
+        driver.wait_count(&toolbar, 1).await?;
+        driver.wait_count(&everywhere, 1).await?;
     }
 
-    ensure!(
-        seen.windows(2).all(|pair| pair[0] == pair[1]),
-        "the playhead is set differently depending on where it is drawn: {seen:?}"
-    );
-
-    let weight = seen
-        .first()
-        .and_then(|style| style.first())
-        .cloned()
-        .unwrap_or_default();
+    let weight = driver
+        .find_one_by(CLOCK)
+        .await?
+        .css("font-weight")
+        .await?;
 
     ensure!(
         weight.parse::<u32>().is_ok_and(|weight| weight > 400),

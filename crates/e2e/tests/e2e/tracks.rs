@@ -7666,12 +7666,12 @@ enum Gate {
     Play,
 }
 
-const TRANSPORT_PLAY: &str = "[data-test='tracks-transport'] [data-test='play']";
-const TRANSPORT_STOP: &str = "[data-test='tracks-transport'] [data-test='stop']";
-const TRANSPORT_RECORD: &str = "[data-test='tracks-transport'] [data-test='record']";
+const TRANSPORT_PLAY: &str = ".toolbar-transport [data-test='play']";
+const TRANSPORT_STOP: &str = ".toolbar-transport [data-test='stop']";
+const TRANSPORT_RECORD: &str = ".toolbar-transport [data-test='record']";
 
 /// Open one gate or shut it. The lane's arm is on its strip and the other two
-/// are on the tracks bar, which is why this is not three presses of one row.
+/// are on the toolbar's transport, which is why this is not three presses of one row.
 async fn set_gate(driver: &mut TestDriver, gate: Gate, open: bool) -> Result<()> {
     match gate {
         Gate::Arm => {
@@ -8934,7 +8934,7 @@ const EDITOR_SEAM: &str = ".tracks-split > .seam";
 
 /// The list's own bar, which the pane's bar above the roll is meant to be a
 /// second drawing of rather than a second design.
-const TRANSPORT_BAR: &str = "[data-test='tracks-transport']";
+const TIMELINE_BAR: &str = "[data-test='tracks-timeline-bar']";
 
 /// The pane's picker as a whole, beside `EDITOR_TOOL`, which is the run of
 /// tools inside it.
@@ -9306,7 +9306,7 @@ pub async fn the_pane_bar_is_measured_like_the_list_bar(
 ) -> Result<()> {
     open_editor(driver, session).await?;
 
-    let list = driver.find_one_by(TRANSPORT_BAR).await?;
+    let list = driver.find_one_by(TIMELINE_BAR).await?;
     let pane = driver.find_one_by(EDITOR_BAR).await?;
 
     for property in [
@@ -9380,7 +9380,7 @@ pub async fn the_pane_bar_is_measured_like_the_list_bar(
         })
         .await?;
 
-    for bar in [TRANSPORT_BAR, EDITOR_BAR] {
+    for bar in [TIMELINE_BAR, EDITOR_BAR] {
         let element = driver.find_one_by(bar).await?;
 
         let drawn = element.prop("clientWidth").await?.parse::<f64>()?;

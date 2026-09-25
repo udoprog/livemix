@@ -165,7 +165,7 @@ e2e::harness! {
         the_menus_common_presses_are_a_bar_of_glyphs,
         double_clicking_a_strips_title_opens_its_settings,
         the_glyph_bars_presses_share_width_and_wrap_when_narrow,
-        the_playhead_reads_the_same_in_both_places,
+        the_transport_stands_only_in_the_toolbar,
         a_maximized_window_covers_the_workspace,
         a_window_opened_over_a_maximized_one_joins_it,
         a_tab_dragged_along_its_row_is_replaced_by_its_ghost,

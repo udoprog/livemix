@@ -241,7 +241,7 @@ impl Tracks {
         }
     }
 
-    /// **The pane's own bar.** The transport bar answers for the list above -
+    /// **The pane's own bar.** The timeline bar answers for the list above -
     /// its tools drag, cut and paint *takes* - and this one answers for the
     /// roll, so the two never have to mean one thing. What is on it is what the
     /// roll can be asked for: which of its two tools is in hand, quantize, and

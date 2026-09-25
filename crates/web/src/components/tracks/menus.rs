@@ -1,17 +1,12 @@
-//! The editor's menus: the row of them above the transport, and what Edit and
-//! View hold.
+//! The editor's menus: the row of them above the timeline bar, and what Edit
+//! and View hold.
 //!
-//! The transport bar used to carry the commands that act on the whole timeline
-//! next to the ones that act on the playhead, about fourteen presses in a row
-//! that a docked window has no width for, and it still left the most useful
-//! commands -- copy, paste, select all notes, clear the selection -- reachable
-//! only by a key nobody is told about. Those stand here instead, in the bar the
-//! project menu already opened, under three words somebody can read.
-//!
-//! What moved is what fires once and is done. The transport keeps what moves
-//! the playhead, the tool palette keeps what the pointer does, and the switches
-//! keep their buttons as well as their rows here, because a switch is read far
-//! more often than it is changed.
+//! What stands here is what fires once and is done: the commands that act on
+//! the whole timeline, and the ones -- copy, paste, select all notes, clear the
+//! selection -- that would otherwise be reachable only by a key nobody is told
+//! about. The tool palette keeps what the pointer does, and the switches keep
+//! their buttons as well as their rows here, because a switch is read far more
+//! often than it is changed.
 //!
 //! Each press sends two messages rather than one, closing the menu it was made
 //! in before doing the thing. A row that arms a prompt instead -- the grid
@@ -194,7 +189,7 @@ impl Tracks {
     }
 
     /// **How the timeline is read and moved through.** The three switches are
-    /// on the transport bar as well and keep their state here, because a
+    /// on the timeline bar as well and keep their state here, because a
     /// switch is read far more often than it is changed and this is the place
     /// it is found by name rather than by glyph. Fit is only here: its other
     /// route is a right-click on the span readout, which is not something

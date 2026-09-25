@@ -14,7 +14,7 @@ use crate::Global;
 use crate::components::{
     BarHost, Block, ConfigTarget, ControlAddress, Grab, GridMenu, NameField, Note, NoteKey,
     PianoRoll, Pitch, QuantizeMenu, Readout, RollBand, Rotary, Swatch, TrackPlayback, TrackSource,
-    TransportBar, Waveform, block_row, quantize_label, timecode,
+    Waveform, block_row, quantize_label, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -3249,12 +3249,12 @@ impl Component for Tracks {
         if tracks.values().next().is_none() {
             // **A window with no lanes still has to be able to make the first
             // one.** The button is the same one the list draws, anchored where
-            // it stands here; the picker it opens is drawn by the transport
+            // it stands here; the picker it opens is drawn by the timeline
             // bar, which the empty state already keeps.
             return html! {
                 <column class="tracks gap-none" data-test="tracks">
                     {self.command_bar(ctx)}
-                    {self.transport(ctx)}
+                    {self.timeline_bar(ctx)}
                     <section
                         class="tracks-empty"
                         data-test="tracks-empty"
@@ -3345,7 +3345,7 @@ impl Component for Tracks {
             <column class="tracks gap-none" data-test="tracks">
                 {self.prompts(ctx)}
                 {self.command_bar(ctx)}
-                {self.transport(ctx)}
+                {self.timeline_bar(ctx)}
                 <section
                     class="tracks-split"
                     style={format!("--head-width: {}px", self.head_width())}

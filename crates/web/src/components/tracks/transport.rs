@@ -178,18 +178,19 @@ impl Tracks {
         true
     }
 
-    /// **The transport bar: what the playhead is doing, and how the timeline
-    /// is read.** The commands that fire once and are done -- undo, cut,
-    /// export -- moved up to [`Tracks::command_bar`], which is where somebody
-    /// looking for them by name will look.
+    /// **The window's own bar: how the timeline is read and what the pointer
+    /// does.** Playing and recording live in the toolbar along the top of the
+    /// desk, so they are not drawn a second time here. The commands that fire
+    /// once and are done -- undo, cut, export -- are in
+    /// [`Tracks::command_bar`], which is where somebody looking for them by
+    /// name will look.
     ///
-    /// What stayed either moves the playhead, changes what the pointer does,
-    /// or is a switch. The switches are the reason this is not simply a
-    /// smaller bar: snapping and following are read far more often than they
-    /// are changed, and a switch you have to open a menu to read is worse than
-    /// the button it replaced. They are in View as well, so they can still be
-    /// found by somebody who does not know the glyph.
-    pub(crate) fn transport(&self, ctx: &Context<Self>) -> Html {
+    /// The switches are the reason this is a bar rather than a menu: snapping
+    /// and following are read far more often than they are changed, and a
+    /// switch you have to open a menu to read is worse than the button it
+    /// replaced. They are in View as well, so they can still be found by
+    /// somebody who does not know the glyph.
+    pub(crate) fn timeline_bar(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
         let tools = {
@@ -259,8 +260,7 @@ impl Tracks {
         };
 
         html! {
-            <row class="tracks-bar center" data-test="tracks-transport">
-                <TransportBar ready={ctx.props().ready} />
+            <row class="tracks-bar center" data-test="tracks-timeline-bar">
                 {tools}
                 {block_row([snap, grid])}
                 {block_row([follow])}
