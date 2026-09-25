@@ -527,6 +527,8 @@ e2e::harness! {
         the_picker_names_the_tool_in_hand,
         the_paint_tool_drags_out_a_take_to_play_notes_into,
         each_drawn_region_has_its_own_undo_step,
+        ctrl_z_in_the_window_steps_back_once,
+        ctrl_y_in_the_window_steps_forward_once,
         a_drawn_region_keeps_its_extent_below_one_grid_step,
         the_paint_tool_paints_over_a_take_rather_than_moving_it,
         the_razor_says_where_it_would_cut,

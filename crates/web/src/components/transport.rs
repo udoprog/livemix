@@ -59,6 +59,9 @@ pub(crate) enum Msg {
     Changed,
     Frame,
     Command(TransportCommand),
+    /// A key pressed anywhere on the page. A press some window already
+    /// answered arrives default-prevented and is left alone, so one press is
+    /// never answered twice.
     Key(KeyboardEvent),
     ToggleReturn,
     Panic,
@@ -272,7 +275,7 @@ impl Component for TransportBar {
                 false
             }
             Msg::Key(event) => {
-                if is_typing(event.target()) {
+                if event.default_prevented() || is_typing(event.target()) {
                     return false;
                 }
 
@@ -297,7 +300,7 @@ impl Component for TransportBar {
                 }
 
                 let command = match event.code().as_str() {
-                    "Space" if event.default_prevented() || is_pressing(event.target()) => {
+                    "Space" if is_pressing(event.target()) => {
                         return false;
                     }
                     "Space" => {

@@ -2886,20 +2886,25 @@ impl TestDriver {
     /// **Press a key on one element with `control` held**, which is how undo,
     /// redo and select-all are reached.
     ///
-    /// Dispatched rather than sent through an action chain, and the difference
-    /// cost a full round to find: holding a modifier down and sending a
-    /// character delivers *two* keydowns to the page while a listener on the
-    /// document sees only one, so a test written that way pressed undo twice
-    /// and could not be told from a fault in the desk.
+    /// Dispatched on the element so the press lands where the test says. The
+    /// event carries the `code` a real letter key does, since the toolbar's
+    /// document listener reads the code and a press without one would never
+    /// reach it.
     pub async fn press_key_with_ctrl(&self, selector: &str, key: &str) -> Result<()> {
         tracing::trace!(selector, key, "Pressing a key with control held");
+
+        let code = match key.chars().collect::<Vec<_>>().as_slice() {
+            [c] if c.is_ascii_alphabetic() => format!("Key{}", c.to_ascii_uppercase()),
+            _ => key.to_owned(),
+        };
 
         let script = format!(
             "const at = document.querySelector({}); \
              if (at) {{ at.focus(); at.dispatchEvent(new KeyboardEvent('keydown', \
-             {{ key: {}, ctrlKey: true, bubbles: true, cancelable: true }})); }}",
+             {{ key: {}, code: {}, ctrlKey: true, bubbles: true, cancelable: true }})); }}",
             serde_json::to_string(selector)?,
             serde_json::to_string(key)?,
+            serde_json::to_string(&code)?,
         );
 
         self.inner.execute(script, Vec::new()).await?;

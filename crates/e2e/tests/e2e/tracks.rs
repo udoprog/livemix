@@ -2875,6 +2875,57 @@ pub async fn each_drawn_region_has_its_own_undo_step(
     Ok(())
 }
 
+/// Two drawn takes in one lane, each its own step of the history.
+async fn two_drawn_takes(driver: &mut TestDriver) -> Result<()> {
+    one_lane(driver).await?;
+    take_up(driver, "paint").await?;
+    let lane = driver.find_one_by(".tracks-timeline").await?;
+    lane.drag_by(80, 0).await?;
+    driver.drop_held().await?;
+    driver.wait_count(TAKE, 1).await?;
+    lane.drag_by(-80, 0).await?;
+    driver.drop_held().await?;
+    driver.wait_count(TAKE, 2).await?;
+    Ok(())
+}
+
+/// **One Ctrl+Z in the window is one step back**, although the toolbar answers
+/// the same key anywhere on the page. The redo after it is what settles it: a
+/// doubled press would leave it a take short.
+#[tracing::instrument(skip_all)]
+pub async fn ctrl_z_in_the_window_steps_back_once(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    two_drawn_takes(driver).await?;
+
+    driver.press_key_with_ctrl(".tracks-lanes", "z").await?;
+    driver.wait_count(TAKE, 1).await?;
+    redo(driver).await?;
+    driver.wait_count(TAKE, 2).await?;
+    Ok(())
+}
+
+/// **One Ctrl+Y in the window is one step forward**, settled the same way by
+/// the undo after it.
+#[tracing::instrument(skip_all)]
+pub async fn ctrl_y_in_the_window_steps_forward_once(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    two_drawn_takes(driver).await?;
+    undo(driver).await?;
+    driver.wait_count(TAKE, 1).await?;
+    undo(driver).await?;
+    driver.wait_count(TAKE, 0).await?;
+
+    driver.press_key_with_ctrl(".tracks-lanes", "y").await?;
+    driver.wait_count(TAKE, 1).await?;
+    undo(driver).await?;
+    driver.wait_count(TAKE, 0).await?;
+    Ok(())
+}
+
 /// A sub-grid drag keeps both drawn endpoints, including after a reload.
 #[tracing::instrument(skip_all)]
 pub async fn a_drawn_region_keeps_its_extent_below_one_grid_step(

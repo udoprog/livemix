@@ -1095,7 +1095,7 @@ pub(crate) enum Msg {
         held: bool,
     },
     Released,
-    Seek(f64),
+    Seek(u64),
     Peaks((SnippetId, usize), Option<PeaksTail>),
     GrabSeam(SnippetId, usize),
     SeamMenu(Option<(SnippetId, usize, (f64, f64))>),
@@ -3231,9 +3231,7 @@ impl Component for Tracks {
 
                 true
             }
-            Msg::Seek(at) => {
-                let position = self.frames_of(at);
-
+            Msg::Seek(position) => {
                 self.global
                     .set_transport(TransportCommand::Seek { position });
 
@@ -3438,7 +3436,7 @@ impl Tracks {
                 }
                 "Home" => {
                     e.prevent_default();
-                    Some(Msg::Seek(0.0))
+                    Some(Msg::Seek(0))
                 }
                 "End" => {
                     e.prevent_default();
