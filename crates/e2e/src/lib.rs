@@ -1240,6 +1240,55 @@ impl TestDriver {
             .collect())
     }
 
+    /// **Every piece of text inside an element set smaller than `floor`
+    /// pixels**, one line each, passing over whatever sits inside `marks`: the
+    /// numbers of a scale or a badge's count, which are read at a glance rather
+    /// than as words. Text nobody can see is passed over too.
+    pub async fn small_text(
+        &self,
+        element: &TestElement,
+        floor: f64,
+        marks: &str,
+    ) -> Result<Vec<String>> {
+        tracing::trace!(floor, marks, "Finding text set below a size");
+
+        let script = format!(
+            "const out = []; \
+             for (const el of [arguments[0], ...arguments[0].querySelectorAll('*')]) {{ \
+                 if (el.closest({marks:?})) continue; \
+                 const words = Array.from(el.childNodes) \
+                     .filter(n => n.nodeType === Node.TEXT_NODE) \
+                     .map(n => n.textContent.trim()).join(' ').trim(); \
+                 if (!words) continue; \
+                 const rect = el.getBoundingClientRect(); \
+                 if (rect.width <= 1 || rect.height <= 1) continue; \
+                 const cs = getComputedStyle(el); \
+                 if (cs.visibility !== 'visible') continue; \
+                 const size = parseFloat(cs.fontSize); \
+                 if (size < {floor}) {{ \
+                     const test = el.getAttribute('data-test'); \
+                     out.push(el.localName + (el.className ? '.' + String(el.className).trim().split(/\\s+/).join('.') : '') \
+                         + (test ? `[data-test=${{test}}]` : '') \
+                         + ` at ${{cs.fontSize}}: ${{JSON.stringify(words.slice(0, 32))}}`); \
+                 }} \
+             }} \
+             return out;"
+        );
+
+        let found = self
+            .inner
+            .execute(script, vec![element.inner.to_json()?])
+            .await?;
+
+        Ok(found
+            .json()
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|line| line.as_str().map(str::to_owned))
+            .collect())
+    }
+
     /// Turn the wheel over an element.
     /// **Turn the wheel and report whether anything consumed it.**
     pub async fn wheel_consumed(&self, element: &TestElement, delta: f64) -> Result<bool> {

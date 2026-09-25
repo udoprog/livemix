@@ -92,7 +92,7 @@
     padding-bottom: $padding-sm;
     color: $heading-color;
     font-weight: bold;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
 
     @include helped;
 
@@ -165,14 +165,14 @@
     min-width: 0;
     color: $heading-color;
     font-family: $monospace-font;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
 }
 
 .entity-cell {
     min-width: 0;
     overflow-wrap: anywhere;
     font-family: $monospace-font;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     color: $text-color;
 }
 

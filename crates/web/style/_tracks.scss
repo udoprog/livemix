@@ -137,7 +137,7 @@
 .tracks-tick {
     position: absolute;
     bottom: 0;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     color: $hint-color;
     transform: translateX($padding-xs);
     border-left: $ring-width solid $border-color;
@@ -182,7 +182,7 @@
     border-radius: $border-radius-sm;
     background: $link-color;
     color: $dark-text-color;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;
     font-family: $monospace-font;
     white-space: nowrap;
@@ -380,7 +380,7 @@
 
     > .lane-item-label {
         color: $hint-color;
-        font-size: $text-sm;
+        font-size: $font-size-detail;
     }
 }
 
@@ -522,7 +522,7 @@
         display: block;
         padding: $padding-sm;
         color: $link-color;
-        font-size: $text-sm;
+        font-size: $font-size-detail;
         font-weight: 600;
         white-space: nowrap;
     }

@@ -25,7 +25,7 @@
     flex: 0 1 auto;
     min-width: 0;
     color: $hint-color;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
 }
 
 .rules-port {
@@ -37,7 +37,7 @@
 }
 
 .rules-direction {
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     color: $hint-color;
 }
 
@@ -59,14 +59,14 @@
     padding-inline: calc(#{$padding} + #{$ring-width});
     overflow: hidden;
     font-family: $monospace-font;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     line-height: 1;
     white-space: pre;
     color: $danger-color;
 }
 
 .rules-error {
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     color: $danger-color;
 }
 
@@ -78,7 +78,7 @@
 }
 
 .rules-matches-heading {
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     color: $heading-color;
 
     @include helped;

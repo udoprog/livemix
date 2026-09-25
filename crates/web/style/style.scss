@@ -385,7 +385,7 @@ toggle.controller-name-press {
     background: $sunken-color;
     color: $text-color;
     font: inherit;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     white-space: nowrap;
     cursor: pointer;
 
@@ -461,7 +461,7 @@ toggle.quiet {
     border-radius: $border-radius;
     background: $sunken-color;
     color: $hint-color;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     font-weight: 600;
 
     &.success {

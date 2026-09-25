@@ -68,7 +68,7 @@
     border-radius: $border-radius-sm;
     background: theme.alpha($plot-background-color, 80%);
     color: $plot-rule-color;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;
     line-height: 1;
     pointer-events: none;

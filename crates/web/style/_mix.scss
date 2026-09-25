@@ -267,7 +267,7 @@ page {
     white-space: nowrap;
 
     font-family: $monospace-font;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     font-weight: bold;
     border-radius: $border-radius;
     cursor: pointer;
@@ -305,7 +305,7 @@ add-strip {
     min-height: 6em;
 
     border-radius: $border-radius;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     user-select: none;
 }
 

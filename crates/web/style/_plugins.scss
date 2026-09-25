@@ -229,7 +229,7 @@ $eq-handle-size: 28px;
     border-radius: 50%;
     transform: translate(-50%, -50%);
     will-change: transform;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     font-weight: 700;
     line-height: 1;
     text-box: trim-both cap alphabetic;
@@ -320,7 +320,7 @@ $eq-handle-size: 28px;
     align-items: stretch;
     justify-items: center;
     gap: $padding-sm $padding-sm;
-    font-size: $text-detail;
+    font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;
 }
 

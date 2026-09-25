@@ -368,6 +368,7 @@ e2e::harness! {
         the_window_menu_is_reached_from_the_titlebar,
         a_window_with_no_menus_wears_no_bar,
         each_window_fits_its_default_size,
+        no_window_sets_words_below_the_detail_size,
         raising_a_tab_no_window_carries_names_the_ones_it_found,
         raising_a_tab_two_windows_answer_to_is_refused,
         a_tab_is_raised_by_its_key_and_says_which_one_it_raised,

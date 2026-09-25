@@ -58,7 +58,7 @@
     align-items: center;
     gap: $text-gap-sm;
     flex: 0 0 auto;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     color: $hint-color;
 }
 
@@ -93,7 +93,7 @@
 .rta-axis-label {
     position: absolute;
     color: $plot-rule-color;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     line-height: 1;
     white-space: nowrap;
     pointer-events: none;
@@ -151,7 +151,7 @@
 
     background: $scrim-color;
     border-radius: $border-radius;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
     pointer-events: none;
 
     color: rgba($light-color, 0.45);
@@ -195,7 +195,7 @@
     gap: $padding-xs;
     padding-top: $padding;
     border-top: $ring-width solid $border-color;
-    font-size: $text-sm;
+    font-size: $font-size-detail;
 }
 
 .rta-source {

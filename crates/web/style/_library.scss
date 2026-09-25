@@ -29,7 +29,7 @@ $library-bleed: $icon-column - $padding;
     border-bottom: 1px solid $border-color;
 
     > .btn { flex: 0 0 auto; }
-    > span { min-width: 0; color: $hint-color; font-size: $text-sm; }
+    > span { min-width: 0; color: $hint-color; font-size: $font-size-detail; }
 }
 
 .library-page > .explorer-nav {
@@ -192,12 +192,12 @@ $library-bleed: $icon-column - $padding;
 .library-card-maintenance { display: flex; flex-wrap: wrap; gap: $padding; }
 .library-relink { display: grid; gap: $padding; }
 .library-relink-field { display: grid; gap: $padding-sm; min-width: 0; }
-.library-relink-field > span { color: $hint-color; font-size: $text-sm; }
+.library-relink-field > span { color: $hint-color; font-size: $font-size-detail; }
 .library-relink-field input { width: 100%; min-width: 0; }
 .library-relink-actions { display: flex; flex-wrap: wrap; gap: $padding; }
-.library-relink-problem { margin: 0; color: $danger-color; font-size: $text-sm; line-height: $line-height-prose; }
+.library-relink-problem { margin: 0; color: $danger-color; font-size: $font-size-detail; line-height: $line-height-prose; }
 .library-relink-warning { display: grid; gap: $padding-sm; justify-items: start; }
-.library-relink-warning > span { color: $warning-color; font-size: $text-sm; line-height: $line-height-prose; }
+.library-relink-warning > span { color: $warning-color; font-size: $font-size-detail; line-height: $line-height-prose; }
 .library-card-maintenance {
     align-items: center;
 
@@ -219,13 +219,13 @@ $library-bleed: $icon-column - $padding;
 .library-empty-state > icon { width: 2rem; height: 2rem; margin-bottom: $padding; color: $primary-color; }
 .library-empty-state > strong { color: $heading-color; }
 .library-check-result { display: flex; align-items: center; flex-wrap: wrap; gap: $padding-lg; }
-.library-check-summary { flex-basis: 100%; font-size: $text-sm; line-height: $line-height-prose; }
+.library-check-summary { flex-basis: 100%; font-size: $font-size-detail; line-height: $line-height-prose; }
 .library-repair-loss { flex-basis: 100%; display: grid; gap: $padding-sm; justify-items: start; }
-.library-repair-loss-summary { font-size: $text-sm; line-height: $line-height-prose; }
-.library-repair-loss-details { font-size: $text-sm; color: $hint-color; }
+.library-repair-loss-summary { font-size: $font-size-detail; line-height: $line-height-prose; }
+.library-repair-loss-details { font-size: $font-size-detail; color: $hint-color; }
 .library-repair-loss-details summary { cursor: pointer; color: $primary-color; }
 .library-repair-loss-details ul { margin: $padding-sm 0 0; padding-inline-start: 1.25rem; }
-.recording-progress { display: flex; align-items: center; gap: $padding-lg; padding: $padding-sm $padding-lg; font-size: $text-sm; min-width: 0; flex-wrap: wrap; }
+.recording-progress { display: flex; align-items: center; gap: $padding-lg; padding: $padding-sm $padding-lg; font-size: $font-size-detail; min-width: 0; flex-wrap: wrap; }
 .recording-progress progress { flex: 1 1 5rem; min-width: 3rem; height: 0.4rem; }
 .recording-progress > icon, .library-history-entry .status-label > icon { width: 0.9rem; height: 0.9rem; margin-inline-end: $padding-sm; }
 .library-history {
@@ -261,7 +261,7 @@ $library-bleed: $icon-column - $padding;
 .library-history-detail { grid-column: 2 / -1; line-height: $line-height-prose; overflow-wrap: anywhere; max-height: 6rem; overflow-y: auto; }
 .library-history-pagination { display: flex; align-items: center; justify-content: center; gap: $padding; padding-block: $padding-lg; }
 .library-history-prev, .library-history-next { min-height: 1.8rem; padding-inline: $padding-sm; }
-.library-history-range { color: $hint-color; font-size: $text-sm; font-variant-numeric: tabular-nums; }
+.library-history-range { color: $hint-color; font-size: $font-size-detail; font-variant-numeric: tabular-nums; }
 .library-import-pending { display: flex; flex-wrap: wrap; align-items: center; gap: $padding; padding: $padding-lg; }
 .library-pending-identity { min-width: 0; flex: 1; display: grid; gap: $padding-sm; }
 .library-pending-identity > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

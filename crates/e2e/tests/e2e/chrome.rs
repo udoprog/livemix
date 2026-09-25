@@ -2027,7 +2027,68 @@ pub async fn each_window_fits_its_default_size(
     _: &mut Session,
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
+    let found = tour_windows(driver, Look::Fits).await?;
 
+    ensure!(
+        found.is_empty(),
+        "these windows have more to show than their default size holds:\n{}",
+        found.join("\n")
+    );
+
+    Ok(())
+}
+
+/// The least a word inside a window is set at, `$font-size-detail`.
+const DETAIL_TEXT: f64 = 12.0;
+
+/// What a window reads at a glance rather than as words, and may set smaller
+/// than [`DETAIL_TEXT`]: a fader's scale, a knob's reading and a badge's count.
+const GLANCE_MARKS: &str = "fader-label, .rotary, .related-badge";
+
+/// **No window sets its words below the detail size**, in every window kind
+/// [`each_window_fits_its_default_size`] visits, left where each one opens.
+#[tracing::instrument(skip_all)]
+pub async fn no_window_sets_words_below_the_detail_size(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    let found = tour_windows(driver, Look::Readable).await?;
+
+    ensure!(
+        found.is_empty(),
+        "these windows set words below {DETAIL_TEXT}px:\n{}",
+        found.join("\n")
+    );
+
+    Ok(())
+}
+
+/// What [`tour_windows`] checks in each window it opens.
+#[derive(Clone, Copy)]
+enum Look {
+    Fits,
+    Readable,
+}
+
+impl Look {
+    async fn at(
+        self,
+        driver: &TestDriver,
+        window: &str,
+        size: (u32, u32),
+        found: &mut Vec<String>,
+    ) -> Result<()> {
+        match self {
+            Look::Fits => fits(driver, window, size, found).await,
+            Look::Readable => readable(driver, window, found).await,
+        }
+    }
+}
+
+/// Open every window kind in turn, with the one strip, effect and mapping it
+/// adds to fill them, and note down what `look` finds in each.
+async fn tour_windows(driver: &TestDriver, look: Look) -> Result<Vec<String>> {
     driver.find_one_by(EDIT).await?.click().await?;
     driver.press_nth("[data-test='add-input']", 0).await?;
     driver.wait_count(INPUT_PORTS, 1).await?;
@@ -2058,41 +2119,42 @@ pub async fn each_window_fits_its_default_size(
     ] {
         driver.open_window(entry).await?;
         driver.wait_count(window, 1).await?;
-        fits(driver, window, size, &mut found).await?;
+        look.at(driver, window, size, &mut found).await?;
         close(driver, window).await?;
     }
 
     driver.strip_menu(PORT_MENU, 0, "config").await?;
     driver.wait_count(CONFIG, 1).await?;
-    fits(driver, CONFIG, (520, 640), &mut found).await?;
+    look.at(driver, CONFIG, (520, 640), &mut found).await?;
     close(driver, CONFIG).await?;
 
     driver.find_one_by(SESSION_SELECT).await?.click().await?;
     driver.find_one_by(SESSION_CONFIGURE).await?.click().await?;
     driver.wait_count(SESSION, 1).await?;
-    fits(driver, SESSION, (480, 560), &mut found).await?;
+    look.at(driver, SESSION, (480, 560), &mut found).await?;
     close(driver, SESSION).await?;
 
     driver.find_one_by(SLOT).await?.click().await?;
     driver.wait_count(PLUGIN, 1).await?;
-    fits(driver, PLUGIN, (560, 608), &mut found).await?;
+    look.at(driver, PLUGIN, (560, 608), &mut found).await?;
     close(driver, PLUGIN).await?;
 
     driver
         .press_nth("strip[data-target-type='port'] [data-test='analyze']", 0)
         .await?;
     driver.wait_count("[data-window='rta']", 1).await?;
-    fits(driver, "[data-window='rta']", (672, 608), &mut found).await?;
+    look.at(driver, "[data-window='rta']", (672, 608), &mut found)
+        .await?;
     close(driver, "[data-window='rta']").await?;
 
     driver.open_window("toolbar-midi").await?;
     driver.wait_count(MAPPINGS, 1).await?;
-    fits(driver, MAPPINGS, (896, 480), &mut found).await?;
+    look.at(driver, MAPPINGS, (896, 480), &mut found).await?;
     driver.press_nth("[data-test='midi-add']", 0).await?;
     driver
         .wait_count("[data-window^='midi-mapping:']", 1)
         .await?;
-    fits(
+    look.at(
         driver,
         "[data-window^='midi-mapping:']",
         (480, 640),
@@ -2106,7 +2168,7 @@ pub async fn each_window_fits_its_default_size(
     driver
         .wait_count("[data-window^='mix-settings:']", 1)
         .await?;
-    fits(
+    look.at(
         driver,
         "[data-window^='mix-settings:']",
         (480, 400),
@@ -2123,7 +2185,7 @@ pub async fn each_window_fits_its_default_size(
     driver
         .wait_count("[data-window^='surface-settings:']", 1)
         .await?;
-    fits(
+    look.at(
         driver,
         "[data-window^='surface-settings:']",
         (480, 400),
@@ -2131,16 +2193,23 @@ pub async fn each_window_fits_its_default_size(
     )
     .await?;
     close(driver, "[data-window^='surface-settings:']").await?;
-    fits(driver, SURFACE, (720, 560), &mut found).await?;
+    look.at(driver, SURFACE, (720, 560), &mut found).await?;
     close(driver, SURFACE).await?;
 
-    fits(driver, MIX, (1024, 720), &mut found).await?;
+    look.at(driver, MIX, (1024, 720), &mut found).await?;
 
-    ensure!(
-        found.is_empty(),
-        "these windows have more to show than their default size holds:\n{}",
-        found.join("\n")
-    );
+    Ok(found)
+}
+
+/// Note down every word inside `window` set below [`DETAIL_TEXT`].
+async fn readable(driver: &TestDriver, window: &str, found: &mut Vec<String>) -> Result<()> {
+    let el = driver.find_one_by(window).await?;
+    let key = el.attr("data-window").await?;
+
+    for line in driver.small_text(&el, DETAIL_TEXT, GLANCE_MARKS).await? {
+        tracing::warn!(window = key, "{line}");
+        found.push(format!("{key}: {line}"));
+    }
 
     Ok(())
 }
