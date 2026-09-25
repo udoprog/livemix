@@ -1301,7 +1301,7 @@ impl Component for Rta {
                     }
                 }
                 None => html! {
-                    <column class="rta-readout rta-readout-idle">{self.l10n.text("rta-hover")}</column>
+                    <span class="rta-hint" data-test="rta-hint">{self.l10n.text("rta-hover")}</span>
                 },
             };
 

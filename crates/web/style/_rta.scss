@@ -157,10 +157,20 @@
     color: rgba($light-color, 0.45);
 
     @include ring(rgba($light-color, 0.18));
+}
 
-    &-idle {
-        font-style: italic;
-    }
+.rta-hint {
+    position: absolute;
+    top: $padding-sm;
+    right: $padding;
+    max-width: 75%;
+
+    color: $hint-color;
+    font-size: $text-sm;
+    font-style: italic;
+    pointer-events: none;
+
+    @include truncate;
 }
 
 .rta-readout-freq {

@@ -411,10 +411,19 @@ pub async fn the_analyzer_is_configured_from_the_analyzer(
     Ok(())
 }
 
-/// The readout in the corner of the plot, and the box it is drawn in. It sits
-/// on `--scrim-color`, which is the one ground on this desk that does not move
+/// The readout in the corner of a hovered plot, and the box it is drawn in. It
+/// sits on `--scrim-color`, which is the one ground on this desk that does not move
 /// with the theme.
 const RTA_READOUT: &str = "[data-window='rta'] .rta-readout";
+
+/// What the plot says while nothing is hovered, which stands on the plot itself
+/// rather than in a box, and the plot a pointer hovers to bring the readout up.
+const RTA_HINT: &str = "[data-window='rta'] [data-test='rta-hint']";
+const RTA_PLOT: &str = "[data-window='rta'] svg.rta-plot";
+
+/// Somewhere off the plot to park the pointer, so that stepping back onto the
+/// plot is a move the plot hears.
+const RTA_SOURCES: &str = "[data-window='rta'] .rta-sources";
 
 /// **The readout is drawn for the scrim it stands on rather than for the desk
 /// around it.** Its ground is a fixed 80% black in both themes, so ink that
@@ -437,8 +446,23 @@ pub async fn the_plots_readout_is_drawn_for_its_scrim_and_not_for_the_desk(
     driver.wait_count(RTA_WINDOW, 1).await?;
     driver.wait_count(RTA_PANEL, 1).await?;
 
+    let hint = driver.find_one_by(RTA_HINT).await?;
+    driver.wait_count(RTA_READOUT, 0).await?;
+
+    for (property, bare) in [
+        ("background-color", "rgba(0, 0, 0, 0)"),
+        ("box-shadow", "none"),
+    ] {
+        let drawn = hint.css(property).await?;
+        ensure!(
+            drawn == bare,
+            "the hint over an idle plot is boxed: its {property} is {drawn}"
+        );
+    }
+
     // Snapshot once the readout is up rather than while the plot is still
     // waiting: the corner it is drawn in is the whole point of the frame.
+    driver.find_one_by(RTA_PLOT).await?.hover().await?;
     driver.wait_count(RTA_READOUT, 1).await?;
 
     driver.snapshot("rta-panel").await?;
@@ -460,6 +484,9 @@ pub async fn the_plots_readout_is_drawn_for_its_scrim_and_not_for_the_desk(
             .await?;
 
         driver.raise_tab(RTA_TITLE).await?;
+        driver.find_one_by(RTA_SOURCES).await?.hover().await?;
+        driver.find_one_by(RTA_PLOT).await?.hover().await?;
+        driver.wait_count(RTA_READOUT, 1).await?;
 
         let readout = driver.find_one_by(RTA_READOUT).await?;
         inks.push((theme, readout.css("color").await?));
