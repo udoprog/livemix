@@ -2543,11 +2543,6 @@ library-import-pending = Importing...
 library-import-failed = Import failed
 library-import-problem-summary = An import failed. It is listed below with what went wrong.
 library-import-retry = Try this import again
-library-importing =
-    { $count ->
-        [one] Importing one file…
-       *[other] Importing { $count } files…
-    }
 library-rebuild = Rebuild this recording's waveform from its audio. A long recording can take a while; the waveform redraws once it is done.
 library-rebuild-refused-recording = Stop recording before rebuilding this recording's waveform.
 library-rebuild-refused-missing = This recording's audio file is no longer in the takes folder. Put it back there, or relink it to another file from its menu.
@@ -2605,10 +2600,6 @@ library-scan-found = { $count ->
         [one] Found one recording in the takes folder and added it to the library.
        *[other] Found { $count } recordings in the takes folder and added them to the library.
     }
-library-scan-skipped = { $count ->
-        [one] One file in the takes folder could not be added.
-       *[other] { $count } files in the takes folder could not be added.
-    }
 library-scan-unreadable = Could not be opened
 library-scan-not-audio = Not audio livemix can play
 library-activity-dismiss = Hide this message
@@ -2620,10 +2611,6 @@ library-activity-clear = Clear finished
 library-activity-clear-hint = Hide everything that has finished or failed.
 library-activity-importing = Importing { $name }
 library-activity-progress = Progress
-library-unmoved = { $count ->
-        [one] One recording could not be moved into its folder or given its name on disk.
-       *[other] { $count } recordings could not be moved into their folders or given their names on disk.
-    }
 library-move-problem-summary = The recording was not moved.
 library-refusal-empty = Type a name.
 library-refusal-reserved = A name cannot start with a dot or hold any of / \ < > : " | ? *

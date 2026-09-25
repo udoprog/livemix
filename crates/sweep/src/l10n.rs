@@ -94,7 +94,10 @@ pub fn check_l10n(ftl: &Path, src_dir: &Path) -> Result<Strings> {
 
     let spelled = |key: &str| {
         let literal = format!("\"{key}\"");
-        files.iter().any(|(_, text)| text.contains(&literal))
+        files.iter().any(|(_, text)| {
+            text.match_indices(&literal)
+                .any(|(index, _)| !text[..index].ends_with("data-test="))
+        })
     };
 
     let dangling = names
@@ -120,12 +123,17 @@ pub fn check_l10n(ftl: &Path, src_dir: &Path) -> Result<Strings> {
     })
 }
 
-/// The message keys defined in a `.ftl` source, in file order.
+/// The message keys defined in a `.ftl` source, in file order. A key whose
+/// value starts on the next line reads as `key =` with nothing after the
+/// `=`, so that line is a key too, not only `key = value`.
 pub fn keys(source: &str) -> Vec<String> {
     source
         .lines()
         .filter_map(|line| {
-            let (key, _) = line.split_once(" = ")?;
+            let key = match line.split_once(" = ") {
+                Some((key, _)) => key,
+                None => line.strip_suffix(" =")?,
+            };
             (!key.starts_with([' ', '#', '.'])).then(|| key.to_owned())
         })
         .collect()
@@ -174,5 +182,17 @@ mod tests {
                       \n";
 
         assert_eq!(keys(source), ["window-mix", "window-mix-hint"]);
+    }
+
+    #[test]
+    fn a_key_is_still_a_key_when_its_value_starts_on_the_next_line() {
+        let source = "library-importing =\n    \
+                          { $count ->\n        \
+                              [one] Importing one file...\n       \
+                             *[other] Importing { $count } files...\n    \
+                          }\n\
+                      library-rebuild = Rebuild the waveform\n";
+
+        assert_eq!(keys(source), ["library-importing", "library-rebuild"]);
     }
 }
