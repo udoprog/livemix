@@ -480,7 +480,7 @@ impl Driver {
         let result = loop {
             tokio::select! {
                 biased;
-                _ = tokio::time::sleep_until(deadline) => break Err(anyhow!("test browser {stage} timed out")),
+                _ = tokio::time::sleep_until(deadline) => break Err(TimedOut(stage.to_owned()).into()),
                 result = operation.as_mut() => break result,
                 read = self.io(), if self.stdout_open || self.stderr_open => {
                     if let Err(error) = read { break Err(error); }
@@ -496,6 +496,18 @@ impl Driver {
         self.process.reap().await
     }
 }
+
+/// A browser operation that did not answer by its deadline, named by stage.
+#[derive(Debug)]
+pub(crate) struct TimedOut(pub(crate) String);
+
+impl fmt::Display for TimedOut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "test browser {} timed out", self.0)
+    }
+}
+
+impl std::error::Error for TimedOut {}
 
 pub(crate) fn with_cleanup(error: anyhow::Error, cleanup: Result<()>) -> anyhow::Error {
     match cleanup {
@@ -908,10 +920,23 @@ pub(crate) mod lifecycle_tests {
     fn cleanup_failure_keeps_the_original_failure_chain() {
         let error = with_cleanup(
             anyhow!("original assertion failed"),
-            Err(anyhow!("quit timed out")),
+            Err(TimedOut("quit".to_owned()).into()),
         );
         let message = format!("{error:#}");
         assert!(message.contains("original assertion failed"));
         assert!(message.contains("quit timed out"));
+    }
+
+    #[test]
+    fn a_timeout_stays_recognisable_under_its_context() {
+        let error = anyhow::Error::from(TimedOut("quit".to_owned()))
+            .context("browser quit: geckodriver It printed nothing.");
+        assert!(error.downcast_ref::<TimedOut>().is_some());
+        assert!(format!("{error:#}").contains("test browser quit timed out"));
+        assert!(
+            anyhow!("quit timed out")
+                .downcast_ref::<TimedOut>()
+                .is_none()
+        );
     }
 }

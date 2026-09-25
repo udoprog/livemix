@@ -316,6 +316,7 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
     let Report {
         passed,
         failures,
+        warnings,
         mut session,
     } = Rc::try_unwrap(report)
         .map_err(|_| anyhow::anyhow!("a worker outlived the run"))?
@@ -345,6 +346,14 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
 
         for (name, _) in &failures {
             println!("    {name}");
+        }
+    }
+
+    if !warnings.is_empty() {
+        println!("\nwarnings:");
+
+        for warning in &warnings {
+            println!("    {warning:#}");
         }
     }
 
@@ -450,6 +459,7 @@ impl Cancel {
 struct Report {
     passed: usize,
     failures: Vec<(String, anyhow::Error)>,
+    warnings: Vec<anyhow::Error>,
     session: sessions::Session,
 }
 
@@ -458,6 +468,7 @@ impl Report {
         Self {
             passed: 0,
             failures: Vec::new(),
+            warnings: Vec::new(),
             session,
         }
     }
@@ -502,6 +513,23 @@ impl Report {
             }
         }
     }
+
+    /// Say something that went wrong around the tests without failing any.
+    fn warn(&mut self, warning: anyhow::Error) {
+        println!("warning: {warning:#}");
+        self.warnings.push(warning);
+    }
+}
+
+/// Settle what closing a browser answered: a quit that only timed out has
+/// already been reaped, so it is said as a warning; anything worse is handed
+/// back.
+fn settle(report: &RefCell<Report>, closing: Result<Option<anyhow::Error>>) -> Result<()> {
+    if let Some(slow) = closing? {
+        report.borrow_mut().warn(slow);
+    }
+
+    Ok(())
 }
 
 /// One browser, and the tests it takes off the queue until there are none or
@@ -595,7 +623,7 @@ async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
         let Some(mut result) = finished else {
             println!("test {name} ... cut short");
 
-            if let Err(error) = open.close().await {
+            if let Err(error) = settle(&report, open.close().await) {
                 tracing::warn!(?error, "closing the browser after an interrupted test");
             }
 
@@ -605,14 +633,14 @@ async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
         used += 1;
 
         if result.is_err() {
-            if let Err(error) = open.close().await {
+            if let Err(error) = settle(&report, open.close().await) {
                 tracing::warn!(?error, "closing the browser after a failing test");
                 result =
                     result.map_err(|original| crate::driver::with_cleanup(original, Err(error)));
             }
         } else if keeps_browser(used) {
             browser = Some(open);
-        } else if let Err(error) = open.close().await {
+        } else if let Err(error) = settle(&report, open.close().await) {
             tracing::warn!(?error, "closing a browser that had run its course");
         }
 
@@ -622,7 +650,7 @@ async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
     }
 
     if let Some(browser) = browser {
-        browser.close().await?;
+        settle(&report, browser.close().await)?;
     }
 
     Ok(())
@@ -690,6 +718,38 @@ mod lifecycle_tests {
                 .iter()
                 .all(|(_, error)| error.to_string().contains("startup-original-marker"))
         );
+    }
+
+    #[test]
+    fn a_slow_quit_after_passing_tests_is_a_warning() {
+        let report = report();
+        report.borrow_mut().record("first".to_owned(), Ok(()), None);
+        let slow = anyhow::Error::from(crate::driver::TimedOut("quit".to_owned()))
+            .context("browser quit: geckodriver");
+        settle(&report, Ok(Some(slow))).unwrap();
+        let report = report.borrow();
+        assert!(report.failures.is_empty());
+        assert_eq!(report.passed, 1);
+        assert_eq!(report.warnings.len(), 1);
+        assert!(format!("{:#}", report.warnings[0]).contains("quit timed out"));
+    }
+
+    #[test]
+    fn a_slow_quit_does_not_excuse_a_failing_test_or_a_failed_cleanup() {
+        let report = report();
+        report.borrow_mut().record(
+            "first".to_owned(),
+            Err(anyhow::anyhow!("test-marker")),
+            None,
+        );
+        let slow = anyhow::Error::from(crate::driver::TimedOut("quit".to_owned()));
+        settle(&report, Ok(Some(slow))).unwrap();
+        assert_eq!(report.borrow().failures.len(), 1);
+        assert_eq!(report.borrow().session.counts(), (0, 1, 1));
+
+        let error = settle(&report, Err(anyhow::anyhow!("reap-marker"))).unwrap_err();
+        assert!(error.to_string().contains("reap-marker"));
+        assert_eq!(report.borrow().warnings.len(), 1);
     }
 
     #[tokio::test(start_paused = true)]

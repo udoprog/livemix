@@ -184,7 +184,11 @@ impl Browser {
     }
 
     /// Take the browser and its driver down.
-    pub(crate) async fn close(mut self) -> Result<()> {
+    ///
+    /// A quit that only timed out comes back as `Ok(Some(_))` once the
+    /// driver's process group is reaped: nothing is left running, so it is a
+    /// warning for the caller to say rather than a failure.
+    pub(crate) async fn close(mut self) -> Result<Option<anyhow::Error>> {
         // Keep the original handle alive until Drop marks it leaked. Otherwise
         // cancelling quit would invoke thirtyfour's synchronous fallback before
         // the timeout future could return and before we could kill the driver.
@@ -196,9 +200,12 @@ impl Browser {
             })
             .await;
         let reaped = self.webdriver.terminate().await;
-        match quit {
-            Ok(()) => reaped,
-            Err(error) => Err(with_cleanup(error, reaped)),
+        match (quit, reaped) {
+            (Ok(()), reaped) => reaped.map(|()| None),
+            (Err(error), Ok(())) if error.downcast_ref::<driver::TimedOut>().is_some() => {
+                Ok(Some(error))
+            }
+            (Err(error), reaped) => Err(with_cleanup(error, reaped)),
         }
     }
 }
@@ -251,8 +258,8 @@ mod browser_tests {
         .await;
 
         match (result, browser.close().await) {
-            (Ok(()), Ok(())) => Ok(()),
-            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+            (Ok(()), Ok(_)) => Ok(()),
+            (Err(error), Ok(_)) | (Ok(()), Err(error)) => Err(error),
             (Err(error), Err(cleanup)) => Err(super::driver::with_cleanup(error, Err(cleanup))),
         }
     }

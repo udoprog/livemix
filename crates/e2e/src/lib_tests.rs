@@ -210,7 +210,7 @@ mod lifecycle {
     }
 
     #[tokio::test]
-    async fn a_hung_quit_cannot_fall_back_to_blocking_drop() {
+    async fn a_hung_quit_is_reaped_and_only_warned_about() {
         let mut server = Server::new().await;
         let (browser, pid) = server.browser().await;
         let closing = tokio::spawn(browser.close());
@@ -218,8 +218,12 @@ mod lifecycle {
         tokio::time::pause();
         tokio::time::advance(QUIT_TIMEOUT).await;
         tokio::time::resume();
-        let error = closing.await.unwrap().unwrap_err();
-        assert!(format!("{error:#}").contains("quit timed out"));
+        let warning = closing
+            .await
+            .unwrap()
+            .unwrap()
+            .expect("a slow quit is said");
+        assert!(format!("{warning:#}").contains("quit timed out"));
         gone(pid).await;
         assert!(
             server.requests.try_recv().is_err(),
@@ -274,7 +278,7 @@ mod lifecycle {
             .reply
             .send(Some(r#"{"value":null}"#))
             .unwrap();
-        closing.await.unwrap().unwrap();
+        assert!(closing.await.unwrap().unwrap().is_none());
         gone(pid).await;
     }
 }
