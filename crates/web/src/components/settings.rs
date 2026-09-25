@@ -1626,7 +1626,7 @@ impl Settings {
                 "peers-udp-port-hint",
                 html! {
                     <input
-                        class="input-text input-short"
+                        class="input-text"
                         type="number"
                         min="1"
                         max="65535"
@@ -1667,13 +1667,13 @@ impl Settings {
                         <button
                             ref={self.datagram_host_anchor.clone()}
                             type="button"
-                            class="btn"
+                            class="btn fill"
                             data-test="peers-udp-host"
                             disabled={!udp_on}
                             onclick={link.callback(|_: MouseEvent| Msg::DatagramHostMenu(true))}
                         >
                             <icon name="globe-alt" aria-hidden="true" />
-                            <span class="form-reading">{host}</span>
+                            <span class="form-reading fill">{host}</span>
                         </button>
                         {menu}
                     </>
@@ -2011,12 +2011,12 @@ impl Settings {
                 <button
                     ref={self.host_anchor.clone()}
                     type="button"
-                    class="btn"
+                    class="btn fill"
                     data-test="server-host"
                     onclick={link.callback(|_: MouseEvent| Msg::HostMenu(true))}
                 >
                     <icon name="globe-alt" aria-hidden="true" />
-                    <span class="form-reading">{bind.host.clone()}</span>
+                    <span class="form-reading fill">{bind.host.clone()}</span>
                 </button>
                 {host_menu}
             </>

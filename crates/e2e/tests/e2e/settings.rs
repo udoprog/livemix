@@ -1869,6 +1869,62 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
     Ok(())
 }
 
+/// **The network page's fields all reach the same right edge**, docked and
+/// wide: the UDP address and port are as wide as the jitter buffer below them.
+#[tracing::instrument(skip_all)]
+pub async fn the_network_fields_share_a_right_edge(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const FIELDS: [&str; 3] = ["peers-udp-host", "peers-udp-port", "peers-jitter"];
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, NETWORK_PAGE).await?;
+    driver.press_nth("[data-test='peers-udp']", 0).await?;
+    driver
+        .wait_count("[data-test='peers-udp-host']:disabled", 0)
+        .await?;
+
+    let panel = driver
+        .find_one_by(
+            ".window-dock-center:has([data-window='settings']), \
+             .window-dock-right:has([data-window='settings'])",
+        )
+        .await?;
+
+    for (width, size) in [(None, "docked"), (Some("704px"), "wide")] {
+        if let Some(width) = width {
+            driver
+                .set_style(&panel, "flex", &format!("0 0 {width}"))
+                .await?;
+            driver.set_style(&panel, "width", width).await?;
+        }
+
+        driver.snapshot(&format!("network-fields-{size}")).await?;
+
+        let mut edges = Vec::new();
+
+        for field in FIELDS {
+            let rect = driver
+                .find_one_by(&format!("[data-test='{field}']"))
+                .await?
+                .rect()
+                .await?;
+            edges.push((field, rect.x + rect.width));
+        }
+
+        let right = edges.iter().map(|(_, edge)| *edge).fold(f64::MIN, f64::max);
+
+        ensure!(
+            edges.iter().all(|(_, edge)| right - edge <= 1.0),
+            "the {size} network fields stop at different edges: {edges:?}"
+        );
+    }
+
+    Ok(())
+}
+
 /// An offered IPv6 address longer than a narrow menu is wide.
 const LONG_ADDRESS: &str = "2001:db8:85a3:1234:5678:8a2e:370:7334";
 

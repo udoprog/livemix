@@ -327,6 +327,7 @@ e2e::harness! {
         every_settings_page_shares_one_label_column,
         a_controllers_colour_is_chosen_in_its_settings,
         a_controllers_settings_are_headed,
+        the_network_fields_share_a_right_edge,
     },
     keys::{
         only_a_plugin_with_a_key_input_is_offered_one,
