@@ -398,18 +398,9 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
 ) -> Result<()> {
     const DEST: &str = "[data-test='track-playback-target']";
     const POINT: &str = "[data-test='track-playback-point']";
-    const SOURCE: &str = "[data-test='lane-source']";
     const SOURCE_POINT: &str = "[data-test='lane-source-point']";
     one_lane(driver).await?;
-    let source = driver.find_one_by(SOURCE).await?.text().await?;
-    ensure!(
-        driver
-            .find_one_by(SOURCE)
-            .await?
-            .attr("aria-label")
-            .await?
-            .starts_with("Recording source:")
-    );
+    let source = driver.find_one_by(LANE_NAME).await?.text().await?;
     ensure!(
         driver
             .find_one_by(DEST)
@@ -461,7 +452,7 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
     driver
         .wait_count(&format!("{POINT}[data-point='post']"), 1)
         .await?;
-    driver.wait_texts(SOURCE, [&source]).await?;
+    driver.wait_texts(LANE_NAME, [&source]).await?;
     driver
         .wait_count(&format!("{CONFIG_TRACK_TAP}[data-point='pre']"), 1)
         .await?;
@@ -499,7 +490,6 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
     for selector in [
         DEST,
         POINT,
-        SOURCE,
         SOURCE_POINT,
         "[data-test='lane-head'] [data-test='arm']",
     ] {
@@ -572,8 +562,10 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
 }
 
 /// **A lane's recording source is picked in its settings the way its playback
-/// destination is**, and the lane head carries the same picker: a pick on
-/// either shows on both, and only strips are offered, never a fallback.
+/// destination is**, and a named lane's head carries the same picker: a pick on
+/// either shows on both, and only strips are offered, never a fallback. A lane
+/// with no name of its own is already titled with its strip, so its head does
+/// not name the strip a second time underneath.
 #[tracing::instrument(skip_all)]
 pub async fn a_lanes_source_is_picked_alike_in_settings_and_head(
     driver: &mut TestDriver,
@@ -584,7 +576,8 @@ pub async fn a_lanes_source_is_picked_alike_in_settings_and_head(
     const OFFERED: &str = "menu [data-test='select-option']";
 
     one_lane(driver).await?;
-    let first = driver.find_one_by(SOURCE).await?.text().await?;
+    let first = driver.find_one_by(LANE_NAME).await?.text().await?;
+    driver.wait_count(SOURCE, 0).await?;
 
     driver.windows_run("toolbar-mixers", "mixers-open").await?;
     driver.find_one_by(EDIT).await?.click().await?;
@@ -625,7 +618,22 @@ pub async fn a_lanes_source_is_picked_alike_in_settings_and_head(
     driver.press_key(Key::Escape).await?;
 
     driver.choose("config-track-source", &second).await?;
+    driver.wait_texts(LANE_NAME, [&second]).await?;
+    driver.wait_count(SOURCE, 0).await?;
+
+    let field = driver.find_one_by(CONFIG_NAME).await?;
+    field.clear().await?;
+    field.send_keys("Kick\u{e007}").await?;
+    driver.wait_texts(LANE_NAME, ["Kick"]).await?;
     driver.wait_texts(SOURCE, [&second]).await?;
+    ensure!(
+        driver
+            .find_one_by(SOURCE)
+            .await?
+            .attr("aria-label")
+            .await?
+            .starts_with("Recording source:")
+    );
 
     driver.choose("lane-source", &first).await?;
     driver.wait_texts(CONFIG_SOURCE, [&first]).await?;
