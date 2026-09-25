@@ -398,7 +398,7 @@ impl Tracks {
                     if room.source {
                         <row class="tracks-route" title={self.l10n.text("track-recording-source")}>
                             <icon name="microphone" aria-hidden="true" />
-                            <TrackSource {track_id} strip={self.names_other_than_source(track)} />
+                            <TrackSource {track_id} />
                         </row>
                     }
                     if room.playback {
@@ -674,12 +674,6 @@ impl Tracks {
                 </menu-group>
             </ContextMenu>
         }
-    }
-
-    /// Whether a lane's title says something its source picker would not, so
-    /// the picker is not drawn under a title that already names its strip.
-    fn names_other_than_source(&self, track: &Track) -> bool {
-        track.target.is_none() || self.lane_name(track) != self.source_name(track)
     }
 
     /// What a lane is called: its own name, or the strip it taps.

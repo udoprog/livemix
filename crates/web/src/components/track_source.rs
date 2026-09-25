@@ -17,10 +17,6 @@ pub(crate) struct Props {
     pub(crate) target_test: AttrValue,
     #[prop_or(AttrValue::Static("lane-source-point"))]
     pub(crate) point_test: AttrValue,
-    /// Whether the strip is picked here too. A lane head that is already
-    /// titled with the strip's name leaves it to the lane menu.
-    #[prop_or(true)]
-    pub(crate) strip: bool,
 }
 
 /// **Where a track records from and where along that strip**, drawn the way
@@ -69,11 +65,9 @@ pub(crate) fn TrackSource(props: &Props) -> Html {
     let button = point_button(current, title, props.point_test.clone());
     html! {
         <span class="segmented track-route">
-            if props.strip {
             <Select<Option<TrackTarget>> current={track.target} current_label={target_label}
                 options={source_choices(&global, &l10n)} prompt={l10n.text("track-recording-source")}
                 test={props.target_test.clone()} aria_label={target_aria} onchange={onchange_target} />
-            }
             <Select<Insertion> {current} {disabled} {button}
                 options={insertion_choices(&l10n, Insertion::ALL)} prompt={l10n.text("track-recording-point")}
                 test={props.point_test.clone()} onchange={onchange_point} />
