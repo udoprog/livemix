@@ -229,12 +229,23 @@ where
         let mut line = Line::default();
         event.record(&mut line);
 
-        let seq = RECENT.push(
-            now_ms(),
-            level_of(*metadata.level()),
-            metadata.target(),
-            line.finish(),
-        );
+        let at = now_ms();
+        let level = level_of(*metadata.level());
+        let message = line.finish();
+
+        #[cfg(test)]
+        let tapped = message.clone();
+
+        let seq = RECENT.push(at, level, metadata.target(), message);
+
+        #[cfg(test)]
+        offer(api::LogEntry {
+            seq,
+            at,
+            level,
+            target: metadata.target().to_owned(),
+            message: tapped,
+        });
 
         LAST_SEQ.with(|cell| cell.set(seq));
     }
@@ -419,13 +430,13 @@ fn previous(index: usize) -> String {
 /// So the collector goes in for the binary rather than for the thread. It is
 /// then the default everywhere, which is also what that answer is worked out
 /// against however late it is set. Other tests putting their own lines in the
-/// ring is what the sequence number a caller starts from is for.
+/// ring is what [`tap`] is for.
 ///
 /// It sits at the foot of the file because the panic ban stops reading one
 /// where its test code starts, and everything above here is production code it
 /// still has to see.
 #[cfg(test)]
-pub(crate) fn collecting() {
+fn collecting() {
     static ONCE: std::sync::Once = std::sync::Once::new();
 
     ONCE.call_once(|| {
@@ -433,6 +444,53 @@ pub(crate) fn collecting() {
             tracing_subscriber::registry().with(collector()),
         );
     });
+}
+
+/// Every line [`Collector`] puts in the ring while a test holds this, kept
+/// for that test alone.
+///
+/// The ring is shared by every test in the binary and only holds
+/// [`KEEP_LINES`]; tests running beside one another log thousands of lines in
+/// a few milliseconds, so reading a window of it back with [`since`] can find
+/// its own lines already gone.
+#[cfg(test)]
+pub(crate) struct Tap {
+    lines: std::sync::Arc<SyncMutex<Vec<api::LogEntry>>>,
+}
+
+#[cfg(test)]
+static TAPS: SyncMutex<Vec<std::sync::Weak<SyncMutex<Vec<api::LogEntry>>>>> =
+    SyncMutex::new(Vec::new());
+
+#[cfg(test)]
+impl Tap {
+    /// Everything put in the ring since this tap was opened, oldest first.
+    pub(crate) fn entries(&self) -> Vec<api::LogEntry> {
+        self.lines.lock().clone()
+    }
+}
+
+#[cfg(test)]
+impl Drop for Tap {
+    fn drop(&mut self) {
+        TAPS.lock().retain(|tap| tap.strong_count() > 0);
+    }
+}
+
+/// Install the collector and start keeping what it puts in the ring from here.
+#[cfg(test)]
+pub(crate) fn tap() -> Tap {
+    collecting();
+    let lines = std::sync::Arc::new(SyncMutex::new(Vec::new()));
+    TAPS.lock().push(std::sync::Arc::downgrade(&lines));
+    Tap { lines }
+}
+
+#[cfg(test)]
+fn offer(entry: api::LogEntry) {
+    for tap in TAPS.lock().iter().filter_map(std::sync::Weak::upgrade) {
+        tap.lock().push(entry.clone());
+    }
 }
 
 #[cfg(test)]

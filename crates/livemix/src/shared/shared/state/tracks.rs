@@ -6355,7 +6355,7 @@ mod tests {
 
     #[tokio::test]
     async fn partial_and_failed_history_results_reach_the_log_reader() {
-        crate::logging::collecting();
+        let tap = crate::logging::tap();
 
         let pending_step = |state: &SharedState<'_>| {
             let history = state.inner.undo.lock();
@@ -6368,8 +6368,6 @@ mod tests {
                 && entry.message.ends_with(step)
         };
 
-        let after = crate::logging::since(0).next.saturating_sub(1);
-
         // Produce the sibling's failed undo in this test too, so rejecting its
         // warning does not depend on the test runner scheduling it beside us.
         let sibling_storage = Arc::new(Failing::default());
@@ -6380,9 +6378,9 @@ mod tests {
         let sibling_takes = note_batch(&sibling_state, &sibling_storage, 1).await;
         sibling_storage.fail_write(&sibling_takes[0].1);
         assert!(!sibling_state.undo().await);
-        let sibling_logs = crate::logging::since(after);
+        let sibling_logs = tap.entries();
         let failed = "Nothing changed; the step remains";
-        assert!(sibling_logs.entries.iter().any(|entry| {
+        assert!(sibling_logs.iter().any(|entry| {
             entry.level == api::LogLevel::Warn
                 && entry.message.contains(failed)
                 && entry.message.contains("action=undo")
@@ -6402,26 +6400,20 @@ mod tests {
         let failed_step = pending_step(&state);
         assert!(
             !sibling_logs
-                .entries
                 .iter()
                 .any(|entry| matches(entry, failed, &failed_step)),
             "another history's failed undo must not satisfy this press"
         );
         storage.fail_write(&takes[0].1);
         assert!(!state.undo().await, "this retry made no progress");
-        let logs = crate::logging::since(after);
+        let logs = tap.entries();
         for (message, step) in [
             ("Successful changes were kept", partial_step),
             (failed, failed_step),
         ] {
             assert!(
-                logs.entries
-                    .iter()
-                    .any(|entry| matches(entry, message, &step)),
-                "batch outcome was not available to the Logs endpoint: {message}, {step} \
-                 ({} kept, {} dropped from the ring)",
-                logs.entries.len(),
-                logs.missed
+                logs.iter().any(|entry| matches(entry, message, &step)),
+                "batch outcome was not available to the Logs endpoint: {message}, {step}"
             );
         }
     }

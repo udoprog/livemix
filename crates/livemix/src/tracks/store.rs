@@ -3226,7 +3226,7 @@ mod tests {
     /// long the transport plays over it or wherever it seeks to.
     #[tokio::test]
     async fn a_missing_take_is_reported_once() -> anyhow::Result<()> {
-        crate::logging::collecting();
+        let tap = crate::logging::tap();
 
         let rig = Rig::new()?;
         let (track_id, _into, mut out) = rig.lane()?;
@@ -3251,8 +3251,6 @@ mod tests {
             .map(|r| r.file)
             .expect("the take's recording");
 
-        let after = crate::logging::since(0).next.saturating_sub(1);
-
         rig.seek(0);
         rig.rolling(true, false);
 
@@ -3267,8 +3265,8 @@ mod tests {
             Rig::heard(&mut out);
         }
 
-        let reported = crate::logging::since(after)
-            .entries
+        let reported = tap
+            .entries()
             .iter()
             .filter(|entry| {
                 entry.message.contains("Could not read a take") && entry.message.contains(&file)
