@@ -215,6 +215,10 @@ pub async fn a_windows_toolbar_is_the_windows_own_chrome(
         driver.press_nth(&maximize, 0).await?;
         driver.wait_count(".window-maximized", 1).await?;
         driver
+            .wait_count(&format!("{SETTINGS} {SELECTION}"), 1)
+            .await?;
+        edges(driver, SETTINGS, "settings", theme, "standing").await?;
+        driver
             .snapshot(&format!("chrome-settings-standing-{theme}"))
             .await?;
         driver.press_nth(&maximize, 0).await?;
@@ -719,6 +723,12 @@ async fn look(
 
 const NO_PAGE_EDGE: &[&str] = &["routing", "routing-narrowed", "surface"];
 
+/// The selected row of a page list standing down the side of a window. Its
+/// fill is always drawn, and stands out past the page's edge by the row's own
+/// padding so that its icon is what lines up with the band. The fill is the
+/// only ink [`edges`] looks past; what the row holds is still measured.
+const SELECTION: &str = "menu.page-menu menu-item.active";
+
 /// How many rows are put back to the browser before a column is given up on.
 /// One is not enough: a window's rounded corner and its page's own content can
 /// begin at the same column, and asking only about the corner would throw that
@@ -815,7 +825,14 @@ async fn edges(
     };
 
     let band_rows = rows(band.y, band.height);
-    let found = inset(driver, &band_of, &frame, band_rows, left, right, scale).await?;
+    let found = Scan {
+        frame: &frame,
+        left,
+        right,
+        fills: &[],
+    }
+    .inset(driver, &band_of, band_rows, scale)
+    .await?;
 
     let Some((band_at, _)) = found else {
         bail!(
@@ -836,8 +853,33 @@ async fn edges(
         return Ok(());
     }
 
+    let mut fills = Vec::new();
+
+    for lit in driver
+        .find_all(e2e::prelude::By::Css(format!("{window} {SELECTION}")))
+        .await?
+    {
+        let rect = lit.rect().await?;
+        let pad = px(&lit.css("padding-left").await?)?;
+        let round = px(&lit.css("border-top-left-radius").await?)?;
+
+        fills.push(Fill {
+            span: at(rect.y)..at(rect.y + rect.height),
+            square: at(rect.y + round)..at(rect.y + rect.height - round),
+            edge: at(rect.x),
+            inside: at(rect.x + pad / 2.0),
+        });
+    }
+
     let body_rows = rows(body.y, body.height);
-    let found = inset(driver, &body_of, &frame, body_rows, left, right, scale).await?;
+    let found = Scan {
+        frame: &frame,
+        left,
+        right,
+        fills: &fills,
+    }
+    .inset(driver, &body_of, body_rows, scale)
+    .await?;
 
     let Some((page_at, votes)) = found else {
         bail!(
@@ -877,45 +919,86 @@ async fn edges(
     Ok(())
 }
 
-/// Find the leftmost ink and count rows starting there. Do not use the mode:
-/// a longer right-hand grid column can occupy more rows than the true left edge.
-/// Browser hit-testing excludes overlaid content such as portaled help bubbles.
-/// The caller must exclude rounded corners, which hit-testing cannot distinguish.
-async fn inset(
-    driver: &TestDriver,
-    host: &str,
-    frame: &Frame,
-    rows: std::ops::Range<usize>,
+/// A [`SELECTION`] fill on the frame: the rows it spans, the rows clear of its
+/// rounded corners, the column its left edge stands at and a column inside its
+/// padding where its own ground is read.
+struct Fill {
+    span: std::ops::Range<usize>,
+    square: std::ops::Range<usize>,
+    edge: usize,
+    inside: usize,
+}
+
+/// One region's rows read across the window's frame.
+struct Scan<'a> {
+    frame: &'a Frame,
     left: usize,
     right: usize,
-    scale: f64,
-) -> Result<Option<(usize, usize)>> {
-    let mut seen: std::collections::BTreeMap<usize, (usize, Vec<usize>)> =
-        std::collections::BTreeMap::new();
+    fills: &'a [Fill],
+}
 
-    for row in rows {
-        if let Some(x) = first_ink(frame, row, left, right) {
-            let (count, witness) = seen.entry(x - left).or_default();
-            *count += 1;
+impl Scan<'_> {
+    /// The first ink on one row. A row crossing a selection fill reads past the
+    /// fill's own edge to what stands on it; its corner rows are skipped, since
+    /// their anti-aliased curve is the fill's edge too and holds nothing.
+    fn ink(&self, row: usize) -> Option<usize> {
+        let x = first_ink(self.frame, row, self.left, self.right)?;
 
-            if witness.len() < WITNESSES {
-                witness.push(row);
-            }
+        let Some(fill) = self.fills.iter().find(|fill| fill.span.contains(&row)) else {
+            return Some(x);
+        };
+
+        if !fill.square.contains(&row) {
+            return None;
         }
+
+        if x + 1 < fill.edge || x >= fill.inside {
+            return Some(x);
+        }
+
+        let ground = self.frame.at(fill.inside, row);
+        (fill.inside + 1..self.right).find(|&x| differs(self.frame.at(x, row), ground))
     }
 
-    for (offset, (count, witness)) in seen {
-        for row in witness {
-            let x = (left + offset) as f64 / scale;
-            let y = row as f64 / scale;
+    /// Find the leftmost ink and count rows starting there. Do not use the
+    /// mode: a longer right-hand grid column can occupy more rows than the true
+    /// left edge. Browser hit-testing excludes overlaid content such as
+    /// portaled help bubbles. The caller must exclude rounded corners, which
+    /// hit-testing cannot distinguish.
+    async fn inset(
+        &self,
+        driver: &TestDriver,
+        host: &str,
+        rows: std::ops::Range<usize>,
+        scale: f64,
+    ) -> Result<Option<(usize, usize)>> {
+        let mut seen: std::collections::BTreeMap<usize, (usize, Vec<usize>)> =
+            std::collections::BTreeMap::new();
 
-            if driver.drawn_inside(host, x, y).await? {
-                return Ok(Some((offset, count)));
+        for row in rows {
+            if let Some(x) = self.ink(row) {
+                let (count, witness) = seen.entry(x - self.left).or_default();
+                *count += 1;
+
+                if witness.len() < WITNESSES {
+                    witness.push(row);
+                }
             }
         }
-    }
 
-    Ok(None)
+        for (offset, (count, witness)) in seen {
+            for row in witness {
+                let x = (self.left + offset) as f64 / scale;
+                let y = row as f64 / scale;
+
+                if driver.drawn_inside(host, x, y).await? {
+                    return Ok(Some((offset, count)));
+                }
+            }
+        }
+
+        Ok(None)
+    }
 }
 
 /// The first column of one row standing ink on that row's own ground, which is
