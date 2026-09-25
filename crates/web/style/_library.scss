@@ -425,3 +425,4 @@ $library-bleed: $icon-column - $padding;
     cursor: pointer;
 }
 .library-removed-meta { color: $hint-color; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.library-removed-missing { color: $warning-color; }

@@ -253,6 +253,7 @@ pub(crate) fn list(
             pass,
             at,
             bytes: bytes.unwrap_or(0),
+            missing: false,
         });
     }
 
@@ -316,6 +317,7 @@ fn without_audio(
                 pass: api::RetiredPass::LibraryRemoved,
                 at: *at,
                 bytes: 0,
+                missing: true,
             })
         })
         .collect()
@@ -677,9 +679,10 @@ pub(crate) async fn remove_for_good_locked(
 
 /// **Forget recordings left behind by earlier desks**: removed from the
 /// Library, with a file in neither the takes folder nor the set-aside one,
-/// and named by nothing. Nothing is forgotten while both folders list empty,
-/// since that cannot be told apart from a takes folder on a disk that is
-/// not there.
+/// not in Trash, and named by nothing. One removed while its audio was
+/// already gone is in Trash until it is emptied or deleted from there, so it
+/// is kept. Nothing is forgotten while both folders list empty, since that
+/// cannot be told apart from a takes folder on a disk that is not there.
 pub(crate) async fn forget_leftovers(shared: &SharedState<'_>) -> Result<Vec<api::RecordingId>> {
     let files = shared.track_files();
 
@@ -689,6 +692,8 @@ pub(crate) async fn forget_leftovers(shared: &SharedState<'_>) -> Result<Vec<api
 
     let tracks = files.directory().to_owned();
     let storage = files.storage.clone();
+    let known = known(shared.db().as_ref()).await;
+    let in_trash = removed_rows(shared);
 
     let removed = shared
         .recordings()
@@ -698,7 +703,7 @@ pub(crate) async fn forget_leftovers(shared: &SharedState<'_>) -> Result<Vec<api
         .map(|r| r.file.clone())
         .collect::<Vec<_>>();
 
-    let present = blocking::spawn("forget-leftover-recordings", move || -> Result<_> {
+    let kept = blocking::spawn("forget-leftover-recordings", move || -> Result<_> {
         let mut any = false;
 
         super::tree::walk(&*storage, &tracks, &mut |_, _| any = true, &mut |_, _| {})?;
@@ -712,7 +717,7 @@ pub(crate) async fn forget_leftovers(shared: &SharedState<'_>) -> Result<Vec<api
             return Ok(None);
         }
 
-        let present = removed
+        let mut kept = removed
             .into_iter()
             .filter(|file| {
                 super::tree::resolve(&tracks, file).is_some_and(|path| storage.exists(&path))
@@ -720,15 +725,21 @@ pub(crate) async fn forget_leftovers(shared: &SharedState<'_>) -> Result<Vec<api
             })
             .collect::<HashSet<_>>();
 
-        Ok(Some(present))
+        kept.extend(
+            without_audio(&*storage, &tracks, &known, &in_trash)
+                .into_iter()
+                .map(|take| take.file),
+        );
+
+        Ok(Some(kept))
     })
     .await??;
 
-    let Some(present) = present else {
+    let Some(kept) = kept else {
         return Ok(Vec::new());
     };
 
-    Ok(shared.forget_recordings(|r| r.removed && !present.contains(&r.file)))
+    Ok(shared.forget_recordings(|r| r.removed && !kept.contains(&r.file)))
 }
 
 #[cfg(test)]
@@ -1091,9 +1102,9 @@ mod tests {
     }
 
     /// **A leftover row goes on startup only when its audio is gone from both
-    /// folders**, it was removed from the Library, and nothing names it. Two
-    /// empty folders forget nothing, since they look the same as a takes
-    /// folder on a disk that is not there.
+    /// folders**, it was removed from the Library, it is not in Trash, and
+    /// nothing names it. Two empty folders forget nothing, since they look the
+    /// same as a takes folder on a disk that is not there.
     #[tokio::test]
     async fn only_removed_rows_whose_audio_is_gone_are_forgotten_on_startup() {
         let config = crate::config::Config::new();
@@ -1139,6 +1150,9 @@ mod tests {
         );
 
         memory
+            .write(&note_path(&tracks.join(name(gone))), b"")
+            .expect("a retirement beside where its audio was");
+        memory
             .write(&directory(tracks).join(name(set_aside)), b"x")
             .expect("a write");
         memory
@@ -1152,6 +1166,113 @@ mod tests {
             assert!(state.recording(kept).is_some());
         }
         assert!(state.recording(gone).is_none());
+    }
+
+    /// A desk with a database whose takes folder holds one unrelated take, so
+    /// [`forget_leftovers`] has a disk to look at, and a way to add recordings
+    /// removed from the Library whose audio was never there.
+    fn desk_with_a_disk() -> (crate::shared::Shared, std::sync::Arc<Memory>) {
+        let config = crate::config::Config::new();
+        let memory = std::sync::Arc::new(Memory::new());
+        let shared = crate::shared::Shared::from_config(&config, memory.clone()).expect("a desk");
+        shared.set_db(crate::Db::open(memory_db()).expect("a database"));
+        let tracks = Path::new(TRACKS);
+        shared.shared().set_tracks_directory(tracks.to_path_buf());
+        memory
+            .write(&tracks.join("other.wav"), b"x")
+            .expect("a write");
+        (shared, memory)
+    }
+
+    const IMPORTED: crate::tracks::import::Imported = crate::tracks::import::Imported {
+        rate: 48_000,
+        channels: 1,
+        format: api::SampleFormat::Float32,
+        frames: 5,
+        signal: api::Signal::Audio,
+    };
+
+    fn removed_without_audio(state: &SharedState<'_>) -> api::RecordingId {
+        let id = api::RecordingId::random();
+        state.add_library_recording(id, &IMPORTED, 1);
+        state.set_recording_removed(id, true);
+        id
+    }
+
+    async fn in_trash(state: &SharedState<'_>, memory: &Memory) -> Vec<api::RetiredTake> {
+        let known = known(state.db().as_ref()).await;
+        trash(memory, Path::new(TRACKS), &known, &removed_rows(state)).expect("a listing")
+    }
+
+    /// **A recording removed while its audio was already gone stays in Trash
+    /// across a restart**, marked as missing its audio. It is not a leftover
+    /// of an earlier desk: nothing recorded its retirement, and Trash lists
+    /// it until it is emptied or deleted from there.
+    #[tokio::test]
+    async fn a_trash_entry_without_audio_survives_a_restart() {
+        let (shared, memory) = desk_with_a_disk();
+        let state = shared.shared();
+        let id = removed_without_audio(&state);
+        let file = state.recording(id).expect("a row").file;
+
+        assert!(
+            forget_leftovers(&state).await.expect("a pass").is_empty(),
+            "nothing is forgotten"
+        );
+        assert!(state.recording(id).is_some());
+
+        let listed = in_trash(&state, &memory).await;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].file, file);
+        assert!(listed[0].missing, "Trash says its audio is missing");
+    }
+
+    /// **Emptying Trash or deleting from it still removes a recording that
+    /// had no audio**, and a restart does not bring it back. One a take still
+    /// names keeps its row with its retirement recorded, and once nothing
+    /// names such a row any more, a restart forgets it.
+    #[tokio::test]
+    async fn a_trash_entry_without_audio_goes_when_deleted_or_emptied() {
+        let (shared, memory) = desk_with_a_disk();
+        let state = shared.shared();
+
+        let deleted = removed_without_audio(&state);
+        let emptied = removed_without_audio(&state);
+        let named = api::RecordingId::random();
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane");
+        state
+            .import_recording(named, track_id, 0, &IMPORTED, 1)
+            .expect("a take");
+        state.set_recording_removed(named, true);
+        let left = removed_without_audio(&state);
+        let left_file = state.recording(left).expect("a row").file;
+
+        record(
+            state.db().as_ref(),
+            Path::new(TRACKS),
+            &Path::new(TRACKS).join(&left_file),
+            api::RetiredPass::LibraryRemoved,
+        )
+        .await;
+
+        assert_eq!(in_trash(&state, &memory).await.len(), 3);
+
+        let file = state.recording(deleted).expect("a row").file;
+        remove_for_good(&state, Some(file)).await.expect("a delete");
+        assert!(state.recording(deleted).is_none());
+
+        remove_for_good(&state, None).await.expect("an empty");
+        assert!(state.recording(emptied).is_none());
+        assert!(state.recording(named).is_some(), "the take still names it");
+
+        assert_eq!(forget_leftovers(&state).await.expect("a pass"), [left]);
+        assert!(state.recording(named).is_some());
+        assert!(
+            in_trash(&state, &memory).await.is_empty(),
+            "nothing comes back to Trash"
+        );
     }
 
     /// **More readers at once than the blocking pool has threads still all

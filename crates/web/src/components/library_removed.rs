@@ -379,7 +379,12 @@ impl Component for LibraryRemoved {
                     <button type="button" class="library-removed-name" data-test="library-removed-name" title={take.path.clone()} onclick={onpick}>
                         <span class="library-recording-name">{shown(&file)}</span>
                         <span class="library-removed-meta">
-                            {pass}{" \u{b7} "}{when(take.at * 1000, self.l10n.text("retired-when-unknown"))}{" \u{b7} "}{size(take.bytes)}
+                            {pass}{" \u{b7} "}{when(take.at * 1000, self.l10n.text("retired-when-unknown"))}{" \u{b7} "}
+                            if take.missing {
+                                <span class="library-removed-missing" data-test="library-removed-missing" title={self.l10n.text("retired-audio-missing-hint")}>{self.l10n.text("retired-audio-missing")}</span>
+                            } else {
+                                {size(take.bytes)}
+                            }
                         </span>
                     </button>
                     if let Some(key) = self.problems.get(&file) {

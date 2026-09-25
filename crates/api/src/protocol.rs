@@ -2953,6 +2953,10 @@ pub struct RetiredTake {
     pub pass: RetiredPass,
     pub at: u64,
     pub bytes: u64,
+    /// Its audio was already gone when it was removed, so only its name,
+    /// history and where it was used are kept.
+    #[musli(default)]
+    pub missing: bool,
 }
 
 /// Every one of them, newest first, and where they are being kept.

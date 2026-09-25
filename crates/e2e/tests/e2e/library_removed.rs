@@ -406,8 +406,8 @@ pub async fn trash_tracks_remote_removal_after_local_restore(
     Ok(())
 }
 
-/// **A recording removed after its audio went missing is in Trash**, and
-/// comes back to the Library from there.
+/// **A recording removed after its audio went missing is in Trash**, says
+/// its audio is missing, and comes back to the Library from there.
 #[tracing::instrument(skip_all)]
 pub async fn a_recording_removed_without_its_audio_is_in_trash(
     driver: &mut TestDriver,
@@ -435,6 +435,12 @@ pub async fn a_recording_removed_without_its_audio_is_in_trash(
     driver.library_file_command(REMOVED_OPEN).await?;
     driver
         .wait_count("[data-test='library-removed-row'][data-file='gone.wav']", 1)
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='library-removed-row'][data-file='gone.wav'] [data-test='library-removed-missing']",
+            1,
+        )
         .await?;
 
     driver
