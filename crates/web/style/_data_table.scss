@@ -17,7 +17,7 @@
     grid-column: 1;
     justify-self: start;
     min-width: 0;
-    color: $heading-color;
+    color: $hint-color;
     font-family: $monospace-font;
     font-size: $font-size-detail;
 }
@@ -44,9 +44,11 @@
 }
 
 .data-heading {
-    color: $heading-color;
-    font-weight: bold;
-    font-size: $font-size-detail;
+    color: $hint-color;
+    font-weight: 600;
+    font-size: $font-size-menu;
+    font-variant-caps: all-small-caps;
+    letter-spacing: 0.06em;
 
     @include helped;
 
@@ -130,6 +132,14 @@
     font-size: $font-size-detail;
 }
 
+.data-open[aria-expanded='true'] {
+    background: $raised-color;
+
+    &:hover {
+        background: $raised-high-color;
+    }
+}
+
 .data-open.revealed .data-open-name {
     color: $primary-color;
 }
@@ -138,5 +148,4 @@
     margin-left: $padding-sm;
     padding-block: $padding-sm;
     padding-inline-start: $padding-lg;
-    border-left: $ring-width solid $border-color;
 }
