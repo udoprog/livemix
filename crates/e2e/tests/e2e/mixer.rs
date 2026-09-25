@@ -2572,16 +2572,66 @@ pub async fn the_transport_stands_only_in_the_toolbar(
         driver.wait_count(&everywhere, 1).await?;
     }
 
-    let weight = driver
-        .find_one_by(CLOCK)
-        .await?
-        .css("font-weight")
-        .await?;
+    let weight = driver.find_one_by(CLOCK).await?.css("font-weight").await?;
 
     ensure!(
         weight.parse::<u32>().is_ok_and(|weight| weight > 400),
         "the playhead is set in the body weight, so it reads as prose: {weight:?}"
     );
+
+    Ok(())
+}
+
+/// **The space bar presses a focused button and does nothing else.** Adding a
+/// controller from the keyboard is a space bar on the add button, and the same
+/// press used to start playback as well. With nothing pressable focused, the
+/// space bar still plays and stops.
+#[tracing::instrument(skip_all)]
+pub async fn the_space_bar_on_a_focused_button_leaves_the_transport_alone(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const ROW: &str = "[data-test='controller']";
+    const ADD: &str = "[data-test='controller-add']";
+    const PLAY: &str = ".toolbar-transport [data-test='play']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window("toolbar-controllers").await?;
+
+    let before = driver.find_all(By::Css(ROW)).await?.len();
+
+    let add = driver.find_one_by(ADD).await?;
+    add.focus().await?;
+    add.send_keys(" ").await?;
+    driver.wait_count(ROW, before + 1).await?;
+
+    let played = driver
+        .wait_until_within(
+            std::time::Duration::from_secs(1),
+            "the transport to stay stopped",
+            async || driver.find_one_by(PLAY).await?.pressed().await,
+        )
+        .await;
+
+    ensure!(
+        played.is_err(),
+        "pressing the add button with the space bar started playback"
+    );
+
+    driver.blur().await?;
+    driver.press_key(Key::Space).await?;
+    driver
+        .wait_until("the space bar to play", async || {
+            driver.find_one_by(PLAY).await?.pressed().await
+        })
+        .await?;
+
+    driver.press_key(Key::Space).await?;
+    driver
+        .wait_until("the space bar to stop", async || {
+            Ok(!driver.find_one_by(PLAY).await?.pressed().await?)
+        })
+        .await?;
 
     Ok(())
 }

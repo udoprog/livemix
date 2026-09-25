@@ -11,7 +11,7 @@ use crate::components::{Block, ControlAddress, GridMenu, PressReadout, block_row
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
 use crate::state::{GlobalSamples, Listener};
-use crate::ui::is_typing;
+use crate::ui::{is_pressing, is_typing};
 
 /// Seconds as `h:mm:ss.mmm`.
 pub(crate) fn timecode(seconds: f64) -> String {
@@ -297,6 +297,9 @@ impl Component for TransportBar {
                 }
 
                 let command = match event.code().as_str() {
+                    "Space" if event.default_prevented() || is_pressing(event.target()) => {
+                        return false;
+                    }
                     "Space" => {
                         if self.global.transport().borrow().transport.playing {
                             TransportCommand::Stop

@@ -166,6 +166,7 @@ e2e::harness! {
         double_clicking_a_strips_title_opens_its_settings,
         the_glyph_bars_presses_share_width_and_wrap_when_narrow,
         the_transport_stands_only_in_the_toolbar,
+        the_space_bar_on_a_focused_button_leaves_the_transport_alone,
         a_maximized_window_covers_the_workspace,
         a_window_opened_over_a_maximized_one_joins_it,
         a_tab_dragged_along_its_row_is_replaced_by_its_ghost,

@@ -38,9 +38,60 @@ fn holds_keyboard(tag: &str, editable: bool, role: Option<&str>) -> bool {
         || role.is_some_and(|role| HOLDS.contains(&role))
 }
 
+/// Whether a space bar pressed on the target presses the target. A focused
+/// button is pressed by the space bar, so a document listener that also
+/// answers for it would do two things with one press.
+pub(crate) fn is_pressing(target: Option<EventTarget>) -> bool {
+    let Some(element) = target.and_then(|target| target.dyn_into::<Element>().ok()) else {
+        return false;
+    };
+
+    takes_space(
+        element.tag_name().as_str(),
+        element.get_attribute("role").as_deref(),
+    )
+}
+
+/// The roles a space bar presses, as opposed to the ones it types into.
+const PRESSED: [&str; 9] = [
+    "button",
+    "checkbox",
+    "switch",
+    "radio",
+    "tab",
+    "option",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+];
+
+/// The rule for [`is_pressing`], apart from the DOM.
+fn takes_space(tag: &str, role: Option<&str>) -> bool {
+    matches!(tag, "BUTTON" | "SUMMARY") || role.is_some_and(|role| PRESSED.contains(&role))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::holds_keyboard;
+    use super::{holds_keyboard, takes_space};
+
+    /// **A button is pressed by the space bar**, whether it is a real one or
+    /// an element of the page's own that says it is one.
+    #[test]
+    fn a_button_takes_the_space_bar() {
+        assert!(takes_space("BUTTON", None));
+        assert!(takes_space("BLOCK", Some("button")));
+        assert!(takes_space("TOGGLE", Some("switch")));
+        assert!(takes_space("MENU-ITEM", Some("menuitem")));
+    }
+
+    /// **The page around it is not.** With nothing pressable focused, the
+    /// space bar stays the transport's.
+    #[test]
+    fn the_page_does_not_take_the_space_bar() {
+        assert!(!takes_space("BODY", None));
+        assert!(!takes_space("DIV", None));
+        assert!(!takes_space("FADER", Some("slider")));
+    }
 
     /// **A field still holds the keyboard**, whichever way it is spelled.
     #[test]

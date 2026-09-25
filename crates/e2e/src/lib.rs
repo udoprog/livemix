@@ -2916,6 +2916,21 @@ impl TestDriver {
         Ok(())
     }
 
+    /// Take keyboard focus off whatever has it, so the next key lands on the
+    /// page rather than on a control.
+    pub async fn blur(&self) -> Result<()> {
+        tracing::trace!("Blurring the focused element");
+
+        self.inner
+            .execute(
+                "document.activeElement && document.activeElement.blur();",
+                Vec::new(),
+            )
+            .await?;
+
+        Ok(())
+    }
+
     /// Which answer of a menu has focus, as its `data-choice`, and `None` where
     /// nothing is focused or what is carries no name.
     pub async fn focused_choice(&self) -> Result<Option<String>> {
