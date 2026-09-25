@@ -284,6 +284,7 @@ e2e::harness! {
         the_analyzer_remembers_which_reading_is_showing,
         the_analyzer_is_configured_from_the_analyzer,
         the_plots_readout_is_drawn_for_its_scrim_and_not_for_the_desk(internal_audio),
+        the_frequency_labels_stand_apart_docked_and_wide(internal_audio),
     },
     sessions::{
         joining_a_session_puts_the_surface_back,

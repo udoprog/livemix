@@ -77,17 +77,6 @@ const STYLED_ONLY: &[(&str, &str)] = &[
          the sweep cannot see it",
     ),
     (
-        "rta-frequency-label-start",
-        "`rta.rs` binds it from a bare `Some(\"rta-frequency-label-start\")` \
-         in an `if`/`else` chain - the same bare-`Some` blind spot as `turned` \
-         above",
-    ),
-    (
-        "rta-frequency-label-end",
-        "the same `if`/`else` chain as `rta-frequency-label-start` above, its \
-         other arm",
-    ),
-    (
         "monitor",
         "`control.rs`'s `face()` returns `Face { class: \"monitor\", .. }` for \
          `StripControl::Monitor`'s glyph, read back as `Block::new(face.class, \

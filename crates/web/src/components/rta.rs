@@ -330,6 +330,78 @@ const FREQ_LINES: [f64; 5] = [0.0, 100.0, 1000.0, 10000.0, 20000.0];
 /// from the right edge instead of centred on the mark.
 const LABEL_EDGE_FRACTION: f64 = 0.94;
 
+/// A generous width per character of a frequency label at the detail size,
+/// so an estimate errs toward dropping a label rather than overlapping it.
+const LABEL_CHAR_PX: f64 = 7.5;
+
+/// How far an edge label is inset from its mark, matching the stylesheet.
+const LABEL_INSET_PX: f64 = 4.0;
+
+/// The least clear space kept between two neighbouring frequency labels.
+const LABEL_GAP_PX: f64 = 8.0;
+
+/// Where a frequency label hangs from its mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LabelAnchor {
+    Start,
+    Middle,
+    End,
+}
+
+impl LabelAnchor {
+    /// The anchor for a mark `fraction` of the way across the plot.
+    fn of(f: f64, fraction: f64) -> Self {
+        if f == 0.0 {
+            Self::Start
+        } else if fraction >= LABEL_EDGE_FRACTION {
+            Self::End
+        } else {
+            Self::Middle
+        }
+    }
+
+    fn class(self) -> Option<&'static str> {
+        match self {
+            Self::Start => Some("rta-frequency-label-start"),
+            Self::Middle => None,
+            Self::End => Some("rta-frequency-label-end"),
+        }
+    }
+
+    /// The horizontal pixel extent of a label `text_px` wide hung from a mark
+    /// at `x_px`.
+    fn span(self, x_px: f64, text_px: f64) -> (f64, f64) {
+        match self {
+            Self::Start => (x_px + LABEL_INSET_PX, x_px + LABEL_INSET_PX + text_px),
+            Self::Middle => (x_px - text_px / 2.0, x_px + text_px / 2.0),
+            Self::End => (x_px - LABEL_INSET_PX - text_px, x_px - LABEL_INSET_PX),
+        }
+    }
+}
+
+/// Which of the frequency labels, given left to right as their fraction across
+/// the plot, anchor and text, fit on a plot `width` pixels wide. A label that
+/// would run into the last one kept is dropped, so a narrow plot thins its axis
+/// instead of drawing labels over each other.
+fn fitting_labels(width: f64, labels: &[(f64, LabelAnchor, &str)]) -> Vec<bool> {
+    let mut end = f64::NEG_INFINITY;
+
+    labels
+        .iter()
+        .map(|&(fraction, anchor, text)| {
+            let text_px = text.chars().count() as f64 * LABEL_CHAR_PX;
+            let (lo, hi) = anchor.span(fraction * width, text_px);
+            let fits = lo >= end + LABEL_GAP_PX && lo >= 0.0 && hi <= width;
+
+            if fits {
+                end = hi;
+            }
+
+            fits
+        })
+        .collect()
+}
+
 /// Every analyzer trace's displayed levels, moved under the shared ballistics.
 #[derive(Default)]
 struct BallisticsDisplay {
@@ -636,6 +708,7 @@ pub(crate) struct Rta {
     painted: Option<u64>,
     view_id: u32,
     requested_bands: usize,
+    plot_width: Option<f64>,
     registered: bool,
     resize_observer: Option<ResizeObserver>,
     resize_callback: Option<Closure<dyn FnMut()>>,
@@ -688,6 +761,7 @@ impl Component for Rta {
             painted: None,
             view_id: NEXT_VIEW_ID.fetch_add(1, Ordering::Relaxed),
             requested_bands: api::DEFAULT_SPECTRUM_BANDS,
+            plot_width: None,
             registered: false,
             resize_observer: None,
             resize_callback: None,
@@ -752,10 +826,12 @@ impl Component for Rta {
                 self.view_menu = open;
             }
             Msg::Resize(width) => {
+                let resized = self.plot_width != Some(width);
+                self.plot_width = Some(width);
                 let bands = bands_for_width(width);
 
                 if self.registered && bands == self.requested_bands {
-                    return false;
+                    return resized;
                 }
 
                 self.requested_bands = bands;
@@ -1159,22 +1235,33 @@ impl Component for Rta {
                 .iter()
                 .filter(|&&f| !(bars_shown && f == 0.0))
                 .map(|&f| {
-                    let x = x_of(f);
+                    let fraction = x_of(f) / VB_W;
+                    (fraction, LabelAnchor::of(f, fraction), fmt_freq(f))
+                })
+                .collect::<Vec<_>>();
 
-                    let edge = if f == 0.0 {
-                        Some("rta-frequency-label-start")
-                    } else if x / VB_W >= LABEL_EDGE_FRACTION {
-                        Some("rta-frequency-label-end")
-                    } else {
-                        None
-                    };
+            let fits = self.plot_width.map(|width| {
+                let labels = freq_labels
+                    .iter()
+                    .map(|(fraction, anchor, text)| (*fraction, *anchor, text.as_str()))
+                    .collect::<Vec<_>>();
+                fitting_labels(width, &labels)
+            });
 
+            let freq_labels = freq_labels
+                .into_iter()
+                .enumerate()
+                .filter(|(index, _)| {
+                    fits.as_ref()
+                        .is_none_or(|fits| fits.get(*index).copied().unwrap_or(true))
+                })
+                .map(|(_, (fraction, anchor, text))| {
                     html! {
                         <span
-                            class={classes!("rta-axis-label", "rta-frequency-label", edge)}
-                            style={format!("left: {}%", x / VB_W * 100.0)}
+                            class={classes!("rta-axis-label", "rta-frequency-label", anchor.class())}
+                            style={format!("left: {}%", fraction * 100.0)}
                         >
-                            {fmt_freq(f)}
+                            {text}
                         </span>
                     }
                 });
@@ -1733,9 +1820,10 @@ fn fmt_freq(f: f64) -> String {
 mod tests {
     use super::{
         AnalyzerConfig, AnalyzerScheme, Attack, BAND1_OF_BAND2, Ballistics, BallisticsDisplay,
-        DEFAULT_RANGE, Headroom, MAX_RANGE, MIN_RANGE, RANGE_CHOICES, ROW_SECONDS, Release,
-        RtaReading, RtaView, SPECTROGRAM_ROWS, Spectrogram, VB_H, VB_H_TEXT, VB_W, VB_W_TEXT,
-        Viewport, analyzer_bands, bands_for_width, magnitude_color, ramp_color, ramp_gradient,
+        DEFAULT_RANGE, Headroom, LabelAnchor, MAX_RANGE, MIN_RANGE, RANGE_CHOICES, ROW_SECONDS,
+        Release, RtaReading, RtaView, SPECTROGRAM_ROWS, Spectrogram, VB_H, VB_H_TEXT, VB_W,
+        VB_W_TEXT, Viewport, analyzer_bands, bands_for_width, fitting_labels, magnitude_color,
+        ramp_color, ramp_gradient,
     };
 
     /// The written extents drift the moment somebody retunes the viewBox, and
@@ -2098,6 +2186,25 @@ mod tests {
         assert_eq!(bands_for_width(96.0), api::MIN_SPECTRUM_BANDS);
         assert_eq!(bands_for_width(380.0), 64);
         assert_eq!(bands_for_width(10_000.0), api::MAX_SPECTRUM_BANDS);
+    }
+
+    /// The top two marks sit about a tenth of the plot apart: a docked plot
+    /// has room for only one of them, a wide one for both.
+    #[test]
+    fn a_narrow_plot_drops_the_label_that_would_collide() {
+        let labels = [
+            (0.0, LabelAnchor::Start, "0 Hz"),
+            (0.23, LabelAnchor::Middle, "100 Hz"),
+            (0.55, LabelAnchor::Middle, "1.0 kHz"),
+            (0.88, LabelAnchor::Middle, "10.0 kHz"),
+            (0.97, LabelAnchor::End, "20.0 kHz"),
+        ];
+
+        assert_eq!(
+            fitting_labels(320.0, &labels),
+            [true, true, true, true, false]
+        );
+        assert_eq!(fitting_labels(1600.0, &labels), [true; 5]);
     }
 
     /// **A reading takes all of the plot or none of it, and the two of them

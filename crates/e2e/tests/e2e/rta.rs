@@ -575,3 +575,89 @@ pub async fn the_analyzer_gives_its_height_to_its_plot(
 
     Ok(())
 }
+
+/// The plot's frequency labels.
+const RTA_FREQUENCY_LABEL: &str = "[data-window='rta'] .rta-frequency-label";
+
+/// The texts and horizontal extents of the frequency labels, left to right.
+async fn frequency_labels(driver: &TestDriver) -> Result<Vec<(String, f64, f64)>> {
+    let mut labels = Vec::new();
+
+    for label in driver.find_all(By::Css(RTA_FREQUENCY_LABEL)).await? {
+        let rect = label.rect().await?;
+        labels.push((label.text().await?, rect.x, rect.x + rect.width));
+    }
+
+    labels.sort_by(|a, b| a.1.total_cmp(&b.1));
+    Ok(labels)
+}
+
+/// Fails when any two neighbouring frequency labels share a pixel.
+fn labels_apart(labels: &[(String, f64, f64)], at: &str) -> Result<()> {
+    for pair in labels.windows(2) {
+        let [(left, _, left_end), (right, right_start, _)] = pair else {
+            continue;
+        };
+
+        ensure!(
+            left_end <= right_start,
+            "'{left}' runs to {left_end} over '{right}' from {right_start} on the {at} plot"
+        );
+    }
+
+    Ok(())
+}
+
+/// **The frequency labels never draw over each other.** The top two marks sit
+/// about a tenth of the plot apart, so a docked plot has room for only one of
+/// their labels while a wide one shows them all.
+#[tracing::instrument(skip_all)]
+pub async fn the_frequency_labels_stand_apart_docked_and_wide(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.find_one_by(PORT_ANALYZE).await?.click().await?;
+    driver.wait_count(RTA_WINDOW, 1).await?;
+    driver.wait_count(RTA_PLOT, 1).await?;
+
+    let docked = driver.find_one_by(RTA_PLOT).await?.rect().await?;
+
+    ensure!(
+        docked.width < 400.0,
+        "the docked plot is {}px wide, too wide to crowd its labels",
+        docked.width
+    );
+
+    driver
+        .wait_until("the frequency labels", async || {
+            Ok(!driver
+                .find_all(By::Css(RTA_FREQUENCY_LABEL))
+                .await?
+                .is_empty())
+        })
+        .await?;
+
+    driver.snapshot("rta-frequency-labels-docked").await?;
+    labels_apart(&frequency_labels(driver).await?, "docked")?;
+
+    driver.press_nth(RTA_FLOAT, 0).await?;
+    driver.press_nth(RTA_MAXIMIZE, 0).await?;
+
+    driver
+        .wait_until("every frequency label on the wide plot", async || {
+            Ok(driver.find_all(By::Css(RTA_FREQUENCY_LABEL)).await?.len() == 4)
+        })
+        .await?;
+
+    driver.snapshot("rta-frequency-labels-wide").await?;
+    labels_apart(&frequency_labels(driver).await?, "wide")?;
+
+    Ok(())
+}
