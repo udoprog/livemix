@@ -1419,6 +1419,13 @@ fx-width-hint = Follow the strip's width, or process this effect in mono or ster
 fx-width-follow = Follow the strip ({ $channels })
 fx-width-mono = Mono
 fx-width-stereo = Stereo
+# Shown only when the effect runs narrower or wider than its strip, saying how
+# the strip's channels reach it and come back.
+fx-width-sums = Sums the strip's { $strip } channels into { $effect } for this effect, then spreads the result back across { $strip }.
+fx-width-spreads = Spreads the strip's { $strip ->
+        [one] single channel
+       *[other] { $strip } channels
+    } across { $effect } for this effect, then sums the result back into { $strip }.
 # One crossing between the strip and one of this effect's ports, named by the
 # two channels it joins.
 fx-chain-cross = { $from } into { $to }

@@ -766,6 +766,7 @@ impl Plugins {
             <>
                 {heading}
                 {self.width_row(ctx, plugin)}
+                {self.width_fold(ctx, plugin)}
                 { for sides }
                 <PluginOutsWatch host={ctx.props().host} plugin={plugin.id} />
             </>
@@ -813,6 +814,30 @@ impl Plugins {
                         Msg::SetWidth(id, api::PluginWidth::from_stored(count as i64))
                     })} />
             </div>
+        }
+    }
+
+    /// **What crossing between the strip's width and the plugin's does**, shown
+    /// only when they differ: a narrower plugin is fed the strip summed and
+    /// spread back, a wider one the reverse.
+    fn width_fold(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
+        let strip = self.chain_width(ctx.props().host);
+        let effect = plugin.width.resolve(strip);
+
+        let key = match effect.cmp(&strip) {
+            core::cmp::Ordering::Less => "fx-width-sums",
+            core::cmp::Ordering::Greater => "fx-width-spreads",
+            core::cmp::Ordering::Equal => return Html::default(),
+        };
+
+        let text = self
+            .l10n
+            .msg(key, &args([("strip", strip), ("effect", effect)]));
+
+        html! {
+            <p class="form-hint" data-test="plugin-width-fold" data-fold={key}>
+                {text}
+            </p>
         }
     }
 

@@ -362,6 +362,7 @@ e2e::harness! {
         a_long_chain_at_rest_draws_its_whole_tags,
         arranging_a_chain_grows_it_rather_than_scroll,
         a_width_of_its_own_opens_the_chain_out,
+        an_effect_of_another_width_says_how_it_is_fed,
         the_chain_is_a_line_of_the_matrix,
         an_input_effect_taps_a_bus,
     },

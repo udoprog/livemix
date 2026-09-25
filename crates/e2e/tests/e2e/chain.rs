@@ -403,6 +403,82 @@ pub async fn a_width_of_its_own_opens_the_chain_out(
     Ok(())
 }
 
+/// The line under the width saying how the strip's channels reach an effect of
+/// another width.
+const FOLD: &str = "[data-test='plugin-width-fold']";
+
+/// Choose `width` from the plugin's own Channels select.
+async fn choose_width(driver: &TestDriver, width: &str) -> Result<()> {
+    driver.find_one_by(WIDTH).await?.click().await?;
+    driver
+        .find_one_by_xpath(&format!(
+            "//*[@data-test='select-option'][starts-with(., '{width}')]"
+        ))
+        .await?
+        .click()
+        .await?;
+    Ok(())
+}
+
+/// Wait for the fold line to say `fold` in words holding `words`.
+async fn fold_says(driver: &TestDriver, fold: &str, words: &str) -> Result<()> {
+    let selector = format!("{FOLD}[data-fold='{fold}']");
+    driver.wait_count(&selector, 1).await?;
+    let text = driver
+        .find_one_by(&selector)
+        .await?
+        .prop("textContent")
+        .await?;
+    ensure!(
+        text.contains(words),
+        "the fold line reads {text:?}, which does not say {words:?}"
+    );
+    Ok(())
+}
+
+/// **An effect of another width says how the strip reaches it.** A mono effect
+/// on a stereo strip is fed both sides summed and spread back, a stereo one on
+/// a mono strip the reverse; where the widths agree nothing is said.
+#[tracing::instrument(skip_all)]
+pub async fn an_effect_of_another_width_says_how_it_is_fed(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    open_eq(driver).await?;
+    driver.wait_count(ROUTING, 1).await?;
+    driver.wait_count(FOLD, 0).await?;
+
+    choose_width(driver, "Mono").await?;
+    fold_says(driver, "fx-width-sums", "2 channels into 1").await?;
+
+    choose_width(driver, "Stereo").await?;
+    driver.wait_count(FOLD, 0).await?;
+
+    driver
+        .strip_menu(
+            "strip[data-target-type='port'] [data-test='strip-menu']",
+            0,
+            "config",
+        )
+        .await?;
+    driver.choose("kind", "mono").await?;
+    driver.close_menu().await?;
+
+    let slot = format!("[data-test='plugin-slot'][data-kind='{EQ}']");
+    driver.find_one_by(&slot).await?.click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+
+    fold_says(driver, "fx-width-spreads", "single channel across 2").await?;
+
+    choose_width(driver, "Follow").await?;
+    driver.wait_count(FOLD, 0).await?;
+
+    Ok(())
+}
+
 /// **The chain stands on the matrix like anything else.** A press on a port
 /// opens the window aimed at it, and the chain is a line of the other axis --
 /// so what the in-chain switch says can be said there too, channel by channel.
