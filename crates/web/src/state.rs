@@ -688,9 +688,10 @@ pub(crate) struct Recording {
     pub(crate) revision: u64,
     /// When this recording was made, in epoch milliseconds.
     pub(crate) started: u64,
-    /// A friendly display name. Empty means unset; a reader shows `file`.
+    /// See [`api::RecordingUpdatedEvent::name`]; read it through
+    /// `library_names::synced_recording_name`.
     pub(crate) name: String,
-    /// The library's organizing tag for this recording. Empty means unfiled.
+    /// The folder `file` is in.
     pub(crate) folder: String,
     /// Whether it is in Trash rather than the library.
     pub(crate) removed: bool,

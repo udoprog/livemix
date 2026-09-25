@@ -1015,16 +1015,11 @@ pub async fn a_take_names_the_file_it_plays_and_who_else_plays_it(
     driver.wait_count(TAKE_RECORDING, 1).await?;
 
     let recording = driver.find_one_by(TAKE_RECORDING).await?;
-    let name = recording.text().await?;
+    let file = recording.attr("value").await?;
 
     ensure!(
-        name.ends_with(".wav"),
-        "the take does not name a file: {name:?}"
-    );
-
-    ensure!(
-        recording.attr("value").await? == name,
-        "the value and the text disagree about what the file is called"
+        file.ends_with(".wav"),
+        "the take does not name a file: {file:?}"
     );
 
     driver.wait_texts(TAKE_USERS, ["1"]).await?;
@@ -1042,7 +1037,7 @@ pub async fn a_take_names_the_file_it_plays_and_who_else_plays_it(
     );
 
     ensure!(
-        recording.attr("title").await?.ends_with(&name),
+        recording.attr("title").await?.ends_with(&file),
         "the path does not end in the file it names"
     );
 
@@ -1055,6 +1050,54 @@ pub async fn a_take_names_the_file_it_plays_and_who_else_plays_it(
         reveal.attr("title").await?.contains("folder"),
         "the reveal button does not say what it does"
     );
+
+    Ok(())
+}
+
+/// **A take's menu calls its recording what the Library does**: a take
+/// the desk named reads as when it was started, not as its file's stamp,
+/// and one renamed in the Library reads as its new name.
+#[tracing::instrument(skip_all)]
+pub async fn a_takes_menu_names_its_recording_as_the_library_does(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const LIBRARY_ROW: &str = "[data-test='library-row']";
+    const TITLE: &str = "[data-test='library-recording-title']";
+
+    import_take(driver, session).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_RECORDING, 1).await?;
+    let file = driver
+        .find_one_by(TAKE_RECORDING)
+        .await?
+        .attr("value")
+        .await?;
+    driver.close_menu().await?;
+
+    driver.open_window("toolbar-library").await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+    let library = driver.find_one_by(TITLE).await?.text().await?;
+    ensure!(
+        !file.starts_with(&library),
+        "the Library reads the take as its file, which proves nothing: {library:?}"
+    );
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver
+        .wait_texts(TAKE_RECORDING, [library.as_str()])
+        .await?;
+    driver.close_menu().await?;
+
+    driver.open_window("toolbar-library").await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver.library_rename(0, "Chorus").await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.wait_texts(TAKE_RECORDING, ["Chorus"]).await?;
 
     Ok(())
 }
@@ -1130,9 +1173,7 @@ pub async fn a_takes_menu_opens_the_library_on_that_takes_own_recording(
 const TAKE_RENAME: &str = "[data-test='take-rename']";
 
 /// **A take is called something of its own, and the name survives a reload.**
-/// Unnamed, it falls back to the file it plays -- the same identity the menu
-/// already showed before this existed -- so every take that has never been
-/// renamed reads exactly as it always has.
+/// Unnamed, it falls back to the recording it plays, as the menu names it.
 #[tracing::instrument(skip_all)]
 pub async fn a_take_is_renamed_from_its_menu(
     driver: &mut TestDriver,

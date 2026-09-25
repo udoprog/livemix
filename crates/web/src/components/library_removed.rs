@@ -13,6 +13,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::Confirm;
+use crate::components::library_names::{file_stem, synced_recording_name};
 use crate::components::moment::when;
 use crate::components::settings::size;
 use crate::ctx::link_ctx;
@@ -94,6 +95,21 @@ impl LibraryRemoved {
             .collect()
     }
 
+    /// What the Library calls the recording at `file`, or the file's own
+    /// name when no recording names it.
+    fn shown(&self, file: &str) -> String {
+        self.global
+            .recordings()
+            .borrow()
+            .values()
+            .filter(|recording| recording.file == file)
+            .max_by_key(|recording| recording.removed)
+            .map_or_else(
+                || file_stem(file).to_owned(),
+                |recording| synced_recording_name(&self.l10n, recording),
+            )
+    }
+
     /// The files an action on `file` reaches: every picked one when it is
     /// among them, and that one alone when it is not.
     fn acting_on(&self, file: &str) -> Vec<String> {
@@ -109,17 +125,6 @@ fn refusal_key(refusal: api::ActionRefusal) -> &'static str {
         api::ActionRefusal::Missing => "retired-error-missing",
         api::ActionRefusal::Busy => "retired-error-busy",
         _ => "retired-error-failed",
-    }
-}
-
-/// A file's name without its folder or its ending, which is how the Library
-/// names a recording.
-fn shown(file: &str) -> &str {
-    let name = file.rsplit_once('/').map_or(file, |(_, name)| name);
-
-    match name.rsplit_once('.') {
-        Some((stem, _)) if !stem.is_empty() => stem,
-        _ => name,
     }
 }
 
@@ -309,9 +314,10 @@ impl Component for LibraryRemoved {
                 Deleting::All => self.anchor.clone(),
             };
             let prompt = match &deleting {
-                Deleting::Picked { files, .. } if files.len() == 1 => self
-                    .l10n
-                    .msg("retired-remove-prompt", &args([("name", shown(&files[0]))])),
+                Deleting::Picked { files, .. } if files.len() == 1 => self.l10n.msg(
+                    "retired-remove-prompt",
+                    &args([("name", self.shown(&files[0]))]),
+                ),
                 Deleting::Picked { files, .. } => self.l10n.msg(
                     "library-removed-delete-many-prompt",
                     &args([("count", files.len())]),
@@ -377,7 +383,7 @@ impl Component for LibraryRemoved {
             html! {
                 <div key={file.clone()} class={classes!("library-removed-row", picked.then_some("selected"))} data-test="library-removed-row" data-file={file.clone()} aria-selected={picked.to_string()}>
                     <button type="button" class="library-removed-name" data-test="library-removed-name" title={take.path.clone()} onclick={onpick}>
-                        <span class="library-recording-name">{shown(&file)}</span>
+                        <span class="library-recording-name">{self.shown(&file)}</span>
                         <span class="library-removed-meta">
                             {pass}{" \u{b7} "}{when(take.at * 1000, self.l10n.text("retired-when-unknown"))}{" \u{b7} "}
                             if take.missing {

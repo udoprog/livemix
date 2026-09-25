@@ -106,19 +106,44 @@ impl Clock {
 /// which is what the desk lists as the name: a sync of the recording may carry
 /// no name where the listing carried one.
 pub(crate) fn recording_name(l10n: &L10n, recording: &api::LibraryRecording) -> String {
-    let name = if recording.name.is_empty() {
-        file_stem(&recording.file)
+    named(
+        l10n,
+        recording.recording_id,
+        &recording.file,
+        &recording.name,
+        recording.started,
+    )
+}
+
+/// [`recording_name`] for a recording as the desk last synced it.
+pub(crate) fn synced_recording_name(l10n: &L10n, recording: &crate::state::Recording) -> String {
+    named(
+        l10n,
+        recording.id,
+        &recording.file,
+        &recording.name,
+        recording.started,
+    )
+}
+
+fn named(l10n: &L10n, id: api::RecordingId, file: &str, name: &str, started: u64) -> String {
+    let name = if name.is_empty() {
+        file_stem(file)
     } else {
-        &recording.name
+        name
     };
 
-    let started = (recording.started != 0).then(|| Clock::local(recording.started));
-    reading(l10n, name, recording.recording_id, started)
+    reading(
+        l10n,
+        name,
+        id,
+        (started != 0).then(|| Clock::local(started)),
+    )
 }
 
 /// The name of the file at `file`, a path under the takes folder, without its
 /// folder or its ending.
-fn file_stem(file: &str) -> &str {
+pub(crate) fn file_stem(file: &str) -> &str {
     let name = file.rsplit_once('/').map_or(file, |(_, name)| name);
 
     match name.rsplit_once('.') {

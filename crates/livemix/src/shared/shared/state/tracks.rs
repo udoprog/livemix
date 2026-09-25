@@ -853,10 +853,12 @@ pub struct Recording {
     pub(crate) frames: u64,
     pub(crate) started: u64,
     pub(crate) revision: u64,
-    /// A friendly display name, set from the library. Empty means unset, in
-    /// which case a reader shows `file` instead.
+    /// What a live take's file is named after, the strip that started it. A
+    /// reader never sees it: a recording is called what its file is, see
+    /// [`Recording::library_name`].
     pub(crate) name: String,
-    /// The library's organizing tag for this recording. Empty means unfiled.
+    /// The folder its file is in, as stored; readers use
+    /// [`Recording::library_folder`].
     pub(crate) folder: String,
     /// Taken out of the library on purpose (`crate::web::remove_recording`),
     /// with its file set aside rather than deleted. Left `true` on a
@@ -869,6 +871,17 @@ pub struct Recording {
 }
 
 impl Recording {
+    /// **What the Library calls this recording**: its file's name, without
+    /// its folder or its ending. Empty while a live take has no file yet.
+    pub(crate) fn library_name(&self) -> &str {
+        crate::tracks::tree::stem_of(crate::tracks::tree::file_name_of(&self.file))
+    }
+
+    /// The folder under the takes folder that its file is in.
+    pub(crate) fn library_folder(&self) -> &str {
+        crate::tracks::tree::folder_of(&self.file)
+    }
+
     /// Apply one of the library's own configuration values. Everything else a
     /// recording carries is written by the take that names it, never by a
     /// client request -- see [`SharedState::name_recording`].
@@ -4738,9 +4751,8 @@ impl<'a> SharedState<'a> {
             .map(|r| api::LibraryRecording {
                 recording_id: r.id,
                 file: r.file.clone(),
-                name: crate::tracks::tree::stem_of(crate::tracks::tree::file_name_of(&r.file))
-                    .to_owned(),
-                folder: crate::tracks::tree::folder_of(&r.file).to_owned(),
+                name: r.library_name().to_owned(),
+                folder: r.library_folder().to_owned(),
                 rate: r.rate,
                 signal: r.signal,
                 channels: r.channels,

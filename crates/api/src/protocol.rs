@@ -2676,11 +2676,11 @@ pub struct RecordingUpdatedEvent {
     /// has to parse a filename to say when a recording was made.
     #[musli(default)]
     pub started: u64,
-    /// A friendly display name, independent of `file`. Empty means unset, in
-    /// which case a reader shows `file` instead.
+    /// `file`'s name without its folder or ending, the same name
+    /// [`LibraryRecording::name`] lists. Empty while a live take has no file.
     #[musli(default)]
     pub name: String,
-    /// The library's organizing tag for this recording. Empty means unfiled.
+    /// The folder `file` is in. Empty means the top of the takes folder.
     #[musli(default)]
     pub folder: String,
     /// **Whether this recording already looks broken**, checked once as this

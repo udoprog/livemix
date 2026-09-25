@@ -454,3 +454,76 @@ pub async fn a_recording_removed_without_its_audio_is_in_trash(
 
     Ok(())
 }
+
+/// **Trash calls a recording what the Library did**: one the desk named
+/// reads as its strip and when it was started, not as its file's stamp, and
+/// one renamed in the Library keeps its new name there.
+#[tracing::instrument(skip_all)]
+pub async fn trash_names_a_recording_as_the_library_does(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TITLE: &str = "[data-test='library-recording-title']";
+    const REMOVED_NAME: &str = "[data-test='library-removed-name'] .library-recording-name";
+
+    let vocals = api::RecordingId::random();
+    let bass = api::RecordingId::random();
+    session.put_take(&format!("20260921T052646-{vocals}-Vocals.wav"), 44_100, 441)?;
+    session.put_take(&format!("20260922T163901-{bass}-Bass.wav"), 44_100, 441)?;
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+    driver
+        .library_file_command("[data-test='library-refresh']")
+        .await?;
+    driver.wait_count(LIBRARY_ROW, 2).await?;
+
+    let row = |id: api::RecordingId| format!("{LIBRARY_ROW}[data-recording-id='{id}']");
+    let vocals_name = driver
+        .find_one_by(&format!("{} {TITLE}", row(vocals)))
+        .await?
+        .text()
+        .await?;
+    ensure!(
+        vocals_name.starts_with("Vocals, "),
+        "the Library does not read the recording as its strip: {vocals_name:?}"
+    );
+
+    let mut index = None;
+    driver
+        .wait_until("the recording to rename to read as its strip", async || {
+            index = driver
+                .rendered_texts(TITLE)
+                .await?
+                .iter()
+                .position(|title| title.starts_with("Bass, "));
+            Ok(index.is_some())
+        })
+        .await?;
+    let index = index.context("the recording to rename")?;
+    driver.library_rename(index, "Chorus").await?;
+
+    for id in [vocals, bass] {
+        driver.context_press_nth(&row(id), 0).await?;
+        driver.press_nth("[data-test='library-remove']", 0).await?;
+        driver
+            .press_nth("[data-test='library-remove-confirm']", 0)
+            .await?;
+    }
+    driver.wait_count(LIBRARY_ROW, 0).await?;
+
+    driver.library_file_command(REMOVED_OPEN).await?;
+    driver.wait_count(REMOVED_ROW, 2).await?;
+
+    let mut names = driver.rendered_texts(REMOVED_NAME).await?;
+    names.sort();
+    let mut expected = vec![vocals_name, String::from("Chorus")];
+    expected.sort();
+    ensure!(
+        names == expected,
+        "Trash does not name the recordings as the Library did: {names:?}"
+    );
+
+    Ok(())
+}

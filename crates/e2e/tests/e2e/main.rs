@@ -504,6 +504,7 @@ e2e::harness! {
         a_wav_can_be_brought_onto_a_lane,
         a_midi_take_names_its_recorded_format_not_its_lanes_audio,
         a_take_names_the_file_it_plays_and_who_else_plays_it,
+        a_takes_menu_names_its_recording_as_the_library_does,
         a_takes_menu_opens_the_library_on_that_takes_own_recording,
         a_take_is_renamed_from_its_menu,
         a_take_sends_the_playhead_to_either_end_from_one_run,
@@ -706,6 +707,7 @@ e2e::harness! {
         a_set_aside_take_returns_to_the_library_without_adding_a_lane(retired),
         recordings_are_deleted_from_the_disk_from_the_library,
         a_recording_removed_without_its_audio_is_in_trash,
+        trash_names_a_recording_as_the_library_does,
     },
     library_failure_report::{
         failed_uploads_open_a_scrollable_keyboard_report,

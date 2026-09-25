@@ -1071,6 +1071,41 @@ fn track_event(track_id: api::TrackId, t: &shared::Track) -> api::StateEvent {
     })
 }
 
+/// The wire form of one recording.
+fn recording_event(shared: &shared::SharedState<'_>, r: &shared::Recording) -> api::StateEvent {
+    api::StateEvent::RecordingUpdated(api::RecordingUpdatedEvent {
+        recording_id: r.id,
+        file: r.file.clone(),
+        rate: r.rate,
+        signal: r.signal,
+        channels: r.channels,
+        format: r.format,
+        frames: r.frames,
+        revision: r.revision,
+        started: r.started,
+        name: r.library_name().to_owned(),
+        folder: r.library_folder().to_owned(),
+        problem: recording_problem(shared, r),
+        removed: r.removed,
+    })
+}
+
+/// **Whether `recording` looks broken, checked the two ways that can be
+/// true.** A live take whose own start, write, or finish just failed on
+/// the disk side carries that regardless of whether its file exists --
+/// see `crate::tracks::store` and `Shared::set_recording_problem` --
+/// checked first since it is the more specific fact; only once that
+/// says nothing does this fall back to [`recording_file_problem`]'s
+/// cheap existence check.
+fn recording_problem(
+    shared: &shared::SharedState<'_>,
+    recording: &shared::Recording,
+) -> Option<api::ActionRefusal> {
+    shared
+        .recording_problem(recording.id)
+        .or_else(|| recording_file_problem(shared, recording))
+}
+
 async fn handler(
     ws: WebSocketUpgrade,
     State(WebState {
@@ -1861,41 +1896,6 @@ async fn handler(
             transport: shared.transport().load(),
             directory: shared.tracks_directory().display().to_string(),
         })
-    }
-
-    /// The wire form of one recording.
-    fn recording_event(shared: &shared::SharedState<'_>, r: &shared::Recording) -> api::StateEvent {
-        api::StateEvent::RecordingUpdated(api::RecordingUpdatedEvent {
-            recording_id: r.id,
-            file: r.file.clone(),
-            rate: r.rate,
-            signal: r.signal,
-            channels: r.channels,
-            format: r.format,
-            frames: r.frames,
-            revision: r.revision,
-            started: r.started,
-            name: r.name.clone(),
-            folder: r.folder.clone(),
-            problem: recording_problem(shared, r),
-            removed: r.removed,
-        })
-    }
-
-    /// **Whether `recording` looks broken, checked the two ways that can be
-    /// true.** A live take whose own start, write, or finish just failed on
-    /// the disk side carries that regardless of whether its file exists --
-    /// see `crate::tracks::store` and `Shared::set_recording_problem` --
-    /// checked first since it is the more specific fact; only once that
-    /// says nothing does this fall back to [`recording_file_problem`]'s
-    /// cheap existence check.
-    fn recording_problem(
-        shared: &shared::SharedState<'_>,
-        recording: &shared::Recording,
-    ) -> Option<api::ActionRefusal> {
-        shared
-            .recording_problem(recording.id)
-            .or_else(|| recording_file_problem(shared, recording))
     }
 
     /// The wire form of one take.
@@ -5762,9 +5762,9 @@ mod tests {
         }
     }
     use super::{
-        Export, check_recording, rebuild_peaks, recording_file_problem, relink_recording,
-        remove_recording, repair_recording, repair_recording_with_progress, restore_retired_take,
-        reveal_take_target,
+        Export, check_recording, rebuild_peaks, recording_event, recording_file_problem,
+        relink_recording, remove_recording, repair_recording, repair_recording_with_progress,
+        restore_retired_take, reveal_take_target,
     };
 
     #[test]
@@ -7018,6 +7018,70 @@ mod tests {
             None,
             "MIDI names no WAV, so it is never reported missing this way"
         );
+    }
+
+    /// **A synced recording is called what the Library lists it as**,
+    /// whether a live take named after its strip, a file found by a scan
+    /// or one moved into a folder.
+    #[tokio::test]
+    async fn a_synced_recording_is_named_as_the_library_lists_it() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(
+            &config,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let state = shared.shared();
+
+        let track_id = state.add_track(None, api::Insertion::PostFader).unwrap();
+        let (take, snippet_id) = state
+            .begin_recording(track_id, 0, 48_000, api::Signal::Audio, 1, 0)
+            .unwrap();
+        state.recordings().lock().get_mut(&take).unwrap().name = "Vocals".to_owned();
+        state.name_recording(take, format!("20260921T052646-{take}-Vocals.wav"));
+        state.finish_recording(take, snippet_id, 4);
+
+        let found = api::RecordingId::random();
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 4,
+            signal: api::Signal::Audio,
+        };
+        assert!(state.add_found_recording(
+            found,
+            format!("Drums/20260922T163901-{found}-Kick.wav"),
+            String::new(),
+            "Drums".to_owned(),
+            &imported,
+            0,
+        ));
+
+        let moved = api::RecordingId::random();
+        assert!(state.add_found_recording(
+            moved,
+            "Loose.wav".to_owned(),
+            "Loose".to_owned(),
+            String::new(),
+            &imported,
+            0,
+        ));
+        assert!(state.relocate_recording(moved, "Keep/Chorus.wav".to_owned()));
+
+        let listed = state.library_recordings();
+
+        for id in [take, found, moved] {
+            let recording = state.recording(id).unwrap();
+            let api::StateEvent::RecordingUpdated(event) = recording_event(&state, &recording)
+            else {
+                panic!("a recording syncs as a recording");
+            };
+            let listing = listed.iter().find(|r| r.recording_id == id).unwrap();
+
+            assert_eq!(event.name, listing.name, "{}", recording.file);
+            assert_eq!(event.folder, listing.folder, "{}", recording.file);
+        }
     }
 
     /// **A check names nothing for a recording that names no take**, the

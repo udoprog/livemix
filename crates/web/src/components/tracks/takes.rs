@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::library_names::synced_recording_name;
 
 impl Tracks {
     /// A take-shaped preview for a library recording that has not been placed
@@ -661,7 +662,7 @@ impl Tracks {
                             value={recording.file.clone()}
                             title={self.take_path(recording)}
                         >
-                            {recording.file.clone()}
+                            {synced_recording_name(&self.l10n, recording)}
                         </data>
 
                         <bullet
@@ -692,7 +693,7 @@ impl Tracks {
                     <NameField
                         test="take-rename"
                         name={AttrValue::from(snippet.name.clone())}
-                        placeholder={AttrValue::from(recording.file.clone())}
+                        placeholder={AttrValue::from(synced_recording_name(&self.l10n, recording))}
                         oncommit={link.callback(move |name: String| Msg::RenameTake(snippet_id, name))}
                     />
 
