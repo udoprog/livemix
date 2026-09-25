@@ -4,6 +4,7 @@
 @use 'mixins' as *;
 
 $eq-handle-size: 28px;
+$typed-field-height: 26px;
 
 .plugin-window {
     display: grid;
@@ -167,6 +168,15 @@ $eq-handle-size: 28px;
         color: $text-color;
 
         @include ring($primary-color);
+    }
+}
+
+.plugin-param > .input-text.value-field {
+    height: $typed-field-height;
+    margin-block: calc(($slider-height - $typed-field-height) / 2);
+
+    &:focus {
+        @include ring($primary-color, $focus-ring-width);
     }
 }
 
