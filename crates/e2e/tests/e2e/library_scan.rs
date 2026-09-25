@@ -160,6 +160,11 @@ pub async fn an_unnamed_recording_reads_as_its_strip_and_start(
         .await?;
     driver.close_menu().await?;
 
+    // The check syncs the recording again, and that sync carries no name.
+    driver
+        .wait_texts(&row(vocals), [vocals_name.as_str()])
+        .await?;
+
     let index = driver
         .rendered_texts(TITLE)
         .await?

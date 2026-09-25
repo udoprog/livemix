@@ -101,15 +101,30 @@ impl Clock {
 /// unnamed while its file keeps the name the desk wrote for it: the stamp, its
 /// own identifier and the strip it came from. It then reads as that strip and
 /// when it was started. Anything else was named by somebody and reads as is.
+///
+/// An empty `name` reads as the file's own name without its folder or ending,
+/// which is what the desk lists as the name: a sync of the recording may carry
+/// no name where the listing carried one.
 pub(crate) fn recording_name(l10n: &L10n, recording: &api::LibraryRecording) -> String {
     let name = if recording.name.is_empty() {
-        &recording.file
+        file_stem(&recording.file)
     } else {
         &recording.name
     };
 
     let started = (recording.started != 0).then(|| Clock::local(recording.started));
     reading(l10n, name, recording.recording_id, started)
+}
+
+/// The name of the file at `file`, a path under the takes folder, without its
+/// folder or its ending.
+fn file_stem(file: &str) -> &str {
+    let name = file.rsplit_once('/').map_or(file, |(_, name)| name);
+
+    match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => name,
+    }
 }
 
 /// [`recording_name`] for the file `name` of recording `id`, started at
@@ -166,7 +181,7 @@ pub(crate) fn reading(
 
 #[cfg(test)]
 mod tests {
-    use super::{Clock, folder_refusal, name_refusal, reading, sibling_folder};
+    use super::{Clock, folder_refusal, name_refusal, reading, recording_name, sibling_folder};
     use crate::l10n::{L10n, Locale};
 
     #[test]
@@ -240,6 +255,38 @@ mod tests {
             reading(&l10n, &format!("{stem}-Vocals"), id, None),
             format!("{stem}-Vocals"),
             "with no start to read, the file name is all there is"
+        );
+    }
+
+    /// **A recording synced with no name reads as its file's name**, without
+    /// the folder it is filed in or the file's ending.
+    #[test]
+    fn an_unset_name_reads_as_the_file_without_folder_or_ending() {
+        let l10n = L10n::new(Locale::EN_US);
+
+        let recording = |file: &str, name: &str| api::LibraryRecording {
+            recording_id: api::RecordingId::new(7),
+            file: file.to_owned(),
+            name: name.to_owned(),
+            folder: String::new(),
+            rate: 44_100,
+            signal: api::Signal::default(),
+            channels: 1,
+            format: api::SampleFormat::default(),
+            frames: 0,
+            started: 0,
+            uses: Vec::new(),
+        };
+
+        assert_eq!(
+            recording_name(&l10n, &recording("Drums/Take 3.wav", "")),
+            "Take 3"
+        );
+        assert_eq!(recording_name(&l10n, &recording("Take.3", "")), "Take");
+        assert_eq!(recording_name(&l10n, &recording(".wav", "")), ".wav");
+        assert_eq!(
+            recording_name(&l10n, &recording("Drums/Take 3.wav", "Chorus")),
+            "Chorus"
         );
     }
 }
