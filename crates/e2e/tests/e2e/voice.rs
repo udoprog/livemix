@@ -16,10 +16,10 @@ const VOICE: &str = "builtin:voice";
 const PICK_VOICE: &str = "[data-test='voice']";
 const OPTION: &str = "[data-test='select-option']";
 
-/// The one control every voice reads differently. A parameter row is found by
-/// the key on its `title` rather than by a test id, because the *word* on it is
-/// the thing under test and cannot also be the handle.
-const AMOUNT: &str = ".plugin-param[title^='amount']";
+/// The one control every voice reads differently, found by the parameter key
+/// its control address ends in, because the *word* on it is the thing under
+/// test and cannot also be the handle.
+const AMOUNT: &str = ".plugin-param[data-control$='/amount']";
 
 async fn add_input(driver: &mut TestDriver) -> Result<()> {
     driver.find_one_by(EDIT).await?.click().await?;

@@ -16,12 +16,11 @@ const PITCH: &str = "builtin:pitch";
 const PICK_MODE: &str = "[data-test='mode']";
 const OPTION: &str = "[data-test='select-option']";
 
-/// The controls each mode reads. A parameter row is found by the key on its
-/// `title` rather than by a test id, because which rows are *there* is the thing
-/// under test.
-const NOTES: &str = ".plugin-param[title^='notes']";
-const CENTS: &str = ".plugin-param[title^='cents']";
-const SHIFT: &str = ".plugin-param[title^='shift']";
+/// The controls each mode reads, each row found by the parameter key its
+/// control address ends in.
+const NOTES: &str = ".plugin-param[data-control$='/notes']";
+const CENTS: &str = ".plugin-param[data-control$='/cents']";
+const SHIFT: &str = ".plugin-param[data-control$='/shift']";
 
 async fn add_input(driver: &mut TestDriver) -> Result<()> {
     driver.find_one_by(EDIT).await?.click().await?;
