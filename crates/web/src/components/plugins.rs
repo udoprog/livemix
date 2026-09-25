@@ -1549,6 +1549,15 @@ impl Plugins {
             ),
         };
 
+        let select_hint = AttrValue::from(
+            self.l10n
+                .msg("fx-param-select-hint", &args([("name", name.as_str())])),
+        );
+        let reset_hint = AttrValue::from(
+            self.l10n
+                .msg("fx-param-reset-hint", &args([("name", name.as_str())])),
+        );
+
         let reading = html! {
             <>
                 <span class="form-label plugin-param-name">{name}</span>
@@ -1571,7 +1580,7 @@ impl Plugins {
             return html! {
                 <div
                     class="plugin-param"
-                    title={format!("{}, select from the menu", param.key)}
+                    title={select_hint}
                     data-control={address}
                 >
                     {reading}
@@ -1582,7 +1591,7 @@ impl Plugins {
         html! {
             <div
                 class="plugin-param"
-                title={format!("{}, Double-click to reset", param.key)}
+                title={reset_hint}
                 data-control={address}
                 ondblclick={onreset}
             >
@@ -1595,6 +1604,39 @@ impl Plugins {
 #[cfg(test)]
 mod tests {
     use super::{Section, selected_band_for_delete};
+    use crate::l10n::{L10n, Locale, args};
+    use crate::param::label_of;
+
+    /// **A parameter tooltip names the parameter the way its own label does**,
+    /// not by its internal key, and the wording comes from the locale catalog
+    /// rather than being built in code.
+    #[test]
+    fn param_tooltips_name_the_parameter_by_its_displayed_label() {
+        let l10n = L10n::new(Locale::EN_US);
+        let name = label_of("eq.band[0].freq");
+        assert_eq!(name, "Eq band 0 freq");
+
+        let select_hint = l10n.msg("fx-param-select-hint", &args([("name", name.as_str())]));
+        let reset_hint = l10n.msg("fx-param-reset-hint", &args([("name", name.as_str())]));
+
+        assert!(
+            select_hint.contains(&name),
+            "select hint does not name the parameter: {select_hint}"
+        );
+        assert!(
+            !select_hint.contains("eq.band"),
+            "select hint leaks the internal key: {select_hint}"
+        );
+
+        assert!(
+            reset_hint.contains(&name),
+            "reset hint does not name the parameter: {reset_hint}"
+        );
+        assert!(
+            !reset_hint.contains("eq.band"),
+            "reset hint leaks the internal key: {reset_hint}"
+        );
+    }
 
     #[test]
     fn delete_only_targets_a_selected_bell_band() {
