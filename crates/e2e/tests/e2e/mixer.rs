@@ -2212,6 +2212,59 @@ pub async fn the_toolbar_opens_every_window_from_one_menu(
     Ok(())
 }
 
+/// **The windows menu marks each open window's row with a dot, and only
+/// those.** Bold text alone did not read as open.
+#[tracing::instrument(skip_all)]
+pub async fn the_windows_menu_marks_only_the_open_windows(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const MARKED: &str = "menu menu-item:has(.menu-open-mark)";
+    const MARK: &str = "menu .menu-open-mark";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.press_nth("[data-test='toolbar-windows']", 0).await?;
+    driver
+        .wait_count("menu [data-test='toolbar-logs']", 1)
+        .await?;
+    driver.wait_count(MARK, 0).await?;
+    driver.close_menu().await?;
+
+    for (open, marked) in [
+        ("toolbar-logs", &["Log"][..]),
+        ("toolbar-routing", &["Routing", "Log"][..]),
+    ] {
+        driver.open_window(open).await?;
+        driver.wait_count("menu", 0).await?;
+
+        driver.press_nth("[data-test='toolbar-windows']", 0).await?;
+        driver.wait_count(MARK, marked.len()).await?;
+
+        let rows = driver.find_all_texts(By::Css(MARKED)).await?;
+
+        ensure!(
+            rows.iter().map(|row| row.trim()).eq(marked.iter().copied()),
+            "the marked rows are {rows:?}, where {marked:?} are open"
+        );
+
+        for mark in driver.find_all(By::Css(MARK)).await? {
+            let rect = mark.rect().await?;
+
+            ensure!(
+                rect.width > 0.0 && rect.height > 0.0,
+                "a mark is drawn {}x{}, which is not seen",
+                rect.width,
+                rect.height
+            );
+        }
+
+        driver.close_menu().await?;
+    }
+
+    Ok(())
+}
+
 /// A fader's travel is the whole point of a mixer, so a strip takes the height
 /// of the window it is in rather than the height of its own controls.
 #[tracing::instrument(skip_all)]

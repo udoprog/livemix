@@ -478,3 +478,44 @@ pub async fn the_charts_average_is_drawn_for_the_desk_it_stands_on(
 
     Ok(())
 }
+
+/// **The toolbar's buffer size and dropout count hold their width while their
+/// digits change**, so the presses after them stay where the pointer left
+/// them when 512 becomes 1024 or 6 becomes 12.
+#[tracing::instrument(skip_all)]
+pub async fn the_toolbars_counters_keep_their_width_as_their_digits_change(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const WINDOWS: &str = "[data-test='toolbar-windows']";
+
+    driver.wait_page("page-mix").await?;
+
+    for (counter, readings) in [
+        (".toolbar-quantum", ["64", "512", "1024"]),
+        (".toolbar-count", ["6", "12", "999"]),
+    ] {
+        driver.wait_count(counter, 1).await?;
+
+        let mut seen = Vec::new();
+
+        for reading in readings {
+            let element = driver.find_one_by(counter).await?;
+            driver.set_text(&element, reading).await?;
+
+            let width = element.rect().await?.width;
+            let after = driver.find_one_by(WINDOWS).await?.rect().await?.x;
+            seen.push((reading, width, after));
+        }
+
+        let (_, width, after) = seen[0];
+
+        ensure!(
+            seen.iter()
+                .all(|&(_, w, a)| (w - width).abs() < 0.5 && (a - after).abs() < 0.5),
+            "{counter} moves the bar as its digits change: {seen:?}"
+        );
+    }
+
+    Ok(())
+}

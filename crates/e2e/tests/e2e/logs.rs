@@ -24,6 +24,7 @@ const LOGS_SEARCH_RESET: &str = "[data-test='logs-search-reset']";
 const LOGS_LEVEL: &str = "[data-test='logs-level']";
 const LOGS_EMPTY: &str = "[data-test='logs-empty']";
 const LOGS_FOLDER: &str = "[data-test='logs-folder']";
+const LOGS_FOLLOW: &str = "[data-test='logs-follow']";
 
 /// The list itself, for weighing what it can show against what it is holding.
 const LOGS_LIST: &str = "[data-test='logs-list']";
@@ -365,6 +366,68 @@ pub async fn an_editor_error_opens_the_log_at_its_row(
     );
 
     driver.snapshot("logs-jump").await?;
+
+    Ok(())
+}
+
+/// Whether the list stands at its foot, where a followed log is kept.
+async fn at_foot(driver: &TestDriver) -> Result<bool> {
+    let list = driver.find_one_by(LOGS_LIST).await?;
+    let top = list.prop("scrollTop").await?.parse::<f64>()?;
+    let seen = list.prop("clientHeight").await?.parse::<f64>()?;
+    let whole = list.prop("scrollHeight").await?.parse::<f64>()?;
+    Ok(top + seen >= whole - 2.0)
+}
+
+/// **Follow is a press in the window's toolbar that says whether it is held
+/// down.** Scrolling up lets it go, and pressing it again takes the list back
+/// to its newest line.
+#[tracing::instrument(skip_all)]
+pub async fn follow_is_a_pressed_toolbar_item_scrolling_up_lets_go(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const MARKER: &str = "e2e-log-follow";
+    const LINES: usize = 80;
+
+    open_logs(driver, MARKER).await?;
+
+    for n in 0..LINES {
+        _ = session.logs().record(
+            api::LogLevel::Info,
+            "e2e::logs",
+            &format!("{MARKER} line {n}"),
+        );
+    }
+
+    driver
+        .wait_until("every line to arrive", async || {
+            Ok(driver.rendered_texts(LOG_MESSAGE).await?.len() == LINES)
+        })
+        .await?;
+
+    let pressed = |on: bool| format!("[data-window='logs'] {LOGS_FOLLOW}[aria-pressed='{on}']");
+
+    driver.wait_count(pressed(true).as_str(), 1).await?;
+    driver
+        .wait_until("the followed list to stand at its foot", async || {
+            at_foot(driver).await
+        })
+        .await?;
+
+    let list = driver.find_one_by(LOGS_LIST).await?;
+    driver.scroll_top(&list, 0).await?;
+
+    driver.wait_count(pressed(false).as_str(), 1).await?;
+
+    driver.press_nth(LOGS_FOLLOW, 0).await?;
+
+    driver.wait_count(pressed(true).as_str(), 1).await?;
+    driver
+        .wait_until("the list to go back to its foot", async || {
+            at_foot(driver).await
+        })
+        .await?;
 
     Ok(())
 }

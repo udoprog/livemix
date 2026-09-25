@@ -289,7 +289,10 @@ impl Component for ToolbarClock {
 
 #[cfg(test)]
 mod tests {
-    use super::latency_ms;
+    use api::GraphClockEvent;
+
+    use super::{latency_ms, limits};
+    use crate::l10n::{L10n, Locale};
 
     #[test]
     fn a_quantum_is_only_a_time_once_the_rate_is_known() {
@@ -297,5 +300,27 @@ mod tests {
         assert_eq!(latency_ms(1024, Some(44100)).as_deref(), Some("23.22"));
         assert_eq!(latency_ms(256, None), None);
         assert_eq!(latency_ms(256, Some(0)), None);
+    }
+
+    /// The settings page only draws this line on a shared graph, which the
+    /// browser suite has no backend for, so it is read here.
+    #[test]
+    fn the_quantum_limits_name_a_hard_limit_only_once_one_is_reported() {
+        let l10n = L10n::new(Locale::EN_US);
+
+        let mut clock = GraphClockEvent {
+            min_quantum: Some(64),
+            max_quantum: Some(1024),
+            ..GraphClockEvent::default()
+        };
+
+        assert_eq!(limits(&l10n, &clock).as_str(), "64 to 1024 frames");
+
+        clock.quantum_limit = Some(8192);
+
+        assert_eq!(
+            limits(&l10n, &clock).as_str(),
+            "64 to 1024 frames, hard limit 8192"
+        );
     }
 }

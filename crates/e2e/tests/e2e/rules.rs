@@ -381,7 +381,7 @@ const RULES_TAB: &str = "rules:port:";
 /// to every rule. A port taken off the desk while the window is aimed at it
 /// used to take the line with it: the window stayed narrowed, said "clear the
 /// filter above" and stood no filter above to clear. It now names the narrowing
-/// as gone and keeps the way out.
+/// as gone and keeps the way out, under a title that says a port went.
 #[tracing::instrument(skip_all)]
 pub async fn a_narrowing_outlives_the_port_it_was_aimed_at(
     driver: &mut TestDriver,
@@ -425,6 +425,7 @@ pub async fn a_narrowing_outlives_the_port_it_was_aimed_at(
 
     driver.raise_tab_key(&rules).await?;
     driver.wait_count(RULES_WINDOW, 1).await?;
+    crate::routing::wait_window_title(driver, RULES_TAB, "Removed port").await?;
 
     driver.wait_count(RULES_SHOWING_BAR, 1).await?;
     driver.wait_count(RULES_SHOWING_CLEAR, 1).await?;

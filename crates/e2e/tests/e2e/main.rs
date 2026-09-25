@@ -63,6 +63,7 @@ e2e::harness! {
         the_row_resets_from_its_slider_and_from_its_name,
         a_plugin_is_removed_from_the_strip_through_confirm,
         a_title_too_long_for_its_bar_is_cut_rather_than_wrapped,
+        a_removed_effects_windows_are_titled_so,
     },
     dsp::{
         signal_legend_squares_follow_text_without_resizing_entity_swatches(timings),
@@ -76,6 +77,7 @@ e2e::harness! {
         the_windows_menu_names_the_health_panel,
         a_toolbar_item_wears_no_box_of_its_own,
         the_charts_average_is_drawn_for_the_desk_it_stands_on(timings),
+        the_toolbars_counters_keep_their_width_as_their_digits_change(timings, internal_audio),
     },
     eq::{
         a_band_is_sharpened_by_scrolling_its_handle,
@@ -151,6 +153,7 @@ e2e::harness! {
         strips_fill_the_height_of_the_window_they_are_in,
         the_toolbar_opens_another_mixer,
         the_toolbar_opens_every_window_from_one_menu,
+        the_windows_menu_marks_only_the_open_windows,
         a_closed_mixer_is_kept_and_reopened_from_the_windows_menu,
         a_menu_carrying_a_sentence_is_not_as_wide_as_the_sentence,
         a_mixer_is_named_and_coloured_and_the_menu_says_so,
@@ -255,6 +258,10 @@ e2e::harness! {
         a_controllers_port_row_names_what_is_joined_to_it(graph),
         an_unplugged_controllers_device_is_marked_not_connected(graph, desk),
         a_removed_controllers_settings_say_so,
+        routing_narrowed_to_a_removed_port_is_titled_so,
+        routing_narrowed_to_a_removed_bus_is_titled_so,
+        a_controllers_row_names_it_and_its_settings_set_it_up(controllers),
+        empty_messages_read_as_a_page_or_as_a_note,
         an_inputs_two_presses_ask_the_machine_then_the_desk(graph),
         an_outputs_two_presses_are_the_mirror_of_an_inputs(graph),
         a_buss_two_presses_stay_inside_the_desk(graph),
@@ -714,6 +721,7 @@ e2e::harness! {
         a_search_is_taken_back_by_the_button_beside_it,
         a_long_line_wraps_rather_than_running_off_the_side,
         an_editor_error_opens_the_log_at_its_row,
+        follow_is_a_pressed_toolbar_item_scrolling_up_lets_go,
     },
     meters::{
         fixed_meter_colors_survive_theme_changes,

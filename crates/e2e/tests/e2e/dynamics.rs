@@ -431,6 +431,43 @@ pub async fn a_plugin_is_removed_from_the_strip_through_confirm(
     Ok(())
 }
 
+/// The press in an effect's own window that opens Routing on it.
+const RELATED_ROUTES: &str =
+    "//*[@data-window][.//*[@data-test='plugin-editor']]//*[@data-test='plugin-related-routes']";
+
+/// **An effect's own window and Routing narrowed to it are titled "Removed
+/// effect" once it is taken off its strip**, rather than falling back to the
+/// title of a window aimed at nothing.
+#[tracing::instrument(skip_all)]
+pub async fn a_removed_effects_windows_are_titled_so(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_compressor(driver).await?;
+
+    driver
+        .find_one_by(By::XPath(RELATED_ROUTES))
+        .await?
+        .click()
+        .await?;
+    driver.wait_count("[data-window^='routing:']", 1).await?;
+
+    if driver.count(".window-tabs .tab").await? > 0 {
+        let desk = driver.tab_key("mix:").await?;
+        driver.raise_tab_key(&desk).await?;
+    }
+
+    driver.find_one_by(SLOT).await?.context_click().await?;
+    driver.find_one_by(MENU_REMOVE).await?.click().await?;
+    driver.find_one_by(REMOVE_CONFIRM).await?.click().await?;
+    driver.wait_count(SLOT, 0).await?;
+
+    crate::routing::wait_window_title(driver, "plugin:", "Removed effect").await?;
+    crate::routing::wait_window_title(driver, "routing:", "Removed effect").await?;
+
+    Ok(())
+}
+
 /// **A press on the track takes the knob to the pointer, in either direction.**
 /// The parameter's control was the mixer's own fader for a while, which is
 /// ridden by its cap: a press landing past the cap was no gesture at all, so a

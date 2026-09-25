@@ -2556,3 +2556,279 @@ pub async fn a_removed_controllers_settings_say_so(
 
     Ok(())
 }
+
+/// Wait until the window keyed `prefix` is titled `want`, standing alone under
+/// its own titlebar or sharing a box as one of its tabs.
+pub(crate) async fn wait_window_title(driver: &TestDriver, prefix: &str, want: &str) -> Result<()> {
+    let lone = format!("[data-window^='{prefix}'] .window-title-text");
+    let tab = format!(".window-tabs .tab[data-tab^='{prefix}']");
+
+    driver
+        .wait_until(
+            format_args!("the {prefix} window to be titled {want:?}"),
+            async || {
+                let mut titles = driver.find_all_texts(By::Css(&lone)).await?;
+                titles.extend(driver.find_all_attrs(&tab, "title").await?);
+                Ok(!titles.is_empty() && titles.iter().all(|title| title.trim() == want))
+            },
+        )
+        .await
+}
+
+/// A strip's own removal, from its menu, and the tab the desk stands on.
+const STRIP_REMOVE: &str = "[data-test='strip-remove']";
+const STRIP_REMOVE_CONFIRM: &str = "[data-test='strip-remove-confirm']";
+const DESK_TAB: &str = "mix:";
+
+/// Open Routing on what feeds the first strip `menu` stands on, then take that
+/// strip off the desk from the same menu.
+async fn remove_under_routing(driver: &TestDriver, menu: &str) -> Result<()> {
+    driver.strip_menu(menu, 0, ROUTES_IN).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    if driver.count(".window-tabs .tab").await? > 0 {
+        let desk = driver.tab_key(DESK_TAB).await?;
+        driver.raise_tab_key(&desk).await?;
+    }
+
+    let before = driver.count(menu).await?;
+
+    driver.context_press_nth(menu, 0).await?;
+    driver.find_one_by(STRIP_REMOVE).await?.click().await?;
+    driver
+        .find_one_by(STRIP_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(menu, before - 1).await?;
+
+    Ok(())
+}
+
+/// **Routing narrowed to a port that is then removed says so in its title**,
+/// rather than naming the port a question mark.
+#[tracing::instrument(skip_all)]
+pub async fn routing_narrowed_to_a_removed_port_is_titled_so(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth(ADD_INPUT, 0).await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    remove_under_routing(driver, PORT_MENU_BUTTON).await?;
+
+    wait_window_title(driver, "routing:", "Removed port").await?;
+
+    Ok(())
+}
+
+/// **Routing narrowed to a bus that is then removed says so in its title.**
+#[tracing::instrument(skip_all)]
+pub async fn routing_narrowed_to_a_removed_bus_is_titled_so(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(BUS_STRIPS, 1).await?;
+
+    remove_under_routing(driver, BUS_MENU_BUTTON).await?;
+
+    wait_window_title(driver, "routing:", "Removed bus").await?;
+
+    Ok(())
+}
+
+/// The switch in a controller's settings that offers it to peers.
+const CONFIG_ADVERTISE: &str = "[data-test='config-advertise']";
+
+/// Every press a controller's row may carry: narrowing to it, its mappings, its
+/// settings and its removal. What it *is* is set in those settings.
+const ROW_PRESSES: [&str; 4] = [
+    "controller-config",
+    "controller-mappings",
+    "controller-name",
+    "controller-remove",
+];
+
+/// **A controller's row names it and leads elsewhere**: no colour, protocol,
+/// device, feedback or sharing press stands on it, and its dot wears the colour
+/// the desk seeds for it while none is stored, which is how the `controllers`
+/// fixture holds its two (one made here is stored with its seed). Feedback and
+/// sharing are switches in its settings, each saying whether it is on.
+#[tracing::instrument(skip_all)]
+pub async fn a_controllers_row_names_it_and_its_settings_set_it_up(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const DOT: &str = "[data-test='controller'] .controller-dot";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window("toolbar-controllers").await?;
+    driver.wait_count(CONTROLLER, 2).await?;
+
+    let row = driver.find_first(By::Css(CONTROLLER)).await?;
+
+    let mut presses = Vec::new();
+
+    for press in row
+        .find_all(By::Css(
+            "button, toggle, select, input, textarea, [role='button'], [role='switch']",
+        ))
+        .await?
+    {
+        presses.push(press.attr("data-test").await?);
+    }
+
+    presses.sort();
+
+    ensure!(
+        presses == ROW_PRESSES,
+        "the row carries the presses {presses:?}, where only {ROW_PRESSES:?} belong on it"
+    );
+
+    let protocol = row.find_one_by("[data-test='controller-protocol']").await?;
+
+    let tag = protocol.prop("tagName").await?;
+
+    ensure!(
+        tag.eq_ignore_ascii_case("span"),
+        "the row's protocol is a {tag} rather than a reading"
+    );
+
+    let id: api::ControllerId = row
+        .attr("data-controller")
+        .await?
+        .parse()
+        .map_err(|_| anyhow!("the row names no controller"))?;
+
+    let seeded = api::Style::seeded(id.get()).color.to_string();
+    let want = hex_rgb(&seeded)?;
+
+    let dot = driver.find_first(By::Css(DOT)).await?;
+    let painted = driver.painted(&dot, "background-color").await?;
+
+    ensure!(
+        painted.iter().zip(want).all(|(a, b)| (a - b).abs() <= 1.0),
+        "the dot is painted {painted:?}, not the seeded {seeded} ({want:?})"
+    );
+
+    driver.press_nth(CONTROLLER_CONFIG, 0).await?;
+
+    for switch in [CONFIG_FEEDBACK, CONFIG_ADVERTISE] {
+        driver
+            .wait_count(
+                format!("{switch}.form-switch[aria-pressed='false']").as_str(),
+                1,
+            )
+            .await?;
+        driver.wait_texts(switch, ["Off"]).await?;
+
+        driver.press_nth(switch, 0).await?;
+
+        driver
+            .wait_count(
+                format!("{switch}.form-switch[aria-pressed='true']").as_str(),
+                1,
+            )
+            .await?;
+        driver.wait_texts(switch, ["On"]).await?;
+    }
+
+    Ok(())
+}
+
+/// A `#rrggbb` colour as the three channels a painted one is read back as.
+fn hex_rgb(hex: &str) -> Result<[f64; 3]> {
+    let digits = hex.strip_prefix('#').context("a colour starting with #")?;
+    let mut rgb = [0.0; 3];
+
+    for (at, channel) in rgb.iter_mut().enumerate() {
+        let pair = digits.get(at * 2..at * 2 + 2).context("two hex digits")?;
+        *channel = f64::from(u8::from_str_radix(pair, 16)?);
+    }
+
+    Ok(rgb)
+}
+
+/// **An empty window reads as a page message and an empty list as a note**,
+/// both in one size and colour: the Edit window whose controller went, the
+/// Controllers list with nothing in it, and Traffic's sources on a desk with
+/// no control port.
+#[tracing::instrument(skip_all)]
+pub async fn empty_messages_read_as_a_page_or_as_a_note(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PAGE: &str = "[data-window='config'] [data-test='config-gone']";
+    const NONE: &str = "[data-test='controllers-none']";
+    const SOURCES: &str = "[data-test='midi-devices-none']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window("toolbar-controllers").await?;
+
+    let mut read = vec![read_empty(driver, "list", NONE).await?];
+
+    driver.press_nth(CONTROLLER_ADD, 0).await?;
+    driver.wait_count(CONTROLLER, 1).await?;
+    driver.press_nth(CONTROLLER_CONFIG, 0).await?;
+    driver.wait_count(CONFIG_FEEDBACK, 1).await?;
+
+    driver.press_nth(CONTROLLER_REMOVE, 0).await?;
+    driver.press_nth(CONTROLLER_REMOVE_CONFIRM, 0).await?;
+    driver.wait_count(CONTROLLER, 0).await?;
+
+    read.push(read_empty(driver, "page", PAGE).await?);
+
+    driver.open_window("toolbar-midi-monitor").await?;
+    read.push(read_empty(driver, "sources", SOURCES).await?);
+
+    let (_, color, size, _) = &read[0];
+
+    ensure!(
+        read.iter().all(|(_, c, s, _)| c == color && s == size),
+        "the empty messages do not share one size and colour: {read:?}"
+    );
+
+    let aligned = |name: &str| {
+        read.iter()
+            .find(|(n, ..)| *n == name)
+            .map(|(.., align)| align.clone())
+            .unwrap_or_default()
+    };
+
+    ensure!(
+        aligned("page") == "center",
+        "the Edit window's message is not centred as a page: {read:?}"
+    );
+
+    for note in ["list", "sources"] {
+        ensure!(
+            aligned(note) != "center",
+            "the {note} note is centred like a page message: {read:?}"
+        );
+    }
+
+    Ok(())
+}
+
+/// What one empty message is drawn in, once it stands: its colour, its size and
+/// how it is aligned, under `name`.
+async fn read_empty(
+    driver: &TestDriver,
+    name: &'static str,
+    selector: &str,
+) -> Result<(&'static str, String, String, String)> {
+    driver.wait_count(selector, 1).await?;
+    let element = driver.find_one_by(selector).await?;
+
+    Ok((
+        name,
+        element.css("color").await?,
+        element.css("font-size").await?,
+        element.css("text-align").await?,
+    ))
+}
