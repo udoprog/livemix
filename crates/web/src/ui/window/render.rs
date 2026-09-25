@@ -868,10 +868,8 @@ impl WindowManager {
                         .get(&id)
                         .map_or(0, |track| track.snippets.len());
 
-                    self.l10n.msg(
-                        "config-remove-cascade-track",
-                        &args([("count", takes.to_string())]),
-                    )
+                    self.l10n
+                        .msg("config-remove-cascade-track", &args([("count", takes)]))
                 }
                 _ => self
                     .l10n

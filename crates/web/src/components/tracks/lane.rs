@@ -523,7 +523,7 @@ impl Tracks {
         html! {
             <Confirm
                 prompt={self.l10n.text("config-remove-prompt")}
-                cost={self.l10n.msg("config-remove-cascade-track", &args([("count", track.snippets.len().to_string())]))}
+                cost={self.l10n.msg("config-remove-cascade-track", &args([("count", track.snippets.len())]))}
                 action={self.l10n.text("config-remove")}
                 {anchor}
                 restore_focus=true

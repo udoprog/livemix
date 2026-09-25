@@ -460,11 +460,11 @@ impl Tracks {
                 <Confirm
                     prompt={self.l10n.msg(
                         "tracks-remove-takes-prompt",
-                        &args([("count", self.selected.len().to_string())]),
+                        &args([("count", self.selected.len())]),
                     )}
                     cost={self.l10n.msg(
                         "tracks-remove-takes-cascade",
-                        &args([("count", alone.to_string())]),
+                        &args([("count", alone)]),
                     )}
                     action={self.l10n.text("tracks-remove")}
                     {anchor}
@@ -669,7 +669,7 @@ impl Tracks {
                             data-test="take-users"
                             title={self.l10n.msg(
                                 "tracks-take-users-hint",
-                                &args([("count", takes.to_string())]),
+                                &args([("count", takes)]),
                             )}
                         >
                             {takes.to_string()}

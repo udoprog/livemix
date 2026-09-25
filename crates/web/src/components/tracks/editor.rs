@@ -443,10 +443,9 @@ impl Tracks {
         };
 
         let hint = match picked {
-            0 => self.l10n.msg(
-                "tracks-editor-notes-hint",
-                &args([("count", notes.to_string())]),
-            ),
+            0 => self
+                .l10n
+                .msg("tracks-editor-notes-hint", &args([("count", notes)])),
             picked => self.l10n.msg(
                 "tracks-editor-notes-picked",
                 &args([("picked", picked.to_string()), ("count", notes.to_string())]),

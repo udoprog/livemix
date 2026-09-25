@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use fluent::{FluentBundle, FluentResource};
+use fluent_syntax::ast;
 use unic_langid::{LanguageIdentifier, langid};
 use yew::AttrValue;
 
@@ -93,6 +94,10 @@ fn bundle(lang: Locale, source: &'static str) -> FluentBundle<FluentResource> {
 
 /// Look a key up in one bundle, formatting its placeables with `args`. `None` if
 /// the bundle has no such message.
+///
+/// A variant key such as `[0]` or `[one]` only matches a number, so a count
+/// handed over as its digits would always fall through to `*[other]`. Digits in
+/// a variable the message selects on are read as the number they spell.
 fn format_in(
     bundle: &FluentBundle<FluentResource>,
     key: &str,
@@ -100,12 +105,74 @@ fn format_in(
 ) -> Option<String> {
     let message = bundle.get_message(key)?;
     let pattern = message.value()?;
+
+    let mut selected = Vec::new();
+    selectors(pattern, &mut selected);
+    let numbered = args.and_then(|args| numbered(args, &selected));
+    let args = numbered.as_ref().or(args);
+
     let mut errors = Vec::new();
     Some(
         bundle
             .format_pattern(pattern, args, &mut errors)
             .into_owned(),
     )
+}
+
+/// The variables `pattern` picks a variant by, at any depth.
+fn selectors<'s>(pattern: &ast::Pattern<&'s str>, out: &mut Vec<&'s str>) {
+    for element in &pattern.elements {
+        if let ast::PatternElement::Placeable { expression } = element {
+            expression_selectors(expression, out);
+        }
+    }
+}
+
+fn expression_selectors<'s>(expression: &ast::Expression<&'s str>, out: &mut Vec<&'s str>) {
+    match expression {
+        ast::Expression::Select { selector, variants } => {
+            if let ast::InlineExpression::VariableReference { id } = selector {
+                out.push(id.name);
+            }
+
+            for variant in variants {
+                selectors(&variant.value, out);
+            }
+        }
+        ast::Expression::Inline(ast::InlineExpression::Placeable { expression }) => {
+            expression_selectors(expression, out);
+        }
+        ast::Expression::Inline(_) => {}
+    }
+}
+
+/// `args` with every selected variable that is a number written as text turned
+/// into that number, or `None` if there is none to turn.
+fn numbered<'a>(args: &'a FluentArgs<'_>, selected: &[&str]) -> Option<FluentArgs<'a>> {
+    let spelled = |name: &str, value: &FluentValue<'_>| {
+        let FluentValue::String(text) = value else {
+            return false;
+        };
+
+        selected.contains(&name) && matches!(FluentValue::try_number(text), FluentValue::Number(_))
+    };
+
+    if !args.iter().any(|(name, value)| spelled(name, value)) {
+        return None;
+    }
+
+    let mut out = FluentArgs::new();
+
+    for (name, value) in args.iter() {
+        let value = match value {
+            FluentValue::String(text) if selected.contains(&name) => FluentValue::try_number(text),
+            value => value.clone(),
+        };
+
+        out.set(name.to_owned(), value);
+    }
+
+    Some(out)
 }
 
 /// Context handle through which the UI looks up localized text.
@@ -470,6 +537,75 @@ mod tests {
 
         let some = say(3);
         assert!(some.contains('3') && some.contains("mappings"), "{some}");
+    }
+
+    /// **A count picks the same words whether it came as a number or as its
+    /// digits**, for every message in the catalog that picks words by a
+    /// variable.
+    #[test]
+    fn a_selected_count_reads_the_same_as_digits() {
+        let l10n = L10n::new(Locale::EN_US);
+        let source = include_str!("../locales/en-US.ftl");
+        let resource = FluentResource::try_new(source.to_owned()).unwrap_or_else(|(res, _)| res);
+
+        let mut checked = Vec::new();
+
+        for entry in resource.entries() {
+            let ast::Entry::Message(message) = entry else {
+                continue;
+            };
+
+            let Some(pattern) = &message.value else {
+                continue;
+            };
+
+            let mut selected = Vec::new();
+            selectors(pattern, &mut selected);
+
+            if selected.is_empty() {
+                continue;
+            }
+
+            let key = message.id.name;
+
+            for n in [0u32, 1, 2, 12] {
+                let number = args(selected.iter().map(|name| (*name, FluentValue::from(n))));
+                let digits = args(
+                    selected
+                        .iter()
+                        .map(|name| (*name, FluentValue::from(n.to_string()))),
+                );
+
+                assert_eq!(
+                    l10n.msg(key, &digits),
+                    l10n.msg(key, &number),
+                    "{key} with {n} as digits"
+                );
+            }
+
+            checked.push(key);
+        }
+
+        for key in [
+            "session-people",
+            "project-summary",
+            "library-recording-when",
+        ] {
+            assert!(checked.contains(&key), "{key} not found among {checked:?}");
+        }
+    }
+
+    /// **Only a selected variable is read as a number.**
+    #[test]
+    fn digits_that_are_not_selected_on_stay_as_written() {
+        let l10n = L10n::new(Locale::EN_US);
+
+        let text = l10n.msg(
+            "tracks-editor-notes-picked",
+            &args([("picked", "01"), ("count", "1e3")]),
+        );
+
+        assert_eq!(text, "01 of 1e3 selected");
     }
 
     #[test]

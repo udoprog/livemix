@@ -12,7 +12,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{Choice, Expander, Note, Select, clock, form, row_with};
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{FluentValue, L10n, args};
 use crate::state::{GlobalClock, GlobalTimings, Listener};
 use crate::stored::is_default;
 use crate::ui::{Help, OpenWindows, WindowKind};
@@ -1050,7 +1050,7 @@ impl Dsp {
                     Section::Health,
                     l10n.text("dsp-health"),
                     Some(l10n.text("dsp-health-hint")),
-                    html! { {l10n.msg("dsp-health-summary", &args([("total", total.to_string())]))} },
+                    html! { {l10n.msg("dsp-health-summary", &args([("total", total)]))} },
                     Html::default(),
                     html! { <>{for lanes}</> },
                 )}
@@ -1140,10 +1140,10 @@ impl Dsp {
                 .fold(0u64, u64::saturating_add);
 
             let summary = html! {
-                {l10n.msg("dsp-device-summary", &args([
-                    ("running", frames(health.period).to_string()),
-                    ("slack", slack.to_string()),
-                    ("faults", faults.to_string()),
+                {l10n.msg("dsp-device-summary", &args::<_, FluentValue<'_>>([
+                    ("running", frames(health.period).to_string().into()),
+                    ("slack", slack.to_string().into()),
+                    ("faults", faults.into()),
                 ]))}
             };
 
