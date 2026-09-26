@@ -1,0 +1,5 @@
+[install]
+commands = [
+    "trunk build --release",
+    ["cargo", "install", "--path", "crates/livemix", "--locked", "--features", "bundle"],
+]

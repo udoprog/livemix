@@ -66,6 +66,9 @@ trunk build --release
 cargo build -p livemix --release --features bundle
 ```
 
+`kick install` builds the frontend and installs this binary with `cargo
+install`, as configured in the `[install]` section of `Kick.toml`.
+
 The binary serves the UI and `/ws` on localhost at an automatically selected
 port, logged at startup. Change it in **Settings > Address**.
 
