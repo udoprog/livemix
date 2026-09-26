@@ -63,6 +63,7 @@
 .player-playlist-heading label { display: inline-flex; align-items: center; gap: $padding; color: $hint-color; font-size: $font-size-detail; }
 .player-clock { margin-inline-start: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .player-clock > span { color: $hint-color; font-size: $font-size-detail; }
+.player-zoom { display: flex; gap: $padding-sm; }
 .player-page .player-transport .btn.player-toggle { border-radius: 50%; width: 2.75rem; height: 2.75rem; }
 .action-spinner { animation: workspace-spin 1s linear infinite; }
 .player-seeking { position: absolute; inset-inline-end: $padding; top: $padding; color: $primary-color; }

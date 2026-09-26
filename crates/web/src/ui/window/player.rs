@@ -1005,6 +1005,7 @@ impl WindowManager {
                     <readout class="player-clock" data-test="take-player-position" title={self.l10n.text("tracks-take-player-position")}>
                         {timecode(elapsed)}<span>{" / "}{timecode(duration)}</span>
                     </readout>
+                    {self.player_zoom_view(ctx)}
                 </div>
                 {rate_note}
                 if let Some((recording_id, _)) = self.item_recording(player.item) {

@@ -46,6 +46,7 @@ mod waveform;
 
 use self::editor::Editing;
 use self::notes::{NoteBand, NoteDrag, Roll, RollBox, VELOCITY_STEP};
+pub(crate) use self::transport::{follow_padding_fraction, follow_target};
 use self::waveform::RetrySchedule;
 pub(crate) use self::waveform::{ASKING_TIMEOUT_MS, continuation_from};
 

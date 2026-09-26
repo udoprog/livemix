@@ -1,18 +1,20 @@
-//! The take player's own waveform: the whole take at a fixed resolution,
-//! rather than a lane's pan-and-zoom slice of one.
+//! The take player's own waveform: one take, shown whole or zoomed into and
+//! scrolled along in the bar's own native scroll box.
 //!
-//! The player has none of a lane's viewport -- no scroll, no zoom, a fixed
-//! window width -- so its `Ask` is the simplest one this take can have: from
-//! frame zero to however much of it is known, at one bucket size chosen to
-//! fill the window. That, and asking through the same request the lane
-//! itself uses, is what lets this reuse `Ask`/`continues`/`continuation_from`
-//! and the lane's give-up-and-retry cadence verbatim instead of growing its
-//! own; see `crate::components::tracks::waveform`.
+//! The view is kept as fractions of the take -- where the bar's left edge
+//! sits and how many times the take's width it is zoomed -- and the scroll
+//! box is made to follow it after each render, so a zoom anchored on the
+//! pointer or the playhead lands exactly and a follow page is one assignment.
+//! Its `Ask` is the visible stretch with a margin either side, at a bucket
+//! chosen for the bar's width, asked through the same request a lane uses so
+//! `Ask`/`continues`/`continuation_from` and the lane's give-up-and-retry
+//! cadence are reused verbatim; see `crate::components::tracks::waveform`.
 
 use std::fmt;
+use std::ops::Range;
 use std::rc::Rc;
 
-use web_sys::PointerEvent;
+use web_sys::{PointerEvent, WheelEvent};
 
 use super::player::PlayerOpen;
 use super::{
@@ -20,11 +22,47 @@ use super::{
     SnippetId, Waveform, WindowManager, classes, continuation_from, continues, fraction_of, html,
     now_ms, resolved, ws,
 };
+use crate::components::{follow_padding_fraction, follow_target};
 
 /// The column budget the player's waveform is fetched at before its bar has
-/// ever been measured. Small next to the lane's `VIEW_COLUMNS`: the window is
-/// a utility box, never a whole zoomable timeline.
+/// ever been measured.
 const PLAYER_VIEW_COLUMNS: f64 = 512.0;
+
+/// How much either side of the visible stretch is fetched with it, as a share
+/// of that stretch, so a short scroll draws from what is already held.
+const PLAYER_VIEW_MARGIN: f64 = 0.5;
+
+/// How much one press of a zoom button multiplies or divides the zoom by.
+const ZOOM_STEP: f64 = 2.0;
+
+/// How far the wheel turns, in pixels of `deltaY`, to double or halve the
+/// zoom -- small enough that a trackpad pinch, which sends many small deltas,
+/// zooms smoothly rather than in doublings.
+const WHEEL_PER_DOUBLING: f64 = 200.0;
+
+/// The deepest zoom whatever the take: past this the bar would be wider than
+/// browsers reliably lay out.
+const MAX_ZOOM: f64 = 8192.0;
+
+/// The widest the zoomed track may be laid out, in CSS pixels.
+const MAX_TRACK_PX: f64 = 8_000_000.0;
+
+/// The fewest recording frames the deepest zoom leaves each device pixel: the
+/// finest peak bucket spread over four pixels, drawn as flat steps.
+const FINEST_FRAMES_PER_COLUMN: f64 = api::PEAK_BUCKET as f64 / 4.0;
+
+/// What the player's waveform is told by its own controls and scroll box.
+pub(crate) enum WaveMsg {
+    /// Multiply the zoom by `factor`, holding still the point `anchor` of the
+    /// way across the bar, or the playhead (else the middle) when `None`.
+    Zoom { factor: f64, anchor: Option<f64> },
+    /// Back to the whole take.
+    Fit,
+    /// The scroll box moved; read where to.
+    Scrolled,
+    /// Keep the playhead in view again, as a seek from the bar asks.
+    Follow,
+}
 
 /// What the open player's waveform has asked for and been given, kept apart
 /// from a lane's own per-`(snippet, part)` maps. At most one player is ever
@@ -40,6 +78,25 @@ pub(super) struct PlayerWaveform {
     retried: u32,
     operation_revision: u64,
     bar: NodeRef,
+    scroller: NodeRef,
+    track: NodeRef,
+    /// How many times the bar's width the take is drawn at; `1.0` (or the
+    /// default `0.0`) is the whole take.
+    zoom: f64,
+    /// Where the bar's left edge sits, as a fraction of the take.
+    start: f64,
+    /// Whether the scroll box was moved away from the playhead, which stops
+    /// it being paged along until the playhead is back in view or a seek from
+    /// the bar asks for it.
+    unfollowed: bool,
+    /// Whether `start` or `zoom` moved on the view's own account and the
+    /// scroll box has yet to be put there. Only then is it put there: the
+    /// box otherwise leads, and a render landing between a scroll and its
+    /// event must not put it back.
+    moved: bool,
+    /// The scroll box's width when it was last put where the view says; a
+    /// resize changes it, and the box has to be put there again.
+    laid_out: i32,
 }
 
 impl fmt::Debug for PlayerWaveform {
@@ -51,8 +108,82 @@ impl fmt::Debug for PlayerWaveform {
             .field("asking_since", &self.asking_since)
             .field("drawn", &self.drawn)
             .field("retried", &self.retried)
+            .field("zoom", &self.zoom)
+            .field("start", &self.start)
+            .field("unfollowed", &self.unfollowed)
             .finish()
     }
+}
+
+impl PlayerWaveform {
+    fn zoom(&self) -> f64 {
+        self.zoom.max(1.0)
+    }
+
+    /// How much of the take the bar shows, as a fraction of it.
+    fn span(&self) -> f64 {
+        1.0 / self.zoom()
+    }
+
+    fn shows(&self, at: f64) -> bool {
+        at >= self.start && at <= self.start + self.span()
+    }
+
+    fn clamp_start(&mut self) {
+        self.start = self.start.clamp(0.0, (1.0 - self.span()).max(0.0));
+    }
+
+    /// The recording frames the bar shows.
+    fn visible(&self, frames: u64) -> Range<u64> {
+        let whole = frames as f64;
+        let start = ((self.start * whole).floor() as u64).min(frames);
+        let end = (((self.start + self.span()) * whole).ceil() as u64).clamp(start, frames);
+        start..end
+    }
+
+    /// Page the view along to `head` (a fraction of the take) unless the
+    /// scroll box was moved away from it, the way a lane follows its
+    /// playhead.
+    fn follow(&mut self, head: f64) {
+        if self.unfollowed || self.zoom() <= 1.0 {
+            return;
+        }
+
+        let span = self.span();
+        let padding = follow_padding_fraction(css_width(&self.bar)) * span;
+
+        if let Some(start) = follow_target(self.start, span, padding, head) {
+            self.start = start;
+            self.clamp_start();
+            self.moved = true;
+        }
+    }
+}
+
+/// The deepest zoom worth offering for a take this long in a bar this wide.
+fn max_zoom(frames: u64, columns: f64, width: f64) -> f64 {
+    let finest = frames as f64 / (columns.max(1.0) * FINEST_FRAMES_PER_COLUMN);
+    let widest = if width > 0.0 {
+        MAX_TRACK_PX / width
+    } else {
+        MAX_ZOOM
+    };
+    finest.min(widest).min(MAX_ZOOM).max(1.0)
+}
+
+/// A wheel turn's `deltaY` in pixels, whatever unit the browser gave it in.
+fn wheel_pixels(event: &WheelEvent, page: f64) -> f64 {
+    match event.delta_mode() {
+        WheelEvent::DOM_DELTA_LINE => event.delta_y() * 16.0,
+        WheelEvent::DOM_DELTA_PAGE => event.delta_y() * page.max(1.0),
+        _ => event.delta_y(),
+    }
+}
+
+fn css_width(bar: &NodeRef) -> f64 {
+    bar.cast::<web_sys::Element>()
+        .map(|element| element.get_bounding_client_rect().width())
+        .unwrap_or_default()
 }
 
 /// The bucket size that fits this take's current length into `columns`
@@ -68,16 +199,63 @@ fn player_bucket(frames: u64, columns: f64) -> u32 {
 /// The player waveform bar's own on-screen width, in device pixels -- the
 /// column budget its peak request is chosen at.
 fn player_columns(bar: &NodeRef) -> f64 {
-    bar.cast::<web_sys::Element>()
-        .map(|element| element.get_bounding_client_rect().width())
+    Some(css_width(bar))
         .filter(|&width| width > 0.0)
         .map(|width| width * crate::ui::device_pixel_ratio())
         .unwrap_or(PLAYER_VIEW_COLUMNS)
 }
 
+/// What the player's view wants fetched: the visible stretch and a margin
+/// either side of it, at a bucket chosen for the bar's width. What is already
+/// drawn is kept while it still covers the view at that bucket, so a scroll
+/// inside the margin asks for nothing, and a window that reached the end of a
+/// growing take grows with it so `continues` carries it on.
+fn player_ask(
+    waveform: &PlayerWaveform,
+    recording_id: api::RecordingId,
+    frames: u64,
+    columns: f64,
+) -> Ask {
+    let visible = waveform.visible(frames);
+    let shown = visible.end.saturating_sub(visible.start).max(1);
+    let bucket = player_bucket(shown, columns);
+    let stride = u64::from(bucket.max(1));
+
+    if let Some(drawn) = waveform.drawn
+        && drawn.recording_id == recording_id
+        && drawn.bucket == bucket
+        && u64::from(drawn.from) * stride <= visible.start
+    {
+        if u64::from(drawn.to) >= drawn.len.div_ceil(stride) {
+            return Ask {
+                len: frames,
+                to: frames.div_ceil(stride).min(u64::from(u32::MAX)) as u32,
+                ..drawn
+            };
+        }
+
+        if u64::from(drawn.to) * stride >= visible.end {
+            return drawn;
+        }
+    }
+
+    let margin = (shown as f64 * PLAYER_VIEW_MARGIN) as u64;
+    let near = visible.start.saturating_sub(margin);
+    let far = visible.end.saturating_add(margin).min(frames);
+
+    Ask {
+        recording_id,
+        offset: 0,
+        len: frames,
+        bucket,
+        from: (near / stride).min(u64::from(u32::MAX)) as u32,
+        to: far.div_ceil(stride).min(u64::from(u32::MAX)) as u32,
+    }
+}
+
 impl WindowManager {
-    /// Ask for the part of the open player's waveform this copy has not got.
-    /// Drives through `Global::snippet_peaks` -- the same request, the same
+    /// Page the open player's view along to its playhead, then ask for the
+    /// part of the view's waveform this copy has not got. Drives through `Global::snippet_peaks` -- the same request, the same
     /// `continues`/`continuation_from` cadence, and the same
     /// `ASKING_TIMEOUT_MS` give-up as a lane's own `want_peaks` -- so a lost
     /// response here cannot wedge the player the way it once could a lane.
@@ -88,11 +266,11 @@ impl WindowManager {
             return;
         };
 
-        let Some(frames) = player
+        let Some((frames, position)) = player
             .state
             .as_ref()
-            .map(|state| state.frames)
-            .filter(|&frames| frames > 0)
+            .map(|state| (state.frames, state.position))
+            .filter(|&(frames, _)| frames > 0)
         else {
             return;
         };
@@ -109,22 +287,16 @@ impl WindowManager {
             PlayerItem::Recording(_) => SnippetId::EMPTY,
         };
 
-        let bucket = player_bucket(frames, player_columns(&player.waveform.bar));
-        let ask = Ask {
-            recording_id,
-            offset: 0,
-            len: frames,
-            bucket,
-            from: 0,
-            to: frames
-                .div_ceil(u64::from(bucket.max(1)))
-                .min(u64::from(u32::MAX)) as u32,
-        };
+        let columns = player_columns(&player.waveform.bar);
 
         let Some(player) = &mut self.player else {
             return;
         };
         let waveform = &mut player.waveform;
+
+        waveform.follow(position.min(frames) as f64 / frames as f64);
+
+        let ask = player_ask(waveform, recording_id, frames, columns);
         let revision = self.global.recording_operations_revision();
         if waveform.operation_revision != revision {
             waveform.operation_revision = revision;
@@ -187,6 +359,124 @@ impl WindowManager {
         player.waveform.asking = Some(request);
         player.waveform.asking_since = now_ms();
         player.waveform.drawn = Some(ask);
+    }
+
+    /// Answer the player waveform's own controls and scroll box.
+    pub(super) fn player_wave(&mut self, ctx: &Context<Self>, msg: WaveMsg) -> bool {
+        let Some(player) = &mut self.player else {
+            return false;
+        };
+
+        let Some((frames, position)) = player
+            .state
+            .as_ref()
+            .map(|state| (state.frames, state.position))
+            .filter(|&(frames, _)| frames > 0)
+        else {
+            return false;
+        };
+
+        let waveform = &mut player.waveform;
+        let head = position.min(frames) as f64 / frames as f64;
+
+        match msg {
+            WaveMsg::Zoom { factor, anchor } => {
+                let most = max_zoom(
+                    frames,
+                    player_columns(&waveform.bar),
+                    css_width(&waveform.bar),
+                );
+                let was = waveform.zoom();
+                let zoom = (was * factor).clamp(1.0, most.max(was));
+
+                if zoom == was {
+                    return false;
+                }
+
+                let anchor = anchor.unwrap_or_else(|| {
+                    if !waveform.unfollowed && waveform.shows(head) {
+                        (head - waveform.start) * was
+                    } else {
+                        0.5
+                    }
+                });
+
+                let point = waveform.start + anchor / was;
+                waveform.zoom = zoom;
+                waveform.start = point - anchor / zoom;
+                waveform.clamp_start();
+                waveform.unfollowed = !waveform.shows(head);
+                waveform.moved = true;
+            }
+            WaveMsg::Fit => {
+                if waveform.zoom() <= 1.0 {
+                    return false;
+                }
+
+                waveform.zoom = 1.0;
+                waveform.start = 0.0;
+                waveform.unfollowed = false;
+                waveform.moved = true;
+            }
+            WaveMsg::Scrolled => {
+                let Some(scroller) = waveform.scroller.cast::<web_sys::Element>() else {
+                    return false;
+                };
+
+                let width = f64::from(scroller.scroll_width());
+
+                if width <= 0.0 {
+                    return false;
+                }
+
+                let left = f64::from(scroller.scroll_left());
+
+                if (left - waveform.start * width).abs() < 1.0 {
+                    return false;
+                }
+
+                waveform.start = left / width;
+                waveform.clamp_start();
+                waveform.unfollowed = !waveform.shows(head);
+            }
+            WaveMsg::Follow => {
+                waveform.unfollowed = false;
+                return false;
+            }
+        }
+
+        self.want_player_peaks(ctx);
+        true
+    }
+
+    /// Put the scroll box where the view moved to after a render has laid
+    /// out the track at its zoomed width. The scroll this sets comes back as
+    /// a `Scrolled` that already matches the view, so it changes nothing.
+    pub(super) fn settle_player_scroll(&mut self) {
+        let Some(player) = &mut self.player else {
+            return;
+        };
+
+        let waveform = &mut player.waveform;
+
+        let Some(scroller) = waveform.scroller.cast::<web_sys::Element>() else {
+            return;
+        };
+
+        let laid_out = scroller.scroll_width();
+
+        if !waveform.moved && waveform.laid_out == laid_out {
+            return;
+        }
+
+        waveform.moved = false;
+        waveform.laid_out = laid_out;
+
+        let target = (waveform.start * f64::from(laid_out)).round();
+
+        if (f64::from(scroller.scroll_left()) - target).abs() >= 1.0 {
+            scroller.set_scroll_left(target as i32);
+        }
     }
 
     /// Take one answer about the open player's waveform, unless it is a late
@@ -280,42 +570,69 @@ impl WindowManager {
         let position = state.position;
         let step = u64::from(state.rate).saturating_mul(5);
 
-        let bar = player.waveform.bar.clone();
+        let waveform = &player.waveform;
+        let zoom = waveform.zoom();
+        let visible = waveform.visible(frames);
+        let span = visible.end.saturating_sub(visible.start).max(1);
+
+        let bar = waveform.bar.clone();
+        let track = waveform.track.clone();
+
+        let seek = move |fraction: f64| {
+            let frame = (fraction * frames as f64).round().min(frames as f64) as u64;
+            vec![
+                Msg::PlayerWave(WaveMsg::Follow),
+                Msg::PlayerControl(api::TakePlayerCommand::Seek(frame)),
+            ]
+        };
 
         let onpointerdown = {
-            let bar = bar.clone();
+            let track = track.clone();
 
             ctx.link().batch_callback(move |e: PointerEvent| {
                 e.stop_propagation();
 
-                if let Some(element) = bar.cast::<web_sys::Element>() {
+                if let Some(element) = track.cast::<web_sys::Element>() {
                     let _ = element.set_pointer_capture(e.pointer_id());
                 }
 
-                fraction_of(&bar, &e).map(|fraction| {
-                    let frame = (fraction * frames as f64).round().min(frames as f64) as u64;
-                    Msg::PlayerControl(api::TakePlayerCommand::Seek(frame))
-                })
+                fraction_of(&track, &e).map(seek).unwrap_or_default()
             })
         };
 
         let onpointermove = ctx.link().batch_callback(move |e: PointerEvent| {
             if e.buttons() == 0 {
-                return None;
+                return Vec::new();
             }
 
             e.stop_propagation();
 
-            fraction_of(&bar, &e).map(|fraction| {
-                let frame = (fraction * frames as f64).round().min(frames as f64) as u64;
-                Msg::PlayerControl(api::TakePlayerCommand::Seek(frame))
-            })
+            fraction_of(&track, &e).map(seek).unwrap_or_default()
+        });
+
+        let onwheel = ctx.link().batch_callback(move |e: WheelEvent| {
+            if !e.ctrl_key() {
+                return None;
+            }
+
+            e.prevent_default();
+
+            let delta = wheel_pixels(&e, css_width(&bar));
+
+            if delta == 0.0 {
+                return None;
+            }
+
+            Some(Msg::PlayerWave(WaveMsg::Zoom {
+                factor: (-delta / WHEEL_PER_DOUBLING).exp2(),
+                anchor: fraction_of(&bar, &e),
+            }))
         });
 
         html! {
             <span
-                ref={player.waveform.bar.clone()}
-                class="tracks-take-player-waveform"
+                ref={waveform.bar.clone()}
+                class={classes!("tracks-take-player-waveform", (zoom > 1.0).then_some("zoomed"))}
                 data-test="take-player-waveform"
                 role="slider"
                 tabindex="0"
@@ -326,36 +643,112 @@ impl WindowManager {
                 aria-valuetext={super::timecode(position as f64 / f64::from(state.rate.max(1)))}
                 aria-busy={seeking.to_string()}
                 onkeydown={ctx.link().batch_callback(move |event: web_sys::KeyboardEvent| {
-                    let frame = match event.key().as_str() {
-                        "ArrowRight" => position.saturating_add(step).min(frames),
-                        "ArrowLeft" => position.saturating_sub(step),
-                        "Home" => 0,
-                        "End" => frames,
-                        _ => return None,
+                    let zoom = |factor| Msg::PlayerWave(WaveMsg::Zoom { factor, anchor: None });
+                    let msgs = match event.key().as_str() {
+                        "+" | "=" => vec![zoom(ZOOM_STEP)],
+                        "-" => vec![zoom(1.0 / ZOOM_STEP)],
+                        key => {
+                            let frame = match key {
+                                "ArrowRight" => position.saturating_add(step).min(frames),
+                                "ArrowLeft" => position.saturating_sub(step),
+                                "Home" => 0,
+                                "End" => frames,
+                                _ => return Vec::new(),
+                            };
+                            vec![
+                                Msg::PlayerWave(WaveMsg::Follow),
+                                Msg::PlayerControl(api::TakePlayerCommand::Seek(frame)),
+                            ]
+                        }
                     };
                     event.prevent_default();
                     event.stop_propagation();
-                    Some(Msg::PlayerControl(api::TakePlayerCommand::Seek(frame)))
+                    msgs
                 })}
-                {onpointerdown}
-                {onpointermove}
+                {onwheel}
             >
-                <Waveform
-                    peaks={player.waveform.peaks.clone()}
-                    offset={0}
-                    len={frames}
-                    visible={0..frames}
-                    span={frames}
-                    viewport={0.0} />
                 <span
-                    class="tracks-take-player-head"
-                    data-test="take-player-head"
-                    style={format!("left: {played:.4}%")}
-                />
+                    ref={waveform.scroller.clone()}
+                    class="tracks-take-player-scroll"
+                    data-test="take-player-scroll"
+                    onscroll={ctx.link().callback(|_: web_sys::Event| Msg::PlayerWave(WaveMsg::Scrolled))}
+                >
+                    <span
+                        ref={waveform.track.clone()}
+                        class="tracks-take-player-track"
+                        data-test="take-player-track"
+                        style={format!("width: {:.4}%", zoom * 100.0)}
+                        {onpointerdown}
+                        {onpointermove}
+                    >
+                        <Waveform
+                            peaks={waveform.peaks.clone()}
+                            offset={0}
+                            len={frames}
+                            {visible}
+                            {span}
+                            viewport={0.0} />
+                        <span
+                            class="tracks-take-player-head"
+                            data-test="take-player-head"
+                            style={format!("left: {played:.4}%")}
+                        />
+                    </span>
+                </span>
                 if seeking {
                     <span class="player-seeking" role="status" aria-label={self.l10n.text("loading")}><icon name="arrow-path" class="action-spinner" /></span>
                 }
             </span>
+        }
+    }
+
+    /// The buttons that zoom the player's waveform in, out, and back to the
+    /// whole take; unavailable until there is a waveform to zoom.
+    pub(super) fn player_zoom_view(&self, ctx: &Context<Self>) -> Html {
+        let Some(player) = &self.player else {
+            return Html::default();
+        };
+
+        let frames = player.state.as_ref().map_or(0, |state| state.frames);
+        let waveform = &player.waveform;
+        let zoom = waveform.zoom();
+        let most = max_zoom(
+            frames,
+            player_columns(&waveform.bar),
+            css_width(&waveform.bar),
+        );
+
+        let ready = frames > 0;
+        let can_out = ready && zoom > 1.0;
+        let can_in = ready && zoom < most;
+
+        let button = |name: &'static str,
+                      label: &'static str,
+                      test: &'static str,
+                      on: bool,
+                      msg: fn() -> WaveMsg| {
+            let label = self.l10n.text(label);
+            html! {
+                <button
+                    type="button"
+                    class={classes!("btn", (!on).then_some("disabled"))}
+                    disabled={!on}
+                    title={label.clone()}
+                    aria-label={label}
+                    data-test={test}
+                    onclick={ctx.link().callback(move |_: web_sys::MouseEvent| Msg::PlayerWave(msg()))}
+                >
+                    <icon {name} />
+                </button>
+            }
+        };
+
+        html! {
+            <div class="player-zoom" role="group" aria-label={self.l10n.text("player-zoom")}>
+                {button("magnifying-glass-minus", "player-zoom-out", "take-player-zoom-out", can_out, || WaveMsg::Zoom { factor: 1.0 / ZOOM_STEP, anchor: None })}
+                {button("magnifying-glass-plus", "player-zoom-in", "take-player-zoom-in", can_in, || WaveMsg::Zoom { factor: ZOOM_STEP, anchor: None })}
+                {button("arrows-pointing-in", "player-zoom-fit", "take-player-zoom-fit", can_out, || WaveMsg::Fit)}
+            </div>
         }
     }
 

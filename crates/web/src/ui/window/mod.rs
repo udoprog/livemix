@@ -1033,6 +1033,7 @@ pub(crate) enum Msg {
     PlayerControlled(u64, u64, api::TakePlayerResponse),
     PlayerRetry,
     PlayerPeaks(u64, Option<PeaksTail>),
+    PlayerWave(player_waveform::WaveMsg),
     PlaylistLoad(PlayerItem),
     PlaylistAddLoaded,
     PlaylistRemove(PlayerItem),
@@ -2303,6 +2304,7 @@ impl Component for WindowManager {
     fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
         self.fit_tabs(ctx);
         self.refocus_playlist_row();
+        self.settle_player_scroll();
 
         self.row_size
             .measure(&self.row_ref, ctx.link().callback(Msg::WorkspaceResized));
@@ -3268,6 +3270,7 @@ impl Component for WindowManager {
                 }
             }
             Msg::PlayerPeaks(token, tail) => self.apply_player_peaks(ctx, token, tail),
+            Msg::PlayerWave(msg) => self.player_wave(ctx, msg),
             Msg::PlaylistLoad(item) => self.load_from_playlist(ctx, item),
             Msg::PlaylistAddLoaded => {
                 let Some(item) = self.player.as_ref().map(|player| player.item) else {

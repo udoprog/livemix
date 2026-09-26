@@ -692,7 +692,7 @@ impl Tracks {
 /// travel room between the two padded edges. `ruler_width` of `0.0` -- before
 /// the ruler has ever reported its measured width -- falls back to the plain
 /// default.
-fn follow_padding_fraction(ruler_width: f64) -> f64 {
+pub(crate) fn follow_padding_fraction(ruler_width: f64) -> f64 {
     if ruler_width <= 0.0 {
         return FOLLOW_PADDING;
     }
@@ -712,7 +712,7 @@ fn follow_padding_fraction(ruler_width: f64) -> f64 {
 /// pages as far as it can in that direction: the playhead lands just inside
 /// the padding on the edge it came from, clamped so the view never starts
 /// before timeline zero.
-fn follow_target(start: f64, span: f64, padding: f64, playhead: f64) -> Option<f64> {
+pub(crate) fn follow_target(start: f64, span: f64, padding: f64, playhead: f64) -> Option<f64> {
     let next = if playhead > start + span - padding {
         playhead - padding
     } else if playhead < start + padding {

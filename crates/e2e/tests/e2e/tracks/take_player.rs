@@ -611,6 +611,192 @@ pub async fn a_takes_menu_player_draws_a_waveform_you_can_scrub(
     Ok(())
 }
 
+/// The recording frames the player's waveform canvas is drawn over.
+async fn player_view(driver: &TestDriver) -> Result<(u64, u64)> {
+    let wave = driver.find_one_by(TAKE_PLAYER_WAVE_DRAWN).await?;
+    let start = wave.attr("data-visible-start").await?.parse()?;
+    let end = wave.attr("data-visible-end").await?.parse()?;
+    Ok((start, end))
+}
+
+async fn player_bucket(driver: &TestDriver) -> Result<u32> {
+    let wave = driver.find_one_by(TAKE_PLAYER_WAVE_DRAWN).await?;
+    Ok(wave.attr("data-peak-bucket").await?.parse()?)
+}
+
+async fn player_elapsed(driver: &TestDriver) -> Result<f64> {
+    let text = driver
+        .find_one_by(TAKE_PLAYER_POSITION)
+        .await?
+        .text()
+        .await?;
+    elapsed_seconds(&text)
+}
+
+fn color_distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| (a - b).powi(2))
+        .sum::<f64>()
+        .sqrt()
+}
+
+/// **The player's waveform zooms in and out, scrolls when zoomed, and a press
+/// on it still seeks to what is under the pointer; its playhead stands apart
+/// from both the wave and the empty bar.** Zooming in has to fetch finer peaks
+/// for the view rather than stretch the whole take's, and a seek from the
+/// keyboard brings a view that was scrolled away back to the playhead.
+#[tracing::instrument(skip_all)]
+pub async fn the_take_players_waveform_zooms_scrolls_and_seeks_while_zoomed(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TAKE_RATE: u32 = 48_000;
+    const FRAMES: u64 = TAKE_RATE as u64 * 20;
+    const HEAD: &str = "[data-test='take-player-head']";
+    const TRACK: &str = "[data-test='take-player-track']";
+    const ZOOM_IN: &str = "[data-test='take-player-zoom-in']";
+    const ZOOM_OUT: &str = "[data-test='take-player-zoom-out']";
+    const ZOOM_FIT: &str = "[data-test='take-player-zoom-fit']";
+    const SETTINGS_WINDOW: &str = "[data-window='settings']";
+    const SETTINGS_CLOSE: &str = "[data-window='settings'] [data-test='window-close']";
+
+    ensure_take_plays(TAKE_RATE)?;
+    import_take_at(driver, session, TAKE_RATE, FRAMES as u32).await?;
+
+    driver.find_one_by(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(TAKE_PLAYER_WAVE_DRAWN, 1).await?;
+
+    for theme in ["dark", "light"] {
+        driver.open_window("toolbar-settings").await?;
+        driver
+            .choose("settings-tab", crate::settings::APPEARANCE_PAGE)
+            .await?;
+        driver.choose("theme", theme).await?;
+        driver
+            .wait_until("the chosen theme to apply", async || {
+                Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
+            })
+            .await?;
+        driver.press_nth(SETTINGS_CLOSE, 0).await?;
+        driver.wait_count(SETTINGS_WINDOW, 0).await?;
+
+        let head = driver.find_one_by(HEAD).await?;
+        let wave = driver.find_one_by(TAKE_PLAYER_WAVE_DRAWN).await?;
+        let bar = driver.find_one_by(TAKE_PLAYER_WAVEFORM).await?;
+        let ink = driver.painted(&head, "background-color").await?;
+        let fill = driver.painted(&wave, "--wave-fill").await?;
+        let ground = driver.painted(&bar, "background-color").await?;
+
+        ensure!(
+            color_distance(ink, fill) > 120.0 && color_distance(ink, ground) > 120.0,
+            "in the {theme} theme the playhead {ink:?} does not stand out from \
+             the wave {fill:?} and the bar {ground:?}"
+        );
+    }
+
+    let bar = driver.find_one_by(TAKE_PLAYER_WAVEFORM).await?;
+
+    driver.wait_count(TAKE_PLAYER_STOP, 1).await?;
+    driver.find_one_by(TAKE_PLAYER_STOP).await?.click().await?;
+    driver.wait_count(TAKE_PLAYER_STOP, 0).await?;
+
+    ensure!(player_view(driver).await? == (0, FRAMES));
+    ensure!(driver.find_one_by(ZOOM_OUT).await?.disabled().await?);
+    let coarse = player_bucket(driver).await?;
+
+    driver.find_one_by(ZOOM_IN).await?.click().await?;
+    driver.find_one_by(ZOOM_IN).await?.click().await?;
+
+    driver
+        .wait_until("two zoom-ins to show a quarter of the take", async || {
+            let (start, end) = player_view(driver).await?;
+            Ok((end - start).abs_diff(FRAMES / 4) <= 2)
+        })
+        .await?;
+
+    driver
+        .wait_until("the zoomed view to be drawn from finer peaks", async || {
+            Ok(player_bucket(driver).await? < coarse)
+        })
+        .await?;
+
+    let track = driver.find_one_by(TRACK).await?;
+    let wide = track.rect().await?.width / bar.rect().await?.width;
+    ensure!(
+        (wide - 4.0).abs() < 0.1,
+        "the zoomed track is {wide}x the bar, not 4x"
+    );
+
+    driver.scroll_to_far_end(&track).await?;
+
+    driver
+        .wait_until("scrolling to show the end of the take", async || {
+            Ok(player_view(driver).await?.1 == FRAMES)
+        })
+        .await?;
+
+    let (start, end) = player_view(driver).await?;
+    let width = bar.rect().await?.width;
+    bar.click_by(-(width * 0.4) as i64, 0).await?;
+
+    let expected = (start as f64 + (end - start) as f64 * 0.1) / f64::from(TAKE_RATE);
+
+    driver
+        .wait_until(
+            "a press on the zoomed bar to seek under the pointer",
+            async || Ok((player_elapsed(driver).await? - expected).abs() < 0.3),
+        )
+        .await?;
+
+    ensure!(
+        player_view(driver).await? == (start, end),
+        "seeking inside the view moved it"
+    );
+
+    driver.press_key_on(TAKE_PLAYER_WAVEFORM, "Home").await?;
+
+    driver
+        .wait_until(
+            "a seek to the start to bring the view back with it",
+            async || Ok(player_elapsed(driver).await? < 0.1 && player_view(driver).await?.0 == 0),
+        )
+        .await?;
+
+    ensure!(driver.wheel_over(&bar, 0.0, 400.0, true).await?);
+
+    driver
+        .wait_until(
+            "a ctrl+wheel down to zoom back out to the whole take",
+            async || Ok(player_view(driver).await? == (0, FRAMES)),
+        )
+        .await?;
+
+    ensure!(driver.wheel_over(&bar, 0.0, -400.0, true).await?);
+
+    driver
+        .wait_until("a ctrl+wheel up to zoom in", async || {
+            let (start, end) = player_view(driver).await?;
+            Ok(end - start < FRAMES / 2)
+        })
+        .await?;
+
+    driver.find_one_by(ZOOM_FIT).await?.click().await?;
+
+    driver
+        .wait_until("the fit button to show the whole take", async || {
+            Ok(player_view(driver).await? == (0, FRAMES))
+        })
+        .await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    close_player(driver).await?;
+
+    Ok(())
+}
+
 /// **Picking a different bus in the open player moves it there, and the
 /// choice outlives that one player.** Closing it and opening it again --
 /// same take, in this case, since the point is the player's own memory and
