@@ -1972,6 +1972,102 @@ pub async fn the_take_players_playlist_is_reordered_from_the_keyboard(
     Ok(())
 }
 
+/// **Previous and Next skip along the playlist.** Both stay in place but out of
+/// play while the loaded take is not on the playlist; on its first row only
+/// Next works, on its last only Previous, and each loads its neighbour.
+#[tracing::instrument(skip_all)]
+pub async fn the_take_player_skips_to_the_previous_and_next_playlist_row(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TAKE_ADD: &str = "[data-test='take-add-to-playlist']";
+    const ROW: &str = "[data-test='take-playlist-row']";
+    const PREVIOUS: &str = "[data-test='take-player-previous']";
+    const NEXT: &str = "[data-test='take-player-next']";
+
+    const TAKE_RATE: u32 = 48_000;
+    ensure_take_plays(TAKE_RATE)?;
+
+    driver.set_window_size(1600, 900).await?;
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 3).await?;
+
+    let second = session.write_wav("second.wav", TAKE_RATE, TAKE_RATE * 3)?;
+    export_import(driver, &second, 2).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.open_window("toolbar-player").await?;
+
+    driver.find_first(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PLAY, 1).await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+    driver.wait_count(PREVIOUS, 1).await?;
+
+    let skips = async || -> Result<(bool, bool)> {
+        Ok((
+            driver.find_one_by(PREVIOUS).await?.enabled().await?,
+            driver.find_one_by(NEXT).await?.enabled().await?,
+        ))
+    };
+
+    ensure!(
+        skips().await? == (false, false),
+        "a take off the playlist can skip: {:?}",
+        skips().await?
+    );
+
+    for at in 0..2 {
+        let takes = driver.find_all(By::Css(TAKE)).await?;
+        takes.get(at).context("a take")?.context_click().await?;
+        driver.find_one_by(TAKE_ADD).await?.click().await?;
+        driver.wait_count(ROW, at + 1).await?;
+    }
+
+    let mut files = Vec::new();
+
+    for row in driver.find_all(By::Css(ROW)).await? {
+        files.push(row.attr("data-file").await?);
+    }
+
+    let [first, last] = files.as_slice() else {
+        bail!("the playlist holds {files:?}, not two rows");
+    };
+
+    ensure!(
+        player_loaded(driver).await?.0 == *first,
+        "the loaded take is not the playlist's first row"
+    );
+
+    driver
+        .wait_until("only Next to work on the first row", async || {
+            Ok(skips().await? == (false, true))
+        })
+        .await?;
+
+    driver.find_one_by(NEXT).await?.click().await?;
+    driver
+        .wait_until("Next to load and play the last row", async || {
+            Ok(player_loaded(driver).await? == (last.clone(), true))
+        })
+        .await?;
+
+    driver
+        .wait_until("only Previous to work on the last row", async || {
+            Ok(skips().await? == (true, false))
+        })
+        .await?;
+
+    driver.find_one_by(PREVIOUS).await?.click().await?;
+    driver
+        .wait_until("Previous to load and play the first row", async || {
+            Ok(player_loaded(driver).await? == (first.clone(), true))
+        })
+        .await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    Ok(())
+}
+
 /// **A recording in the library plays in the take player even when no track
 /// uses it any more**, landing on a bus of its own accord, naming itself by
 /// its library name, drawing its waveform, and going on the playlist like a

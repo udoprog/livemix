@@ -879,9 +879,27 @@ impl WindowManager {
         let playlist = self.aim_of(WindowKind::Player, |ui| Some(ui.playlist.clone()))?;
         let at = playlist.iter().position(|listed| *listed == item)?;
 
-        playlist[at + 1..].iter().copied().find(|&next| {
-            self.item_file(next).is_some() && self.effective_player_target(next).is_some()
-        })
+        playlist[at + 1..]
+            .iter()
+            .copied()
+            .find(|&next| self.playable(next))
+    }
+
+    /// The last row before `item` on the playlist that can still be played,
+    /// as [`Self::playlist_after`] looks forward.
+    fn playlist_before(&self, item: PlayerItem) -> Option<PlayerItem> {
+        let playlist = self.aim_of(WindowKind::Player, |ui| Some(ui.playlist.clone()))?;
+        let at = playlist.iter().position(|listed| *listed == item)?;
+
+        playlist[..at]
+            .iter()
+            .rev()
+            .copied()
+            .find(|&previous| self.playable(previous))
+    }
+
+    fn playable(&self, item: PlayerItem) -> bool {
+        self.item_file(item).is_some() && self.effective_player_target(item).is_some()
     }
 
     /// The take player's own window body, laid out the way the other windows
@@ -978,6 +996,17 @@ impl WindowManager {
             "player-play"
         });
         let named = label.as_ref().is_some_and(|(name, _)| !name.is_empty());
+        let previous = self.playlist_before(player.item);
+        let next = self.playlist_after(player.item);
+        let skip = |to: Option<PlayerItem>, icon: &'static str, test: &'static str, key: &str| {
+            let off = to.is_none() || loading;
+            let label = self.l10n.text(key);
+            html! {
+                <button type="button" class={classes!("btn", off.then_some("disabled"))} disabled={off} data-test={test} title={label.clone()} aria-label={label} onclick={link.batch_callback(move |_: MouseEvent| to.map(Msg::PlaylistLoad))}>
+                    {player_icon(icon, false)}
+                </button>
+            }
+        };
         html! {
             <div class="player-page">
                 {toolbar}
@@ -996,12 +1025,14 @@ impl WindowManager {
                 </div>
                 {self.player_waveform_view(ctx)}
                 <div class="player-transport">
+                    {skip(previous, "chevron-double-left", "take-player-previous", "tracks-take-player-previous")}
                     <button type="button" class={classes!("btn", (not_ready || pending).then_some("disabled"))} disabled={not_ready || pending} aria-busy={restart_busy.to_string()} data-test="take-player-restart" title={self.l10n.text("tracks-take-player-restart")} aria-label={self.l10n.text("tracks-take-player-restart")} onclick={link.callback(|_: MouseEvent| Msg::PlayerControl(api::TakePlayerCommand::Restart))}>
                         {player_icon("backward", restart_busy)}
                     </button>
                     <button type="button" class={classes!("btn", "btn-primary", "player-toggle", (not_ready || pending).then_some("disabled"))} disabled={not_ready || pending} aria-busy={play_busy.to_string()} aria-pressed={playing.to_string()} aria-label={play_label.clone()} title={play_label} data-test="take-player-play" onclick={link.callback(move |_: MouseEvent| Msg::PlayerControl(command))}>
                         {player_icon(if playing { "pause" } else { "play" }, play_busy)}
                     </button>
+                    {skip(next, "chevron-double-right", "take-player-next", "tracks-take-player-next")}
                     <readout class="player-clock" data-test="take-player-position" title={self.l10n.text("tracks-take-player-position")}>
                         {timecode(elapsed)}<span>{" / "}{timecode(duration)}</span>
                     </readout>

@@ -34,6 +34,7 @@ pub use take_player::{
     changing_the_players_feed_shows_busy_feedback_and_blocks_a_second_change,
     loading_onto_a_silent_destination_shows_busy_feedback_blocks_a_second_click_and_recovers,
     the_take_player_is_moved_resized_and_docked_like_any_window,
+    the_take_player_skips_to_the_previous_and_next_playlist_row,
     the_take_players_playlist_is_added_to_loaded_from_and_removed_from,
     the_take_players_playlist_is_reordered_from_the_keyboard,
     the_take_players_playlist_plays_through_only_when_switched_on,
