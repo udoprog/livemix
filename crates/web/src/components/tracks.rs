@@ -255,6 +255,41 @@ pub(crate) fn boundary_widths(
     mismatch::audio_mismatch(from, to).then_some((from, to))
 }
 
+/// How often, and how many times, to look for a fold choice the settings
+/// window has not drawn yet.
+const FOCUS_FOLD_MS: i32 = 50;
+const FOCUS_FOLD_TRIES: u8 = 20;
+
+/// Bring a track settings window's fold choice for `boundary` into view and
+/// focus its chosen answer. `false` while the window has not drawn it yet.
+fn focus_fold(boundary: Boundary) -> bool {
+    let name = match boundary {
+        Boundary::Take => "take",
+        Boundary::Tap => "tap",
+        Boundary::Feed => "feed",
+    };
+
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return false;
+    };
+
+    let Ok(Some(policy)) = document.query_selector(&format!(
+        "[data-test='track-mismatch-policy'][data-boundary='{name}']"
+    )) else {
+        return false;
+    };
+
+    policy.scroll_into_view_with_bool(false);
+
+    if let Ok(Some(choice)) = policy.query_selector(".active, button")
+        && let Ok(choice) = choice.dyn_into::<web_sys::HtmlElement>()
+    {
+        let _ = choice.focus();
+    }
+
+    true
+}
+
 /// A take being dragged, and where it would land.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Drag {
@@ -1053,6 +1088,8 @@ pub(crate) enum Msg {
     RenameTake(SnippetId, String),
     SetGain(TrackId, f32),
     Configure(TrackId),
+    FixSilent(TrackId, Boundary),
+    FocusFold(Boundary, u8),
     AddOn(TrackTarget),
     SetFold(TrackId, api::Fold),
     ArmRemoveTakes(bool),
@@ -1815,6 +1852,23 @@ impl Component for Tracks {
             Msg::Configure(track_id) => {
                 self.menu_lane = None;
                 self.open_windows.edit(ConfigTarget::Track(track_id));
+                false
+            }
+            Msg::FixSilent(track_id, boundary) => {
+                self.menu_lane = None;
+                self.open_windows.edit(ConfigTarget::Track(track_id));
+                ctx.link().send_message(Msg::FocusFold(boundary, 0));
+                false
+            }
+            Msg::FocusFold(boundary, tries) => {
+                if !focus_fold(boundary) && tries < FOCUS_FOLD_TRIES {
+                    crate::ui::later(
+                        FOCUS_FOLD_MS,
+                        ctx.link()
+                            .callback(move |()| Msg::FocusFold(boundary, tries + 1)),
+                    );
+                }
+
                 false
             }
             Msg::CarryLane(source) => {

@@ -390,11 +390,12 @@ impl Tracks {
                     onpointerup={presses.release_head.clone()}
                     onkeydown={presses.keys.clone()}
                 >
-                    <column class="tracks-title">
+                    <row class="tracks-title center">
                         <span class="tracks-name" data-test="lane-name">
                             {self.lane_name(track)}
                         </span>
-                    </column>
+                        {self.silent_mark(ctx, track)}
+                    </row>
                     {self.track_controls(ctx, track, room.stacked)}
                     {self.lane_menu(ctx, track, room)}
                     <span
@@ -523,6 +524,58 @@ impl Tracks {
     }
 
     /// What a lane's own menu offers.
+    /// **A track that records or plays nothing because its channel counts do
+    /// not fit and it is set not to fold them.** Pressing the mark opens the
+    /// track's settings at the choice that fixes it.
+    fn silent_mark(&self, ctx: &Context<Self>, track: &Track) -> Html {
+        if track.fold != api::Fold::Refuse {
+            return Html::default();
+        }
+
+        let silent = [Boundary::Tap, Boundary::Feed]
+            .into_iter()
+            .filter_map(|boundary| {
+                let (from, to) = boundary_widths(&self.global, track, boundary)?;
+                Some((boundary, from, to))
+            })
+            .collect::<Vec<_>>();
+
+        let Some(&(first, _, _)) = silent.first() else {
+            return Html::default();
+        };
+
+        let title = silent
+            .iter()
+            .map(|&(boundary, from, to)| {
+                self.l10n.msg(
+                    match boundary {
+                        Boundary::Tap => "tracks-silent-record",
+                        Boundary::Take | Boundary::Feed => "tracks-silent-play",
+                    },
+                    &args([("from", from), ("to", to)]),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let track_id = track.id;
+
+        html! {
+            <button
+                type="button"
+                class="btn lane-silent"
+                data-test="lane-silent"
+                {title}
+                onclick={ctx.link().callback(move |event: MouseEvent| {
+                    event.stop_propagation();
+                    Msg::FixSilent(track_id, first)
+                })}
+            >
+                <icon name="exclamation-triangle" class="lane-silent-icon warning" aria-hidden="true" />
+            </button>
+        }
+    }
+
     fn lane_menu(&self, ctx: &Context<Self>, track: &Track, room: Room) -> Html {
         let Some(aimed) = self.menu_lane.filter(|m| m.at == track.id) else {
             return Html::default();

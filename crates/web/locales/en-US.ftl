@@ -1603,6 +1603,14 @@ tracks-fold-down = Sum channels to fit the narrower destination
 tracks-fold-down-label = Sum down
 tracks-fold-up = Repeat channels to fill the wider destination
 tracks-fold-up-label = Spread across
+tracks-silent-record = Records nothing: the source has { $from ->
+        [1] one channel
+       *[other] { $from } channels
+    } and this track { $to }. Press to choose how to fit them.
+tracks-silent-play = Plays nothing: this track has { $from ->
+        [1] one channel
+       *[other] { $from } channels
+    } and its destination { $to }. Press to choose how to fit them.
 
 # The settings page: where recordings are written.
 tracks-title = Tracks

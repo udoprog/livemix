@@ -323,8 +323,29 @@
     background-color: var(--port-color, transparent);
 }
 
+.btn.lane-silent {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    min-height: 22px;
+    padding: 0;
+    border-radius: $border-radius-md;
+    background: transparent;
+    box-shadow: none;
+
+    &:hover {
+        background: color-mix(in srgb, #{$warning-color} 18%, transparent);
+    }
+}
+
+.lane-silent-icon {
+    width: 14px;
+    height: 14px;
+}
+
 .tracks-name {
     display: block;
+    flex: 1 1 auto;
     width: 100%;
     line-height: 1.2;
     margin: 0;
