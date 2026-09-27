@@ -1,8 +1,111 @@
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+
 use super::*;
 use crate::mixer::testing::{Rig, Target};
-use crate::storage::Memory;
-use crate::tracks::wav;
+use crate::storage::{Memory, Storage};
+use crate::tracks::{Files, wav};
 use api::{Kind, TakePlayerCommand as Command};
+
+/// A whole decoded take, read synchronously so playback tests need no IO
+/// worker. Finished takes are streamed through [`Buffered`] in the app.
+struct Samples {
+    data: Arc<[f32]>,
+    channels: usize,
+}
+
+impl Source for Samples {
+    fn open(&self, _position: u64) -> Box<dyn Frames> {
+        Box::new(Self {
+            data: self.data.clone(),
+            channels: self.channels,
+        })
+    }
+}
+
+impl Frames for Samples {
+    fn read(&mut self, position: u64, out: &mut [f32]) -> ReadResult {
+        let at = usize::try_from(position)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(self.channels)
+            .min(self.data.len());
+        let count = out.len().min(self.data.len() - at) / self.channels * self.channels;
+        out[..count].copy_from_slice(&self.data[at..at + count]);
+        ReadResult {
+            frames: count / self.channels,
+            finished: at + count == self.data.len(),
+        }
+    }
+}
+
+fn decode_whole(
+    storage: &dyn Storage,
+    path: &Path,
+    insertion: api::Insertion,
+) -> Result<Arc<Player>> {
+    let mut reader = crate::tracks::file::incremental::Reader::open(storage, path)?;
+    let mut block = vec![0.0; crate::MAX_BLOCK_FRAMES * api::MAX_CHANNELS];
+    let mut samples = Vec::new();
+    loop {
+        let read = reader.read_available(&mut block, false)?;
+        let channels = usize::from(reader.spec().context("no header")?.channels);
+        samples.extend(
+            block[..read.frames * channels]
+                .iter()
+                .map(|&sample| if sample.is_finite() { sample } else { 0.0 }),
+        );
+        if read.finished {
+            break;
+        }
+        ensure!(read.frames != 0, "completed WAV stopped yielding frames");
+    }
+    let spec = reader.spec().context("no header")?;
+    Player::new(
+        path.display().to_string(),
+        spec.sample_rate,
+        spec.channels as u8,
+        reader.final_frames().context("no final length")?,
+        Arc::new(Samples {
+            data: samples.into(),
+            channels: usize::from(spec.channels),
+        }),
+        insertion,
+    )
+}
+
+fn memory_files(memory: Memory) -> Files {
+    Files {
+        directory: "/takes".into(),
+        peaks_directory: crate::testing::PEAKS.into(),
+        storage: Arc::new(memory),
+    }
+}
+
+fn completed(memory: Memory, path: &str) -> Result<Arc<Player>> {
+    Buffered::completed(
+        memory_files(memory),
+        PathBuf::from(path),
+        api::Insertion::PostFaderEffects,
+    )
+}
+
+/// Render through the streaming source, polling the IO worker between blocks.
+fn drain(player: &Arc<Player>, frames: usize) -> Vec<f32> {
+    let mut playback = player.attach();
+    let mut rendered = Vec::new();
+    for _ in 0..frames + 16 {
+        player.source.poll(&Default::default());
+        let before = player.state(48_000, 0).position;
+        let block = render(&mut playback, 48_000);
+        let read = player.state(48_000, 0).position - before;
+        rendered.extend(&block[..read as usize]);
+        if rendered.len() >= frames {
+            break;
+        }
+    }
+    rendered
+}
 
 fn wav(memory: &Memory, path: &Path, channels: u16, samples: &[f32]) {
     let mut writer = wav::Writer::new(
@@ -29,7 +132,7 @@ fn loaded_at(samples: &[f32], channels: u16, insertion: api::Insertion) -> Arc<P
     let memory = Memory::new();
     let path = Path::new("/takes/player.wav");
     wav(&memory, path, channels, samples);
-    Player::load(&memory, path, insertion).unwrap()
+    decode_whole(&memory, path, insertion).unwrap()
 }
 
 fn render(playback: &mut Playback, rate: u32) -> Vec<f32> {
@@ -443,36 +546,28 @@ fn take_player_eof_cannot_cancel_a_restart_requested_during_the_read() {
 
 #[test]
 fn take_player_load_errors_and_nonfinite_samples_do_not_reach_the_mix() {
+    assert!(completed(Memory::new(), "/takes/missing.wav").is_err());
     let memory = Memory::new();
-    assert!(
-        Player::load(
-            &memory,
-            Path::new("/missing.wav"),
-            api::Insertion::PostFaderEffects
-        )
-        .is_err()
-    );
     memory
-        .write(Path::new("/broken.wav"), b"not a wav")
+        .write(Path::new("/takes/broken.wav"), b"not a wav")
         .unwrap();
-    assert!(
-        Player::load(
-            &memory,
-            Path::new("/broken.wav"),
-            api::Insertion::PostFaderEffects
-        )
-        .is_err()
+    assert!(completed(memory, "/takes/broken.wav").is_err());
+    let memory = Memory::new();
+    wav(
+        &memory,
+        Path::new("/takes/nan.wav"),
+        1,
+        &[f32::NAN, f32::INFINITY, 0.5],
     );
-    let player = loaded(&[f32::NAN, f32::INFINITY, 0.5], 1);
+    let player = completed(memory, "/takes/nan.wav").unwrap();
     player.command(Command::Play);
-    assert_eq!(render(&mut player.attach(), 48_000), [0.0, 0.0, 0.5, 0.0]);
+    assert_eq!(drain(&player, 3), [0.0, 0.0, 0.5]);
 }
 
-/// The path a person actually hits: `Player::load`, not `wav::Reader`
-/// directly. A finished take whose declared data size wrapped past 4 GiB (or
-/// was merely patched down, here, to something a test can hold in memory)
-/// must still load its true, full length rather than stopping wherever the
-/// wrapped 32-bit field says it did.
+/// A finished take whose declared data size wrapped past 4 GiB (or was merely
+/// patched down, here, to something a test can hold in memory) must still
+/// load its true, full length rather than stopping wherever the wrapped
+/// 32-bit field says it did.
 #[test]
 fn take_player_load_recovers_a_wrapped_declared_size() {
     let memory = Memory::new();
@@ -487,19 +582,65 @@ fn take_player_load_recovers_a_wrapped_declared_size() {
     bytes[data_at + 4..data_at + 8].copy_from_slice(&8u32.to_le_bytes());
     memory.write(path, &bytes).unwrap();
 
-    let player = Player::load(&memory, path, api::Insertion::PostFaderEffects).unwrap();
+    let player = completed(memory, "/takes/wrapped.wav").unwrap();
     assert_eq!(
         player.state(48_000, 0).frames,
         samples.len() as u64,
         "wrapped size should not have been trusted"
     );
     player.command(Command::Play);
+    assert_eq!(drain(&player, samples.len()), samples);
+}
+
+/// A finished take streams from the start, knows its length before any audio
+/// is read, and stops by itself at the end.
+#[test]
+fn finished_take_streams_from_the_start_and_stops_at_its_end() {
+    let memory = Memory::new();
+    let samples: Vec<_> = (1..=10).map(|n| n as f32 / 16.0).collect();
+    wav(&memory, Path::new("/takes/done.wav"), 1, &samples);
+    let player = completed(memory, "/takes/done.wav").unwrap();
+    let state = player.state(48_000, 0);
+    assert_eq!(
+        (state.position, state.frames, state.playing),
+        (0, 10, false)
+    );
+    player.command(Command::Play);
+    assert_eq!(drain(&player, 10), samples);
+    let state = player.state(48_000, 0);
+    assert_eq!((state.position, state.playing), (10, false));
+}
+
+/// Restart and seek on a finished take go through the streaming seek, which
+/// waits for the worker and never plays stale read-ahead.
+#[test]
+fn finished_take_restarts_and_seeks_through_the_stream() {
+    let memory = Memory::new();
+    let samples: Vec<_> = (1..=12).map(|n| n as f32 / 16.0).collect();
+    wav(&memory, Path::new("/takes/done.wav"), 1, &samples);
+    let player = completed(memory, "/takes/done.wav").unwrap();
     let mut playback = player.attach();
-    let mut rendered = Vec::new();
-    while rendered.len() < samples.len() {
-        rendered.extend(render(&mut playback, 48_000));
+    let poll = || player.source.poll(&Default::default());
+    poll();
+    player.command(Command::Play);
+    assert_eq!(render(&mut playback, 48_000), samples[..4]);
+    player.command(Command::Seek(8));
+    let mut heard = Vec::new();
+    for _ in 0..4 {
+        poll();
+        heard.extend(render(&mut playback, 48_000));
     }
-    assert_eq!(rendered[..samples.len()], samples);
+    let heard: Vec<_> = heard.into_iter().filter(|&s| s != 0.0).collect();
+    assert_eq!(heard, samples[8..]);
+    assert!(!player.state(48_000, 0).playing);
+    player.command(Command::Restart);
+    let mut heard = Vec::new();
+    for _ in 0..8 {
+        poll();
+        heard.extend(render(&mut playback, 48_000));
+    }
+    let heard: Vec<_> = heard.into_iter().filter(|&s| s != 0.0).collect();
+    assert_eq!(heard, samples);
 }
 
 #[tokio::test]
@@ -645,9 +786,10 @@ fn take_player_sums_with_lane_playback_without_seeking_it() {
     assert_eq!(rig.published(0, 0), [0.75; 4]);
 }
 
-/// Card 37cad26f: measure where `Player::load` spends its time on a take long
-/// enough to matter, against a short one, to tell a fixed per-open cost from
-/// one that grows with the take. Writes a real WAV to disk -- decode speed
+/// Card 37cad26f: measure a take-player load on a take long enough to matter,
+/// against a short one, to tell a fixed per-open cost from one that grows
+/// with the take. The full decode loop is what the load used to wait on
+/// before finished takes streamed (card 332ae0c3). Writes a real WAV to disk -- decode speed
 /// on an in-memory `Cursor` does not reflect a real read -- so needs real
 /// scratch disk and is slow; run it explicitly.
 ///
@@ -718,8 +860,8 @@ fn measuring_take_player_load_time_on_a_long_take() -> Result<()> {
     );
 
     for (label, path) in [("short", &short_path), ("long", &long_path)] {
-        // The same loop `Player::load` runs, staged: the header plus its
-        // first block, against the rest of the drain.
+        // The whole-take decode, staged: the header plus its first block,
+        // against the rest of the drain.
         let total_start = Instant::now();
         let mut reader = incremental::Reader::open(&Disk, path)?;
         let mut block = vec![0.0; crate::MAX_BLOCK_FRAMES * api::MAX_CHANNELS];
@@ -742,10 +884,27 @@ fn measuring_take_player_load_time_on_a_long_take() -> Result<()> {
             total_start.elapsed(),
         );
 
-        // The actual call `load_take_player` awaits, end to end.
+        // The call `load_take_player` awaits, then the first block a cursor
+        // hears once the IO worker has polled it.
         let load_start = Instant::now();
-        Player::load(&Disk, path, api::Insertion::PostFaderEffects)?;
-        eprintln!("{label}: Player::load wall time {:?}", load_start.elapsed());
+        let player = Buffered::completed(
+            Files {
+                directory: dir.path().into(),
+                peaks_directory: crate::testing::PEAKS.into(),
+                storage: Arc::new(Disk),
+            },
+            path.clone(),
+            api::Insertion::PostFaderEffects,
+        )?;
+        let loaded = load_start.elapsed();
+        let mut cursor = player.source.open(0);
+        player.source.poll(&Default::default());
+        let mut out = [0.0; 64];
+        ensure!(cursor.read(0, &mut out).frames > 0, "no audio after a poll");
+        eprintln!(
+            "{label}: Buffered::completed {loaded:?}, first audio {:?}",
+            load_start.elapsed()
+        );
     }
 
     Ok(())

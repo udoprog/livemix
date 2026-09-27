@@ -349,7 +349,7 @@ async fn load_take_player(
                 files, path, id, rate, channels, frames, insertion,
             );
         }
-        crate::tracks::player::Player::load(files.storage(), &path, insertion)
+        crate::tracks::player::Buffered::completed(files, path, insertion)
     })
     .await??;
     shared.attach_take_player(request.target, revision, player)

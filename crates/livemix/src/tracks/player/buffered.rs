@@ -1,11 +1,13 @@
 //! A bounded ring per backend cursor, filled only by the track IO worker.
+//! Plays both takes still recording and finished ones, so a load never waits
+//! on the whole file.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use parking_lot::Mutex;
 
 use super::{Frames, Player, ReadResult, Source};
@@ -18,7 +20,8 @@ mod tests;
 pub(crate) struct Buffered {
     files: Files,
     path: PathBuf,
-    recording: api::RecordingId,
+    /// `None` for a finished take, which is read to its latched final length.
+    recording: Option<api::RecordingId>,
     rate: u32,
     channels: usize,
     frames: AtomicU64,
@@ -44,21 +47,13 @@ impl Buffered {
                 "Recording metadata disagrees with WAV format"
             );
         }
-        let source = Arc::new(Self {
+        let player = Self::player(
             files,
-            path: path.clone(),
-            recording,
-            rate,
-            channels: usize::from(channels),
-            frames: AtomicU64::new(frames),
-            workers: Mutex::new(Vec::new()),
-        });
-        let player = Player::new(
-            path.display().to_string(),
+            path,
+            Some(recording),
             rate,
             channels,
             frames,
-            source,
             insertion,
         )?;
         // Monitoring starts just behind the last published recording head.
@@ -68,6 +63,62 @@ impl Buffered {
             Ordering::Release,
         );
         Ok(player)
+    }
+
+    /// A finished take, on a blocking worker. Only the header is read here;
+    /// the audio streams through each cursor's ring.
+    pub(crate) fn completed(
+        files: Files,
+        path: PathBuf,
+        insertion: api::Insertion,
+    ) -> Result<Arc<Player>> {
+        let mut reader = Reader::open(files.storage(), &path)?;
+        reader.read_available(&mut [], false)?;
+        let spec = reader.spec().context("WAV header is unavailable")?;
+        let channels = u8::try_from(spec.channels)
+            .ok()
+            .filter(|&channels| (1..=api::MAX_CHANNELS).contains(&usize::from(channels)))
+            .context("unsupported player channel count")?;
+        let frames = reader
+            .final_frames()
+            .context("completed WAV has no final length")?;
+        Self::player(
+            files,
+            path,
+            None,
+            spec.sample_rate,
+            channels,
+            frames,
+            insertion,
+        )
+    }
+
+    fn player(
+        files: Files,
+        path: PathBuf,
+        recording: Option<api::RecordingId>,
+        rate: u32,
+        channels: u8,
+        frames: u64,
+        insertion: api::Insertion,
+    ) -> Result<Arc<Player>> {
+        let source = Arc::new(Self {
+            files,
+            path: path.clone(),
+            recording,
+            rate,
+            channels: usize::from(channels),
+            frames: AtomicU64::new(frames),
+            workers: Mutex::new(Vec::new()),
+        });
+        Player::new(
+            path.display().to_string(),
+            rate,
+            channels,
+            frames,
+            source,
+            insertion,
+        )
     }
 }
 
@@ -99,7 +150,7 @@ impl Source for Buffered {
     }
 
     fn poll(&self, active: &HashSet<api::RecordingId>) {
-        let recording = active.contains(&self.recording);
+        let recording = self.recording.is_some_and(|id| active.contains(&id));
         self.workers.lock().retain_mut(|worker| {
             let Some(control) = worker.control.upgrade() else { return false; };
             if !worker.failed {
