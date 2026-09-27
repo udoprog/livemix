@@ -47,14 +47,14 @@ the Import button names the folder new recordings will enter. It takes WAV audio
 and livemix MIDI takes (.lmid), and MIDI recordings are listed with a note in
 place of the play button. Use **New folder**
 to add a folder, and its menu to rename or remove it. The Library's folders
-are real folders inside the takes folder, and a recording's name is its file's
+are real folders inside the recordings folder, and a recording's name is its file's
 name, so filing or renaming a recording moves or renames its file. Only an
 empty folder can be removed, and the desk asks before it does; move out what a
 folder holds first. Audio files you
-put in the takes folder yourself appear when you press **Refresh**.
+put in the recordings folder yourself appear when you press **Refresh**.
 
 **Activity**, beside **File**, lists what the Library is working on: imports,
-waveform rebuilds, checks and the look through the takes folder. Its button
+waveform rebuilds, checks and the look through the recordings folder. Its button
 turns while something runs and turns red when something fails; open it to
 read why, and press **Clear finished** to put finished lines away.
 
@@ -210,7 +210,7 @@ selected takes individually.
 
 ## Recording files and recovery
 
-Set the recording directory in **Settings > Tracks**. Audio recordings are
+Set the recordings folder in **Settings > Tracks**. Audio recordings are
 32-bit float WAV files at the current sample rate. MIDI recordings store
 events separately. All sessions share these recordings.
 
@@ -225,5 +225,5 @@ there to bring it back. **Delete from disk**, there or on any recording's
 menu, deletes the audio for good; **Empty** deletes everything in Trash.
 Pick several with Ctrl-click to restore or delete them together.
 
-livemix only manages files it created; unrelated files in the directory are
+livemix only manages files it created; unrelated files in the folder are
 left alone.

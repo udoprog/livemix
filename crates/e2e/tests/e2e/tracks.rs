@@ -1870,12 +1870,12 @@ pub async fn a_takes_file_going_while_the_desk_runs_marks_it_broken(
     driver.wait_count(TAKE_PROBLEM, 1).await?;
     let reason = driver.find_one_by(TAKE_PROBLEM).await?.text().await?;
     ensure!(
-        reason.contains("audio file") && reason.contains("takes folder"),
+        reason.contains("audio file") && reason.contains("recordings folder"),
         "the take's mark does not say its file is missing: {reason:?}"
     );
     ensure!(
         !reason.contains("Removed in the library"),
-        "a file gone from the takes folder reads as a removed recording: {reason:?}"
+        "a file gone from the recordings folder reads as a removed recording: {reason:?}"
     );
     driver.close_menu().await?;
 
@@ -1889,7 +1889,7 @@ pub async fn a_takes_file_going_while_the_desk_runs_marks_it_broken(
         .attr("title")
         .await?;
     ensure!(
-        row.contains("recording's audio file") && row.contains("takes folder"),
+        row.contains("recording's audio file") && row.contains("recordings folder"),
         "the Library row does not say the recording's file is missing: {row:?}"
     );
     ensure!(
