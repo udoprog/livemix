@@ -52,6 +52,9 @@ struct Args {
     no_realtime: bool,
     #[clap(long, value_parser = audio_backend)]
     audio_backend: Option<api::AudioBackendKind>,
+    /// Run the audio backend but make and remove no links to other programs.
+    #[clap(long)]
+    no_links: bool,
     #[clap(long, conflicts_with = "uninstall")]
     install: bool,
     #[clap(long)]
@@ -318,6 +321,10 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
 
     if let Some(backend) = args.audio_backend {
         app = app.with_audio_backend(backend);
+    }
+
+    if args.no_links {
+        app = app.without_links();
     }
 
     if let Some(dir) = &args.data {

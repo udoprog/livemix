@@ -204,6 +204,7 @@ pub struct Application<F = Pending<Exit>> {
     midi_live: Option<tokio::sync::mpsc::Receiver<(api::PortId, Vec<u8>)>>,
     realtime: bool,
     audio_backend: Option<api::AudioBackendKind>,
+    unlinked: bool,
     systray: Option<systray::Handle>,
     autostart: Option<Arc<autostart::Autostart>>,
     launched: Option<api::Bind>,
@@ -244,6 +245,7 @@ impl Application {
             midi_mappings: Vec::new(),
             midi_live: None,
             audio_backend: None,
+            unlinked: false,
             systray: None,
             autostart: None,
             launched: None,
@@ -472,6 +474,13 @@ impl<F> Application<F>
 where
     F: Future<Output = Exit>,
 {
+    /// Leave every link to a device or program outside livemix alone.
+    #[inline]
+    pub fn without_links(mut self) -> Self {
+        self.unlinked = true;
+        self
+    }
+
     /// Let a hosting test runner own Ctrl-C and finish active scenarios before
     /// asking their desks to shut down through the supplied shutdown future.
     pub(crate) fn without_ctrl_c(mut self) -> Self {
@@ -499,6 +508,7 @@ where
             midi_live: self.midi_live,
             realtime: self.realtime,
             audio_backend: self.audio_backend,
+            unlinked: self.unlinked,
             systray: self.systray,
             autostart: self.autostart,
             launched: self.launched,
@@ -731,6 +741,7 @@ where
         let realtime_default = self.realtime;
 
         let backend_default = self.audio_backend;
+        let unlinked = self.unlinked;
 
         let without_audio = self.without_audio;
         let internal_audio = self.internal_audio;
@@ -774,6 +785,7 @@ where
                                     &audio_client,
                                     engine,
                                     icon,
+                                    unlinked,
                                 )?;
 
                                 audio_backend.run()

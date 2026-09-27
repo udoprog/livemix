@@ -101,6 +101,7 @@ impl<'a> AudioBackend<'a> {
         client: &'a SharedClient,
         engine: Arc<crate::network::Engine>,
         icon: Option<String>,
+        unlinked: bool,
     ) -> Result<Self> {
         let poll = Poll::new()?;
 
@@ -121,8 +122,11 @@ impl<'a> AudioBackend<'a> {
         let events = [PollEvent::EMPTY; POLL_EVENTS];
         let recv = RecvBuf::new();
 
+        let mut bridge = Bridge::new(engine, icon);
+        bridge.graph.unlinked = unlinked;
+
         Ok(AudioBackend {
-            bridge: Bridge::new(engine, icon),
+            bridge,
             inner: Processor::new(),
             shutdown_token,
             notify_token,

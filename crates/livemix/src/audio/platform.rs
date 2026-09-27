@@ -126,8 +126,12 @@ impl<'a> AudioBackend<'a> {
         client: &'a SharedClient,
         engine: Arc<crate::network::Engine>,
         icon: Option<String>,
+        unlinked: bool,
     ) -> Result<Self> {
         let kind = kind.unwrap_or_else(preferred);
+
+        #[cfg(not(unix))]
+        let _ = unlinked;
 
         #[cfg(not(unix))]
         drop(engine);
@@ -149,7 +153,7 @@ impl<'a> AudioBackend<'a> {
             }
             #[cfg(unix)]
             AudioBackendKind::PipeWire => Self::PipeWire(pipewire::AudioBackend::new(
-                shutdown, notify, client, engine, icon,
+                shutdown, notify, client, engine, icon, unlinked,
             )?),
             #[cfg(windows)]
             AudioBackendKind::Wasapi => {

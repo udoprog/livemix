@@ -117,6 +117,7 @@ fn a_virtual_instrument_moves_the_input_meter_without_native_links() -> Result<(
                     &client,
                     Arc::new(crate::network::Engine::default()),
                     None,
+                    false,
                 )?;
                 backend.run()
             }
@@ -219,6 +220,7 @@ fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
                     &client,
                     engine,
                     None,
+                    false,
                 )?;
 
                 backend.run()

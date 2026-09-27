@@ -46,6 +46,9 @@ pub(super) struct GraphLinkReconciler {
     pub(super) nodes_seen: BTreeMap<api::GlobalId, api::GraphNode>,
     pub(super) ports_seen: BTreeMap<api::GlobalId, api::GraphPort>,
     pub(super) dirty: bool,
+    /// Leave every link to a node livemix does not own alone: make none and
+    /// take none down, so a second desk can watch the graph without touching it.
+    pub(super) unlinked: bool,
 }
 
 impl Bridge {
@@ -156,7 +159,10 @@ impl Bridge {
         };
 
         self.publish_graph(client, our_node_global, stream);
-        self.reconcile_graph_links(node_id, stream)?;
+
+        if !self.graph.unlinked {
+            self.reconcile_graph_links(node_id, stream)?;
+        }
 
         self.reconcile_device_links(node_id, stream)?;
 
