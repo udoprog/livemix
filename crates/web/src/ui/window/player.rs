@@ -982,7 +982,7 @@ impl WindowManager {
             <div class="player-page">
                 {toolbar}
                 <div class="player-identity">
-                    <div class="player-title">
+                    <data class="player-title" data-test="take-player-recording" value={title} title={recording.map(|r| self.take_path(r))}>
                         if let Some((name, color)) = label.filter(|(name, _)| !name.is_empty()) {
                             <strong class="player-track" data-test="take-player-name">
                                 if color != api::Color::EMPTY { <Swatch {color} label={name.clone()} /> }
@@ -990,9 +990,9 @@ impl WindowManager {
                             </strong>
                         }
                         if !named {
-                            <data class="player-file primary" data-test="take-player-recording" value={title} title={recording.map(|r| self.take_path(r))}>{shown}</data>
+                            <span class="player-file primary">{shown}</span>
                         }
-                    </div>
+                    </data>
                 </div>
                 {self.player_waveform_view(ctx)}
                 <div class="player-transport">
