@@ -1570,10 +1570,6 @@ tracks-library-take-ghost = New take
 
 
 # The sections of a track's own menu, and of a take's.
-# The two directions through a lane, headed as the one pair they are: what it
-# records, and what it plays. They were "Records" and "Playback", a verb and a
-# noun for two halves of one question.
-tracks-menu-tap = Recording
 tracks-menu-playhead = Playhead
 
 # Where a lane is heard, as opposed to where it records from. The two are the
@@ -2476,7 +2472,6 @@ transport-clock-hint = Playhead position. Click to enter a time; right-click for
 # grid is musical. Counted from one, because that is how music is counted: the
 # downbeat of the first bar is *one one*.
 transport-bars-hint = Playhead position in bars and beats. Right-click for tempo and grid settings.
-tracks-source-prompt = Recording channel
 tracks-source-inputs = Inputs
 tracks-source-outputs = Outputs
 tracks-source-buses = Buses
