@@ -28,6 +28,8 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     pub(crate) point_disabled: bool,
     #[prop_or_default]
     pub(crate) disabled: bool,
+    #[prop_or_default]
+    pub(crate) class: Classes,
 }
 
 /// **A strip and a point along it, as one control**: the strip's picker
@@ -51,7 +53,7 @@ where
     let button = point_button(point, title, props.point_test.clone());
 
     html! {
-        <span class="segmented route-picker">
+        <span class={classes!("segmented", "route-picker", props.class.clone())}>
             <Select<T>
                 current={props.target.clone()}
                 current_label={props.target_label.clone()}

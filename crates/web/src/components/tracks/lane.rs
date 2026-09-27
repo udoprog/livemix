@@ -395,18 +395,6 @@ impl Tracks {
                             {self.lane_name(track)}
                         </span>
                     </column>
-                    if room.source {
-                        <row class="tracks-route" title={self.l10n.text("track-recording-source")}>
-                            <icon name="microphone" aria-hidden="true" />
-                            <TrackSource {track_id} />
-                        </row>
-                    }
-                    if room.playback {
-                        <row class="tracks-route" title={self.l10n.text("track-playback-destination")}>
-                            <icon name="play" aria-hidden="true" />
-                            <TrackPlayback {track_id} />
-                        </row>
-                    }
                     {self.track_controls(ctx, track, room.stacked)}
                     {self.lane_menu(ctx, track, room)}
                     <span
@@ -633,20 +621,15 @@ impl Tracks {
                     </div>
                 }
 
-                <menu-label>{self.l10n.text("tracks-menu-tap")}</menu-label>
-                <menu-group>
-                    <MenuItem
-                        test="lane-menu-source"
-                        title={self.l10n.text("tracks-source-prompt")}
-                        opens=true
-                        onclick={link.callback(move |_: MouseEvent| {
-                            Msg::Pick(Some(Picking::Strip(track_id)))
-                        })}
-                    >
-                        {self.strip_swatch(track.target)}
-                        <span class="lane-item-label">{self.source_name(track)}</span>
-                    </MenuItem>
-                </menu-group>
+                <menu-label>{self.l10n.text("track-recording-source")}</menu-label>
+                <menu-item class="menu-form">
+                    <TrackSource {track_id} class="fill" />
+                </menu-item>
+
+                <menu-label>{self.l10n.text("track-playback-destination")}</menu-label>
+                <menu-item class="menu-form">
+                    <TrackPlayback {track_id} class="fill" />
+                </menu-item>
 
                 <menu-label>{self.l10n.text("tracks-notes")}</menu-label>
                 <menu-group>

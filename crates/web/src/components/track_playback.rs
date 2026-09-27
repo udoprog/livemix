@@ -16,6 +16,8 @@ pub(crate) struct Props {
     pub(crate) target_test: AttrValue,
     #[prop_or(AttrValue::Static("track-playback-point"))]
     pub(crate) point_test: AttrValue,
+    #[prop_or_default]
+    pub(crate) class: Classes,
 }
 
 /// Playback on the recording source keeps its own point; an explicit channel
@@ -82,7 +84,8 @@ pub(crate) fn TrackPlayback(props: &Props) -> Html {
             point_prompt={l10n.text("track-playback-point")}
             point_test={props.point_test.clone()}
             onpoint={onchange_point}
-            point_disabled={disabled} />
+            point_disabled={disabled}
+            class={props.class.clone()} />
     }
 }
 

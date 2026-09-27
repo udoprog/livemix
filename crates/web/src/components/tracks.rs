@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use api::{ChannelMap, Insertion, SnippetId, TrackId, TrackTarget, TransportCommand};
+use api::{Insertion, SnippetId, TrackId, TrackTarget, TransportCommand};
 use wasm_bindgen::JsCast;
 use yew::prelude::*;
 
@@ -126,7 +126,6 @@ const MAX_GRID_LINES: f64 = 200.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Picking {
     Add,
-    Strip(TrackId),
 }
 
 /// **What a press on the timeline means.** Modal, because the three answers
@@ -364,8 +363,6 @@ enum Gesture {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Room {
     stacked: bool,
-    source: bool,
-    playback: bool,
 }
 
 impl Room {
@@ -378,8 +375,6 @@ impl Room {
     fn of(height: u32) -> Self {
         Self {
             stacked: height >= 88,
-            source: height >= 108,
-            playback: height >= 144,
         }
     }
 }
@@ -1059,7 +1054,6 @@ pub(crate) enum Msg {
     SetGain(TrackId, f32),
     Configure(TrackId),
     AddOn(TrackTarget),
-    RetapStrip(TrackId, TrackTarget),
     SetFold(TrackId, api::Fold),
     ArmRemoveTakes(bool),
     ArmRemoveTake(TrackId, SnippetId),
@@ -1576,13 +1570,6 @@ impl Component for Tracks {
                 {
                     let tracks = self.global.tracks().borrow();
 
-                    if self.picking.is_some_and(|p| match p {
-                        Picking::Add => false,
-                        Picking::Strip(id) => tracks.get(&id).is_none(),
-                    }) {
-                        self.picking = None;
-                    }
-
                     if self.track.is_some_and(|id| tracks.get(&id).is_none()) {
                         self.track = None;
                     }
@@ -2013,23 +2000,6 @@ impl Component for Tracks {
             }
             Msg::AddOn(target) => {
                 self.global.add_track(Some(target), Insertion::Unknown);
-                self.picking = None;
-                true
-            }
-            Msg::RetapStrip(track_id, target) => {
-                let Some(insertion) = self
-                    .global
-                    .tracks()
-                    .borrow()
-                    .get(&track_id)
-                    .map(|t| t.insertion)
-                else {
-                    return false;
-                };
-
-                self.global
-                    .set_track_tap(track_id, Some(target), insertion, ChannelMap::AUTO);
-
                 self.picking = None;
                 true
             }
@@ -3610,30 +3580,19 @@ impl Tracks {
             return Html::default();
         };
 
-        let current = match picking {
-            Picking::Add => None,
-            Picking::Strip(track_id) => self
-                .global
-                .tracks()
-                .borrow()
-                .get(&track_id)
-                .and_then(|t| t.target),
-        };
-
         let ports = self.global.ports().borrow();
 
-        let detached = match picking {
-            Picking::Add => Some(html! {
-                <menu-group>
-                    <MenuItem
-                        test="track-pick-none"
-                        onclick={link.callback(|_: MouseEvent| Msg::AddDetached)}
-                    >
-                        {self.l10n.text("tracks-source-none")}
-                    </MenuItem>
-                </menu-group>
-            }),
-            Picking::Strip(_) => None,
+        let Picking::Add = picking;
+
+        let detached = html! {
+            <menu-group>
+                <MenuItem
+                    test="track-pick-none"
+                    onclick={link.callback(|_: MouseEvent| Msg::AddDetached)}
+                >
+                    {self.l10n.text("tracks-source-none")}
+                </MenuItem>
+            </menu-group>
         };
 
         let section = |heading: AttrValue, strips: Vec<(TrackTarget, String)>| -> Html {
@@ -3644,17 +3603,13 @@ impl Tracks {
             let entries = strips
                 .into_iter()
                 .map(|(target, name)| {
-                    let onclick = link.callback(move |_: MouseEvent| match picking {
-                        Picking::Add => Msg::AddOn(target),
-                        Picking::Strip(track_id) => Msg::RetapStrip(track_id, target),
-                    });
+                    let onclick = link.callback(move |_: MouseEvent| Msg::AddOn(target));
 
                     let key = name.clone();
 
                     html! {
                         <MenuItem
                             {key}
-                            active={current == Some(target)}
                             test="track-pick"
                             {onclick}
                         >
@@ -3704,14 +3659,8 @@ impl Tracks {
         html! {
             <ContextMenu
                 icon="arrow-right-circle"
-                prompt={self.l10n.text(match picking {
-                    Picking::Add => "tracks-add",
-                    Picking::Strip(_) => "tracks-source-prompt",
-                })}
-                anchor={match picking {
-                    Picking::Add => self.anchor.clone(),
-                    Picking::Strip(track_id) => self.lane_anchor(track_id),
-                }}
+                prompt={self.l10n.text("tracks-add")}
+                anchor={self.anchor.clone()}
                 on_close={link.callback(|()| Msg::Pick(None))}
             >
                 {detached}
@@ -3732,11 +3681,6 @@ impl Tracks {
         let tracks = self.global.tracks().borrow();
         let track = tracks.get(&track_id)?;
         Some((track.gain, track.muted, track.soloed))
-    }
-
-    /// The strip a track taps, named.
-    fn source_name(&self, track: &Track) -> String {
-        strip_source_name(&self.global, &self.l10n, track.target)
     }
 
     /// What colour a strip is drawn in, wherever a lane names it.

@@ -15,6 +15,8 @@ pub(crate) struct Props {
     pub(crate) target_test: AttrValue,
     #[prop_or(AttrValue::Static("lane-source-point"))]
     pub(crate) point_test: AttrValue,
+    #[prop_or_default]
+    pub(crate) class: Classes,
 }
 
 /// **Where a track records from and where along that strip**, drawn the way
@@ -68,6 +70,7 @@ pub(crate) fn TrackSource(props: &Props) -> Html {
             point_prompt={l10n.text("track-recording-point")}
             point_test={props.point_test.clone()}
             onpoint={onchange_point}
-            point_disabled={disabled} />
+            point_disabled={disabled}
+            class={props.class.clone()} />
     }
 }

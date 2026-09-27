@@ -359,7 +359,7 @@ pub async fn one_mismatch_policy_follows_takes_taps_and_feeds(
         .await?;
     driver.find_one_by(LANE_HEAD).await?.context_click().await?;
     driver
-        .wait_count("menu [data-test='lane-menu-source']", 1)
+        .wait_count("menu [data-test='lane-source']", 1)
         .await?;
     driver
         .wait_count("menu [data-test='track-mismatch-policy']", 0)

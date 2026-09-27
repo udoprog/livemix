@@ -1190,7 +1190,8 @@ impl WindowManager {
                                 point_prompt={self.l10n.text("tracks-take-player-feed")}
                                 point_test="take-player-feed"
                                 onpoint={link.callback(Msg::SetPlayerFeed)}
-                                disabled={loading || pending} />
+                                disabled={loading || pending}
+                                class="fill" />
                         </menu-item>
                         if deaf {
                             <p class="player-deaf" data-test="take-player-feed-deaf">
