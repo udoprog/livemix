@@ -122,7 +122,7 @@ fn related_button(item: &RelatedItem) -> Html {
             onclick={live.then_some(onpress)}
             onkeydown={live.then(press)}
         >
-            <icon name={item.icon} class={classes!(item.busy.then_some("action-spinner"))} />
+            <icon name={if item.busy { "arrow-path" } else { item.icon }} class={classes!(item.busy.then_some("action-spinner"))} />
             if let Some(label) = item.label.clone() {
                 <span
                     class="related-label"
