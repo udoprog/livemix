@@ -121,6 +121,8 @@
     &:hover { background: theme.alpha($raised-color, 60%); }
     &.current { background: theme.alpha($primary-color, 10%); }
     &[aria-busy='true'] { opacity: 0.55; cursor: wait; }
+    &.dragging { @include carried; }
+    &.drop-target { @include drop-target($offset: -$focus-ring-width); }
 
     &:hover > .take-playlist-remove,
     &:focus-within > .take-playlist-remove { opacity: 1; }

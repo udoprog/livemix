@@ -1036,6 +1036,10 @@ pub(crate) enum Msg {
     PlaylistLoad(PlayerItem),
     PlaylistAddLoaded,
     PlaylistRemove(PlayerItem),
+    PlaylistDrag(Option<PlayerItem>),
+    PlaylistDragOver(Option<PlayerItem>),
+    PlaylistDropOn(PlayerItem),
+    PlaylistStep(PlayerItem, isize),
     PlaylistPlayThrough(bool),
     PlaylistShown(bool),
     PlayerMenu(Option<PlayerMenu>),
@@ -1174,6 +1178,12 @@ pub(crate) struct WindowManager {
     player_menu: Option<PlayerMenu>,
     player_file_anchor: NodeRef,
     player_output_anchor: NodeRef,
+    /// The playlist row being dragged, and the row it is over.
+    playlist_dragging: Option<PlayerItem>,
+    playlist_landing: Option<PlayerItem>,
+    /// A row moved from the keyboard, to be focused again once it is drawn
+    /// in its new place: moving a node in the document drops its focus.
+    playlist_refocus: Option<PlayerItem>,
 }
 
 impl WindowManager {
@@ -2252,6 +2262,9 @@ impl Component for WindowManager {
             player_menu: None,
             player_file_anchor: NodeRef::default(),
             player_output_anchor: NodeRef::default(),
+            playlist_dragging: None,
+            playlist_landing: None,
+            playlist_refocus: None,
         };
         manager.load_layout();
         manager.restore_player(ctx);
@@ -2289,6 +2302,7 @@ impl Component for WindowManager {
 
     fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
         self.fit_tabs(ctx);
+        self.refocus_playlist_row();
 
         self.row_size
             .measure(&self.row_ref, ctx.link().callback(Msg::WorkspaceResized));
@@ -3265,6 +3279,42 @@ impl Component for WindowManager {
                 changed
             }
             Msg::PlaylistRemove(item) => self.remove_from_playlist(item),
+            Msg::PlaylistDrag(item) => {
+                self.playlist_dragging = item;
+
+                if item.is_none() {
+                    self.playlist_landing = None;
+                }
+
+                true
+            }
+            Msg::PlaylistDragOver(onto) => {
+                if self.playlist_dragging.is_none() || self.playlist_landing == onto {
+                    return false;
+                }
+
+                self.playlist_landing = onto;
+                true
+            }
+            Msg::PlaylistDropOn(onto) => {
+                self.playlist_landing = None;
+
+                let Some(carried) = self.playlist_dragging.take() else {
+                    return false;
+                };
+
+                self.move_in_playlist(carried, onto);
+                true
+            }
+            Msg::PlaylistStep(item, step) => {
+                let changed = self.step_in_playlist(item, step);
+
+                if changed {
+                    self.playlist_refocus = Some(item);
+                }
+
+                changed
+            }
             Msg::PlaylistPlayThrough(on) => self.set_play_through(on),
             Msg::PlaylistShown(shown) => self.set_playlist_shown(shown),
             Msg::PlayerMenu(menu) => {

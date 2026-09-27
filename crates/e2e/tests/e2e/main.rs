@@ -469,6 +469,7 @@ e2e::harness! {
         a_live_recording_lane_grows_and_stays_aligned_with_its_audio(internal_audio),
         the_take_player_is_moved_resized_and_docked_like_any_window(internal_audio),
         the_take_players_playlist_is_added_to_loaded_from_and_removed_from(internal_audio),
+        the_take_players_playlist_is_reordered_from_the_keyboard(internal_audio),
         a_library_recording_plays_in_the_take_player(internal_audio),
         a_library_recording_is_carried_onto_a_lanes_timeline_with_the_pointer,
         a_library_recording_can_be_dragged_onto_a_lane_and_undone,

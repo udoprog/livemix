@@ -18,6 +18,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use api::RecordingId;
+use wasm_bindgen::JsCast;
+use web_sys::{DragEvent, KeyboardEvent};
 
 use super::WindowKind;
 use super::player_waveform::PlayerWaveform;
@@ -1224,6 +1226,82 @@ impl WindowManager {
         true
     }
 
+    /// Put `carried` where `onto` stands on the playlist, pushing `onto` and
+    /// everything after it down when moving up the list, and up when moving
+    /// down, and write the row.
+    pub(super) fn move_in_playlist(&mut self, carried: PlayerItem, onto: PlayerItem) -> bool {
+        let Some(to) = self.aim_of(WindowKind::Player, |ui| {
+            ui.playlist.iter().position(|listed| *listed == onto)
+        }) else {
+            return false;
+        };
+
+        self.place_in_playlist(carried, to)
+    }
+
+    /// Move an entry `step` places along the playlist, stopping at its ends,
+    /// and write the row.
+    pub(super) fn step_in_playlist(&mut self, item: PlayerItem, step: isize) -> bool {
+        let Some((at, len)) = self.aim_of(WindowKind::Player, |ui| {
+            Some((
+                ui.playlist.iter().position(|listed| *listed == item)?,
+                ui.playlist.len(),
+            ))
+        }) else {
+            return false;
+        };
+
+        let to = at.saturating_add_signed(step).min(len.saturating_sub(1));
+        self.place_in_playlist(item, to)
+    }
+
+    fn place_in_playlist(&mut self, item: PlayerItem, to: usize) -> bool {
+        let Some(id) = self.find(WindowKind::Player) else {
+            return false;
+        };
+
+        let Some(ui) = self.ui_mut(id) else {
+            return false;
+        };
+
+        let Some(from) = ui.playlist.iter().position(|listed| *listed == item) else {
+            return false;
+        };
+
+        if from == to || to >= ui.playlist.len() {
+            return false;
+        }
+
+        let item = ui.playlist.remove(from);
+        ui.playlist.insert(to, item);
+        self.persist_dirty();
+        true
+    }
+
+    /// Focus the row just moved from the keyboard, now that it stands in its
+    /// new place.
+    pub(super) fn refocus_playlist_row(&mut self) {
+        let Some(item) = self.playlist_refocus.take() else {
+            return;
+        };
+
+        let found = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| {
+                document
+                    .query_selector(&format!(
+                        "[data-test='take-playlist-row'][data-item='{item}'] > .take-playlist-load"
+                    ))
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
+
+        if let Some(element) = found {
+            let _ = element.focus();
+        }
+    }
+
     /// Take an entry off the player's playlist, and write the row.
     pub(super) fn remove_from_playlist(&mut self, item: PlayerItem) -> bool {
         let Some(id) = self.find(WindowKind::Player) else {
@@ -1404,6 +1482,48 @@ impl WindowManager {
             </button>
         };
 
+        let carried = self.playlist_dragging == Some(item);
+        let landing = self.playlist_landing == Some(item)
+            && self.playlist_dragging.is_some_and(|held| held != item);
+
+        let row_class = classes!(
+            "take-playlist-row",
+            current.then_some("current"),
+            carried.then_some("dragging"),
+            landing.then_some("drop-target"),
+        );
+
+        let hint = self.l10n.text("take-playlist-reorder-hint");
+
+        let ondragstart = link.callback(move |e: DragEvent| {
+            if let Some(transfer) = e.data_transfer() {
+                transfer.set_effect_allowed("move");
+                let _ = transfer.set_data("text/plain", "playlist");
+            }
+
+            Msg::PlaylistDrag(Some(item))
+        });
+        let ondragend = link.callback(|_: DragEvent| Msg::PlaylistDrag(None));
+        let ondragover = link.callback(move |e: DragEvent| {
+            e.prevent_default();
+            Msg::PlaylistDragOver(Some(item))
+        });
+        let ondragleave = link.callback(|_: DragEvent| Msg::PlaylistDragOver(None));
+        let ondrop = link.callback(move |e: DragEvent| {
+            e.prevent_default();
+            Msg::PlaylistDropOn(item)
+        });
+        let onkeydown = link.batch_callback(move |e: KeyboardEvent| {
+            let step = match e.key().as_str() {
+                "ArrowUp" if e.alt_key() => -1,
+                "ArrowDown" if e.alt_key() => 1,
+                _ => return None,
+            };
+
+            e.prevent_default();
+            Some(Msg::PlaylistStep(item, step))
+        });
+
         let marker = html! {
             <span class="take-playlist-marker">
                 if current {
@@ -1421,8 +1541,21 @@ impl WindowManager {
             };
 
             return html! {
-                <li class="take-playlist-row" data-test="take-playlist-row" key={item.to_string()}>
-                    <span class="take-playlist-load">
+                <li
+                    class={row_class}
+                    data-test="take-playlist-row"
+                    data-item={item.to_string()}
+                    key={item.to_string()}
+                    draggable="true"
+                    aria-description={hint.clone()}
+                    title={hint}
+                    {ondragstart}
+                    {ondragend}
+                    {ondragover}
+                    {ondragleave}
+                    {ondrop}
+                >
+                    <span class="take-playlist-load" tabindex="0" {onkeydown}>
                         {marker}
                         <span class="take-playlist-gone">{self.l10n.text(gone)}</span>
                     </span>
@@ -1441,15 +1574,26 @@ impl WindowManager {
 
         html! {
             <li
-                class={classes!("take-playlist-row", current.then_some("current"))}
+                class={row_class}
                 data-test="take-playlist-row"
+                data-item={item.to_string()}
                 data-file={entry.file.clone()}
                 aria-current={current.then_some("true")}
                 aria-busy={loading.to_string()}
                 key={item.to_string()}
-                title={entry.file.clone()}
+                draggable="true"
+                aria-description={hint.clone()}
+                title={match &entry.file {
+                    Some(file) => format!("{file}\n{hint}"),
+                    None => hint.to_string(),
+                }}
+                {ondragstart}
+                {ondragend}
+                {ondragover}
+                {ondragleave}
+                {ondrop}
             >
-                <button type="button" class="take-playlist-load" data-test="take-playlist-load" disabled={loading} aria-busy={loading.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::PlaylistLoad(item))}>
+                <button type="button" class="take-playlist-load" data-test="take-playlist-load" disabled={loading} aria-busy={loading.to_string()} {onkeydown} onclick={link.callback(move |_: MouseEvent| Msg::PlaylistLoad(item))}>
                     {marker}
                     <span class="take-playlist-name">
                         if entry.color != api::Color::EMPTY {

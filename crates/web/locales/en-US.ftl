@@ -2440,6 +2440,7 @@ take-playlist = Playlist
 take-playlist-empty = Add a recording or take to start a playlist.
 take-playlist-add = Add the take that is loaded to the playlist
 take-playlist-remove = Take this off the playlist
+take-playlist-reorder-hint = Drag to reorder, or press Alt+Up or Alt+Down
 take-playlist-gone = This take is gone
 take-playlist-recording-gone = This recording is gone
 take-playlist-span = { $from } to { $to }

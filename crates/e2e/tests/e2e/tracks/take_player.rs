@@ -1664,6 +1664,110 @@ pub async fn the_take_players_playlist_is_added_to_loaded_from_and_removed_from(
     Ok(())
 }
 
+/// **A playlist row moves with Alt and the arrow keys, keeps the focus while
+/// it moves, stops at the ends of the list, and the new order is still there
+/// after a reload.**
+#[tracing::instrument(skip_all)]
+pub async fn the_take_players_playlist_is_reordered_from_the_keyboard(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TAKE_ADD: &str = "[data-test='take-add-to-playlist']";
+    const ROW: &str = "[data-test='take-playlist-row']";
+    const LOAD: &str = "[data-test='take-playlist-load']";
+    const ALT_UP: &str = "\u{e00a}\u{e013}\u{e000}";
+    const ALT_DOWN: &str = "\u{e00a}\u{e015}\u{e000}";
+
+    const TAKE_RATE: u32 = 48_000;
+    ensure_take_plays(TAKE_RATE)?;
+
+    driver.set_window_size(1600, 900).await?;
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 3).await?;
+
+    let second = session.write_wav("second.wav", TAKE_RATE, TAKE_RATE * 2)?;
+    export_import(driver, &second, 2).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.open_window("toolbar-player").await?;
+
+    for at in 0..2 {
+        let takes = driver.find_all(By::Css(TAKE)).await?;
+        takes.get(at).context("a take")?.context_click().await?;
+        driver.find_one_by(TAKE_ADD).await?.click().await?;
+        driver.wait_count(ROW, at + 1).await?;
+    }
+
+    let order = async || -> Result<Vec<String>> {
+        let mut items = Vec::new();
+
+        for row in driver.find_all(By::Css(ROW)).await? {
+            items.push(row.attr("data-item").await?);
+        }
+
+        Ok(items)
+    };
+
+    let before = order().await?;
+    let [first, second] = before.as_slice() else {
+        bail!("the playlist holds {before:?}, not two rows");
+    };
+
+    let first_load = format!("{ROW}[data-item='{first}'] {LOAD}");
+
+    driver
+        .find_one_by(&first_load)
+        .await?
+        .send_keys(ALT_DOWN)
+        .await?;
+
+    driver
+        .wait_until("the first row to move below the second", async || {
+            Ok(order().await? == [second.clone(), first.clone()])
+        })
+        .await?;
+
+    let focused = driver.focused_test().await?;
+    ensure!(
+        focused.as_deref() == Some("take-playlist-load"),
+        "the moved row lost the focus, which is on {focused:?}"
+    );
+
+    driver
+        .find_one_by(&first_load)
+        .await?
+        .send_keys(ALT_DOWN)
+        .await?;
+    ensure!(
+        order().await? == [second.clone(), first.clone()],
+        "the last row moved past the end of the playlist"
+    );
+
+    driver.reload().await?;
+    driver.wait_window("player").await?;
+    driver.wait_count(ROW, 2).await?;
+    ensure!(
+        order().await? == [second.clone(), first.clone()],
+        "the playlist came back as {:?}",
+        order().await?
+    );
+
+    driver
+        .find_one_by(&first_load)
+        .await?
+        .send_keys(ALT_UP)
+        .await?;
+
+    driver
+        .wait_until("the row to move back to the top", async || {
+            Ok(order().await? == [first.clone(), second.clone()])
+        })
+        .await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    Ok(())
+}
+
 /// **A recording in the library plays in the take player even when no track
 /// uses it any more**, landing on a bus of its own accord, naming itself by
 /// its library name, drawing its waveform, and going on the playlist like a

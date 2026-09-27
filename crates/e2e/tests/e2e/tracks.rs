@@ -35,6 +35,7 @@ pub use take_player::{
     loading_onto_a_silent_destination_shows_busy_feedback_blocks_a_second_click_and_recovers,
     the_take_player_is_moved_resized_and_docked_like_any_window,
     the_take_players_playlist_is_added_to_loaded_from_and_removed_from,
+    the_take_players_playlist_is_reordered_from_the_keyboard,
     the_take_players_playlist_plays_through_only_when_switched_on,
     two_tabs_agree_when_a_take_reaches_its_end,
     two_tabs_stay_in_sync_and_each_survives_its_own_reload,
