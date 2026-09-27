@@ -184,6 +184,24 @@ $library-bleed: $icon-column - $padding;
     border-top: 1px solid $border-color;
     user-select: text;
 }
+.library-body {
+    display: flex;
+    flex: 1;
+    gap: $padding-xl;
+    min-height: 0;
+
+    &.stacked {
+        flex-direction: column;
+        gap: 0;
+    }
+}
+.library-pane.beside {
+    flex: 0 0 18rem;
+    max-height: none;
+    padding: $padding-sm 0 $padding-xl $padding-xl;
+    border-top: 0;
+    border-left: 1px solid $border-color;
+}
 .library-pane-name { font-size: $font-size-menu; font-weight: 600; overflow-wrap: anywhere; }
 .library-pane-empty { margin: 0; @include empty-note; }
 .library-card-meta, .library-card-usage { color: $hint-color; font-size: 12px; line-height: $line-height-prose; overflow-wrap: anywhere; }

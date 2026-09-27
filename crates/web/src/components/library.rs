@@ -1414,7 +1414,7 @@ impl Library {
             .and_then(|id| self.recordings.iter().find(|r| r.recording_id == id))
         else {
             return html! {
-                <section class="library-pane" data-test="library-recording-details">
+                <section class={classes!("library-pane", (!self.narrow).then_some("beside"))} data-test="library-recording-details">
                     <p class="library-pane-empty">{self.l10n.text("library-pane-empty")}</p>
                 </section>
             };
@@ -1456,7 +1456,7 @@ impl Library {
         let history_page_rows = &history_completed[history_start..history_end];
 
         html! {
-                <section class="library-pane" data-test="library-recording-details">
+                <section class={classes!("library-pane", (!self.narrow).then_some("beside"))} data-test="library-recording-details">
                     <strong class="library-pane-name" data-test="library-pane-name">{recording_name(&self.l10n, recording)}</strong>
                     <span class="library-card-meta" data-test="library-detail">{self.detail(recording)}</span>
                     <span class="library-card-usage" data-test="library-uses">
@@ -3454,6 +3454,7 @@ impl Component for Library {
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
                 <ExplorerNav test="library" onimport={link.callback(|(files, folder)| Msg::ImportFiles(files, folder))} carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: recording_name(&self.l10n, recording), search: format!("{} {} {}", recording_name(&self.l10n, recording), recording.name, recording.file), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
+                <div class={classes!("library-body", self.narrow.then_some("stacked"))}>
                 <div class="library-list">
                     if let Some(problem) = &self.import_problem {
                         <div class="library-import-alert">
@@ -3491,6 +3492,7 @@ impl Component for Library {
                     </div>
                 </div>
                 {self.details_pane(ctx)}
+                </div>
                 if !self.showing_removed && !self.selection.is_empty() {
                     <div class="library-selection" data-test="library-selection" onkeydown={onlistkey}>
                         <row>
