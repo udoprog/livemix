@@ -60,6 +60,19 @@ pub(crate) struct Props {
     pub(crate) children: Children,
 }
 
+thread_local! {
+    /// The menus open now, in the order they opened. Only the last of them,
+    /// the one standing in front, walks its rows by the arrows; a menu opened
+    /// from inside another would otherwise have both walk at once.
+    static OPEN: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+    static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether `id` is the menu standing in front of every other open one.
+fn in_front(id: u64) -> bool {
+    OPEN.with(|open| open.borrow().last() == Some(&id))
+}
+
 /// What a key press over an open menu means.
 pub(crate) enum Msg {
     Dismiss,
@@ -67,6 +80,7 @@ pub(crate) enum Msg {
 }
 
 pub(crate) struct ContextMenu {
+    id: u64,
     keydown: Option<Closure<dyn FnMut(KeyboardEvent)>>,
     menu: NodeRef,
     pointer: NodeRef,
@@ -88,6 +102,14 @@ impl Component for ContextMenu {
 
         let (portal, _) = link_ctx::<Self, PortalHost>(ctx.link(), Callback::noop());
 
+        let id = NEXT.with(|next| {
+            let id = next.get();
+            next.set(id.wrapping_add(1));
+            id
+        });
+
+        OPEN.with(|open| open.borrow_mut().push(id));
+
         let keydown = document().map(|document| {
             let link = ctx.link().clone();
 
@@ -95,6 +117,7 @@ impl Component for ContextMenu {
                 let message = match e.key().as_str() {
                     "Escape" => Msg::Dismiss,
                     _ if is_typing(e.target()) => return,
+                    _ if !in_front(id) => return,
                     "ArrowDown" => Msg::Walk(1),
                     "ArrowUp" => Msg::Walk(-1),
                     _ => return,
@@ -128,6 +151,7 @@ impl Component for ContextMenu {
             .unwrap_or_default();
 
         Self {
+            id,
             keydown,
             menu: NodeRef::default(),
             pointer: NodeRef::default(),
@@ -145,6 +169,8 @@ impl Component for ContextMenu {
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
+        OPEN.with(|open| open.borrow_mut().retain(|id| *id != self.id));
+
         let anchor_homes = self
             .home_anchor
             .as_ref()
