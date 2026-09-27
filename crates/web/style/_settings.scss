@@ -12,6 +12,7 @@
     min-width: 0;
     height: 100%;
     min-height: 0;
+    padding-block: $padding;
 
     &.standing {
         grid-template-columns: 14rem minmax(0, 1fr);
@@ -39,6 +40,15 @@
 .settings-page-select {
     @include page-selector;
     width: auto;
+    height: auto;
+    margin-left: -$padding;
+    padding: $padding-xs $padding;
+    font-size: $font-size-form;
+    box-shadow: none;
+
+    &:hover {
+        @include ring($border-color);
+    }
 }
 
 .settings-page-label {
@@ -53,6 +63,10 @@
     overflow: auto;
 
     --form-label-min: 10.5rem;
+
+    > .form:not(.narrow) {
+        row-gap: $padding-lg + $padding-xs;
+    }
 }
 
 .form.narrow {
