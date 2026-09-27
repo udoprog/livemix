@@ -5,10 +5,11 @@ use musli_web::tungstenite029::prelude::*;
 const PLAYER_WINDOW: &str = "[data-window='player']";
 const PLAYER_CLOSE: &str = "//*[@data-window='player']//*[@data-test='window-close']";
 
-/// The take player is a real window now, not a popover -- `close_menu`
-/// dismisses a menu, not a window, so closing it means the same titlebar
-/// button every other window closes with.
+/// The take player is a real window now, not a popover, so closing it means
+/// the same titlebar button every other window closes with, once any of its
+/// menus is put down.
 pub(crate) async fn close_player(driver: &TestDriver) -> Result<()> {
+    driver.close_menu().await?;
     driver
         .find_one_by(By::XPath(PLAYER_CLOSE))
         .await?
@@ -828,9 +829,11 @@ pub async fn a_take_players_bus_is_switched_and_remembered_for_the_session(
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PLAY, 1).await?;
     driver.find_one_by(TAKE_PLAY).await?.click().await?;
-    driver.wait_count(PLAYER_BUS, 1).await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
 
-    let first = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    let first = player_route(driver).await?.0;
+
+    open_player_output(driver).await?;
 
     driver.find_one_by(PLAYER_BUS).await?.click().await?;
     driver.wait_count(BUS_OPTION, 2).await?;
@@ -838,25 +841,25 @@ pub async fn a_take_players_bus_is_switched_and_remembered_for_the_session(
 
     driver
         .wait_until("the player's bus reading to change", async || {
-            Ok(driver.find_one_by(PLAYER_BUS).await?.text().await? != first)
+            Ok(player_route(driver).await?.0 != first)
         })
         .await?;
 
-    let switched = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    let switched = player_route(driver).await?.0;
     ensure!(
         switched != first,
         "picking the other bus did not change the player's reading"
     );
 
     close_player(driver).await?;
-    driver.wait_count(PLAYER_BUS, 0).await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 0).await?;
 
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PLAY, 1).await?;
     driver.find_one_by(TAKE_PLAY).await?.click().await?;
-    driver.wait_count(PLAYER_BUS, 1).await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
 
-    let reopened = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    let reopened = player_route(driver).await?.0;
     ensure!(
         reopened == switched,
         "reopening the player forgot the bus chosen last time: was \
@@ -901,9 +904,11 @@ pub async fn a_take_player_can_play_into_an_output_port(
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PLAY, 1).await?;
     driver.find_one_by(TAKE_PLAY).await?.click().await?;
-    driver.wait_count(PLAYER_BUS, 1).await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
 
-    let before = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    let before = player_route(driver).await?.0;
+
+    open_player_output(driver).await?;
 
     driver.find_one_by(PLAYER_BUS).await?.click().await?;
     driver.wait_count(OTHER_OPTION, 1).await?;
@@ -913,7 +918,7 @@ pub async fn a_take_player_can_play_into_an_output_port(
     driver
         .wait_until(
             "the player's reading to move onto the output port",
-            async || Ok(driver.find_one_by(PLAYER_BUS).await?.text().await? != before),
+            async || Ok(player_route(driver).await?.0 != before),
         )
         .await?;
 
@@ -954,7 +959,6 @@ pub async fn a_lane_the_players_feed_is_past_greys_its_arm_and_says_why(
 ) -> Result<()> {
     const ARM: &str = "[data-test='arm']";
     const ARM_DEAF: &str = "[data-test='arm'][aria-disabled='true']";
-    const PLAYER_FEED: &str = "[data-test='take-player-feed']";
     const FEED_NOTE: &str = "[data-test='take-player-feed-deaf']";
 
     import_take_of(driver, session, 5 * 44_100).await?;
@@ -987,13 +991,15 @@ pub async fn a_lane_the_players_feed_is_past_greys_its_arm_and_says_why(
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PLAY, 1).await?;
     driver.find_one_by(TAKE_PLAY).await?.click().await?;
-    driver.wait_count(PLAYER_FEED, 1).await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
 
     // The default feed is ahead of the lane's tap, so nothing greys yet.
     ensure!(
         driver.find_all(By::Css(ARM_DEAF)).await?.is_empty(),
         "an arm greyed although the player's default feed is ahead of its tap"
     );
+
+    open_player_output(driver).await?;
 
     driver.choose("take-player-feed", "post-fx").await?;
     driver.wait_count(ARM_DEAF, 1).await?;
@@ -1014,6 +1020,7 @@ pub async fn a_lane_the_players_feed_is_past_greys_its_arm_and_says_why(
     );
 
     // And back: the greying is a reading of the feed, not a latch.
+    open_player_output(driver).await?;
     driver.choose("take-player-feed", "pre").await?;
     driver
         .wait_until(
@@ -1051,7 +1058,8 @@ pub async fn a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice
 ) -> Result<()> {
     const PLAYER_FEED: &str = "[data-test='take-player-feed']";
     const FEED_OPTIONS: &str = "menu [data-test='select-option']";
-    let feed_option = |choice: &str| format!("[data-test='select-option'][data-choice='{choice}']");
+    let feed_option =
+        |choice: &str| format!("menu [data-test='select-option'][data-choice='{choice}']");
 
     import_take_of(driver, session, 5 * 44_100).await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
@@ -1060,7 +1068,7 @@ pub async fn a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PLAY, 1).await?;
     driver.find_one_by(TAKE_PLAY).await?.click().await?;
-    driver.wait_count(PLAYER_FEED, 1).await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
 
     driver
         .wait_until("the take player to start playing", async || {
@@ -1071,6 +1079,8 @@ pub async fn a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice
                 .await?)
         })
         .await?;
+
+    open_player_output(driver).await?;
 
     driver.find_one_by(PLAYER_FEED).await?.click().await?;
     driver.wait_count(FEED_OPTIONS, 4).await?;
@@ -1091,7 +1101,10 @@ pub async fn a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice
     // from pre-fader, so that every step here is a real change and so is the
     // paused one below, which asks for pre-fader.
     for choice in ["post-fx", "pre", "post", "pre-fx"] {
-        let before = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+        driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
+        let before = player_route(driver).await?.1;
+
+        open_player_output(driver).await?;
 
         driver.find_one_by(PLAYER_FEED).await?.click().await?;
         driver.wait_count(FEED_OPTIONS, 4).await?;
@@ -1103,7 +1116,7 @@ pub async fn a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice
 
         driver
             .wait_until("the feed reading to change", async || {
-                Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != before)
+                Ok(player_route(driver).await?.1 != before)
             })
             .await?;
 
@@ -1119,6 +1132,7 @@ pub async fn a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice
     }
 
     // Pausing, then changing the feed, must not resume playback on its own.
+    driver.close_menu().await?;
     driver.find_one_by(TAKE_PLAYER_PLAY).await?.click().await?;
     driver
         .wait_until("the take player to pause", async || {
@@ -1130,7 +1144,9 @@ pub async fn a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice
         })
         .await?;
 
-    let before = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
+    let before = player_route(driver).await?.1;
+    open_player_output(driver).await?;
     driver.find_one_by(PLAYER_FEED).await?.click().await?;
     driver.wait_count(FEED_OPTIONS, 4).await?;
     driver
@@ -1141,7 +1157,7 @@ pub async fn a_players_feed_defaults_to_pre_fader_and_moves_through_every_choice
 
     driver
         .wait_until("the feed reading to change while paused", async || {
-            Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != before)
+            Ok(player_route(driver).await?.1 != before)
         })
         .await?;
 
@@ -1170,7 +1186,6 @@ pub async fn a_players_state_survives_a_page_reload(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const PLAYER_FEED: &str = "[data-test='take-player-feed']";
     const POSITION: &str = "[data-test='take-player-position']";
     const TAKE_RATE: u32 = 48_000;
 
@@ -1182,7 +1197,7 @@ pub async fn a_players_state_survives_a_page_reload(
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PLAY, 1).await?;
     driver.find_one_by(TAKE_PLAY).await?.click().await?;
-    driver.wait_count(PLAYER_FEED, 1).await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
 
     driver
         .wait_until("the take player to start playing", async || {
@@ -1204,7 +1219,7 @@ pub async fn a_players_state_survives_a_page_reload(
     let (recording, _) = player_loaded(driver).await?;
 
     driver.reload().await?;
-    driver.wait_count(PLAYER_FEED, 1).await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
 
     let (restored_recording, restored_playing) = player_loaded(driver).await?;
     ensure!(
@@ -1255,7 +1270,8 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     const TAKE_ADD: &str = "[data-test='take-add-to-playlist']";
     const OPTION: &str = "menu [data-test='select-option']";
     const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.active)";
-    let feed_option = |choice: &str| format!("[data-test='select-option'][data-choice='{choice}']");
+    let feed_option =
+        |choice: &str| format!("menu [data-test='select-option'][data-choice='{choice}']");
 
     const TAKE_RATE: u32 = 48_000;
     ensure_take_plays(TAKE_RATE)?;
@@ -1327,18 +1343,20 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     // Move it off its default bus and default feed -- a fresh load coming
     // back on the defaults instead of what was actually chosen is exactly
     // what these checks below are for.
-    let default_bus = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    let default_bus = player_route(driver).await?.0;
+    open_player_output(driver).await?;
     driver.find_one_by(PLAYER_BUS).await?.click().await?;
     driver.wait_count(OPTION, 2).await?;
     driver.find_one_by(OTHER_OPTION).await?.click().await?;
     driver
         .wait_until("the route reading to change", async || {
-            Ok(driver.find_one_by(PLAYER_BUS).await?.text().await? != default_bus)
+            Ok(player_route(driver).await?.0 != default_bus)
         })
         .await?;
-    let chosen_bus = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    let chosen_bus = player_route(driver).await?.0;
 
-    let default_feed = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+    let default_feed = player_route(driver).await?.1;
+    open_player_output(driver).await?;
     driver.find_one_by(PLAYER_FEED).await?.click().await?;
     driver.wait_count(OPTION, 4).await?;
     // Post-FX because the point here is a feed that is not the default one,
@@ -1350,10 +1368,10 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
         .await?;
     driver
         .wait_until("the feed reading to change", async || {
-            Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != default_feed)
+            Ok(player_route(driver).await?.1 != default_feed)
         })
         .await?;
-    let chosen_feed = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+    let chosen_feed = player_route(driver).await?.1;
 
     // Seek near the start, then let it play on a little: a reload that
     // silently restarted from zero would otherwise read no differently from
@@ -1383,11 +1401,11 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
                 "the second tab loaded a different recording than the first"
             );
             ensure!(
-                driver.find_one_by(PLAYER_BUS).await?.text().await? == chosen_bus,
+                player_route(driver).await?.0 == chosen_bus,
                 "the second tab did not see the route chosen in the first"
             );
             ensure!(
-                driver.find_one_by(PLAYER_FEED).await?.text().await? == chosen_feed,
+                player_route(driver).await?.1 == chosen_feed,
                 "the second tab did not see the feed chosen in the first"
             );
             ensure!(
@@ -1422,7 +1440,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
             let paused = driver.find_one_by(POSITION).await?.text().await?;
 
             driver.reload().await?;
-            driver.wait_count(PLAYER_FEED, 1).await?;
+            driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
             ensure!(
                 !driver
                     .find_one_by(TAKE_PLAYER_PLAY)
@@ -1436,8 +1454,8 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
                 "reloading the second tab while paused lost which recording was loaded"
             );
             ensure!(
-                driver.find_one_by(PLAYER_BUS).await?.text().await? == chosen_bus
-                    && driver.find_one_by(PLAYER_FEED).await?.text().await? == chosen_feed,
+                player_route(driver).await?.0 == chosen_bus
+                    && player_route(driver).await?.1 == chosen_feed,
                 "reloading the second tab while paused lost its route or feed"
             );
             ensure!(
@@ -1468,7 +1486,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
                 parse_position(&driver.find_one_by(POSITION).await?.text().await?)?;
 
             driver.reload().await?;
-            driver.wait_count(PLAYER_FEED, 1).await?;
+            driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
             ensure!(
                 driver
                     .find_one_by(TAKE_PLAYER_PLAY)
@@ -1485,8 +1503,8 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
                  continuing it: was {before_reload}, now {after_reload}"
             );
             ensure!(
-                driver.find_one_by(PLAYER_BUS).await?.text().await? == chosen_bus
-                    && driver.find_one_by(PLAYER_FEED).await?.text().await? == chosen_feed,
+                player_route(driver).await?.0 == chosen_bus
+                    && player_route(driver).await?.1 == chosen_feed,
                 "reloading the second tab while playing lost its route or feed"
             );
             driver.wait_count(ROW, 2).await?;
@@ -1516,8 +1534,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
         "the first tab does not agree on which recording is loaded"
     );
     ensure!(
-        driver.find_one_by(PLAYER_BUS).await?.text().await? == chosen_bus
-            && driver.find_one_by(PLAYER_FEED).await?.text().await? == chosen_feed,
+        player_route(driver).await?.0 == chosen_bus && player_route(driver).await?.1 == chosen_feed,
         "the first tab does not agree on the route or feed the second tab left it on"
     );
     driver.wait_count(ROW, 2).await?;
@@ -1537,7 +1554,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
         parse_position(&driver.find_one_by(POSITION).await?.text().await?)?;
 
     driver.reload().await?;
-    driver.wait_count(PLAYER_FEED, 1).await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
     ensure!(
         driver
             .find_one_by(TAKE_PLAYER_PLAY)
@@ -1555,8 +1572,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     );
     ensure!(driver.find_one_by(RECORDING).await?.attr("value").await? == loaded_file);
     ensure!(
-        driver.find_one_by(PLAYER_BUS).await?.text().await? == chosen_bus
-            && driver.find_one_by(PLAYER_FEED).await?.text().await? == chosen_feed
+        player_route(driver).await?.0 == chosen_bus && player_route(driver).await?.1 == chosen_feed
     );
     driver.wait_count(ROW, 2).await?;
     driver.wait_count(CURRENT_ROW, 1).await?;
@@ -1574,7 +1590,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     let paused_first = driver.find_one_by(POSITION).await?.text().await?;
 
     driver.reload().await?;
-    driver.wait_count(PLAYER_FEED, 1).await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
     ensure!(
         !driver
             .find_one_by(TAKE_PLAYER_PLAY)
@@ -1589,8 +1605,7 @@ pub async fn two_tabs_stay_in_sync_and_each_survives_its_own_reload(
     );
     ensure!(driver.find_one_by(RECORDING).await?.attr("value").await? == loaded_file);
     ensure!(
-        driver.find_one_by(PLAYER_BUS).await?.text().await? == chosen_bus
-            && driver.find_one_by(PLAYER_FEED).await?.text().await? == chosen_feed
+        player_route(driver).await?.0 == chosen_bus && player_route(driver).await?.1 == chosen_feed
     );
     driver.wait_count(ROW, 2).await?;
     driver.wait_count(CURRENT_ROW, 1).await?;
@@ -2359,7 +2374,7 @@ pub async fn a_players_destination_and_feed_pickers_are_reached_by_keyboard(
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PLAY, 1).await?;
     driver.find_one_by(TAKE_PLAY).await?.click().await?;
-    driver.wait_count(PLAYER_BUS, 1).await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
     driver
         .wait_until("the take player to start playing", async || {
             Ok(driver
@@ -2373,7 +2388,8 @@ pub async fn a_players_destination_and_feed_pickers_are_reached_by_keyboard(
     // The destination: focus the button and open it with Enter, its own
     // default action as a native <button> rather than a handler this page
     // wires up; walk to the other bus with the arrows, then choose it.
-    let before_bus = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    let before_bus = player_route(driver).await?.0;
+    open_player_output(driver).await?;
     let bus_picker = driver.find_one_by(PLAYER_BUS).await?;
     bus_picker.focus().await?;
     bus_picker.send_keys("\u{e007}").await?;
@@ -2392,7 +2408,7 @@ pub async fn a_players_destination_and_feed_pickers_are_reached_by_keyboard(
 
     driver
         .wait_until("the destination reading to change", async || {
-            Ok(driver.find_one_by(PLAYER_BUS).await?.text().await? != before_bus)
+            Ok(player_route(driver).await?.0 != before_bus)
         })
         .await?;
     driver.wait_count(OPTION, 0).await?;
@@ -2406,7 +2422,8 @@ pub async fn a_players_destination_and_feed_pickers_are_reached_by_keyboard(
     );
 
     // The feed: the same shape, on the tap-point picker.
-    let before_feed = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+    let before_feed = player_route(driver).await?.1;
+    open_player_output(driver).await?;
     let feed_picker = driver.find_one_by(PLAYER_FEED).await?;
     feed_picker.focus().await?;
     feed_picker.send_keys("\u{e007}").await?;
@@ -2426,7 +2443,7 @@ pub async fn a_players_destination_and_feed_pickers_are_reached_by_keyboard(
 
     driver
         .wait_until("the feed reading to change", async || {
-            Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != before_feed)
+            Ok(player_route(driver).await?.1 != before_feed)
         })
         .await?;
     driver.wait_count(OPTION, 0).await?;
@@ -2465,7 +2482,8 @@ pub async fn a_docked_players_destination_and_feed_pickers_still_work(
     const BUS_STRIPS: &str = "strip[data-target-type='bus']";
     const OPTION: &str = "menu [data-test='select-option']";
     const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.active)";
-    let feed_option = |choice: &str| format!("[data-test='select-option'][data-choice='{choice}']");
+    let feed_option =
+        |choice: &str| format!("menu [data-test='select-option'][data-choice='{choice}']");
 
     driver.set_window_size(1600, 900).await?;
     import_take_of(driver, session, 5 * 44_100).await?;
@@ -2481,7 +2499,7 @@ pub async fn a_docked_players_destination_and_feed_pickers_still_work(
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PLAY, 1).await?;
     driver.find_one_by(TAKE_PLAY).await?.click().await?;
-    driver.wait_count(PLAYER_BUS, 1).await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
 
     // Dock it against the workspace's left edge -- the same choreography
     // `the_take_player_is_moved_resized_and_docked_like_any_window` proves
@@ -2515,17 +2533,19 @@ pub async fn a_docked_players_destination_and_feed_pickers_still_work(
         .await?;
     driver.snapshot("take-player-docked-pickers").await?;
 
-    let before_bus = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    let before_bus = player_route(driver).await?.0;
+    open_player_output(driver).await?;
     driver.find_one_by(PLAYER_BUS).await?.click().await?;
     driver.wait_count(OPTION, 2).await?;
     driver.find_one_by(OTHER_OPTION).await?.click().await?;
     driver
         .wait_until("the destination reading to change", async || {
-            Ok(driver.find_one_by(PLAYER_BUS).await?.text().await? != before_bus)
+            Ok(player_route(driver).await?.0 != before_bus)
         })
         .await?;
 
-    let before_feed = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+    let before_feed = player_route(driver).await?.1;
+    open_player_output(driver).await?;
     driver.find_one_by(PLAYER_FEED).await?.click().await?;
     driver.wait_count(OPTION, 4).await?;
     // Post-FX, because a fresh player already reads pre-fader and this is
@@ -2537,7 +2557,7 @@ pub async fn a_docked_players_destination_and_feed_pickers_still_work(
         .await?;
     driver
         .wait_until("the feed reading to change", async || {
-            Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != before_feed)
+            Ok(player_route(driver).await?.1 != before_feed)
         })
         .await?;
 
@@ -2670,7 +2690,7 @@ pub async fn loading_onto_a_silent_destination_shows_busy_feedback_blocks_a_seco
         driver.find_one_by(TAKE).await?.context_click().await?;
         driver.wait_count(TAKE_PLAY, 1).await?;
         driver.find_one_by(TAKE_PLAY).await?.click().await?;
-        driver.wait_count(PLAYER_BUS, 1).await?;
+        open_player_output(driver).await?;
 
         // Set synchronously the moment the player opens, so this is already
         // true before the (now delayed) load has even reached the wire --
@@ -2681,7 +2701,7 @@ pub async fn loading_onto_a_silent_destination_shows_busy_feedback_blocks_a_seco
              still out"
         );
         driver
-            .wait_count(".player-output[aria-busy='true']", 1)
+            .wait_count("[data-test='take-player-output'][aria-busy='true']", 1)
             .await?;
 
         // A disabled native <button> does not dispatch click to its own
@@ -2714,6 +2734,7 @@ pub async fn loading_onto_a_silent_destination_shows_busy_feedback_blocks_a_seco
         // fixed left the button looking enabled while its own onclick
         // handler still ran against the disabled flag it had at its very
         // first render, so a click here did nothing at all under it.
+        open_player_output(driver).await?;
         driver.find_one_by(PLAYER_BUS).await?.click().await?;
         driver.wait_count(OPTION, 1).await?;
         driver.close_menu().await?;
@@ -2741,8 +2762,6 @@ pub async fn a_removed_destination_closes_the_player_instead_of_leaving_it_stuck
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const PLAYER_BUS: &str = "[data-test='take-player-bus']";
-
     import_take_of(driver, session, 5 * 44_100).await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
 
@@ -2783,7 +2802,7 @@ pub async fn a_removed_destination_closes_the_player_instead_of_leaving_it_stuck
         driver.find_one_by(TAKE).await?.context_click().await?;
         driver.wait_count(TAKE_PLAY, 1).await?;
         driver.find_one_by(TAKE_PLAY).await?.click().await?;
-        driver.wait_count(PLAYER_BUS, 1).await?;
+        driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
         driver
             .wait_until("the take player to start playing", async || {
                 Ok(driver
@@ -2845,7 +2864,7 @@ pub async fn changing_the_players_feed_shows_busy_feedback_and_blocks_a_second_c
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PLAY, 1).await?;
     driver.find_one_by(TAKE_PLAY).await?.click().await?;
-    driver.wait_count(PLAYER_FEED, 1).await?;
+    open_player_output(driver).await?;
 
     // Set synchronously the moment the player opens, so this is already
     // true before the (now delayed) load has even reached the wire -- the
@@ -2876,6 +2895,7 @@ pub async fn changing_the_players_feed_shows_busy_feedback_and_blocks_a_second_c
     // fixed left the button looking enabled while its own onclick handler
     // still ran against the disabled flag it had at its very first render,
     // so a click here did nothing at all under it.
+    open_player_output(driver).await?;
     driver.find_one_by(PLAYER_FEED).await?.click().await?;
     driver.wait_count(FEED_OPTIONS, 4).await?;
     driver.close_menu().await?;
@@ -2908,7 +2928,8 @@ pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pick
     const BUS_STRIPS: &str = "strip[data-target-type='bus']";
     const OPTION: &str = "menu [data-test='select-option']";
     const OTHER_OPTION: &str = "menu [data-test='select-option']:not(.active)";
-    let feed_option = |choice: &str| format!("[data-test='select-option'][data-choice='{choice}']");
+    let feed_option =
+        |choice: &str| format!("menu [data-test='select-option'][data-choice='{choice}']");
 
     import_take_of(driver, session, 5 * 44_100).await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
@@ -2926,8 +2947,8 @@ pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pick
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(TAKE_PLAY, 1).await?;
     driver.find_one_by(TAKE_PLAY).await?.click().await?;
-    driver.wait_count(PLAYER_BUS, 1).await?;
-    let take_default = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
+    let take_default = player_route(driver).await?.0;
     close_player(driver).await?;
 
     // The same recording, played from the library instead -- the lane is
@@ -2937,7 +2958,7 @@ pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pick
     driver.wait_count(LIBRARY_ROW, 1).await?;
     driver.expand_library_recordings().await?;
     driver.press_nth(LIBRARY_PLAY, 0).await?;
-    driver.wait_count(PLAYER_BUS, 1).await?;
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
     driver
         .wait_until("the library entry to start playing", async || {
             Ok(driver
@@ -2948,7 +2969,7 @@ pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pick
         })
         .await?;
 
-    let library_default = driver.find_one_by(PLAYER_BUS).await?.text().await?;
+    let library_default = player_route(driver).await?.0;
     ensure!(
         library_default == take_default,
         "opening the same recording from the library landed on a different \
@@ -2957,16 +2978,18 @@ pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pick
     );
 
     let before_bus = library_default;
+    open_player_output(driver).await?;
     driver.find_one_by(PLAYER_BUS).await?.click().await?;
     driver.wait_count(OPTION, 2).await?;
     driver.find_one_by(OTHER_OPTION).await?.click().await?;
     driver
         .wait_until("the destination reading to change", async || {
-            Ok(driver.find_one_by(PLAYER_BUS).await?.text().await? != before_bus)
+            Ok(player_route(driver).await?.0 != before_bus)
         })
         .await?;
 
-    let before_feed = driver.find_one_by(PLAYER_FEED).await?.text().await?;
+    let before_feed = player_route(driver).await?.1;
+    open_player_output(driver).await?;
     driver.find_one_by(PLAYER_FEED).await?.click().await?;
     driver.wait_count(OPTION, 4).await?;
     // Post-FX, because a fresh player already reads pre-fader and this is
@@ -2978,7 +3001,7 @@ pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pick
         .await?;
     driver
         .wait_until("the feed reading to change", async || {
-            Ok(driver.find_one_by(PLAYER_FEED).await?.text().await? != before_feed)
+            Ok(player_route(driver).await?.1 != before_feed)
         })
         .await?;
 

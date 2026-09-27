@@ -2053,6 +2053,43 @@ const TAKE_PLAYER_PLAY: &str = "[data-test='take-player-play']";
 const TAKE_PLAYER_STOP: &str = "[data-test='take-player-play'][aria-pressed='true']";
 const TAKE_PLAYER_RESTART: &str = "[data-test='take-player-restart']";
 const TAKE_PLAYER_POSITION: &str = "[data-test='take-player-position']";
+/// The player's Output press in its toolbar, there while something is loaded,
+/// and the destination picker its menu holds.
+const TAKE_PLAYER_OUTPUT: &str = "[data-test='take-player-output']";
+const TAKE_PLAYER_BUS: &str = "[data-test='take-player-bus']";
+
+/// Open the player's Output menu, where its destination and feed are picked,
+/// unless it is open already.
+async fn open_player_output(driver: &TestDriver) -> Result<()> {
+    driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
+
+    if driver.count(TAKE_PLAYER_BUS).await? == 0 {
+        driver
+            .find_one_by(TAKE_PLAYER_OUTPUT)
+            .await?
+            .click()
+            .await?;
+    }
+
+    driver.wait_count(TAKE_PLAYER_BUS, 1).await
+}
+
+/// What the player's destination and feed pickers read, from its Output
+/// menu, which is put down again so the rest of the page can be pressed. The
+/// feed press shows a glyph, so its point is read from `data-point`.
+async fn player_route(driver: &TestDriver) -> Result<(String, String)> {
+    open_player_output(driver).await?;
+
+    let bus = driver.find_one_by(TAKE_PLAYER_BUS).await?.text().await?;
+    let feed = driver
+        .find_one_by("[data-test='take-player-feed']")
+        .await?
+        .attr("data-point")
+        .await?;
+
+    driver.close_menu().await?;
+    Ok((bus, feed))
+}
 const TAKE_PLAYER_ERROR: &str = "[data-test='take-player-error']";
 const TAKE_PLAYER_WAVEFORM: &str = "[data-test='take-player-waveform']";
 const TAKE_PLAYER_WAVE_DRAWN: &str =
