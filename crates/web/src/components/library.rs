@@ -97,7 +97,7 @@ pub(crate) enum Msg {
     Recordings(Option<api::LibraryRecordingsResponse>),
     History(RecordingId, Option<api::RecordingHistoryResponse>),
     ToggleRecording(RecordingId),
-    ToggleHistory(RecordingId),
+    TogglePane,
     ShowHistory(RecordingId),
     HistoryPage(RecordingId, usize),
     SetName(RecordingId, String),
@@ -320,7 +320,8 @@ pub(crate) struct Library {
     loading_history: HashSet<RecordingId>,
     dirty_history: HashSet<RecordingId>,
     completed_operations: HashMap<RecordingId, u64>,
-    expanded_recordings: HashSet<RecordingId>,
+    /// Whether the details pane is showing.
+    pane: bool,
     expanded_history: HashSet<RecordingId>,
     selected_history: Option<RecordingId>,
     history_page: HashMap<RecordingId, usize>,
@@ -578,7 +579,9 @@ impl Library {
     }
 
     fn reveal_recording(&mut self, id: RecordingId) {
-        self.expanded_recordings.insert(id);
+        self.pane = true;
+        self.selection.only(id);
+        self.publish_explorer();
         if let Some(folder) = self
             .recordings
             .iter()
@@ -1079,14 +1082,6 @@ impl Library {
 
         let armed = self.confirm_repair == Some(id);
         let check = self.checks.get(&id);
-        let repairing = self.repairing.contains(&id)
-            || self
-                .global
-                .recording_running(id, api::RecordingHistoryAction::Repaired);
-        let removing = self.removing.contains(&id)
-            || self
-                .global
-                .recording_running(id, api::RecordingHistoryAction::Retired);
 
         let confirm = armed.then(|| {
             html! {
@@ -1214,13 +1209,7 @@ impl Library {
             if event
                 .target()
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-                .is_some_and(|target| {
-                    target
-                        .closest(".library-recording-details, .name-editor")
-                        .ok()
-                        .flatten()
-                        .is_some()
-                })
+                .is_some_and(|target| target.closest(".name-editor").ok().flatten().is_some())
             {
                 return None;
             }
@@ -1264,13 +1253,7 @@ impl Library {
                 if event
                     .target()
                     .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-                    .is_some_and(|target| {
-                        target
-                            .closest(".library-recording-details, .name-editor")
-                            .ok()
-                            .flatten()
-                            .is_some()
-                    })
+                    .is_some_and(|target| target.closest(".name-editor").ok().flatten().is_some())
                 {
                     return None;
                 }
@@ -1282,16 +1265,16 @@ impl Library {
         });
         let selected = self.selection.contains(id);
         let onclick = link.batch_callback(move |event: MouseEvent| {
-            let modified = event.ctrl_key() || event.meta_key() || event.shift_key();
-            let control = if modified {
-                ".library-recording-details, .name-editor, .btn:not(.library-recording-toggle)"
-            } else {
-                ".library-recording-details, .name-editor, .btn"
-            };
             let on_control = event
                 .target()
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-                .is_some_and(|target| target.closest(control).ok().flatten().is_some());
+                .is_some_and(|target| {
+                    target
+                        .closest(".name-editor, .btn")
+                        .ok()
+                        .flatten()
+                        .is_some()
+                });
 
             if on_control {
                 return None;
@@ -1315,7 +1298,7 @@ impl Library {
                 .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
                 .is_some_and(|target| {
                     target
-                        .closest(".library-recording-details, .name-editor, .btn")
+                        .closest(".name-editor, .btn")
                         .ok()
                         .flatten()
                         .is_some()
@@ -1343,44 +1326,14 @@ impl Library {
             } else {
                 "library-file-drag-hint"
             });
-        let expanded = self.expanded_recordings.contains(&id);
-        let rebuilding = self.rebuilding(id);
-        let checking = self.checking.contains(&id)
-            || self
-                .global
-                .recording_running(id, api::RecordingHistoryAction::Checked);
         let busy = self.busy(id);
         let playing = self.global.player_loading() == Some(id);
         let name = recording_name(&self.l10n, recording);
         let duration =
             crate::components::timecode(recording.frames as f64 / f64::from(recording.rate.max(1)));
-        let history_open = self.expanded_history.contains(&id);
-        let history_loading = self.loading_history.contains(&id);
-        let (history_pending, history_completed): (Vec<HistoryRow>, Vec<HistoryRow>) =
-            if history_open {
-                history_rows(
-                    self.history
-                        .get(&id)
-                        .map_or(&[][..], |entries| entries.as_slice()),
-                    self.global.recording_operation(id),
-                )
-                .into_iter()
-                .partition(|row| row.outcome.is_none())
-            } else {
-                (Vec::new(), Vec::new())
-            };
-        let history_pending = history_pending.into_iter().next();
-        let history_pages = history_page_count(history_completed.len(), HISTORY_PAGE_SIZE);
-        let history_page = history_clamp_page(
-            self.history_page.get(&id).copied().unwrap_or(0),
-            history_pages,
-        );
-        let history_start = history_page * HISTORY_PAGE_SIZE;
-        let history_end = (history_start + HISTORY_PAGE_SIZE).min(history_completed.len());
-        let history_page_rows = &history_completed[history_start..history_end];
 
         html! {
-            <article ref={more_anchor.clone()} class={classes!("library-card", expanded.then_some("expanded"), selected.then_some("selected"))} aria-selected={selected.to_string()} {onclick} data-test="library-row" data-recording-id={id.to_string()} data-file={recording.file.clone()} tabindex="0" data-row="" key={id.to_string()} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
+            <article ref={more_anchor.clone()} class={classes!("library-card", selected.then_some("selected"))} aria-selected={selected.to_string()} {onclick} data-test="library-row" data-recording-id={id.to_string()} data-file={recording.file.clone()} tabindex="0" data-row="" key={id.to_string()} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
                 <div class="library-card-heading">
                     {self.selection.mark(id)}
                     <button type="button" class={classes!("btn", "library-play", (!playable || busy || playing).then_some("disabled"))} disabled={!playable || busy || playing} aria-busy={playing.to_string()} data-test="library-play" title={self.l10n.text("library-play")} aria-label={self.l10n.text("library-play")} onclick={link.callback(move |_: MouseEvent| Msg::Play(id))}>
@@ -1403,122 +1356,183 @@ impl Library {
                             oncancel={link.callback(|()| Msg::BeginRename(None))}
                         />
                     } else {
-                        <div class="library-recording-playback" data-test="library-recording-playback" title={name.clone()} aria-description={drag_hint} draggable="true" {ondragstart} ondragend={Callback::from(|_: DragEvent| carry_recording(None))}>
+                        <div class="library-recording-playback" data-test="library-recording-playback" title={format!("{name}\n{}", self.detail(recording))} aria-description={drag_hint} draggable="true" {ondragstart} ondragend={Callback::from(|_: DragEvent| carry_recording(None))}>
                             <span class="library-recording-name" data-test="library-recording-title">{name}</span>
                             if self.settling.contains(&id) {
                                 <icon name="arrow-path" class="library-spinner" data-test="library-settling" title={self.l10n.text("library-settling")} />
                             }
                             <span class="library-duration">{duration}</span>
                         </div>
-                        <button type="button" class="btn library-recording-toggle" data-test="library-recording-toggle" title={self.l10n.text("library-recording-details")} aria-label={self.l10n.text("library-recording-details")} aria-expanded={expanded.to_string()} onclick={link.batch_callback(move |event: MouseEvent| (!(event.ctrl_key() || event.meta_key() || event.shift_key())).then_some(Msg::ToggleRecording(id)))} onkeydown={press()}>
-                            <icon name={if expanded { "chevron-down" } else { "chevron-right" }} />
-                        </button>
                     }
                     if let Some(problem) = problem.clone() {
                         <ProblemMark message={AttrValue::from(problem)} test="library-problem" history=true onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
                     }
                 </div>
                 <RecordingProgress recording_id={id} />
-                if expanded {
-                    <section class="library-recording-details" data-test="library-recording-details">
-                        <span class="library-card-meta" data-test="library-detail">{self.detail(recording)}</span>
-                        <span class="library-card-usage" data-test="library-uses">
-                            {if recording.uses.is_empty() { self.l10n.text("library-unused").to_string() } else { self.l10n.msg("library-used-on", &args([("tracks", uses.clone())])) }}
-                        </span>
-                        if let Some(relink) = self.relink.as_ref().filter(|r| r.id == id) {
-                            {self.relink_form(ctx, relink)}
-                        }
-                        <div class="library-card-maintenance">
-                            if !recording.signal.is_midi() {
-                                <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-check" title={self.l10n.text("library-check")} disabled={busy} aria-busy={checking.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Check(id))}>
-                                    {operation_icon("check", checking)}
-                                    <span>{self.l10n.text("library-check-action")}</span>
-                                </button>
-                                <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-rebuild" title={self.l10n.text("library-rebuild")} disabled={busy} aria-busy={rebuilding.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::RebuildPeaks(id))}>
-                                    {operation_icon("arrow-path", rebuilding)}
-                                    <span>{self.l10n.text("library-rebuild-action")}</span>
-                                </button>
-                            }
-                            <button type="button" class={classes!("btn", "library-history-toggle", history_loading.then_some("disabled"))} data-test="library-history-toggle" disabled={history_loading} aria-busy={history_loading.to_string()} aria-expanded={history_open.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ToggleHistory(id))}>
-                                {operation_icon("clock", history_loading)}
-                                <span>{self.l10n.text("library-history")}</span>
-                            </button>
-                        </div>
-                        if let Some(check) = check {
-                            <section class="library-check-result" data-test="library-check-result" role="status">
-                                <span class={classes!("status-label", if check.issues.is_empty() { "success" } else { "warning" })}>
-                                    {self.l10n.text(if check.issues.is_empty() { "library-check-clear" } else { "library-check-found" })}
-                                </span>
-                                if !check.issues.is_empty() {
-                                    <span class="library-check-summary">{self.check_summary(recording, check)}</span>
-                                }
-                                if check.needs_rewrite {
-                                    <button ref={repair_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} data-test="library-repair" title={self.l10n.text("library-repair-hint")} aria-label={self.l10n.text("library-repair")} disabled={busy} aria-busy={repairing.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepair(Some(id)))}>
-                                        {operation_icon("exclamation-triangle", repairing)}
-                                    </button>
-                                } else if check.repairable {
-                                    <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-fix" title={self.l10n.text("library-fix-hint")} aria-label={self.l10n.text("library-fix-action")} disabled={busy} aria-busy={repairing.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Repair(id))}>
-                                        {operation_icon("wrench", repairing)}
-                                    </button>
-                                }
-                                if let Some((items, discarded_bytes, _)) = loss_preview(check) {
-                                    <div class="library-repair-loss" data-test="library-repair-loss-preview">
-                                        <span class="library-repair-loss-summary" data-test="library-repair-loss-summary">
-                                            {self.l10n.msg("library-repair-loss-summary", &args([("bytes", crate::components::settings::size(discarded_bytes))]))}
-                                        </span>
-                                        <details class="library-repair-loss-details" data-test="library-repair-loss-details">
-                                            <summary tabindex="0" onkeydown={press()}>{self.l10n.text("library-repair-loss-details-toggle")}</summary>
-                                            <ul>
-                                                {for items.iter().map(|item| html! {
-                                                    <li>{self.loss_item_text(item)}</li>
-                                                })}
-                                            </ul>
-                                        </details>
-                                        <button ref={repair_loss_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} data-test="library-repair-loss" title={self.l10n.text("library-repair-loss-hint")} aria-label={self.l10n.text("library-repair-loss-action")} disabled={busy} aria-busy={repairing.to_string()} onkeydown={press()} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepairLoss(Some(id)))}>
-                                            {operation_icon("scissors", repairing)}
-                                        </button>
-                                    </div>
-                                }
-                            </section>
-                        }
-                        if history_open {
-                            <section class="library-history" data-test="library-history">
-                                if self.history.contains_key(&id) || history_pending.is_some() || !history_completed.is_empty() {
-                                    if history_pending.is_none() && history_completed.is_empty() {
-                                        <p class="library-empty" data-test="library-history-empty">{self.l10n.text("library-history-empty")}</p>
-                                    }
-                                    if let Some(entry) = &history_pending {
-                                        {self.history_entry_html(id, recording, entry)}
-                                    }
-                                    {for history_page_rows.iter().map(|entry| self.history_entry_html(id, recording, entry))}
-                                    if history_pages > 1 {
-                                        <div class="library-history-pagination" data-test="library-history-pagination">
-                                            <button type="button" class="btn library-history-prev" data-test="library-history-prev" disabled={history_page == 0} title={self.l10n.text("library-history-prev")} aria-label={self.l10n.text("library-history-prev")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page.saturating_sub(1)))}>
-                                                <icon name="chevron-left" aria-hidden="true" />
-                                            </button>
-                                            <span class="library-history-range" data-test="library-history-range">{self.l10n.msg("library-history-range", &args([("start", (history_start + 1).to_string()), ("end", history_end.to_string()), ("total", history_completed.len().to_string())]))}</span>
-                                            <button type="button" class="btn library-history-next" data-test="library-history-next" disabled={history_page + 1 >= history_pages} title={self.l10n.text("library-history-next")} aria-label={self.l10n.text("library-history-next")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page + 1))}>
-                                                <icon name="chevron-right" aria-hidden="true" />
-                                            </button>
-                                        </div>
-                                    }
-                                } else if !history_loading {
-                                    <p class="library-empty">{self.l10n.text("library-history-load-failed")}</p>
-                                }
-                            </section>
-                        }
-                        if removing {
-                            <button type="button" class="btn btn-danger disabled" disabled=true aria-busy="true" data-test="library-removing" title={self.l10n.text("library-remove-running")} aria-label={self.l10n.text("library-remove-running")}>
-                                {operation_icon("trash", true)}
-                            </button>
-                        }
-                    </section>
-                }
                 {confirm}
                 {repair_loss_confirm}
                 {remove_confirm}
                 {delete_confirm}
             </article>
+        }
+    }
+
+    /// The one recording the details pane follows: the selection, when it is
+    /// exactly one recording.
+    fn pane_subject(&self) -> Option<RecordingId> {
+        match self.selection.picked() {
+            [id] => Some(*id),
+            _ => None,
+        }
+    }
+
+    /// Load the file history of what the pane now follows, once.
+    fn follow_in_pane(&mut self, ctx: &Context<Self>) {
+        if !self.pane {
+            return;
+        }
+
+        let Some(id) = self.pane_subject() else {
+            return;
+        };
+
+        if self.expanded_history.insert(id) {
+            self.ask_history(ctx, id);
+        }
+    }
+
+    /// **What the selected recording is, and what has been done to it.**
+    /// Stands beside the list, or under it in a narrow window, for the one
+    /// recording picked; its actions are the item's menu.
+    fn details_pane(&self, ctx: &Context<Self>) -> Html {
+        if !self.pane || self.showing_removed {
+            return Html::default();
+        }
+
+        let Some(recording) = self
+            .pane_subject()
+            .and_then(|id| self.recordings.iter().find(|r| r.recording_id == id))
+        else {
+            return html! {
+                <section class="library-pane" data-test="library-recording-details">
+                    <p class="library-pane-empty">{self.l10n.text("library-pane-empty")}</p>
+                </section>
+            };
+        };
+
+        let link = ctx.link();
+        let id = recording.recording_id;
+        let (repair_anchor, _, repair_loss_anchor) =
+            self.anchors.get(&id).cloned().unwrap_or_default();
+        let uses = self.uses(&recording.uses);
+        let check = self.checks.get(&id);
+        let busy = self.busy(id);
+        let repairing = self.repairing.contains(&id)
+            || self
+                .global
+                .recording_running(id, api::RecordingHistoryAction::Repaired);
+        let removing = self.removing.contains(&id)
+            || self
+                .global
+                .recording_running(id, api::RecordingHistoryAction::Retired);
+        let history_loading = self.loading_history.contains(&id);
+        let (history_pending, history_completed): (Vec<HistoryRow>, Vec<HistoryRow>) =
+            history_rows(
+                self.history
+                    .get(&id)
+                    .map_or(&[][..], |entries| entries.as_slice()),
+                self.global.recording_operation(id),
+            )
+            .into_iter()
+            .partition(|row| row.outcome.is_none());
+        let history_pending = history_pending.into_iter().next();
+        let history_pages = history_page_count(history_completed.len(), HISTORY_PAGE_SIZE);
+        let history_page = history_clamp_page(
+            self.history_page.get(&id).copied().unwrap_or(0),
+            history_pages,
+        );
+        let history_start = history_page * HISTORY_PAGE_SIZE;
+        let history_end = (history_start + HISTORY_PAGE_SIZE).min(history_completed.len());
+        let history_page_rows = &history_completed[history_start..history_end];
+
+        html! {
+                <section class="library-pane" data-test="library-recording-details">
+                    <strong class="library-pane-name" data-test="library-pane-name">{recording_name(&self.l10n, recording)}</strong>
+                    <span class="library-card-meta" data-test="library-detail">{self.detail(recording)}</span>
+                    <span class="library-card-usage" data-test="library-uses">
+                        {if recording.uses.is_empty() { self.l10n.text("library-unused").to_string() } else { self.l10n.msg("library-used-on", &args([("tracks", uses.clone())])) }}
+                    </span>
+                    if let Some(relink) = self.relink.as_ref().filter(|r| r.id == id) {
+                        {self.relink_form(ctx, relink)}
+                    }
+                    if let Some(check) = check {
+                        <section class="library-check-result" data-test="library-check-result" role="status">
+                            <span class={classes!("status-label", if check.issues.is_empty() { "success" } else { "warning" })}>
+                                {self.l10n.text(if check.issues.is_empty() { "library-check-clear" } else { "library-check-found" })}
+                            </span>
+                            if !check.issues.is_empty() {
+                                <span class="library-check-summary">{self.check_summary(recording, check)}</span>
+                            }
+                            if check.needs_rewrite {
+                                <button ref={repair_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} data-test="library-repair" title={self.l10n.text("library-repair-hint")} aria-label={self.l10n.text("library-repair")} disabled={busy} aria-busy={repairing.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepair(Some(id)))}>
+                                    {operation_icon("exclamation-triangle", repairing)}
+                                </button>
+                            } else if check.repairable {
+                                <button type="button" class={classes!("btn", busy.then_some("disabled"))} data-test="library-fix" title={self.l10n.text("library-fix-hint")} aria-label={self.l10n.text("library-fix-action")} disabled={busy} aria-busy={repairing.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::Repair(id))}>
+                                    {operation_icon("wrench", repairing)}
+                                </button>
+                            }
+                            if let Some((items, discarded_bytes, _)) = loss_preview(check) {
+                                <div class="library-repair-loss" data-test="library-repair-loss-preview">
+                                    <span class="library-repair-loss-summary" data-test="library-repair-loss-summary">
+                                        {self.l10n.msg("library-repair-loss-summary", &args([("bytes", crate::components::settings::size(discarded_bytes))]))}
+                                    </span>
+                                    <details class="library-repair-loss-details" data-test="library-repair-loss-details">
+                                        <summary tabindex="0" onkeydown={press()}>{self.l10n.text("library-repair-loss-details-toggle")}</summary>
+                                        <ul>
+                                            {for items.iter().map(|item| html! {
+                                                <li>{self.loss_item_text(item)}</li>
+                                            })}
+                                        </ul>
+                                    </details>
+                                    <button ref={repair_loss_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} data-test="library-repair-loss" title={self.l10n.text("library-repair-loss-hint")} aria-label={self.l10n.text("library-repair-loss-action")} disabled={busy} aria-busy={repairing.to_string()} onkeydown={press()} onclick={link.callback(move |_: MouseEvent| Msg::ArmRepairLoss(Some(id)))}>
+                                        {operation_icon("scissors", repairing)}
+                                    </button>
+                                </div>
+                            }
+                        </section>
+                    }
+                    <section class="library-history" data-test="library-history">
+                        <strong class="section-label">{self.l10n.text("library-history")}</strong>
+                            if self.history.contains_key(&id) || history_pending.is_some() || !history_completed.is_empty() {
+                                if history_pending.is_none() && history_completed.is_empty() {
+                                    <p class="library-empty" data-test="library-history-empty">{self.l10n.text("library-history-empty")}</p>
+                                }
+                                if let Some(entry) = &history_pending {
+                                    {self.history_entry_html(id, recording, entry)}
+                                }
+                                {for history_page_rows.iter().map(|entry| self.history_entry_html(id, recording, entry))}
+                                if history_pages > 1 {
+                                    <div class="library-history-pagination" data-test="library-history-pagination">
+                                        <button type="button" class="btn library-history-prev" data-test="library-history-prev" disabled={history_page == 0} title={self.l10n.text("library-history-prev")} aria-label={self.l10n.text("library-history-prev")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page.saturating_sub(1)))}>
+                                            <icon name="chevron-left" aria-hidden="true" />
+                                        </button>
+                                        <span class="library-history-range" data-test="library-history-range">{self.l10n.msg("library-history-range", &args([("start", (history_start + 1).to_string()), ("end", history_end.to_string()), ("total", history_completed.len().to_string())]))}</span>
+                                        <button type="button" class="btn library-history-next" data-test="library-history-next" disabled={history_page + 1 >= history_pages} title={self.l10n.text("library-history-next")} aria-label={self.l10n.text("library-history-next")} onclick={link.callback(move |_: MouseEvent| Msg::HistoryPage(id, history_page + 1))}>
+                                            <icon name="chevron-right" aria-hidden="true" />
+                                        </button>
+                                    </div>
+                                }
+                            } else if !history_loading {
+                                <p class="library-empty">{self.l10n.text("library-history-load-failed")}</p>
+                            }
+                    </section>
+                    if removing {
+                        <button type="button" class="btn btn-danger disabled" disabled=true aria-busy="true" data-test="library-removing" title={self.l10n.text("library-remove-running")} aria-label={self.l10n.text("library-remove-running")}>
+                            {operation_icon("trash", true)}
+                        </button>
+                    }
+                </section>
         }
     }
 
@@ -1555,16 +1569,27 @@ impl Library {
     fn command_bar(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
-        let items = vec![RelatedItem {
-            test: "library-file",
-            icon: "document",
-            tooltip: self.l10n.text("library-file-hint"),
-            label: Some(self.l10n.text("library-file")),
-            opens: true,
-            node_ref: self.file_anchor.clone(),
-            onpress: link.callback(|_: MouseEvent| Msg::FileMenu(true)),
-            ..Default::default()
-        }];
+        let items = vec![
+            RelatedItem {
+                test: "library-file",
+                icon: "document",
+                tooltip: self.l10n.text("library-file-hint"),
+                label: Some(self.l10n.text("library-file")),
+                opens: true,
+                node_ref: self.file_anchor.clone(),
+                onpress: link.callback(|_: MouseEvent| Msg::FileMenu(true)),
+                ..Default::default()
+            },
+            RelatedItem {
+                test: "library-details",
+                icon: "information-circle",
+                tooltip: self.l10n.text("library-details-hint"),
+                label: Some(self.l10n.text("library-recording-details")),
+                pressed: Some(self.pane),
+                onpress: link.callback(|_: MouseEvent| Msg::TogglePane),
+                ..Default::default()
+            },
+        ];
 
         html! {
             <>
@@ -2369,7 +2394,7 @@ impl Component for Library {
             loading_history: HashSet::new(),
             dirty_history: HashSet::new(),
             completed_operations: HashMap::new(),
-            expanded_recordings: HashSet::new(),
+            pane: false,
             expanded_history: HashSet::new(),
             selected_history: None,
             history_page: HashMap::new(),
@@ -2423,7 +2448,8 @@ impl Component for Library {
 
         if let Some((id, _)) = library.open_windows.history_of() {
             library.expanded_history.insert(id);
-            library.expanded_recordings.insert(id);
+            library.pane = true;
+            library.selection.only(id);
             library.selected_history = Some(id);
             library.ask_history(ctx, id);
         }
@@ -2524,23 +2550,14 @@ impl Component for Library {
                 true
             }
             Msg::ToggleRecording(id) => {
-                if self.menu.take().is_some() {
-                    self.reveal_recording(id);
-                    return true;
-                }
-                if !self.expanded_recordings.remove(&id) {
-                    self.expanded_recordings.insert(id);
-                }
+                self.menu = None;
+                self.reveal_recording(id);
+                self.follow_in_pane(ctx);
                 true
             }
-            Msg::ToggleHistory(id) => {
-                if self.loading_history.contains(&id) {
-                    return false;
-                }
-                if !self.expanded_history.remove(&id) {
-                    self.expanded_history.insert(id);
-                    self.ask_history(ctx, id);
-                }
+            Msg::TogglePane => {
+                self.pane = !self.pane;
+                self.follow_in_pane(ctx);
                 true
             }
             Msg::ShowHistory(id) => {
@@ -2639,6 +2656,7 @@ impl Component for Library {
                 let shown = self.shown();
                 self.selection.press(id, toggle, extend, &shown);
                 self.publish_explorer();
+                self.follow_in_pane(ctx);
                 true
             }
             Msg::PickAll => {
@@ -3472,6 +3490,7 @@ impl Component for Library {
                         }
                     </div>
                 </div>
+                {self.details_pane(ctx)}
                 if !self.showing_removed && !self.selection.is_empty() {
                     <div class="library-selection" data-test="library-selection" onkeydown={onlistkey}>
                         <row>
