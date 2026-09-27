@@ -1840,6 +1840,68 @@ pub struct RestartResponse {
 #[derive(Debug, Encode, Decode)]
 pub struct OpenLogsRequest;
 
+/// **The folders inside one folder on the desk's own machine**, for picking a
+/// folder from a browser that may be on another machine. A folder is named
+/// with forward slashes and without a leading one, the same as a Library
+/// folder: `home/me/Music` on Linux, `C:/Users/me` on Windows, and the empty
+/// name for the top of the machine. Only folders are listed, never files.
+#[derive(Debug, Encode, Decode)]
+pub struct ListFoldersRequest {
+    pub folder: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum ListFoldersRefusal {
+    /// The folder could be found but not read.
+    Unreadable,
+}
+
+/// A folder of the desk's user that a picker offers as a shortcut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum PlaceKind {
+    Home,
+    Desktop,
+    Documents,
+    Downloads,
+    Music,
+    Pictures,
+    Videos,
+}
+
+impl PlaceKind {
+    /// Every place, in the order a picker offers them.
+    pub const ALL: [PlaceKind; 7] = [
+        PlaceKind::Home,
+        PlaceKind::Desktop,
+        PlaceKind::Documents,
+        PlaceKind::Downloads,
+        PlaceKind::Music,
+        PlaceKind::Pictures,
+        PlaceKind::Videos,
+    ];
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
+pub struct FolderPlace {
+    pub kind: PlaceKind,
+    pub folder: String,
+}
+
+/// The folder that was listed, which is the nearest one that exists when the
+/// asked-for folder does not, where it is on the desk's machine, the folders
+/// inside it by their full names, and the user's own folders that exist, as
+/// shortcuts.
+#[derive(Debug, Clone, Default, PartialEq, Encode, Decode)]
+pub struct ListFoldersResponse {
+    pub folder: String,
+    pub path: String,
+    pub folders: Vec<String>,
+    pub places: Vec<FolderPlace>,
+    pub refusal: Option<ListFoldersRefusal>,
+}
+
 /// How serious one line of the log is.
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LogLevel {

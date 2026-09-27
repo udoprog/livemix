@@ -376,6 +376,64 @@ pub async fn every_page_draws_the_same_switch(
     Ok(())
 }
 
+/// **The recordings folder is picked by browsing the desk's own folders**:
+/// the picker opens where the field points, shows the folders there and not
+/// the files, opens one by its row, and choosing puts its path in the field.
+#[tracing::instrument(skip_all)]
+pub async fn the_recordings_folder_is_picked_by_browsing(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const FIELD: &str = "[data-test='tracks-directory']";
+    const BROWSE: &str = "[data-test='tracks-directory-browse']";
+    const PICKER: &str = "[data-test='tracks-directory-picker']";
+    const ROW: &str = "[data-test='tracks-directory-picker-select-folder']";
+    const CHOOSE: &str = "[data-test='tracks-directory-picker-choose']";
+
+    let wav = session.write_wav("not-a-folder.wav", 48_000, 480)?;
+    let root = wav.parent().context("the fixtures folder")?.to_owned();
+    let picked = root.join("picked");
+    std::fs::create_dir(&picked)?;
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, TRACKS_PAGE).await?;
+
+    let field = driver.find_one_by(FIELD).await?;
+    field.clear().await?;
+    field
+        .send_keys(&format!("{}\u{e007}", root.display()))
+        .await?;
+
+    driver.find_one_by(BROWSE).await?.click().await?;
+    driver.wait_count(PICKER, 1).await?;
+    driver.wait_count(ROW, 1).await?;
+
+    let label = driver.find_one_by(ROW).await?.text().await?;
+    ensure!(
+        label.trim() == "picked",
+        "the picker lists {label:?} where the one folder is picked"
+    );
+
+    driver.find_one_by(ROW).await?.click().await?;
+    driver.wait_count(ROW, 0).await?;
+
+    driver.find_one_by(CHOOSE).await?.click().await?;
+    driver.wait_count(PICKER, 0).await?;
+
+    let want = picked.display().to_string();
+
+    driver
+        .wait_until("the field to hold the chosen folder", async || {
+            Ok(driver.find_one_by(FIELD).await?.value().await? == want)
+        })
+        .await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    Ok(())
+}
+
 /// A buffer size that is not one of the offered ones is **typed**, and typing it
 /// both sets it and puts the menu away.
 #[tracing::instrument(skip_all)]

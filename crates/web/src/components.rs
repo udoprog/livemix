@@ -157,6 +157,9 @@ mod plugin_curve;
 mod dialog;
 pub(crate) use self::dialog::Dialog;
 
+mod folder_picker;
+pub(crate) use self::folder_picker::FolderPicker;
+
 mod plugin_picker;
 pub(crate) use self::plugin_picker::{PluginPicker, plugin_icon};
 

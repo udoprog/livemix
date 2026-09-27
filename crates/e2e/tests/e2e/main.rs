@@ -313,6 +313,7 @@ e2e::harness! {
         a_note_keeps_its_paragraph_behind_the_mark,
         a_binary_setting_is_one_button_that_says_its_state,
         every_page_draws_the_same_switch,
+        the_recordings_folder_is_picked_by_browsing,
         a_buffer_size_that_is_not_offered_is_typed,
         an_analyzer_range_that_is_not_offered_is_typed,
         the_sample_rate_is_a_setting,

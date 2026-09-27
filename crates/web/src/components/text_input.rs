@@ -26,6 +26,9 @@ pub(crate) struct Props {
     pub(crate) onreset: Option<Callback<()>>,
     #[prop_or_default]
     pub(crate) reset_title: Option<AttrValue>,
+    /// Presses joined to the field after it, such as a way to pick the value.
+    #[prop_or_default]
+    pub(crate) children: Html,
 }
 
 /// **A text field joined to the way back to its default**, which is
@@ -117,6 +120,7 @@ pub(crate) fn TextInput(props: &Props) -> Html {
                 {onchange}
                 {onblur}
                 {onkeydown} />
+            {props.children.clone()}
             {reset}
         </div>
     }

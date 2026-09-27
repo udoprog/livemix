@@ -174,6 +174,8 @@ pub(crate) enum Message {
     PlacingLibraryTake,
     #[display("Reading the log")]
     ReadingLogs,
+    #[display("Listing folders")]
+    ListingFolders,
     #[display("Reading MIDI traffic")]
     ReadingMidi,
     #[display("Reading the removed recordings")]
@@ -264,6 +266,7 @@ impl Message {
             Message::Painting => "err-painting",
             Message::PlacingLibraryTake => "err-placing-library-take",
             Message::ReadingLogs => "err-reading-logs",
+            Message::ListingFolders => "err-listing-folders",
             Message::ReadingMidi => "err-reading-midi",
             Message::ReadingRetired => "err-reading-retired",
             Message::PlayingNote => "err-playing-note",

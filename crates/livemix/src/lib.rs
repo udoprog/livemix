@@ -33,6 +33,8 @@ mod plugins;
 /// Recording tracks: capturing what the mixer is doing, and playing it back.
 mod tracks;
 
+mod folder_list;
+
 /// Largest graph quantum for which realtime buffers are provisioned ahead of
 /// processing. This matches PipeWire's default `clock.quantum-limit`.
 pub(crate) const MAX_BLOCK_FRAMES: usize = 8192;

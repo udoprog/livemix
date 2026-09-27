@@ -65,14 +65,22 @@ pub(crate) struct ExplorerNavProps {
     pub(crate) folder: AttrValue,
     pub(crate) search: AttrValue,
     pub(crate) folders: Vec<String>,
+    #[prop_or_default]
     pub(crate) contents: Vec<ExplorerSearchContent>,
     pub(crate) onopen: Callback<String>,
     pub(crate) onchoose: Callback<ExplorerSearchChoice>,
     pub(crate) onsearch: Callback<String>,
-    pub(crate) carries: &'static str,
+    /// The kind of drag the host's rows start, which the path takes; a host
+    /// that only browses carries nothing.
+    #[prop_or_default]
+    pub(crate) carries: Option<&'static str>,
+    #[prop_or_default]
     pub(crate) onfile: Callback<(String, String)>,
     #[prop_or_default]
     pub(crate) onimport: Option<Callback<(Vec<web_sys::File>, String)>>,
+    /// What the search says it finds, where the host holds only folders.
+    #[prop_or_default]
+    pub(crate) search_label: Option<AttrValue>,
 }
 
 /// An item that can be found from either filesystem explorer.  The host owns
@@ -92,12 +100,27 @@ pub(crate) enum ExplorerSearchChoice {
 }
 
 /// A filesystem-style path, parent affordance, and file finder shared by the
-/// Library and Projects hosts.
+/// Library, Projects and the folder picker.
 #[function_component]
 pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
     let l10n = use_ctx::<L10n>();
     let matches_open = use_state(|| true);
+    let path_ref = use_node_ref();
     let test = &props.test;
+    let search_label = props
+        .search_label
+        .clone()
+        .unwrap_or_else(|| l10n.text("folder-search"));
+
+    {
+        let path_ref = path_ref.clone();
+        use_effect_with(props.folder.clone(), move |_| {
+            if let Some(path) = path_ref.cast::<web_sys::Element>() {
+                path.set_scroll_left(path.scroll_width());
+            }
+        });
+    }
+
     let mut path = vec![(String::new(), AttrValue::from("/"))];
     let mut built = String::new();
     for part in props.folder.split('/').filter(|part| !part.is_empty()) {
@@ -126,13 +149,13 @@ pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
         .collect::<Vec<_>>();
     let empty = folders.is_empty() && contents.is_empty();
     html! {
-        <div class="explorer-nav" data-test={format!("{test}-explorer")}>
+        <div class={"explorer-nav"} data-test={format!("{test}-explorer")}>
             <button type="button" class="btn" data-test={format!("{test}-parent")} disabled={props.folder.is_empty()} title={l10n.text("folder-parent")} aria-label={l10n.text("folder-parent")} onclick={{ let onopen = props.onopen.clone(); Callback::from(move |_| onopen.emit(parent.clone())) }}><icon name="arrow-left" /></button>
-            <nav class="explorer-path" aria-label={l10n.text("folder-path")} data-test={format!("{test}-path")}>
+            <nav ref={path_ref} class="explorer-path" aria-label={l10n.text("folder-path")} data-test={format!("{test}-path")}>
                 {for path.into_iter().map(|(folder, label)| html! { <ExplorerPathPart key={folder.clone()} test={test.clone()} folder={folder.clone()} {label} carries={props.carries} onfile={props.onfile.clone()} onimport={props.onimport.clone()} onopen={props.onopen.clone()} /> })}
             </nav>
-            <span class="segmented explorer-search">
-                <input class="input-text fill" data-test={format!("{test}-folder-search")} type="search" placeholder={l10n.text("folder-search")} aria-label={l10n.text("folder-search")} value={props.search.clone()} onclick={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} onfocus={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} oninput={{ let onsearch = props.onsearch.clone(); let matches_open = matches_open.clone(); Callback::from(move |event: InputEvent| { matches_open.set(true); onsearch.emit(event.target_unchecked_into::<web_sys::HtmlInputElement>().value()); }) }} onkeydown={{ let onsearch = props.onsearch.clone(); Callback::from(move |event: KeyboardEvent| if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); onsearch.emit(String::new()); }) }} />
+            <span class={"segmented explorer-search"}>
+                <input class="input-text fill" data-test={format!("{test}-folder-search")} type="search" placeholder={search_label.clone()} aria-label={search_label.clone()} value={props.search.clone()} onclick={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} onfocus={{ let matches_open = matches_open.clone(); Callback::from(move |_| matches_open.set(true)) }} oninput={{ let onsearch = props.onsearch.clone(); let matches_open = matches_open.clone(); Callback::from(move |event: InputEvent| { matches_open.set(true); onsearch.emit(event.target_unchecked_into::<web_sys::HtmlInputElement>().value()); }) }} onkeydown={{ let onsearch = props.onsearch.clone(); Callback::from(move |event: KeyboardEvent| if event.key() == "Escape" { event.prevent_default(); event.stop_propagation(); onsearch.emit(String::new()); }) }} />
                 <button type="button" class={classes!("btn", props.search.is_empty().then_some("disabled"))} data-test={format!("{test}-folder-search-clear")} disabled={props.search.is_empty()} title={l10n.text("folder-search-clear")} aria-label={l10n.text("folder-search-clear")} onclick={{ let onsearch = props.onsearch.clone(); Callback::from(move |_| onsearch.emit(String::new())) }}><icon name="backspace" /></button>
             </span>
             if !props.search.is_empty() && *matches_open {
@@ -368,7 +391,9 @@ pub(crate) struct FolderProps {
     /// What the folder is called on screen, which for the unfiled one is not
     /// its name.
     pub(crate) label: AttrValue,
-    pub(crate) count: usize,
+    /// How many items the folder holds, where the host counts them.
+    #[prop_or_default]
+    pub(crate) count: Option<usize>,
     /// Whether what the folder holds is still being read or changed, which
     /// turns a glyph where its count stands.
     #[prop_or_default]
@@ -377,13 +402,17 @@ pub(crate) struct FolderProps {
     pub(crate) selected: bool,
     pub(crate) ontoggle: Callback<()>,
     pub(crate) onparent: Callback<()>,
-    /// Where the folder's menu was asked for. The unfiled folder has none.
-    pub(crate) onmenu: Callback<(f64, f64)>,
+    /// Where the folder's menu was asked for. The unfiled folder has none,
+    /// and neither does a folder in a host without menus.
+    #[prop_or_default]
+    pub(crate) onmenu: Option<Callback<(f64, f64)>>,
     /// The kind of drag the host's rows start, the only kind this folder
-    /// takes.
-    pub(crate) carries: &'static str,
+    /// takes; none where the host carries nothing.
+    #[prop_or_default]
+    pub(crate) carries: Option<&'static str>,
     /// What was carried onto the folder, as the row that started the drag
     /// wrote it.
+    #[prop_or_default]
     pub(crate) onfile: Callback<String>,
     /// The folder's name being edited in its place, standing where the
     /// heading's name and menu are.
@@ -393,6 +422,7 @@ pub(crate) struct FolderProps {
     /// disk and so can nest them.
     #[prop_or_default]
     pub(crate) onadd: Option<Callback<()>>,
+    #[prop_or_default]
     pub(crate) children: Children,
 }
 
@@ -416,7 +446,7 @@ struct FolderDrop {
 
 #[hook]
 fn use_folder_drop(
-    kind: &'static str,
+    kind: Option<&'static str>,
     onfile: Callback<String>,
     onimport: Option<Callback<Vec<web_sys::File>>>,
 ) -> FolderDrop {
@@ -428,7 +458,7 @@ fn use_folder_drop(
         let accepts_files = onimport.is_some();
         Callback::from(move |event: DragEvent| {
             let external = accepts_files && carries(&event, "Files");
-            if carries(&event, kind) || external {
+            if kind.is_some_and(|kind| carries(&event, kind)) || external {
                 event.prevent_default();
                 event.stop_propagation();
 
@@ -480,9 +510,9 @@ fn use_folder_drop(
                 }
             }
 
-            if !carries(&event, kind) {
+            let Some(kind) = kind.filter(|kind| carries(&event, kind)) else {
                 return;
-            }
+            };
 
             event.prevent_default();
             event.stop_propagation();
@@ -510,7 +540,7 @@ struct ExplorerPathPartProps {
     test: AttrValue,
     folder: String,
     label: AttrValue,
-    carries: &'static str,
+    carries: Option<&'static str>,
     onfile: Callback<(String, String)>,
     onimport: Option<Callback<(Vec<web_sys::File>, String)>>,
     onopen: Callback<String>,
@@ -587,8 +617,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
         })
     };
 
-    let oncontextmenu = (!unfiled).then(|| {
-        let onmenu = props.onmenu.clone();
+    let oncontextmenu = props.onmenu.clone().filter(|_| !unfiled).map(|onmenu| {
         Callback::from(move |event: MouseEvent| {
             event.prevent_default();
             onmenu.emit((event.client_x() as f64, event.client_y() as f64))
@@ -620,8 +649,8 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                     <span class="folder-label">{props.label.clone()}</span>
                     if props.busy {
                         <icon name="arrow-path" class="folder-busy library-spinner" data-test={format!("{test}-folder-busy")} title={l10n.text("folder-busy")} />
-                    } else {
-                        <span class="folder-count">{props.count}</span>
+                    } else if let Some(count) = props.count {
+                        <span class="folder-count">{count}</span>
                     }
                 </button>
                 <span class="segmented">
@@ -636,7 +665,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
             if props.expanded {
                 <div class="folder-items">
                     {props.children.clone()}
-                    if props.count == 0 && props.children.is_empty() {
+                    if props.count.unwrap_or(0) == 0 && props.children.is_empty() {
                         <p class="folder-empty">{l10n.text("folder-empty")}</p>
                     }
                 </div>

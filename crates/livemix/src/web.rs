@@ -3176,6 +3176,26 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
+            api::Request::ListFolders => {
+                let Some(request) = incoming.read::<api::ListFoldersRequest>() else {
+                    return Ok(());
+                };
+
+                let folder = request.folder;
+
+                let response =
+                    tokio::task::spawn_blocking(move || crate::folder_list::list_folders(&folder))
+                        .await
+                        .unwrap_or_else(|error| {
+                            tracing::warn!(?error, "Listing folders");
+                            api::ListFoldersResponse {
+                                refusal: Some(api::ListFoldersRefusal::Unreadable),
+                                ..api::ListFoldersResponse::default()
+                            }
+                        });
+
+                outgoing.write(response);
+            }
             api::Request::Logs => {
                 let Some(request) = incoming.read::<api::LogsRequest>() else {
                     return Ok(());

@@ -24,9 +24,9 @@ use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, BarHost,
-    Choice, Confirm, EntityTable, Face, LayoutEditor, Note, Number, PageMenu, RelatedItem,
-    RelatedToolbar, Select, Shortcuts, StripLayout, StripTemplate, Switch, TapSelect, TemplateView,
-    TextInput, Toggle, form, include_current,
+    Choice, Confirm, EntityTable, Face, FolderPicker, LayoutEditor, Note, Number, PageMenu,
+    RelatedItem, RelatedToolbar, Select, Shortcuts, StripLayout, StripTemplate, Switch, TapSelect,
+    TemplateView, TextInput, Toggle, form, include_current,
 };
 
 use crate::l10n::{L10n, args};
@@ -188,6 +188,7 @@ pub(crate) enum Msg {
     SetPort(Option<u16>),
     ClearBind,
     SetTracksDirectory(String),
+    BrowseTracksDirectory(bool),
     SetZoomFocus(api::ZoomFocus),
     SetReturnOnStop(bool),
     ApplyRestart,
@@ -238,6 +239,8 @@ pub(crate) struct Settings {
     _view_handle: Option<ContextHandle<MixView>>,
     sizes_open: bool,
     sizes_anchor: NodeRef,
+    /// Whether the recordings folder is being picked.
+    browsing_tracks: bool,
     device: String,
     device_sizes_open: bool,
     device_sizes_anchor: NodeRef,
@@ -343,6 +346,7 @@ impl Component for Settings {
             _view_handle,
             sizes_open: false,
             sizes_anchor: NodeRef::default(),
+            browsing_tracks: false,
             device: ctx.props().device.as_deref().unwrap_or_default().to_owned(),
             device_sizes_open: false,
             device_sizes_anchor: NodeRef::default(),
@@ -699,6 +703,14 @@ impl Component for Settings {
             Msg::SetPort(port) => {
                 self.store_bind(ctx, |bind| bind.port = port.unwrap_or(api::Bind::RANDOM));
                 false
+            }
+            Msg::BrowseTracksDirectory(browsing) => {
+                if self.browsing_tracks == browsing {
+                    return false;
+                }
+
+                self.browsing_tracks = browsing;
+                true
             }
             Msg::SetTracksDirectory(directory) => {
                 let directory = directory.trim();
@@ -2369,6 +2381,11 @@ impl Settings {
 
         let onchange = link.callback(Msg::SetTracksDirectory);
         let onreset = link.callback(|()| Msg::SetTracksDirectory(String::new()));
+        let browse_from = if value.is_empty() {
+            self.global.transport().borrow().directory.clone()
+        } else {
+            value.clone()
+        };
 
         let (in_use, pinned) = {
             let transport = self.global.transport().borrow();
@@ -2393,6 +2410,7 @@ impl Settings {
                         "tracks-directory",
                         "tracks-directory-detail",
                         html! {
+                            <>
                             <TextInput
                                 test="tracks-directory"
                                 placeholder={self.l10n.text("tracks-directory-default")}
@@ -2400,7 +2418,30 @@ impl Settings {
                                 {value}
                                 {onreset}
                                 {onchange}
-                            />
+                            >
+                                <button
+                                    type="button"
+                                    class="btn"
+                                    data-test="tracks-directory-browse"
+                                    title={self.l10n.text("tracks-directory-browse")}
+                                    aria-label={self.l10n.text("tracks-directory-browse")}
+                                    aria-haspopup="true"
+                                    aria-expanded={self.browsing_tracks.to_string()}
+                                    onclick={link.callback(|_: MouseEvent| Msg::BrowseTracksDirectory(true))}
+                                >
+                                    <icon name="folder-open" />
+                                </button>
+                            </TextInput>
+                            if self.browsing_tracks {
+                                <FolderPicker
+                                    test="tracks-directory-picker"
+                                    path={browse_from}
+                                    prompt={self.l10n.text("tracks-directory")}
+                                    onchoose={link.callback(Msg::SetTracksDirectory)}
+                                    on_close={link.callback(|()| Msg::BrowseTracksDirectory(false))}
+                                />
+                            }
+                            </>
                         },
                         None,
                     )}

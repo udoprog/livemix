@@ -852,6 +852,12 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type ListFolders;
+    impl Endpoint for ListFolders {
+        impl Request for ListFoldersRequest;
+        type Response<'de> = ListFoldersResponse;
+    }
+
     pub type Logs;
     impl Endpoint for Logs {
         impl Request for LogsRequest;

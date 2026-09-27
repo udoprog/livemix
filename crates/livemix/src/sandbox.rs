@@ -236,6 +236,38 @@ pub(crate) fn project() -> Option<Dirs> {
     })
 }
 
+/// The user's own folders a folder picker offers as shortcuts, where they
+/// exist: the home folder and, on Linux, the XDG user directories. A confined
+/// process offers only its root, as home.
+pub(crate) fn places() -> Vec<(api::PlaceKind, PathBuf)> {
+    if let Some(root) = root() {
+        return vec![(api::PlaceKind::Home, root.to_owned())];
+    }
+
+    let Some(user) = directories_next::UserDirs::new() else {
+        return Vec::new();
+    };
+
+    let home = user.home_dir().to_owned();
+
+    let found = [
+        (api::PlaceKind::Home, Some(home.as_path())),
+        (api::PlaceKind::Desktop, user.desktop_dir()),
+        (api::PlaceKind::Documents, user.document_dir()),
+        (api::PlaceKind::Downloads, user.download_dir()),
+        (api::PlaceKind::Music, user.audio_dir()),
+        (api::PlaceKind::Pictures, user.picture_dir()),
+        (api::PlaceKind::Videos, user.video_dir()),
+    ];
+
+    found
+        .into_iter()
+        .filter_map(|(kind, dir)| Some((kind, dir?.to_owned())))
+        .filter(|(kind, dir)| *kind == api::PlaceKind::Home || *dir != home)
+        .filter(|(_, dir)| dir.is_dir())
+        .collect()
+}
+
 /// Where the configuration database is when none is named.
 pub fn database() -> Option<PathBuf> {
     Some(project()?.config.join("livemix.db"))
