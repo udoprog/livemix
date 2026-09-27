@@ -358,23 +358,25 @@ pub async fn one_mismatch_policy_follows_takes_taps_and_feeds(
         .wait_texts(ACTIVE, ["Spread across", "Sum down"])
         .await?;
     driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.wait_count(POLICY, 4).await?;
     driver
-        .wait_count(&format!("{ACTIVE}[data-test='tap-fold']"), 2)
+        .wait_count("menu [data-test='lane-menu-source']", 1)
         .await?;
-    driver.snapshot("track-mismatch-header-menu").await?;
-    driver.press_nth("menu [data-test='tap-refuse']", 0).await?;
     driver
-        .wait_texts(
-            ACTIVE,
-            ["Don't record", "Don't play", "Don't record", "Don't play"],
-        )
-        .await?;
-    driver.press_nth("menu [data-test='feed-fold']", 0).await?;
-    driver
-        .wait_count(&format!("{ACTIVE}[data-test='feed-fold']"), 2)
+        .wait_count("menu [data-test='track-mismatch-policy']", 0)
         .await?;
     driver.close_menu().await?;
+    driver
+        .press_key_on("[data-test='tap-refuse']", "Enter")
+        .await?;
+    driver
+        .wait_texts(ACTIVE, ["Don't record", "Don't play"])
+        .await?;
+    driver
+        .press_key_on("[data-test='feed-fold']", "Enter")
+        .await?;
+    driver
+        .wait_count(&format!("{ACTIVE}[data-test='feed-fold']"), 1)
+        .await?;
     driver.reload().await?;
     driver.wait_count(POLICY, 2).await?;
     driver
