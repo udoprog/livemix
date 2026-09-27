@@ -357,9 +357,6 @@ $resize-cursors: (
 }
 
 .window-body {
-    --window-bleed: #{$padding};
-    --window-bleed-inline: #{$window-gutter};
-
     flex: 1 1 auto;
     min-height: 0;
     padding: $padding $window-gutter;

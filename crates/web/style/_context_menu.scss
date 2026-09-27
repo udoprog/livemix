@@ -108,8 +108,7 @@ menu-header {
     align-items: center;
 
     min-height: $bar-control;
-    margin-inline: -$bar-gap;
-    padding: $padding-sm ($padding + $padding-xs) ($padding + $padding-xs);
+    padding: $padding-sm ($padding + $padding-xs - $bar-gap) ($padding + $padding-xs);
     border-bottom: $ring-width solid $border-color;
     color: $light-text-color;
     font-size: $font-size-menu;
@@ -231,7 +230,7 @@ separator {
     display: block;
     flex: 0 0 auto;
     height: $ring-width;
-    margin: $bar-gap (-$bar-gap);
+    margin-block: $bar-gap;
     background: $border-color;
 
     &:first-child,

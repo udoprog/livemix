@@ -152,7 +152,7 @@
     top: 0;
     bottom: 0;
     width: 2px;
-    margin-left: -1px;
+    translate: -50% 0;
     background: $text-color;
     pointer-events: none;
     z-index: 2;
@@ -164,7 +164,7 @@
     bottom: 0;
     width: 0;
     border-left: 2px dashed $link-color;
-    margin-left: -1px;
+    translate: -50% 0;
     pointer-events: none;
     z-index: 3;
 }
@@ -240,7 +240,7 @@
     height: var(--lane-height);
     overflow: hidden;
     gap: $padding;
-    padding: $padding + $padding-xs $padding-lg;
+    padding: ($padding + $padding-xs) ($padding-lg - $padding-sm);
     border-bottom: 1px solid $border-color;
     border-right: 1px solid $border-color;
     background: $window-chrome-color;
@@ -264,6 +264,11 @@
 
     &.drop-target {
         @include drop-target($offset: -$focus-ring-width, $radius: 0);
+    }
+
+    .tracks-controls,
+    .tracks-buttons {
+        margin-inline: $padding-sm;
     }
 
     .tracks-controls {
@@ -296,6 +301,7 @@
     &.inline {
         flex-direction: row;
         align-items: center;
+        gap: 0;
 
         .tracks-title {
             flex: 1 1 auto;
@@ -304,6 +310,7 @@
 
         .tracks-buttons {
             flex: 0 0 auto;
+            margin-inline-start: 0;
         }
     }
 }
@@ -311,7 +318,6 @@
 .tracks-title {
     gap: $padding-xxs;
 
-    margin-inline: -$padding-sm;
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius-md;
     overflow: hidden;
@@ -610,7 +616,7 @@ $take-band: $padding-lg;
     top: 0;
     bottom: 0;
     width: 2px;
-    margin-left: -1px;
+    translate: -50% 0;
     background: $text-color;
     box-shadow: 0 0 0 1px var(--head-edge);
     pointer-events: none;
@@ -737,7 +743,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
     position: absolute;
     bottom: 0;
     width: 5px;
-    margin-left: -2px;
+    translate: -50% 0;
     min-height: 2px;
     border-radius: 1px 1px 0 0;
     background: theme.lift($primary-color, 65%);

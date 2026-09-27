@@ -426,7 +426,7 @@ impl Component for MidiMappings {
 
             html! {
                 <div
-                    class="entity-row midi-row"
+                    class="entity-row entity-row-metered midi-row"
                     key={id.to_string()}
                     data-test="midi-row"
                     data-touched={touched.is_some().to_string()}

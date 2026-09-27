@@ -55,6 +55,10 @@
     display: none;
 }
 
+.entity-row-metered {
+    row-gap: 0;
+}
+
 .entity-row-reorder {
     &.dragging {
         @include carried;
@@ -150,7 +154,6 @@
     flex-direction: column;
     align-items: stretch;
     gap: $padding-xs;
-    margin-top: -$padding-sm;
 
     > line-meter {
         width: auto;
@@ -255,7 +258,6 @@
 .midi-hit {
     grid-column: 1 / -1;
     display: block;
-    margin-top: -$padding-sm;
     margin-bottom: $padding-sm;
     border-radius: $meter-width;
     background: $sunken-deep-color;

@@ -359,7 +359,6 @@ add-strip {
 
     &-cover {
         width: auto;
-        margin-left: -1px;
         position: absolute;
         top: 0;
         left: 0;
@@ -374,7 +373,7 @@ add-strip {
         left: 0;
         right: 0;
         height: $meter-marker-width;
-        margin-bottom: -$meter-marker-width * 0.5;
+        translate: 0 50%;
         background: $light-text-color;
         pointer-events: none;
     }
@@ -447,14 +446,13 @@ line-meter {
         top: 0;
         bottom: 0;
         width: $meter-marker-width;
-        margin-left: -$meter-marker-width * 0.5;
+        translate: -50% 0;
         background: $light-text-color;
         pointer-events: none;
     }
 }
 
 .chain {
-    margin-top: -$padding;
     padding: $padding-xxs;
     border-bottom-left-radius: $border-radius;
     border-bottom-right-radius: $border-radius;
@@ -466,7 +464,6 @@ line-meter {
     scrollbar-width: thin;
 
     &.empty {
-        margin-top: 0;
         overflow: hidden;
     }
 }

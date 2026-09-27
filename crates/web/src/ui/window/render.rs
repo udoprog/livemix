@@ -125,7 +125,7 @@ impl WindowManager {
     /// Draw the chrome-owned host for page menus, outside scrolling content. Its
     /// stable element preserves page state, callbacks and popover anchors; an empty
     /// host draws no band. Its glyphs stand on the body's inline inset, the icon
-    /// column, since page-local `--window-bleed` cannot reach this sibling.
+    /// column.
     /// `chrome::edges` checks rendered alignment and catches pages adding their
     /// own inset.
     fn window_bar(&self, id: api::WindowId) -> Html {

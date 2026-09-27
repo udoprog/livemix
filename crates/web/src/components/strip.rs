@@ -3006,7 +3006,11 @@ impl Component for Strip {
                     };
 
                     grow = grow.or_else(|| widget.grow());
-                    cells.push(html! { <column class="strip-cell">{drawn}</column> });
+                    // The chain hangs from its FX row with no gap between them.
+                    let joined = (widget == StripWidget::Chain).then_some("gap-none");
+                    cells.push(
+                        html! { <column class={classes!("strip-cell", joined)}>{drawn}</column> },
+                    );
                 }
 
                 if cells.is_empty() {

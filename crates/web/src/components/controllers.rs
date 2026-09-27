@@ -772,6 +772,7 @@ impl Controllers {
             <div
                 class={classes!(
                     "entity-row",
+                    "entity-row-metered",
                     "entity-row-reorder",
                     carried.then_some("dragging"),
                     landing.then_some("drop-target"),

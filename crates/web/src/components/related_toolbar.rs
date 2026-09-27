@@ -73,8 +73,6 @@ impl Default for RelatedItem {
 /// Toolbar placement: portal into the window's stable chrome host, draw a
 /// standalone band by default, or suppress it for demos with [`BarHost::Nowhere`].
 /// Chrome shares the titlebar's `$bar-control`, `$bar-gap` and `$text-bar` scale.
-/// Standalone bands bleed to the frame using `--window-bleed`; scrolling pages
-/// must receive the padding from the body because their own overflow clips it.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) enum BarHost {
     /// A band of the row's own, drawn where the page stands alone.
