@@ -2177,12 +2177,20 @@ impl Settings {
             }
         };
 
-        html! {
-            <div class={self.form_class()}>
+        let hint = if server.overridden {
+            html! { <Note text={self.l10n.text("server-hint-overridden")} /> }
+        } else {
+            html! {
                 <Note
                     text={self.l10n.text("server-hint")}
                     detail={self.l10n.text("server-hint-detail")}
                 />
+            }
+        };
+
+        html! {
+            <div class={self.form_class()}>
+                {hint}
 
                 {address}
 

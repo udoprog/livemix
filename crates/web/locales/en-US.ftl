@@ -1065,6 +1065,7 @@ peer-refused = Refused
 
 server-title = Address
 server-hint = Address for browser and peer connections. Changes apply immediately.
+server-hint-overridden = Address for browser and peer connections.
 server-hint-detail = Existing connections stay open. New connections use the new address. If it cannot be opened, livemix keeps the current address.
 server-address = Listen on
 server-address-hint = Network interfaces accepting connections. Double-click to restore the startup address.
