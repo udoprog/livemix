@@ -388,6 +388,10 @@ menu-item.menu-form {
         background: transparent;
     }
 
+    &:active:not(:disabled):not(.disabled):not([aria-disabled='true']) {
+        background-image: none;
+    }
+
     .input-text {
         text-align: center;
     }
