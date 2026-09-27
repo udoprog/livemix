@@ -1086,6 +1086,7 @@ server-unset = Using the address supplied at startup.
 server-unset-detail = Changing these fields applies an address now and saves it for future starts.
 server-logs = Log folder
 server-logs-hint = Open log files on the server's machine. The current run is in livemix.log; previous logs are kept beside it.
+server-logs-copy = Copy
 server-logs-open = Open
 # The one setting that changes what somebody opening this machine is shown.
 server-satellite = Satellite mode

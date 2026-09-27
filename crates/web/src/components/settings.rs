@@ -2114,12 +2114,23 @@ impl Settings {
             action.map(|action| self.field("server-pending", "server-pending-hint", action));
 
         let logs = server.logs.clone().map(|path| {
+            let copied = path.clone();
+
             self.field(
                 "server-logs",
                 "server-logs-hint",
                 html! {
                     <row class="form-reading-row wrap center gap-sm">
-                        <span class="form-reading" data-test="server-logs">{path}</span>
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="server-logs-copy"
+                            title={path}
+                            onclick={Callback::from(move |_: MouseEvent| crate::ui::copy(&copied))}
+                        >
+                            <icon name="clipboard-document" aria-hidden="true" />
+                            <span>{self.l10n.text("server-logs-copy")}</span>
+                        </button>
                         <button
                             type="button"
                             class="btn"
