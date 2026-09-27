@@ -139,13 +139,17 @@ pub async fn an_unnamed_recording_reads_as_its_strip_and_start(
         .await?;
 
     let gate = session.storage().hold_reads(&path, 0);
-    driver.expand_library_recordings().await?;
     driver
-        .press_nth(
-            &format!("[data-recording-id='{vocals}'] [data-test='library-check']"),
-            0,
-        )
+        .find_one_by(&format!(
+            "[data-test='library-row'][data-recording-id='{vocals}']"
+        ))
+        .await?
+        .context_click()
         .await?;
+    driver
+        .press_nth("menu [data-test='library-menu-check']", 0)
+        .await?;
+    driver.close_menu().await?;
     driver.open_library_activity().await?;
     driver
         .wait_texts(

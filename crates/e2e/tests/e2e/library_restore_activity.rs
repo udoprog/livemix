@@ -100,20 +100,12 @@ pub async fn every_restore_identity_has_activity_through_reconnect_and_batch_com
     driver.snapshot("restore-activity-failed").await?;
     driver.close_menu().await?;
     driver.wait_count("[data-test='library-row']", 3).await?;
-    driver.expand_library_recordings().await?;
+    // The details pane shows one recording's history at a time.
     for index in 0..3 {
+        driver.library_menu(index, "library-menu-details").await?;
         driver
-            .press_nth("[data-test='library-history-toggle']", index)
+            .wait_texts("[data-test='library-history-action']", ["Restored"])
             .await?;
     }
-    driver
-        .wait_count("[data-test='library-history-action']", 3)
-        .await?;
-    driver
-        .wait_texts(
-            "[data-test='library-history-action']",
-            ["Restored", "Restored", "Restored"],
-        )
-        .await?;
     Ok(())
 }

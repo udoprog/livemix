@@ -1424,17 +1424,70 @@ impl TestDriver {
         Ok(())
     }
 
-    /// Open recording details without relying on the previous disclosure state.
-    pub async fn expand_library_recordings(&self) -> Result<()> {
-        for toggle in self
-            .find_all(By::Css(
-                "[data-test='library-recording-toggle'][aria-expanded='false']",
-            ))
+    /// **Stand the Library's details pane open**, on its first recording
+    /// unless it is open already: Details on the row's own menu selects it and
+    /// shows the pane, which holds its format, uses, check result and history.
+    pub async fn show_library_details(&self) -> Result<()> {
+        if !self
+            .find_all(By::Css("[data-test='library-recording-details']"))
             .await?
+            .is_empty()
         {
-            toggle.click().await?;
+            return Ok(());
         }
-        Ok(())
+
+        self.library_menu(0, "library-menu-details").await?;
+        self.wait_count("[data-test='library-recording-details']", 1)
+            .await
+    }
+
+    /// **Wait for the Library's first recording's menu to hold `row`**, a
+    /// selector for one of its rows in some state, reading the menu afresh
+    /// each time, and put the menu down again.
+    pub async fn wait_library_menu_row(&self, row: &str) -> Result<()> {
+        tracing::trace!(row, "Waiting on a library recording's menu row");
+
+        self.wait_until(
+            format_args!("the recording's menu to hold {row}"),
+            async || {
+                self.open_library_menu(0).await?;
+                Ok(self.count(&format!("menu {row}")).await? == 1)
+            },
+        )
+        .await?;
+
+        self.close_menu().await
+    }
+
+    /// **Open the Library's `index`th recording's own menu**, right-clicking
+    /// its row again until the menu stands: a right-click sent while a window
+    /// is still settling into a new size can land without opening it.
+    pub async fn open_library_menu(&self, index: usize) -> Result<()> {
+        self.wait_until("the recording's menu to open", async || {
+            self.close_menu().await?;
+            self.find_nth("[data-test='library-row']", index)
+                .await?
+                .context_click()
+                .await?;
+            Ok(self
+                .count("menu [data-test='library-menu-details']")
+                .await?
+                == 1)
+        })
+        .await
+    }
+
+    /// **Press `item` on the Library's `index`th recording's own menu**, the
+    /// right-click menu every action on a recording stands in. Check and
+    /// rebuild leave the menu up, turning their row busy while they run.
+    pub async fn library_menu(&self, index: usize, item: &str) -> Result<()> {
+        tracing::trace!(index, item, "Pressing a library recording's menu row");
+
+        self.open_library_menu(index).await?;
+
+        let row = format!("menu [data-test='{item}']");
+        self.wait_count(&row, 1).await?;
+        self.find_one_by(&row).await?.click().await
     }
 
     /// **Press one command in the library's File menu.** The window used to
@@ -1460,7 +1513,7 @@ impl TestDriver {
     pub async fn library_rename(&self, index: usize, name: &str) -> Result<()> {
         tracing::trace!(index, name, "Renaming a library recording");
 
-        self.find_nth("[data-test='library-recording-toggle']", index)
+        self.find_nth("[data-test='library-row']", index)
             .await?
             .context_click()
             .await?;

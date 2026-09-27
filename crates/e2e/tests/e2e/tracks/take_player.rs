@@ -1982,7 +1982,6 @@ pub async fn a_library_recording_plays_in_the_take_player(
     session: &mut Session,
 ) -> Result<()> {
     const LIBRARY_ROW: &str = "[data-test='library-row']";
-    const LIBRARY_TOGGLE: &str = "[data-test='library-recording-toggle']";
     const LIBRARY_PLAYBACK: &str = "[data-test='library-recording-playback']";
     const LIBRARY_USES: &str = "[data-test='library-uses']";
     const LIBRARY_PLAY: &str = "[data-test='library-play']";
@@ -2014,13 +2013,7 @@ pub async fn a_library_recording_plays_in_the_take_player(
 
     driver.open_window("toolbar-library").await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
-    driver
-        .find_one_by(LIBRARY_TOGGLE)
-        .await?
-        .double_click()
-        .await?;
-    driver.wait_count(PLAYER_WINDOW, 0).await?;
-    driver.expand_library_recordings().await?;
+    driver.show_library_details().await?;
 
     let uses = driver.find_one_by(LIBRARY_USES).await?.text().await?;
     ensure!(
@@ -2243,7 +2236,7 @@ pub async fn the_take_players_playlist_plays_through_only_when_switched_on(
 
     driver.open_window("toolbar-library").await?;
     driver.wait_count("[data-test='library-row']", 2).await?;
-    driver.expand_library_recordings().await?;
+    driver.show_library_details().await?;
 
     let mut library = None;
 
@@ -2959,7 +2952,7 @@ pub async fn a_library_opened_player_uses_its_takes_own_destination_and_its_pick
     // which removes it first to reach the "no track uses it" fallback.
     driver.open_window("toolbar-library").await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
-    driver.expand_library_recordings().await?;
+    driver.show_library_details().await?;
     driver.press_nth(LIBRARY_PLAY, 0).await?;
     driver.wait_count(TAKE_PLAYER_OUTPUT, 1).await?;
     driver
