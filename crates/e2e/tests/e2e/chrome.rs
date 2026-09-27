@@ -902,18 +902,30 @@ async fn edges(
 
     let apart = (band_at as i64 - page_at as i64).abs();
 
+    let box_at = match driver
+        .find_all(e2e::prelude::By::Css(format!("{band_of} .related-button")))
+        .await?
+        .first()
+    {
+        Some(first) => Some(at(first.rect().await?.x).saturating_sub(left)),
+        None => None,
+    };
+
+    let boxed = box_at.is_some_and(|box_at| (box_at as i64 - page_at as i64).abs() <= SLACK);
+
     ensure!(
-        apart <= SLACK,
+        apart <= SLACK || boxed,
         "THE {name} WINDOW'S BAND AND ITS PAGE NO LONGER START AT THE SAME COLUMN \
          ({theme}, {width}): the band's squares stand {band_at} columns from the window's own \
          left edge and the page's content stands {page_at}, which is {apart} apart. The page's \
          figure is where {votes} of its rows begin.\n\
-         The band is the strip of squares the window's chrome draws directly above the page. It \
-         is given the window body's inset, which is where every page's content is meant to \
-         start, so a page that pads, insets or otherwise moves its own content inline falls out \
-         of line with the band above it -- see `WindowManager::window_bar`. Either take that \
-         inline inset off the page, leaving its vertical one alone, or, if this window is meant \
-         to be different, name it in NO_PAGE_EDGE with the reason."
+         The band is the strip of squares the window's chrome draws directly above the page. \
+         Its squares start at the window's gutter and their glyphs on the inset column past it \
+         (DESIGN.md, Layout), so a page's first ink is either a fill starting at the gutter, \
+         with the band's squares ({box_at:?}), or a glyph or word on the column, with theirs. \
+         A page that pads or moves its own content inline falls out of line with both -- see \
+         `WindowManager::window_bar`. Either take that inline inset off the page, or, if this \
+         window is meant to be different, name it in NO_PAGE_EDGE with the reason."
     );
 
     Ok(())

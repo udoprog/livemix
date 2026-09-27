@@ -325,8 +325,10 @@ $resize-cursors: (
     background: $window-chrome-color;
 
     .related-button {
+        width: auto;
         height: 28px;
-        min-width: 28px;
+        min-width: 0;
+        padding-inline: $window-inset;
         border-radius: $border-radius-md;
         background: transparent;
         box-shadow: none;
