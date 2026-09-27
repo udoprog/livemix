@@ -292,7 +292,7 @@ pub async fn one_mismatch_policy_follows_takes_taps_and_feeds(
     open_lane_settings(driver, &head).await?;
     driver.wait_count(POLICY, 2).await?;
     driver
-        .wait_texts(ACTIVE, ["Don't play", "Don't play"])
+        .wait_texts(ACTIVE, ["Don't record", "Don't play"])
         .await?;
     driver
         .wait_texts("[data-test='tap-fold']", ["Spread across"])
@@ -344,7 +344,7 @@ pub async fn one_mismatch_policy_follows_takes_taps_and_feeds(
         .press_key_on("[data-test='feed-refuse']", "Enter")
         .await?;
     driver
-        .wait_texts(ACTIVE, ["Don't play", "Don't play"])
+        .wait_texts(ACTIVE, ["Don't record", "Don't play"])
         .await?;
     driver.find_one_by(TAKE).await?.context_click().await?;
     driver.wait_count(POLICY, 3).await?;
@@ -367,7 +367,7 @@ pub async fn one_mismatch_policy_follows_takes_taps_and_feeds(
     driver
         .wait_texts(
             ACTIVE,
-            ["Don't play", "Don't play", "Don't play", "Don't play"],
+            ["Don't record", "Don't play", "Don't record", "Don't play"],
         )
         .await?;
     driver.press_nth("menu [data-test='feed-fold']", 0).await?;

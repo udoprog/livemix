@@ -69,6 +69,13 @@ pub(crate) fn MismatchPolicy(props: &Props) -> Html {
             "arrows-pointing-out",
         )
     };
+    let (refuse_title, refuse_label) = match props.boundary {
+        Boundary::Tap => (
+            "tracks-fold-refuse-record",
+            "tracks-fold-refuse-record-label",
+        ),
+        Boundary::Take | Boundary::Feed => ("tracks-fold-refuse", "tracks-fold-refuse-label"),
+    };
     let message = l10n.msg(
         message,
         &args([
@@ -83,9 +90,9 @@ pub(crate) fn MismatchPolicy(props: &Props) -> Html {
     };
 
     if props.form {
-        let refuse = Block::new("choice", refuse, l10n.text("tracks-fold-refuse"))
+        let refuse = Block::new("choice", refuse, l10n.text(refuse_title))
             .icon("no-symbol")
-            .body(html! { <span>{l10n.text("tracks-fold-refuse-label")}</span> })
+            .body(html! { <span>{l10n.text(refuse_label)}</span> })
             .pressed(props.fold == api::Fold::Refuse)
             .onclick(choose(api::Fold::Refuse));
         let natural = Block::new("choice", natural, l10n.text(title))
@@ -110,7 +117,7 @@ pub(crate) fn MismatchPolicy(props: &Props) -> Html {
     html! {
         <menu-group data-test="track-mismatch-policy" data-boundary={boundary}>
             <menu-note data-test={note}>{message}</menu-note>
-            {MenuRow::new(refuse, "no-symbol", l10n.text("tracks-fold-refuse"), l10n.text("tracks-fold-refuse-label"), choose(api::Fold::Refuse))
+            {MenuRow::new(refuse, "no-symbol", l10n.text(refuse_title), l10n.text(refuse_label), choose(api::Fold::Refuse))
                 .choice(props.fold == api::Fold::Refuse)
                 .render()}
             {MenuRow::new(natural, icon, l10n.text(title), l10n.text(label), choose(api::Fold::Natural))
