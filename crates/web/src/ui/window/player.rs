@@ -929,10 +929,15 @@ impl WindowManager {
 
         let label = match player.item {
             PlayerItem::Take(_) => track,
-            PlayerItem::Recording(_) => recording.map(|r| (r.name.clone(), api::Color::EMPTY)),
+            PlayerItem::Recording(_) => {
+                recording.map(|r| (synced_recording_name(&self.l10n, r), api::Color::EMPTY))
+            }
         };
 
         let title = recording.map(|r| r.file.clone()).unwrap_or_default();
+        let shown = recording
+            .map(|r| synced_recording_name(&self.l10n, r))
+            .unwrap_or_default();
         let rate_note = recording.map(|r| self.rate_note(r)).unwrap_or_default();
 
         let playing = player.state.as_ref().is_some_and(|s| s.playing);
@@ -985,7 +990,7 @@ impl WindowManager {
                             </strong>
                         }
                         if !named {
-                            <data class="player-file primary" data-test="take-player-recording" value={title.clone()} title={recording.map(|r| self.take_path(r))}>{title}</data>
+                            <data class="player-file primary" data-test="take-player-recording" value={title} title={recording.map(|r| self.take_path(r))}>{shown}</data>
                         }
                     </div>
                 </div>
