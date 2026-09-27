@@ -30,6 +30,13 @@ not a container. Both stacks use the house gap and `min-width: 0`.
 - `fill`: grow along the parent's main axis.
 - `.segmented` / `.segmented-column`: fused controls, not spaced stacks.
 
+A window body pads only `$window-gutter`; fills (row tints, fields, bands,
+wells) start there. Rows, forms and loose text add `$window-inset` of their
+own (`@include inset`, or the `inset` class in markup), so icons and text
+stand on one `$icon-column`. Never pad a page and pull a list back out with
+negative margins, and never add a page's own inline padding on top of the
+body's.
+
 Keep exceptional gaps on a scoped class. Structural `$padding-*` spacing and
 font-relative `$text-gap-*` icon/text spacing serve different purposes; avoid
 expanding the shared vocabulary for a single use.
@@ -152,8 +159,9 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
   Both are hint-coloured at `$font-size-menu`.
 - **Selection:** a soft primary tint. Consecutive selected rows merge into one
   block, and a row's check mark toggles just that row.
-- **Alignment:** within a window, boxes share one left and right edge, and the
-  icons in the title, toolbar, navigation and rows line up on one column.
+- **Alignment:** within a window, fills share the gutter as their left and
+  right edge, and the icons and text in the title, toolbar, navigation, rows
+  and forms line up on the icon column (see Layout).
 - **Explanations:** a condition shows as one short line, with a warning icon
   where something is wrong; the full explanation goes in help (`Help`, the `?`
   mark), never as a paragraph in the body. A setting locked by a startup option
