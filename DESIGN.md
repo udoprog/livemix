@@ -37,7 +37,8 @@ stand on one `$icon-column`. A form takes the inset on every side, so its
 first row stands as far below the top as its labels stand from the side.
 Never pad a page and pull a list back out with
 negative margins, and never add a page's own inline padding on top of the
-body's.
+body's. No element reaches into its parent's padding: give the padding to the
+children that need it, and centre a thin mark on its point with `translate`.
 
 Keep exceptional gaps on a scoped class. Structural `$padding-*` spacing and
 font-relative `$text-gap-*` icon/text spacing serve different purposes; avoid
