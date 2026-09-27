@@ -112,15 +112,21 @@ $library-bleed: $icon-column - $padding;
     }
 
     &.selected:has(+ .library-card.selected) {
-        margin-bottom: 0;
         border-end-start-radius: 0;
         border-end-end-radius: 0;
+        box-shadow: 0 1px 0 0 theme.alpha($primary-color, 10%);
     }
 
     &.selected + &.selected {
         border-start-start-radius: 0;
         border-start-end-radius: 0;
         box-shadow: inset 0 $ring-width 0 0 theme.alpha($primary-color, 14%);
+    }
+
+    &.selected + &.selected:has(+ .library-card.selected) {
+        box-shadow:
+            inset 0 $ring-width 0 0 theme.alpha($primary-color, 14%),
+            0 1px 0 0 theme.alpha($primary-color, 10%);
     }
 
 }

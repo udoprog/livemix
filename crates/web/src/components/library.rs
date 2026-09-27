@@ -3455,7 +3455,19 @@ impl Component for Library {
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
                 <ExplorerNav test="library" onimport={link.callback(|(files, folder)| Msg::ImportFiles(files, folder))} carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: recording_name(&self.l10n, recording), search: format!("{} {} {}", recording_name(&self.l10n, recording), recording.name, recording.file), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
                 <div class={classes!("library-body", self.narrow.then_some("stacked"))}>
-                <div class="library-list">
+                <div class="library-list" onclick={link.batch_callback(|event: MouseEvent| {
+                        let on_item = event
+                            .target()
+                            .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                            .is_some_and(|target| {
+                                target
+                                    .closest("[data-row], button, input, menu, .name-editor")
+                                    .ok()
+                                    .flatten()
+                                    .is_some()
+                            });
+                        (!on_item).then_some(Msg::ClearPicks)
+                    })}>
                     if let Some(problem) = &self.import_problem {
                         <div class="library-import-alert">
                             <ProblemMark message={problem.clone()} test="library-import-problem" />

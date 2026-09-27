@@ -247,7 +247,7 @@
     flex: 0 0 16px;
     width: 16px;
     height: 16px;
-    margin: 0 $padding-xs 0 $padding;
+    margin: 0 $padding-xs 0 0;
     box-sizing: border-box;
     border-radius: $border-radius-md;
     box-shadow: inset 0 0 0 1.5px theme.alpha($hint-color, 70%);
