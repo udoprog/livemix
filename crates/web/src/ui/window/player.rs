@@ -22,13 +22,14 @@ use api::RecordingId;
 use super::WindowKind;
 use super::player_waveform::PlayerWaveform;
 use super::{
-    Callback, Context, Html, MouseEvent, Msg, Recording, Select, SnippetId, TakeFolder,
-    TakeLocation, Ticker, WindowManager, args, classes, html, player_choices, player_target,
-    timecode,
+    Callback, Context, ContextMenu, Html, MenuItem, MouseEvent, Msg, Recording, RelatedItem,
+    RelatedToolbar, Select, SnippetId, Ticker, WindowManager, args, classes, html, player_choices,
+    player_target, timecode,
 };
-use crate::components::{EntityTable, Swatch, Switch, TapSelect};
+use crate::components::{EntityTable, Swatch, TapSelect, insertion_choices};
 use crate::error::{Error, Message};
 use crate::state::recording_player_target;
+use crate::ui::Help;
 
 /// How often the open player asks its channel what it is doing.
 const POLL_MS: i32 = 100;
@@ -44,6 +45,13 @@ const PLAYLIST_COLUMNS: &str = "minmax(0, 1fr) auto auto";
 pub(crate) enum PlayerItem {
     Take(SnippetId),
     Recording(RecordingId),
+}
+
+/// Which of the player window's menus is open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlayerMenu {
+    File,
+    Output,
 }
 
 /// What a stored playlist entry for a recording starts with. A take is stored
@@ -270,7 +278,7 @@ impl WindowManager {
     /// this is where the feed is chosen and the lane heads may be behind
     /// another window. Nothing is said where no lane records the channel, or
     /// where one of them can still hear the player.
-    fn feed_note(&self, target: api::TrackTarget, feed: api::Insertion) -> Html {
+    fn feed_deaf(&self, target: api::TrackTarget, feed: api::Insertion) -> bool {
         let tracks = self.global.tracks().borrow();
 
         let mut recording = tracks
@@ -278,19 +286,8 @@ impl WindowManager {
             .filter(|track| track.capture.audio() && track.target == Some(target))
             .peekable();
 
-        if recording.peek().is_none() {
-            return Html::default();
-        }
-
-        if !recording.all(|track| feed.tap_index() >= track.insertion.tap_index()) {
-            return Html::default();
-        }
-
-        html! {
-            <span class="form-hint" data-test="take-player-feed-deaf">
-                {self.l10n.text("tracks-take-player-feed-deaf")}
-            </span>
-        }
+        recording.peek().is_some()
+            && recording.all(|track| feed.tap_index() >= track.insertion.tap_index())
     }
 
     /// Why a recording cannot be played, where the reason is its rate.
@@ -836,6 +833,29 @@ impl WindowManager {
             .unwrap_or(false)
     }
 
+    /// Whether the player window keeps its playlist out of sight.
+    fn playlist_hidden(&self) -> bool {
+        self.aim_of(WindowKind::Player, |ui| Some(ui.playlist_hidden))
+            .unwrap_or(false)
+    }
+
+    /// Show or hide the playlist, and write the row.
+    pub(super) fn set_playlist_shown(&mut self, shown: bool) -> bool {
+        let id = self.find_or_create(WindowKind::Player);
+
+        let Some(ui) = self.ui_mut(id) else {
+            return false;
+        };
+
+        if ui.playlist_hidden == !shown {
+            return false;
+        }
+
+        ui.playlist_hidden = !shown;
+        self.persist_dirty();
+        true
+    }
+
     /// Switch play through on or off, and write the row.
     pub(super) fn set_play_through(&mut self, on: bool) -> bool {
         let id = self.find_or_create(WindowKind::Player);
@@ -870,12 +890,16 @@ impl WindowManager {
     /// scrub on, which take is loaded and where its file is, and the channel
     /// it plays into as a labelled row. A short note stands in for all of it
     /// when nothing is loaded.
-    pub(super) fn player_body(&self, ctx: &Context<Self>) -> Html {
+    pub(super) fn player_body(&self, ctx: &Context<Self>, id: api::WindowId) -> Html {
+        let toolbar = self.player_toolbar(ctx, id);
+        let playlist = (!self.playlist_hidden()).then(|| self.playlist_view(ctx));
+
         let Some(player) = &self.player else {
             return html! {
                 <div class="player-page">
+                    {toolbar}
                     <div class="player-empty"><icon name="play" /><p>{self.l10n.text("tracks-take-player-empty")}</p></div>
-                    {self.playlist_view(ctx)}
+                    {playlist}
                 </div>
             };
         };
@@ -952,6 +976,7 @@ impl WindowManager {
         let named = label.as_ref().is_some_and(|(name, _)| !name.is_empty());
         html! {
             <div class="player-page">
+                {toolbar}
                 <div class="player-identity">
                     <div class="player-title">
                         if let Some((name, color)) = label.filter(|(name, _)| !name.is_empty()) {
@@ -960,11 +985,10 @@ impl WindowManager {
                                 {name}
                             </strong>
                         }
-                        <data class={classes!("player-file", (!named).then_some("primary"))} data-test="take-player-recording" value={title.clone()} title={recording.map(|r| self.take_path(r))}>{title}</data>
+                        if !named {
+                            <data class="player-file primary" data-test="take-player-recording" value={title.clone()} title={recording.map(|r| self.take_path(r))}>{title}</data>
+                        }
                     </div>
-                    if let Some(recording) = recording {
-                        <TakeLocation path={self.take_path(recording)} folder={TakeFolder::Recording(recording.id)} copy_test="take-player-copy-path" reveal_test="take-player-reveal" />
-                    }
                 </div>
                 {self.player_waveform_view(ctx)}
                 <div class="player-transport">
@@ -977,41 +1001,211 @@ impl WindowManager {
                     <readout class="player-clock" data-test="take-player-position" title={self.l10n.text("tracks-take-player-position")}>
                         {timecode(elapsed)}<span>{" / "}{timecode(duration)}</span>
                     </readout>
-                    if player.error.is_some() || player.retrying {
-                        <button type="button" class={classes!("btn", player.retrying.then_some("disabled"))} disabled={player.retrying} aria-busy={player.retrying.to_string()} data-test="player-retry" onclick={link.callback(|_: MouseEvent| Msg::PlayerRetry)}>
-                            if player.retrying { {player_icon("arrow-path", true)} }
-                            <span>{self.l10n.text("player-retry")}</span>
-                        </button>
-                    }
                 </div>
                 {rate_note}
                 if let Some((recording_id, _)) = self.item_recording(player.item) {
                     <crate::ui::RecordingProgress {recording_id} />
                 }
-                <div class="player-output" aria-busy={loading.to_string()}>
-                    <span>{self.l10n.text("tracks-take-player-target")}</span>
-                    <Select<api::TrackTarget>
-                        current={player.target}
-                        options={player_choices(&self.global, &self.l10n)}
-                        prompt={self.l10n.text("tracks-take-player-target")}
-                        disabled={loading || pending}
-                        test="take-player-bus"
-                        onchange={link.callback(Msg::SetPlayerTarget)} />
-                    if loading { {player_icon("arrow-path", true)} }
-                </div>
-                <div class="player-output" aria-busy={pending.to_string()}>
-                    <span>{self.l10n.text("tracks-take-player-feed")}</span>
-                    <TapSelect
-                        current={player.feed()}
-                        prompt={self.l10n.text("tracks-take-player-feed")}
-                        disabled={loading || pending}
-                        test="take-player-feed"
-                        onchange={link.callback(Msg::SetPlayerFeed)} />
-                    if pending { {player_icon("arrow-path", true)} }
-                </div>
-                {self.feed_note(player.target, player.feed())}
-                {self.playlist_view(ctx)}
+                {playlist}
             </div>
+        }
+    }
+
+    /// The player's menus, portalled into its window's band: where the loaded
+    /// recording lives, where it plays into, and whether the playlist shows
+    /// and plays through.
+    fn player_toolbar(&self, ctx: &Context<Self>, id: api::WindowId) -> Html {
+        let link = ctx.link();
+        let player = self.player.as_ref();
+
+        let mut items = Vec::new();
+
+        if let Some(player) = player {
+            items.push(RelatedItem {
+                test: "take-player-file",
+                icon: "document",
+                tooltip: self.l10n.text("player-file-hint"),
+                label: Some(self.l10n.text("player-file")),
+                opens: true,
+                disabled: self.item_recording(player.item).is_none(),
+                node_ref: self.player_file_anchor.clone(),
+                onpress: link.callback(|_: MouseEvent| Msg::PlayerMenu(Some(PlayerMenu::File))),
+                ..Default::default()
+            });
+
+            let deaf = self.feed_deaf(player.target, player.feed());
+
+            items.push(RelatedItem {
+                test: "take-player-output",
+                class: classes!(deaf.then_some("player-output-deaf")),
+                icon: if deaf {
+                    "exclamation-triangle"
+                } else {
+                    "speaker-wave"
+                },
+                tooltip: self.l10n.text("player-output-hint"),
+                label: Some(self.output_label(player).into()),
+                opens: true,
+                busy: player.loading || player.pending.is_some(),
+                node_ref: self.player_output_anchor.clone(),
+                onpress: link.callback(|_: MouseEvent| Msg::PlayerMenu(Some(PlayerMenu::Output))),
+                ..Default::default()
+            });
+        }
+
+        let shown = !self.playlist_hidden();
+
+        items.push(RelatedItem {
+            test: "take-playlist-toggle",
+            icon: "queue-list",
+            tooltip: self.l10n.text("take-playlist-toggle-hint"),
+            label: Some(self.l10n.text("take-playlist")),
+            pressed: Some(shown),
+            onpress: link.callback(move |_: MouseEvent| Msg::PlaylistShown(!shown)),
+            ..Default::default()
+        });
+
+        let through = self.play_through();
+
+        items.push(RelatedItem {
+            test: "take-playlist-play-through",
+            icon: "forward",
+            tooltip: self.l10n.text("take-playlist-play-through-hint"),
+            label: Some(self.l10n.text("take-playlist-play-through")),
+            pressed: Some(through),
+            onpress: link.callback(move |_: MouseEvent| Msg::PlaylistPlayThrough(!through)),
+            ..Default::default()
+        });
+
+        html! {
+            <>
+                <RelatedToolbar
+                    label={self.l10n.text("player-menus-label")}
+                    host={self.page_menus(id)}
+                    {items}
+                />
+                {self.player_menu_view(ctx)}
+            </>
+        }
+    }
+
+    /// What the output button reads: the channel, then where along it.
+    fn output_label(&self, player: &PlayerOpen) -> String {
+        let target = player_choices(&self.global, &self.l10n)
+            .into_iter()
+            .find(|choice| choice.value == player.target)
+            .map(|choice| choice.label.to_string())
+            .unwrap_or_default();
+
+        let feed = player.feed().to_tap();
+
+        let feed = insertion_choices(&self.l10n, [feed])
+            .into_iter()
+            .next()
+            .map(|choice| choice.label.to_string())
+            .unwrap_or_default();
+
+        format!("{target} \u{b7} {feed}")
+    }
+
+    fn player_menu_view(&self, ctx: &Context<Self>) -> Html {
+        let (Some(menu), Some(player)) = (self.player_menu, self.player.as_ref()) else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+        let on_close = link.callback(|()| Msg::PlayerMenu(None));
+
+        match menu {
+            PlayerMenu::File => {
+                let recordings = self.global.recordings();
+                let recordings = recordings.borrow();
+
+                let Some(recording) = self
+                    .item_recording(player.item)
+                    .and_then(|(id, _)| recordings.get(&id))
+                else {
+                    return Html::default();
+                };
+
+                let path = self.take_path(recording);
+                let recording_id = recording.id;
+                let global = self.global.clone();
+
+                html! {
+                    <ContextMenu
+                        icon="document"
+                        prompt={self.l10n.text("player-file")}
+                        anchor={self.player_file_anchor.clone()}
+                        {on_close}
+                    >
+                        <menu-group>
+                            <MenuItem
+                                test="take-player-copy-path"
+                                title={self.l10n.text("tracks-take-copy-path")}
+                                onclick={link.callback(move |_: MouseEvent| {
+                                    crate::ui::copy(&path);
+                                    Msg::PlayerMenu(None)
+                                })}
+                            >
+                                <icon name="clipboard-document" class="menu-glyph" aria-hidden="true" />
+                                <span>{self.l10n.text("player-copy-location")}</span>
+                            </MenuItem>
+                            <MenuItem
+                                test="take-player-reveal"
+                                title={self.l10n.text("tracks-take-reveal")}
+                                onclick={link.callback(move |_: MouseEvent| {
+                                    global.reveal_take_with_callback(recording_id, Callback::noop());
+                                    Msg::PlayerMenu(None)
+                                })}
+                            >
+                                <icon name="folder-open" class="menu-glyph" aria-hidden="true" />
+                                <span>{self.l10n.text("player-show-folder")}</span>
+                            </MenuItem>
+                        </menu-group>
+                    </ContextMenu>
+                }
+            }
+            PlayerMenu::Output => {
+                let loading = player.loading;
+                let pending = player.pending.is_some();
+                let deaf = self.feed_deaf(player.target, player.feed());
+
+                html! {
+                    <ContextMenu
+                        icon="speaker-wave"
+                        prompt={self.l10n.text("tracks-take-player-target")}
+                        anchor={self.player_output_anchor.clone()}
+                        {on_close}
+                    >
+                        <menu-item class="menu-form">
+                            <Select<api::TrackTarget>
+                                current={player.target}
+                                options={player_choices(&self.global, &self.l10n)}
+                                prompt={self.l10n.text("tracks-take-player-target")}
+                                disabled={loading || pending}
+                                test="take-player-bus"
+                                onchange={link.callback(Msg::SetPlayerTarget)} />
+                        </menu-item>
+                        <menu-label>{self.l10n.text("tracks-take-player-feed")}</menu-label>
+                        <menu-item class="menu-form">
+                            <TapSelect
+                                current={player.feed()}
+                                prompt={self.l10n.text("tracks-take-player-feed")}
+                                disabled={loading || pending}
+                                test="take-player-feed"
+                                onchange={link.callback(Msg::SetPlayerFeed)} />
+                        </menu-item>
+                        if deaf {
+                            <p class="player-deaf" data-test="take-player-feed-deaf">
+                                <icon name="exclamation-triangle" class="player-deaf-icon" aria-hidden="true" />
+                                <span>{self.l10n.text("tracks-take-player-feed-deaf")}</span>
+                                <Help text={self.l10n.text("tracks-take-player-feed-deaf-detail")} />
+                            </p>
+                        }
+                    </ContextMenu>
+                }
+            }
         }
     }
 
@@ -1090,21 +1284,10 @@ impl WindowManager {
             .filter(|item| !playlist.contains(item))
             .map(|_| ctx.link().callback(|_: MouseEvent| Msg::PlaylistAddLoaded));
 
-        let play_through = self.play_through();
-
-        let toggle = html! {
-            <Switch
-                on={play_through}
-                onchange={ctx.link().callback(Msg::PlaylistPlayThrough)}
-                test="take-playlist-play-through"
-            />
-        };
-
         html! {
             <section class="player-playlist">
                 <div class="player-playlist-heading">
                     <strong class="section-label">{self.l10n.text("take-playlist")}</strong>
-                    <label title={self.l10n.text("take-playlist-play-through-hint")}><span>{self.l10n.text("take-playlist-play-through")}</span>{toggle}</label>
                 </div>
                 <EntityTable
                     test="take-playlist"

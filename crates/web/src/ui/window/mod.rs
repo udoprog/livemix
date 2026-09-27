@@ -34,7 +34,7 @@ use crate::state::{
 };
 use crate::theme::ThemeConfig;
 use crate::toolbar::ToolbarConfig;
-use crate::ui::{ContextMenu, MenuItem, SizeWatch, TakeFolder, TakeLocation, Ticker, now_ms};
+use crate::ui::{ContextMenu, MenuItem, SizeWatch, Ticker, now_ms};
 
 /// Identifies a managed window. Add a variant here (plus its presence rule and
 /// content in [`WindowManager::view`]) to host another panel.
@@ -99,7 +99,7 @@ use tab_fit::TabRow;
 
 mod player;
 pub(crate) use player::PlayerItem;
-use player::PlayerOpen;
+use player::{PlayerMenu, PlayerOpen};
 
 mod player_waveform;
 
@@ -797,6 +797,8 @@ struct WinUi {
     /// loaded plays to its end, rather than stopping there. Off unless
     /// somebody switches it on.
     play_through: bool,
+    /// Whether the player window keeps its playlist out of sight.
+    playlist_hidden: bool,
     /// **What the player has open, for the rest of the session and across a
     /// reload.** Persisted and synchronized the same way `playlist` and
     /// `play_through` already are, so every view sharing this desk session
@@ -853,6 +855,7 @@ impl Default for WinUi {
             session_target: None,
             playlist: Vec::new(),
             play_through: false,
+            playlist_hidden: false,
             player_item: None,
             player_target: None,
             player_feed: api::Insertion::Unknown,
@@ -1024,6 +1027,8 @@ pub(crate) enum Msg {
     PlaylistAddLoaded,
     PlaylistRemove(PlayerItem),
     PlaylistPlayThrough(bool),
+    PlaylistShown(bool),
+    PlayerMenu(Option<PlayerMenu>),
 }
 
 impl From<ws::Error> for Msg {
@@ -1156,6 +1161,9 @@ pub(crate) struct WindowManager {
     player_asked: u64,
     /// The same for a press adding a take to the playlist.
     playlist_asked: u64,
+    player_menu: Option<PlayerMenu>,
+    player_file_anchor: NodeRef,
+    player_output_anchor: NodeRef,
 }
 
 impl WindowManager {
@@ -2231,6 +2239,9 @@ impl Component for WindowManager {
             player_token: 0,
             player_asked,
             playlist_asked,
+            player_menu: None,
+            player_file_anchor: NodeRef::default(),
+            player_output_anchor: NodeRef::default(),
         };
         manager.load_layout();
         manager.restore_player(ctx);
@@ -3245,6 +3256,15 @@ impl Component for WindowManager {
             }
             Msg::PlaylistRemove(item) => self.remove_from_playlist(item),
             Msg::PlaylistPlayThrough(on) => self.set_play_through(on),
+            Msg::PlaylistShown(shown) => self.set_playlist_shown(shown),
+            Msg::PlayerMenu(menu) => {
+                if self.player_menu == menu {
+                    return false;
+                }
+
+                self.player_menu = menu;
+                true
+            }
         }
     }
 

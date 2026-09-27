@@ -16,8 +16,9 @@ use web_sys::PointerEvent;
 
 use super::player::PlayerOpen;
 use super::{
-    ASKING_TIMEOUT_MS, Ask, Context, Html, Msg, NodeRef, Peaks, PeaksTail, PlayerItem, SnippetId,
-    Waveform, WindowManager, continuation_from, continues, fraction_of, html, now_ms, resolved, ws,
+    ASKING_TIMEOUT_MS, Ask, Context, Html, MouseEvent, Msg, NodeRef, Peaks, PeaksTail, PlayerItem,
+    SnippetId, Waveform, WindowManager, classes, continuation_from, continues, fraction_of, html,
+    now_ms, resolved, ws,
 };
 
 /// The column budget the player's waveform is fetched at before its bar has
@@ -253,7 +254,7 @@ impl WindowManager {
         };
 
         let Some(state) = &player.state else {
-            return self.player_status_view(player);
+            return self.player_status_view(ctx, player);
         };
 
         let frames = state.frames;
@@ -363,7 +364,7 @@ impl WindowManager {
     /// answer says so. `player.token` already keeps a stale answer from
     /// reaching `state` or `error` at all, so there is nothing left here to
     /// tell apart.
-    fn player_status_view(&self, player: &PlayerOpen) -> Html {
+    fn player_status_view(&self, ctx: &Context<Self>, player: &PlayerOpen) -> Html {
         let Some(error) = &player.error else {
             return html! {
                 <span class="tracks-take-player-waveform" data-test="take-player-waveform">
@@ -375,15 +376,24 @@ impl WindowManager {
             };
         };
 
+        let retrying = player.retrying;
+
         html! {
-            <span class="tracks-take-player-waveform" data-test="take-player-waveform">
-                <span
-                    class="tracks-take-player-status error"
-                    data-test="take-player-error"
+            <div class="player-error" data-test="take-player-error" role="alert">
+                <icon name="exclamation-triangle" class="player-error-icon" aria-hidden="true" />
+                <span class="player-error-text">{self.l10n.text(WindowManager::take_player_guidance(*error))}</span>
+                <button
+                    type="button"
+                    class={classes!("btn", "player-error-retry", retrying.then_some("disabled"))}
+                    disabled={retrying}
+                    aria-busy={retrying.to_string()}
+                    data-test="player-retry"
+                    onclick={ctx.link().callback(|_: MouseEvent| Msg::PlayerRetry)}
                 >
-                    {self.l10n.text(WindowManager::take_player_guidance(*error))}
-                </span>
-            </span>
+                    <icon name="arrow-path" class={classes!("player-error-retry-icon", retrying.then_some("action-spinner"))} aria-hidden="true" />
+                    <span>{self.l10n.text("player-retry")}</span>
+                </button>
+            </div>
         }
     }
 

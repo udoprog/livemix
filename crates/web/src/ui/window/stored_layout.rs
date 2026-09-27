@@ -312,6 +312,8 @@ pub(super) struct StoredWindow {
     #[musli(default, skip_encoding_if = is_default)]
     play_through: bool,
     #[musli(default, skip_encoding_if = is_default)]
+    playlist_hidden: bool,
+    #[musli(default, skip_encoding_if = is_default)]
     player_item: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
     player_target: Option<api::TrackTarget>,
@@ -479,6 +481,7 @@ impl StoredWindow {
             session_target: ui.session_target.map(|id| id.to_string()),
             playlist: ui.playlist.iter().map(|id| id.to_string()).collect(),
             play_through: ui.play_through,
+            playlist_hidden: ui.playlist_hidden,
             player_item: ui.player_item.map(|item| item.to_string()),
             player_target: ui.player_target,
             player_feed: ui.player_feed,
@@ -605,6 +608,7 @@ impl StoredWindow {
                     .filter_map(|id| id.parse().ok())
                     .collect(),
                 play_through: self.play_through,
+                playlist_hidden: self.playlist_hidden,
                 player_item: self.player_item.and_then(|id| id.parse().ok()),
                 player_target: self.player_target,
                 player_feed: self.player_feed,

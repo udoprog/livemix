@@ -2410,7 +2410,14 @@ tracks-take-player-feed = Feed
 # Said under the Feed picker when every track recording this channel picks up
 # ahead of where the player is being fed in, which is a recording with no
 # player on it at all.
-tracks-take-player-feed-deaf = Nothing recording this channel can hear the player here. Move the feed earlier, or a track's recording tap later.
+tracks-take-player-feed-deaf = No recording hears the player here.
+tracks-take-player-feed-deaf-detail = Tracks recording this channel pick it up before this point. Move the feed earlier, or a track's recording tap later.
+player-menus-label = Player menus
+player-file = File
+player-file-hint = Copy where this recording is kept, or open its folder.
+player-copy-location = Copy location
+player-show-folder = Show in folder
+player-output-hint = Where the player plays into, and where along that channel.
 tracks-take-player-no-audio = This recording contains no audio.
 tracks-take-player-error-missing = This recording is no longer available. Choose another.
 tracks-take-player-error-busy = This recording is busy. Try again shortly.
@@ -2428,6 +2435,7 @@ take-playlist-recording-gone = This recording is gone
 take-playlist-span = { $from } to { $to }
 take-playlist-length = { $length } long
 take-playlist-play-through = Play through
+take-playlist-toggle-hint = Show or hide the playlist.
 take-playlist-play-through-hint = When a take plays to its end, go straight on to the next one on the playlist. Anything that is gone is skipped, and playback stops after the last one. While this is off, the player stops at the end of each take.
 transport-clock-hint = Playhead position. Click to enter a time; right-click for grid settings.
 # The same position said in bars and beats, beside the clock and only while the
