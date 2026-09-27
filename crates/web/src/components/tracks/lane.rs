@@ -396,8 +396,8 @@ impl Tracks {
                         </span>
                         {self.silent_mark(ctx, track)}
                     </row>
-                    {self.track_controls(ctx, track, room.stacked)}
-                    {self.lane_menu(ctx, track, room)}
+                    {self.track_controls(ctx, track, false)}
+                    {self.lane_menu(ctx, track)}
                     <span
                         class="tracks-grip"
                         data-test="lane-head-grip"
@@ -445,8 +445,8 @@ impl Tracks {
     /// address is what a MIDI mapping and a surface both aim at - so a mute
     /// that had drifted would be a mute a controller could no longer find.
     ///
-    /// `gain` is whether there is room for the level beside the presses. A head
-    /// too short for it keeps the presses, because those are what say whether
+    /// `gain` draws the level beside the presses. A lane head leaves the level
+    /// to its menu and keeps the presses, because those are what say whether
     /// the track is heard at all.
     pub(crate) fn track_controls(&self, ctx: &Context<Self>, track: &Track, gain: bool) -> Html {
         let track_id = track.id;
@@ -608,7 +608,7 @@ impl Tracks {
         }
     }
 
-    fn lane_menu(&self, ctx: &Context<Self>, track: &Track, room: Room) -> Html {
+    fn lane_menu(&self, ctx: &Context<Self>, track: &Track) -> Html {
         let Some(aimed) = self.menu_lane.filter(|m| m.at == track.id) else {
             return Html::default();
         };
@@ -681,22 +681,20 @@ impl Tracks {
                     <menu-note data-test="lane-remove-recording">{self.l10n.text("tracks-remove-track-recording")}</menu-note>
                 }
 
-                if !room.stacked {
-                    <div class="lane-field">
-                        <span class="lane-item-label">{self.l10n.text("tracks-gain")}</span>
-                        <Rotary
-                            name={self.l10n.text("tracks-gain")}
-                            label={self.l10n.text("tracks-gain-label")}
-                            readout={Readout::Gain}
-                            value={gain::from_gain(track.gain, gain::FADER_STEPS) as i32}
-                            min={0}
-                            max={gain::FADER_MAX as i32}
-                            detent={gain::UNARY as i32}
-                            step={10}
-                            address={at(api::TrackControl::Gain)}
-                            onchange={ongain} />
-                    </div>
-                }
+                <div class="lane-field">
+                    <span class="lane-item-label">{self.l10n.text("tracks-gain")}</span>
+                    <Rotary
+                        name={self.l10n.text("tracks-gain")}
+                        label={self.l10n.text("tracks-gain-label")}
+                        readout={Readout::Gain}
+                        value={gain::from_gain(track.gain, gain::FADER_STEPS) as i32}
+                        min={0}
+                        max={gain::FADER_MAX as i32}
+                        detent={gain::UNARY as i32}
+                        step={10}
+                        address={at(api::TrackControl::Gain)}
+                        onchange={ongain} />
+                </div>
 
                 <menu-label>{self.l10n.text("tracks-height")}</menu-label>
                 <menu-group>
