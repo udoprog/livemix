@@ -23,7 +23,6 @@
         > .settings-tabs {
             flex-direction: column;
             flex-wrap: nowrap;
-            margin-left: -($padding + $padding-xs);
         }
     }
 }
@@ -41,8 +40,7 @@
     @include page-selector;
     width: auto;
     height: auto;
-    margin-left: -$padding;
-    padding: $padding-xs $padding;
+    padding: $padding-xs $window-inset;
     font-size: $font-size-form;
     box-shadow: none;
 

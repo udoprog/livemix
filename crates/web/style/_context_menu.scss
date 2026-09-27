@@ -84,6 +84,7 @@ menu.page-menu {
 
     menu-item.menu-choice {
         min-height: $soft-control-height;
+        padding-inline: $window-inset;
         border-radius: $border-radius-lg;
         font-size: $font-size-menu;
         color: $hint-color;

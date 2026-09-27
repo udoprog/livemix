@@ -304,7 +304,7 @@ impl Component for Logs {
 
         let missed = (self.missed > 0).then(|| {
             html! {
-                <span class="form-hint" data-test="logs-missed">
+                <span class="form-hint inset" data-test="logs-missed">
                     {self.l10n.msg("logs-missed", &args([("missed", self.missed.to_string())]))}
                 </span>
             }
@@ -312,7 +312,7 @@ impl Component for Logs {
 
         let jump_missing = self.jump_missing.then(|| {
             html! {
-                <span class="form-hint" data-test="logs-jump-missing">
+                <span class="form-hint inset" data-test="logs-jump-missing">
                     {self.l10n.text("logs-jump-missing")}
                 </span>
             }
@@ -359,7 +359,7 @@ impl Component for Logs {
                 {cost}
                 {missed}
                 {jump_missing}
-                <span class="form-hint" data-test="logs-count">{count}</span>
+                <span class="form-hint inset" data-test="logs-count">{count}</span>
 
                 <div
                     ref={self.list.clone()}

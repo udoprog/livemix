@@ -94,6 +94,10 @@
     justify-content: center;
 }
 
+@mixin inset {
+    padding-inline: $window-inset;
+}
+
 @mixin truncate {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -617,7 +621,7 @@ $variants: (
 @mixin well {
     background: $sunken-color;
     border-radius: $border-radius-lg;
-    padding: $padding-sm;
+    padding: $padding-sm 0;
 }
 
 @mixin field-label {

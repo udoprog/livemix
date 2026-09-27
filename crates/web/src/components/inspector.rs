@@ -291,6 +291,7 @@ impl Component for Inspector {
             self.command_bar(ctx),
             html! {
                 <Note
+                    class="inset"
                     text={self.l10n.text("inspector-hint")}
                     detail={self.l10n.text("inspector-hint-detail")}
                 />

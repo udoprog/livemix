@@ -136,7 +136,7 @@
     grid-template-columns: auto auto auto minmax(0, 1fr) auto auto;
     align-items: baseline;
     gap: $padding-xs $padding;
-    padding: $padding-xs $padding-sm;
+    padding: $padding-xs $window-inset;
     border-radius: $border-radius-sm;
 
     font-family: $monospace-font;

@@ -558,7 +558,7 @@ impl Component for MidiMonitor {
 
         let missed = self.missed.then(|| {
             html! {
-                <span class="form-hint" data-test="midi-monitor-missed">
+                <span class="form-hint inset" data-test="midi-monitor-missed">
                     {self.l10n.text("midi-monitor-missed")}
                 </span>
             }
@@ -610,7 +610,7 @@ impl Component for MidiMonitor {
                 </div>
 
                 <div class="midi-monitor-status">
-                    <span class="form-hint" data-test="midi-monitor-count">{count}</span>
+                    <span class="form-hint inset" data-test="midi-monitor-count">{count}</span>
                     {missed}
                 </div>
 
@@ -1120,7 +1120,7 @@ impl MidiMonitor {
         let empty = ports.is_empty() && buses.is_empty();
 
         html! {
-            <div data-test="midi-devices">
+            <div class="inset" data-test="midi-devices">
                 <row class="center">
                     <h3 class="form-heading fill">{self.l10n.text("midi-devices-title")}</h3>
 

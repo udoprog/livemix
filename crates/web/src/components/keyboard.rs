@@ -523,6 +523,7 @@ impl Component for Keyboard {
             return html! {
                 <div class="keyboard-page">
                     <Note
+                        class="inset"
                         test="keyboard-off"
                         text={self.l10n.text("keyboard-off")}
                         detail={self.l10n.text("keyboard-off-detail")}

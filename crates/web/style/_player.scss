@@ -11,7 +11,7 @@
     overflow: auto;
 }
 
-.player-identity { display: flex; align-items: center; gap: $padding-sm; }
+.player-identity { display: flex; align-items: center; gap: $padding-sm; @include inset; }
 .player-title { display: grid; gap: $padding-sm; flex: 1; min-width: 0; }
 .player-empty { display: grid; justify-items: center; text-align: center; gap: $padding-lg; padding: 2rem $padding; @include empty-note; }
 .player-empty > icon { width: 2rem; height: 2rem; color: $primary-color; }
@@ -59,7 +59,7 @@
 
 .player-error-retry-icon { width: 14px; height: 14px; }
 .player-playlist { border-top: 1px solid $border-color; padding-top: $padding-xl; }
-.player-playlist-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: $padding-lg; margin-bottom: $padding; }
+.player-playlist-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: $padding-lg; margin-bottom: $padding; @include inset; }
 .player-playlist-heading label { display: inline-flex; align-items: center; gap: $padding; color: $hint-color; font-size: $font-size-detail; }
 .player-clock { margin-inline-start: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .player-clock > span { color: $hint-color; font-size: $font-size-detail; }
@@ -136,7 +136,7 @@
     column-gap: $padding;
     align-self: stretch;
     min-width: 0;
-    padding-inline: $padding-sm $padding;
+    padding-inline: $window-inset $padding;
     border-radius: $border-radius-lg;
 
     &:disabled { cursor: wait; }
@@ -145,7 +145,6 @@
 
 .take-playlist-marker {
     display: flex;
-    justify-content: center;
     color: $hint-color;
     font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;
@@ -208,6 +207,8 @@
 
 .take-playlist-empty {
     margin: 0;
+
+    @include inset;
 
     @include empty-note;
 }
