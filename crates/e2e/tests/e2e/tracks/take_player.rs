@@ -971,8 +971,7 @@ pub async fn a_lane_the_players_feed_is_past_greys_its_arm_and_says_why(
     driver.raise_tab("Tracks").await?;
     let head = driver.find_one_by(LANE_HEAD).await?;
     head.context_click().await?;
-    driver.find_one_by(MENU_SOURCE).await?.click().await?;
-    driver.press_nth("[data-test='track-pick']", 1).await?;
+    pick_lane_source(driver, 1).await?;
     driver.press_key(Key::Escape).await?;
     driver.wait_count("menu", 0).await?;
 

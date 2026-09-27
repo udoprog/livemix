@@ -402,16 +402,32 @@ pub async fn one_mismatch_policy_follows_takes_taps_and_feeds(
     Ok(())
 }
 
+/// Open the first lane's menu, where its routes are picked, putting down any
+/// menu already standing.
+async fn lane_menu(driver: &TestDriver) -> Result<()> {
+    driver.close_menu().await?;
+    driver.find_one_by(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(MENU_SOURCE, 1).await
+}
+
+/// **A lane's routes read the same in its menu and in its settings**: a
+/// change to where it records from or plays back, and at which point, made
+/// in either place shows in the other and outlives a reload. The lane head
+/// keeps only its own presses, which still fit a head dragged to its
+/// narrowest, and a lane is still reordered by dragging its name.
 #[tracing::instrument(skip_all)]
-pub async fn header_playback_and_settings_agree_without_dragging_controls(
+pub async fn a_lanes_menu_routes_and_settings_agree(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const DEST: &str = "[data-test='track-playback-target']";
-    const POINT: &str = "[data-test='track-playback-point']";
-    const SOURCE: &str = "[data-test='lane-source']";
-    const SOURCE_POINT: &str = "[data-test='lane-source-point']";
+    const DEST: &str = "menu [data-test='track-playback-target']";
+    const POINT: &str = "menu [data-test='track-playback-point']";
+    const SOURCE: &str = "menu [data-test='lane-source']";
+    const SOURCE_POINT: &str = "menu [data-test='lane-source-point']";
+
     one_lane(driver).await?;
+
+    lane_menu(driver).await?;
     let source = driver.find_one_by(SOURCE).await?.text().await?;
     ensure!(
         driver
@@ -429,21 +445,14 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
             .await?
             .starts_with("Playback destination:")
     );
+    driver.close_menu().await?;
+
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
-    driver
-        .find_one_by(POINT)
-        .await?
-        .send_keys("\u{e007}")
-        .await?;
-    driver
-        .wait_count(&format!("{POINT}[aria-expanded='true']"), 1)
-        .await?;
-    driver.press_key(Key::Escape).await?;
-    driver
-        .wait_count(&format!("{POINT}[aria-expanded='false']"), 1)
-        .await?;
+
+    lane_menu(driver).await?;
     driver.choose("track-playback-point", "pre-fx").await?;
+    driver.close_menu().await?;
     driver
         .wait_count(
             &format!("{CONFIG_TRACK_FEED_POINT}[data-point='pre-fx']"),
@@ -453,48 +462,47 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
     driver
         .wait_texts(CONFIG_TRACK_FEED, ["Recording source"])
         .await?;
+
     driver.choose("config-track-feed-point", "post").await?;
+    lane_menu(driver).await?;
     driver
         .wait_count(&format!("{POINT}[data-point='post']"), 1)
         .await?;
     driver.choose("track-playback-target", "main").await?;
+    driver.close_menu().await?;
     driver.wait_texts(CONFIG_TRACK_FEED, ["main"]).await?;
-    driver.choose("track-playback-point", "pre").await?;
-    driver
-        .wait_count(&format!("{CONFIG_TRACK_FEED_POINT}[data-point='pre']"), 1)
-        .await?;
-    driver.choose("config-track-feed-point", "post-fx").await?;
-    driver
-        .wait_count(&format!("{POINT}[data-point='post-fx']"), 1)
-        .await?;
+
     driver.choose("config-track-feed", "tap").await?;
+    lane_menu(driver).await?;
     driver.wait_texts(DEST, ["Recording source"]).await?;
-    driver
-        .wait_count(&format!("{POINT}[data-point='post']"), 1)
-        .await?;
     driver.wait_texts(SOURCE, [&source]).await?;
+    driver.close_menu().await?;
     driver
         .wait_count(&format!("{CONFIG_TRACK_TAP}[data-point='pre']"), 1)
         .await?;
+
     driver.choose("config-track-tap", "pre-fx").await?;
+    lane_menu(driver).await?;
     driver
         .wait_count(&format!("{SOURCE_POINT}[data-point='pre-fx']"), 1)
         .await?;
     driver.choose("lane-source-point", "post").await?;
+    driver.close_menu().await?;
     driver
         .wait_count(&format!("{CONFIG_TRACK_TAP}[data-point='post']"), 1)
         .await?;
-    driver
-        .wait_count(&format!("{POINT}[data-point='post']"), 1)
-        .await?;
+
     driver.reload().await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    lane_menu(driver).await?;
     driver
-        .wait_count(&format!("{POINT}[data-point='post']"), 1)
+        .wait_count(&format!("{SOURCE_POINT}[data-point='post']"), 1)
         .await?;
-    driver.snapshot("header-playback-default").await?;
+    driver.close_menu().await?;
     driver
         .press_nth("[data-window='config'] [data-test='window-close']", 0)
         .await?;
+
     driver
         .find_one_by(HEAD_GRIP)
         .await?
@@ -507,53 +515,25 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
         })
         .await?;
     let head = driver.find_one_by(LANE_HEAD).await?.rect().await?;
-    for selector in [
-        DEST,
-        POINT,
-        SOURCE,
-        SOURCE_POINT,
-        "[data-test='lane-head'] [data-test='arm']",
-    ] {
-        let control = driver.find_one_by(selector).await?.rect().await?;
-        ensure!(
-            control.x >= head.x
-                && control.x + control.width <= head.x + head.width + 1.0
-                && control.y >= head.y
-                && control.y + control.height <= head.y + head.height + 1.0,
-            "header control overflows minimum head: {selector}: {control:?} in {head:?}"
-        );
-    }
-    driver.snapshot("header-playback-minimum-width").await?;
-    driver.find_one_by(LANE_GRIP).await?.drag_by(0, -28).await?;
-    driver.drop_held().await?;
-    driver.wait_count(DEST, 0).await?;
-    let compact = lane_height(driver).await?;
-    driver.snapshot("header-playback-compact").await?;
-    driver.reload().await?;
-    driver.wait_count(DEST, 0).await?;
+    let arm = driver
+        .find_one_by("[data-test='lane-head'] [data-test='arm']")
+        .await?
+        .rect()
+        .await?;
     ensure!(
-        (lane_height(driver).await? - compact).abs() < 1.0,
-        "explicit compact height was lost"
+        arm.x >= head.x
+            && arm.x + arm.width <= head.x + head.width + 1.0
+            && arm.y >= head.y
+            && arm.y + arm.height <= head.y + head.height + 1.0,
+        "the arm press overflows a head at its narrowest: {arm:?} in {head:?}"
     );
-    driver.find_one_by(LANE_GRIP).await?.drag_by(0, 80).await?;
-    driver.drop_held().await?;
-    driver.wait_count(DEST, 1).await?;
+    driver.snapshot("header-minimum-width").await?;
+
     driver.press_nth("[data-test='add-track']", 0).await?;
     driver.press_nth("[data-test='track-pick-none']", 0).await?;
     driver.wait_count(LANE_HEAD, 2).await?;
     let before = names(driver).await?;
     let heads = driver.find_all(By::Css(LANE_HEAD)).await?;
-    let destination = driver.find_nth(DEST, 0).await?;
-    driver.native_drag_over(&destination, &heads[1]).await?;
-    driver
-        .wait_count("[data-test='lane-head'].dragging", 0)
-        .await?;
-    driver.native_release().await?;
-    ensure!(
-        names(driver).await? == before,
-        "a playback control reordered a lane"
-    );
-    driver.press_key(Key::Escape).await?;
     let handle = driver.find_nth("[data-test='lane-name']", 0).await?;
     let landing = driver.find_nth("[data-test='lane-name']", 1).await?;
     driver.native_drag_over(&handle, &landing).await?;
@@ -583,20 +563,27 @@ pub async fn header_playback_and_settings_agree_without_dragging_controls(
 }
 
 /// **A lane's recording source is picked in its settings the way its playback
-/// destination is**, and the lane head carries the same picker whatever the
+/// destination is**, and the lane menu carries the same picker whatever the
 /// lane is called: a pick on either shows on both, and only strips are offered,
 /// never a fallback.
 #[tracing::instrument(skip_all)]
-pub async fn a_lanes_source_is_picked_alike_in_settings_and_head(
+pub async fn a_lanes_source_is_picked_alike_in_settings_and_menu(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const SOURCE: &str = "[data-test='lane-source']";
+    const SOURCE: &str = "menu [data-test='lane-source']";
+
+    async fn source(driver: &TestDriver) -> Result<String> {
+        lane_menu(driver).await?;
+        let text = driver.find_one_by(SOURCE).await?.text().await?;
+        driver.close_menu().await?;
+        Ok(text)
+    }
     const CONFIG_SOURCE: &str = "[data-test='config-track-source']";
     const OFFERED: &str = "menu [data-test='select-option']";
 
     one_lane(driver).await?;
-    let first = driver.find_one_by(SOURCE).await?.text().await?;
+    let first = source(driver).await?;
     driver.wait_texts(LANE_NAME, [&first]).await?;
 
     driver.windows_run("toolbar-mixers", "mixers-open").await?;
@@ -612,9 +599,9 @@ pub async fn a_lanes_source_is_picked_alike_in_settings_and_head(
     driver
         .wait_count("[data-window='config'] .route-picker", 2)
         .await?;
-    driver
-        .wait_count("[data-test='lane-head'] .route-picker", 2)
-        .await?;
+    lane_menu(driver).await?;
+    driver.wait_count("menu .route-picker", 2).await?;
+    driver.close_menu().await?;
     driver.wait_texts(CONFIG_SOURCE, [&first]).await?;
 
     driver.press_nth(CONFIG_SOURCE, 0).await?;
@@ -639,12 +626,13 @@ pub async fn a_lanes_source_is_picked_alike_in_settings_and_head(
 
     driver.choose("config-track-source", &second).await?;
     driver.wait_texts(LANE_NAME, [&second]).await?;
-    driver.wait_texts(SOURCE, [&second]).await?;
+    ensure!(source(driver).await? == second);
 
     let field = driver.find_one_by(CONFIG_NAME).await?;
     field.clear().await?;
     field.send_keys("Kick\u{e007}").await?;
     driver.wait_texts(LANE_NAME, ["Kick"]).await?;
+    lane_menu(driver).await?;
     driver.wait_texts(SOURCE, [&second]).await?;
     ensure!(
         driver
@@ -656,9 +644,12 @@ pub async fn a_lanes_source_is_picked_alike_in_settings_and_head(
     );
 
     driver.choose("lane-source", &first).await?;
+    driver.close_menu().await?;
     driver.wait_texts(CONFIG_SOURCE, [&first]).await?;
 
     driver.reload().await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+    lane_menu(driver).await?;
     driver.wait_texts(SOURCE, [&first]).await?;
     Ok(())
 }

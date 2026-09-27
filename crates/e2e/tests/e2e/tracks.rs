@@ -55,10 +55,9 @@ pub use vertical_view::{lane_scroll_survives_reload, pitch_view_survives_reload}
 
 mod track_settings;
 pub use track_settings::{
-    a_lanes_source_is_picked_alike_in_settings_and_head,
+    a_lanes_menu_routes_and_settings_agree, a_lanes_source_is_picked_alike_in_settings_and_menu,
     a_track_is_renamed_in_settings_and_reordered_by_dragging,
     compact_lane_controls_fit_across_height_boundaries,
-    header_playback_and_settings_agree_without_dragging_controls,
     lane_menu_removal_confirms_and_keeps_library_recordings,
     lane_menu_removal_is_refused_if_recording_starts_after_confirmation,
     most_of_the_lane_menu_moved_to_its_settings_page,
@@ -107,11 +106,18 @@ const LANE_HEAD: &str = "[data-test='lane-head']";
 /// the presses the head also carries.
 const LANE_NAME: &str = "[data-test='lane-name']";
 
-/// The lane menu's own way to say which strip it records from. What it plays
-/// back through instead, and where on either strip, are both set from the
-/// settings page - see `CONFIG_TRACK_FEED` and `CONFIG_TRACK_TAP`'s other
-/// siblings below.
-const MENU_SOURCE: &str = "[data-test='lane-menu-source']";
+/// The lane menu's picker for the strip it records from, the first half of
+/// the route picker the menu holds for each direction.
+const MENU_SOURCE: &str = "menu [data-test='lane-source']";
+
+/// Pick the strip a lane records from by its place in the lane menu's source
+/// picker, inputs first, then outputs, then buses. The lane menu is open.
+async fn pick_lane_source(driver: &TestDriver, index: usize) -> Result<()> {
+    driver.find_one_by(MENU_SOURCE).await?.click().await?;
+    driver
+        .press_nth("menu [data-test='select-option']", index)
+        .await
+}
 
 /// A track's recording point and playback destination on its settings
 /// page.
@@ -712,8 +718,7 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
 
     let head = driver.find_one_by(LANE_HEAD).await?;
     head.context_click().await?;
-    driver.find_one_by(MENU_SOURCE).await?.click().await?;
-    driver.press_nth("[data-test='track-pick']", 1).await?;
+    pick_lane_source(driver, 1).await?;
     track_points(driver, [true, false]).await?;
 
     // The lane menu opened for the source pick above is still standing -
@@ -730,13 +735,12 @@ pub async fn lane_points_follow_audio_on_their_tap_and_playback_targets(
     // does, and stands on the page ahead of this one, so an index into the
     // bare selector lands on the toolbar rather than the dropdown. This
     // fixture names its strips input1/input2/main rather than Ch N -
-    // track-pick's index 1 above is input2, the second strip this test adds.
+    // the source picker's index 1 above is input2, the second strip this test adds.
     driver.choose("config-track-feed", "input2").await?;
     track_points(driver, [true, true]).await?;
 
     head.context_click().await?;
-    driver.find_one_by(MENU_SOURCE).await?.click().await?;
-    driver.press_nth("[data-test='track-pick']", 0).await?;
+    pick_lane_source(driver, 0).await?;
     track_points(driver, [false, true]).await?;
 
     driver.press_key(Key::Escape).await?;
@@ -817,7 +821,7 @@ pub async fn resetting_a_lanes_tap_lands_on_the_strips_own_default(
     _: &mut Session,
 ) -> Result<()> {
     const ADD_OUTPUT: &str = "[data-test='add-output']";
-    const TRACK_PICK: &str = "[data-test='track-pick']";
+    const TRACK_PICK: &str = "menu [data-test='select-option']";
 
     async fn press_reset(driver: &TestDriver) -> Result<()> {
         driver
@@ -2245,7 +2249,7 @@ pub async fn a_lane_names_its_channel_in_the_channels_colour(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const SOURCE: &str = "[data-test='lane-menu-source']";
+    const SOURCE: &str = "menu [data-test='lane-source']";
     const SWATCH: &str = "[data-test='swatch']";
 
     driver.wait_page("page-mix").await?;
@@ -8864,8 +8868,8 @@ pub async fn a_bus_lane_capture_picker_changes_and_restores_every_kind(
     driver.find_one_by(EDIT).await?.click().await?;
     driver.open_window(TRACKS_ENTRY).await?;
     driver.find_one_by(LANE_HEAD).await?.context_click().await?;
-    driver.find_one_by(MENU_SOURCE).await?.click().await?;
-    driver.press_nth("[data-test='track-pick']", 0).await?;
+    pick_lane_source(driver, 0).await?;
+    driver.close_menu().await?;
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
     driver.wait_texts(CAPTURE_ON, ["MIDI"]).await?;
