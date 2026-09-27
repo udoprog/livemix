@@ -2067,7 +2067,8 @@ impl Settings {
             }
         });
 
-        let pending = stored != server.binding || ctx.props().server.satellite != server.satellite;
+        let pending = (!server.overridden && stored != server.binding)
+            || ctx.props().server.satellite != server.satellite;
 
         let satellite = {
             let on = ctx.props().server.satellite;
@@ -2133,6 +2134,38 @@ impl Settings {
             )
         });
 
+        let address = if server.overridden {
+            Html::default()
+        } else {
+            html! {
+                <>
+                    {self.setting(
+                        "server-address",
+                        "server-address-hint",
+                        host_button,
+                        Some(link.callback(|()| Msg::ClearBind)),
+                    )}
+
+                    {self.field("server-port", "server-port-hint", html! {
+                        <div class="server-port" data-test="server-port">
+                            <Toggle test="server-port-auto" active={auto} pressed={auto} onclick={link.callback(|_: MouseEvent| Msg::SetPort(None))}>
+                                if auto { <icon name="check" /> }
+                                {self.l10n.text("server-port-auto")}
+                            </Toggle>
+                            <Toggle test="server-port-fixed" active={!auto} pressed={!auto} onclick={link.callback(move |_: MouseEvent| Msg::SetPort(Some(fixed)))}>
+                                if !auto { <icon name="check" /> }
+                                {self.l10n.text("server-port-fixed")}
+                            </Toggle>
+                            {port_field}
+                        </div>
+                    })}
+
+                    {warning}
+                    {unset}
+                </>
+            }
+        };
+
         html! {
             <div class={self.form_class()}>
                 <Note
@@ -2140,31 +2173,15 @@ impl Settings {
                     detail={self.l10n.text("server-hint-detail")}
                 />
 
-                {self.setting(
-                    "server-address",
-                    "server-address-hint",
-                    host_button,
-                    Some(link.callback(|()| Msg::ClearBind)),
-                )}
+                {address}
 
-                {self.field("server-port", "server-port-hint", html! {
-                    <div class="server-port" data-test="server-port">
-                        <Toggle test="server-port-auto" active={auto} pressed={auto} onclick={link.callback(|_: MouseEvent| Msg::SetPort(None))}>
-                            if auto { <icon name="check" /> }
-                            {self.l10n.text("server-port-auto")}
-                        </Toggle>
-                        <Toggle test="server-port-fixed" active={!auto} pressed={!auto} onclick={link.callback(move |_: MouseEvent| Msg::SetPort(Some(fixed)))}>
-                            if !auto { <icon name="check" /> }
-                            {self.l10n.text("server-port-fixed")}
-                        </Toggle>
-                        {port_field}
-                    </div>
-                })}
-
-                {warning}
-                {unset}
-
-                {self.reading("server-bound", server.bound.clone())}
+                if server.overridden {
+                    {self.field("server-bound", "server-bound-overridden-hint", html! {
+                        <span class="form-value" data-test="server-overridden">{server.bound.clone()}</span>
+                    })}
+                } else {
+                    {self.reading("server-bound", server.bound.clone())}
+                }
 
                 {logs}
 

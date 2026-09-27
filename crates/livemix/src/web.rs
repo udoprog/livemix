@@ -922,12 +922,14 @@ impl Refused {
 #[derive(Debug, Default, Clone)]
 pub struct Launched {
     pub bind: Option<api::Bind>,
+    pub overridden: bool,
     pub satellite: bool,
 }
 
 struct Bound {
     bound: tokio::sync::watch::Receiver<moving::Serving>,
     launched: Option<api::Bind>,
+    overridden: bool,
     satellite: bool,
 }
 
@@ -968,6 +970,7 @@ pub async fn serve(
     let bound = Arc::new(Bound {
         bound: listening,
         launched: launched.bind,
+        overridden: launched.overridden,
         satellite: launched.satellite,
     });
 
@@ -1012,7 +1015,7 @@ pub async fn serve(
 
     let (asked, wanted) = tokio::sync::watch::channel(None);
 
-    let _wanted = moving::watch_wanted(moved, asked);
+    let _wanted = (!launched.overridden).then(|| moving::watch_wanted(moved, asked));
 
     let listener = moving::Moving::new(listener, wanted, serving);
 
@@ -2041,6 +2044,7 @@ async fn handler(
             bound: bound.bound.borrow().address.clone(),
             binding: bound.bound.borrow().bind.clone(),
             launched: bound.launched.clone(),
+            overridden: bound.overridden,
             satellite: bound.satellite,
             addresses,
             logs: logging.directory().map(|dir| dir.display().to_string()),

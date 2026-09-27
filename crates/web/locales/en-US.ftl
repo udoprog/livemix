@@ -1081,6 +1081,7 @@ server-port-fixed = Fixed
 server-remote-warning = livemix has no authentication. Only use this address on a network you trust.
 server-remote-warning-detail = There is no password of any kind. On this address, anything that can reach this machine can mix, mute and reconfigure your audio.
 server-bound = Listening on
+server-bound-overridden-hint = Set by the --listen command line option, so it cannot be changed here. Start livemix without it to use the address saved here.
 server-unset = Using the address supplied at startup.
 server-unset-detail = Changing these fields applies an address now and saves it for future starts.
 server-logs = Log folder

@@ -2127,6 +2127,8 @@ pub struct ServerEvent {
     pub launched: Option<Bind>,
     #[musli(default)]
     pub binding: Option<Bind>,
+    #[musli(default)]
+    pub overridden: bool,
     pub addresses: Vec<ServerAddress>,
     pub satellite: bool,
     pub logs: Option<String>,

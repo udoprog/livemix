@@ -207,6 +207,7 @@ pub struct Application<F = Pending<Exit>> {
     systray: Option<systray::Handle>,
     autostart: Option<Arc<autostart::Autostart>>,
     launched: Option<api::Bind>,
+    listen_override: bool,
     satellite: bool,
     serve_dir: Option<PathBuf>,
     tracks_dir: Option<PathBuf>,
@@ -244,6 +245,7 @@ impl Application {
             systray: None,
             autostart: None,
             launched: None,
+            listen_override: false,
             satellite: false,
             serve_dir: None,
             tracks_dir: None,
@@ -286,6 +288,14 @@ impl Application {
     #[inline]
     pub fn with_launched_bind(mut self, bind: Option<api::Bind>) -> Self {
         self.launched = bind;
+        self
+    }
+
+    /// Whether the command line fixed the address, so the stored one is not
+    /// followed.
+    #[inline]
+    pub fn with_listen_override(mut self, listen_override: bool) -> Self {
+        self.listen_override = listen_override;
         self
     }
 
@@ -470,6 +480,7 @@ where
             systray: self.systray,
             autostart: self.autostart,
             launched: self.launched,
+            listen_override: self.listen_override,
             satellite: self.satellite,
             serve_dir: self.serve_dir,
             tracks_dir: self.tracks_dir,
@@ -664,6 +675,7 @@ where
             autostart,
             crate::web::Launched {
                 bind: self.launched,
+                overridden: self.listen_override,
                 satellite: self.satellite,
             },
             stopping.clone(),

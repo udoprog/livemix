@@ -28,6 +28,9 @@ fn audio_backend(name: &str) -> Result<api::AudioBackendKind, String> {
 struct Args {
     #[clap(long, default_value = "localhost:0")]
     bind: String,
+    /// Listen here whatever address is stored, and lock it in settings.
+    #[clap(long, value_name = "ADDR")]
+    listen: Option<String>,
     #[clap(long)]
     open: bool,
     #[clap(long)]
@@ -275,9 +278,12 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
         tracing::info!("Running as a satellite");
     }
 
-    let bind = match &launched {
-        Some(bind) => bind.to_string(),
-        None => args.bind.clone(),
+    let launched = launched.filter(|_| args.listen.is_none());
+
+    let bind = match (&args.listen, &launched) {
+        (Some(listen), _) => listen.clone(),
+        (None, Some(bind)) => bind.to_string(),
+        (None, None) => args.bind.clone(),
     };
 
     let listener = TcpListener::bind(&bind)
@@ -296,6 +302,7 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
 
     let mut app = Application::new(listener, db, livemix::storage::Disk)
         .with_launched_bind(launched)
+        .with_listen_override(args.listen.is_some())
         .with_satellite(satellite);
 
     if args.no_realtime {
