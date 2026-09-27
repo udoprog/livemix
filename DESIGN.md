@@ -4,6 +4,21 @@ Current UI patterns for the Yew frontend. Project policy and architecture live
 in the livemix kanban description; usage belongs in the in-app Help. Prefer an
 existing component before adding another implementation of the same behavior.
 
+## Placement
+
+The more often something is used, the more visible it is.
+
+- **Heading or body:** only the most frequent interactions. A lane head holds
+  mute, solo, arm and level; a player holds its transport.
+- **Context menu or window toolbar:** less frequent choices, such as where a
+  track or the player plays into. A window's own controls stand in its toolbar
+  band (`RelatedToolbar`), not in its body.
+- **Settings:** everything else, including verbose or rarely changed choices.
+
+An item's context menu is reached by right-click and the menu key; do not add a
+per-row menu button for it. Rarely needed detail goes in a tooltip or a pane
+beside the list, shown by a toolbar toggle, rather than in rows that expand.
+
 ## Layout
 
 Use `<row>` and `<column>` for ordinary horizontal and vertical stacks, or the
@@ -37,6 +52,7 @@ controls from shared components. Matrix and patchbay styling should agree.
 | Console control | `Channel`, `Meter`, `Rotary`, `Slider` |
 | Mute, solo or arm press | `Block` in a `block-row`; `Block::named` when the body is an abbreviation such as "M" |
 | Count on a toolbar press | the `badge` field of `RelatedItem` |
+| A strip and a point along it | `RoutePicker` |
 
 Use the existing pressable behavior for keyboard activation and ARIA state.
 Menu openers expose expanded/has-popup state, not a false pressed state.
@@ -75,6 +91,11 @@ check box at its end. Rows that are alternatives to each other are
 `aria-pressed`.
 
 ## Styling and measurements
+
+Give an element whose look changes a class of its own and style that class;
+do not reach it through a descendant or child chain from a parent. A compound
+on the same element (`.btn.player-error-retry`) is fine. For an icon inside a
+component you do not own, set `--icon-color` on the element you do own.
 
 Rust supplies data the stylesheet cannot know through CSS custom properties;
 CSS owns presentation rules. Give properties fallbacks for the unmeasured state.
@@ -133,6 +154,20 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
   block, and a row's check mark toggles just that row.
 - **Alignment:** within a window, boxes share one left and right edge, and the
   icons in the title, toolbar, navigation and rows line up on one column.
+- **Explanations:** a condition shows as one short line, with a warning icon
+  where something is wrong; the full explanation goes in help (`Help`, the `?`
+  mark), never as a paragraph in the body. A setting locked by a startup option
+  says so in its own help.
+- **Errors:** a card in the place of the content it replaces, with the message
+  and its action (Try again) on one line.
+- **Paths:** do not print long paths; offer Copy and Open (or Show in folder).
+- **Words match the side:** the recording side says record, the playback side
+  says play.
+- **Contrast:** hint-coloured text and raised buttons need a dark surface;
+  never fill a row or card with `$raised-color` behind them.
+- **Spacing:** keep a window's vertical and horizontal padding in proportion,
+  and row gaps in proportion to column gaps.
+- **Adding:** "add a ..." buttons are dashed ghosts, through any restyle.
 - **Window titles:** a window alone in its dock draws its title as a single
   active tab.
 - **Keys and mouse presses** in shortcuts are chips: `kbd.key` for a key, with a
