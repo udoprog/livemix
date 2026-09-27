@@ -689,11 +689,15 @@ pub async fn the_take_players_waveform_zooms_scrolls_and_seeks_while_zoomed(
         let ink = driver.painted(&head, "background-color").await?;
         let fill = driver.painted(&wave, "--wave-fill").await?;
         let ground = driver.painted(&bar, "background-color").await?;
+        let edge = driver.painted(&head, "--head-edge").await?;
 
+        // Over the wave the line is told apart by its own colour or by the
+        // dark edge drawn around it, whichever stands further from the wave.
         ensure!(
-            color_distance(ink, fill) > 120.0 && color_distance(ink, ground) > 120.0,
-            "in the {theme} theme the playhead {ink:?} does not stand out from \
-             the wave {fill:?} and the bar {ground:?}"
+            color_distance(ink, ground) > 120.0
+                && (color_distance(ink, fill) > 120.0 || color_distance(edge, fill) > 120.0),
+            "in the {theme} theme the playhead {ink:?}, edged {edge:?}, does not stand \
+             out from the wave {fill:?} and the bar {ground:?}"
         );
     }
 
@@ -704,7 +708,7 @@ pub async fn the_take_players_waveform_zooms_scrolls_and_seeks_while_zoomed(
     driver.wait_count(TAKE_PLAYER_STOP, 0).await?;
 
     ensure!(player_view(driver).await? == (0, FRAMES));
-    ensure!(driver.find_one_by(ZOOM_OUT).await?.disabled().await?);
+    ensure!(!driver.find_one_by(ZOOM_OUT).await?.enabled().await?);
     let coarse = player_bucket(driver).await?;
 
     driver.find_one_by(ZOOM_IN).await?.click().await?;

@@ -612,8 +612,10 @@ $take-band: $padding-lg;
     width: 2px;
     margin-left: -1px;
     background: $text-color;
-    box-shadow: 0 0 0 1px $sunken-color;
+    box-shadow: 0 0 0 1px var(--head-edge);
     pointer-events: none;
+
+    --head-edge: #{$sunken-color};
     z-index: 2;
 }
 
