@@ -2443,7 +2443,11 @@ take-playlist-remove = Take this off the playlist
 take-playlist-gone = This take is gone
 take-playlist-recording-gone = This recording is gone
 take-playlist-span = { $from } to { $to }
-take-playlist-length = { $length } long
+take-playlist-at = at { $at }
+take-playlist-summary = { $count ->
+    [one] 1 item
+   *[other] { $count } items
+}, { $length }
 take-playlist-play-through = Play through
 take-playlist-toggle-hint = Show or hide the playlist.
 take-playlist-play-through-hint = When a take plays to its end, go straight on to the next one on the playlist. Anything that is gone is skipped, and playback stops after the last one. While this is off, the player stops at the end of each take.

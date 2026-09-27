@@ -26,17 +26,14 @@ use super::{
     RelatedToolbar, SnippetId, Ticker, WindowManager, args, classes, html, player_choices,
     player_target, timecode,
 };
-use crate::components::{EntityTable, RoutePicker, Swatch, insertion_choices};
+use crate::components::{RoutePicker, Swatch, insertion_choices, synced_recording_name};
 use crate::error::{Error, Message};
+use crate::l10n::FluentValue;
 use crate::state::recording_player_target;
 use crate::ui::Help;
 
 /// How often the open player asks its channel what it is doing.
 const POLL_MS: i32 = 100;
-
-/// The columns a playlist row is laid on: the take's track, the stretch of the
-/// timeline it covers, and the press that takes it off the list.
-const PLAYLIST_COLUMNS: &str = "minmax(0, 1fr) auto auto";
 
 /// **What the player plays**: a take laid on a track, or a recording straight
 /// out of the library, which may have no take and no track at all. Either way
@@ -1261,10 +1258,10 @@ impl WindowManager {
         self.open_player(ctx, item, target)
     }
 
-    /// The playlist: one row per take or recording, the loaded one marked, a
-    /// row whose take or recording has gone kept but no longer loadable, and
-    /// the ghost at its foot adding whatever is loaded now when that is not
-    /// listed yet.
+    /// The playlist: a heading counting the entries and their length, one
+    /// row per take or recording with the loaded one marked, a row whose take
+    /// or recording has gone kept but no longer loadable, and the ghost at its
+    /// foot adding whatever is loaded now when that is not listed yet.
     fn playlist_view(&self, ctx: &Context<Self>) -> Html {
         let playlist = self
             .aim_of(WindowKind::Player, |ui| Some(ui.playlist.clone()))
@@ -1272,68 +1269,68 @@ impl WindowManager {
 
         let loaded = self.player.as_ref().map(|player| player.item);
 
+        let total = playlist
+            .iter()
+            .filter_map(|&item| self.playlist_entry(item))
+            .map(|entry| entry.length)
+            .sum::<f64>();
+
         let rows = playlist
             .iter()
-            .map(|&item| self.playlist_row(ctx, item, loaded == Some(item)))
+            .enumerate()
+            .map(|(index, &item)| self.playlist_row(ctx, index, item, loaded == Some(item)))
             .collect::<Vec<_>>();
 
-        let onadd = loaded
-            .filter(|item| !playlist.contains(item))
-            .map(|_| ctx.link().callback(|_: MouseEvent| Msg::PlaylistAddLoaded));
+        let add = loaded.filter(|item| !playlist.contains(item)).map(|_| {
+            html! {
+                <button
+                    type="button"
+                    class="take-playlist-add"
+                    data-test="take-playlist-add"
+                    title={self.l10n.text("take-playlist-add")}
+                    onclick={ctx.link().callback(|_: MouseEvent| Msg::PlaylistAddLoaded)}
+                >
+                    <icon name="plus" />
+                </button>
+            }
+        });
 
         html! {
             <section class="player-playlist">
                 <div class="player-playlist-heading">
                     <strong class="section-label">{self.l10n.text("take-playlist")}</strong>
+                    if !playlist.is_empty() {
+                        <span class="take-playlist-summary" data-test="take-playlist-summary">
+                            {self.l10n.msg(
+                                "take-playlist-summary",
+                                &args([
+                                    ("count", FluentValue::from(playlist.len())),
+                                    ("length", FluentValue::from(timecode(total))),
+                                ]),
+                            )}
+                        </span>
+                    }
                 </div>
-                <EntityTable
-                    test="take-playlist"
-                    columns={PLAYLIST_COLUMNS}
-                    empty={playlist.is_empty().then(|| self.l10n.text("take-playlist-empty"))}
-                    empty_test="take-playlist-empty"
-                    {onadd}
-                    add_test="take-playlist-add"
-                    add_title={self.l10n.text("take-playlist-add")}
-                >
+                if playlist.is_empty() {
+                    <p class="take-playlist-empty" data-test="take-playlist-empty">
+                        {self.l10n.text("take-playlist-empty")}
+                    </p>
+                }
+                <ol class="take-playlist" data-test="take-playlist">
                     {for rows}
-                </EntityTable>
+                </ol>
+                {add}
             </section>
         }
     }
 
-    /// One row of the playlist. A take reads as its track and the stretch of
-    /// the timeline it covers; a recording from the library reads as its
-    /// library name, or its file when it has none, and how long it is.
-    fn playlist_row(&self, ctx: &Context<Self>, item: PlayerItem, current: bool) -> Html {
-        let link = ctx.link();
-        let loading = current
-            && self
-                .player
-                .as_ref()
-                .is_some_and(|player| player.loading || self.global.player_loading().is_some());
-
+    /// What a playlist row says about its take or recording, or nothing when
+    /// it has gone. A take reads as its track and where it starts on the
+    /// timeline; a recording reads as the library names it.
+    fn playlist_entry(&self, item: PlayerItem) -> Option<PlaylistEntry> {
         let rate = match self.samples.samples().borrow().sample_rate() {
             0 => 48_000.0,
             rate => f64::from(rate),
-        };
-
-        let onremove = link.callback(move |e: MouseEvent| {
-            e.stop_propagation();
-            Msg::PlaylistRemove(item)
-        });
-
-        let remove = html! {
-            <span class="actions entity-actions">
-                <button
-                    type="button"
-                    class="entity-action"
-                    data-test="take-playlist-remove"
-                    title={self.l10n.text("take-playlist-remove")}
-                    onclick={onremove}
-                >
-                    <icon name="x-mark" />
-                </button>
-            </span>
         };
 
         let tracks = self.global.tracks();
@@ -1341,119 +1338,149 @@ impl WindowManager {
         let recordings = self.global.recordings();
         let recordings = recordings.borrow();
 
-        let found = match item {
-            PlayerItem::Take(snippet_id) => tracks
-                .values()
-                .find_map(|track| Some((track, track.snippets.get(&snippet_id)?)))
-                .map(|(track, snippet)| {
-                    let file = recordings
+        match item {
+            PlayerItem::Take(snippet_id) => {
+                let (track, snippet) = tracks
+                    .values()
+                    .find_map(|track| Some((track, track.snippets.get(&snippet_id)?)))?;
+
+                Some(PlaylistEntry {
+                    name: track_label(&self.global, track),
+                    color: track.style.color,
+                    at: Some(snippet.at as f64 / rate),
+                    end: snippet.end() as f64 / rate,
+                    length: snippet.len() as f64 / rate,
+                    file: recordings
                         .get(&snippet.recording_id())
-                        .map(|recording| recording.file.clone());
-
-                    let name = html! {
-                        <>
-                            {track_swatch(track)}
-                            <span class="take-playlist-track">{track_label(&self.global, track)}</span>
-                        </>
-                    };
-
-                    let span = html! {
-                        <span
-                            class="entity-cell take-playlist-span"
-                            data-test="take-playlist-span"
-                            title={self.l10n.msg(
-                                "take-playlist-length",
-                                &args([("length", timecode(snippet.len() as f64 / rate))]),
-                            )}
-                        >
-                            {self.l10n.msg(
-                                "take-playlist-span",
-                                &args([
-                                    ("from", timecode(snippet.at as f64 / rate)),
-                                    ("to", timecode(snippet.end() as f64 / rate)),
-                                ]),
-                            )}
-                        </span>
-                    };
-
-                    (file, name, span)
-                }),
-            PlayerItem::Recording(recording_id) => {
-                recordings.get(&recording_id).map(|recording| {
-                    let label = if recording.name.is_empty() {
-                        recording.file.clone()
-                    } else {
-                        recording.name.clone()
-                    };
-
-                    let length = recording.frames as f64 / f64::from(recording.rate.max(1));
-
-                    let name = html! {
-                        <span class="take-playlist-track">{label}</span>
-                    };
-
-                    let span = html! {
-                        <span class="entity-cell take-playlist-span" data-test="take-playlist-span">
-                            {self.l10n.msg(
-                                "take-playlist-length",
-                                &args([("length", timecode(length))]),
-                            )}
-                        </span>
-                    };
-
-                    (Some(recording.file.clone()), name, span)
+                        .map(|recording| recording.file.clone()),
                 })
             }
+            PlayerItem::Recording(recording_id) => {
+                let recording = recordings.get(&recording_id)?;
+                let length = recording.frames as f64 / f64::from(recording.rate.max(1));
+
+                Some(PlaylistEntry {
+                    name: synced_recording_name(&self.l10n, recording),
+                    color: api::Color::EMPTY,
+                    at: None,
+                    end: length,
+                    length,
+                    file: Some(recording.file.clone()),
+                })
+            }
+        }
+    }
+
+    /// One row of the playlist: its place on the list, or the play mark on
+    /// the loaded one, then its name and length, and the press that takes it
+    /// off the list, shown while the row is hovered.
+    fn playlist_row(
+        &self,
+        ctx: &Context<Self>,
+        index: usize,
+        item: PlayerItem,
+        current: bool,
+    ) -> Html {
+        let link = ctx.link();
+        let loading = current
+            && self
+                .player
+                .as_ref()
+                .is_some_and(|player| player.loading || self.global.player_loading().is_some());
+
+        let remove = html! {
+            <button
+                type="button"
+                class="take-playlist-remove"
+                data-test="take-playlist-remove"
+                title={self.l10n.text("take-playlist-remove")}
+                aria-label={self.l10n.text("take-playlist-remove")}
+                onclick={link.callback(move |e: MouseEvent| {
+                    e.stop_propagation();
+                    Msg::PlaylistRemove(item)
+                })}
+            >
+                <icon name="x-mark" />
+            </button>
         };
 
-        let Some((file, name, span)) = found else {
+        let marker = html! {
+            <span class="take-playlist-marker">
+                if current {
+                    {player_icon("play", loading)}
+                } else {
+                    {index + 1}
+                }
+            </span>
+        };
+
+        let Some(entry) = self.playlist_entry(item) else {
             let gone = match item {
                 PlayerItem::Take(_) => "take-playlist-gone",
                 PlayerItem::Recording(_) => "take-playlist-recording-gone",
             };
 
             return html! {
-                <div
-                    class="entity-row take-playlist-row gone"
-                    data-test="take-playlist-row"
-                    key={item.to_string()}
-                >
-                    <span class="entity-name take-playlist-gone">
-                        {self.l10n.text(gone)}
+                <li class="take-playlist-row" data-test="take-playlist-row" key={item.to_string()}>
+                    <span class="take-playlist-load">
+                        {marker}
+                        <span class="take-playlist-gone">{self.l10n.text(gone)}</span>
                     </span>
-                    <span class="entity-cell" />
                     {remove}
-                </div>
+                </li>
             };
         };
 
+        let span_title = match entry.at {
+            Some(at) => self.l10n.msg(
+                "take-playlist-span",
+                &args([("from", timecode(at)), ("to", timecode(entry.end))]),
+            ),
+            None => entry.file.clone().unwrap_or_default().into(),
+        };
+
         html! {
-            <div
-                class={classes!(
-                    "entity-row",
-                    "take-playlist-row",
-                    current.then_some("active"),
-                )}
+            <li
+                class={classes!("take-playlist-row", current.then_some("current"))}
                 data-test="take-playlist-row"
-                data-file={file.clone()}
+                data-file={entry.file.clone()}
                 aria-current={current.then_some("true")}
                 aria-busy={loading.to_string()}
                 key={item.to_string()}
-                title={file}
+                title={entry.file.clone()}
             >
                 <button type="button" class="take-playlist-load" data-test="take-playlist-load" disabled={loading} aria-busy={loading.to_string()} onclick={link.callback(move |_: MouseEvent| Msg::PlaylistLoad(item))}>
-                <span class="entity-name take-playlist-name">
-                    if current {
-                        {player_icon("play", loading)}
-                    }
-                    {name}
-                </span>
-                {span}
+                    {marker}
+                    <span class="take-playlist-name">
+                        if entry.color != api::Color::EMPTY {
+                            <Swatch color={entry.color} />
+                        }
+                        <span class="take-playlist-title">{entry.name}</span>
+                        if let Some(at) = entry.at {
+                            <span class="take-playlist-at">
+                                {self.l10n.msg("take-playlist-at", &args([("at", timecode(at))]))}
+                            </span>
+                        }
+                    </span>
+                    <span class="take-playlist-length" data-test="take-playlist-span" title={span_title}>
+                        {timecode(entry.length)}
+                    </span>
                 </button>
                 {remove}
-            </div>
+            </li>
         }
     }
+}
+
+/// What a playlist row shows for a take or recording that is still there.
+struct PlaylistEntry {
+    name: String,
+    color: api::Color,
+    /// Where a take starts on the timeline; a recording has no place there.
+    at: Option<f64>,
+    end: f64,
+    length: f64,
+    file: Option<String>,
 }
 
 /// Whether two answers in a row say the take played to its end: the one
@@ -1476,15 +1503,6 @@ fn ended(before: Option<&api::TakePlayerState>, now: Option<&api::TakePlayerStat
 
 fn player_icon(name: &'static str, busy: bool) -> Html {
     html! { <icon name={if busy { "arrow-path" } else { name }} class={classes!(busy.then_some("action-spinner"))} aria-hidden="true" /> }
-}
-
-/// The dot in a track's own colour, or nothing for a track with none.
-fn track_swatch(track: &crate::state::Track) -> Html {
-    if track.style.color == api::Color::EMPTY {
-        return Html::default();
-    }
-
-    html! { <Swatch color={track.style.color} /> }
 }
 
 /// What a take's track is called where the player names it: its own name, or
