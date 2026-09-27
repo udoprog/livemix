@@ -61,6 +61,7 @@ where
                 prompt={props.target_prompt.clone()}
                 test={props.target_test.clone()}
                 aria_label={props.target_aria.clone()}
+                class="route-target"
                 disabled={props.disabled}
                 onchange={props.ontarget.clone()} />
             <Select<Insertion>
