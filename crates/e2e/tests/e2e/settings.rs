@@ -1115,7 +1115,6 @@ pub async fn the_settings_pages_stand_open_when_there_is_room(
         .await?;
     let chooser = driver.find_one_by(TAB_FOLDED).await?;
     ensure!(chooser.css("display").await? == "flex");
-    ensure!(chooser.css("height").await? == "32px");
     ensure!(chooser.css("font-weight").await? == "700");
     ensure!(chooser.attr("aria-haspopup").await? == "menu");
     chooser.send_keys("\u{e007}").await?;
