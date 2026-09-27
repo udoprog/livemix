@@ -98,6 +98,7 @@ pub(crate) enum Msg {
     History(RecordingId, Option<api::RecordingHistoryResponse>),
     ToggleRecording(RecordingId),
     TogglePane,
+    AddToPlaylist(RecordingId),
     ShowHistory(RecordingId),
     HistoryPage(RecordingId, usize),
     SetName(RecordingId, String),
@@ -1730,6 +1731,9 @@ impl Library {
                 <RecordingProgress recording_id={id} />
                 <menu-group>
                     <MenuItem test="library-menu-details" onclick={link.callback(move |_| Msg::ToggleRecording(id))}>{menu_icon("adjustments-horizontal", false, false)}{self.l10n.text("library-recording-details")}</MenuItem>
+                    if !recording.signal.is_midi() {
+                        <MenuItem test="library-add-to-playlist" onclick={link.callback(move |_| Msg::AddToPlaylist(id))}>{menu_icon("queue-list", false, false)}{self.l10n.text("library-add-to-playlist")}</MenuItem>
+                    }
                     <MenuItem test="library-menu-rename" onclick={link.batch_callback(move |_| vec![Msg::Menu(None), Msg::BeginRename(Some(id))])}>{menu_icon("pencil-square", false, false)}{self.l10n.text("library-rename")}</MenuItem>
                     if !recording.signal.is_midi() {
                         <MenuItem test="library-menu-rebuild" disabled={busy} busy={rebuilding} title={self.l10n.text("library-rebuild")} onclick={link.callback(move |_| Msg::RebuildPeaks(id))}>{menu_icon("arrow-path", rebuilding, false)}{self.l10n.text("library-rebuild-action")}</MenuItem>
@@ -2553,6 +2557,11 @@ impl Component for Library {
                 self.menu = None;
                 self.reveal_recording(id);
                 self.follow_in_pane(ctx);
+                true
+            }
+            Msg::AddToPlaylist(id) => {
+                self.menu = None;
+                self.open_windows.add_recording_to_playlist(id);
                 true
             }
             Msg::TogglePane => {

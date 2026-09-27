@@ -2516,6 +2516,7 @@ library-recording-when = { $month ->
 } { $day } { $time }
 library-rename-save = Save the new name
 library-recording-details = Details
+library-add-to-playlist = Add to playlist
 library-details-hint = Show or hide details and file history for the selected recording.
 library-pane-empty = Select one recording to see its details.
 cancel = Cancel

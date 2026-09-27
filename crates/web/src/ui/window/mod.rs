@@ -342,6 +342,16 @@ impl OpenWindows {
         ));
     }
 
+    /// Put one library recording on the player's playlist and show the player,
+    /// without loading anything into it.
+    #[inline]
+    pub(crate) fn add_recording_to_playlist(&self, recording_id: api::RecordingId) {
+        self.press.emit((
+            WindowKind::Player,
+            Press::AddToPlaylist(PlayerItem::Recording(recording_id)),
+        ));
+    }
+
     /// What was last asked to be added to the playlist, and which press asked.
     #[inline]
     fn playlist_add_of(&self) -> Option<(PlayerItem, u64)> {
