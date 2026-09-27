@@ -33,7 +33,9 @@ not a container. Both stacks use the house gap and `min-width: 0`.
 A window body pads only `$window-gutter`; fills (row tints, fields, bands,
 wells) start there. Rows, forms and loose text add `$window-inset` of their
 own (`@include inset`, or the `inset` class in markup), so icons and text
-stand on one `$icon-column`. Never pad a page and pull a list back out with
+stand on one `$icon-column`. A form takes the inset on every side, so its
+first row stands as far below the top as its labels stand from the side.
+Never pad a page and pull a list back out with
 negative margins, and never add a page's own inline padding on top of the
 body's.
 
