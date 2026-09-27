@@ -4,7 +4,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::config::menu_tap_glyph;
 use crate::components::strip_select::strip_name;
-use crate::components::{Face, Point, Select, feed_choices, insertion_choices, point_has_audio};
+use crate::components::{Face, Point, RoutePicker, feed_choices, point_has_audio};
 use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 use crate::state::use_changes;
@@ -69,21 +69,20 @@ pub(crate) fn TrackPlayback(props: &Props) -> Html {
             ),
         })
     };
-    let title = AttrValue::from(format!(
-        "{}: {}",
-        l10n.text("track-playback-point"),
-        l10n.text(current.label())
-    ));
-    let button = point_button(current, title, props.point_test.clone());
     html! {
-        <span class="segmented track-route">
-            <Select<Option<TrackTarget>> current={target} current_label={target_label}
-                options={feed_choices(&global, &l10n)} prompt={l10n.text("track-playback-destination")}
-                test={props.target_test.clone()} aria_label={target_aria} onchange={onchange_target} />
-            <Select<Insertion> {current} {disabled} {button}
-                options={insertion_choices(&l10n, Insertion::ALL)} prompt={l10n.text("track-playback-point")}
-                test={props.point_test.clone()} onchange={onchange_point} />
-        </span>
+        <RoutePicker<Option<TrackTarget>>
+            {target}
+            {target_label}
+            target_aria={AttrValue::from(target_aria)}
+            targets={feed_choices(&global, &l10n)}
+            target_prompt={l10n.text("track-playback-destination")}
+            target_test={props.target_test.clone()}
+            ontarget={onchange_target}
+            point={current}
+            point_prompt={l10n.text("track-playback-point")}
+            point_test={props.point_test.clone()}
+            onpoint={onchange_point}
+            point_disabled={disabled} />
     }
 }
 

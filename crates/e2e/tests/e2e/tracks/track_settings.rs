@@ -608,10 +608,10 @@ pub async fn a_lanes_source_is_picked_alike_in_settings_and_head(
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
     driver
-        .wait_count("[data-window='config'] .track-route", 2)
+        .wait_count("[data-window='config'] .route-picker", 2)
         .await?;
     driver
-        .wait_count("[data-test='lane-head'] .track-route", 2)
+        .wait_count("[data-test='lane-head'] .route-picker", 2)
         .await?;
     driver.wait_texts(CONFIG_SOURCE, [&first]).await?;
 

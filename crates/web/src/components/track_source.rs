@@ -3,9 +3,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::strip_select::strip_name;
-use crate::components::{
-    Point, Select, insertion_choices, point_button, point_has_audio, source_choices,
-};
+use crate::components::{Point, RoutePicker, point_has_audio, source_choices};
 use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 use crate::state::use_changes;
@@ -57,20 +55,19 @@ pub(crate) fn TrackSource(props: &Props) -> Html {
             global.set_track_tap(id, target, insertion, channels);
         })
     };
-    let title = AttrValue::from(format!(
-        "{}: {}",
-        l10n.text("track-recording-point"),
-        l10n.text(current.label())
-    ));
-    let button = point_button(current, title, props.point_test.clone());
     html! {
-        <span class="segmented track-route">
-            <Select<Option<TrackTarget>> current={track.target} current_label={target_label}
-                options={source_choices(&global, &l10n)} prompt={l10n.text("track-recording-source")}
-                test={props.target_test.clone()} aria_label={target_aria} onchange={onchange_target} />
-            <Select<Insertion> {current} {disabled} {button}
-                options={insertion_choices(&l10n, Insertion::ALL)} prompt={l10n.text("track-recording-point")}
-                test={props.point_test.clone()} onchange={onchange_point} />
-        </span>
+        <RoutePicker<Option<TrackTarget>>
+            target={track.target}
+            target_label={Some(target_label)}
+            target_aria={AttrValue::from(target_aria)}
+            targets={source_choices(&global, &l10n)}
+            target_prompt={l10n.text("track-recording-source")}
+            target_test={props.target_test.clone()}
+            ontarget={onchange_target}
+            point={current}
+            point_prompt={l10n.text("track-recording-point")}
+            point_test={props.point_test.clone()}
+            onpoint={onchange_point}
+            point_disabled={disabled} />
     }
 }

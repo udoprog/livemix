@@ -22,9 +22,9 @@ use crate::components::{
     Controllers, Dsp, DspView, Feeding, Flow, InlineToggle, Inspector, Keyboard, Library, Logs,
     MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor, Mix, MixSettings, MixView,
     MixViewId, Plugins, Raw, RelatedItem, RelatedToolbar, Release, Routing, Rta, RtaView, Rules,
-    Section, Select, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId,
-    SurfaceSettings, SurfaceView, Tracks, Waveform, continuation_from, continues, fraction_of,
-    menu_key, nodes, player_choices, resolved, timecode,
+    Section, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceSettings,
+    SurfaceView, Tracks, Waveform, continuation_from, continues, fraction_of, menu_key, nodes,
+    player_choices, resolved, timecode,
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};

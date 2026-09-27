@@ -23,10 +23,10 @@ use super::WindowKind;
 use super::player_waveform::PlayerWaveform;
 use super::{
     Callback, Context, ContextMenu, Html, MenuItem, MouseEvent, Msg, Recording, RelatedItem,
-    RelatedToolbar, Select, SnippetId, Ticker, WindowManager, args, classes, html, player_choices,
+    RelatedToolbar, SnippetId, Ticker, WindowManager, args, classes, html, player_choices,
     player_target, timecode,
 };
-use crate::components::{EntityTable, Swatch, TapSelect, insertion_choices};
+use crate::components::{EntityTable, RoutePicker, Swatch, insertion_choices};
 use crate::error::{Error, Message};
 use crate::state::recording_player_target;
 use crate::ui::Help;
@@ -1179,22 +1179,18 @@ impl WindowManager {
                         {on_close}
                     >
                         <menu-item class="menu-form">
-                            <Select<api::TrackTarget>
-                                current={player.target}
-                                options={player_choices(&self.global, &self.l10n)}
-                                prompt={self.l10n.text("tracks-take-player-target")}
-                                disabled={loading || pending}
-                                test="take-player-bus"
-                                onchange={link.callback(Msg::SetPlayerTarget)} />
-                        </menu-item>
-                        <menu-label>{self.l10n.text("tracks-take-player-feed")}</menu-label>
-                        <menu-item class="menu-form">
-                            <TapSelect
-                                current={player.feed()}
-                                prompt={self.l10n.text("tracks-take-player-feed")}
-                                disabled={loading || pending}
-                                test="take-player-feed"
-                                onchange={link.callback(Msg::SetPlayerFeed)} />
+                            <RoutePicker<api::TrackTarget>
+                                target={player.target}
+                                target_aria={self.l10n.text("tracks-take-player-target")}
+                                targets={player_choices(&self.global, &self.l10n)}
+                                target_prompt={self.l10n.text("tracks-take-player-target")}
+                                target_test="take-player-bus"
+                                ontarget={link.callback(Msg::SetPlayerTarget)}
+                                point={player.feed()}
+                                point_prompt={self.l10n.text("tracks-take-player-feed")}
+                                point_test="take-player-feed"
+                                onpoint={link.callback(Msg::SetPlayerFeed)}
+                                disabled={loading || pending} />
                         </menu-item>
                         if deaf {
                             <p class="player-deaf" data-test="take-player-feed-deaf">
