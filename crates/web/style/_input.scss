@@ -209,7 +209,7 @@ input[type='range']::-moz-range-thumb {
     gap: ($padding + $padding-xs) ($padding-xl + $padding);
     font-size: $font-size-form;
 
-    @include inset;
+    padding: $window-inset;
 
     .input-text:not(.value-field),
     .btn.value-select {

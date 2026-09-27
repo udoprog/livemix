@@ -12,7 +12,6 @@
     min-width: 0;
     height: 100%;
     min-height: 0;
-    padding-block: $padding;
 
     &.standing {
         grid-template-columns: 14rem minmax(0, 1fr);
