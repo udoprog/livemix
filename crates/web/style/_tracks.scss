@@ -331,10 +331,14 @@
 
 .btn.lane-silent {
     flex: none;
-    width: 22px;
+    gap: $text-gap-sm;
     height: 22px;
     min-height: 22px;
-    padding: 0;
+    padding: 0 $padding-xs;
+    color: $warning-color;
+    font-size: $font-size-detail;
+    font-weight: 600;
+    white-space: nowrap;
     border-radius: $border-radius-md;
     background: transparent;
     box-shadow: none;

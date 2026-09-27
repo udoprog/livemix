@@ -469,22 +469,14 @@ impl Tracks {
             .address(at(api::TrackControl::Solo), &self.global)
             .onclick(presses.solo.clone());
 
-        let deaf = player_feed_past_tap(&self.global, track);
+        let (arm_title, cannot_arm) = self.arm_state(track);
 
-        let arm = Block::new(
-            "record",
-            "arm",
-            self.l10n.text(if deaf {
-                "tracks-arm-deaf"
-            } else {
-                "tracks-arm"
-            }),
-        )
-        .icon("record-circle")
-        .pressed(track.armed)
-        .unavailable(deaf)
-        .address(at(api::TrackControl::Arm), &self.global)
-        .onclick(presses.arm.clone());
+        let arm = Block::new("record", "arm", arm_title)
+            .icon("record-circle")
+            .pressed(track.armed)
+            .unavailable(cannot_arm)
+            .address(at(api::TrackControl::Arm), &self.global)
+            .onclick(presses.arm.clone());
 
         let presses_row = block_row([mute, solo, arm]);
 
@@ -510,6 +502,28 @@ impl Tracks {
                     onchange={presses.gain.clone()} />
             </row>
         }
+    }
+
+    /// What an arm press says, and whether it is greyed: a track that would
+    /// record nothing, because the player feeds past its tap or because its
+    /// channels do not fit its source, cannot be armed.
+    fn arm_state(&self, track: &Track) -> (AttrValue, bool) {
+        let silent = (track.fold == api::Fold::Refuse)
+            .then(|| boundary_widths(&self.global, track, Boundary::Tap))
+            .flatten();
+
+        if let Some((from, to)) = silent {
+            let title = self
+                .l10n
+                .msg("tracks-arm-silent", &args([("from", from), ("to", to)]));
+            return (AttrValue::from(title), true);
+        }
+
+        if player_feed_past_tap(&self.global, track) {
+            return (self.l10n.text("tracks-arm-deaf"), true);
+        }
+
+        (self.l10n.text("tracks-arm"), false)
     }
 
     pub(super) fn lane_remove_prompt(&self, ctx: &Context<Self>) -> Html {
@@ -570,6 +584,11 @@ impl Tracks {
             .collect::<Vec<_>>()
             .join("\n");
 
+        let label = self.l10n.text(match first {
+            Boundary::Tap => "tracks-silent-record-label",
+            Boundary::Take | Boundary::Feed => "tracks-silent-play-label",
+        });
+
         let track_id = track.id;
 
         html! {
@@ -584,6 +603,7 @@ impl Tracks {
                 })}
             >
                 <icon name="exclamation-triangle" class="lane-silent-icon warning" aria-hidden="true" />
+                <span>{label}</span>
             </button>
         }
     }
@@ -618,22 +638,14 @@ impl Tracks {
                 .onclick(link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id))),
         );
 
-        let deaf = player_feed_past_tap(&self.global, track);
+        let (arm_title, cannot_arm) = self.arm_state(track);
 
-        let arm = Block::new(
-            "record",
-            "lane-menu-arm",
-            self.l10n.text(if deaf {
-                "tracks-arm-deaf"
-            } else {
-                "tracks-arm"
-            }),
-        )
-        .icon("record-circle")
-        .pressed(track.armed)
-        .unavailable(deaf)
-        .address(at(api::TrackControl::Arm), &self.global)
-        .onclick(link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)));
+        let arm = Block::new("record", "lane-menu-arm", arm_title)
+            .icon("record-circle")
+            .pressed(track.armed)
+            .unavailable(cannot_arm)
+            .address(at(api::TrackControl::Arm), &self.global)
+            .onclick(link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)));
 
         let ongain = link.callback(move |knob: i32| {
             let gain = gain::to_gain(knob.max(0) as u32, gain::FADER_STEPS);

@@ -1540,6 +1540,10 @@ tracks-remove-takes-cascade = { $count ->
 tracks-export = Export tracks
 tracks-export-takes = Export takes
 tracks-arm = Arm this track
+tracks-arm-silent = Can't arm: the source has { $from ->
+        [1] one channel
+       *[other] { $from } channels
+    } and this track { $to }, so nothing would be recorded. Press "Can't record" beside the name to choose how to fit them.
 # Why arming this track would be pointless: the player is feeding the channel
 # somewhere the track's own recording point never reads.
 tracks-arm-deaf = The player feeds this channel past the point this track records from, so none of it would reach the recording. Move the player's feed earlier, or this track's recording tap later.
@@ -1611,6 +1615,8 @@ tracks-silent-play = Plays nothing: this track has { $from ->
         [1] one channel
        *[other] { $from } channels
     } and its destination { $to }. Press to choose how to fit them.
+tracks-silent-record-label = Can't record
+tracks-silent-play-label = Can't play
 
 # The settings page: where recordings are written.
 tracks-title = Tracks
