@@ -2313,6 +2313,7 @@ folder-picker-unreadable = This folder cannot be read.
 folder-picker-empty = No folders here.
 folder-picker-choose = Choose { $name }
 folder-picker-search = Find folders
+folder-picker-hidden = Show hidden folders, the ones whose names start with a dot
 folder-picker-places = Places
 folder-place-home = Home
 folder-place-desktop = Desktop

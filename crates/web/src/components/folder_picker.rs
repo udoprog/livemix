@@ -3,7 +3,7 @@ use yew::prelude::*;
 use crate::components::folders::{
     ExplorerNav, ExplorerSearchChoice, Folder, folder_leaf, parent_folder,
 };
-use crate::components::{Choice, Dialog, PageMenu};
+use crate::components::{Choice, Dialog, InlineToggle, PageMenu};
 use crate::ctx::use_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Global;
@@ -31,6 +31,7 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
 
     let listed = use_state_eq(|| None::<api::ListFoldersResponse>);
     let search = use_state_eq(String::new);
+    let show_hidden = use_state_eq(|| false);
 
     let open = {
         let listed = listed.clone();
@@ -64,6 +65,13 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
         ),
         None => (folder_of(&props.path), None, Vec::new(), None),
     };
+
+    let within_hidden = folder.split('/').any(is_hidden);
+
+    let folders = folders
+        .into_iter()
+        .filter(|child| *show_hidden || within_hidden || !is_hidden(folder_leaf(child)))
+        .collect::<Vec<_>>();
 
     let rows = folders.iter().map(|child| {
         let open_child = {
@@ -162,6 +170,19 @@ pub(crate) fn FolderPicker(props: &Props) -> Html {
             icon="folder-open"
             title={props.prompt.clone()}
             class="folder-picker"
+            actions={html! {
+                <InlineToggle
+                    test={format!("{test}-hidden")}
+                    pressed={*show_hidden}
+                    title={l10n.text("folder-picker-hidden")}
+                    onclick={{
+                        let show_hidden = show_hidden.clone();
+                        Callback::from(move |_: MouseEvent| show_hidden.set(!*show_hidden))
+                    }}
+                >
+                    <icon name={if *show_hidden { "eye" } else { "eye-slash" }} />
+                </InlineToggle>
+            }}
             on_close={props.on_close.clone()}
         >
             <div class="folder-picker-body">
@@ -236,6 +257,12 @@ fn place_key(kind: api::PlaceKind) -> &'static str {
         api::PlaceKind::Pictures => "pictures",
         api::PlaceKind::Videos => "videos",
     }
+}
+
+/// Whether a folder is hidden by its name, as the desk's own file browser
+/// would hide it.
+fn is_hidden(name: &str) -> bool {
+    name.starts_with('.')
 }
 
 /// A path on the desk's machine as the desk names its folders.
