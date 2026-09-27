@@ -1611,6 +1611,7 @@ tracks-directory-default = Chosen by livemix
 tracks-directory-reset = Use the default recording directory
 tracks-directory-in-use = In use
 tracks-directory-in-use-hint = Recording directory on the server.
+tracks-directory-pinned-hint = Set by the --recordings command line option, so it cannot be changed here. Start livemix without it to use the directory saved here.
 tracks-directory-none = Unavailable: this machine has no data directory
 # The zoom menu, opened by right-clicking the reading that says how much of the
 # timeline is on screen. The zoom itself stays continuous — the wheel moves it by

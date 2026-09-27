@@ -2846,6 +2846,8 @@ pub struct SnippetRemovedEvent {
 pub struct TransportEvent {
     pub transport: TransportState,
     pub directory: String,
+    #[musli(default)]
+    pub pinned: bool,
 }
 
 /// Output samples send.

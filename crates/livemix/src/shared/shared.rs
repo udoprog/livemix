@@ -306,6 +306,7 @@ impl Shared {
                 live_peaks: Mutex::new(HashMap::new()),
                 commanding: Mutex::new(()),
                 tracks_directory: Mutex::new(std::path::PathBuf::new()),
+                tracks_pinned: std::sync::atomic::AtomicBool::new(false),
                 peaks_directory,
                 library_scan: Arc::default(),
                 storage: Mutex::new(storage),
@@ -1502,6 +1503,9 @@ pub(super) struct Inner {
     live_peaks: Mutex<HashMap<SnippetId, crate::tracks::file::Peaks>>,
     commanding: Mutex<()>,
     tracks_directory: Mutex<std::path::PathBuf>,
+    /// Whether the command line fixed `tracks_directory`, so the setting is not
+    /// what decides it.
+    tracks_pinned: std::sync::atomic::AtomicBool,
     peaks_directory: std::path::PathBuf,
     /// The look through the takes folder for recordings nothing names.
     library_scan: Arc<crate::tracks::scan::Scanner>,

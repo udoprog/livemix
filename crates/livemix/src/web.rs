@@ -1898,6 +1898,7 @@ async fn handler(
         api::StateEvent::TransportUpdated(api::TransportEvent {
             transport: shared.transport().load(),
             directory: shared.tracks_directory().display().to_string(),
+            pinned: shared.tracks_pinned(),
         })
     }
 

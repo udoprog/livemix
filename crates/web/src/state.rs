@@ -1725,6 +1725,7 @@ pub(crate) struct GlobalTransport {
     pub(crate) transport: TransportState,
     seeking: Option<u32>,
     pub(crate) directory: String,
+    pub(crate) pinned: bool,
 }
 
 impl GlobalTransport {

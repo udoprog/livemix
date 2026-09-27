@@ -2362,7 +2362,16 @@ impl Settings {
         let onchange = link.callback(Msg::SetTracksDirectory);
         let onreset = link.callback(|()| Msg::SetTracksDirectory(String::new()));
 
-        let in_use = self.global.transport().borrow().directory.clone();
+        let (in_use, pinned) = {
+            let transport = self.global.transport().borrow();
+            (transport.directory.clone(), transport.pinned)
+        };
+
+        let in_use_hint = if pinned {
+            "tracks-directory-pinned-hint"
+        } else {
+            "tracks-directory-in-use-hint"
+        };
 
         html! {
             <div class={self.form_class()}>
@@ -2371,23 +2380,25 @@ impl Settings {
                     detail={self.l10n.text("tracks-directory-hint-detail")}
                 />
 
-                {self.setting(
-                    "tracks-directory",
-                    "tracks-directory-detail",
-                    html! {
-                        <TextInput
-                            test="tracks-directory"
-                            placeholder={self.l10n.text("tracks-directory-default")}
-                            reset_title={self.l10n.text("tracks-directory-reset")}
-                            {value}
-                            {onreset}
-                            {onchange}
-                        />
-                    },
-                    None,
-                )}
+                if !pinned {
+                    {self.setting(
+                        "tracks-directory",
+                        "tracks-directory-detail",
+                        html! {
+                            <TextInput
+                                test="tracks-directory"
+                                placeholder={self.l10n.text("tracks-directory-default")}
+                                reset_title={self.l10n.text("tracks-directory-reset")}
+                                {value}
+                                {onreset}
+                                {onchange}
+                            />
+                        },
+                        None,
+                    )}
+                }
 
-                {self.field("tracks-directory-in-use", "tracks-directory-in-use-hint", html! {
+                {self.field("tracks-directory-in-use", in_use_hint, html! {
                     <span class="form-reading" data-test="tracks-directory-in-use">
                         {if in_use.is_empty() {
                             self.l10n.text("tracks-directory-none").to_string()

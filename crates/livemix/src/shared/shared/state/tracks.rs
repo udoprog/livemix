@@ -1109,6 +1109,22 @@ impl<'a> SharedState<'a> {
         *self.inner.tracks_directory.lock() = directory;
     }
 
+    /// Whether the command line picked where takes are written.
+    #[inline]
+    pub(crate) fn tracks_pinned(&self) -> bool {
+        self.inner
+            .tracks_pinned
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Say that the command line picked where takes are written.
+    #[inline]
+    pub(crate) fn pin_tracks(&self) {
+        self.inner
+            .tracks_pinned
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Where recordings are kept: the directory a take is named in, and what
     /// that name means.
     #[inline]

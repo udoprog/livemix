@@ -1741,6 +1741,7 @@ impl Component for App {
                     api::StateEvent::TransportUpdated(api::TransportEvent {
                         transport,
                         directory,
+                        pinned,
                     }) => {
                         let mut current = self.global.transport().borrow_mut();
 
@@ -1749,6 +1750,7 @@ impl Component for App {
                         current.transport = transport;
                         current.transport.position = position;
                         current.directory = directory;
+                        current.pinned = pinned;
                     }
                     api::StateEvent::AutostartUpdated(autostart) => {
                         *self.global.autostart().borrow_mut() = autostart;

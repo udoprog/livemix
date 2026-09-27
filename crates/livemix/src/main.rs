@@ -31,6 +31,13 @@ struct Args {
     /// Listen here whatever address is stored, and lock it in settings.
     #[clap(long, value_name = "ADDR")]
     listen: Option<String>,
+    /// Keep takes here whatever folder is stored, and lock it in settings.
+    #[clap(long, value_name = "DIR")]
+    recordings: Option<PathBuf>,
+    /// Keep waveforms here instead of the usual data directory. Recordings and
+    /// logs stay where they are.
+    #[clap(long, value_name = "DIR")]
+    data: Option<PathBuf>,
     #[clap(long)]
     open: bool,
     #[clap(long)]
@@ -311,6 +318,14 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
 
     if let Some(backend) = args.audio_backend {
         app = app.with_audio_backend(backend);
+    }
+
+    if let Some(dir) = &args.data {
+        app = app.with_data_override(dir);
+    }
+
+    if let Some(dir) = &args.recordings {
+        app = app.with_tracks_override(dir);
     }
 
     if let Some(dir) = &args.serve {

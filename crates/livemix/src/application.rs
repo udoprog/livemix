@@ -211,6 +211,8 @@ pub struct Application<F = Pending<Exit>> {
     satellite: bool,
     serve_dir: Option<PathBuf>,
     tracks_dir: Option<PathBuf>,
+    tracks_override: Option<PathBuf>,
+    data_override: Option<PathBuf>,
     peaks_dir: Option<PathBuf>,
     storage: Arc<dyn crate::Storage>,
     logging: Arc<dyn crate::logging::Log>,
@@ -249,6 +251,8 @@ impl Application {
             satellite: false,
             serve_dir: None,
             tracks_dir: None,
+            tracks_override: None,
+            data_override: None,
             peaks_dir: None,
             storage: Arc::new(storage),
             logging: crate::logging::tracing(),
@@ -340,6 +344,24 @@ impl Application {
     #[inline]
     pub(crate) fn with_tracks_dir(mut self, dir: impl AsRef<Path>) -> Self {
         self.tracks_dir = Some(dir.as_ref().to_owned());
+        self
+    }
+
+    /// Read and write takes here whatever the setting says, and show the
+    /// setting as locked.
+    #[inline]
+    pub fn with_tracks_override(mut self, dir: impl AsRef<Path>) -> Self {
+        self.tracks_override = Some(dir.as_ref().to_owned());
+        self
+    }
+
+    /// Keep waveforms under this directory instead of the platform's data
+    /// directory. Takes are not moved, since where they go is a setting of its
+    /// own; nor are logs, since sharing them with another desk would rotate its
+    /// log out from under it.
+    #[inline]
+    pub fn with_data_override(mut self, dir: impl AsRef<Path>) -> Self {
+        self.data_override = Some(dir.as_ref().to_owned());
         self
     }
 
@@ -484,6 +506,8 @@ where
             satellite: self.satellite,
             serve_dir: self.serve_dir,
             tracks_dir: self.tracks_dir,
+            tracks_override: self.tracks_override,
+            data_override: self.data_override,
             peaks_dir: self.peaks_dir,
             storage: self.storage,
             logging: self.logging,
@@ -523,6 +547,7 @@ where
         let peaks_directory = self
             .peaks_dir
             .clone()
+            .or_else(|| Some(self.data_override.as_ref()?.join("peaks")))
             .or_else(crate::tracks::default_peaks_directory)
             .unwrap_or_default();
         let shared = Shared::from_config_with_logging(
@@ -646,9 +671,14 @@ where
                 }
             };
 
+            if self.tracks_override.is_some() {
+                shared.shared().pin_tracks();
+            }
+
             let resolved = self
-                .tracks_dir
+                .tracks_override
                 .clone()
+                .or_else(|| self.tracks_dir.clone())
                 .or_else(|| crate::tracks::store::resolve_directory(&tracks_config));
 
             match resolved {
