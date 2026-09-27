@@ -527,6 +527,10 @@ tracks-shape-s-curve = S-curve
 # The piano roll. A MIDI take draws the notes that were played rather than a
 # waveform, and these are the presses that reach what a pointer gesture also
 # reaches: they exist so that nothing here needs a modifier to be found.
+tracks-height = Height
+tracks-height-small = Small
+tracks-height-medium = Medium
+tracks-height-large = Large
 tracks-notes = Notes
 tracks-notes-all = Select all notes in this take
 tracks-notes-all-label = Select all

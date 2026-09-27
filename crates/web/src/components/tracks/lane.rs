@@ -399,6 +399,16 @@ impl Tracks {
                     {self.track_controls(ctx, track, room.stacked)}
                     {self.lane_menu(ctx, track, room)}
                     <span
+                        class="tracks-grip"
+                        data-test="lane-head-grip"
+                        onpointerdown={presses.grab_lane.clone()}
+                        onpointermove={presses.drag_lane.clone()}
+                        onpointerup={presses.drop_lane.clone()}
+                        onpointercancel={presses.cancel_lane.clone()}
+                        onclick={presses.keep.clone()}
+                        ondblclick={presses.shrink_lane.clone()}
+                    />
+                    <span
                         class="tracks-head-grip"
                         data-test="head-grip"
                         onpointerdown={presses.grab_head.clone()}
@@ -420,6 +430,8 @@ impl Tracks {
                         onpointermove={presses.drag_lane.clone()}
                         onpointerup={presses.drop_lane.clone()}
                         onpointercancel={presses.cancel_lane.clone()}
+                        onclick={presses.keep.clone()}
+                        ondblclick={presses.shrink_lane.clone()}
                     />
                 </section>
             </section>
@@ -673,6 +685,21 @@ impl Tracks {
                             onchange={ongain} />
                     </div>
                 }
+
+                <menu-label>{self.l10n.text("tracks-height")}</menu-label>
+                <menu-group>
+                    {for LANE_SIZES.iter().map(|&(test, key, height)| {
+                        MenuRow::new(
+                            test,
+                            "arrows-up-down",
+                            self.l10n.text(key),
+                            self.l10n.text(key),
+                            link.callback(move |_: MouseEvent| Msg::SizeLane(track_id, height)),
+                        )
+                        .choice(self.lane_height(track_id) == height)
+                        .render()
+                    })}
+                </menu-group>
 
                 <menu-label>{self.l10n.text("track-recording-source")}</menu-label>
                 <menu-item class="menu-form">

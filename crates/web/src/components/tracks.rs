@@ -116,6 +116,26 @@ const VELOCITY_ROOM: u32 = 72;
 /// somewhere below the fold.
 const MAX_LANE_HEIGHT: u32 = 480;
 
+/// The heights a lane's menu offers, shortest first: as short as a lane goes,
+/// the height it starts at, and twice that.
+const LANE_SIZES: [(&str, &str, u32); 3] = [
+    (
+        "lane-menu-height-small",
+        "tracks-height-small",
+        MIN_LANE_HEIGHT,
+    ),
+    (
+        "lane-menu-height-medium",
+        "tracks-height-medium",
+        LANE_HEIGHT,
+    ),
+    (
+        "lane-menu-height-large",
+        "tracks-height-large",
+        LANE_HEIGHT * 2,
+    ),
+];
+
 /// How near the playhead a drag has to come to land on it, as a fraction of
 /// what is on screen.
 const SNAP_NEAR: f64 = 0.005;
@@ -496,6 +516,10 @@ pub(crate) struct LanePresses {
     pub(crate) drag_lane: Callback<PointerEvent>,
     pub(crate) drop_lane: Callback<PointerEvent>,
     pub(crate) cancel_lane: Callback<PointerEvent>,
+    /// **A double-click on a lane's height grip shrinks it as far as it goes.**
+    pub(crate) shrink_lane: Callback<MouseEvent>,
+    /// Keeps a press on a grip from also aiming or editing the lane under it.
+    pub(crate) keep: Callback<MouseEvent>,
     pub(crate) swallow: Callback<PointerEvent>,
     pub(crate) release_head: Callback<PointerEvent>,
     /// **The one wheel handler the lane's timeline carries**, because an
@@ -676,24 +700,46 @@ impl LanePresses {
                     Msg::CancelHead
                 })
             },
-            grab_lane: link.callback(move |e: PointerEvent| {
-                e.stop_propagation();
+            grab_lane: {
+                let resizing = resizing.clone();
 
-                if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
-                    let _ = target.set_pointer_capture(e.pointer_id());
-                }
+                link.callback(move |e: PointerEvent| {
+                    e.stop_propagation();
+                    resizing.set(true);
 
-                Msg::GrabLane(track_id, e.client_y())
-            }),
+                    if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
+                        let _ = target.set_pointer_capture(e.pointer_id());
+                    }
+
+                    Msg::GrabLane(track_id, e.client_y())
+                })
+            },
             drag_lane: link.callback(|e: PointerEvent| {
                 e.stop_propagation();
                 Msg::DragLane(e.client_y())
             }),
-            drop_lane: link.callback(|e: PointerEvent| {
+            drop_lane: {
+                let resizing = resizing.clone();
+
+                link.callback(move |e: PointerEvent| {
+                    e.stop_propagation();
+                    resizing.set(false);
+                    Msg::DropLane
+                })
+            },
+            cancel_lane: {
+                let resizing = resizing.clone();
+
+                link.callback(move |_: PointerEvent| {
+                    resizing.set(false);
+                    Msg::CancelLane
+                })
+            },
+            shrink_lane: link.callback(move |e: MouseEvent| {
                 e.stop_propagation();
-                Msg::DropLane
+                Msg::SizeLane(track_id, MIN_LANE_HEIGHT)
             }),
-            cancel_lane: link.callback(|_: PointerEvent| Msg::CancelLane),
+            keep: Callback::from(|e: MouseEvent| e.stop_propagation()),
             swallow: {
                 let control_press = control_press.clone();
                 Callback::from(move |e: PointerEvent| {
@@ -1107,6 +1153,7 @@ pub(crate) enum Msg {
     DragLane(i32),
     DropLane,
     CancelLane,
+    SizeLane(TrackId, u32),
     Export(bool),
     PressTake {
         snippet: SnippetId,
@@ -2206,15 +2253,19 @@ impl Component for Tracks {
                     return false;
                 };
 
-                let height = self.lane_height(track_id);
-
-                self.global.set_track_config(
-                    track_id,
-                    api::ConfigField::Height.key(),
-                    api::Value::i64(i64::from(height)),
-                );
-
+                self.store_lane_height(track_id);
                 false
+            }
+            Msg::SizeLane(track_id, height) => {
+                self.sizing = None;
+                self.menu_lane = None;
+
+                if let Some(track) = self.global.tracks().borrow_mut().get_mut(&track_id) {
+                    track.height = height;
+                }
+
+                self.store_lane_height(track_id);
+                true
             }
             Msg::CancelLane => {
                 let Some((track_id, _, height)) = self.sizing.take() else {
@@ -3621,6 +3672,17 @@ impl Tracks {
             self.global
                 .set_config(api::TracksConfig::KEY, payload, api::TracksConfig::SCOPE);
         }
+    }
+
+    /// Write a lane's height, as drawn, back to its track.
+    fn store_lane_height(&self, track_id: TrackId) {
+        let height = self.lane_height(track_id);
+
+        self.global.set_track_config(
+            track_id,
+            api::ConfigField::Height.key(),
+            api::Value::i64(i64::from(height)),
+        );
     }
 
     /// Remember where the view is looking, so a reload lands back on it.

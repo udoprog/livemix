@@ -2708,6 +2708,75 @@ pub async fn a_cancelled_lane_resize_leaves_the_lane_where_it_was(
     Ok(())
 }
 
+/// **A lane's height is picked from its menu, dragged from under its head, and
+/// shrunk by a double-click on either grip.** The menu marks the preset the
+/// lane stands at, and only that one.
+#[tracing::instrument(skip_all)]
+pub async fn a_lanes_height_is_picked_from_its_menu_and_its_grips(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SMALL: &str = "[data-test='lane-menu-height-small']";
+    const MEDIUM: &str = "[data-test='lane-menu-height-medium']";
+    const LARGE: &str = "[data-test='lane-menu-height-large']";
+    const HEAD_LANE_GRIP: &str = "[data-test='lane-head-grip']";
+
+    driver.wait_page("page-mix").await?;
+
+    arm(driver, 0).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    driver.find_first(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(&format!("{MEDIUM}.active"), 1).await?;
+    driver
+        .wait_count("[data-test^='lane-menu-height'].active", 1)
+        .await?;
+
+    driver.find_one_by(LARGE).await?.click().await?;
+
+    driver
+        .wait_until("the lane to stand at the large height", async || {
+            Ok((lane_height(driver).await? - 288.0).abs() <= 1.0)
+        })
+        .await?;
+
+    let grip = driver.find_first(HEAD_LANE_GRIP).await?;
+    grip.drag_by(0, -60).await?;
+    driver.drop_held().await?;
+
+    let dragged = lane_height(driver).await?;
+
+    ensure!(
+        dragged < 280.0 && dragged > 48.0,
+        "dragging the grip under the head left the lane at {dragged}px"
+    );
+
+    driver.find_first(LANE_HEAD).await?.context_click().await?;
+    driver
+        .wait_count("[data-test^='lane-menu-height'].active", 0)
+        .await?;
+    driver.press_key(Key::Escape).await?;
+
+    driver
+        .find_first(HEAD_LANE_GRIP)
+        .await?
+        .double_click()
+        .await?;
+
+    driver
+        .wait_until("the lane to shrink as far as it goes", async || {
+            Ok((lane_height(driver).await? - 48.0).abs() <= 1.0)
+        })
+        .await?;
+
+    driver.find_first(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count(&format!("{SMALL}.active"), 1).await?;
+
+    Ok(())
+}
+
 /// The lane a track is drawn as, which is what sets the height its head and its
 /// timeline are both measured against.
 const LANE: &str = "[data-test='lane']";

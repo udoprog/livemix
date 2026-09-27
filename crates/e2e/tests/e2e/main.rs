@@ -501,6 +501,7 @@ e2e::harness! {
         the_head_grip_resizes_where_the_head_itself_reorders(desk),
         a_cancelled_head_resize_leaves_the_column_where_it_was(desk),
         a_cancelled_lane_resize_leaves_the_lane_where_it_was(desk),
+        a_lanes_height_is_picked_from_its_menu_and_its_grips(desk),
         the_zoom_reading_offers_the_usual_spans,
         a_closed_window_leaves_no_callback_behind,
         the_titlebars_close_can_be_reached_by_keyboard,
