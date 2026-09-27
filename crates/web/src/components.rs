@@ -154,6 +154,9 @@ pub(crate) use self::rta::{
 
 mod plugin_curve;
 
+mod dialog;
+pub(crate) use self::dialog::Dialog;
+
 mod plugin_picker;
 pub(crate) use self::plugin_picker::{PluginPicker, plugin_icon};
 

@@ -16,6 +16,7 @@ use web_sys::{DragEvent, HtmlElement, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::Dialog;
 use crate::components::folders::{
     EXPLORER_VERSION, ExplorerNav, ExplorerSearchChoice, ExplorerSearchContent, ExplorerState,
     Folder, FolderEditor, FolderMenu, Selection, carried, explorer_child_label, explorer_children,
@@ -30,8 +31,7 @@ use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{FluentValue, L10n, args};
 use crate::state::Change;
 use crate::ui::{
-    ContextMenu, MenuItem, PortalHost, ProblemMark, at_item, focused_item, follow_item, is_typing,
-    walk_rows,
+    ContextMenu, MenuItem, ProblemMark, at_item, focused_item, follow_item, is_typing, walk_rows,
 };
 
 /// The kind of drag a project row starts, carrying the project's id, which
@@ -102,9 +102,6 @@ pub(crate) struct Projects {
     _l10n_handle: Option<ContextHandle<L10n>>,
     errors: ErrorSink,
     _errors_handle: Option<ContextHandle<ErrorSink>>,
-    portal: PortalHost,
-    _portal_handle: Option<ContextHandle<PortalHost>>,
-    overlay: NodeRef,
     panel: NodeRef,
     projects: Rc<Vec<api::LibraryProject>>,
     loading: bool,
@@ -788,7 +785,6 @@ impl Component for Projects {
         let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
         let (errors, _errors_handle) = link_ctx::<Self, ErrorSink>(ctx.link(), Callback::noop());
-        let (portal, _portal_handle) = link_ctx::<Self, PortalHost>(ctx.link(), Callback::noop());
 
         let mut projects = Self {
             _projects: global.on_projects(ctx.link().callback(|()| Msg::Refresh)),
@@ -800,9 +796,6 @@ impl Component for Projects {
             _l10n_handle,
             errors,
             _errors_handle,
-            portal,
-            _portal_handle,
-            overlay: NodeRef::default(),
             panel: NodeRef::default(),
             projects: Rc::new(Vec::new()),
             loading: false,
@@ -1216,31 +1209,6 @@ impl Component for Projects {
             (event.key() == "Escape").then_some(Msg::Escape)
         });
 
-        let onscrim = {
-            let on_close = ctx.props().on_close.clone();
-            let overlay = self.overlay.clone();
-
-            Callback::from(move |event: MouseEvent| {
-                let scrim = overlay
-                    .get()
-                    .zip(event.target())
-                    .is_some_and(|(overlay, target)| {
-                        let target: &wasm_bindgen::JsValue = target.as_ref();
-                        let overlay: &wasm_bindgen::JsValue = overlay.as_ref();
-                        target == overlay
-                    });
-
-                if scrim {
-                    on_close.emit(());
-                }
-            })
-        };
-
-        let onclose = {
-            let on_close = ctx.props().on_close.clone();
-            Callback::from(move |_: MouseEvent| on_close.emit(()))
-        };
-
         let escape_clears = !self.selection.is_empty()
             && self.menu.is_none()
             && self.confirm_open.is_none()
@@ -1265,19 +1233,22 @@ impl Component for Projects {
             }
         });
 
-        self.portal.draw(html! {
-            <projects-overlay ref={self.overlay.clone()} data-test="projects" onclick={onscrim}>
-                <column ref={self.panel.clone()} class="projects-panel" role="dialog" aria-modal="true" aria-label={self.l10n.text("projects-title")} tabindex="-1" {onkeydown}>
-                    <header>
-                        <icon name="folder-open" class="projects-header-glyph" aria-hidden="true" />
-                        <h2 class="fill">{self.l10n.text("projects-title")}</h2>
-                        <button type="button" class="btn" data-test="projects-new-folder-action" title={self.l10n.text("projects-new-folder-hint")} aria-label={self.l10n.text("projects-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>
-                            <icon name="folder-plus" />
-                        </button>
-                        <button type="button" class="btn" data-test="projects-close" title={self.l10n.text("dismiss")} aria-label={self.l10n.text("dismiss")} onclick={onclose}>
-                            <icon name="x-mark" />
-                        </button>
-                    </header>
+        html! {
+            <>
+            <Dialog
+                test="projects"
+                icon="folder-open"
+                title={self.l10n.text("projects-title")}
+                class="projects-panel"
+                panel={self.panel.clone()}
+                onkeydown={onkeydown}
+                actions={html! {
+                    <button type="button" class="btn" data-test="projects-new-folder-action" title={self.l10n.text("projects-new-folder-hint")} aria-label={self.l10n.text("projects-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>
+                        <icon name="folder-plus" />
+                    </button>
+                }}
+                on_close={ctx.props().on_close.clone()}
+            >
                     <ExplorerNav test="projects" carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.folder.clone()} search={self.folder_search.clone()} folders={self.folders.clone()} contents={self.projects.iter().map(|project| ExplorerSearchContent { id: project.project_id.to_string(), name: self.title(project), search: self.title(project), folder: project.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
                     if !self.selection.is_empty() {
                         <div class="projects-selection" data-test="projects-selection" onkeydown={onlistkey.clone()}>
@@ -1301,10 +1272,10 @@ impl Component for Projects {
                             {self.folders_view(ctx)}
                         }
                     </div>
-                </column>
-                {self.folder_menu(ctx)}
-                {self.project_menu(ctx)}
-            </projects-overlay>
-        })
+            </Dialog>
+            {self.folder_menu(ctx)}
+            {self.project_menu(ctx)}
+            </>
+        }
     }
 }

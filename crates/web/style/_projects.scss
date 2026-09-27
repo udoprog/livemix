@@ -2,56 +2,8 @@
 @use 'theme';
 @use 'mixins' as *;
 
-projects-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: $layer-overlay;
-
-    @include center;
-    padding: $padding-xl;
-
-    background: $scrim-color;
-}
-
 .projects-panel {
-    gap: 0;
-
-    width: min(44rem, 100%);
     height: min(36rem, 100%);
-    min-height: 0;
-
-    --input-background-color: var(--overlay-color);
-    --raised-color: var(--overlay-raised-color);
-
-    background: $overlay-color;
-    border-radius: $border-radius-lg;
-    outline: none;
-
-    @include raised($lifted: true);
-
-    > header {
-        display: flex;
-        align-items: center;
-        gap: $padding;
-        padding: $padding-lg $padding-xl;
-        border-bottom: 1px solid $border-color;
-
-        h2 {
-            margin: 0;
-            min-width: 0;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            color: $heading-color;
-        }
-    }
-}
-
-.projects-header-glyph {
-    --icon-color: #{$primary-color};
-    width: 1.25rem;
-    height: 1.25rem;
-    flex-shrink: 0;
 }
 
 .projects-selection {
