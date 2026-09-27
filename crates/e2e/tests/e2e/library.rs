@@ -3056,3 +3056,132 @@ pub async fn waveform_activity_geometry_stays_stable_through_progress(
     }
     Ok(())
 }
+
+/// **Selecting recordings never moves a row.** Neighbouring selected rows
+/// join into one block with a thin divider, and the join and the split
+/// leave every row's top and height where they were.
+#[tracing::instrument(skip_all)]
+pub async fn joining_and_splitting_a_selection_keeps_every_row_in_place(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const SELECTED: &str = "[data-test='library-row'][aria-selected='true']";
+
+    async fn rows(driver: &TestDriver) -> Result<Vec<(f64, f64)>> {
+        let mut out = Vec::new();
+
+        for row in driver.find_all(By::Css(ROW)).await? {
+            let rect = row.rect().await?;
+            out.push((rect.y, rect.height));
+        }
+
+        Ok(out)
+    }
+
+    async fn unmoved(driver: &TestDriver, before: &[(f64, f64)], step: &str) -> Result<()> {
+        let after = rows(driver).await?;
+        ensure!(
+            after.len() == before.len(),
+            "{step}: row count changed from {} to {}",
+            before.len(),
+            after.len()
+        );
+
+        for (n, (a, b)) in before.iter().zip(&after).enumerate() {
+            ensure!(
+                (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01,
+                "{step}: row {n} moved from top {} height {} to top {} height {}",
+                a.0,
+                a.1,
+                b.0,
+                b.1
+            );
+        }
+
+        Ok(())
+    }
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    for name in [
+        "row-one.wav",
+        "row-two.wav",
+        "row-three.wav",
+        "row-four.wav",
+    ] {
+        let wav = session.write_wav(name, 44_100, 32)?;
+        driver.library_import(&wav.display().to_string()).await?;
+    }
+
+    driver.wait_count(ROW, 4).await?;
+    let ids = driver.find_all_attrs(ROW, "data-recording-id").await?;
+    let row = |n: usize| format!("[data-recording-id='{}']", ids[n]);
+    let name = |n: usize| format!("{} [data-test='library-recording-title']", row(n));
+
+    for layout in ["docked", "wide"] {
+        if layout == "wide" {
+            driver.press_nth(LIBRARY_FLOAT, 0).await?;
+            driver
+                .wait_count(".window-floating[data-window='library']", 1)
+                .await?;
+            let panel = driver.find_one_by(LIBRARY_WINDOW).await?;
+            driver.set_style(&panel, "left", "100px").await?;
+            driver.set_style(&panel, "width", "704px").await?;
+        }
+
+        driver
+            .wait_until("the rows to settle", async || {
+                let first = rows(driver).await?;
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                Ok(first == rows(driver).await?)
+            })
+            .await?;
+        let before = rows(driver).await?;
+
+        driver.find_one_by(&name(0)).await?.extend_click().await?;
+        driver.wait_count(SELECTED, 1).await?;
+        unmoved(driver, &before, &format!("{layout} select")).await?;
+
+        driver.find_one_by(&name(1)).await?.extend_click().await?;
+        driver.wait_count(SELECTED, 2).await?;
+        unmoved(driver, &before, &format!("{layout} join")).await?;
+
+        let divider = driver.find_one_by(&row(1)).await?.css("box-shadow").await?;
+        ensure!(
+            divider.contains("inset"),
+            "{layout}: joined row has no divider: {divider}"
+        );
+        let corner = driver
+            .find_one_by(&row(0))
+            .await?
+            .css("border-bottom-left-radius")
+            .await?;
+        ensure!(
+            corner == "0px",
+            "{layout}: joined row keeps a rounded bottom: {corner}"
+        );
+
+        driver.find_one_by(&name(2)).await?.shift_click().await?;
+        driver.wait_count(SELECTED, 3).await?;
+        unmoved(driver, &before, &format!("{layout} shift-extend")).await?;
+        driver
+            .snapshot(&format!("library-joined-selection-{layout}"))
+            .await?;
+
+        driver.find_one_by(&name(1)).await?.extend_click().await?;
+        driver.wait_count(SELECTED, 2).await?;
+        unmoved(driver, &before, &format!("{layout} split")).await?;
+
+        driver.press_key_with_ctrl(&row(0), "a").await?;
+        driver.wait_count(SELECTED, 4).await?;
+        unmoved(driver, &before, &format!("{layout} select all")).await?;
+
+        driver.press_key(Key::Escape).await?;
+        driver.wait_count(SELECTED, 0).await?;
+        unmoved(driver, &before, &format!("{layout} clear")).await?;
+    }
+
+    Ok(())
+}
