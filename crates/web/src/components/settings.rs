@@ -1962,6 +1962,7 @@ impl Settings {
                     {onadd}
                     add_test="peer-add-open"
                     add_title={self.l10n.text("peers-add")}
+                    add_label={self.l10n.text("peers-add")}
                 >
                     {for rows}
                     {peer_draft}
@@ -2626,6 +2627,7 @@ impl Settings {
                     onadd={link.callback(|_: MouseEvent| Msg::AddTemplate)}
                     add_test="strip-template-add"
                     add_title={self.l10n.text("strip-template-add")}
+                    add_label={self.l10n.text("strip-template-add")}
                 >
                     {for rows}
                 </EntityTable>

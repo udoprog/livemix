@@ -601,6 +601,7 @@ impl Component for MidiMappings {
                     onadd={link.callback(|_: MouseEvent| Msg::Add)}
                     add_test="midi-add"
                     add_title={self.l10n.text("midi-add-hint")}
+                    add_label={self.l10n.text("midi-add")}
                 >
                     { for rows }
                 </EntityTable>

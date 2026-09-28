@@ -77,9 +77,11 @@
     @include ghost-add;
 
     grid-column: 1 / -1;
-    margin-top: $padding-sm;
+    gap: $text-gap-sm;
+    margin-top: $padding-xs;
     padding: $padding-sm;
-    border-radius: $border-radius-sm;
+    border-radius: $border-radius-lg;
+    font-size: $font-size-menu;
 }
 
 .entity-empty {

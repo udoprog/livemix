@@ -1656,6 +1656,7 @@ toolbar-midi = View and edit MIDI mappings
 toolbar-midi-monitor = View incoming MIDI messages
 toolbar-controllers = Set up MIDI controllers
 # The mapping window. What a row says, and the two fields it lets you correct.
+midi-add = Add a mapping
 midi-add-hint = Add a MIDI mapping manually.
 midi-mappings-empty = No mappings. Right-click a mixer control, choose Learn, then move a hardware control.
 # A person's channel numbers start at one. Livemix's start at zero, because that
@@ -1763,6 +1764,7 @@ controllers-local = Local controllers
 controllers-local-hint = Create controllers and connect their MIDI input and feedback ports.
 controllers-remote = Shared by other machines
 controllers-remote-hint = Use controllers shared by connected peers. Their MIDI arrives over the network.
+controllers-add = Add a controller
 controllers-add-hint = Add a controller, then configure its MIDI connections.
 controllers-none = No controllers yet.
 controllers-none-remote = No shared controllers available.

@@ -34,6 +34,9 @@ pub(crate) struct Props {
     pub(crate) add_test: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) add_title: Option<AttrValue>,
+    /// What the add press says beside its plus, like "Add a row".
+    #[prop_or_default]
+    pub(crate) add_label: Option<AttrValue>,
     pub(crate) children: Html,
 }
 
@@ -81,6 +84,9 @@ pub(crate) fn EntityTable(props: &Props) -> Html {
                     onclick={onadd.clone()}
                 >
                     <icon name="plus" />
+                    if let Some(label) = &props.add_label {
+                        <span>{label.clone()}</span>
+                    }
                 </button>
             }
         </div>

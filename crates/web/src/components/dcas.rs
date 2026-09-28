@@ -128,6 +128,7 @@ impl Component for Dcas {
                     {onadd}
                     add_test="dca-add"
                     add_title={self.l10n.text("dca-assign-hint")}
+                    add_label={self.l10n.text("dca-assign")}
                 >
                     {for rows}
                 </EntityTable>
