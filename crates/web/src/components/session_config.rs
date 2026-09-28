@@ -5,9 +5,7 @@ use api::{ConfigField, RawTarget, SessionId, Style};
 
 use yew::prelude::*;
 
-use crate::components::{
-    BarHost, ColorSelect, Confirm, Note, RelatedItem, RelatedToolbar, TextInput, form,
-};
+use crate::components::{BarHost, Confirm, NameColour, Note, RelatedItem, RelatedToolbar, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Global;
@@ -200,11 +198,12 @@ impl Component for SessionConfig {
                     detail={self.l10n.text("session-hint-detail")}
                 />
 
-                {form::unmarked(
+                {form::setting(
                     &self.l10n,
                     "config-name",
+                    "session-name-hint",
                     html! {
-                        <TextInput
+                        <NameColour
                             test="session-name"
                             placeholder={self.l10n.text("session-unnamed")}
                             value={name}
@@ -212,19 +211,10 @@ impl Component for SessionConfig {
                             {onreset}
                             {oninput}
                             {onblur}
-                            {onkeydown} />
-                    },
-                )}
-
-                {form::setting(
-                    &self.l10n,
-                    "config-colour",
-                    "session-colour-hint",
-                    html! {
-                        <ColorSelect
+                            {onkeydown}
                             style={session.style}
-                            onchange={ctx.link().callback(Msg::SetStyle)}
-                            title={self.l10n.text("session-colour-title")} />
+                            onstyle={ctx.link().callback(Msg::SetStyle)}
+                            colour_title={self.l10n.text("session-colour-title")} />
                     },
                     None,
                 )}

@@ -26,6 +26,9 @@ pub(crate) struct Props {
     pub(crate) title: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) test: Option<AttrValue>,
+    /// Drawn as the square tap at the end of a joined field, the colour alone.
+    #[prop_or_default]
+    pub(crate) tap: bool,
 }
 
 /// The colour the native picker opens on when nothing has been chosen and the
@@ -132,7 +135,7 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
             <button
                 ref={anchor.clone()}
                 type="button"
-                class="btn"
+                class={classes!("btn", props.tap.then_some("colour-tap"))}
                 data-test={test.clone()}
                 aria-haspopup="menu"
                 aria-expanded={crate::ui::said(*open)}
@@ -146,7 +149,9 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
                     class="swatch"
                     style={format!("--port-color: {band};")}
                     aria-hidden="true" />
-                <icon name="swatch" />
+                if !props.tap {
+                    <icon name="swatch" />
+                }
             </button>
 
             if *open {

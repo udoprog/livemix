@@ -29,6 +29,10 @@ pub(crate) struct Props {
     /// Presses joined to the field after it, such as a way to pick the value.
     #[prop_or_default]
     pub(crate) children: Html,
+    /// Presses joined after the way back, which answer for something other
+    /// than the text, such as its colour.
+    #[prop_or_default]
+    pub(crate) trailing: Html,
 }
 
 /// **A text field joined to the way back to its default**, which is
@@ -122,6 +126,7 @@ pub(crate) fn TextInput(props: &Props) -> Html {
                 {onkeydown} />
             {props.children.clone()}
             {reset}
+            {props.trailing.clone()}
         </div>
     }
 }

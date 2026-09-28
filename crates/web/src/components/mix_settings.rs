@@ -4,7 +4,7 @@
 
 use yew::prelude::*;
 
-use crate::components::{ColorSelect, MixConfig, MixView, MixViewId, TextInput, form};
+use crate::components::{MixConfig, MixView, MixViewId, NameColour, form};
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
 
@@ -102,28 +102,18 @@ impl Component for MixSettings {
                     "config-name",
                     "mix-name-hint",
                     html! {
-                        <TextInput
+                        <NameColour
                             test="mix-name"
                             placeholder={self.view.name_of(id, &self.l10n)}
                             value={config.name.clone()}
                             reset_title={self.l10n.text("mix-name-reset")}
                             onreset={link.callback(|()| Msg::ResetName)}
-                            oninput={link.callback(Msg::SetName)} />
-                    },
-                    None,
-                )}
-
-                {form::setting(
-                    &self.l10n,
-                    "config-colour",
-                    "mix-color",
-                    html! {
-                        <ColorSelect
+                            oninput={link.callback(Msg::SetName)}
                             style={api::Style::new(self.view.chosen_color(id), api::Color::EMPTY)}
                             auto={api::Style::new(self.view.color_of(id), api::Color::EMPTY)}
                             text=false
-                            title={self.l10n.text("mix-color")}
-                            onchange={link.callback(Msg::SetColor)} />
+                            colour_title={self.l10n.text("mix-color")}
+                            onstyle={link.callback(Msg::SetColor)} />
                     },
                     None,
                 )}

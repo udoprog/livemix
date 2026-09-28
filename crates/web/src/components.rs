@@ -228,6 +228,9 @@ pub(crate) use self::color_select::ColorSelect;
 mod text_input;
 pub(crate) use self::text_input::TextInput;
 
+mod name_colour;
+pub(crate) use self::name_colour::NameColour;
+
 mod reset_button;
 pub(crate) use self::reset_button::reset_button;
 

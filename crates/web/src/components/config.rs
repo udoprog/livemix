@@ -10,9 +10,9 @@ use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
-    BarHost, Block, Boundary, Channel, ChannelSelect, Choice, ColorSelect, DcaConnect, Dcas,
-    FIRST_VIEW, Feeding, Flow, Format, KindSelect, LayoutEditor, MidiFormat, MismatchPolicy,
-    MixView, NameField, Note, Number, NumberField, ProtocolSelect, RelatedItem, RelatedToolbar,
+    BarHost, Block, Boundary, Channel, ChannelSelect, Choice, DcaConnect, Dcas, FIRST_VIEW,
+    Feeding, Flow, Format, KindSelect, LayoutEditor, MidiFormat, MismatchPolicy, MixView,
+    NameColour, Note, Number, NumberField, ProtocolSelect, RelatedItem, RelatedToolbar,
     SampleSource, Select, StripKey, StripLayoutConfig, Switch, TapSelect, TemplateView, Toggle,
     TrackPlayback, TrackSource, Wired, boundary_widths, capture_offers, channel_name,
     channel_short_name, controllers, form, nodes, player_feed_past_tap, strip, strip_source_name,
@@ -837,13 +837,19 @@ impl Component for Config {
                 _ => None,
             };
 
-            let name_hint = match ctx.props().target {
+            let noun = self.l10n.text(id.noun);
+            let hint = self
+                .l10n
+                .msg("config-name-hint", &args([("noun", noun.as_str())]));
+            let hint = match ctx.props().target {
                 ConfigTarget::Node(..) => Some("config-node-name-hint"),
                 ConfigTarget::Track(..) => Some("config-track-name-hint"),
                 _ => None,
             }
             .filter(|_| published.is_some())
-            .map(|key| html! { <Help text={self.l10n.text(key)} /> });
+            .map(|key| format!("{hint} {}", self.l10n.text(key)))
+            .unwrap_or_else(|| hint.to_string());
+            let name_hint = Some(html! { <Help text={AttrValue::from(hint)} /> });
 
             let oncommit = ctx.link().callback(Msg::CommitName);
 
@@ -937,7 +943,6 @@ impl Component for Config {
             });
             let onstyle = ctx.link().callback(Msg::SetStyle);
 
-            let noun = self.l10n.text(id.noun);
 
             let audio_fields = (layout_field.is_some()
                 || channel_field.is_some()
@@ -970,25 +975,6 @@ impl Component for Config {
                 }
             });
 
-            let colour_fields = html! {
-                <>
-                    {form::setting_with_mark(
-                        &self.l10n,
-                        "config-colour",
-                        Some(html! {
-                            <Help text={self.l10n.msg("config-colour-hint", &args([("noun", noun.as_str())]))} />
-                        }),
-                        html! {
-                            <ColorSelect
-                                style={id.style}
-                                onchange={onstyle}
-                                title={self.l10n.msg("config-colour-title", &args([("noun", noun.as_str())]))} />
-                        },
-                        None,
-                    )}
-                </>
-            };
-
             html! {
                 <>
                     {form::setting_with_mark(
@@ -996,18 +982,22 @@ impl Component for Config {
                         "config-name",
                         name_hint,
                         html! {
-                            <NameField
+                            <NameColour
                                 key={format!("{:?}", ctx.props().target)}
                                 test="config-name"
-                                {name}
+                                value={name}
                                 placeholder={published.clone()}
-                                {oncommit} />
+                                onchange={oncommit}
+                                onreset={published.is_some().then(|| ctx.link().callback(|()| Msg::CommitName(String::new())))}
+                                reset_title={self.l10n.text("config-name-reset")}
+                                style={id.style}
+                                onstyle={onstyle}
+                                colour_title={self.l10n.msg("config-colour-title", &args([("noun", noun.as_str())]))} />
                         },
                         None,
                     )}
 
                     {carries_fields}
-                    {colour_fields}
                 </>
             }
         });

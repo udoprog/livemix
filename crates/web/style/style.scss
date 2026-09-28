@@ -379,6 +379,13 @@ toggle.controller-name-press {
     @include ring(theme.alpha($text-color, 25%));
 }
 
+.btn.colour-tap {
+    flex: 0 0 auto;
+    width: $soft-control-height;
+    padding: 0;
+    justify-content: center;
+}
+
 .chip {
     padding: $padding-sm $padding;
     border: 0;

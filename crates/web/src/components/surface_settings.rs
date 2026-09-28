@@ -4,7 +4,7 @@
 
 use yew::prelude::*;
 
-use crate::components::{ColorSelect, SurfaceId, SurfaceView, TextInput, form};
+use crate::components::{NameColour, SurfaceId, SurfaceView, form};
 use crate::ctx::link_ctx;
 use crate::l10n::L10n;
 
@@ -92,28 +92,18 @@ impl Component for SurfaceSettings {
                     "config-name",
                     "surface-name-hint",
                     html! {
-                        <TextInput
+                        <NameColour
                             test="surface-name"
                             placeholder={self.view.name_of(id, &self.l10n)}
                             value={config.name.clone()}
                             reset_title={self.l10n.text("surface-name-reset")}
                             onreset={link.callback(|()| Msg::ResetName)}
-                            oninput={link.callback(Msg::SetName)} />
-                    },
-                    None,
-                )}
-
-                {form::setting(
-                    &self.l10n,
-                    "config-colour",
-                    "surface-color",
-                    html! {
-                        <ColorSelect
+                            oninput={link.callback(Msg::SetName)}
                             style={api::Style::new(self.view.chosen_color(id), api::Color::EMPTY)}
                             auto={api::Style::new(self.view.color_of(id), api::Color::EMPTY)}
                             text=false
-                            title={self.l10n.text("surface-color")}
-                            onchange={link.callback(Msg::SetColor)} />
+                            colour_title={self.l10n.text("surface-color")}
+                            onstyle={link.callback(Msg::SetColor)} />
                     },
                     None,
                 )}

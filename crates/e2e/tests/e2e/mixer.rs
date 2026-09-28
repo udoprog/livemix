@@ -1479,7 +1479,7 @@ pub async fn dca_lists_use_the_chosen_colors_and_keep_the_unchosen_fallback(
     _: &mut Session,
 ) -> Result<()> {
     const DCA_MENU: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
-    const COLOUR: &str = "[data-test='setting-config-colour']";
+    const COLOUR: &str = "[data-test='setting-config-name']";
     const OFFER: &str = "[data-test='dca-item'] .dca-token";
     const ASSIGNED: &str = "[data-test='dca-assigned'] .dca-token";
 
