@@ -411,6 +411,82 @@ pub async fn a_mapping_is_built_by_hand_from_the_ghost(
     Ok(())
 }
 
+/// **A picked strip is shown by its name, not its address**, and so is the
+/// control picked on it, while the address itself stays underneath and is
+/// what the mapping's row carries in its title.
+#[tracing::instrument(skip_all)]
+pub async fn a_picked_strip_is_shown_by_its_name(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    let before_strips = driver.find_all(By::Css(PORT_STRIP)).await?.len();
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, before_strips + 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(MIDI_ADD, 1).await?;
+    driver.find_one_by(MIDI_ADD).await?.click().await?;
+    driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
+
+    driver.find_one_by(ADDRESS_OPEN).await?.click().await?;
+
+    let strip = driver
+        .find_all(By::Css(ADDRESS_OFFER))
+        .await?
+        .into_iter()
+        .nth(before_strips)
+        .context("the picker did not offer the strip this test made")?;
+
+    let name = strip.text().await?.trim().to_owned();
+    let raw = strip.attr("data-address").await?;
+    strip.click().await?;
+
+    let field = driver.find_one_by(CONFIG_ADDRESS).await?;
+
+    driver
+        .wait_until("the field to name the strip", async || {
+            Ok(field.value().await?.trim() == format!("{name} /"))
+        })
+        .await?;
+
+    ensure!(
+        field.attr("data-address").await? == raw,
+        "the address under the name is not the strip's"
+    );
+
+    driver
+        .find_one_by(&format!("{ADDRESS_OFFER}[data-address$='/mute']"))
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count("[data-test='midi-config-address'][data-standing='real']", 1)
+        .await?;
+
+    let shown = driver.find_one_by(CONFIG_ADDRESS).await?.value().await?;
+    ensure!(
+        shown == format!("{name} / Mute"),
+        "the field shows {shown:?} for the strip's mute"
+    );
+
+    let row = driver.find_one_by(MIDI_ADDRESS).await?;
+    let detail = row.text().await?;
+    let title = row.attr("title").await?;
+
+    ensure!(
+        detail == shown && title == format!("{raw}mute"),
+        "the row reads {detail:?} over the address {title:?}"
+    );
+
+    Ok(())
+}
+
 /// **An effect's parameter is picked like any other control**: the strip,
 /// then one of its effects under their own heading, then the parameter, and
 /// the mapping's row names it by the parameter and the effect it is on.
@@ -474,7 +550,11 @@ pub async fn an_effect_parameter_is_picked_in_the_address_field(
         .wait_count("[data-test='midi-config-address'][data-standing='real']", 1)
         .await?;
 
-    let address = driver.find_one_by(CONFIG_ADDRESS).await?.value().await?;
+    let address = driver
+        .find_one_by(CONFIG_ADDRESS)
+        .await?
+        .attr("data-address")
+        .await?;
     ensure!(
         address.starts_with("fx:") && address.ends_with("/highpass.freq"),
         "picking the parameter wrote {address:?}"

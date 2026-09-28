@@ -770,6 +770,7 @@ e2e::harness! {
         a_controls_mappings_are_cleared_from_its_own_menu(controllers),
         a_mapping_is_built_by_hand_from_the_ghost(controllers),
         an_effect_parameter_is_picked_in_the_address_field,
+        a_picked_strip_is_shown_by_its_name,
         the_mapping_form_fits_a_docked_window,
         a_mapping_added_with_no_controllers_is_not_orphaned,
         a_knobs_range_is_edited_on_a_ring_around_it(controllers),

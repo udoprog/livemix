@@ -6,7 +6,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, EntityTable, FilterBar,
-    LineMeter, Note, Select, Switch, controllers, mcu, midi_mapping_config,
+    LineMeter, Note, Select, Switch, address_field, controllers, mcu, midi_mapping_config,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{FluentValue, L10n, args};
@@ -442,7 +442,7 @@ impl Component for MidiMappings {
                                     data-test="midi-address"
                                     title={address.to_string()}
                                 >
-                                    {address.to_string()}
+                                    {address_field::shown(&self.global, &self.l10n, &address.to_string())}
                                 </span>
 
                                 if let Some(why) = self.deaf(&mapping) {

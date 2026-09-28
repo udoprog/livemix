@@ -55,7 +55,9 @@ mod tests {
 
     use api::{Channel, Direction, Insertion, Kind, Polarity, PortId, Signal, Style};
 
-    use super::{Standing, Step, controls, effect_controls, effects, standing, step, strips};
+    use super::{
+        Standing, Step, controls, effect_controls, effects, resolve, shown, standing, step, strips,
+    };
     use crate::Global;
     use crate::error::ErrorSink;
     use crate::l10n::L10n;
@@ -65,18 +67,23 @@ mod tests {
     /// exists and a great many that do not.
     fn desk() -> Global {
         let global = Global::new(ErrorSink::new(yew::Callback::noop()));
+        add_port(&global, 7, "Kick");
+        global
+    }
 
+    /// Put one more input port on a desk.
+    fn add_port(global: &Global, id: u64, name: &str) {
         let mut ports = global.ports().borrow_mut();
 
-        let crate::state::Entry::Vacant(vacant) = ports.entry(PortId::new(7)) else {
-            panic!("a fresh desk already had this port");
+        let crate::state::Entry::Vacant(vacant) = ports.entry(PortId::new(id)) else {
+            panic!("the desk already had this port");
         };
 
         vacant.insert(Port {
             direction: Direction::Input,
-            id: PortId::new(7),
+            id: PortId::new(id),
             order: 0,
-            name: String::from("Kick"),
+            name: String::from(name),
             channel: Channel::default(),
             kind: Kind::Mono,
             midi_enabled: false,
@@ -100,9 +107,6 @@ mod tests {
             fader: Fader::default(),
             outputs: HashMap::new(),
         });
-
-        drop(ports);
-        global
     }
 
     /// The one control this desk has, spelled the way the desk spells it --
@@ -240,6 +244,80 @@ mod tests {
         );
     }
 
+    /// **The field shows names and keeps the address underneath**: what is
+    /// shown reads back as the same address, a name typed in any case finds
+    /// its strip, and an address typed as one is left alone.
+    #[test]
+    fn a_strip_is_shown_by_name_and_typed_by_name() {
+        let global = desk();
+        let l10n = L10n::new(crate::l10n::Locale::EN_US);
+        let gain = gain();
+        let head = gain.split('/').next().expect("an address has a strip");
+
+        assert_eq!(shown(&global, &l10n, &gain), "Kick / Fader");
+        assert_eq!(shown(&global, &l10n, &format!("{head}/")), "Kick / ");
+        assert_eq!(resolve(&global, &l10n, "Kick / Fader"), gain);
+        assert_eq!(resolve(&global, &l10n, "kick/gain"), gain);
+        assert_eq!(resolve(&global, &l10n, "Kick / "), format!("{head}/"));
+        assert_eq!(resolve(&global, &l10n, "Kick / Fa"), format!("{head}/Fa"));
+        assert_eq!(shown(&global, &l10n, &format!("{head}/Fa")), "Kick / Fa");
+        assert_eq!(resolve(&global, &l10n, "in:7/gain"), "in:7/gain");
+        assert_eq!(resolve(&global, &l10n, "Kic"), "Kic");
+        assert_eq!(shown(&global, &l10n, "Kic"), "Kic");
+        assert_eq!(
+            shown(&global, &l10n, "global/midi-panic"),
+            "global/midi-panic"
+        );
+        assert_eq!(shown(&global, &l10n, "in:99/gain"), "in:99/gain");
+
+        for address in controls(
+            &global,
+            &l10n,
+            step(&gain)
+                .and_then(|s| match s {
+                    Step::Strip(strip) => Some(strip),
+                    Step::Effect(..) => None,
+                })
+                .expect("a strip"),
+        )
+        .into_iter()
+        .map(|(address, _)| address.to_string())
+        {
+            assert_eq!(
+                resolve(&global, &l10n, &shown(&global, &l10n, &address)),
+                address,
+                "{address} does not come back from how it is shown"
+            );
+        }
+    }
+
+    /// **Two strips of one name are told apart by their address**, shown in
+    /// brackets after the name; the bare name then names neither.
+    #[test]
+    fn two_strips_of_one_name_show_their_address() {
+        let global = desk();
+        add_port(&global, 8, "Kick");
+        let l10n = L10n::new(crate::l10n::Locale::EN_US);
+
+        let head = |id| {
+            api::ControlStrip::Port {
+                direction: Direction::Input,
+                port: PortId::new(id),
+            }
+            .to_string()
+        };
+
+        for id in [7, 8] {
+            let address = format!("{}/mute", head(id));
+            let seen = shown(&global, &l10n, &address);
+
+            assert_eq!(seen, format!("Kick ({}) / Mute", head(id)));
+            assert_eq!(resolve(&global, &l10n, &seen), address);
+        }
+
+        assert_eq!(resolve(&global, &l10n, "Kick / Mute"), "Kick / Mute");
+    }
+
     /// A desk whose one strip carries an equalizer, named by the person.
     fn desk_with_effect() -> (Global, api::ChainHost, api::PluginId) {
         let global = desk();
@@ -314,6 +392,20 @@ mod tests {
             dca: api::DcaId::new(1),
         };
         assert!(effects(&global, &l10n, dca).is_empty());
+
+        let freq_text = format!("{head}/highpass.freq");
+        assert_eq!(
+            shown(&global, &l10n, &freq_text),
+            "Kick / Kick shape / Highpass freq"
+        );
+        assert_eq!(
+            resolve(&global, &l10n, "kick / kick shape / highpass freq"),
+            freq_text
+        );
+        assert_eq!(
+            resolve(&global, &l10n, "Kick / Kick shape / "),
+            format!("{head}/")
+        );
 
         let freq = crate::components::ControlAddress::Param {
             host,
@@ -570,6 +662,220 @@ pub(crate) fn effect_controls(
         .collect()
 }
 
+/// **What a control is called in the field**, without the strip or effect it
+/// is on, since the field names those itself.
+fn short_name(global: &Global, l10n: &L10n, address: ControlAddress) -> Option<AttrValue> {
+    let look = address.read(global, l10n)?;
+    let named = crate::components::named(address, &look, l10n);
+
+    Some(match address {
+        ControlAddress::Strip { .. } | ControlAddress::Global { .. } => named.name,
+        _ => named.caption.unwrap_or(named.name),
+    })
+}
+
+/// A name as the field shows it: bare where it is the only one of its kind,
+/// and followed by its address in brackets where another shares it.
+fn distinct(name: &str, shared: bool, raw: &str) -> String {
+    match shared {
+        true => format!("{name} ({raw})"),
+        false => name.to_owned(),
+    }
+}
+
+/// Whether some shown or typed text names the thing called `name` at `raw`.
+fn names(typed: &str, name: &str, raw: &str) -> bool {
+    let typed = typed.trim();
+
+    typed.eq_ignore_ascii_case(raw)
+        || typed.to_lowercase() == name.to_lowercase()
+        || typed.to_lowercase() == format!("{name} ({raw})").to_lowercase()
+}
+
+/// The one of `all` that `typed` names. A name two of them share names
+/// neither, unless it carries the address that tells them apart.
+fn find<T: Copy>(all: &[(T, String, String)], typed: &str) -> Option<T> {
+    let raw = all
+        .iter()
+        .find(|(_, _, raw)| typed.trim().eq_ignore_ascii_case(raw));
+
+    if let Some((found, _, _)) = raw {
+        return Some(*found);
+    }
+
+    let mut hits = all.iter().filter(|(_, name, raw)| names(typed, name, raw));
+    let (found, _, _) = hits.next()?;
+
+    match hits.next() {
+        Some(_) => None,
+        None => Some(*found),
+    }
+}
+
+/// Every strip with its name and the address the name stands for.
+fn named_strips(global: &Global, l10n: &L10n) -> Vec<(api::ControlStrip, String, String)> {
+    strips(global, l10n, "")
+        .into_iter()
+        .map(|(strip, name)| (strip, name, strip.to_string()))
+        .collect()
+}
+
+/// Every effect on a strip with its name and the head it stands for.
+fn named_effects(
+    global: &Global,
+    l10n: &L10n,
+    strip: api::ControlStrip,
+) -> Vec<((api::ChainHost, api::PluginId), String, String)> {
+    effects(global, l10n, strip)
+        .into_iter()
+        .map(|(host, plugin, name)| {
+            (
+                (host, plugin),
+                name.to_string(),
+                ControlAddress::effect_head(host, plugin),
+            )
+        })
+        .collect()
+}
+
+/// How one of a list reads in the field.
+fn shown_in<T: PartialEq>(all: &[(T, String, String)], which: &T) -> Option<String> {
+    let (_, name, raw) = all.iter().find(|(held, _, _)| held == which)?;
+    let shared = all
+        .iter()
+        .filter(|(_, other, _)| other.to_lowercase() == name.to_lowercase())
+        .count()
+        > 1;
+
+    Some(distinct(name, shared, raw))
+}
+
+/// The strip a chain is on.
+fn strip_of(global: &Global, host: api::ChainHost) -> Option<api::ControlStrip> {
+    Some(match host {
+        api::ChainHost::Port { id } => api::ControlStrip::Port {
+            direction: global.ports().borrow().get(&id)?.direction,
+            port: id,
+        },
+        api::ChainHost::Bus { id } => api::ControlStrip::Bus { bus: id },
+    })
+}
+
+/// **An address as a person reads it**: the strip's name, then the effect's
+/// where there is one, then the control's, as in `Kick / Mute`. Whatever part
+/// names nothing on this desk is left as it was written, so text that is not
+/// an address, or not yet one, comes back unchanged.
+pub(crate) fn shown(global: &Global, l10n: &L10n, text: &str) -> String {
+    let Some((head, tail)) = text.split_once('/') else {
+        return text.to_owned();
+    };
+
+    let all = named_strips(global, l10n);
+
+    if let Ok(strip) = head.parse::<api::ControlStrip>() {
+        let Some(strip_name) = shown_in(&all, &strip) else {
+            return text.to_owned();
+        };
+
+        let control = controls(global, l10n, strip)
+            .into_iter()
+            .find(|(address, _)| address.to_string() == text)
+            .and_then(|(address, _)| short_name(global, l10n, address))
+            .map_or_else(|| tail.to_owned(), |name| name.to_string());
+
+        return format!("{strip_name} / {control}");
+    }
+
+    let effect = match head.strip_prefix("fxs:") {
+        Some(rest) => ControlAddress::parse_effect_head(&format!("fx:{rest}")),
+        None => ControlAddress::parse_effect_head(head),
+    };
+
+    let Ok((host, plugin)) = effect else {
+        return text.to_owned();
+    };
+
+    let Some(strip) = strip_of(global, host) else {
+        return text.to_owned();
+    };
+
+    let (Some(strip_name), Some(effect_name)) = (
+        shown_in(&all, &strip),
+        shown_in(&named_effects(global, l10n, strip), &(host, plugin)),
+    ) else {
+        return text.to_owned();
+    };
+
+    let control = effect_controls(global, l10n, host, plugin)
+        .into_iter()
+        .find(|address| address.to_string() == text)
+        .and_then(|address| short_name(global, l10n, address))
+        .map_or_else(|| tail.to_owned(), |name| name.to_string());
+
+    format!("{strip_name} / {effect_name} / {control}")
+}
+
+/// **What someone typed, as the address it means.** The inverse of [`shown`]:
+/// names are looked up, in any case, and an address typed as one is kept as
+/// it is. As much as can be resolved is, so a half-typed control on a named
+/// strip still offers that strip's controls.
+pub(crate) fn resolve(global: &Global, l10n: &L10n, typed: &str) -> String {
+    let text = typed.trim();
+
+    if text.parse::<ControlAddress>().is_ok() || step(text).is_some() {
+        return typed.to_owned();
+    }
+
+    let Some((head, rest)) = text.split_once('/') else {
+        return typed.to_owned();
+    };
+
+    let Some(strip) = find(&named_strips(global, l10n), head) else {
+        return typed.to_owned();
+    };
+
+    if let Some((effect, tail)) = rest.split_once('/')
+        && let Some((host, plugin)) = find(&named_effects(global, l10n, strip), effect)
+    {
+        let head = ControlAddress::effect_head(host, plugin);
+        let tail = tail.trim();
+
+        if tail.is_empty() {
+            return format!("{head}/");
+        }
+
+        let hit = effect_controls(global, l10n, host, plugin)
+            .into_iter()
+            .find(|address| {
+                short_name(global, l10n, *address).is_some_and(|name| names(tail, &name, ""))
+                    || address.to_string().rsplit('/').next() == Some(tail)
+            });
+
+        return match hit {
+            Some(address) => address.to_string(),
+            None => format!("{head}/{tail}"),
+        };
+    }
+
+    let tail = rest.trim();
+
+    if tail.is_empty() {
+        return format!("{strip}/");
+    }
+
+    let hit = controls(global, l10n, strip)
+        .into_iter()
+        .find(|(address, control)| {
+            short_name(global, l10n, *address).is_some_and(|name| names(tail, &name, ""))
+                || control.to_string().eq_ignore_ascii_case(tail)
+        });
+
+    match hit {
+        Some((address, _)) => address.to_string(),
+        None => format!("{strip}/{tail}"),
+    }
+}
+
 /// The colours of the strip an effect stands on.
 fn host_style(global: &Global, host: api::ChainHost) -> api::Style {
     match host {
@@ -589,10 +895,26 @@ pub(crate) fn AddressField(props: &Props) -> Html {
     let text = props.value.to_string();
     let standing = standing(&global, &l10n, &text);
 
-    let oninput = use_callback(props.onchange.clone(), move |e: InputEvent, onchange| {
-        let input: HtmlInputElement = e.target_unchecked_into();
-        onchange.emit(input.value());
-    });
+    let typed = use_state_eq(|| None::<(String, String)>);
+
+    let oninput = {
+        let typed = typed.clone();
+        let global = global.clone();
+        let l10n = l10n.clone();
+
+        use_callback(props.onchange.clone(), move |e: InputEvent, onchange| {
+            let input: HtmlInputElement = e.target_unchecked_into();
+            let text = input.value();
+            let address = resolve(&global, &l10n, &text);
+            typed.set(Some((text, address.clone())));
+            onchange.emit(address);
+        })
+    };
+
+    let showing = match &*typed {
+        Some((text, address)) if *address == props.value.as_str() => text.clone(),
+        _ => shown(&global, &l10n, &text),
+    };
 
     let open = use_state(|| false);
     let chosen = step(&text);
@@ -795,7 +1117,12 @@ pub(crate) fn AddressField(props: &Props) -> Html {
 
     let onblur = {
         let suggesting = suggesting.clone();
-        Callback::from(move |_: FocusEvent| suggesting.set(false))
+        let typed = typed.clone();
+
+        Callback::from(move |_: FocusEvent| {
+            suggesting.set(false);
+            typed.set(None);
+        })
     };
 
     let oninput = {
@@ -908,8 +1235,9 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                     "fill",
                     matches!(standing, Standing::Absent).then_some("mistake"),
                 )}
-                value={props.value.clone()}
+                value={showing}
                 disabled={props.disabled}
+                data-address={props.value.clone()}
                 data-test={props.test.clone()}
                 data-standing={match standing {
                     Standing::Empty => "empty",
