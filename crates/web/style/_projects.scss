@@ -13,6 +13,8 @@
     padding: $padding;
 }
 
+.projects-list > .folder > .folder-heading { display: none; }
+
 .projects-panel .selection-bar {
     margin: 0 $padding $padding;
 }

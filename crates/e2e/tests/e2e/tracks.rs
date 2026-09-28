@@ -4095,6 +4095,22 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
             0,
         )
         .await?;
+    ensure!(
+        !driver
+            .find_one_by("[data-folder=''] > .folder-heading")
+            .await?
+            .visible()
+            .await?,
+        "the list draws a row for the folder on screen rather than starting with what is in it"
+    );
+    ensure!(
+        driver
+            .find_one_by("[data-folder='Gigs'] > .folder-heading")
+            .await?
+            .visible()
+            .await?,
+        "a folder inside the one on screen has no row"
+    );
     let root = driver
         .find_one_by(&format!("{PROJECTS} .projects-panel"))
         .await?;
@@ -4516,8 +4532,8 @@ pub async fn a_project_folder_is_made_inside_a_project_folder(
     driver.find_one_by(CREATE_FOLDER).await?.click().await?;
     driver.wait_count(GIGS, 1).await?;
 
-    // Open Gigs before using its heading's +folder control.  That makes the
-    // current location explicit rather than relying on an expanded tree.
+    // The window's new folder press makes one in the folder on screen, so
+    // open Gigs first.
     driver
         .press_nth(
             "[data-folder='Gigs'] [data-test='projects-select-folder']",
@@ -4525,9 +4541,7 @@ pub async fn a_project_folder_is_made_inside_a_project_folder(
         )
         .await?;
     driver.wait_count(GIGS, 1).await?;
-    driver
-        .press_nth("[data-test='projects-folder-add']", 0)
-        .await?;
+    driver.find_one_by(NEW_FOLDER).await?.click().await?;
     driver.wait_count(NEW_FOLDER_FIELD, 1).await?;
     driver
         .find_one_by(NEW_FOLDER_FIELD)
