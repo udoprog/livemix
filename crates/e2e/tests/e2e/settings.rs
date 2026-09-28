@@ -1261,7 +1261,9 @@ pub async fn the_settings_pages_stand_open_when_there_is_room(
             1,
         )
         .await?;
-    driver.wait_count("[data-test='select-option']", 11).await?;
+    driver
+        .wait_count("[data-test='select-option']", ALL_PAGES.len())
+        .await?;
     driver.close_menu().await?;
     driver
         .wait_count("button.settings-page-select[aria-expanded='false']", 1)
