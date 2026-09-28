@@ -3833,6 +3833,47 @@ impl From<Result<(), ProjectRefusal>> for ProjectResponse {
     }
 }
 
+/// **Write what is on the timeline out as a project file**: versioned JSON
+/// holding the lanes, their takes and settings, with each take naming the
+/// recordings it plays by id and name rather than carrying them.
+#[derive(Debug, Encode, Decode)]
+pub struct ExportProjectRequest;
+
+/// The project file, and the name of the project the timeline came from --
+/// empty when it came from none, which the browser names for itself.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct ExportProjectResponse {
+    pub name: String,
+    pub json: String,
+}
+
+/// **Make a new project out of a project file.** Never writes over one: a
+/// name already taken gets a number after it. `name` is used when the file
+/// names no project.
+#[derive(Debug, Encode, Decode)]
+pub struct ImportProjectRequest {
+    pub name: String,
+    pub json: String,
+}
+
+/// Why a project file was not imported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum ProjectImportRefusal {
+    /// Not a project file this desk can read at all.
+    Malformed,
+    /// A project file written by a newer livemix, in a version this one does
+    /// not know.
+    Newer,
+}
+
+/// The project the file became, or empty with the reason it was refused.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct ImportProjectResponse {
+    pub project_id: ProjectId,
+    pub refusal: Option<ProjectImportRefusal>,
+}
+
 /// A project is gone.
 #[derive(Debug, Encode, Decode)]
 pub struct ProjectRemovedEvent {

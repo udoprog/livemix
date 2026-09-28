@@ -5685,6 +5685,81 @@ mod tests {
         Ok(())
     }
 
+    /// **A project file read in is a new project, and the same project.** It
+    /// never writes over the one it was exported from, even under the same
+    /// name; it leaves the timeline and the open project alone; and once
+    /// written down, read back and opened, it exports as the same lanes and
+    /// takes it was read from.
+    #[tokio::test]
+    async fn an_imported_project_is_a_new_copy_that_survives_a_restart() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = db.load().await?;
+        let bus_id = *config.buses.keys().next().unwrap();
+        let storage = std::sync::Arc::new(crate::storage::Memory::new());
+        let shared = Shared::from_config(&config, storage.clone())?;
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        state.set_tracks_directory(std::path::PathBuf::from("/takes"));
+
+        let target = api::TrackTarget::Bus { id: bus_id };
+        let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
+        state.set_track_config(
+            track_id,
+            ConfigField::Name.key(),
+            Value::from("Horns".to_owned()),
+        );
+
+        let (recording_id, snippet_id) = state
+            .begin_recording(track_id, 4_800, 48_000, api::Signal::Audio, 2, 0)
+            .unwrap();
+        state.name_recording(recording_id, "take.wav".to_owned());
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        let original = state.save_project("Second set", 1_234).expect("a project");
+        let exported = state.export_project();
+        assert_eq!(exported.name, "Second set");
+
+        let json = exported.to_json()?;
+        let file = crate::shared::ProjectFile::from_json(&json).expect("reads back");
+        let imported = state.import_project(&file, "ignored", 2_345);
+        let again = state.import_project(&file, "ignored", 3_456);
+
+        assert_ne!(imported, original);
+        assert_eq!(
+            state.current_project().map(|p| p.project_id),
+            Some(original)
+        );
+
+        {
+            let projects = state.projects().lock();
+            assert_eq!(projects.len(), 3);
+            assert_eq!(projects[&original].name, "Second set");
+            assert_eq!(projects[&imported].name, "Second set (2)");
+            assert_eq!(projects[&again].name, "Second set (3)");
+            assert_eq!(projects[&imported].folder, "");
+        }
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let reloaded = db.load().await?;
+        let restarted = Shared::from_config(&reloaded, storage.clone())?;
+        let state = restarted.shared();
+
+        state.open_project(imported).expect("opens");
+        let reexported = state.export_project();
+
+        assert_eq!(reexported.name, "Second set (2)");
+        assert_eq!(reexported.lanes, exported.lanes);
+        assert_eq!(
+            reexported.lanes[0].takes[0].parts[0].recording,
+            recording_id
+        );
+
+        Ok(())
+    }
+
     /// **A restarted desk still says which project it is on.** Saving under a
     /// name is what puts the desk on a project, and the name the bar above the
     /// timeline shows has to be the same one after a restart as before it --

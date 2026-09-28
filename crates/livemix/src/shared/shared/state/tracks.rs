@@ -1,5 +1,8 @@
 use super::super::*;
 
+mod project_file;
+pub(crate) use self::project_file::ProjectFile;
+
 /// How many pitches the piano roll may have waiting for one audio pass. Far
 /// past any chord a hand plays between two passes; see
 /// [`SharedState::audition_note`].
@@ -4295,6 +4298,60 @@ impl<'a> SharedState<'a> {
         self.set_current_project(Some(project_id));
         self.notify_created(ClientEvent::ProjectUpdated(project_id));
         Some(project_id)
+    }
+
+    /// **What is on the timeline, as a project file**, under the name of the
+    /// project it came from -- empty when it came from none.
+    pub(crate) fn export_project(&self) -> ProjectFile {
+        let name = self.current_project().map(|p| p.name).unwrap_or_default();
+        let tracks = self.stored_tracks();
+        let recordings = self.inner.recordings.lock();
+        ProjectFile::of(&name, &tracks, &recordings)
+    }
+
+    /// **Make a new project out of `file`**, leaving the timeline and every
+    /// other project alone. It is called what the file says, or `fallback`
+    /// where the file names nothing (and the browser draws a project with no
+    /// name at all as unnamed), with a number after it when a project of
+    /// that name is already here: saving by name writes over the project it
+    /// finds, so a second of the same name would be one careless save from
+    /// being lost.
+    pub(crate) fn import_project(
+        &self,
+        file: &ProjectFile,
+        fallback: &str,
+        saved: u64,
+    ) -> ProjectId {
+        let tracks = file.stored_tracks();
+
+        let project_id = {
+            let mut projects = self.inner.projects.lock();
+
+            let base = match file.name.trim() {
+                "" => fallback.trim(),
+                name => name,
+            };
+
+            let taken = |name: &str| projects.values().any(|p| p.name == name);
+
+            let mut name = base.to_owned();
+            let mut n = 2u32;
+
+            while taken(&name) {
+                name = format!("{base} ({n})");
+                n += 1;
+            }
+
+            let project_id = ProjectId::random();
+            projects.insert(
+                project_id,
+                Project::of(project_id, name, saved, String::new(), tracks),
+            );
+            project_id
+        };
+
+        self.notify_created(ClientEvent::ProjectUpdated(project_id));
+        project_id
     }
 
     /// **Put a saved project on the timeline, replacing what is there.**

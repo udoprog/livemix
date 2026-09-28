@@ -3555,6 +3555,47 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::ProjectResponse::from(shared.new_project()));
             }
+            api::Request::ExportProject => {
+                if incoming.read::<api::ExportProjectRequest>().is_none() {
+                    return Ok(());
+                }
+
+                let file = shared.export_project();
+
+                let json = match file.to_json() {
+                    Ok(json) => json,
+                    Err(error) => {
+                        tracing::error!(%error, "Could not write the project file");
+                        String::new()
+                    }
+                };
+
+                outgoing.write(api::ExportProjectResponse {
+                    name: file.name,
+                    json,
+                });
+            }
+            api::Request::ImportProject => {
+                let Some(request) = incoming.read::<api::ImportProjectRequest>() else {
+                    return Ok(());
+                };
+
+                let response = match crate::shared::ProjectFile::from_json(&request.json) {
+                    Ok(file) => api::ImportProjectResponse {
+                        project_id: shared.import_project(&file, &request.name, project_now()),
+                        refusal: None,
+                    },
+                    Err(refusal) => {
+                        tracing::info!(?refusal, "Refused a project file");
+                        api::ImportProjectResponse {
+                            project_id: api::ProjectId::default(),
+                            refusal: Some(refusal),
+                        }
+                    }
+                };
+
+                outgoing.write(response);
+            }
             api::Request::CreateProjectFolder => {
                 let Some(request) = incoming.read::<api::CreateProjectFolderRequest>() else {
                     return Ok(());

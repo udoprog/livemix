@@ -1056,6 +1056,18 @@ api::define! {
         type Response<'de> = ProjectFolderResponse;
     }
 
+    pub type ExportProject;
+    impl Endpoint for ExportProject {
+        impl Request for ExportProjectRequest;
+        type Response<'de> = ExportProjectResponse;
+    }
+
+    pub type ImportProject;
+    impl Endpoint for ImportProject {
+        impl Request for ImportProjectRequest;
+        type Response<'de> = ImportProjectResponse;
+    }
+
 }
 
 macro_rules! id {
