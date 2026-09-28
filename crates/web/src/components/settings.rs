@@ -24,9 +24,10 @@ use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, BarHost,
-    Choice, Confirm, EntityTable, Face, FolderPicker, LatencyList, LayoutEditor, Note, Number,
-    PageMenu, RelatedItem, RelatedToolbar, Select, Shortcuts, StripLayout, StripTemplate, Switch,
-    TapSelect, TemplateView, TextInput, Toggle, form, include_current,
+    Choice, Confirm, EntityTable, ExportDesk, Face, FolderPicker, ImportDesk, LatencyList,
+    LayoutEditor, Note, Number, PageMenu, RelatedItem, RelatedToolbar, Select, Shortcuts,
+    StripLayout, StripTemplate, Switch, TapSelect, TemplateView, TextInput, Toggle, form,
+    include_current,
 };
 
 use crate::l10n::{L10n, args};
@@ -202,6 +203,22 @@ pub(crate) enum Msg {
     OpenLogs,
     FileMenu(bool),
     ResetLayout,
+    ExportDesk(bool),
+    ChooseDesk,
+    DeskPicked,
+    DeskRead(Option<String>),
+    CloseDesk,
+}
+
+/// Which desk file dialog is open over the settings.
+enum DeskDialog {
+    Export,
+    /// A chosen file, read. Each file read is counted, so choosing another
+    /// starts its dialog afresh rather than keeping the last one's switches.
+    Import {
+        text: Option<AttrValue>,
+        read: u32,
+    },
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -271,6 +288,9 @@ pub(crate) struct Settings {
     template_open: Option<api::StripTemplateId>,
     confirm_template: Option<api::StripTemplateId>,
     template_anchor: NodeRef,
+    desk_input: NodeRef,
+    desk_dialog: Option<DeskDialog>,
+    desk_reads: u32,
 }
 
 /// Which of the three fields under the peer list moved.
@@ -377,6 +397,9 @@ impl Component for Settings {
             confirm_template: None,
             template_anchor: NodeRef::default(),
             peer_anchor: NodeRef::default(),
+            desk_input: NodeRef::default(),
+            desk_dialog: None,
+            desk_reads: 0,
         }
     }
 
@@ -925,6 +948,43 @@ impl Component for Settings {
                 props.onresetlayout.emit(());
                 false
             }
+            Msg::ExportDesk(open) => {
+                self.desk_dialog = open.then_some(DeskDialog::Export);
+                true
+            }
+            Msg::ChooseDesk => {
+                if let Some(input) = self.desk_input.cast::<HtmlInputElement>() {
+                    input.set_value("");
+                    input.click();
+                }
+
+                false
+            }
+            Msg::DeskPicked => {
+                let Some(file) = self
+                    .desk_input
+                    .cast::<HtmlInputElement>()
+                    .and_then(|input| input.files())
+                    .and_then(|files| files.get(0))
+                else {
+                    return false;
+                };
+
+                crate::file_io::read_text(&file, ctx.link().callback(Msg::DeskRead));
+                false
+            }
+            Msg::DeskRead(text) => {
+                self.desk_reads = self.desk_reads.wrapping_add(1);
+                self.desk_dialog = Some(DeskDialog::Import {
+                    text: text.map(AttrValue::from),
+                    read: self.desk_reads,
+                });
+                true
+            }
+            Msg::CloseDesk => {
+                self.desk_dialog = None;
+                true
+            }
         }
     }
 
@@ -997,6 +1057,15 @@ impl Component for Settings {
                     items={related}
                 />
                 {self.file_menu(ctx)}
+                {self.desk_dialog(ctx)}
+                <input
+                    ref={self.desk_input.clone()}
+                    type="file"
+                    class="offscreen"
+                    accept=".json,application/json"
+                    data-test="desk-import-file"
+                    onchange={link.callback(|_: Event| Msg::DeskPicked)}
+                />
                 <column class="settings-tabs gap-sm">
                     <PageMenu<SettingsTab>
                         {current}
@@ -1030,15 +1099,12 @@ impl Settings {
         }
     }
 
-    /// Resetting the arrangement, which was a danger button on the page
-    /// beneath and is the same shape of command the other windows keep under
-    /// File.
+    /// The desk as a file, out and in, and resetting the arrangement: commands
+    /// about the whole desk rather than about anything one page stores.
     ///
-    /// It closes every window and puts the docks back, so it is about the
-    /// workspace the settings window happens to be standing in rather than
-    /// about anything the page beneath it stores. On a page it read as one
-    /// more setting, and it was the only press there that nothing on the page
-    /// could undo.
+    /// Reset closes every window and puts the docks back. On a page it read as
+    /// one more setting, and it was the only press there that nothing on the
+    /// page could undo.
     fn file_menu(&self, ctx: &Context<Self>) -> Html {
         if !self.file_menu {
             return Html::default();
@@ -1055,6 +1121,25 @@ impl Settings {
             >
                 <menu-group>
                     {MenuRow::new(
+                        "settings-desk-export",
+                        "arrow-up-tray",
+                        self.l10n.text("desk-export-hint"),
+                        self.l10n.text("desk-export"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::ExportDesk(true)]
+                        }),
+                    ).render()}
+                    {MenuRow::new(
+                        "settings-desk-import",
+                        "arrow-down-tray",
+                        self.l10n.text("desk-import-hint"),
+                        self.l10n.text("desk-import"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::ChooseDesk]
+                        }),
+                    ).render()}
+                    <separator />
+                    {MenuRow::new(
                         "layout-reset",
                         "arrow-path",
                         self.l10n.text("layout-reset-hint"),
@@ -1065,6 +1150,26 @@ impl Settings {
                     ).danger().render()}
                 </menu-group>
             </ContextMenu>
+        }
+    }
+
+    /// The dialog exporting the desk, or importing a file into it, where one
+    /// is open.
+    fn desk_dialog(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        let on_close = link.callback(|()| Msg::CloseDesk);
+
+        match &self.desk_dialog {
+            None => Html::default(),
+            Some(DeskDialog::Export) => html! { <ExportDesk {on_close} /> },
+            Some(DeskDialog::Import { text, read }) => html! {
+                <ImportDesk
+                    key={*read}
+                    text={text.clone()}
+                    on_again={link.callback(|()| Msg::ChooseDesk)}
+                    {on_close}
+                />
+            },
         }
     }
 

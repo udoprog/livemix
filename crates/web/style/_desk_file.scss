@@ -1,0 +1,54 @@
+@use 'variables' as *;
+@use 'theme';
+@use 'mixins' as *;
+
+.desk-file-panel {
+    width: min(34rem, 100%);
+}
+
+.desk-file-form {
+    min-height: 0;
+    overflow: auto;
+    padding: $padding-lg $padding-xl;
+}
+
+.error-card.desk-file-error {
+    margin: $padding-lg;
+}
+
+.desk-file-empty {
+    margin: 0;
+    padding: $padding-lg $padding-xl;
+}
+
+.desk-file-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: $padding;
+    padding: $padding-lg;
+    border-top: 1px solid $border-color;
+}
+
+.btn.desk-file-go,
+.btn.desk-file-replace {
+    @include soft-field;
+
+    gap: $padding;
+    padding: 0 $padding-lg;
+    font-size: $font-size-menu;
+    font-weight: 500;
+}
+
+.btn.desk-file-go {
+    @include soft-lit;
+
+    &:not(.disabled):hover {
+        background-color: theme.alpha($primary-color, 32%);
+    }
+}
+
+.btn.desk-file-replace:not(.disabled):hover {
+    color: $danger-color;
+
+    --icon-color: #{$danger-color};
+}

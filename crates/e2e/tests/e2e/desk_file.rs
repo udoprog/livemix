@@ -1,0 +1,193 @@
+//! The desk written out to a file from the settings window, and read back in.
+
+use std::collections::BTreeSet;
+
+use e2e::prelude::*;
+
+const SETTINGS_ENTRY: &str = "toolbar-settings";
+const SETTINGS_FILE: &str = "[data-test='settings-file']";
+const EXPORT: &str = "[data-test='settings-desk-export']";
+const IMPORT: &str = "[data-test='settings-desk-import']";
+
+const EXPORT_DIALOG: &str = "[data-test='desk-export']";
+const EXPORT_SETTINGS: &str = "[data-test='desk-export-settings']";
+const EXPORT_SAVE: &str = "[data-test='desk-export-save']";
+
+const IMPORT_FILE: &str = "[data-test='desk-import-file']";
+const IMPORT_DIALOG: &str = "[data-test='desk-import']";
+const IMPORT_STRIPS: &str = "[data-test='desk-import-strips']";
+const IMPORT_BUSES: &str = "[data-test='desk-import-buses']";
+const IMPORT_PLUGINS: &str = "[data-test='desk-import-plugins']";
+const IMPORT_SETTINGS: &str = "[data-test='desk-import-settings']";
+const IMPORT_ADD: &str = "[data-test='desk-import-add']";
+const IMPORT_REPLACE: &str = "[data-test='desk-import-replace']";
+const IMPORT_ERROR: &str = "[data-test='desk-import-error']";
+const IMPORT_AGAIN: &str = "[data-test='desk-import-error-action']";
+
+const PORT_NAMES: &str = "strip[data-target-type='port'] channel > span";
+const BUS_NAMES: &str = "strip[data-target-type='bus'] channel > span";
+
+/// Press one row of the settings window's File menu.
+async fn file_command(driver: &TestDriver, row: &str) -> Result<()> {
+    driver.find_one_by(SETTINGS_FILE).await?.click().await?;
+    driver.wait_count(row, 1).await?;
+    driver.find_one_by(row).await?.click().await?;
+    driver.wait_count(row, 0).await?;
+    Ok(())
+}
+
+/// Choose `path` as the desk file to import, and wait for its dialog.
+async fn choose(driver: &TestDriver, path: &std::path::Path) -> Result<()> {
+    file_command(driver, IMPORT).await?;
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&path.display().to_string())
+        .await?;
+    driver.wait_count(IMPORT_DIALOG, 1).await?;
+    Ok(())
+}
+
+/// Wait for the strips of a kind to be named exactly `names`, in any order.
+async fn wait_names(driver: &TestDriver, by: &str, names: &[&str]) -> Result<()> {
+    let want = names
+        .iter()
+        .map(|name| name.to_string())
+        .collect::<Vec<_>>();
+
+    driver
+        .wait_until(format!("{by} to be named {names:?}"), async || {
+            let mut seen = driver.find_all_texts(by).await?;
+            seen.sort();
+            let mut want = want.clone();
+            want.sort();
+            Ok(seen == want)
+        })
+        .await
+}
+
+/// **The desk goes out as a file and comes back in, added or replacing.**
+///
+/// Export from the settings window's File menu offers a switch per part of the
+/// desk, all on, and saves the chosen parts as `desk.json`. Importing that file
+/// offers only the parts it holds. Add makes a second desk beside the first,
+/// every clashing name numbered; Replace with the same file puts the desk back
+/// to what it was. A newer file and one that is not a desk file are each
+/// refused with a one-line card, and change nothing.
+#[tracing::instrument(skip_all)]
+pub async fn the_desk_round_trips_through_a_json_file(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PORTS: [&str; 5] = ["Ch 1", "Ch 2", "Ch 3", "Ch 4", "main"];
+
+    driver.wait_page("page-mix").await?;
+    wait_names(driver, PORT_NAMES, &PORTS).await?;
+    wait_names(driver, BUS_NAMES, &["main"]).await?;
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+
+    file_command(driver, EXPORT).await?;
+    driver.wait_count(EXPORT_DIALOG, 1).await?;
+    ensure!(
+        driver.find_one_by(EXPORT_SETTINGS).await?.pressed().await?,
+        "every part starts chosen"
+    );
+    driver.find_one_by(EXPORT_SETTINGS).await?.click().await?;
+    driver.snapshot("desk-export").await?;
+    driver.find_one_by(EXPORT_SAVE).await?.click().await?;
+    driver.wait_count(EXPORT_DIALOG, 0).await?;
+
+    let saved = driver.downloads().join("desk.json");
+    driver
+        .wait_until("the desk file to be saved", async || {
+            Ok(saved.is_file() && std::fs::metadata(&saved)?.len() > 0)
+        })
+        .await?;
+
+    let exported: serde_json::Value = serde_json::from_slice(&std::fs::read(&saved)?)?;
+    ensure!(
+        exported["format"] == "livemix-desk" && exported["version"] == 1,
+        "the file does not say what it is: {exported}"
+    );
+    ensure!(
+        exported.get("settings").is_none(),
+        "a part switched off was written: {exported}"
+    );
+    let ports = exported["strips"]["ports"]
+        .as_array()
+        .context("the strips")?;
+    ensure!(ports.len() == PORTS.len(), "{exported}");
+
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("desk.json");
+    std::fs::write(&file, serde_json::to_vec(&exported)?)?;
+
+    choose(driver, &file).await?;
+    driver.wait_count(IMPORT_STRIPS, 1).await?;
+    driver.wait_count(IMPORT_BUSES, 1).await?;
+    driver.wait_count(IMPORT_SETTINGS, 0).await?;
+    driver.snapshot("desk-import").await?;
+    driver.find_one_by(IMPORT_ADD).await?.click().await?;
+    driver.wait_count(IMPORT_DIALOG, 0).await?;
+
+    wait_names(
+        driver,
+        PORT_NAMES,
+        &[
+            "Ch 1", "Ch 2", "Ch 3", "Ch 4", "main", "Ch 1 2", "Ch 2 2", "Ch 3 2", "Ch 4 2",
+            "main 2",
+        ],
+    )
+    .await?;
+    wait_names(driver, BUS_NAMES, &["main", "main 2"]).await?;
+
+    choose(driver, &file).await?;
+    driver.find_one_by(IMPORT_PLUGINS).await?.click().await?;
+    driver.find_one_by(IMPORT_REPLACE).await?.click().await?;
+    driver.wait_count(IMPORT_DIALOG, 0).await?;
+
+    wait_names(driver, PORT_NAMES, &PORTS).await?;
+    wait_names(driver, BUS_NAMES, &["main"]).await?;
+
+    let mut newer = exported.clone();
+    newer["version"] = serde_json::json!(99);
+    let newer_file = dir.path().join("from the future.json");
+    std::fs::write(&newer_file, serde_json::to_vec(&newer)?)?;
+
+    choose(driver, &newer_file).await?;
+    driver.wait_count(IMPORT_ERROR, 1).await?;
+    let said = driver.find_one_by(IMPORT_ERROR).await?.text().await?;
+    ensure!(said.contains("newer livemix"), "{said:?}");
+    driver.wait_count(IMPORT_ADD, 0).await?;
+    driver.snapshot("desk-import-newer").await?;
+
+    let malformed = dir.path().join("notes.json");
+    std::fs::write(&malformed, "not a desk at all")?;
+    driver.find_one_by(IMPORT_AGAIN).await?.click().await?;
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&malformed.display().to_string())
+        .await?;
+    driver
+        .wait_until("the malformed file to be refused", async || {
+            let texts = driver.find_all_texts(IMPORT_ERROR).await?;
+            Ok(texts.iter().any(|text| text.contains("not a desk file")))
+        })
+        .await?;
+
+    let names = driver
+        .find_all_texts(PORT_NAMES)
+        .await?
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    ensure!(
+        names == PORTS.iter().map(|name| name.to_string()).collect(),
+        "a refused file changed the desk: {names:?}"
+    );
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    Ok(())
+}

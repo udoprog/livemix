@@ -6800,6 +6800,98 @@ impl Global {
     }
 
     /// Ask for whatever the server has logged since `after`.
+    /// Ask the desk to write the chosen sections out as a desk file.
+    pub(crate) fn export_desk(
+        &self,
+        sections: Vec<api::DeskSection>,
+        on_exported: Callback<Option<String>>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::ExportDeskRequest { sections })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::ExportDeskResponse>()) {
+                            Ok(response) => on_exported
+                                .emit((!response.json.is_empty()).then_some(response.json)),
+                            Err(error) => {
+                                on_exported.emit(None);
+                                state.errors.emit(Error::new(Message::ExportingDesk, error));
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// Ask the desk to bring the chosen sections of a desk file in, answering
+    /// with why it refused the file, if it did.
+    pub(crate) fn import_desk(
+        &self,
+        json: String,
+        sections: Vec<api::DeskSection>,
+        mode: api::DeskImportMode,
+        on_imported: Callback<Option<api::DeskImportRefusal>>,
+    ) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::ImportDeskRequest {
+                    json,
+                    sections,
+                    mode,
+                })
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::ImportDeskResponse>()) {
+                            Ok(response) => on_imported.emit(response.refused),
+                            Err(error) => {
+                                on_imported.emit(Some(api::DeskImportRefusal::Malformed));
+                                state.errors.emit(Error::new(Message::ImportingDesk, error));
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Ask the desk for the folders inside `folder` on its own machine.
     pub(crate) fn list_folders(
         &self,

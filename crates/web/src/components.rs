@@ -160,6 +160,9 @@ pub(crate) use self::dialog::Dialog;
 mod folder_picker;
 pub(crate) use self::folder_picker::FolderPicker;
 
+mod desk_file;
+pub(crate) use self::desk_file::{ExportDesk, ImportDesk};
+
 mod plugin_picker;
 pub(crate) use self::plugin_picker::{PluginPicker, plugin_icon};
 

@@ -3,6 +3,7 @@ mod buses;
 mod chain;
 mod chrome;
 mod defaults;
+mod desk_file;
 mod dsp;
 mod dynamics;
 mod eq;
@@ -50,6 +51,9 @@ e2e::harness! {
     },
     defaults::{
         a_fresh_livemix_comes_up_as_a_desk(desk),
+    },
+    desk_file::{
+        the_desk_round_trips_through_a_json_file(desk),
     },
     dynamics::{
         a_plugins_meters_stand_together_beside_its_curve,
