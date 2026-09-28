@@ -84,8 +84,8 @@
         border-radius: $border-radius-lg;
         box-shadow:
             0 0 0 $ring-width $window-edge-color,
-            0 10px 30px rgba(0, 0, 0, 0.5),
-            0 2px 6px rgba(0, 0, 0, 0.3);
+            $popover-shadow,
+            $popover-shadow-near;
         overflow: hidden;
     }
 
@@ -173,9 +173,9 @@
 .window-title.center {
     align-items: stretch;
     gap: $bar-gap;
-    min-height: 34px;
+    min-height: $heading-row-height;
     padding: 0 $window-gutter;
-    font-size: $text-bar;
+    font-size: $font-size-menu;
     font-weight: 500;
     user-select: none;
     cursor: grab;
@@ -234,8 +234,8 @@
 
     @include pressable;
 
-    width: 28px;
-    height: 28px;
+    width: $menu-row-height;
+    height: $menu-row-height;
 
     icon {
         height: 15px;
@@ -326,7 +326,7 @@ $resize-cursors: (
 
     .related-button {
         width: auto;
-        height: 28px;
+        height: $menu-row-height;
         min-width: 0;
         padding-inline: $window-inset;
         border-radius: $border-radius-md;

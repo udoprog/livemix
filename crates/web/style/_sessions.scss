@@ -16,7 +16,7 @@
     align-items: center;
     gap: $padding;
     max-width: 14em;
-    height: 26px;
+    height: $row-press-height;
 
     padding: 0 ($padding + $padding-xs);
     border: 0;
@@ -37,7 +37,7 @@
     }
 
     .session-people {
-        font-size: 12px;
+        font-size: $font-size-detail;
         color: $hint-color;
         opacity: 1;
     }

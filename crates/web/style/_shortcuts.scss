@@ -54,7 +54,7 @@ kbd.key,
     border-radius: $border-radius-md;
     color: $text-color;
     font-family: $font-stack;
-    font-size: 11px;
+    font-size: $font-size-caption;
     font-weight: 500;
 }
 
@@ -87,7 +87,7 @@ kbd.key {
 .chord-on,
 .chord-or {
     color: $hint-color;
-    font-size: 11px;
+    font-size: $font-size-caption;
 }
 
 .chord-on {

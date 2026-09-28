@@ -12,7 +12,7 @@
 }
 
 .player-identity { display: flex; align-items: center; gap: $padding-sm; @include inset; }
-.player-title { display: grid; gap: $padding-sm; flex: 1; min-width: 0; }
+.player-title { display: grid; gap: $padding-sm; flex: 1; min-width: 0; font-size: $font-size-subject; }
 .player-empty { display: grid; justify-items: center; text-align: center; gap: $padding-lg; padding: 2rem $padding; @include empty-note; }
 .player-empty > icon { width: 2rem; height: 2rem; color: $primary-color; }
 .player-empty p { margin: 0; }
@@ -51,8 +51,8 @@
 .btn.player-error-retry {
     flex: none;
     gap: $padding;
-    height: 28px;
-    min-height: 28px;
+    height: $menu-row-height;
+    min-height: $menu-row-height;
     padding: 0 $padding-lg;
     font-size: $font-size-menu;
 }
@@ -116,7 +116,7 @@
     grid-column: 1 / -1;
     grid-template-columns: subgrid;
     align-items: center;
-    min-height: 36px;
+    min-height: $browse-row-height;
     border-radius: $border-radius-lg;
 
     &:hover { background: theme.alpha($raised-color, 60%); }
@@ -188,8 +188,8 @@
 
     grid-column: 4;
     justify-content: center;
-    width: 24px;
-    height: 24px;
+    width: $bar-control;
+    height: $bar-control;
     margin-inline-end: $padding-sm;
     opacity: 0;
 

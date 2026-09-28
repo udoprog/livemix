@@ -17,7 +17,7 @@
 
 .dsp-timing-share {
     font-variant-numeric: tabular-nums;
-    font-size: $text-detail;
+    font-size: $font-size-caption;
 }
 
 .dsp-bar {
@@ -194,7 +194,7 @@
 
 .dsp-legend {
     gap: $padding-sm $padding;
-    font-size: $text-detail;
+    font-size: $font-size-caption;
     color: $hint-color;
 }
 
@@ -215,7 +215,7 @@ icon.expander-action-icon {
 
 .toolbar-count {
     min-width: 3ch;
-    font-size: $text-detail;
+    font-size: $font-size-form;
     font-variant-numeric: tabular-nums;
     font-weight: 500;
 }

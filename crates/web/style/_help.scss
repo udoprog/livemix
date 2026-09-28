@@ -116,7 +116,7 @@ help-overlay {
 }
 
 help-body {
-    font-size: $text-detail;
+    font-size: $text-sm;
 
     display: block;
     flex: 1 1 auto;
@@ -147,7 +147,7 @@ help-body {
     }
 
     h4 {
-        font-size: $text-base;
+        font-size: inherit;
         font-weight: bold;
     }
 

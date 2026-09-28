@@ -199,7 +199,7 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
 - **Short sets of choices:** `choice-track(child)`, a recessed
   `$sunken-color` track holding transparent options, with `soft-lit` on the
   chosen one. Used for Capture, the audio backend, the port and routing filters.
-- **Mute, solo and arm rows:** `press-row($fill)`, separate 28px blocks with a
+- **Mute, solo and arm rows:** `press-row($fill)`, separate `$menu-row-height` blocks with a
   small gap and small letters. Strips pass `$fill: true` to share their width.
 - **Section headings and menu labels:** `section-label` (small caps in the hint
   colour). A hairline above a heading separates sections; no underline.
@@ -213,8 +213,22 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
   right-aligned, with a faint divider.
 - **On/off settings** in a narrow form keep the switch on the label's line.
 - **Text sizes:** forms `$font-size-form`, menus and list rows
-  `$font-size-menu`, details and hints `$font-size-detail`, a single leading
-  figure `$font-size-headline`.
+  `$font-size-menu`, details and hints `$font-size-detail`, small labels and
+  key chips `$font-size-caption`, counts and picker entries `$font-size-tiny`,
+  a group title `$font-size-title`, the name of what a window shows
+  `$font-size-subject`, a single leading figure `$font-size-headline`. A size
+  is fixed, never a fraction of its parent's; the `em` tokens (`$text-sm`,
+  `$text-lg`, `$text-xl`) are for help prose and headings.
+- **Control heights** come from the scale in `_variables.scss`, never a
+  literal: `$compact-press-height` (22px) for grips and lane presses,
+  `$bar-control` (24px) for toolbar and path presses, `$row-press-height`
+  (26px) for presses inside a row, `$menu-row-height` (28px) for menu rows,
+  press rows and error actions, `$soft-control-height` (30px) for soft fields
+  and joined controls, `$input-height` (32px) for the plain `.btn`, `Toggle`,
+  `Block` and `.input-text`, `$heading-row-height` (34px) for window titles
+  and folder toggles, and `$browse-row-height` (36px) for browsing rows. The
+  plain controls stay at 32px; inside a form or a joined control they take
+  the 30px soft height.
 - **Quiet by default** where things are browsed: a browsing list's row
   actions are icon-only and transparent until hovered, a folder's own buttons
   appear on hover, and destructive text actions turn red only on hover. A

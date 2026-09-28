@@ -7,7 +7,7 @@
 .folder-heading {
     display: flex;
     align-items: center;
-    min-height: 32px;
+    min-height: $input-height;
     border-radius: $border-radius-lg;
     padding-inline-end: $padding-sm;
 
@@ -21,9 +21,9 @@
         transition: opacity $transition-fast;
 
         > .btn {
-            width: 26px;
-            height: 26px;
-            min-height: 26px;
+            width: $row-press-height;
+            height: $row-press-height;
+            min-height: $row-press-height;
             padding: 0;
             border-radius: $border-radius-lg;
             background: transparent;
@@ -52,7 +52,7 @@
     flex: 1;
     gap: $padding-lg + $padding-xs;
     padding: 0 ($padding + $padding-xs) 0 $padding-lg;
-    min-height: 34px;
+    min-height: $heading-row-height;
     background: transparent;
     border: 0;
     color: $text-color;
@@ -69,7 +69,7 @@
 }
 
 .folder-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.folder-count { color: $hint-color; font-size: 12px; font-variant-numeric: tabular-nums; }
+.folder-count { color: $hint-color; font-size: $font-size-detail; font-variant-numeric: tabular-nums; }
 .folder-toggle > .folder-busy { --icon-color: #{$hint-color}; width: 0.9rem; height: 0.9rem; }
 .folder-add { color: $hint-color; }
 .folder.selected > .folder-heading { background: theme.alpha($primary-color, 10%); }
@@ -120,8 +120,8 @@
 
 .btn.explorer-path-part {
     flex: 0 0 auto;
-    height: 24px;
-    min-height: 24px;
+    height: $bar-control;
+    min-height: $bar-control;
     padding: 0 $padding;
     border-radius: $border-radius-lg;
     background: transparent;
@@ -201,14 +201,14 @@
     background: color-mix(in srgb, var(--overlay-raised-color) 75%, #{$background-color});
     box-shadow:
         0 0 0 $ring-width color-mix(in srgb, #{$border-color} 60%, #fff 8%),
-        0 10px 30px rgba(0, 0, 0, 0.5);
+        $popover-shadow;
     font-size: $font-size-menu;
 }
 .explorer-matches > .btn {
     width: 100%;
     min-width: 0;
     height: auto;
-    min-height: 28px;
+    min-height: $menu-row-height;
     padding: $padding-sm ($padding + $padding-xs);
     border-radius: $border-radius-md;
     background: transparent;
@@ -225,7 +225,7 @@
 }
 .explorer-matches > .btn.explorer-match { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: $padding-xs $padding-lg; width: 100%; text-align: start; }
 .explorer-match-name { font-weight: 500; }
-.explorer-match-path, .explorer-search-empty { color: $hint-color; font-size: 12px; }
+.explorer-match-path, .explorer-search-empty { color: $hint-color; font-size: $font-size-detail; }
 .explorer-search-empty { margin: 0; padding: $padding-sm; @include empty-note; }
 @media (max-width: 30rem) { .explorer-nav { flex-wrap: wrap; } .explorer-search { width: 100%; } }
 
@@ -334,8 +334,8 @@ menu.page-menu.folder-picker-places {
     }
 
     .btn.btn-danger {
-        height: 28px;
-        min-height: 28px;
+        height: $menu-row-height;
+        min-height: $menu-row-height;
         gap: $padding;
         padding: 0 $padding-lg;
         border-radius: $border-radius-lg;

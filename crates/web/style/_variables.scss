@@ -84,6 +84,9 @@ $shadow-color: var(--shadow-color);
 $shadow-contact-color: var(--shadow-contact-color);
 
 $lit-edge-color: var(--lit-edge-color);
+$lift-shadow: 0 12px 28px $shadow-color;
+$popover-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+$popover-shadow-near: 0 2px 6px rgba(0, 0, 0, 0.3);
 $window-chrome-color: color-mix(in srgb, #{$raised-color} 45%, #{$background-color});
 $window-edge-color: color-mix(in srgb, #{$border-color} 85%, #fff 8%);
 
@@ -124,28 +127,32 @@ $attention-floor: 0.65;
 $font-stack: 'Inter', system-ui, sans-serif;
 
 $font-size: 18px;
-$font-size-sm: 12px;
-$font-size-xs: 8px;
 
 $line-height: 1.4;
 $line-height-heading: 1.2;
 $line-height-prose: 1.55;
 
-$text-detail: 0.8em;
-$text-row: 0.9em;
-$text-base: 1em;
+$text-sm: 0.8em;
 $text-lg: 1.25em;
 $text-xl: 1.6em;
+$font-size-tiny: 10.5px;
+$font-size-caption: 11px;
 $font-size-detail: 12px;
 $font-size-menu: 13px;
+$font-size-title: 13.5px;
 $font-size-form: 14px;
+$font-size-subject: 16px;
 $font-size-headline: 18px;
-$text-bar: $font-size-menu;
 $monospace-font: 'Fira Code', monospace;
 
 
-$input-height: 32px;
+$compact-press-height: 22px;
+$row-press-height: 26px;
+$menu-row-height: 28px;
 $soft-control-height: 30px;
+$input-height: 32px;
+$heading-row-height: 34px;
+$browse-row-height: 36px;
 $title-height: 32px;
 $bar-control: 24px;
 $bar-gap: $padding-xs;
@@ -196,6 +203,13 @@ $strip-unit: 32px;
 $strip-width: $strip-unit * 2;
 $group-title-width-max: 12rem;
 $tracks-head-width: 16rem;
+
+$eq-handle-size: 28px;
+$typed-field-height: $row-press-height;
+
+$switch-track-width: 30px;
+$switch-track-height: 18px;
+$switch-knob: 12px;
 
 $fader-height: 400px;
 $fader-height-min: 64px;

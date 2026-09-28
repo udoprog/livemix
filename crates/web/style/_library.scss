@@ -92,13 +92,13 @@
     display: flex;
     align-items: center;
     gap: $padding + $padding-xs;
-    min-height: 36px;
+    min-height: $browse-row-height;
     padding: 0 $window-inset;
 
     > .btn {
-        width: 26px;
-        height: 26px;
-        min-height: 26px;
+        width: $row-press-height;
+        height: $row-press-height;
+        min-height: $row-press-height;
         padding: 0;
         border-radius: $border-radius-lg;
         background: transparent;
@@ -122,7 +122,7 @@
     }
 
     > .btn.library-play {
-        flex: 0 0 26px;
+        flex: 0 0 $row-press-height;
         border-radius: 50%;
         background: $raised-color;
 
@@ -137,7 +137,7 @@
 
 .library-recording-playback { align-self: stretch; gap: $padding; padding: 0 $padding-sm; }
 .library-recording-name { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.library-duration { font-variant-numeric: tabular-nums; color: $hint-color; font-size: 12px; }
+.library-duration { font-variant-numeric: tabular-nums; color: $hint-color; font-size: $font-size-detail; }
 .library-recording-playback[draggable=true] { cursor: grab; }
 .library-pane {
     display: flex;
@@ -171,7 +171,7 @@
 }
 .library-pane-name { font-size: $font-size-menu; font-weight: 600; overflow-wrap: anywhere; }
 .library-pane-empty { margin: 0; @include empty-note; }
-.library-card-meta, .library-card-usage { color: $hint-color; font-size: 12px; line-height: $line-height-prose; overflow-wrap: anywhere; }
+.library-card-meta, .library-card-usage { color: $hint-color; font-size: $font-size-detail; line-height: $line-height-prose; overflow-wrap: anywhere; }
 .library-relink { display: grid; gap: $padding; }
 .library-relink-field { display: grid; gap: $padding-sm; min-width: 0; }
 .library-relink-field > span { color: $hint-color; font-size: $font-size-detail; }
@@ -214,7 +214,7 @@
     .status-label {
         padding: 1px ($padding + $padding-xs);
         border-radius: 10px;
-        font-size: 11px;
+        font-size: $font-size-caption;
         font-weight: 500;
 
         &.success { background: theme.alpha($success-color, 14%); }
@@ -223,7 +223,7 @@
     }
 }
 .library-history-entry + .library-history-entry { box-shadow: inset 0 $ring-width 0 0 theme.alpha($border-color, 60%); }
-.library-history-time, .library-history-detail { color: $hint-color; font-size: 12px; }
+.library-history-time, .library-history-detail { color: $hint-color; font-size: $font-size-detail; }
 .library-history-time { font-variant-numeric: tabular-nums; }
 .library-history-action { color: $text-color; font-weight: 500; }
 .library-history-detail { grid-column: 2 / -1; line-height: $line-height-prose; overflow-wrap: anywhere; max-height: 6rem; overflow-y: auto; }
@@ -307,21 +307,21 @@
 
 .library-activity-text { gap: 2px; }
 .library-activity-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: $font-size-menu; font-weight: 500; }
-.library-activity-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: $hint-color; font-size: 12px; }
-.library-activity-reason { flex: 0 0 auto; color: $danger-color; font-size: 12px; white-space: normal; }
+.library-activity-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: $hint-color; font-size: $font-size-detail; }
+.library-activity-reason { flex: 0 0 auto; color: $danger-color; font-size: $font-size-detail; white-space: normal; }
 
 .library-removed { display: flex; flex-direction: column; gap: $padding-sm; min-width: 0; font-size: $font-size-menu; }
 .library-removed-heading {
     display: flex;
     align-items: center;
     gap: $padding + $padding-xs;
-    min-height: 36px;
+    min-height: $browse-row-height;
     padding: 0 $padding-sm 0 $window-inset;
 
     > .btn {
-        width: 26px;
-        height: 26px;
-        min-height: 26px;
+        width: $row-press-height;
+        height: $row-press-height;
+        min-height: $row-press-height;
         padding: 0;
         border-radius: $border-radius-lg;
         background: transparent;
@@ -354,15 +354,15 @@
 }
 .library-removed-glyph { --icon-color: #{$hint-color}; width: 15px; height: 15px; flex-shrink: 0; }
 .library-removed-title { flex: 1; min-width: 0; font-weight: 600; }
-.library-removed-hint { margin: 0; padding: 0 $padding-lg $padding-sm; color: $hint-color; font-size: 12px; line-height: $line-height-prose; }
-.library-removed > .folder-empty { padding: $padding-lg; font-size: 12px; }
+.library-removed-hint { margin: 0; padding: 0 $padding-lg $padding-sm; color: $hint-color; font-size: $font-size-detail; line-height: $line-height-prose; }
+.library-removed > .folder-empty { padding: $padding-lg; font-size: $font-size-detail; }
 .library-removed-list { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .library-removed-row {
     display: flex;
     align-items: center;
     gap: $padding-sm;
     min-width: 0;
-    min-height: 36px;
+    min-height: $browse-row-height;
     padding: 0 $padding-sm 0 $padding-lg;
     border-radius: $border-radius-xl;
 
@@ -382,5 +382,5 @@
     text-align: start;
     cursor: pointer;
 }
-.library-removed-meta { color: $hint-color; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.library-removed-meta { color: $hint-color; font-size: $font-size-detail; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .library-removed-missing { color: $warning-color; }

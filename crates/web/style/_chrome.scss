@@ -63,7 +63,7 @@
 
     @include ring(theme.fade($border-color, 40%));
 
-    font-size: $text-detail;
+    font-size: $font-size-form;
 }
 
 .filter-bar-line {
@@ -93,8 +93,8 @@
 }
 
 .btn.filter-bar-clear {
-    height: 28px;
-    min-height: 28px;
+    height: $menu-row-height;
+    min-height: $menu-row-height;
     padding: 0 $padding;
     border-radius: $border-radius-lg;
     background: transparent;
@@ -112,7 +112,7 @@
     padding: 0 $padding-sm;
     border-radius: $border-radius-sm;
 
-    font-size: $text-base;
+    font-size: inherit;
     font-weight: bold;
 
     @include truncate;

@@ -317,8 +317,8 @@ fader-thumb {
 
 .btn.error-card-action {
     flex: none;
-    height: 28px;
-    min-height: 28px;
+    height: $menu-row-height;
+    min-height: $menu-row-height;
     padding: 0 $padding-lg;
     font-size: $font-size-menu;
 }

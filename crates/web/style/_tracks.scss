@@ -43,7 +43,7 @@
         box-shadow: none;
         color: $hint-color;
         font-family: $font-stack;
-        font-size: $text-detail;
+        font-size: $font-size-form;
         font-weight: 500;
     }
 }
@@ -249,7 +249,7 @@
 
     .rotary,
     .rotary * {
-        font-size: 11px;
+        font-size: $font-size-caption;
     }
 
     button,
@@ -315,8 +315,8 @@
 .btn.lane-silent {
     flex: none;
     gap: $text-gap-sm;
-    height: 22px;
-    min-height: 22px;
+    height: $compact-press-height;
+    min-height: $compact-press-height;
     padding: 0 $padding-xs;
     color: $warning-color;
     font-size: $font-size-detail;
@@ -344,7 +344,7 @@
     margin: 0;
     padding: 0;
     font-weight: 600;
-    font-size: 14px;
+    font-size: $font-size-form;
     font-family: inherit;
     min-width: 0;
     color: inherit;
@@ -429,7 +429,7 @@
     padding: 0;
     border-radius: $border-radius;
     gap: $padding;
-    font-size: 13px;
+    font-size: $font-size-menu;
 
     icon {
         height: 14px;
@@ -806,6 +806,7 @@ $velocity-lane: clamp(20px, 30%, 48px);
     white-space: nowrap;
     text-overflow: ellipsis;
     color: $hint-color;
+    font-size: $font-size-subject;
 }
 
 .tracks-keys {

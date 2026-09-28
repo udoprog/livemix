@@ -36,8 +36,8 @@ menu {
     border-radius: $border-radius-lg;
     box-shadow:
         0 0 0 $ring-width color-mix(in srgb, #{$border-color} 60%, #fff 8%),
-        0 10px 30px rgba(0, 0, 0, 0.5),
-        0 2px 6px rgba(0, 0, 0, 0.3);
+        $popover-shadow,
+        $popover-shadow-near;
 
     > :last-child {
         margin-bottom: $padding-xs;
@@ -54,7 +54,7 @@ menu {
 
     > button.value-select {
         width: 100%;
-        height: 30px;
+        height: $soft-control-height;
         margin-top: $padding-xs;
         padding: 0 ($padding + $padding-xs);
         gap: $padding + $padding-xs;
@@ -63,7 +63,7 @@ menu {
 
     .rotary,
     .rotary * {
-        font-size: 11px;
+        font-size: $font-size-caption;
     }
 }
 
@@ -166,7 +166,7 @@ menu-group.segmented {
 
     > block {
         flex: 1 1 0;
-        min-height: 28px;
+        min-height: $menu-row-height;
         border-radius: $border-radius-md;
 
         &:not(.active) {
@@ -224,7 +224,7 @@ menu-note {
     display: block;
     padding: $padding-xs $padding;
     color: $hint-color;
-    font-size: $text-row;
+    font-size: $font-size-detail;
     line-height: $line-height-prose;
 }
 
@@ -251,7 +251,7 @@ menu-item {
     min-width: 0;
 
     padding: 0 ($padding + $padding-xs);
-    min-height: 28px;
+    min-height: $menu-row-height;
     border-radius: $border-radius-md;
     color: $text-color;
     text-align: left;
@@ -319,7 +319,7 @@ menu-hint {
     margin-left: auto;
     padding-left: $text-gap;
     color: $hint-color;
-    font-size: $text-row;
+    font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;
 }
 
@@ -357,7 +357,7 @@ data {
     min-width: 0;
     @include truncate;
     font-family: $monospace-font;
-    font-size: $text-row;
+    font-size: $font-size-detail;
     color: $light-text-color;
     user-select: text;
     cursor: text;
@@ -373,7 +373,7 @@ bullet {
     border-radius: $border-radius;
     background: $raised-color;
     color: $light-text-color;
-    font-size: $text-detail;
+    font-size: $font-size-tiny;
     font-variant-numeric: tabular-nums;
     cursor: help;
 
@@ -443,7 +443,7 @@ menu > .segmented-table {
 
 menu toggle.segmented-row {
     column-gap: $padding-lg + $padding-xs;
-    min-height: 28px;
+    min-height: $menu-row-height;
     padding: 0 ($padding + $padding-xs);
     border-radius: $border-radius-md;
     background: transparent;
@@ -464,7 +464,7 @@ menu toggle.segmented-row {
         padding: 0;
         border: 0;
         color: $hint-color;
-        font-size: 12px;
+        font-size: $font-size-detail;
     }
 
     &.active .choice-lead {
@@ -481,7 +481,7 @@ menu .address-custom {
 
     > toggle {
         justify-content: flex-start;
-        min-height: 28px;
+        min-height: $menu-row-height;
         padding: 0 ($padding + $padding-xs);
         border-radius: $border-radius-md;
         background: transparent;
@@ -500,8 +500,8 @@ menu .address-custom {
     }
 
     > .input-text {
-        height: 28px;
-        min-height: 28px;
+        height: $menu-row-height;
+        min-height: $menu-row-height;
         border-radius: $border-radius-md;
         background: $raised-color;
         box-shadow: none;

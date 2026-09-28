@@ -72,7 +72,7 @@ strip {
 
     position: relative;
 
-    font-size: $font-size-sm;
+    font-size: $font-size-detail;
     border-radius: $border-radius;
 
     width: calc(var(--strip-units, 2) * #{$strip-unit});
@@ -99,7 +99,7 @@ strip {
         display: inline-block;
         flex: none;
         white-space: nowrap;
-        font-size: 13px;
+        font-size: $font-size-menu;
         font-weight: 500;
 
         --drift-x: min(0px, calc(var(--strip-units, 2) * #{$strip-unit} - #{$padding * 2} - 100%));
@@ -220,7 +220,7 @@ strip {
         width: auto;
         contain: inline-size;
 
-        font-size: 13.5px;
+        font-size: $font-size-title;
         font-weight: 600;
         font-variant-caps: all-small-caps;
         letter-spacing: 0.06em;

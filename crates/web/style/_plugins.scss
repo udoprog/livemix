@@ -3,9 +3,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-$eq-handle-size: 28px;
-$typed-field-height: 26px;
-
 .plugin-window {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -58,13 +55,13 @@ $typed-field-height: 26px;
 }
 
 .plugin-pick {
-    font-size: $text-detail;
+    font-size: $font-size-tiny;
 }
 
 .plugin-editor {
     min-height: 0;
     overflow: auto;
-    font-size: $text-detail;
+    font-size: $font-size-form;
     container: plugin-editor / inline-size;
 }
 
@@ -87,7 +84,7 @@ $typed-field-height: 26px;
     justify-items: center;
     margin-left: $field-width-sm;
     color: $hint-color;
-    font-size: $text-detail;
+    font-size: $font-size-caption;
 }
 
 .plugin-chain-head {
@@ -188,7 +185,7 @@ $typed-field-height: 26px;
 }
 
 .chip.plugin-param-gate {
-    font-size: $text-base;
+    font-size: inherit;
 }
 
 .eq-sections {

@@ -3,7 +3,7 @@
 @use 'mixins' as *;
 
 .matrix {
-    font-size: $font-size-sm;
+    font-size: $font-size-detail;
     display: grid;
 
     width: max-content;
@@ -26,7 +26,7 @@
     min-width: 3em;
 
     color: $hint-color;
-    font-size: 12px;
+    font-size: $font-size-detail;
     font-weight: 600;
     white-space: nowrap;
     user-select: none;
@@ -35,7 +35,7 @@
 .matrix-filter-set-name {
     padding-inline: $padding ($padding + $padding-xs);
     color: $hint-color;
-    font-size: 12px;
+    font-size: $font-size-detail;
     font-weight: 600;
     white-space: nowrap;
     user-select: none;

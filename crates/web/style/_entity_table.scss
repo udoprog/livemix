@@ -170,7 +170,7 @@ toggle.controller-name-press.midi-group-name {
 .joined-grip {
     @include row-action;
 
-    width: 22px;
+    width: $compact-press-height;
     justify-content: center;
     border-radius: $border-radius-lg;
     background: $raised-color;

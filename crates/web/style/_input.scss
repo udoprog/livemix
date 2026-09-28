@@ -183,7 +183,7 @@ input[type='range']::-moz-range-thumb {
 .input-unit-mark {
     flex: 0 0 auto;
     color: $hint-color;
-    font-size: 12px;
+    font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;
 }
 
@@ -508,7 +508,7 @@ input[type='range']::-moz-range-thumb {
     max-width: min(#{$popover-max-width}, var(--pop-max-width, calc(100vw - #{$padding-xl})));
     padding: $padding $padding-lg;
 
-    font-size: $font-size-sm;
+    font-size: $font-size-detail;
     font-weight: normal;
     color: $text-color;
 
@@ -644,7 +644,7 @@ inline-toggle {
         }
 
         .form-hint {
-            font-size: 11px;
+            font-size: $font-size-caption;
             letter-spacing: 0.04em;
         }
 
@@ -702,10 +702,6 @@ inline-toggle {
         color: $text-color;
     }
 }
-
-$switch-track-width: 30px;
-$switch-track-height: 18px;
-$switch-knob: 12px;
 
 .switch-track {
     position: relative;
@@ -899,7 +895,7 @@ toggle.segmented-row {
     background: color-mix(in srgb, var(--overlay-raised-color) 75%, #{$background-color});
     box-shadow:
         0 0 0 $ring-width color-mix(in srgb, #{$border-color} 60%, #fff 8%),
-        0 10px 30px rgba(0, 0, 0, 0.5);
+        $popover-shadow;
     font-size: $font-size-menu;
 }
 
@@ -907,7 +903,7 @@ toggle.segmented-row {
     display: flex;
     align-items: center;
     gap: $padding-lg;
-    min-height: 28px;
+    min-height: $menu-row-height;
     padding: 0 $padding;
     border: 0;
     border-radius: $border-radius;

@@ -20,7 +20,7 @@
     border-bottom-right-radius: 0;
     color: $text-color;
     font-family: $monospace-font;
-    font-size: 12px;
+    font-size: $font-size-detail;
     overflow-wrap: anywhere;
 }
 
@@ -41,7 +41,7 @@
     border-radius: 0;
     color: $text-color;
     font-family: $monospace-font;
-    font-size: 12px;
+    font-size: $font-size-detail;
 }
 
 .raw-field.raw-area {
