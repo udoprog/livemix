@@ -430,8 +430,8 @@ $variants: (
     @include colorize($color);
 
     @if $hover {
-        &:not(.disabled):not(.active):hover {
-            background-color: $raised-high-color !important;
+        &:not(.disabled):where(:not(.active)):hover {
+            background-color: $raised-high-color;
         }
     }
 
@@ -457,8 +457,8 @@ $variants: (
         background-color: $block-lit-color;
     }
 
-    &:not(.disabled):not(.active):not([aria-pressed='true']):hover {
-        background-color: $raised-high-color !important;
+    &:where(:not(.disabled, .active, [aria-pressed='true'])):hover {
+        background-color: $raised-high-color;
     }
 
     border-width: 0;
@@ -515,10 +515,6 @@ $variants: (
 
         --block-edge: transparent;
 
-        &:not(.disabled):hover {
-            background-color: $raised-color !important;
-        }
-
         &.active:not(.record) {
             color: theme.lift($primary-color, 30%);
             background-color: theme.alpha($primary-color, 22%);
@@ -526,6 +522,10 @@ $variants: (
 
         &.active.record {
             @include record-lit;
+        }
+
+        &:not(.disabled):hover {
+            background-color: $raised-color;
         }
     }
 }
@@ -724,7 +724,7 @@ $variants: (
         }
 
         &:not(.active):not(.unavailable):hover {
-            background-color: $raised-high-color !important;
+            background-color: $raised-high-color;
         }
 
         icon {

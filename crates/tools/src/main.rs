@@ -402,6 +402,7 @@ fn check_classes(root: &Path) -> Result<()> {
     let style = root.join(WEB_STYLE_DIR);
     let report = sweep::check_classes(&style, &root.join(WEB_SRC_DIR))?;
     let colours = sweep::check_colours(&style)?;
+    let importance = sweep::check_importance(&style)?;
 
     println!(
         "{} classes written, {} names accounted for by a rule or a generated list.",
@@ -437,18 +438,23 @@ fn check_classes(root: &Path) -> Result<()> {
         println!("{at}: {call} hands a custom property to a legacy call; use theme.alpha()");
     }
 
-    if !report.is_clean() || !colours.is_clean() {
+    for (declaration, at) in &importance.forced {
+        println!("{at}: {declaration} is !important outside the reduced-motion block");
+    }
+
+    if !report.is_clean() || !colours.is_clean() || !importance.is_clean() {
         bail!(
             "{} classes nothing accounts for, {} rules nothing writes, {} allowances \
              nothing needs, {} STYLED_ONLY entries no rule names, {} STYLED_ONLY entries \
-             now written directly, and {} legacy colour calls. Give one a rule or a \
+             now written directly, {} legacy colour calls and {} !important declarations. Give one a rule or a \
              writer, an entry on the allowance list with a reason, or delete it.",
             report.unaccounted.len(),
             report.dead.len(),
             report.unneeded.len(),
             report.unstyled.len(),
             report.now_written.len(),
-            colours.legacy.len()
+            colours.legacy.len(),
+            importance.forced.len()
         );
     }
 

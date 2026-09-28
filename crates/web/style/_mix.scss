@@ -172,15 +172,15 @@ strip {
             }
 
             &.under {
-                @include block-variant($success-color);
+                @include block-variant($success-color, $hover: true);
             }
 
             &.warn {
-                @include block-variant($warning-color);
+                @include block-variant($warning-color, $hover: true);
             }
 
             &.over {
-                @include block-variant($danger-color);
+                @include block-variant($danger-color, $hover: true);
             }
         }
 

@@ -333,12 +333,12 @@ $resize-cursors: (
         background: transparent;
         box-shadow: none;
 
-        &:hover {
-            background: $raised-high-color !important;
-        }
-
         &[aria-pressed='true'] {
             @include soft-lit;
+        }
+
+        &:hover {
+            background: $raised-high-color;
         }
     }
 

@@ -127,6 +127,10 @@
         background: $raised-color;
 
         --icon-color: #{$text-color};
+
+        &:not(.disabled):hover {
+            background: $raised-high-color;
+        }
     }
 }
 

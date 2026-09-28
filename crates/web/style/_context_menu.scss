@@ -176,7 +176,7 @@ menu-group.segmented {
         }
 
         &:not(.active):not(.disabled):hover {
-            background-color: $raised-high-color !important;
+            background-color: $raised-high-color;
         }
 
         @include control-min-width;
