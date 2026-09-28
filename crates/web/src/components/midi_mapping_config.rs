@@ -79,6 +79,7 @@ pub(crate) struct MidiMappingConfig {
     _configs: Listener<Change<api::ConfigKey>>,
     _ports: Listener<Change<api::PortId>>,
     _buses: Listener<Change<api::BusId>>,
+    _learn: Listener<()>,
     confirm_clear: bool,
     file_menu: bool,
     file_anchor: NodeRef,
@@ -108,6 +109,7 @@ impl Component for MidiMappingConfig {
         let _configs = global.on_config(link.callback(|_| Msg::Changed));
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
         let _buses = global.on_buses(link.callback(|_| Msg::Changed));
+        let _learn = global.on_midi_learn(link.callback(|_| Msg::Changed));
 
         Self {
             global,
@@ -119,6 +121,7 @@ impl Component for MidiMappingConfig {
             _configs,
             _ports,
             _buses,
+            _learn,
             confirm_clear: false,
             file_menu: false,
             file_anchor: NodeRef::default(),
