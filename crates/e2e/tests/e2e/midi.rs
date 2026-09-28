@@ -839,6 +839,9 @@ pub async fn a_mapping_is_told_what_to_listen_for(
     driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
     driver.wait_count(MIDI_CONFIG, 1).await?;
 
+    driver.wait_count(TRIGGER_MODE, 0).await?;
+    driver.wait_count(CHANNEL_AND_NUMBER, 1).await?;
+
     let channel = driver.find_one_by(TRIGGER_CHANNEL).await?;
     let before = channel.value().await?;
     ensure!(before == "1", "the seeded mapping read channel {before:?}");
@@ -1411,6 +1414,11 @@ async fn hit_level(driver: &TestDriver) -> Result<i32> {
 
 const TRIGGER_CHANNEL: &str = "[data-test='midi-trigger-channel']";
 const TRIGGER_NUMBER: &str = "[data-test='midi-trigger-number']";
+/// The protocol a mapping once picked for itself, which it now takes from its
+/// controller, and the one line channel and number share.
+const TRIGGER_MODE: &str = "[data-test='midi-trigger-mode']";
+const CHANNEL_AND_NUMBER: &str = "[data-test='setting-midi-config-channel-number'] \
+     [data-test='midi-trigger-channel'] + [data-test='midi-trigger-number']";
 
 /// **A control with nothing bound to it offers to learn and nothing else.**
 #[tracing::instrument(skip_all)]

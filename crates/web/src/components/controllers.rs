@@ -9,7 +9,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     ConfigTarget, Confirm, ControllerMenu, EntityTable, FilterBar, LineMeter, Meter, SampleSource,
-    Toggle, form,
+    Toggle, form, midi_mapping_config, midi_mappings,
 };
 use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
@@ -252,16 +252,31 @@ pub(crate) fn remove(global: &Global, id: ControllerId) {
     global.remove_config(Controller::key(id), Controller::SCOPE);
 }
 
-/// How this controller is read, and written on the way back.
+/// How this controller is read, and written on the way back. Its mappings
+/// follow it, each keeping the trigger it had in the other protocol.
 pub(crate) fn set_protocol(global: &Global, id: ControllerId, protocol: MidiProtocol) -> bool {
-    edit(global, id, |held| {
+    let changed = edit(global, id, |held| {
         if held.protocol == protocol {
             return false;
         }
 
         held.protocol = protocol;
         true
-    })
+    });
+
+    if changed {
+        for (binding, mapping) in midi_mappings::mappings(global) {
+            if mapping.controller != id {
+                continue;
+            }
+
+            midi_mappings::edit(global, binding, |m| {
+                m.trigger = midi_mapping_config::trigger_for(protocol, m.trigger);
+            });
+        }
+    }
+
+    changed
 }
 
 /// Whether it is told as well as heard, which is what makes it an output port
@@ -1293,6 +1308,84 @@ mod tests {
                 props: Props::new(),
             },
         );
+    }
+
+    /// **A mapping follows its controller's protocol**, and a round trip
+    /// through the other protocol loses neither form of its trigger. Another
+    /// controller's mapping is left alone.
+    #[test]
+    fn a_mapping_follows_its_controllers_protocol() {
+        let global = global();
+        let (ours, theirs) = (ControllerId::new(1), ControllerId::new(2));
+
+        for (id, order) in [(ours, 0), (theirs, 1)] {
+            let held = Controller {
+                order,
+                ..Controller::default()
+            };
+
+            global.set_config(
+                Controller::key(id),
+                held.encode().expect("a controller encodes"),
+                Controller::SCOPE,
+            );
+        }
+
+        let mapping = |controller| api::MidiMapping {
+            controller,
+            control: api::ControlAddress::Global {
+                control: api::GlobalControl::Play,
+            },
+            trigger: api::Trigger {
+                channel: 3,
+                controller: 9,
+                ..api::Trigger::default()
+            },
+            mode: api::MidiMode::default(),
+            takeover: api::Takeover::default(),
+            range: None,
+            enabled: true,
+        };
+
+        let store = |id: u64, held: api::MidiMapping| {
+            global.set_config(
+                api::MidiMapping::key(api::MidiBindingId::new(id)),
+                held.encode().expect("a mapping encodes"),
+                api::MidiMapping::SCOPE,
+            );
+        };
+
+        store(1, mapping(ours));
+        store(2, mapping(theirs));
+
+        let trigger = |id: u64| {
+            midi_mappings::mappings(&global)
+                .into_iter()
+                .find(|(held, _)| *held == api::MidiBindingId::new(id))
+                .map(|(_, mapping)| mapping.trigger)
+                .expect("the mapping is there")
+        };
+
+        assert!(set_protocol(&global, ours, MidiProtocol::Mcu));
+        assert!(trigger(1).mcu().is_some(), "the mapping stayed raw");
+        assert!(
+            trigger(2).mcu().is_none(),
+            "another controller's mapping moved"
+        );
+
+        let mcu = trigger(1).mcu();
+
+        assert!(set_protocol(&global, ours, MidiProtocol::Raw));
+        let back = trigger(1);
+        assert!(back.mcu().is_none());
+        assert_eq!(
+            (back.channel, back.controller),
+            (3, 9),
+            "the raw form was lost"
+        );
+
+        assert!(set_protocol(&global, ours, MidiProtocol::Mcu));
+        assert_eq!(trigger(1).mcu(), mcu, "the Mackie Control form was lost");
     }
 
     /// **A device the daemon keeps refusing shows on the controller's own

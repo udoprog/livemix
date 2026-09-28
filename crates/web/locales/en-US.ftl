@@ -2032,12 +2032,10 @@ address-group-effects = Effects
 address-field-strip = Strip
 address-field-control = Control
 address-field-hint = Enter a control address or choose a control from the list.
-midi-trigger-mode = Protocol
 # What a connection or a trigger speaks. Shared by the controllers page and
 # the mapping form, so one protocol is spelled one way.
 midi-protocol-raw = Raw MIDI
 midi-protocol-mcu = Mackie Control
-midi-trigger-mode-hint = Match a named Mackie Control message or raw MIDI. Switching preserves both configurations.
 midi-trigger-mcu-group = Section
 midi-trigger-mcu-group-hint = Hardware section containing the control.
 midi-trigger-mcu-kind = MCU control
@@ -2896,9 +2894,9 @@ midi-config-gone = This mapping has been removed.
 midi-config-listens = Trigger
 midi-config-controller = Controller
 midi-config-kind = Message
-midi-config-channel = Channel
-midi-config-number = Number
 midi-config-note = Note
+midi-config-channel-number = Channel and number
+midi-config-channel-note = Channel and note
 midi-config-reading = Response
 # How much of the control's travel the mapping reaches. The numbers are on the
 # control's own scale rather than on the controller's, because that is the scale

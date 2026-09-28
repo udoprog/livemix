@@ -12,7 +12,7 @@ use crate::components::{
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{ContextMenu, MenuRow, OpenWindows, Ticker, WindowKind, copy};
+use crate::ui::{ContextMenu, Help, MenuRow, OpenWindows, Ticker, WindowKind, copy};
 
 /// How often the traffic is asked for while a note is being picked, in
 /// milliseconds. The mappings window's own, and for its reason: a note being
@@ -21,6 +21,16 @@ const POLL_MS: i32 = 100;
 
 /// How long after a message a note still reads as sounding, in milliseconds.
 const MOVING_MS: u64 = 400;
+
+/// **A mapping's trigger as its controller reads it.** A mapping follows its
+/// controller's protocol; one stored before it did, or pointed at no
+/// controller, is shown as it was kept.
+pub(crate) fn following(global: &Global, mapping: &api::MidiMapping) -> api::Trigger {
+    match controllers::held(global, mapping.controller) {
+        Some(held) => trigger_for(held.protocol, mapping.trigger),
+        None => mapping.trigger,
+    }
+}
 
 /// **One trigger read in a protocol**, keeping the half that is not in force.
 pub(crate) fn trigger_for(protocol: api::MidiProtocol, trigger: api::Trigger) -> api::Trigger {
@@ -297,12 +307,13 @@ impl Component for MidiMappingConfig {
 }
 
 impl MidiMappingConfig {
-    /// The mapping this form is aimed at, or nothing where it has been forgotten
-    /// since the window was opened.
-    /// Whether this mapping is the one the desk is waiting to write into.
+    /// Whether this mapping listens for a note, and so wants to hear which
+    /// notes are sounding.
     fn wants_traffic(&self, ctx: &Context<Self>) -> bool {
-        self.mapping(ctx)
-            .is_some_and(|m| m.trigger.mcu().is_none() && m.trigger.note)
+        self.mapping(ctx).is_some_and(|m| {
+            let trigger = following(&self.global, &m);
+            trigger.mcu().is_none() && trigger.note
+        })
     }
 
     /// **Whether this note is sounding on the mapping's own controller.**
@@ -401,7 +412,7 @@ impl MidiMappingConfig {
     /// **Which controller, and which message of it.**
     fn listens(&self, ctx: &Context<Self>, mapping: &api::MidiMapping) -> Html {
         let link = ctx.link();
-        let trigger = mapping.trigger;
+        let trigger = following(&self.global, mapping);
 
         let devices = controllers::controllers(&self.global)
             .into_iter()
@@ -413,32 +424,6 @@ impl MidiMappingConfig {
             .collect::<Vec<_>>();
 
         let learning = self.learning(ctx);
-
-        let mode_field = form::setting(
-            &self.l10n,
-            "midi-trigger-mode",
-            "midi-trigger-mode-hint",
-            html! {
-                <Select<api::MidiProtocol>
-                    current={match trigger.mcu().is_some() {
-                        true => api::MidiProtocol::Mcu,
-                        false => api::MidiProtocol::Raw,
-                    }}
-                    options={api::MidiProtocol::ALL
-                        .into_iter()
-                        .map(|protocol| Choice::new(
-                            protocol,
-                            self.l10n.text(controllers::protocol_key(protocol)),
-                        ))
-                        .collect::<Vec<_>>()}
-                    prompt={self.l10n.text("midi-trigger-mode")}
-                    test="midi-trigger-mode"
-                    onchange={link.callback(move |protocol: api::MidiProtocol| {
-                        Msg::SetTrigger(trigger_for(protocol, trigger))
-                    })} />
-            },
-            None,
-        );
 
         html! {
             <>
@@ -477,8 +462,6 @@ impl MidiMappingConfig {
                     </span>
                 },
             )}
-
-            {mode_field}
 
             if let Some(mcu) = trigger.mcu() {
                 {self.mcu_trigger(ctx, trigger, mcu)}
@@ -626,83 +609,81 @@ impl MidiMappingConfig {
             None,
         );
 
-        let number_field = if trigger.note {
-            form::setting(
-                &self.l10n,
-                "midi-config-note",
-                "midi-trigger-note-number-hint",
-                html! {
-                    <Select<u8>
-                        current={trigger.controller.min(127)}
-                        options={(0..=127u8)
-                            .map(|note| {
-                                let choice = Choice::new(
-                                    note,
-                                    AttrValue::from(api::note_name(note)),
-                                );
+        let number = if trigger.note {
+            html! {
+                <Select<u8>
+                    current={trigger.controller.min(127)}
+                    options={(0..=127u8)
+                        .map(|note| {
+                            let choice = Choice::new(
+                                note,
+                                AttrValue::from(api::note_name(note)),
+                            );
 
-                                match self.sounding(controller, note) {
-                                    true => choice.live(),
-                                    false => choice,
-                                }
-                            })
-                            .collect::<Vec<_>>()}
-                        prompt={self.l10n.text("midi-config-note")}
-                        test="midi-trigger-number"
-                        onchange={link.callback(move |note: u8| {
-                            Msg::SetTrigger(api::Trigger {
-                                controller: note,
-                                ..trigger
-                            })
-                        })} />
-                },
-                None,
-            )
+                            match self.sounding(controller, note) {
+                                true => choice.live(),
+                                false => choice,
+                            }
+                        })
+                        .collect::<Vec<_>>()}
+                    prompt={self.l10n.text("midi-config-note")}
+                    test="midi-trigger-number"
+                    onchange={link.callback(move |note: u8| {
+                        Msg::SetTrigger(api::Trigger {
+                            controller: note,
+                            ..trigger
+                        })
+                    })} />
+            }
         } else {
-            form::unmarked(
-                &self.l10n,
-                "midi-config-number",
-                html! {
-                    <NumberField<u8>
-                        number={
-                            Number::new(Some(trigger.controller), 0, 127)
-                                .title(self.l10n.text("midi-trigger-number-hint"))
-                                .test("midi-trigger-number")
-                        }
-                        on_commit={link.callback(move |number: u8| {
-                            Msg::SetTrigger(api::Trigger {
-                                controller: number,
-                                ..trigger
-                            })
-                        })} />
-                },
-            )
+            html! {
+                <NumberField<u8>
+                    number={
+                        Number::new(Some(trigger.controller), 0, 127)
+                            .title(self.l10n.text("midi-trigger-number-hint"))
+                            .test("midi-trigger-number")
+                    }
+                    on_commit={link.callback(move |number: u8| {
+                        Msg::SetTrigger(api::Trigger {
+                            controller: number,
+                            ..trigger
+                        })
+                    })} />
+            }
         };
 
         html! {
             <>
             {kind_field}
 
-            {form::unmarked(
+            {form::setting_with_mark(
                 &self.l10n,
-                "midi-config-channel",
-                html! {
-                    <NumberField<u8>
-                        number={
-                            Number::new(Some(trigger.channel + 1), 1, 16)
-                                .title(self.l10n.text("midi-trigger-channel-hint"))
-                                .test("midi-trigger-channel")
-                        }
-                        on_commit={link.callback(move |channel: u8| {
-                            Msg::SetTrigger(api::Trigger {
-                                channel: channel.saturating_sub(1),
-                                ..trigger
-                            })
-                        })} />
+                match trigger.note {
+                    true => "midi-config-channel-note",
+                    false => "midi-config-channel-number",
                 },
+                trigger.note.then(|| html! {
+                    <Help text={self.l10n.text("midi-trigger-note-number-hint")} />
+                }),
+                html! {
+                    <span class="joined">
+                        <NumberField<u8>
+                            number={
+                                Number::new(Some(trigger.channel + 1), 1, 16)
+                                    .title(self.l10n.text("midi-trigger-channel-hint"))
+                                    .test("midi-trigger-channel")
+                            }
+                            on_commit={link.callback(move |channel: u8| {
+                                Msg::SetTrigger(api::Trigger {
+                                    channel: channel.saturating_sub(1),
+                                    ..trigger
+                                })
+                            })} />
+                        {number}
+                    </span>
+                },
+                None,
             )}
-
-            {number_field}
             </>
         }
     }
