@@ -55,6 +55,12 @@ features = [
     "File",
     "FileList",
     "XmlHttpRequest",
+    # A project file: written out to the browser as a download, and read back
+    # from the one somebody picked. See `crate::file_io`.
+    "BlobPropertyBag",
+    "FileReader",
+    "HtmlAnchorElement",
+    "Url",
     # The analyzer's waterfall, which is the one drawing in this application
     # that is not made of elements: it is a pixel per band per row, two hundred
     # and forty rows deep, redrawn as each row arrives. As SVG that is fifty

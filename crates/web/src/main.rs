@@ -5,6 +5,7 @@ mod components;
 mod ctx;
 mod e2e;
 mod error;
+mod file_io;
 mod gain;
 mod help;
 mod knob;
