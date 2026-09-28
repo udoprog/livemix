@@ -23,7 +23,8 @@ use crate::components::folders::{
 };
 use crate::components::library_activity::{ImportActivity, operation_label, outcome_text};
 use crate::components::library_names::{
-    folder_refusal, library_refusal, name_refusal, recording_name, sibling_folder,
+    folder_name_refusal, folder_refusal, library_refusal, name_refusal, recording_name,
+    sibling_folder,
 };
 use crate::components::library_removed::LibraryRemoved;
 use crate::components::name_editor::NameEditor;
@@ -2810,7 +2811,11 @@ impl Component for Library {
                 if !valid_folder_name(&folder, self.editing_folder.as_deref(), &self.folders()) {
                     return false;
                 }
-                if let Some(refusal) = folder_refusal(&folder) {
+                let refused = match self.editing_folder {
+                    Some(_) => folder_name_refusal(&text),
+                    None => None,
+                };
+                if let Some(refusal) = refused.or_else(|| folder_refusal(&folder)) {
                     self.folder_problem = Some(library_refusal(&self.l10n, refusal));
                     return true;
                 }

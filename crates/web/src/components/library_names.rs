@@ -1,18 +1,12 @@
-//! **What the desk will take as a recording's or a folder's name**, now that
-//! both are the takes folder's own files and folders: checked here first so
-//! the obvious cases never make the trip, though the desk has the last word,
-//! and put in plain words when it refuses.
+//! **What the desk will take as a recording's or a folder's name**, checked
+//! here first so the obvious cases never make the trip, though the desk has
+//! the last word, and put in plain words when it refuses. Names are the
+//! desk's own rows rather than files, so almost anything goes.
 
 use wasm_bindgen::JsValue;
 use yew::AttrValue;
 
 use crate::l10n::{FluentValue, L10n, args};
-
-/// How long a file name may be, in bytes.
-const LONGEST: usize = 250;
-
-/// Characters a file name cannot hold on at least one filesystem.
-const RESERVED: [char; 9] = ['/', '\\', '<', '>', ':', '"', '|', '?', '*'];
 
 /// Why `name` cannot be a recording's name, or `None` when it can.
 pub(crate) fn name_refusal(name: &str) -> Option<api::LibraryRefusal> {
@@ -20,26 +14,20 @@ pub(crate) fn name_refusal(name: &str) -> Option<api::LibraryRefusal> {
         return Some(api::LibraryRefusal::Empty);
     }
 
-    if name == "."
-        || name == ".."
-        || name.starts_with('.')
-        || name != name.trim()
-        || name.contains(RESERVED)
-        || name.chars().any(char::is_control)
-    {
-        return Some(api::LibraryRefusal::Reserved);
-    }
+    name.chars()
+        .any(char::is_control)
+        .then_some(api::LibraryRefusal::Reserved)
+}
 
-    (name.len() > LONGEST).then_some(api::LibraryRefusal::TooLong)
+/// Why `name` cannot be one folder's own name: a recording's rules, and no
+/// `/`, which separates a folder from the ones it is in.
+pub(crate) fn folder_name_refusal(name: &str) -> Option<api::LibraryRefusal> {
+    name_refusal(name).or_else(|| name.contains('/').then_some(api::LibraryRefusal::Reserved))
 }
 
 /// Why `folder`, a path of names joined by `/`, cannot be a folder.
 pub(crate) fn folder_refusal(folder: &str) -> Option<api::LibraryRefusal> {
-    if folder.split('/').next() == Some("removed") {
-        return Some(api::LibraryRefusal::Reserved);
-    }
-
-    folder.split('/').find_map(name_refusal)
+    folder.split('/').find_map(folder_name_refusal)
 }
 
 /// The folder beside `folder` called `name`: what renaming it makes.
@@ -206,28 +194,43 @@ pub(crate) fn reading(
 
 #[cfg(test)]
 mod tests {
-    use super::{Clock, folder_refusal, name_refusal, reading, recording_name, sibling_folder};
+    use super::{
+        Clock, folder_name_refusal, folder_refusal, name_refusal, reading, recording_name,
+        sibling_folder,
+    };
     use crate::l10n::{L10n, Locale};
 
+    /// **Only an empty name or a control character is refused**, and a `/`
+    /// in one folder's own name; everything a file name could not hold is
+    /// fine now that names are not files.
     #[test]
-    fn a_name_the_disk_cannot_hold_is_caught_before_sending() {
+    fn only_an_empty_name_or_a_control_character_is_refused() {
         assert_eq!(name_refusal("Take 3"), None);
         assert_eq!(name_refusal(""), Some(api::LibraryRefusal::Empty));
-        assert_eq!(name_refusal("a/b"), Some(api::LibraryRefusal::Reserved));
-        assert_eq!(name_refusal(".x"), Some(api::LibraryRefusal::Reserved));
-        assert_eq!(name_refusal("a?"), Some(api::LibraryRefusal::Reserved));
+        assert_eq!(name_refusal("  "), Some(api::LibraryRefusal::Empty));
+        assert_eq!(name_refusal("a\nb"), Some(api::LibraryRefusal::Reserved));
+
+        for fine in [
+            "a/b",
+            ".x",
+            "a?",
+            "What: <live> | \"take\" *",
+            &"x".repeat(300),
+        ] {
+            assert_eq!(name_refusal(fine), None, "{fine:?}");
+        }
+
+        assert_eq!(folder_name_refusal("a?"), None);
         assert_eq!(
-            name_refusal(&"x".repeat(300)),
-            Some(api::LibraryRefusal::TooLong)
+            folder_name_refusal("a/b"),
+            Some(api::LibraryRefusal::Reserved)
         );
         assert_eq!(folder_refusal("Drums/Kit"), None);
+        assert_eq!(folder_refusal("removed"), None);
+        assert_eq!(folder_refusal(".x/What?"), None);
         assert_eq!(
             folder_refusal("Drums//Kit"),
             Some(api::LibraryRefusal::Empty)
-        );
-        assert_eq!(
-            folder_refusal("removed"),
-            Some(api::LibraryRefusal::Reserved)
         );
         assert_eq!(sibling_folder("a/b", "c"), "a/c");
         assert_eq!(sibling_folder("a", "c"), "c");

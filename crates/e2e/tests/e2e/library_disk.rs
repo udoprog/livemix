@@ -49,8 +49,8 @@ async fn rename(driver: &TestDriver, id: api::RecordingId, name: &str) -> Result
 /// **Making a folder, filing a recording into it and renaming it change the
 /// Library and never the disk**: the audio stays where the desk keeps it and
 /// no folder is made beside it. A name another recording in that folder has
-/// is refused by the desk and the reason is shown in the field; a name that
-/// cannot be one is caught before it is sent, and shown the same way.
+/// is refused by the desk and the reason is shown in the field; one a file
+/// could never have been called is fine, since a name is not a file's.
 #[tracing::instrument(skip_all)]
 pub async fn library_folders_and_names_leave_the_audio_where_it_is(
     driver: &mut TestDriver,
@@ -134,22 +134,11 @@ pub async fn library_folders_and_names_leave_the_audio_where_it_is(
         .await?
         .send_keys("?\u{e007}")
         .await?;
-    driver
-        .wait_until(
-            format_args!("the field to say the name cannot be a file's"),
-            async || {
-                let said = driver.find_one_by(RENAME_PROBLEM).await?.text().await?;
-                Ok(said.contains("cannot start with a dot"))
-            },
-        )
-        .await?;
-
-    driver.press_key(Key::Escape).await?;
     driver.wait_count(RENAME_FIELD, 0).await?;
     driver
         .wait_texts(
             &format!("[data-recording-id='{dropped}'] {TITLE}"),
-            ["Kick"],
+            ["?"],
         )
         .await?;
     wait_disk(driver, session, "the audio to stay where it is", untouched).await?;

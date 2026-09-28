@@ -47,44 +47,42 @@ where
     .await
 }
 
-/// How long a name may be, in bytes.
-const LONGEST: usize = 255;
-
-/// Characters a name cannot hold, kept from when names were file names.
-const RESERVED: [char; 9] = ['/', '\\', '<', '>', ':', '"', '|', '?', '*'];
-
-/// Whether `name` can be a recording's name or one part of a folder.
+/// Whether `name` can be a recording's name. Names are rows, not files, so
+/// all that is refused is a name with nothing in it or one holding a control
+/// character such as a line break.
 pub(crate) fn check_name(name: &str) -> Result<(), LibraryRefusal> {
     if name.trim().is_empty() {
         return Err(LibraryRefusal::Empty);
     }
 
-    if name == "."
-        || name == ".."
-        || name.starts_with('.')
-        || name != name.trim()
-        || name.contains(RESERVED)
-        || name.chars().any(char::is_control)
-    {
+    if name.chars().any(char::is_control) {
         return Err(LibraryRefusal::Reserved);
     }
 
-    if name.len() > LONGEST {
-        return Err(LibraryRefusal::TooLong);
+    Ok(())
+}
+
+/// Whether `name` can be one folder's own name: a recording's rules, and no
+/// `/`, which separates a folder from the ones it is in.
+pub(crate) fn check_folder_name(name: &str) -> Result<(), LibraryRefusal> {
+    check_name(name)?;
+
+    if name.contains('/') {
+        return Err(LibraryRefusal::Reserved);
     }
 
     Ok(())
 }
 
 /// Whether `folder` can be a Library folder: empty for the top, or parts that
-/// are each a name.
+/// are each a folder's name.
 pub(crate) fn check_folder(folder: &str) -> Result<(), LibraryRefusal> {
     if folder.is_empty() {
         return Ok(());
     }
 
     for part in folder.split('/') {
-        check_name(part)?;
+        check_folder_name(part)?;
     }
 
     Ok(())
@@ -165,7 +163,7 @@ pub(crate) fn rename_folder(
     }
 
     check_folder(folder)?;
-    check_name(name)?;
+    check_folder_name(name)?;
 
     let renamed = tree::join(tree::folder_of(folder), name);
 

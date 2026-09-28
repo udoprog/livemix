@@ -124,10 +124,9 @@ fn a_taken_or_reserved_name_is_refused() {
 
     for (name, refusal) in [
         ("", LibraryRefusal::Empty),
-        (".hidden", LibraryRefusal::Reserved),
-        ("a/b", LibraryRefusal::Reserved),
-        (" padded", LibraryRefusal::Reserved),
-        (&"x".repeat(256), LibraryRefusal::TooLong),
+        ("   ", LibraryRefusal::Empty),
+        ("two\nlines", LibraryRefusal::Reserved),
+        ("tab\there", LibraryRefusal::Reserved),
     ] {
         assert_eq!(
             place(&state, first, None, Some(name)),
@@ -135,6 +134,20 @@ fn a_taken_or_reserved_name_is_refused() {
             "{name:?}"
         );
     }
+
+    let long = "x".repeat(300);
+
+    for name in [
+        ".hidden",
+        "a/b",
+        "What? <live> \\ \"take\" | 1:2 *",
+        long.as_str(),
+    ] {
+        assert_eq!(place(&state, first, None, Some(name)), Ok(true), "{name:?}");
+        assert_eq!(state.recording(first).unwrap().library_name(), name);
+    }
+
+    assert_eq!(place(&state, first, None, Some("Take")), Ok(true));
 
     assert_eq!(
         place(&state, first, Some("a//b"), None),
@@ -155,6 +168,16 @@ fn a_folder_is_made_renamed_and_removed_in_the_rows() {
     let before = on_disk(&memory);
 
     assert_eq!(create_folder(&state, "Drums/Kit"), Ok(()));
+    assert_eq!(create_folder(&state, "What? <live>"), Ok(()));
+    assert_eq!(
+        create_folder(&state, "Two\nlines"),
+        Err(LibraryRefusal::Reserved)
+    );
+    assert_eq!(
+        rename_folder(&state, "What? <live>", "a/b"),
+        Err(LibraryRefusal::Reserved)
+    );
+    assert_eq!(remove_folder(&state, "What? <live>"), Ok(()));
     assert_eq!(create_folder(&state, "Drums"), Err(LibraryRefusal::Exists));
     assert_eq!(create_folder(&state, "Empty"), Ok(()));
     assert_eq!(folders(&state), ["Drums", "Drums/Kit", "Empty"]);
