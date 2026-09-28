@@ -660,10 +660,9 @@ struct Row {
 /// **Every shortcut, gesture and command, grouped by where it is used and
 /// narrowed by what is typed.**
 ///
-/// The rows are an entity table rather than the reading `.data-table` is: a
-/// binding is three things across, not a name beside a value, and the day one
-/// becomes editable the cell it grows is `.entity-edit`, which is already part
-/// of that vocabulary.
+/// Each binding is a joined row: what it does, then its chords at the end of
+/// the same cell, which wrap under the wording where the window is too narrow
+/// to hold both.
 #[function_component]
 pub(crate) fn Shortcuts(props: &Props) -> Html {
     let l10n = use_ctx::<L10n>();
@@ -733,9 +732,11 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
             .filter(|row| empty || row.hay.contains(&needle))
             .map(|row| {
                 html! {
-                    <div class="entity-row">
-                        <span class="entity-name shortcuts-does">{row.description}</span>
-                        <span class="entity-cell shortcuts-chord">{row.chords}</span>
+                    <div class="entity-row joined-row" data-test="shortcuts-row">
+                        <span class="joined-cell shortcuts-cell">
+                            <span class="shortcuts-does">{row.description}</span>
+                            <span class="shortcuts-chord">{row.chords}</span>
+                        </span>
                     </div>
                 }
             })
@@ -747,7 +748,7 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
 
         Some(html! {
             <>
-            <div class="entity-heading">{heading}</div>
+            <div class="section-label shortcuts-group" data-test="shortcuts-group">{heading}</div>
             {for rows}
             </>
         })
@@ -787,9 +788,8 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
             </span>
 
             <EntityTable
-                class="shortcuts-table"
+                class="joined-list"
                 test="shortcuts-table"
-                columns="minmax(0, 1fr) auto"
                 empty={nothing.then(|| l10n.text("shortcuts-none"))}
                 empty_test="shortcuts-none"
             >

@@ -1599,8 +1599,8 @@ pub async fn a_side_window_opens_maximized_on_a_phone_narrow_page(
 /// The catalogue of keys and gestures: the whole list, one search field, and
 /// the line that stands where nothing matches.
 pub(crate) const SHORTCUTS_PAGE: &str = "shortcuts";
-const SHORTCUTS_ROW: &str = "[data-test='shortcuts-table'] .entity-row";
-const SHORTCUTS_GROUP: &str = "[data-test='shortcuts-table'] .entity-heading";
+const SHORTCUTS_ROW: &str = "[data-test='shortcuts-row']";
+const SHORTCUTS_GROUP: &str = "[data-test='shortcuts-group']";
 const SHORTCUTS_SEARCH: &str = "[data-test='shortcuts-search']";
 const SHORTCUTS_CLEAR: &str = "[data-test='shortcuts-search-clear']";
 const SHORTCUTS_NONE: &str = "[data-test='shortcuts-none']";
