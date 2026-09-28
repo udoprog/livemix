@@ -150,10 +150,12 @@ check box at its end. Rows that are alternatives to each other are
 
 Give an element whose look changes a class of its own and style that class;
 do not reach it through a descendant or child chain from a parent. A compound
-on the same element (`.btn.error-card-action`) is fine. For an icon inside a
-component you do not own, set `--icon-color` on the element you do own. An
-`<icon>` you write yourself sets its own `--icon-color`, so colour it with its
-own class (`danger`, `warning`, `primary`, `success`).
+on the same element (`.btn.error-card-action`) is fine. An `<icon>` (and a
+`.tap`) paints `--icon-color`, and without one it follows its text colour, so
+an icon in a hint-coloured press is hint-coloured. To colour the icons inside
+something, set `--icon-color` on that element: it reaches every icon within.
+Colour a single icon with its own class (`danger`, `warning`, `primary`,
+`success`), which wins over any ancestor's.
 
 `style.scss` loads every module into a cascade layer, and a later layer beats
 an earlier one whatever the specificity or file order. Put a rule in the layer

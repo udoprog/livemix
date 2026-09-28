@@ -87,22 +87,22 @@ slider.learning,
 
 icon[name="record-circle"] {
     mask-image: url('/static/glyphs/record-circle.svg');
-    background-color: var(--icon-color);
+    background-color: var(--icon-color, currentColor);
 }
 
 icon[name="playhead-start"] {
     mask-image: url('/static/glyphs/playhead-start.svg');
-    background-color: var(--icon-color);
+    background-color: var(--icon-color, currentColor);
 }
 
 icon[name="playhead-end"] {
     mask-image: url('/static/glyphs/playhead-end.svg');
-    background-color: var(--icon-color);
+    background-color: var(--icon-color, currentColor);
 }
 
 icon[name="dice"] {
     mask-image: url('/static/glyphs/dice.svg');
-    background-color: var(--icon-color);
+    background-color: var(--icon-color, currentColor);
 }
 
 block.play,

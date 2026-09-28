@@ -333,7 +333,6 @@
     }
 
     icon {
-        --icon-color: currentColor;
         height: $icon-size;
     }
 }
@@ -488,11 +487,6 @@ $variants: (
 
     background-color: var(--port-tint);
     color: theme.lift(var(--port-color, currentColor), 35%);
-
-    icon:where(:not(.primary, .success, .danger, .warning)),
-    .tap {
-        --icon-color: currentColor;
-    }
 }
 
 @mixin record-lit {
@@ -500,10 +494,6 @@ $variants: (
     background-color: theme.alpha($record-color, 24%);
 
     --block-edge: transparent;
-
-    icon {
-        --icon-color: currentColor;
-    }
 }
 
 @mixin bare-blocks {
@@ -762,4 +752,3 @@ $variants: (
         }
     }
 }
-

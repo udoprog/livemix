@@ -245,7 +245,6 @@ input[type='range']::-moz-range-thumb {
 
             icon {
                 height: 14px;
-                --icon-color: currentColor;
             }
         }
     }
@@ -348,7 +347,6 @@ input[type='range']::-moz-range-thumb {
 
     icon {
         height: 13px;
-        --icon-color: currentColor;
     }
 }
 
@@ -572,11 +570,6 @@ toggle {
     &.disabled {
         opacity: 0.5;
         cursor: default;
-    }
-
-    icon,
-    .tap {
-        --icon-color: currentColor;
     }
 
     @include pressable;

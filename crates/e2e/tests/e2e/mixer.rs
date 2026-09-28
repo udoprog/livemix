@@ -2895,9 +2895,9 @@ pub async fn strip_settings_transport_controls_share_one_size(
                 driver
                     .find_one_by(&format!("{selector} > icon"))
                     .await?
-                    .css("--icon-color")
+                    .css("background-color")
                     .await?
-                    == "currentColor",
+                    == selected_ink,
                 "record icon does not follow the contrasting button ink"
             );
         }

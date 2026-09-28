@@ -6,10 +6,6 @@
     height: var(--menu-glyph, 1.1em);
 }
 
-.menu-tap {
-    --icon-color: currentColor;
-}
-
 .toggle-glyph,
 .window-glyph {
     flex: 0 0 auto;
@@ -18,7 +14,6 @@
 
 .block-glyph {
     height: 60%;
-    --icon-color: currentColor;
 }
 
 .help-header-glyph {
@@ -50,7 +45,6 @@
 
     icon {
         height: 100%;
-        --icon-color: currentColor;
     }
 }
 
@@ -82,7 +76,6 @@
     --icon-color: #{$dark-text-color};
 }
 
-
 .channel-glyph {
     height: 50%;
 }
@@ -90,12 +83,10 @@
 .body-tap {
     flex: 0 0 auto;
     height: var(--body-tap, 78%);
-    --icon-color: currentColor;
 }
 
 .identity-glyph {
     height: 1.1em;
-    --icon-color: currentColor;
 }
 
 block.link.active .block-glyph {

@@ -4,7 +4,7 @@
 @mixin icon($name) {
     &[name="#{$name}"] {
         mask-image: url('/static/icons/#{$name}.svg');
-        background-color: var(--icon-color);
+        background-color: var(--icon-color, currentColor);
     }
 }
 
@@ -14,8 +14,6 @@ icon {
 
     height: 100%;
     aspect-ratio: 1;
-
-    --icon-color: #{$text-color};
 
     mask-size: contain;
     mask-repeat: no-repeat;

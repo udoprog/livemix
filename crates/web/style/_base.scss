@@ -89,11 +89,6 @@
 
 .btn[aria-pressed='true'] {
     @include lit;
-
-    icon,
-    .tap {
-        --icon-color: currentColor;
-    }
 }
 
 .btn:has(> .fill) {

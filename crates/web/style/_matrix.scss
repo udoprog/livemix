@@ -12,8 +12,6 @@
     gap: $padding;
 }
 
-
-
 .matrix-filter-group {
     display: flex;
     flex-direction: row;
@@ -189,7 +187,6 @@ line-meter.run-meter-line {
 
 icon.matrix-filter-icon {
     height: 13px;
-    --icon-color: currentColor;
 }
 
 icon.matrix-filter-act-icon {
@@ -214,7 +211,6 @@ icon.matrix-filter-effect-icon {
     inline-size: 1em;
     block-size: 1em;
 
-    --icon-color: currentColor;
 }
 
 .matrix-filter-effect-name {
@@ -480,8 +476,6 @@ icon.matrix-filter-effect-icon {
     overflow: hidden;
     text-overflow: ellipsis;
 }
-
-
 
 .matrix-cell.matrix-shade {
     @include port-colour;
