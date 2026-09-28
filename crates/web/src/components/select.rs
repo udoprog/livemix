@@ -114,6 +114,10 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     pub(crate) custom: Option<Number<T>>,
     #[prop_or_default]
     pub(crate) extra: Option<Callback<Callback<()>, Html>>,
+    /// Draw the button as a soft field; off where the select stands in a
+    /// menu or a bar rather than a form.
+    #[prop_or(true)]
+    pub(crate) soft: bool,
     #[prop_or_default]
     pub(crate) class: Classes,
     /// Custom properties for the field, such as the colour of what it holds.
@@ -182,7 +186,7 @@ where
             <button
                 ref={anchor.clone()}
                 type="button"
-                class={classes!("btn", "value-select", "fill", props.class.clone(), props.disabled.then_some("disabled"))}
+                class={classes!("btn", "value-select", "fill", props.soft.then_some("soft-field"), props.class.clone(), props.disabled.then_some("disabled"))}
                 style={props.style.clone()}
                 aria-label={props.aria_label.clone()}
                 aria-haspopup="menu"
@@ -218,6 +222,7 @@ where
                         <menu-item class="menu-form">
                             <NumberField<T>
                                 number={number.clone().under(props.test.as_ref())}
+                                soft=false
                                 on_commit={on_choose.clone()}
                             />
                         </menu-item>

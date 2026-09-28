@@ -767,7 +767,7 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
             <span class="segmented form-wide">
                 <input
                     type="search"
-                    class="input-text fill"
+                    class="input-text fill soft-field"
                     data-test="shortcuts-search"
                     placeholder={l10n.text("shortcuts-search")}
                     title={l10n.text("shortcuts-search-hint")}

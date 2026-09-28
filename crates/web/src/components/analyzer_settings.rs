@@ -154,6 +154,7 @@ pub(crate) fn AnalyzerMenu(props: &Props) -> Html {
             <menu-label>{l10n.text("analyzer-range")}</menu-label>
             <menu-item class="menu-form">
                 <Select<AnalyzerRange>
+                    soft=false
                     current={props.analyzer.range}
                     options={ranges}
                     prompt={l10n.text("analyzer-range")}
@@ -167,6 +168,7 @@ pub(crate) fn AnalyzerMenu(props: &Props) -> Html {
             <menu-label>{l10n.text("analyzer-scheme")}</menu-label>
             <menu-item class="menu-form">
                 <Select<AnalyzerScheme>
+                    soft=false
                     current={props.analyzer.scheme}
                     options={schemes}
                     prompt={l10n.text("analyzer-scheme")}
@@ -179,6 +181,7 @@ pub(crate) fn AnalyzerMenu(props: &Props) -> Html {
             <menu-label>{l10n.text("analyzer-attack")}</menu-label>
             <menu-item class="menu-form">
                 <Select<Attack>
+                    soft=false
                     current={props.attack}
                     options={attacks}
                     prompt={l10n.text("analyzer-attack")}
@@ -191,6 +194,7 @@ pub(crate) fn AnalyzerMenu(props: &Props) -> Html {
             <menu-label>{l10n.text("analyzer-release")}</menu-label>
             <menu-item class="menu-form">
                 <Select<Release>
+                    soft=false
                     current={props.release}
                     options={releases}
                     prompt={l10n.text("analyzer-release")}

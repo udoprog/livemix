@@ -1580,6 +1580,7 @@ impl Component for Control {
 
                     html! {
                         <Select<i32>
+                            soft=false
                             current={look.position}
                             {options}
                             {button}

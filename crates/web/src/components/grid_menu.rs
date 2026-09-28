@@ -145,6 +145,7 @@ impl Component for GridMenu {
                 <menu-label>{self.l10n.text("tracks-grid-seconds")}</menu-label>
                 <menu-item class="menu-form">
                     <Select<f64>
+                        soft=false
                         current={spacing.unwrap_or(0.0)}
                         options={stops}
                         prompt={self.l10n.text("tracks-grid-spacing")}

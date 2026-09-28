@@ -206,6 +206,7 @@ impl Component for QuantizeMenu {
                 <menu-label>{self.l10n.text("tracks-grid-seconds")}</menu-label>
                 <menu-item class="menu-form">
                     <Select<f64>
+                        soft=false
                         current={spacing}
                         options={stops}
                         prompt={self.l10n.text("tracks-quantize-spacing")}
@@ -219,6 +220,7 @@ impl Component for QuantizeMenu {
                 <menu-label>{self.l10n.text("tracks-grid-beats")}</menu-label>
                 <menu-item class="menu-form">
                     <Select<u32>
+                        soft=false
                         current={note.division}
                         options={values}
                         prompt={self.l10n.text("tracks-quantize-note")}

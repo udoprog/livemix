@@ -739,8 +739,8 @@ impl Component for Config {
             let blocks = switch_buttons.into_iter().flatten().chain(record_button);
 
             html! {
-                <row class="form-wide strip-presses" data-test="config-transport-buttons">
-                    <block-row class="segmented" data-test="config-transport-switches">
+                <row class="form-wide" data-test="config-transport-buttons">
+                    <block-row class="segmented strip-press-row" data-test="config-transport-switches">
                         {for blocks.map(Block::render)}
                     </block-row>
                 </row>
@@ -1367,6 +1367,7 @@ impl Component for Config {
                             {rate}
                             channels={channels.min(usize::from(u8::MAX)) as u8}
                             format={api::SampleFormat::Float32}
+                            track=true
                             test="config-track-format-audio" />
                     },
                 )
@@ -1376,7 +1377,7 @@ impl Component for Config {
                 form::reading(
                     &self.l10n,
                     "tracks-capture-notes-label",
-                    html! { <MidiFormat {rate} test="config-track-format-midi" /> },
+                    html! { <MidiFormat {rate} track=true test="config-track-format-midi" /> },
                 )
             });
 

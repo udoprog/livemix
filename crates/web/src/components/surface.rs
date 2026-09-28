@@ -485,6 +485,7 @@ impl Surface {
                     <span class="menu-field">
                         <span class="form-hint">{self.l10n.text("surface-columns")}</span>
                         <NumberSelect
+                            soft=false
                             current={config.columns}
                             options={COLUMN_CHOICES.to_vec()}
                             min={1}
@@ -498,6 +499,7 @@ impl Surface {
                     <span class="menu-field">
                         <span class="form-hint">{self.l10n.text("surface-rows")}</span>
                         <NumberSelect
+                            soft=false
                             current={config.rows}
                             options={ROW_CHOICES.to_vec()}
                             min={1}

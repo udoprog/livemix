@@ -370,6 +370,7 @@ impl Keyboard {
                 <span class="keyboard-spacer" />
 
                 <NumberSelect
+                    soft=false
                     current={usize::from(self.voices.channel()) + FIRST_CHANNEL}
                     options={CHANNELS.to_vec()}
                     min={FIRST_CHANNEL}
@@ -381,6 +382,7 @@ impl Keyboard {
                 />
 
                 <NumberSelect
+                    soft=false
                     current={self.velocity}
                     options={VELOCITIES.to_vec()}
                     min={1}

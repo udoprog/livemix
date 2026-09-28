@@ -148,6 +148,7 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 
             <menu-item class="menu-form clock-option-custom">
                 <NumberField<u32>
+                    soft=false
                     number={
                         Number::new(props.quantum, GraphConfig::MIN_QUANTUM, GraphConfig::MAX_QUANTUM)
                             .title(l10n.text("clock-custom"))

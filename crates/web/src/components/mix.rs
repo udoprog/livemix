@@ -1019,6 +1019,7 @@ impl Mix {
                 <menu-label>{self.l10n.text("mix-page-size")}</menu-label>
                 <menu-item class="menu-form">
                     <Select<usize>
+                        soft=false
                         current={config.page_size}
                         options={sizes}
                         prompt={self.l10n.text("mix-page-size")}

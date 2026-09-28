@@ -105,7 +105,7 @@ pub(crate) fn MismatchPolicy(props: &Props) -> Html {
             <div class="form-field" data-test="track-mismatch-policy" data-boundary={boundary}>
                 <column class="gap-sm">
                     <span class="form-hint">{message}</span>
-                    <block-row class="segmented choice-bar">
+                    <block-row class="segmented choice-bar choice-track">
                         {refuse.render()}
                         {natural.render()}
                     </block-row>

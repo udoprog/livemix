@@ -28,6 +28,9 @@ pub(crate) struct Props {
     /// away, since what reaches a strip changes as it is patched.
     #[prop_or_default]
     pub(crate) disabled: bool,
+    /// Draw the button as a soft field. See [`Select`].
+    #[prop_or(true)]
+    pub(crate) soft: bool,
     #[prop_or_default]
     pub(crate) class: Classes,
 }
@@ -83,6 +86,7 @@ pub(crate) fn TapSelect(props: &Props) -> Html {
             address={props.address}
             test={props.test.clone()}
             disabled={props.disabled}
+            soft={props.soft}
             class={props.class.clone()}
             onchange={props.onchange.clone()}
         />

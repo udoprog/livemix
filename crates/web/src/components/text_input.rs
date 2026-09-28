@@ -116,7 +116,7 @@ pub(crate) fn TextInput(props: &Props) -> Html {
     html! {
         <div class={classes!("joined", props.class.clone())}>
             <input
-                class="input-text"
+                class="input-text soft-field"
                 type="text"
                 data-test={props.test.clone()}
                 title={props.title.clone()}

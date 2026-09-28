@@ -10,6 +10,9 @@ pub(crate) struct Props {
     pub(crate) format: api::SampleFormat,
     #[prop_or_default]
     pub(crate) test: Option<AttrValue>,
+    /// Draw the readouts in one sunken track, as a form does.
+    #[prop_or_default]
+    pub(crate) track: bool,
 }
 
 /// What some audio is: how fast, how wide, and what its samples are.
@@ -18,7 +21,7 @@ pub(crate) fn Format(props: &Props) -> Html {
     let l10n = use_ctx::<L10n>();
 
     html! {
-        <div class="segmented format" data-test={props.test.clone()}>
+        <div class={classes!("segmented", "format", props.track.then_some("format-track"))} data-test={props.test.clone()}>
             {cell(&l10n, "format-rate", rate(&l10n, props.rate))}
             {cell(&l10n, "format-channels", props.channels.max(1).to_string())}
             {cell(&l10n, "format-samples", l10n.text(label(props.format)).to_string())}
@@ -31,6 +34,9 @@ pub(crate) struct MidiProps {
     pub(crate) rate: u32,
     #[prop_or_default]
     pub(crate) test: Option<AttrValue>,
+    /// Draw the readouts in one sunken track, as a form does.
+    #[prop_or_default]
+    pub(crate) track: bool,
 }
 
 /// MIDI timestamps share the graph clock, but messages are not audio samples.
@@ -38,7 +44,7 @@ pub(crate) struct MidiProps {
 pub(crate) fn MidiFormat(props: &MidiProps) -> Html {
     let l10n = use_ctx::<L10n>();
     html! {
-        <div class="segmented format" data-test={props.test.clone()}>
+        <div class={classes!("segmented", "format", props.track.then_some("format-track"))} data-test={props.test.clone()}>
             {cell(&l10n, "format-timestamp-rate", rate(&l10n, props.rate))}
             {cell(&l10n, "format-events", l10n.text("format-midi-events").to_string())}
         </div>

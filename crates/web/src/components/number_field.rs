@@ -114,6 +114,9 @@ fn text(value: impl Display) -> AttrValue {
 pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     pub(crate) number: Number<T>,
     pub(crate) on_commit: Callback<T>,
+    /// Draw as a soft field; off where the field stands in a menu.
+    #[prop_or(true)]
+    pub(crate) soft: bool,
 }
 
 /// **What is typed is held here**, rather than read back off the value the field
@@ -190,7 +193,7 @@ where
 
     let field = html! {
         <input
-            class={classes!("input-text", unread.then_some("invalid"))}
+            class={classes!("input-text", props.soft.then_some("soft-field"), unread.then_some("invalid"))}
             type="number"
             min={number.min.clone()}
             max={number.max.clone()}

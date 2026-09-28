@@ -39,6 +39,7 @@ where
     if !props.standing {
         return html! {
             <Select<T>
+                soft=false
                 current={props.current.clone()}
                 options={props.options.clone()}
                 prompt={props.prompt.clone()}

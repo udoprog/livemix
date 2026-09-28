@@ -210,54 +210,50 @@ input[type='range']::-moz-range-thumb {
     font-size: $font-size-form;
 
     padding: $window-inset;
+}
 
-    .input-text:not(.value-field):not(.joined > .input-text),
-    .btn.value-select:not(.joined > .btn) {
-        @include soft-field;
+.segmented-table.choice-table {
+    @include choice-track(toggle);
+
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 3px;
+
+    > toggle {
+        flex: 0 0 auto;
+        min-height: $soft-control-height;
     }
 
-    .segmented-table,
-    .server-port {
-        @include choice-track(toggle);
+    &.narrow {
+        margin-bottom: $padding + $padding-xs;
     }
+}
 
-    .segmented-table {
-        display: flex;
-        flex-direction: column;
-        gap: 3px;
-        padding: 3px;
+block-row.choice-bar.choice-track {
+    @include choice-track(block);
 
-        > toggle {
-            flex: 0 0 auto;
-            min-height: $soft-control-height;
+    > block {
+        height: $soft-control-height - 2 * $padding-xs;
+        gap: $padding;
+        font-weight: normal;
+
+        --block-edge: transparent;
+
+        icon {
+            height: 14px;
         }
     }
+}
 
-    .choice-bar {
-        @include choice-track(block);
-
-        > block {
-            height: $soft-control-height - 2 * $padding-xs;
-            gap: $padding;
-            font-weight: normal;
-
-            --block-edge: transparent;
-
-            icon {
-                height: 14px;
-            }
-        }
-    }
-
-    > .banner.banner-warning {
-        padding: ($padding + $padding-xs) $padding-lg;
-        border-radius: $border-radius-lg;
-        background: theme.alpha($warning-color, 12%);
-        box-shadow: none;
-        color: theme.lift($warning-color, 20%);
-        font-size: $font-size-menu;
-        font-weight: 500;
-    }
+.banner-warning.banner-note {
+    padding: ($padding + $padding-xs) $padding-lg;
+    border-radius: $border-radius-lg;
+    background: theme.alpha($warning-color, 12%);
+    box-shadow: none;
+    color: theme.lift($warning-color, 20%);
+    font-size: $font-size-menu;
+    font-weight: 500;
 }
 
 .form.measured {
@@ -375,7 +371,7 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
-.form > .strip-presses > block-row {
+block-row.segmented.strip-press-row {
     @include press-row;
 }
 
@@ -619,7 +615,7 @@ inline-toggle {
     align-items: stretch;
 }
 
-.form .segmented.format {
+.segmented.format.format-track {
     gap: 0;
     padding: $padding 0;
     border-radius: $border-radius-xl;

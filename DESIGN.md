@@ -218,9 +218,14 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
 - **Joined controls** (a field and its button, a picker and its tap): the
   `.joined` class, a 2px gap with only the outer corners rounded and soft
   fields inside. `TextInput` wears it. The field comes first and its presses
-  follow it, as in `RoutePicker` and `NameColour`. A form's own field rules
-  must not reach into a joined control. A lone soft field or button outside a
-  form takes `.soft-field`.
+  follow it, as in `RoutePicker` and `NameColour`.
+- **Forms** own their grid and where their direct children stand, nothing
+  else: no `.form …` rule styles what a field is. A field wears its look
+  itself: `TextInput`, `NumberField` and `Select` write `.soft-field`, with
+  `soft=false` where one stands in a menu or a bar, and a hand-written input in
+  a form writes `soft-field` too. A choice table is `choice-table`, a format
+  readout in a form is `Format`'s `track`, a warning banner in a form is
+  `banner-note`.
 - **Read-only values** in a narrow form are one key/value row, value
   right-aligned, with a faint divider.
 - **On/off settings** in a narrow form keep the switch on the label's line.

@@ -405,7 +405,7 @@ impl Inspector {
             html! {
                 <div class="segmented">
                     <input
-                        class={classes!("input-text", "input-rule", invalid.then_some("invalid"))}
+                        class={classes!("input-text", "input-rule", "soft-field", invalid.then_some("invalid"))}
                         type="text"
                         spellcheck="false"
                         autocapitalize="off"

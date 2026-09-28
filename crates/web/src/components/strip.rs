@@ -2274,6 +2274,7 @@ impl Component for Strip {
                     address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
                     test="meter-tap"
                     class="menu-select"
+                    soft=false
                     onchange={presses.set_meter.clone()} />
             }
         });
@@ -2287,6 +2288,7 @@ impl Component for Strip {
                     disabled={!usable}
                     test="source-tap"
                     class="menu-select"
+                    soft=false
                     onchange={presses.set_source.clone()} />
             }
         });

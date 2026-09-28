@@ -1360,7 +1360,7 @@ impl Settings {
                 {self.setting(
                     "clock-backend",
                     "clock-backend-hint",
-                    html! { <div class="segmented-table">{choices}</div> },
+                    html! { <div class={classes!("segmented-table", "choice-table", self.narrow.then_some("narrow"))}>{choices}</div> },
                     Some(link.callback(|()| Msg::SetBackend(GraphConfig::default().backend))),
                 )}
 
@@ -1556,7 +1556,7 @@ impl Settings {
                             <button
                                 ref={self.sizes_anchor.clone()}
                                 type="button"
-                                class="btn value-select fill"
+                                class="btn value-select fill soft-field"
                                 aria-haspopup="menu"
                                 aria-expanded={sizes_open.to_string()}
                                 data-test="clock-size"
@@ -1790,7 +1790,7 @@ impl Settings {
                 "peers-udp-port-hint",
                 html! {
                     <input
-                        class="input-text"
+                        class="input-text soft-field"
                         type="number"
                         min="1"
                         max="65535"
@@ -1862,7 +1862,7 @@ impl Settings {
                         <button
                             ref={face.anchor}
                             type="button"
-                            class="btn value-select fill"
+                            class="btn value-select fill soft-field"
                             aria-haspopup="menu"
                             aria-expanded={face.open.to_string()}
                             data-test="peers-jitter"
@@ -2081,7 +2081,7 @@ impl Settings {
                 />
 
                 <Banner
-                    class="form-wide"
+                    class="form-wide banner-note"
                     test="peers-trust"
                     text={self.l10n.text("peers-trust")}
                     detail={self.l10n.text("peers-trust-detail")}
@@ -2094,7 +2094,7 @@ impl Settings {
 
                 if unbound {
                     <Banner
-                        class="form-wide"
+                        class="form-wide banner-note"
                         test="peers-udp-unbound"
                         text={self.l10n.text("peers-udp-unbound")}
                         detail={self.l10n.text("peers-udp-unbound-detail")}
@@ -2197,7 +2197,7 @@ impl Settings {
 
         let port_field = html! {
             <input
-                class="input-text"
+                class="input-text soft-field server-port-field"
                 type="number"
                 min="1"
                 max="65535"
@@ -2211,7 +2211,7 @@ impl Settings {
         let warning = (!bind.is_local()).then(|| {
             html! {
                 <Banner
-                    class="form-wide"
+                    class="form-wide banner-note"
                     test="server-remote-warning"
                     text={self.l10n.text("server-remote-warning")}
                     detail={self.l10n.text("server-remote-warning-detail")}
@@ -3344,7 +3344,7 @@ impl Settings {
                             <button
                                 ref={self.device_sizes_anchor.clone()}
                                 type="button"
-                                class="btn value-select fill"
+                                class="btn value-select fill soft-field"
                                 aria-haspopup="menu"
                                 aria-expanded={open.to_string()}
                                 data-test="clock-device-size"
