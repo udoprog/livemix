@@ -569,7 +569,7 @@ impl ControlMenu {
                                     <span class="segmented">
                                         <button
                                             type="button"
-                                            class="btn"
+                                            class="btn identity-press"
                                             data-test="control-midi-mapping-open"
                                             title={self.l10n.text("control-midi-mapping-open-hint")}
                                             onclick={link.callback(move |_: MouseEvent| {
@@ -582,7 +582,7 @@ impl ControlMenu {
                                         if ranged {
                                             <button
                                                 type="button"
-                                                class="btn"
+                                                class="btn identity-press"
                                                 data-test="control-midi-range"
                                                 title={self.l10n.text("control-midi-range-hint")}
                                                 onclick={link.callback(move |_: MouseEvent| {
@@ -601,7 +601,7 @@ impl ControlMenu {
                                                 .then(|| self.clear_anchor.clone())
                                                 .unwrap_or_default()}
                                             type="button"
-                                            class="btn btn-danger"
+                                            class="btn btn-danger identity-press"
                                             data-test="control-midi-mapping-clear"
                                             title={self.l10n.text("control-midi-mapping-clear-hint")}
                                             onclick={link.callback(move |_: MouseEvent| {

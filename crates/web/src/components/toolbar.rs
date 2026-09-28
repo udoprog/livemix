@@ -697,7 +697,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 <span class="segmented">
                     <button
                         type="button"
-                        class="btn"
+                        class="btn identity-press"
                         data-test={words.configure_test}
                         title={l10n.text(words.configure_hint)}
                         onclick={onconfigure}
@@ -706,7 +706,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     </button>
                     <button
                         type="button"
-                        class="btn"
+                        class="btn identity-press"
                         data-test={words.send_test}
                         title={l10n.text(words.send_hint)}
                         aria-haspopup="menu"
@@ -717,7 +717,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     <button
                         ref={if armed { forget_anchor.clone() } else { NodeRef::default() }}
                         type="button"
-                        class="btn btn-danger"
+                        class="btn btn-danger identity-press"
                         data-test={words.forget_test}
                         title={l10n.text(words.forget_hint)}
                         onclick={onforget}
@@ -967,7 +967,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                         </span>
                         <button
                             type="button"
-                            class={classes!("btn", dead, landed.then_some("btn-primary"))}
+                            class={classes!("btn", "identity-press", dead, landed.then_some("btn-primary"))}
                             data-test="session-copy-here"
                             title={l10n.msg(
                                 if landed { "send-copied" } else { "send-copy" },
@@ -979,7 +979,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                         </button>
                         <button
                             type="button"
-                            class={classes!("btn", dead)}
+                            class={classes!("btn", "identity-press", dead)}
                             data-test="session-move-here"
                             title={l10n.msg("send-move", &args([("session", name.to_string())]))}
                             onclick={onsend(false)}

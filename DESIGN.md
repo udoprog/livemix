@@ -141,6 +141,13 @@ Labeled list actions use normal menu rows. Do not add a second labeled button
 style inside menus. Existing address-bound console controls need separate
 consideration before conversion.
 
+`ContextMenu` writes `popover` on its `<menu>`, and the floating look belongs
+to that class; a bare `<menu>` is only a vertical list, which is how
+`PageMenu` stands in a page. Anything else that floats over the page (address
+suggestions, search matches) takes the `popover-surface` mixin. Style what a
+menu holds by its own class, not by a `menu …` chain: a compact rotary is
+`Rotary`'s `compact`, a press beside a menu identity is `identity-press`.
+
 A row that switches a state on and off is `MenuRow::toggle`, which draws a
 check box at its end. Rows that are alternatives to each other are
 `MenuRow::choice`, which draws a radio mark. Style both by `.active`, not by

@@ -96,9 +96,15 @@
     transform: rotate(var(--rotary-turn, 0deg));
 }
 
+.rotary.rotary-compact {
+    font-size: $font-size-caption;
+
+    --rotary-label-size: 1em;
+}
+
 .rotary-label {
     font-weight: bold;
-    font-size: $text-lg;
+    font-size: var(--rotary-label-size, #{$text-lg});
     opacity: 0.6;
     letter-spacing: 0.02em;
 }

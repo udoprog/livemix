@@ -2273,6 +2273,7 @@ impl Component for Strip {
                     disabled={!usable}
                     address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
                     test="meter-tap"
+                    class="menu-select"
                     onchange={presses.set_meter.clone()} />
             }
         });
@@ -2285,6 +2286,7 @@ impl Component for Strip {
                     menu_headed=false
                     disabled={!usable}
                     test="source-tap"
+                    class="menu-select"
                     onchange={presses.set_source.clone()} />
             }
         });
@@ -2685,65 +2687,75 @@ impl Component for Strip {
         let gain_display =
             gain::to_db(gain::to_gain(self.gain.get(), gain::FADER_STEPS)).to_string();
 
-        let trim = look.trim.map(|value| {
-            html! {
-                <Rotary
-                    name={self.l10n.text("strip-trim")}
-                    label={self.l10n.text("strip-trim-label")}
-                    readout={Readout::TrimDb}
-                    address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::Trim })}
-                    value={gain::trim_from_gain(value)}
-                    min={gain::TRIM_MIN}
-                    max={gain::TRIM_MAX}
-                    step={10}
-                    disabled={ctx.props().disabled || !usable}
-                    title={(!usable).then(|| nothing_reaches.clone())}
-                    onchange={presses.trim.clone()} />
-            }
-        });
+        let trim = |compact: bool| {
+            look.trim.map(|value| {
+                html! {
+                    <Rotary
+                        {compact}
+                        name={self.l10n.text("strip-trim")}
+                        label={self.l10n.text("strip-trim-label")}
+                        readout={Readout::TrimDb}
+                        address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::Trim })}
+                        value={gain::trim_from_gain(value)}
+                        min={gain::TRIM_MIN}
+                        max={gain::TRIM_MAX}
+                        step={10}
+                        disabled={ctx.props().disabled || !usable}
+                        title={(!usable).then(|| nothing_reaches.clone())}
+                        onchange={presses.trim.clone()} />
+                }
+            })
+        };
 
-        let output_gain = look.output_gain.map(|value| {
-            html! {
-                <Rotary
-                    name={self.l10n.text("strip-output-gain")}
-                    label={self.l10n.text("strip-output-gain-label")}
-                    readout={Readout::TrimDb}
-                    address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::OutputGain })}
-                    value={gain::trim_from_gain(value)}
-                    min={gain::TRIM_MIN}
-                    max={gain::TRIM_MAX}
-                    step={10}
-                    disabled={ctx.props().disabled || !usable}
-                    title={(!usable).then(|| nothing_reaches.clone())}
-                    onchange={presses.output_gain.clone()} />
-            }
-        });
+        let output_gain = |compact: bool| {
+            look.output_gain.map(|value| {
+                html! {
+                    <Rotary
+                        {compact}
+                        name={self.l10n.text("strip-output-gain")}
+                        label={self.l10n.text("strip-output-gain-label")}
+                        readout={Readout::TrimDb}
+                        address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::OutputGain })}
+                        value={gain::trim_from_gain(value)}
+                        min={gain::TRIM_MIN}
+                        max={gain::TRIM_MAX}
+                        step={10}
+                        disabled={ctx.props().disabled || !usable}
+                        title={(!usable).then(|| nothing_reaches.clone())}
+                        onchange={presses.output_gain.clone()} />
+                }
+            })
+        };
 
-        let balance = look.balance.map(|value| {
-            html! {
-                <Rotary
-                    name={self.l10n.text("strip-balance")}
-                    label={self.l10n.text("strip-balance-label")}
-                    readout={Readout::Balance}
-                    address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::Balance })}
-                    value={gain::balance_from_value(value)}
-                    min={gain::BALANCE_MIN}
-                    max={gain::BALANCE_MAX}
-                    disabled={ctx.props().disabled || !usable}
-                    title={(!usable).then(|| nothing_reaches.clone())}
-                    onchange={presses.balance.clone()} />
-            }
-        });
+        let balance = |compact: bool| {
+            look.balance.map(|value| {
+                html! {
+                    <Rotary
+                        {compact}
+                        name={self.l10n.text("strip-balance")}
+                        label={self.l10n.text("strip-balance-label")}
+                        readout={Readout::Balance}
+                        address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::Balance })}
+                        value={gain::balance_from_value(value)}
+                        min={gain::BALANCE_MIN}
+                        max={gain::BALANCE_MAX}
+                        disabled={ctx.props().disabled || !usable}
+                        title={(!usable).then(|| nothing_reaches.clone())}
+                        onchange={presses.balance.clone()} />
+                }
+            })
+        };
 
-        let knobs = (trim.is_some() || output_gain.is_some() || balance.is_some()).then(|| {
-            html! {
-                <block-row class="segmented">
-                    {trim.clone()}
-                    {output_gain.clone()}
-                    {balance.clone()}
-                </block-row>
-            }
-        });
+        let knobs = (look.trim.is_some() || look.output_gain.is_some() || look.balance.is_some())
+            .then(|| {
+                html! {
+                    <block-row class="segmented">
+                        {trim(true)}
+                        {output_gain(true)}
+                        {balance(true)}
+                    </block-row>
+                }
+            });
 
         let polarity = look
             .polarity
@@ -2972,11 +2984,11 @@ impl Component for Strip {
                 StripWidget::Polarity => menu_row_middle(polarity.clone()),
                 StripWidget::Trim => html! {
                     <block-row class="segmented">
-                        {trim.clone().or_else(|| output_gain.clone())?}
+                        {trim(false).or_else(|| output_gain(false))?}
                     </block-row>
                 },
                 StripWidget::Balance => html! {
-                    <block-row class="segmented">{balance.clone()?}</block-row>
+                    <block-row class="segmented">{balance(false)?}</block-row>
                 },
                 StripWidget::Fader => html! {
                     <>

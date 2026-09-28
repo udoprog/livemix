@@ -884,12 +884,9 @@ toggle.segmented-row {
     overflow-y: auto;
     padding: $padding-xs;
 
-    border-radius: $border-radius-lg;
-    background: color-mix(in srgb, var(--overlay-raised-color) 75%, #{$background-color});
-    box-shadow:
-        0 0 0 $ring-width color-mix(in srgb, #{$border-color} 60%, #fff 8%),
-        $popover-shadow;
     font-size: $font-size-menu;
+
+    @include popover-surface;
 }
 
 .address-suggest-row {

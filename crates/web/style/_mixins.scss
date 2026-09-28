@@ -539,6 +539,22 @@ $variants: (
     }
 }
 
+@mixin popover-surface($near: false) {
+    border-radius: $border-radius-lg;
+    background: color-mix(in srgb, var(--overlay-raised-color) 75%, #{$background-color});
+
+    @if $near {
+        box-shadow:
+            0 0 0 $ring-width color-mix(in srgb, #{$border-color} 60%, #fff 8%),
+            $popover-shadow,
+            $popover-shadow-near;
+    } @else {
+        box-shadow:
+            0 0 0 $ring-width color-mix(in srgb, #{$border-color} 60%, #fff 8%),
+            $popover-shadow;
+    }
+}
+
 @mixin browse-row($merged: null) {
     &:hover {
         background: $row-hover-color;

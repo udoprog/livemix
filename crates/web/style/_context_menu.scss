@@ -10,16 +10,19 @@
 }
 
 menu {
+    display: flex;
+    flex-direction: column;
+    list-style: none;
+}
+
+:where(.popover) {
     position: fixed;
     z-index: $layer-menu;
     left: var(--pop-left);
     top: var(--pop-top);
     visibility: hidden;
 
-    display: flex;
-    flex-direction: column;
     width: fit-content;
-    list-style: none;
     max-width: min(#{$popover-max-width}, calc(100vw - #{$padding-xl}));
     max-height: calc(100vh - #{$padding-xl});
     overflow-y: auto;
@@ -32,12 +35,7 @@ menu {
     --input-background-color: var(--overlay-color);
     --raised-color: var(--overlay-raised-color);
 
-    background: color-mix(in srgb, var(--overlay-raised-color) 75%, #{$background-color});
-    border-radius: $border-radius-lg;
-    box-shadow:
-        0 0 0 $ring-width color-mix(in srgb, #{$border-color} 60%, #fff 8%),
-        $popover-shadow,
-        $popover-shadow-near;
+    @include popover-surface($near: true);
 
     > :last-child {
         margin-bottom: $padding-xs;
@@ -51,36 +49,21 @@ menu {
             flex: 0 0 auto;
         }
     }
-
-    > button.value-select {
-        width: 100%;
-        height: $soft-control-height;
-        margin-top: $padding-xs;
-        padding: 0 ($padding + $padding-xs);
-        gap: $padding + $padding-xs;
-        border-radius: $border-radius-md;
-    }
-
-    .rotary,
-    .rotary * {
-        font-size: $font-size-caption;
-    }
 }
 
 menu.page-menu {
-    position: static;
-    z-index: auto;
-    visibility: visible;
-
     flex: 0 0 auto;
     width: 100%;
     min-width: 0;
-    max-width: none;
     max-height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: $border-radius-lg;
+    font-size: $font-size-menu;
 
-    padding: 0;
-    background: transparent;
-    box-shadow: none;
+    > :last-child {
+        margin-bottom: $padding-xs;
+    }
 
     menu-item.menu-choice {
         min-height: $soft-control-height;
@@ -130,16 +113,25 @@ menu-group {
     min-width: 0;
 }
 
-menu > .btn {
+.btn.value-select.menu-select {
+    width: 100%;
+    height: $soft-control-height;
+    margin-top: $padding-xs;
+    padding: 0 ($padding + $padding-xs);
+    gap: $padding + $padding-xs;
+    border-radius: $border-radius-md;
+}
+
+:where(.popover) > .btn {
     min-height: $bar-control;
 }
 
-menu menu-identity .btn:has(> icon) {
+.btn.identity-press {
     width: $bar-control;
     height: $bar-control;
 }
 
-menu > block.fill,
+:where(.popover) > block.fill,
 menu-group > block.fill {
     flex: 0 0 auto;
 }
@@ -433,7 +425,7 @@ menu-item.active > .menu-radio {
     --switch-edge: #{$primary-color};
 }
 
-menu > .segmented-table {
+.address-menu {
     row-gap: 0;
     column-gap: $padding-lg + $padding-xs;
     padding: 0;
@@ -441,7 +433,7 @@ menu > .segmented-table {
     box-shadow: none;
 }
 
-menu toggle.segmented-row {
+toggle.address-choice {
     column-gap: $padding-lg + $padding-xs;
     min-height: $menu-row-height;
     padding: 0 ($padding + $padding-xs);
@@ -458,58 +450,57 @@ menu toggle.segmented-row {
 
     &.active {
         @include soft-lit;
-    }
 
-    .choice-lead {
-        padding: 0;
-        border: 0;
-        color: $hint-color;
-        font-size: $font-size-detail;
-    }
-
-    &.active .choice-lead {
-        color: inherit;
-        opacity: 0.75;
+        --choice-lead-color: currentColor;
+        --choice-lead-opacity: 0.75;
     }
 }
 
-menu .address-custom {
+.choice-lead {
+    padding: 0;
+    border: 0;
+    color: var(--choice-lead-color, #{$hint-color});
+    font-size: $font-size-detail;
+    opacity: var(--choice-lead-opacity, 1);
+}
+
+.address-custom {
     column-gap: $padding-lg + $padding-xs;
     margin-top: $padding;
     padding: ($padding + $padding-xs) 0 $padding-xs;
     box-shadow: inset 0 $ring-width 0 0 $border-color;
+}
 
-    > toggle {
-        justify-content: flex-start;
-        min-height: $menu-row-height;
-        padding: 0 ($padding + $padding-xs);
-        border-radius: $border-radius-md;
-        background: transparent;
-        box-shadow: none;
-        color: $hint-color;
-        font-size: $font-size-menu;
+toggle.address-custom-choice {
+    justify-content: flex-start;
+    min-height: $menu-row-height;
+    padding: 0 ($padding + $padding-xs);
+    border-radius: $border-radius-md;
+    background: transparent;
+    box-shadow: none;
+    color: $hint-color;
+    font-size: $font-size-menu;
 
-        &:not(.active):hover {
-            background: $raised-high-color;
-            color: $text-color;
-        }
-
-        &.active {
-            @include soft-lit;
-        }
+    &:not(.active):hover {
+        background: $raised-high-color;
+        color: $text-color;
     }
 
-    > .input-text {
-        height: $menu-row-height;
-        min-height: $menu-row-height;
-        border-radius: $border-radius-md;
-        background: $raised-color;
-        box-shadow: none;
-        font-size: $font-size-menu;
+    &.active {
+        @include soft-lit;
+    }
+}
 
-        &:focus {
-            @include ring($primary-color);
-        }
+.input-text.address-custom-field {
+    height: $menu-row-height;
+    min-height: $menu-row-height;
+    border-radius: $border-radius-md;
+    background: $raised-color;
+    box-shadow: none;
+    font-size: $font-size-menu;
+
+    &:focus {
+        @include ring($primary-color);
     }
 }
 

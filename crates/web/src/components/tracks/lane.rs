@@ -668,6 +668,7 @@ impl Tracks {
                         detent={gain::UNARY as i32}
                         step={10}
                         address={at(api::TrackControl::Gain)}
+                        compact=true
                         onchange={ongain} />
                 </div>
 

@@ -75,7 +75,7 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
 
         html! {
             <Toggle
-                class="segmented-row"
+                class="segmented-row address-choice"
                 {active}
                 pressed={active}
                 test={format!("{}-row", props.test)}
@@ -119,12 +119,12 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
                 { for choices }
 
                 <div class="address-custom">
-                    <Toggle active={*custom} pressed={*custom} test={format!("{}-custom-choice", props.test)} onclick={oncustom}>
+                    <Toggle class="address-custom-choice" active={*custom} pressed={*custom} test={format!("{}-custom-choice", props.test)} onclick={oncustom}>
                         if *custom { <icon name="check" /> }
                         {l10n.text("address-custom")}
                     </Toggle>
                     <input
-                        class="input-text segmented-field"
+                        class="input-text segmented-field address-custom-field"
                         type="text"
                         data-test={format!("{}-custom", props.test)}
                         aria-label={l10n.text("address-custom")}

@@ -179,12 +179,9 @@
     max-height: 16rem;
     overflow: auto;
     padding: $padding;
-    border-radius: $border-radius-lg;
-    background: color-mix(in srgb, var(--overlay-raised-color) 75%, #{$background-color});
-    box-shadow:
-        0 0 0 $ring-width color-mix(in srgb, #{$border-color} 60%, #fff 8%),
-        $popover-shadow;
     font-size: $font-size-menu;
+
+    @include popover-surface;
 }
 .explorer-matches > .btn {
     width: 100%;

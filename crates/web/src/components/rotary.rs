@@ -108,6 +108,10 @@ pub(crate) struct Props {
     pub(crate) address: Option<ControlAddress>,
     #[prop_or_default]
     pub(crate) onchange: Callback<i32>,
+    /// Draw at caption size, label included, where the dial stands among
+    /// small text such as a menu.
+    #[prop_or_default]
+    pub(crate) compact: bool,
     #[prop_or_default]
     pub(crate) class: Classes,
 }
@@ -359,6 +363,7 @@ impl Component for Rotary {
                     self.drag.is_some().then_some("turning"),
                     props.disabled.then_some("unavailable"),
                     props.fill.then_some("rotary-fill"),
+                    props.compact.then_some("rotary-compact"),
                     self.learning.then_some("learning"),
                     props.class.clone(),
                 )}
@@ -569,6 +574,7 @@ mod tests {
             fill: false,
             address: None,
             onchange: Callback::noop(),
+            compact: false,
             class: Classes::new(),
         }
     }

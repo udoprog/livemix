@@ -28,6 +28,8 @@ pub(crate) struct Props {
     /// away, since what reaches a strip changes as it is patched.
     #[prop_or_default]
     pub(crate) disabled: bool,
+    #[prop_or_default]
+    pub(crate) class: Classes,
 }
 
 /// Where a signal is tapped, as the one button saying where it is tapped now.
@@ -81,6 +83,7 @@ pub(crate) fn TapSelect(props: &Props) -> Html {
             address={props.address}
             test={props.test.clone()}
             disabled={props.disabled}
+            class={props.class.clone()}
             onchange={props.onchange.clone()}
         />
     }

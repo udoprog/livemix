@@ -296,7 +296,7 @@ impl Component for ContextMenu {
 
         let list = html! {
             <menu
-                class={props.class.clone()}
+                class={classes!("popover", props.class.clone())}
                 data-test={props.test.clone()}
                 ref={self.menu.clone()}
                 onclick={keep.clone()}
