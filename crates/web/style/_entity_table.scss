@@ -132,30 +132,109 @@
     @include truncate;
 }
 
+.entity-table.controllers-list {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: $padding-xs;
+}
+
+.entity-row.controller-row {
+    display: flex;
+    align-items: stretch;
+    gap: $padding-xs;
+    padding-block: 0;
+
+    & + & {
+        border-top: 0;
+    }
+
+    &:hover {
+        background: none;
+    }
+
+    @include segmented;
+}
+
+.controller-grip {
+    @include row-action;
+
+    width: 22px;
+    justify-content: center;
+    border-radius: $border-radius-lg;
+    background: $raised-color;
+    color: $hint-color;
+    opacity: 1;
+    cursor: grab;
+
+    &:hover {
+        background: $raised-high-color;
+        color: $text-color;
+    }
+
+    &:active {
+        cursor: grabbing;
+    }
+}
+
+.controller-cell {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: $padding + $padding-xs;
+    min-width: 0;
+    min-height: $soft-control-height;
+    padding: 0 $padding;
+    border-radius: $border-radius-lg;
+    background: $raised-color;
+    font-size: $font-size-form;
+}
+
 .controller-dot {
-    justify-self: center;
+    flex: none;
     background: var(--port-color, #{$hint-color});
 
     @include dot($dot-size);
 }
 
+.controller-name.controller-cell-name {
+    flex: 1 1 auto;
+    padding: 0;
+    background: none;
+    color: $text-color;
+    font-size: $font-size-form;
+    font-weight: 500;
+}
+
 .controller-protocol {
-    justify-self: end;
+    flex: none;
     color: $hint-color;
-    font-size: $font-size-detail;
+    font-size: $font-size-menu;
     white-space: nowrap;
 }
 
-.entity-row > .controller-name {
-    justify-self: start;
-    max-width: 100%;
+.btn.controller-action {
+    flex: none;
+    width: $soft-control-height;
+    min-height: $soft-control-height;
+    padding: 0;
+    justify-content: center;
+    border-radius: $border-radius-lg;
+    background: $raised-color;
+    box-shadow: none;
+
+    &:hover {
+        background: $raised-high-color;
+    }
 }
 
 .controller-hit {
-    grid-column: 1 / -1;
+    flex: none;
     flex-direction: column;
     align-items: stretch;
+    justify-content: center;
     gap: $padding-xs;
+    width: 6rem;
 
     > line-meter {
         width: auto;
@@ -244,16 +323,6 @@
     &.entity-action-primary:not([disabled]) {
         color: $primary-color;
         opacity: 1;
-    }
-}
-
-.controller-grip {
-    @include row-action;
-
-    cursor: grab;
-
-    &:active {
-        cursor: grabbing;
     }
 }
 

@@ -647,12 +647,14 @@ impl Component for Controllers {
                 }))}
                 <EntityTable
                     test="controllers-table"
+                    class="controllers-list"
                     columns="auto auto minmax(6em, 1fr) auto auto"
                     empty={rows.is_empty().then(|| self.l10n.text("controllers-none"))}
                     empty_test="controllers-none"
                     onadd={link.callback(|_: MouseEvent| Msg::Add)}
                     add_test="controller-add"
                     add_title={self.l10n.text("controllers-add-hint")}
+                    add_label={self.l10n.text("controllers-add")}
                 >
                     {for rows}
                 </EntityTable>
@@ -719,7 +721,7 @@ impl Controllers {
         Some(html! {
             <button
                 type="button"
-                class="entity-action"
+                class="btn controller-action"
                 data-test={test}
                 title={self.l10n.text(title)}
                 onclick={Callback::from(move |_: MouseEvent| {
@@ -772,8 +774,8 @@ impl Controllers {
             <div
                 class={classes!(
                     "entity-row",
-                    "entity-row-metered",
                     "entity-row-reorder",
+                    "controller-row",
                     carried.then_some("dragging"),
                     landing.then_some("drop-target"),
                 )}
@@ -818,76 +820,74 @@ impl Controllers {
                 >
                     <icon name="bars-3" />
                 </span>
-                <span class="controller-dot" aria-hidden="true" />
-                <ControllerName
-                    controller={id}
-                    test="controller-name"
-                    active={narrowed}
-                    title={self.l10n.text("controllers-narrow-hint")}
-                    onclick={link.callback(move |_: MouseEvent| {
-                        Msg::Narrow((!narrowed).then_some(id))
-                    })}
-                />
-                <span class="controller-protocol" data-test="controller-protocol">
-                    {self.l10n.text(protocol_key(held.protocol))}
+                <span class="controller-cell">
+                    <span class="controller-dot" aria-hidden="true" />
+                    <ControllerName
+                        controller={id}
+                        class="controller-cell-name"
+                        test="controller-name"
+                        active={narrowed}
+                        title={self.l10n.text("controllers-narrow-hint")}
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::Narrow((!narrowed).then_some(id))
+                        })}
+                    />
+                    <span class="controller-protocol" data-test="controller-protocol">
+                        {self.l10n.text(protocol_key(held.protocol))}
+                    </span>
+                    <ControllerMeters controller={id} line=true class="controller-hit" />
                 </span>
-                <div class="actions entity-actions">
-                    <div class="segmented">
-                        if let Some(control) = side(&self.global, id, Direction::Input) {
-                            {self.device_problem_badge(
-                                control,
-                                RoutingAxis::To,
-                                RoutingKind::Control(Direction::Input),
-                                "controller-wire-in",
-                            )}
-                        }
+                if let Some(control) = side(&self.global, id, Direction::Input) {
+                    {self.device_problem_badge(
+                        control,
+                        RoutingAxis::To,
+                        RoutingKind::Control(Direction::Input),
+                        "controller-wire-in",
+                    )}
+                }
 
-                        if let Some(feedback) = side(&self.global, id, Direction::Output) {
-                            {self.device_problem_badge(
-                                feedback,
-                                RoutingAxis::From,
-                                RoutingKind::Control(Direction::Output),
-                                "controller-wire-out",
-                            )}
-                        }
-                    </div>
-                    <button
-                        type="button"
-                        class="entity-action"
-                        data-test="controller-mappings"
-                        title={self.l10n.text("controllers-mappings-hint")}
-                        onclick={
-                            let open_windows = self.open_windows.clone();
+                if let Some(feedback) = side(&self.global, id, Direction::Output) {
+                    {self.device_problem_badge(
+                        feedback,
+                        RoutingAxis::From,
+                        RoutingKind::Control(Direction::Output),
+                        "controller-wire-out",
+                    )}
+                }
+                <button
+                    type="button"
+                    class="btn controller-action"
+                    data-test="controller-mappings"
+                    title={self.l10n.text("controllers-mappings-hint")}
+                    onclick={
+                        let open_windows = self.open_windows.clone();
 
-                            Callback::from(move |_: MouseEvent| {
-                                open_windows.show(WindowKind::Midi(Some(id)));
-                            })
-                        }
-                    >
-                        <icon name="link" />
-                    </button>
-                    <button
-                        type="button"
-                        class="entity-action"
-                        data-test="controller-config"
-                        title={self.l10n.text("controllers-config-hint")}
-                        onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
-                    >
-                        <icon name="cog-6-tooth" />
-                    </button>
-                    <button
-                        ref={anchor}
-                        type="button"
-                        class="entity-action"
-                        data-test="controller-remove"
-                        title={self.l10n.text("controllers-remove-hint")}
-                        onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}
-                    >
-                        <icon name="trash" />
-                    </button>
-                </div>
-
-                <ControllerMeters controller={id} line=true class="controller-hit" />
+                        Callback::from(move |_: MouseEvent| {
+                            open_windows.show(WindowKind::Midi(Some(id)));
+                        })
+                    }
+                >
+                    <icon name="link" />
+                </button>
+                <button
+                    type="button"
+                    class="btn controller-action"
+                    data-test="controller-config"
+                    title={self.l10n.text("controllers-config-hint")}
+                    onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
+                >
+                    <icon name="cog-6-tooth" />
+                </button>
+                <button
+                    ref={anchor}
+                    type="button"
+                    class="btn controller-action"
+                    data-test="controller-remove"
+                    title={self.l10n.text("controllers-remove-hint")}
+                    onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}
+                >
+                    <icon name="trash" />
+                </button>
 
                 {confirm}
             </div>
