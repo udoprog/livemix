@@ -1128,7 +1128,7 @@ mod tests {
             state.set_recording_removed(id, removed);
             id
         };
-        let name = |id| file::wav_name(&file::stem(1, id));
+        let name = |id| crate::tracks::recording_file(id, api::Signal::Audio);
 
         let gone = row(true);
         let set_aside = row(true);
@@ -1153,7 +1153,10 @@ mod tests {
             .write(&note_path(&tracks.join(name(gone))), b"")
             .expect("a retirement beside where its audio was");
         memory
-            .write(&directory(tracks).join(name(set_aside)), b"x")
+            .write(
+                &directory(tracks).join(super::super::tree::file_name_of(&name(set_aside))),
+                b"x",
+            )
             .expect("a write");
         memory
             .write(&tracks.join(name(in_takes)), b"x")

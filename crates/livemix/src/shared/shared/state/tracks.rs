@@ -853,12 +853,11 @@ pub struct Recording {
     pub(crate) frames: u64,
     pub(crate) started: u64,
     pub(crate) revision: u64,
-    /// What a live take's file is named after, the strip that started it. A
-    /// reader never sees it: a recording is called what its file is, see
+    /// What the Library calls it. While a take is being opened this is the
+    /// strip that started it, which the name it is given is made from; see
     /// [`Recording::library_name`].
     pub(crate) name: String,
-    /// The folder its file is in, as stored; readers use
-    /// [`Recording::library_folder`].
+    /// The Library folder it is filed in, empty for the top.
     pub(crate) folder: String,
     /// Taken out of the library on purpose (`crate::web::remove_recording`),
     /// with its file set aside rather than deleted. Left `true` on a
@@ -871,15 +870,19 @@ pub struct Recording {
 }
 
 impl Recording {
-    /// **What the Library calls this recording**: its file's name, without
-    /// its folder or its ending. Empty while a live take has no file yet.
+    /// **What the Library calls this recording**, or its file's own name
+    /// where none was given. Empty while a live take has no file yet.
     pub(crate) fn library_name(&self) -> &str {
-        crate::tracks::tree::stem_of(crate::tracks::tree::file_name_of(&self.file))
+        match (self.file.as_str(), self.name.as_str()) {
+            ("", _) => "",
+            (file, "") => crate::tracks::tree::stem_of(crate::tracks::tree::file_name_of(file)),
+            (_, name) => name,
+        }
     }
 
-    /// The folder under the takes folder that its file is in.
+    /// The Library folder it is filed in.
     pub(crate) fn library_folder(&self) -> &str {
-        crate::tracks::tree::folder_of(&self.file)
+        &self.folder
     }
 
     /// Apply one of the library's own configuration values. Everything else a
@@ -1095,12 +1098,6 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn tracks_directory(&self) -> std::path::PathBuf {
         self.inner.tracks_directory.lock().clone()
-    }
-
-    /// The look through the takes folder for recordings nothing names.
-    #[inline]
-    pub(crate) fn library_scan(&self) -> &Arc<crate::tracks::scan::Scanner> {
-        &self.inner.library_scan
     }
 
     /// Say where takes are written, once the server has worked it out.
@@ -1840,12 +1837,8 @@ impl<'a> SharedState<'a> {
         imported: &crate::tracks::import::Imported,
         started: u64,
     ) {
-        let stem = crate::tracks::file::stem(started, recording_id);
-
-        let file = match imported.signal {
-            api::Signal::Midi => crate::tracks::midi::name(&stem),
-            api::Signal::Audio => crate::tracks::file::wav_name(&stem),
-        };
+        let file = crate::tracks::recording_file(recording_id, imported.signal);
+        let name = crate::tracks::file::stem(started, recording_id);
 
         self.inner.recordings.lock().insert(
             recording_id,
@@ -1859,7 +1852,7 @@ impl<'a> SharedState<'a> {
                 frames: imported.frames,
                 started,
                 revision: 0,
-                name: String::new(),
+                name,
                 folder: String::new(),
                 removed: false,
                 history: Vec::new(),
@@ -1869,57 +1862,14 @@ impl<'a> SharedState<'a> {
         self.notify_created(ClientEvent::RecordingUpdated(recording_id));
     }
 
-    /// **Add a recording for a file already in the takes folder**, which no
-    /// row names, answering whether it was added. Nothing is added when a row
-    /// already has that id or names that file: the check and the insert are
-    /// one step, so a take that starts recording or importing while a scan
-    /// runs is never listed twice.
-    pub(crate) fn add_found_recording(
+    /// **File or name a recording in the Library**, which is its row and
+    /// nothing else. Answers whether the row was there to change.
+    pub(crate) fn file_recording(
         &self,
         recording_id: RecordingId,
-        file: String,
-        name: String,
-        folder: String,
-        imported: &crate::tracks::import::Imported,
-        started: u64,
+        folder: &str,
+        name: &str,
     ) -> bool {
-        {
-            let mut recordings = self.inner.recordings.lock();
-
-            if recordings.contains_key(&recording_id)
-                || recordings.values().any(|recording| recording.file == file)
-            {
-                return false;
-            }
-
-            recordings.insert(
-                recording_id,
-                Recording {
-                    id: recording_id,
-                    file,
-                    rate: imported.rate,
-                    signal: imported.signal,
-                    channels: imported.channels,
-                    format: imported.format,
-                    frames: imported.frames,
-                    started,
-                    revision: 0,
-                    name,
-                    folder,
-                    removed: false,
-                    history: Vec::new(),
-                },
-            );
-        }
-
-        self.notify_created(ClientEvent::RecordingUpdated(recording_id));
-        true
-    }
-
-    /// **Point a recording at where its file now is**, `file` relative to the
-    /// takes folder: its folder and its name follow, since both are the
-    /// file's own. Answers whether the row was there to change.
-    pub(crate) fn relocate_recording(&self, recording_id: RecordingId, file: String) -> bool {
         {
             let mut recordings = self.inner.recordings.lock();
 
@@ -1927,46 +1877,145 @@ impl<'a> SharedState<'a> {
                 return false;
             };
 
-            recording.folder = crate::tracks::tree::folder_of(&file).to_owned();
-            recording.name =
-                crate::tracks::tree::stem_of(crate::tracks::tree::file_name_of(&file)).to_owned();
-            recording.file = file;
+            recording.folder = folder.to_owned();
+            recording.name = name.to_owned();
         }
 
         self.notify(ClientEvent::RecordingUpdated(recording_id));
         true
     }
 
-    /// Tell every client the folders in the takes folder changed.
-    pub(crate) fn library_folders_changed(&self) {
+    /// **Say where a recording's file now is**, relative to the takes folder,
+    /// and what the Library calls it and files it under, all at once.
+    pub(crate) fn relocate_recording(
+        &self,
+        recording_id: RecordingId,
+        file: String,
+        folder: String,
+        name: String,
+    ) -> bool {
+        {
+            let mut recordings = self.inner.recordings.lock();
+
+            let Some(recording) = recordings.get_mut(&recording_id) else {
+                return false;
+            };
+
+            recording.file = file;
+            recording.folder = folder;
+            recording.name = name;
+        }
+
+        self.notify(ClientEvent::RecordingUpdated(recording_id));
+        true
+    }
+
+    /// The Library folders kept on their own, which is what is stored.
+    pub(crate) fn kept_library_folders(&self) -> Vec<String> {
+        self.inner.library_folders.lock().iter().cloned().collect()
+    }
+
+    /// **Every Library folder**, once each and in order: those kept, and every
+    /// folder a recording in the Library is filed under, with the folders
+    /// above them.
+    pub(crate) fn listed_library_folders(&self) -> Vec<String> {
+        let mut folders = self.inner.library_folders.lock().clone();
+
+        for recording in self.inner.recordings.lock().values() {
+            if !recording.removed && !recording.file.is_empty() {
+                folders.extend(library_folder_and_above(&recording.folder));
+            }
+        }
+
+        folders.into_iter().collect()
+    }
+
+    /// **Keep `folder` and every folder above it**, answering whether any of
+    /// them is new.
+    pub(crate) fn keep_library_folder(&self, folder: &str) -> bool {
+        let made = {
+            let mut folders = self.inner.library_folders.lock();
+            let mut made = false;
+
+            for folder in library_folder_and_above(folder) {
+                made |= folders.insert(folder);
+            }
+
+            made
+        };
+
+        if made {
+            self.notify(ClientEvent::LibraryFoldersChanged);
+        }
+
+        made
+    }
+
+    /// **Move the Library folder `from` to `to`**, with every folder kept
+    /// inside it and every recording filed anywhere under it, removed ones
+    /// included.
+    pub(crate) fn move_library_folder(&self, from: &str, to: &str) {
+        let inside = format!("{from}/");
+
+        let moved = |folder: &str| {
+            if folder == from {
+                Some(to.to_owned())
+            } else {
+                folder
+                    .strip_prefix(&inside)
+                    .map(|rest| format!("{to}/{rest}"))
+            }
+        };
+
+        {
+            let mut folders = self.inner.library_folders.lock();
+
+            let moving = folders
+                .iter()
+                .filter_map(|kept| Some((kept.clone(), moved(kept)?)))
+                .collect::<Vec<_>>();
+
+            for (from, _) in &moving {
+                folders.remove(from);
+            }
+
+            for (_, to) in moving {
+                folders.insert(to);
+            }
+
+            folders.extend(library_folder_and_above(to));
+        }
+
+        let refiled = {
+            let mut recordings = self.inner.recordings.lock();
+            let mut refiled = Vec::new();
+
+            for recording in recordings.values_mut() {
+                if let Some(to) = moved(&recording.folder) {
+                    recording.folder = to;
+                    refiled.push(recording.id);
+                }
+            }
+
+            refiled
+        };
+
+        for recording_id in refiled {
+            self.notify(ClientEvent::RecordingUpdated(recording_id));
+        }
+
         self.notify(ClientEvent::LibraryFoldersChanged);
     }
 
-    /// Point every recording under the folder `from` at the same place under
-    /// `to`, which is where the folder now is.
-    pub(crate) fn relocate_folder(&self, from: &str, to: &str) {
-        let prefix = format!("{from}/");
-
-        let moved = {
-            let mut recordings = self.inner.recordings.lock();
-            let mut moved = Vec::new();
-
-            for recording in recordings.values_mut() {
-                let Some(rest) = recording.file.strip_prefix(&prefix) else {
-                    continue;
-                };
-
-                recording.file = format!("{to}/{rest}");
-                recording.folder = crate::tracks::tree::folder_of(&recording.file).to_owned();
-                moved.push(recording.id);
-            }
-
-            moved
-        };
-
-        for recording_id in moved {
-            self.notify(ClientEvent::RecordingUpdated(recording_id));
+    /// **Stop keeping the Library folder `folder`**, answering whether it was
+    /// kept.
+    pub(crate) fn forget_library_folder(&self, folder: &str) -> bool {
+        if !self.inner.library_folders.lock().remove(folder) {
+            return false;
         }
+
+        self.notify(ClientEvent::LibraryFoldersChanged);
+        true
     }
 
     /// **A MIDI take with nothing in it, on a lane**, which is what the paint
@@ -2009,12 +2058,8 @@ impl<'a> SharedState<'a> {
     ) -> Option<SnippetId> {
         let snippet_id = self.insert_snippet(recording_id, track_id, at, imported.frames)?;
 
-        let stem = crate::tracks::file::stem(started, recording_id);
-
-        let file = match imported.signal {
-            api::Signal::Midi => crate::tracks::midi::name(&stem),
-            api::Signal::Audio => crate::tracks::file::wav_name(&stem),
-        };
+        let file = crate::tracks::recording_file(recording_id, imported.signal);
+        let name = crate::tracks::file::stem(started, recording_id);
 
         self.inner.recordings.lock().insert(
             recording_id,
@@ -2028,7 +2073,7 @@ impl<'a> SharedState<'a> {
                 frames: imported.frames,
                 started,
                 revision: 0,
-                name: String::new(),
+                name,
                 folder: String::new(),
                 removed: false,
                 history: Vec::new(),
@@ -2079,7 +2124,24 @@ impl<'a> SharedState<'a> {
         Some(snippet_id)
     }
 
-    /// Say which file a recording was written into.
+    /// **Say where a take being recorded is written and what the Library
+    /// calls it**, once its file is opened.
+    pub(crate) fn file_take(&self, recording_id: RecordingId, file: String, name: String) {
+        {
+            let mut recordings = self.inner.recordings.lock();
+
+            let Some(recording) = recordings.get_mut(&recording_id) else {
+                return;
+            };
+
+            recording.file = file;
+            recording.name = name;
+        }
+
+        self.notify(ClientEvent::RecordingUpdated(recording_id));
+    }
+
+    /// Say where a recording's file is, relative to the takes folder.
     pub(crate) fn name_recording(&self, recording_id: RecordingId, file: String) {
         {
             let mut recordings = self.inner.recordings.lock();
@@ -4884,6 +4946,16 @@ impl<'a> SharedState<'a> {
             self.notify(ClientEvent::TransportChanged);
         }
     }
+}
+
+/// A Library folder and every folder above it, outermost first: `a/b` is `a`
+/// and `a/b`. Nothing for the top.
+fn library_folder_and_above(folder: &str) -> impl Iterator<Item = String> + '_ {
+    folder
+        .match_indices('/')
+        .map(|(at, _)| &folder[..at])
+        .chain((!folder.is_empty()).then_some(folder))
+        .map(str::to_owned)
 }
 
 #[cfg(test)]

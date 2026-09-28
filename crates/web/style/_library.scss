@@ -280,12 +280,6 @@
     progress { width: 100%; height: 0.4rem; }
 }
 
-.library-activity-found {
-    padding: $padding-sm $padding;
-
-    > icon { flex: 0 0 auto; --icon-color: #{$hint-color}; }
-}
-
 .library-activity-text {
     flex: 1;
     display: flex;
@@ -301,8 +295,6 @@
     padding: $padding-lg $padding-xl;
     overflow-wrap: anywhere;
 
-    h3 { margin: 0 0 $padding; }
-    section + section { margin-top: $padding-xl; }
     ul { margin: 0; padding: 0; list-style: none; }
     li { display: flex; flex-direction: column; gap: $padding-sm; padding: $padding 0; }
     li + li { border-top: 1px solid $border-color; }

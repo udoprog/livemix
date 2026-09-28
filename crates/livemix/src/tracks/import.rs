@@ -102,19 +102,18 @@ pub(crate) fn describe_wav_from(from: impl Read + Seek) -> Result<Imported> {
     })
 }
 
-/// Read the file, then write it into the tracks directory under `stem`.
+/// Read the file, then write it into the tracks directory where
+/// `recording_id`'s file is kept.
 pub(crate) fn store(
     files: &Files,
     recording_id: api::RecordingId,
-    stem: &str,
     bytes: &[u8],
 ) -> Result<Imported> {
     let imported = describe(bytes)?;
 
-    let path = match imported.signal {
-        api::Signal::Midi => midi::path(files.directory(), stem),
-        api::Signal::Audio => file::wav_path(files.directory(), stem),
-    };
+    let path = files
+        .directory()
+        .join(super::recording_file(recording_id, imported.signal));
 
     files
         .storage()
@@ -266,7 +265,7 @@ mod tests {
             (api::RecordingId::new(1), 100),
             (api::RecordingId::new(2), 200),
         ] {
-            store(&files, id, "same-name", &wav(spec, frames)).unwrap();
+            store(&files, id, &wav(spec, frames)).unwrap();
         }
         let first = files
             .storage()
@@ -277,11 +276,6 @@ mod tests {
             .read(&files.peaks_path(api::RecordingId::new(2)).unwrap())
             .unwrap();
         assert_ne!(first, second);
-        assert!(
-            !files
-                .storage()
-                .exists(&files.directory.join("same-name.peaks"))
-        );
     }
 
     #[test]
@@ -303,10 +297,10 @@ mod tests {
             },
             100,
         );
-        let imported = store(&files, api::RecordingId::new(1), "kept", &bytes).unwrap();
+        let imported = store(&files, api::RecordingId::new(1), &bytes).unwrap();
         assert_eq!(imported.frames, 100);
         assert_eq!(
-            std::fs::read(files.directory.join("kept.wav")).unwrap(),
+            std::fs::read(files.directory.join("00/AAAAAAAAAAE.wav")).unwrap(),
             bytes
         );
         assert!(!files.peaks_path(api::RecordingId::new(1)).unwrap().exists());
@@ -324,7 +318,7 @@ mod tests {
         };
 
         assert!(describe(b"this is not a wav at all").is_err());
-        assert!(store(&files, api::RecordingId::new(1), "nope", b"not a wav").is_err());
+        assert!(store(&files, api::RecordingId::new(1), b"not a wav").is_err());
 
         let eight = wav(
             super::wav::WavSpec {
@@ -339,17 +333,13 @@ mod tests {
         assert!(describe(&eight).is_err());
 
         assert!(
-            files
-                .storage()
-                .list(files.directory())
-                .expect("a listing")
-                .is_empty(),
+            !files.storage().is_dir(files.directory()),
             "a refused import wrote a file anyway"
         );
     }
 
     /// **A MIDI take is told from a WAV by what the file starts with**, and it
-    /// lands under the name a MIDI take is read back by rather than a WAV's.
+    /// lands under the ending a MIDI take is read back by rather than a WAV's.
     #[test]
     fn a_midi_take_can_be_brought_onto_a_lane() {
         let files = Files {
@@ -376,20 +366,13 @@ mod tests {
         assert_eq!(described.rate, 48_000);
         assert_eq!(described.frames, 240);
 
-        store(&files, api::RecordingId::new(1), "seeded", &take).expect("a stored take");
+        store(&files, api::RecordingId::new(1), &take).expect("a stored take");
 
-        let listed = files
-            .storage()
-            .list(files.directory())
-            .expect("a listing")
-            .iter()
-            .filter_map(|path| {
-                path.file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-            })
-            .collect::<Vec<_>>();
-
-        assert_eq!(listed, ["seeded.lmid"]);
+        assert!(
+            files
+                .storage()
+                .exists(&files.directory().join("00/AAAAAAAAAAE.lmid"))
+        );
 
         let header = {
             let storage = crate::storage::Memory::new();

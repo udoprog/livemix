@@ -2227,16 +2227,16 @@ pub async fn a_library_recording_plays_in_the_take_player(
     ensure!(!file.is_empty(), "the library row names no file");
 
     driver.library_rename(0, NAME).await?;
-
-    // A recording's name is its file's, so the rename moved the file: the
-    // player is to load it where it is now.
-    let file = format!("{NAME}.wav");
     driver
-        .wait_until("the row to name the renamed file", async || {
-            let row = driver.find_one_by(LIBRARY_ROW).await?;
-            Ok(row.attr("data-file").await? == file)
-        })
+        .wait_texts("[data-test='library-recording-title']", [NAME])
         .await?;
+
+    // A rename leaves the file where it is, and the player loads it there.
+    let row = driver.find_one_by(LIBRARY_ROW).await?;
+    ensure!(
+        row.attr("data-file").await? == file,
+        "a rename moved the file"
+    );
     driver.wait_count(PLAYER_WINDOW, 0).await?;
 
     driver.delay_websocket_sends(1_500).await?;

@@ -1,7 +1,7 @@
-//! **The takes folder as a tree**: how a path under it is spelled in a
-//! recording row, and how to walk it. A Library folder is a directory in it,
-//! and a recording's file is its path from the takes folder down, with `/`
-//! between the parts whatever the platform.
+//! **Paths under the takes folder**: how one is spelled in a recording row,
+//! with `/` between the parts whatever the platform, and how to walk them.
+//! Library folders are spelled the same way, though they are rows rather than
+//! directories.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -50,8 +50,7 @@ pub(crate) fn resolve(tracks: &Path, relative: &str) -> Option<PathBuf> {
     Some(path)
 }
 
-/// The folder part of a relative path, empty for one straight in the takes
-/// folder.
+/// The folder part of a relative path, empty for one at the top.
 pub(crate) fn folder_of(relative: &str) -> &str {
     relative.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
@@ -61,7 +60,7 @@ pub(crate) fn file_name_of(relative: &str) -> &str {
     relative.rsplit_once('/').map_or(relative, |(_, name)| name)
 }
 
-/// A file name without its ending: what the Library shows.
+/// A file name without its ending.
 pub(crate) fn stem_of(name: &str) -> &str {
     match name.rsplit_once('.') {
         Some((stem, _)) if !stem.is_empty() => stem,
@@ -77,8 +76,8 @@ pub(crate) fn join(folder: &str, name: &str) -> String {
     }
 }
 
-/// Whether a directory under the takes folder is one the Library leaves
-/// alone: hidden, or the folder earlier desks moved removed takes into.
+/// Whether a directory under the takes folder is one a walk leaves alone:
+/// hidden, or the folder earlier desks moved removed takes into.
 fn skipped(name: &str, depth: usize) -> bool {
     name.starts_with('.') || (depth == 0 && name == retired::DIRECTORY)
 }
@@ -146,6 +145,22 @@ fn walk_in(
     }
 
     Ok(())
+}
+
+/// Every file under `directory`, however deep, as [`walk`] finds them.
+#[cfg(test)]
+pub(crate) fn files(storage: &dyn Storage, directory: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+
+    walk(
+        storage,
+        directory,
+        &mut |path, _| found.push(path.to_owned()),
+        &mut |_, _| {},
+    )
+    .expect("a walk through the takes folder");
+
+    found
 }
 
 #[cfg(test)]

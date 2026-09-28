@@ -965,20 +965,13 @@ fn start_take(
         return Started::Gone;
     };
 
-    let name = state
+    let source = state
         .recording(recording_id)
         .map(|recording| recording.name)
         .unwrap_or_default();
-    let stem = file::named_stem(started, recording_id, &name);
-
-    let (path, name) = if signal.is_midi() {
-        (midi::path(files.directory(), &stem), midi::name(&stem))
-    } else {
-        (
-            file::wav_path(files.directory(), &stem),
-            file::wav_name(&stem),
-        )
-    };
+    let stem = file::named_stem(started, recording_id, &source);
+    let name = super::recording_file(recording_id, signal);
+    let path = files.directory().join(&name);
 
     let opened = if signal.is_midi() {
         midi::create(files.storage(), &path, rate).map(|writer| Writing::Midi { writer })
@@ -999,7 +992,7 @@ fn start_take(
             // way a take whose file turned out to hold no audio does), so
             // this looks like a failed recording instead of nothing having
             // happened at all.
-            state.name_recording(recording_id, name);
+            state.file_take(recording_id, name, stem.clone());
             report_recording_problem(
                 state,
                 &stem,
@@ -1012,7 +1005,7 @@ fn start_take(
         }
     };
 
-    state.name_recording(recording_id, name);
+    state.file_take(recording_id, name, stem.clone());
 
     Started::Recording(Recording {
         recording_id,
@@ -1506,7 +1499,6 @@ pub(crate) fn resolve_directory(config: &api::TracksConfig) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use api::{Insertion, TrackId, TrackTarget};
-    use tokio::time;
 
     use crate::config::Config;
     use crate::shared::Shared;
@@ -1941,7 +1933,6 @@ mod tests {
     /// write, and the audio thread's end of one track's ring.
     struct Rig {
         shared: Shared,
-        storage: std::sync::Arc<crate::storage::Memory>,
         target: TrackTarget,
         store: Store,
     }
@@ -1954,7 +1945,7 @@ mod tests {
         fn new() -> anyhow::Result<Self> {
             let config = Config::new();
             let storage = std::sync::Arc::new(crate::storage::Memory::new());
-            let shared = Shared::from_config(&config, storage.clone())?;
+            let shared = Shared::from_config(&config, storage)?;
             let state = shared.shared();
 
             state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
@@ -1965,7 +1956,6 @@ mod tests {
 
             Ok(Self {
                 shared,
-                storage,
                 target: TrackTarget::Bus { id: bus_id },
                 store,
             })
@@ -2152,24 +2142,17 @@ mod tests {
         fn files_with(&self, extension: &str) -> anyhow::Result<Vec<std::path::PathBuf>> {
             let files = self.shared.shared().track_files();
 
-            Ok(files
-                .storage()
-                .list(files.directory())?
-                .into_iter()
-                .filter(|p| p.extension().is_some_and(|e| e == extension))
-                .collect())
+            Ok(
+                crate::tracks::tree::files(files.storage(), files.directory())
+                    .into_iter()
+                    .filter(|p| p.extension().is_some_and(|e| e == extension))
+                    .collect(),
+            )
         }
 
         /// Every WAV under the tracks directory.
         fn wavs(&self) -> anyhow::Result<Vec<std::path::PathBuf>> {
-            let files = self.shared.shared().track_files();
-
-            Ok(files
-                .storage()
-                .list(files.directory())?
-                .into_iter()
-                .filter(|p| p.extension().is_some_and(|e| e == "wav"))
-                .collect())
+            self.files_with("wav")
         }
     }
 
@@ -2325,9 +2308,7 @@ mod tests {
 
         let files = state.track_files();
 
-        let mut wavs = files
-            .storage()
-            .list(files.directory())?
+        let mut wavs = crate::tracks::tree::files(files.storage(), files.directory())
             .into_iter()
             .filter(|p| p.extension().is_some_and(|e| e == "wav"))
             .collect::<Vec<_>>();
@@ -2439,9 +2420,7 @@ mod tests {
 
         let files = state.track_files();
 
-        let mut wavs = files
-            .storage()
-            .list(files.directory())?
+        let mut wavs = crate::tracks::tree::files(files.storage(), files.directory())
             .into_iter()
             .filter(|p| p.extension().is_some_and(|e| e == "wav"))
             .collect::<Vec<_>>();
@@ -2637,8 +2616,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recorded_audio_and_midi_takes_keep_their_starting_strip_name_after_a_rescan()
-    -> anyhow::Result<()> {
+    async fn recorded_audio_and_midi_takes_keep_their_starting_strip_name() -> anyhow::Result<()> {
         const MIDI: u32 = 2;
 
         let rig = Rig::new()?;
@@ -2695,37 +2673,12 @@ mod tests {
             assert_eq!(
                 api::written_stem(&recording.name),
                 Some((recording.recording_id, "Vocal")),
-                "the file is the stamp, the id and the strip alone"
+                "the name is the stamp, the id and the strip alone"
             );
         }
         assert_eq!(rig.wavs()?.len(), 1);
         assert_eq!(rig.files_with(super::midi::MIDI)?.len(), 1);
 
-        let reloaded = Shared::from_config(&Config::new(), rig.storage.clone())?;
-        reloaded
-            .shared()
-            .set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
-        assert!(crate::tracks::scan::start(&reloaded));
-        time::timeout(std::time::Duration::from_secs(5), async {
-            while reloaded.shared().library_scan().snapshot().running {
-                time::sleep(std::time::Duration::from_millis(1)).await;
-            }
-        })
-        .await?;
-
-        let reloaded_names = reloaded.shared().library_recordings();
-        assert_eq!(reloaded_names.len(), 2, "the scanner restored both files");
-        for signal in [api::Signal::Audio, api::Signal::Midi] {
-            let recording = reloaded_names
-                .iter()
-                .find(|recording| recording.signal == signal)
-                .expect("the scanned recording kind");
-            assert!(
-                recording.name.ends_with("-Vocal"),
-                "{signal:?}: {}",
-                recording.name
-            );
-        }
         Ok(())
     }
 
@@ -3822,8 +3775,10 @@ mod tests {
         let files = state.track_files();
 
         let recording_id = api::RecordingId::random();
-        let stem = super::file::stem(0, recording_id);
-        let path = super::midi::path(files.directory(), &stem);
+        let path = files.directory().join(crate::tracks::recording_file(
+            recording_id,
+            api::Signal::Midi,
+        ));
 
         let mut writer = super::midi::create(files.storage(), &path, RATE)?;
 

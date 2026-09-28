@@ -97,13 +97,15 @@ impl Writer {
     }
 }
 
-/// What a stem's MIDI take is *called*, which is what a recording row stores.
+/// A MIDI file named after a stem, as tests lay out takes by hand.
+#[cfg(test)]
 #[inline]
 pub(crate) fn name(stem: &str) -> String {
     format!("{stem}.{MIDI}")
 }
 
 /// The MIDI take for a stem, within `directory`.
+#[cfg(test)]
 #[inline]
 pub(crate) fn path(directory: &Path, stem: &str) -> std::path::PathBuf {
     directory.join(name(stem))

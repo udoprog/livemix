@@ -460,10 +460,9 @@ async fn import(
 
     let recording_id = api::RecordingId::random();
     let started = crate::tracks::file::now_millis();
-    let stem = crate::tracks::file::stem(started, recording_id);
 
     let written = blocking::spawn("track-import", move || {
-        crate::tracks::import::store(&files, recording_id, &stem, &body)
+        crate::tracks::import::store(&files, recording_id, &body)
     })
     .await;
 
@@ -2166,9 +2165,6 @@ async fn handler(
         let mut operations = peaks.operations.snapshot();
         server.broadcast(api::StateEvent::RecordingOperations(operations.clone()))?;
 
-        let scanner = client.shared().library_scan().clone();
-        let mut scanned = scanner.snapshot();
-        server.broadcast(api::StateEvent::LibraryScan(scanned.clone()))?;
         let mut operation_updates = time::interval(Duration::from_millis(100));
 
         let mut samples = Vec::new();
@@ -2183,11 +2179,6 @@ async fn handler(
                     if peaks.operations.revision() != operations.revision {
                         operations = peaks.operations.snapshot();
                         server.broadcast(api::StateEvent::RecordingOperations(operations.clone()))?;
-                    }
-
-                    if scanner.revision() != scanned.revision {
-                        scanned = scanner.snapshot();
-                        server.broadcast(api::StateEvent::LibraryScan(scanned.clone()))?;
                     }
                 }
                 () = client.notified() => {
@@ -3152,15 +3143,6 @@ impl ws::Handler for MyHandler {
                         });
                     }
                 }
-            }
-            api::Request::ScanLibrary => {
-                if incoming.read::<api::ScanLibraryRequest>().is_none() {
-                    return Ok(());
-                }
-
-                crate::tracks::scan::start(&self.client.server());
-
-                outgoing.write(api::Empty);
             }
             api::Request::OpenLogs => {
                 if incoming.read::<api::OpenLogsRequest>().is_none() {
@@ -4259,8 +4241,10 @@ async fn draw_take(
 
     let recording_id = api::RecordingId::random();
     let started = crate::tracks::file::now_millis();
-    let stem = crate::tracks::file::stem(started, recording_id);
-    let path = crate::tracks::midi::path(files.directory(), &stem);
+    let path = files.directory().join(crate::tracks::recording_file(
+        recording_id,
+        api::Signal::Midi,
+    ));
     let storage = files.storage.clone();
 
     let notes = request.notes.clone();
@@ -5307,9 +5291,11 @@ async fn relink_recording(
         return refused(api::RelinkRefusal::Busy);
     };
 
+    let file = crate::tracks::recording_file(recording_id, recording.signal);
+
     let copied = {
         let files = files.clone();
-        let file = recording.file.clone();
+        let file = file.clone();
 
         blocking::spawn("track-relink-copy", move || {
             crate::tracks::import::copy_in(&files, &from, &file)
@@ -5339,13 +5325,17 @@ async fn relink_recording(
         return refused(reason);
     }
 
+    if recording.file != file {
+        shared.name_recording(recording_id, file.clone());
+    }
+
     shared.relink_recording(recording_id, &imported);
 
     if let Err(error) = cache
         .rebuild(
             files.clone(),
             recording_id,
-            recording.file,
+            file,
             imported.format,
             operation.reporter(),
         )
@@ -5372,14 +5362,18 @@ async fn relink_recording(
     }
 }
 
-/// The recording row that still names the set-aside file `file`, if one does:
-/// a file renamed onto the disk no longer carries its id in its name.
+/// The recording row that still names the set-aside file `file`, if one does,
+/// or whose file has that name where an earlier desk moved removed takes.
 fn retired_recording(shared: &shared::SharedState<'_>, file: &str) -> Option<api::RecordingId> {
     shared
         .recordings()
         .lock()
         .values()
-        .find(|recording| recording.file == file)
+        .find(|recording| {
+            recording.file == file
+                || (!file.contains('/')
+                    && crate::tracks::tree::file_name_of(&recording.file) == file)
+        })
         .map(|recording| recording.id)
 }
 
@@ -5393,13 +5387,18 @@ fn retired_file_stem(file: &str) -> &str {
 fn import_retired_recording(
     files: &crate::tracks::Files,
     recording_id: api::RecordingId,
-    stem: &str,
     retired: &str,
     known: &crate::tracks::retired::Known,
 ) -> Result<crate::tracks::import::Imported> {
     let storage = files.storage();
-    let wav = crate::tracks::file::wav_path(files.directory(), stem);
-    let midi = crate::tracks::midi::path(files.directory(), stem);
+    let wav = files.directory().join(crate::tracks::recording_file(
+        recording_id,
+        api::Signal::Audio,
+    ));
+    let midi = files.directory().join(crate::tracks::recording_file(
+        recording_id,
+        api::Signal::Midi,
+    ));
     if storage.exists(&wav) || storage.exists(&midi) {
         anyhow::bail!("restored recording destination already exists");
     }
@@ -5411,7 +5410,7 @@ fn import_retired_recording(
         files.directory(),
         retired,
         known,
-        |bytes| crate::tracks::import::store(files, recording_id, stem, bytes),
+        |bytes| crate::tracks::import::store(files, recording_id, bytes),
     );
     if result.is_err() {
         for path in [&wav, &midi] {
@@ -5503,15 +5502,22 @@ async fn restore_retired_take(
         }
 
         let taken = files.clone();
-        let stem = retired_file_stem(&file).to_owned();
         let restoring = file.clone();
 
-        blocking::spawn("restore-library-recording", move || {
-            import_retired_recording(&taken, recording_id, &stem, &restoring, &known)
+        let imported = blocking::spawn("restore-library-recording", move || {
+            import_retired_recording(&taken, recording_id, &restoring, &known)
         })
         .await??;
 
         crate::tracks::retired::forget(db.as_ref(), &file).await;
+
+        if held {
+            shared.name_recording(
+                recording_id,
+                crate::tracks::recording_file(recording_id, imported.signal),
+            );
+        }
+
         shared.set_recording_removed(recording_id, false);
         return Ok(recording_id);
     }
@@ -5519,13 +5525,12 @@ async fn restore_retired_take(
     let orphaned_id = stem_id.filter(|id| shared.recording(*id).is_none());
     let recording_id = api::RecordingId::random();
     let started = crate::tracks::file::now_millis();
-    let stem = crate::tracks::file::stem(started, recording_id);
     let taken = files.clone();
 
     let restoring = file.clone();
 
     let imported = blocking::spawn("restore-retired-take", move || {
-        let imported = import_retired_recording(&taken, recording_id, &stem, &restoring, &known)?;
+        let imported = import_retired_recording(&taken, recording_id, &restoring, &known)?;
         if let Some(old_id) = orphaned_id
             && let Err(error) = taken.remove_peaks(old_id)
         {
@@ -6163,7 +6168,6 @@ mod tests {
     #[tokio::test]
     async fn relinking_to_a_shorter_file_warns_then_cuts_the_takes_that_run_past_it() {
         use crate::storage::Storage;
-        use crate::tracks::file;
         use crate::tracks::import::Imported;
 
         const DIRECTORY: &str = "/takes";
@@ -6195,8 +6199,10 @@ mod tests {
 
         let recording_id = api::RecordingId::random();
         let started = 0;
-        let stem = file::stem(started, recording_id);
-        let wav_path = file::wav_path(std::path::Path::new(DIRECTORY), &stem);
+        let wav_path = std::path::Path::new(DIRECTORY).join(crate::tracks::recording_file(
+            recording_id,
+            api::Signal::Audio,
+        ));
         write(&memory, &wav_path, 1000);
 
         let imported = Imported {
@@ -6304,8 +6310,10 @@ mod tests {
 
         let recording_id = api::RecordingId::random();
         let started = 0;
-        let stem = file::stem(started, recording_id);
-        let wav_path = file::wav_path(std::path::Path::new(DIRECTORY), &stem);
+        let wav_path = std::path::Path::new(DIRECTORY).join(crate::tracks::recording_file(
+            recording_id,
+            api::Signal::Audio,
+        ));
 
         let mut writer = wav::Writer::new(
             memory.create(&wav_path).expect("a file to write"),
@@ -6381,7 +6389,10 @@ mod tests {
         .expect("a listing");
         assert_eq!(listed.len(), 1, "the audio is kept, not deleted");
         assert_eq!(listed[0].pass, api::RetiredPass::LibraryRemoved);
-        assert_eq!(listed[0].file, file::wav_name(&stem));
+        assert_eq!(
+            listed[0].file,
+            crate::tracks::recording_file(recording_id, api::Signal::Audio)
+        );
 
         restore_retired_take(&state, listed[0].file.clone())
             .await
@@ -6390,7 +6401,10 @@ mod tests {
         let restored = state
             .recording(recording_id)
             .expect("the same id is back in the library");
-        assert_eq!(restored.file, file::wav_name(&stem));
+        assert_eq!(
+            restored.file,
+            crate::tracks::recording_file(recording_id, api::Signal::Audio)
+        );
         assert!(!restored.removed, "restored, so no longer marked removed");
 
         assert!(
@@ -6480,7 +6494,6 @@ mod tests {
     #[tokio::test]
     async fn audio_set_aside_behind_the_librarys_back_restores_under_its_own_row() {
         use crate::storage::Storage;
-        use crate::tracks::file;
         use crate::tracks::import::Imported;
 
         const DIRECTORY: &str = "/takes";
@@ -6495,8 +6508,10 @@ mod tests {
 
         let recording_id = api::RecordingId::random();
         let started = 0;
-        let stem = file::stem(started, recording_id);
-        let wav_path = file::wav_path(std::path::Path::new(DIRECTORY), &stem);
+        let wav_path = std::path::Path::new(DIRECTORY).join(crate::tracks::recording_file(
+            recording_id,
+            api::Signal::Audio,
+        ));
 
         let mut writer = wav::Writer::new(
             memory.create(&wav_path).expect("a file to write"),
@@ -6529,7 +6544,7 @@ mod tests {
         memory.write(&peaks, b"old summary").unwrap();
 
         let set_aside = crate::tracks::retired::directory(std::path::Path::new(DIRECTORY))
-            .join(file::wav_name(&stem));
+            .join(format!("{recording_id}.wav"));
         memory
             .rename(&wav_path, &set_aside)
             .expect("moved aside by somebody else, with no note");
@@ -6541,7 +6556,7 @@ mod tests {
         )
         .expect("a listing");
         assert_eq!(listed.len(), 1, "Restore can find it: {listed:?}");
-        assert_eq!(listed[0].file, file::wav_name(&stem));
+        assert_eq!(listed[0].file, format!("{recording_id}.wav"));
 
         let restored = restore_retired_take(&state, listed[0].file.clone())
             .await
@@ -6576,7 +6591,6 @@ mod tests {
     #[tokio::test]
     async fn removing_a_recording_whose_audio_is_already_set_aside_takes_it_out_of_the_library() {
         use crate::storage::Storage;
-        use crate::tracks::file;
         use crate::tracks::import::Imported;
 
         const DIRECTORY: &str = "/takes";
@@ -6591,8 +6605,10 @@ mod tests {
 
         let recording_id = api::RecordingId::random();
         let started = 0;
-        let stem = file::stem(started, recording_id);
-        let wav_path = file::wav_path(std::path::Path::new(DIRECTORY), &stem);
+        let wav_path = std::path::Path::new(DIRECTORY).join(crate::tracks::recording_file(
+            recording_id,
+            api::Signal::Audio,
+        ));
         memory.write(&wav_path, b"audio").expect("a file to write");
 
         let imported = Imported {
@@ -6649,7 +6665,10 @@ mod tests {
         )
         .expect("a listing");
         assert_eq!(listed.len(), 1, "the set-aside audio is left alone");
-        assert_eq!(listed[0].file, file::wav_name(&stem));
+        assert_eq!(
+            listed[0].file,
+            crate::tracks::recording_file(recording_id, api::Signal::Audio)
+        );
     }
 
     /// **A recording removed while its audio was already gone is in Trash**,
@@ -7046,8 +7065,8 @@ mod tests {
     }
 
     /// **A synced recording is called what the Library lists it as**,
-    /// whether a live take named after its strip, a file found by a scan
-    /// or one moved into a folder.
+    /// whether a live take named after its strip, a recording with no name
+    /// of its own or one moved into a folder.
     #[tokio::test]
     async fn a_synced_recording_is_named_as_the_library_lists_it() {
         let config = crate::config::Config::new();
@@ -7074,25 +7093,12 @@ mod tests {
             frames: 4,
             signal: api::Signal::Audio,
         };
-        assert!(state.add_found_recording(
-            found,
-            format!("Drums/20260922T163901-{found}-Kick.wav"),
-            String::new(),
-            "Drums".to_owned(),
-            &imported,
-            0,
-        ));
+        state.add_library_recording(found, &imported, 0);
+        assert!(state.file_recording(found, "Drums", ""));
 
         let moved = api::RecordingId::random();
-        assert!(state.add_found_recording(
-            moved,
-            "Loose.wav".to_owned(),
-            "Loose".to_owned(),
-            String::new(),
-            &imported,
-            0,
-        ));
-        assert!(state.relocate_recording(moved, "Keep/Chorus.wav".to_owned()));
+        state.add_library_recording(moved, &imported, 0);
+        assert!(state.file_recording(moved, "Keep", "Chorus"));
 
         let listed = state.library_recordings();
 

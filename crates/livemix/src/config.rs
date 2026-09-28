@@ -27,6 +27,7 @@ pub(crate) struct Config {
     /// folder is kept in its own right, so this is not read back off
     /// `projects`.
     pub(crate) project_folders: BTreeSet<String>,
+    pub(crate) library_folders: BTreeSet<String>,
 }
 
 /// How many channels a fresh livemix ships with.
@@ -57,6 +58,7 @@ impl Config {
             recordings: BTreeMap::new(),
             projects: BTreeMap::new(),
             project_folders: BTreeSet::new(),
+            library_folders: BTreeSet::new(),
         }
     }
 

@@ -1,5 +1,5 @@
-//! Library file operations and compact report actions. Detailed upload and
-//! refresh failures open in a scrollable modal outside the Activity menu.
+//! Library file operations and compact report actions. Detailed upload
+//! failures open in a scrollable modal outside the Activity menu.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -32,9 +32,6 @@ pub(crate) struct ImportActivity {
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
-    /// Told when a look finishes, so the list can be read again with what it
-    /// added.
-    pub(crate) onfinished: Callback<()>,
     /// What each recording is called, for saying which one work is on.
     #[prop_or_default]
     pub(crate) names: Rc<HashMap<RecordingId, AttrValue>>,
@@ -46,7 +43,6 @@ pub(crate) struct Props {
 }
 
 pub(crate) enum Msg {
-    Scan,
     Operations,
     SetL10n(L10n),
     Dismiss,
@@ -59,33 +55,16 @@ pub(crate) enum Msg {
 #[derive(Clone)]
 pub(crate) enum Report {
     Imports(Vec<u64>),
-    Scan(u64),
-}
-
-#[derive(Default)]
-struct ReportDetails {
-    imports: Vec<ImportActivity>,
-    skipped: Vec<api::LibraryScanSkipped>,
-    unmoved: Vec<api::LibraryUnmoved>,
 }
 
 impl Report {
-    fn details(&self, imports: &[ImportActivity], scan: &api::LibraryScanEvent) -> ReportDetails {
+    fn details(&self, imports: &[ImportActivity]) -> Vec<ImportActivity> {
         match self {
-            Self::Imports(keys) => ReportDetails {
-                imports: imports
-                    .iter()
-                    .filter(|entry| keys.contains(&entry.key) && entry.failed.is_some())
-                    .cloned()
-                    .collect(),
-                ..ReportDetails::default()
-            },
-            Self::Scan(revision) if !scan.running && *revision == scan.revision => ReportDetails {
-                skipped: scan.skipped.clone(),
-                unmoved: scan.unmoved.clone(),
-                ..ReportDetails::default()
-            },
-            Self::Scan(_) => ReportDetails::default(),
+            Self::Imports(keys) => imports
+                .iter()
+                .filter(|entry| keys.contains(&entry.key) && entry.failed.is_some())
+                .cloned()
+                .collect(),
         }
     }
 }
@@ -164,14 +143,10 @@ pub(crate) struct LibraryActivity {
     _global_handle: Option<ContextHandle<Global>>,
     l10n: L10n,
     _l10n_handle: Option<ContextHandle<L10n>>,
-    _scan: crate::state::Listener<()>,
     _operations: crate::state::Listener<()>,
-    scan: api::LibraryScanEvent,
     operations: Vec<api::RecordingOperation>,
     /// Failed operations put away, by the desk's id for them.
     dismissed_operations: HashSet<u64>,
-    /// The look whose result was put away, by the revision it ended on.
-    dismissed: Option<u64>,
     open: bool,
     anchor: NodeRef,
     report: Option<Report>,
@@ -191,16 +166,13 @@ impl Component for LibraryActivity {
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         Self {
-            _scan: global.on_library_scan(ctx.link().callback(|()| Msg::Scan)),
             _operations: global.on_recording_operations(ctx.link().callback(|()| Msg::Operations)),
-            scan: global.library_scan(),
             operations: global.recording_operations(),
             dismissed_operations: HashSet::new(),
             global,
             _global_handle,
             l10n,
             _l10n_handle,
-            dismissed: None,
             open: false,
             anchor: NodeRef::default(),
             report: None,
@@ -212,24 +184,8 @@ impl Component for LibraryActivity {
         }
     }
 
-    fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
+    fn update(&mut self, _: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            Msg::Scan => {
-                let next = self.global.library_scan();
-                let finished = !next.running && next.revision != self.scan.revision;
-                if matches!(&self.report, Some(Report::Scan(revision)) if next.running || *revision != next.revision)
-                {
-                    self.report = None;
-                    self.focus_activity = true;
-                }
-                self.scan = next;
-
-                if finished {
-                    ctx.props().onfinished.emit(());
-                }
-
-                true
-            }
             Msg::Operations => {
                 let next = self.global.recording_operations();
                 let changed = next != self.operations;
@@ -242,8 +198,6 @@ impl Component for LibraryActivity {
                 true
             }
             Msg::Dismiss => {
-                self.dismissed = Some(self.scan.revision);
-
                 for id in self.failed_operations() {
                     self.dismissed_operations.insert(id);
                 }
@@ -291,7 +245,6 @@ impl Component for LibraryActivity {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
-        let scan = self.scan_row(ctx);
         let import_keys: Vec<_> = ctx
             .props()
             .imports
@@ -303,9 +256,9 @@ impl Component for LibraryActivity {
         let entries = self.entries(ctx);
 
         let failed = import_count > 0 || entries.iter().any(|entry| entry.failed.is_some());
-        let running = self.scan.running || entries.iter().any(|entry| entry.failed.is_none());
-        let finished = failed || scan.as_ref().is_some_and(|(_, finished)| *finished);
-        let count = entries.len() + usize::from(scan.is_some()) + usize::from(import_count > 0);
+        let running = entries.iter().any(|entry| entry.failed.is_none());
+        let finished = failed;
+        let count = entries.len() + usize::from(import_count > 0);
 
         let item = RelatedItem {
             test: "library-activity",
@@ -383,7 +336,6 @@ impl Component for LibraryActivity {
                         <menu-note data-test="library-activity-none">{self.l10n.text("library-activity-none")}</menu-note>
                     }
                     <menu-group>
-                        {for scan.map(|(row, _)| row)}
                         {for rows}
                         if import_count > 0 {
                             <MenuItem test="library-import-failures" danger=true onclick={link.callback(move |_: MouseEvent| Msg::Report(Report::Imports(import_keys.clone())))}>
@@ -426,44 +378,13 @@ impl LibraryActivity {
         let Some(report) = &self.report else {
             return Html::default();
         };
-        let details = report.details(&ctx.props().imports, &self.scan);
+        let details = report.details(&ctx.props().imports);
         let (title, content) = match report {
             Report::Imports(_) => (
                 self.l10n.text("library-import-failures-title"),
-                html! { <ul>{for details.imports.iter().filter_map(|entry| entry.failed.as_ref().map(|reason| html! {
+                html! { <ul>{for details.iter().filter_map(|entry| entry.failed.as_ref().map(|reason| html! {
                     <li data-test="library-import-failed-file"><strong>{entry.name.clone()}</strong><span>{reason.clone()}</span></li>
                 }))}</ul> },
-            ),
-            Report::Scan(_) => (
-                self.l10n.text("library-scan-details-title"),
-                html! { <>
-                    if !details.skipped.is_empty() {
-                        <section data-test="library-scan-skipped">
-                            <h3>{self.l10n.text("library-scan-skipped-title")}</h3>
-                            <ul>{for details.skipped.iter().map(|entry| html! {
-                                <li data-test="library-scan-skipped-file">
-                                    <strong>{entry.file.clone()}</strong>
-                                    <span>{self.l10n.text(match entry.problem {
-                                        api::LibraryScanProblem::Unreadable => "library-scan-unreadable",
-                                        api::LibraryScanProblem::NotAudio => "library-scan-not-audio",
-                                    })}</span>
-                                </li>
-                            })}</ul>
-                        </section>
-                    }
-                    if !details.unmoved.is_empty() {
-                        <section data-test="library-unmoved">
-                            <h3>{self.l10n.text("library-unmoved-title")}</h3>
-                            <ul>{for details.unmoved.iter().map(|entry| html! {
-                                <li data-test="library-unmoved-file">
-                                    <strong>{entry.file.clone()}</strong>
-                                    <span>{crate::components::library_names::library_refusal(&self.l10n, entry.refusal)}</span>
-                                    <span>{self.l10n.msg("library-unmoved-destination", &args([("path", entry.wanted.clone())]))}</span>
-                                </li>
-                            })}</ul>
-                        </section>
-                    }
-                </> },
             ),
         };
         let close = self.report_close.clone();
@@ -601,72 +522,6 @@ impl LibraryActivity {
             .map(|op| op.id)
             .collect()
     }
-
-    /// The look through the takes folder: running, or what it found and left
-    /// out, until that is put away. Answers whether it is finished, which is
-    /// what clearing can put away.
-    fn scan_row(&self, ctx: &Context<Self>) -> Option<(Html, bool)> {
-        let scan = &self.scan;
-
-        if scan.running {
-            let line = match scan.total {
-                0 => self.l10n.text("library-scan-starting").to_string(),
-                total => self.l10n.msg(
-                    "library-scan-running",
-                    &args([
-                        ("checked", FluentValue::from(scan.checked)),
-                        ("total", FluentValue::from(total)),
-                    ]),
-                ),
-            };
-
-            return Some((
-                html! {
-                    <MenuItem key="scan" class="library-activity-row" test="library-scan" busy=true>
-                        <icon name="arrow-path" class="menu-glyph library-spinner" aria-hidden="true" />
-                        <span class="library-activity-file">{line}</span>
-                    </MenuItem>
-                },
-                false,
-            ));
-        }
-
-        let finished = scan.revision > 0
-            && (scan.found > 0 || !scan.skipped.is_empty() || !scan.unmoved.is_empty());
-
-        if !finished || self.dismissed == Some(scan.revision) {
-            return None;
-        }
-
-        let found = (scan.found > 0).then(|| {
-            let count = FluentValue::from(scan.found);
-
-            html! {
-                <span>{self.l10n.msg("library-scan-found", &args([("count", count)]))}</span>
-            }
-        });
-
-        let revision = scan.revision;
-        let details = (!scan.skipped.is_empty() || !scan.unmoved.is_empty()).then(|| html! {
-            <MenuItem test="library-scan-details" onclick={ctx.link().callback(move |_: MouseEvent| Msg::Report(Report::Scan(revision)))}>
-                <icon name="document-text" class="menu-glyph" />
-                <span>{self.l10n.msg("library-scan-details", &args([("count", scan.skipped.len() + scan.unmoved.len())]))}</span>
-            </MenuItem>
-        });
-
-        Some((
-            html! {
-                <div key="scan" class="library-activity-row library-activity-found" data-test="library-scan">
-                    <icon name="magnifying-glass" class="menu-glyph" aria-hidden="true" />
-                    <div class="library-activity-text">
-                        {for found}
-                        {for details}
-                    </div>
-                </div>
-            },
-            true,
-        ))
-    }
 }
 
 #[cfg(test)]
@@ -674,7 +529,7 @@ mod report_tests {
     use super::*;
 
     #[test]
-    fn reports_keep_exact_sources_and_drop_retried_or_replaced_results() {
+    fn reports_keep_exact_sources_and_drop_retried_results() {
         let imports = vec![
             ImportActivity {
                 key: 1,
@@ -687,42 +542,13 @@ mod report_tests {
                 failed: Some("Other failure".into()),
             },
         ];
-        let scan = api::LibraryScanEvent {
-            revision: 7,
-            skipped: vec![api::LibraryScanSkipped {
-                file: "skipped.wav".into(),
-                problem: api::LibraryScanProblem::NotAudio,
-            }],
-            unmoved: vec![api::LibraryUnmoved {
-                file: "kept.wav".into(),
-                wanted: "folder/collision.wav".into(),
-                refusal: api::LibraryRefusal::Exists,
-            }],
-            ..Default::default()
-        };
         let report = Report::Imports(vec![1]);
-        let details = report.details(&imports, &scan);
-        assert_eq!(details.imports.len(), 1);
-        assert_eq!(details.imports[0].name, "first.wav");
-        assert_eq!(
-            details.imports[0].failed.as_deref(),
-            Some("Unreadable upload")
-        );
-        assert!(details.skipped.is_empty() && details.unmoved.is_empty());
+        let details = report.details(&imports);
+        assert_eq!(details.len(), 1);
+        assert_eq!(details[0].name, "first.wav");
+        assert_eq!(details[0].failed.as_deref(), Some("Unreadable upload"));
         let mut retried = imports;
         retried[0].failed = None;
-        assert!(report.details(&retried, &scan).imports.is_empty());
-        let details = Report::Scan(7).details(&retried, &scan);
-        assert!(details.imports.is_empty());
-        assert_eq!(details.skipped[0].file, "skipped.wav");
-        assert_eq!(
-            details.skipped[0].problem,
-            api::LibraryScanProblem::NotAudio
-        );
-        assert_eq!(details.unmoved[0].file, "kept.wav");
-        assert_eq!(details.unmoved[0].wanted, "folder/collision.wav");
-        assert_eq!(details.unmoved[0].refusal, api::LibraryRefusal::Exists);
-        let replaced = Report::Scan(6).details(&retried, &scan);
-        assert!(replaced.skipped.is_empty() && replaced.unmoved.is_empty());
+        assert!(report.details(&retried).is_empty());
     }
 }

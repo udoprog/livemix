@@ -210,7 +210,7 @@ async fn busy_admission_can_retry_but_removed_and_live_recordings_never_queue() 
 }
 
 #[tokio::test]
-async fn automatic_rebuild_rechecks_a_moved_path_after_library_admission() {
+async fn automatic_rebuild_waits_for_library_admission() {
     let (shared, storage, id, original) = fixture();
     let cache = Arc::new(Cache::default());
     let moving = crate::tracks::library_files::lock().await;
@@ -220,7 +220,7 @@ async fn automatic_rebuild_rechecks_a_moved_path_after_library_admission() {
             .answered
     );
     crate::tracks::library_files::place(&shared.shared(), id, None, Some("renamed")).unwrap();
-    assert!(!storage.exists(&original));
+    assert!(storage.exists(&original), "a rename moved the file");
     drop(moving);
     assert_eq!(
         settled(&cache).await.outcome,

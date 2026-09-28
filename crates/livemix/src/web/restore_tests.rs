@@ -252,9 +252,12 @@ async fn restore_refuses_to_overwrite_an_existing_linked_destination() {
     memory
         .rename(&retired::note_path(&path), &retired::note_path(&aside))
         .unwrap();
-    memory.write(&path, b"existing destination").unwrap();
     let imported = crate::tracks::import::describe(&bytes).unwrap();
     state.add_library_recording(id, &imported, 0);
+    let destination = Path::new(DIRECTORY).join(state.recording(id).unwrap().file);
+    memory.write(&destination, b"existing destination").unwrap();
+    let legacy = path.file_name().unwrap().to_str().unwrap().to_owned();
+    state.name_recording(id, legacy);
     let peaks = state.track_files().peaks_path(id).unwrap();
     memory.write(&peaks, b"existing waveform").unwrap();
     let cache = crate::tracks::peaks::Cache::default();
@@ -265,7 +268,7 @@ async fn restore_refuses_to_overwrite_an_existing_linked_destination() {
     )
     .await;
     assert_eq!(response.refusal, Some(api::ActionRefusal::Failed));
-    assert_eq!(memory.read(&path).unwrap(), b"existing destination");
+    assert_eq!(memory.read(&destination).unwrap(), b"existing destination");
     assert_eq!(memory.read(&aside).unwrap(), bytes);
     assert_eq!(memory.read(&peaks).unwrap(), b"existing waveform");
     assert_eq!(state.recordings().lock().len(), 1);
@@ -288,6 +291,8 @@ async fn restore_activity_tracks_each_identity_and_deduplicates_unlinked_filenam
         if index == 0 {
             let imported = crate::tracks::import::describe(&memory.read(&path).unwrap()).unwrap();
             shared.shared().add_library_recording(id, &imported, 0);
+            let legacy = path.file_name().unwrap().to_str().unwrap().to_owned();
+            shared.shared().name_recording(id, legacy);
             let moved = retired::directory(Path::new(DIRECTORY)).join(path.file_name().unwrap());
             memory.rename(&path, &moved).unwrap();
             memory
@@ -365,6 +370,10 @@ async fn restore_activity_tracks_each_identity_and_deduplicates_unlinked_filenam
     let state = shared.shared();
     assert_eq!(state.recordings().lock().len(), 2);
     for row in state.recordings().lock().values() {
+        assert_eq!(
+            row.file,
+            crate::tracks::recording_file(row.id, api::Signal::Audio)
+        );
         assert!(row.history.iter().any(|entry| entry.action
             == api::RecordingHistoryAction::Restored
             && entry.outcome == api::RecordingHistoryOutcome::Succeeded

@@ -15,9 +15,9 @@ mod language;
 mod library;
 mod library_disk;
 mod library_failure_report;
+mod library_names;
 mod library_removed;
 mod library_restore_activity;
-mod library_scan;
 mod logs;
 mod matrix;
 mod meters;
@@ -702,10 +702,10 @@ e2e::harness! {
         a_missing_waveform_rebuilds_in_activity_and_appears_without_another_click,
         a_failed_waveform_rebuild_settles_in_every_client,
         floating_a_window_keeps_what_it_had_open,
-        a_library_check_surfaces_and_repairs_a_wav_header, a_library_check_offers_a_quantified_loss_preview_before_repairing, a_library_recording_shows_check_history, library_cards_are_responsive_and_have_an_accessible_menu, library_imports_are_visible_while_responses_are_delayed, library_logical_folders_can_be_managed, library_folders_use_explorer_navigation, library_explorer_state_reaches_other_clients, the_activity_area_shows_file_work_until_it_is_done, a_change_waiting_on_the_desk_shows_a_spinner, a_midi_take_is_imported_into_the_library, an_open_recording_holds_all_of_its_details, an_open_recordings_maintenance_buttons_say_what_they_do, a_running_rebuild_or_check_still_spins_after_a_refresh, the_library_answers_the_keyboard_like_a_file_manager, several_recordings_are_selected_and_acted_on_together, batch_disk_deletion_keeps_its_confirmed_selection, the_library_reads_like_its_siblings, library_history_pages_a_long_log_and_keeps_it_readable, joining_and_splitting_a_selection_keeps_every_row_in_place,
+        a_library_check_surfaces_and_repairs_a_wav_header, a_library_check_offers_a_quantified_loss_preview_before_repairing, a_library_recording_shows_check_history, library_cards_are_responsive_and_have_an_accessible_menu, library_imports_are_visible_while_responses_are_delayed, library_logical_folders_can_be_managed, library_folders_use_explorer_navigation, library_explorer_state_reaches_other_clients, the_activity_area_shows_file_work_until_it_is_done, a_change_waiting_on_the_desk_shows_a_spinner, a_midi_take_is_imported_into_the_library, an_open_recording_holds_all_of_its_details, an_open_recordings_maintenance_buttons_say_what_they_do, a_running_rebuild_or_check_still_spins_after_a_reopen, the_library_answers_the_keyboard_like_a_file_manager, several_recordings_are_selected_and_acted_on_together, batch_disk_deletion_keeps_its_confirmed_selection, the_library_reads_like_its_siblings, library_history_pages_a_long_log_and_keeps_it_readable, joining_and_splitting_a_selection_keeps_every_row_in_place,
     },
     library_disk::{
-        library_folders_and_names_are_the_takes_folders_own,
+        library_folders_and_names_leave_the_audio_where_it_is,
         a_folder_is_made_inside_a_folder_from_its_own_button,
     },
     library_restore_activity::{
@@ -722,10 +722,8 @@ e2e::harness! {
     },
     library_failure_report::{
         failed_uploads_open_a_scrollable_keyboard_report,
-        refresh_problems_open_their_own_report,
     },
-    library_scan::{
-        a_recording_dropped_into_the_takes_folder_is_found_on_refresh,
+    library_names::{
         an_unnamed_recording_reads_as_its_strip_and_start,
     },
     logs::{

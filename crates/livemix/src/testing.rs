@@ -73,6 +73,16 @@ pub fn seeded(
     )
 }
 
+/// Where recording `id`'s audio is kept, relative to the takes folder.
+pub fn take_file(id: api::RecordingId) -> String {
+    crate::tracks::recording_file(id, api::Signal::Audio)
+}
+
+/// Where recording `id`'s audio is kept under [`TRACKS`].
+pub fn take_path(id: api::RecordingId) -> std::path::PathBuf {
+    std::path::Path::new(TRACKS).join(take_file(id))
+}
+
 /// Where a retired take would sit, for a test that seeds one.
 pub fn retired_path(name: &str) -> std::path::PathBuf {
     std::path::Path::new(TRACKS).join("removed").join(name)
@@ -106,8 +116,8 @@ pub fn midi_take(rate: u32, messages: &[(u64, u32, &[u8])]) -> anyhow::Result<Ve
 pub const MIDI_1_0: u32 = crate::tracks::midi::MIDI_1_0;
 
 /// **A desk's Library, on whatever storage the test gives it**, for a test of
-/// the once-only move of recordings onto the disk as the Library shows them:
-/// rows in `db`, files under `tracks`. Built the way a desk builds itself at
+/// the move of recordings into the identifier layout at startup: rows in
+/// `db`, files under `tracks`. Built the way a desk builds itself at
 /// startup, so what it writes is what a desk would have written.
 pub struct Library {
     shared: crate::Shared,
@@ -119,6 +129,8 @@ pub struct Library {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub file: String,
+    pub name: String,
+    pub folder: String,
     pub removed: bool,
 }
 
@@ -143,10 +155,9 @@ impl Library {
         Ok(Self { shared, client, db })
     }
 
-    /// A recording whose file is already at `file`, filed under `folder` and
-    /// called `name` the way the Library held them before either was the
-    /// disk's own.
-    pub fn add(&self, file: &str, folder: &str, name: &str) -> api::RecordingId {
+    /// A recording whose file is at `file`, the way a desk kept it before
+    /// recordings were stored by identifier.
+    pub fn add(&self, file: &str) -> api::RecordingId {
         let id = api::RecordingId::random();
         let state = self.shared.shared();
 
@@ -158,26 +169,8 @@ impl Library {
             signal: api::Signal::Audio,
         };
 
-        state.add_found_recording(
-            id,
-            file.to_owned(),
-            String::new(),
-            String::new(),
-            &imported,
-            1,
-        );
-
-        let key = |field: api::ConfigField| field.key();
-        state.set_recording_config(
-            id,
-            key(api::ConfigField::Folder),
-            api::Value::from(folder.to_owned()),
-        );
-        state.set_recording_config(
-            id,
-            key(api::ConfigField::Name),
-            api::Value::from(name.to_owned()),
-        );
+        state.add_library_recording(id, &imported, 1);
+        state.relocate_recording(id, file.to_owned(), String::new(), String::new());
         id
     }
 
@@ -220,18 +213,30 @@ impl Library {
         self.db.flush(&self.client).await
     }
 
-    /// The step a desk takes at startup: answers what could not be moved,
-    /// or `None` where this desk has already done it.
-    pub async fn move_onto_disk(&self) -> Option<Vec<api::LibraryUnmoved>> {
-        crate::tracks::scan::migrate_once(&self.shared).await
+    /// The step a desk takes at startup.
+    pub async fn migrate(&self) {
+        crate::tracks::migrate::at_startup(&self.shared).await
     }
 
     /// One recording as the desk holds it.
     pub fn row(&self, id: api::RecordingId) -> Option<Row> {
         self.shared.shared().recording(id).map(|recording| Row {
+            name: recording.library_name().to_owned(),
+            folder: recording.folder,
             file: recording.file,
             removed: recording.removed,
         })
+    }
+
+    /// Every Library folder.
+    pub fn folders(&self) -> Vec<String> {
+        self.shared.shared().listed_library_folders()
+    }
+
+    /// Where `id`'s file goes in the identifier layout, under the takes
+    /// folder.
+    pub fn recording_file(id: api::RecordingId) -> String {
+        crate::tracks::recording_file(id, api::Signal::Audio)
     }
 
     /// The files the desk counts as removed, as its removed list reads them.

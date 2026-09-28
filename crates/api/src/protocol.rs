@@ -2551,7 +2551,6 @@ pub enum StateEvent {
     RecordingUpdated(RecordingUpdatedEvent),
     RecordingRemoved(RecordingRemovedEvent),
     RecordingOperations(RecordingOperationsEvent),
-    LibraryScan(LibraryScanEvent),
     LibraryFolders,
     #[musli(Text, name = "transport-updated")]
     TransportUpdated(TransportEvent),
@@ -2572,7 +2571,6 @@ impl StateEvent {
         match self {
             StateEvent::Connected => "connected",
             StateEvent::RecordingOperations(_) => "recording-operations",
-            StateEvent::LibraryScan(_) => "library-scan",
             StateEvent::LibraryFolders => "library-folders",
             StateEvent::Started => "started",
             StateEvent::PortUpdated(_) => "port-updated",
@@ -2735,16 +2733,14 @@ pub struct RecordingUpdatedEvent {
     /// for word the one it already asked and it would never ask again.
     #[musli(default)]
     pub revision: u64,
-    /// When this recording was made, in epoch milliseconds. Already stamped
-    /// into `file`'s own leading timestamp; carried here too so a reader never
-    /// has to parse a filename to say when a recording was made.
+    /// When this recording was made, in epoch milliseconds.
     #[musli(default)]
     pub started: u64,
-    /// `file`'s name without its folder or ending, the same name
-    /// [`LibraryRecording::name`] lists. Empty while a live take has no file.
+    /// What the Library calls it, the same name [`LibraryRecording::name`]
+    /// lists. Empty while a live take has no file.
     #[musli(default)]
     pub name: String,
-    /// The folder `file` is in. Empty means the top of the takes folder.
+    /// The Library folder it is filed in. Empty means the top.
     #[musli(default)]
     pub folder: String,
     /// **Whether this recording already looks broken**, checked once as this
@@ -2807,46 +2803,6 @@ pub struct RecordingOperation {
     pub progress: Option<RecordingOperationProgress>,
     pub outcome: Option<RecordingHistoryOutcome>,
     pub detail: Option<RecordingHistoryDetail>,
-}
-
-/// Ask the desk to look through the takes folder for recordings it has no
-/// record of, and add them to the Library. A look already running is joined
-/// rather than started again.
-#[derive(Debug, Encode, Decode)]
-pub struct ScanLibraryRequest;
-
-/// Why a file in the takes folder was left out of the Library.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
-#[musli(Text, name_all = "kebab-case")]
-pub enum LibraryScanProblem {
-    /// The file could not be opened or read.
-    Unreadable,
-    /// The file is not audio or notes livemix can play.
-    NotAudio,
-}
-
-/// One file a look through the takes folder left out, and why.
-#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
-pub struct LibraryScanSkipped {
-    pub file: String,
-    pub problem: LibraryScanProblem,
-}
-
-/// **How the look through the takes folder is going**, or how the last one
-/// went: sent on connection and whenever it moves.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Encode, Decode)]
-pub struct LibraryScanEvent {
-    pub revision: u64,
-    pub running: bool,
-    /// Files looked at so far, of `total`.
-    pub checked: u64,
-    pub total: u64,
-    /// Recordings added to the Library.
-    pub found: u64,
-    pub skipped: Vec<LibraryScanSkipped>,
-    /// Recordings the move of Library folders and names onto the disk could
-    /// not move, which stays until the desk restarts.
-    pub unmoved: Vec<LibraryUnmoved>,
 }
 
 /// An ordered snapshot, sent on connection and whenever file work changes.
@@ -3422,14 +3378,13 @@ pub struct LibraryRecording {
 #[derive(Debug, Encode, Decode)]
 pub struct LibraryRecordingsResponse {
     pub recordings: Vec<LibraryRecording>,
-    /// Every folder in the takes folder, as a path under it spelled with `/`,
-    /// empty ones included.
+    /// Every Library folder, as a path spelled with `/`, empty ones
+    /// included.
     pub folders: Vec<String>,
 }
 
 /// **Why the desk would not rename or move a recording, or make, rename or
-/// remove a folder**: the filesystem's own answer where it gave one, in words
-/// somebody mixing can act on.
+/// remove a folder**, in words somebody mixing can act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum LibraryRefusal {
@@ -3444,7 +3399,7 @@ pub enum LibraryRefusal {
     Exists,
     /// The recording or folder is not there any more.
     Missing,
-    /// The folder still holds files that are not recordings.
+    /// The folder still holds recordings or folders.
     NotEmpty,
     /// The recording is being recorded or played into right now.
     Busy,
@@ -3456,7 +3411,7 @@ pub enum LibraryRefusal {
     Failed,
 }
 
-/// Make a folder in the takes folder: `folder` is its path under it.
+/// Make a Library folder: `folder` is its path, spelled with `/`.
 #[derive(Debug, Encode, Decode)]
 pub struct CreateLibraryFolderRequest {
     pub folder: String,
@@ -3469,8 +3424,7 @@ pub struct RenameLibraryFolderRequest {
     pub name: String,
 }
 
-/// Remove the folder at `folder`, moving what it holds up into the folder
-/// around it first. Nothing is deleted.
+/// Remove the empty folder at `folder`. Nothing is deleted.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveLibraryFolderRequest {
     pub folder: String,
@@ -3480,17 +3434,6 @@ pub struct RemoveLibraryFolderRequest {
 #[derive(Debug, Default, Encode, Decode)]
 pub struct LibraryFolderResponse {
     pub refusal: Option<LibraryRefusal>,
-}
-
-/// One recording the move of Library folders and names onto the disk left
-/// where it was, and why.
-#[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
-pub struct LibraryUnmoved {
-    /// Where the file is.
-    pub file: String,
-    /// Where it was to go.
-    pub wanted: String,
-    pub refusal: LibraryRefusal,
 }
 
 /// **Remove one recording from the library**, warning first when

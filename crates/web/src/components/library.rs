@@ -90,10 +90,9 @@ pub(crate) enum Msg {
     SyncRecordings,
     /// Draw another pass of the recordings a large folder left out.
     MoreRows,
-    /// A look through the takes folder finished, and may have added some.
-    Scanned,
+    /// The desk's Library changed; read it again.
+    Reread,
     SetL10n(L10n),
-    Refresh,
     Recordings(Option<api::LibraryRecordingsResponse>),
     History(RecordingId, Option<api::RecordingHistoryResponse>),
     ToggleRecording(RecordingId),
@@ -289,13 +288,10 @@ pub(crate) struct Library {
     _operations: crate::state::Listener<()>,
     _player_loading: crate::state::Listener<()>,
     _folders: crate::state::Listener<()>,
-    _scan: crate::state::Listener<()>,
     /// Recordings moved or renamed here that the desk has not answered for
     /// yet, and the folders that changes are still on their way to.
     settling: HashSet<RecordingId>,
     settling_folders: HashSet<String>,
-    /// A Refresh pressed here that the list has not been read back after.
-    refreshing: bool,
     /// Whether a sync with the desk's recordings is already put off.
     sync_armed: bool,
     /// How many of each folder's recordings are drawn; see [`ROWS_FIRST`].
@@ -403,7 +399,7 @@ const SYNC_AFTER_MS: i32 = 50;
 fn moved(refusal: Option<api::LibraryRefusal>) -> Msg {
     match refusal {
         Some(refusal) => Msg::MoveRefused(refusal),
-        None => Msg::Scanned,
+        None => Msg::Reread,
     }
 }
 
@@ -1348,7 +1344,7 @@ impl Library {
                             cancel="library-rename-cancel"
                             label={self.l10n.text("library-name")}
                             save_label={self.l10n.text("library-rename-save")}
-                            placeholder={AttrValue::from(recording.file.clone())}
+                            placeholder={AttrValue::from(recording_name(&self.l10n, recording))}
                             value={self.rename_text.clone()}
                             valid=true
                             problem={self.rename_problem.clone()}
@@ -1599,7 +1595,7 @@ impl Library {
                     host={ctx.props().menus.clone()}
                     {items}
                 />
-                <LibraryActivity host={ctx.props().menus.clone()} onfinished={link.callback(|()| Msg::Scanned)} names={self.activity_names()} imports={self.activity_imports()} />
+                <LibraryActivity host={ctx.props().menus.clone()} names={self.activity_names()} imports={self.activity_imports()} />
                 {self.file_menu(ctx)}
             </>
         }
@@ -1675,15 +1671,6 @@ impl Library {
                             vec![Msg::FileMenu(false), Msg::ShowRemoved(true)]
                         }),
                     ).opens().render()}
-                    {MenuRow::new(
-                        "library-refresh",
-                        "arrow-path",
-                        self.l10n.text("library-refresh-hint"),
-                        self.l10n.text("library-refresh"),
-                        link.batch_callback(|_: MouseEvent| {
-                            vec![Msg::FileMenu(false), Msg::Refresh]
-                        }),
-                    ).busy(self.loading).disabled(self.loading).render()}
                 </menu-group>
             </ContextMenu>
         }
@@ -1834,7 +1821,7 @@ impl Library {
                 {count}
                 {expanded}
                 selected={self.filter == folder}
-                busy={self.refreshing || self.settling_folders.contains(&folder) || self.global.library_scan().running}
+                busy={self.settling_folders.contains(&folder)}
                 ontoggle={link.callback(move |()| Msg::ToggleFolder(choose.clone()))}
                 onparent={link.callback({ let parent = parent_folder(&folder).to_owned(); move |()| Msg::ToggleFolder(parent.clone()) })}
                 onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
@@ -1920,9 +1907,7 @@ impl Library {
             .count();
 
         let mut rows = None;
-        let mut stale = listed != self.recordings.len()
-            && self.pending_imports.is_empty()
-            && !self.global.library_scan().running;
+        let mut stale = listed != self.recordings.len() && self.pending_imports.is_empty();
 
         for (at, row) in self.recordings.iter().enumerate() {
             let Some(known) = global.get(&row.recording_id).filter(|known| !known.removed) else {
@@ -2371,11 +2356,9 @@ impl Component for Library {
             _operations: global
                 .on_recording_operations(ctx.link().callback(|()| Msg::OperationsChanged)),
             _player_loading: global.on_player_loading(ctx.link().callback(|()| Msg::Changed)),
-            _folders: global.on_library_folders(ctx.link().callback(|()| Msg::Scanned)),
-            _scan: global.on_library_scan(ctx.link().callback(|()| Msg::Changed)),
+            _folders: global.on_library_folders(ctx.link().callback(|()| Msg::Reread)),
             settling: HashSet::new(),
             settling_folders: HashSet::new(),
-            refreshing: false,
             sync_armed: false,
             row_limit: ROWS_FIRST,
             cut_short: Cell::new(false),
@@ -2502,16 +2485,7 @@ impl Component for Library {
                 self.l10n = l10n;
                 true
             }
-            Msg::Refresh => {
-                self.refreshing = true;
-                self.global.scan_library();
-                if self.loading {
-                    return true;
-                }
-                self.ask(ctx);
-                true
-            }
-            Msg::Scanned => {
+            Msg::Reread => {
                 if self.loading {
                     return false;
                 }
@@ -2528,7 +2502,6 @@ impl Component for Library {
                 self.created_folders = response.folders;
                 self.settling.clear();
                 self.settling_folders.clear();
-                self.refreshing = false;
                 reconcile_imports(&mut self.pending_imports, &recordings);
                 self.selection
                     .retain(|id| recordings.iter().any(|r| r.recording_id == id));
@@ -2632,7 +2605,7 @@ impl Component for Library {
                     name.clone(),
                     ctx.link().callback(move |refusal| match refusal {
                         Some(refusal) => Msg::NameRefused(id, sent.clone(), refusal),
-                        None => Msg::Scanned,
+                        None => Msg::Reread,
                     }),
                 );
                 self.settling.insert(id);
@@ -2929,7 +2902,7 @@ impl Component for Library {
                     ctx.link()
                         .callback(|refusal: Option<api::LibraryRefusal>| match refusal {
                             Some(refusal) => Msg::MoveRefused(refusal),
-                            None => Msg::Scanned,
+                            None => Msg::Reread,
                         }),
                 );
                 self.created_folders.retain(|existing| existing != &folder);
@@ -3462,7 +3435,7 @@ impl Component for Library {
                 {self.command_bar(ctx)}
                 <input ref={self.import_input.clone()} type="file" class="offscreen" accept="audio/wav,audio/x-wav,.wav,.lmid" multiple=true data-test="library-import-file" onchange={link.callback(|_: Event| Msg::Imported)} />
                 if self.creating_folder && self.editing_folder.is_none() && self.adding_in.is_none() { {self.folder_editor(ctx)} }
-                <ExplorerNav test="library" onimport={link.callback(|(files, folder)| Msg::ImportFiles(files, folder))} carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: recording_name(&self.l10n, recording), search: format!("{} {} {}", recording_name(&self.l10n, recording), recording.name, recording.file), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
+                <ExplorerNav test="library" onimport={link.callback(|(files, folder)| Msg::ImportFiles(files, folder))} carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.filter.clone()} search={self.folder_search.clone()} folders={self.folders()} contents={self.recordings.iter().map(|recording| ExplorerSearchContent { id: recording.recording_id.to_string(), name: recording_name(&self.l10n, recording), search: format!("{} {}", recording_name(&self.l10n, recording), recording.name), folder: recording.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
                 <div class={classes!("library-body", self.narrow.then_some("stacked"))}>
                 <div class="library-list" onclick={link.batch_callback(|event: MouseEvent| {
                         let on_item = event
@@ -3492,7 +3465,7 @@ impl Component for Library {
                         if self.showing_removed {
                             <LibraryRemoved
                                 onback={link.callback(|()| Msg::ShowRemoved(false))}
-                                onchanged={link.callback(|()| Msg::Scanned)}
+                                onchanged={link.callback(|()| Msg::Reread)}
                             />
                         } else if self.load_failed {
                             <p class="library-empty" role="alert">{self.l10n.text("library-load-failed")}</p>

@@ -3113,6 +3113,8 @@ pub struct Session {
     /// Lets a scenario hold back the *next* connection's own ports and buses
     /// -- see [`Self::defer_next_channels`].
     channels: livemix::DeferrableChannels,
+    /// Puts recordings into the desk's Library; see [`Self::add_take`].
+    library: livemix::LibraryFixture,
     protocol_version: Option<u32>,
     protocol_probe: bool,
 }
@@ -3151,7 +3153,7 @@ impl Session {
         let protocol_version = Some(api::PROTOCOL_VERSION);
         let protocol_probe = false;
         let logs = std::sync::Arc::new(livemix::logging::Memory::new());
-        let (tx, app, midi, storage, channels) = Self::spawn(
+        let (tx, app, midi, storage, (channels, library)) = Self::spawn(
             listener,
             db.clone(),
             setup,
@@ -3173,6 +3175,7 @@ impl Session {
             peer: peer.map(Box::new),
             stopped_peer: None,
             channels,
+            library,
             protocol_version,
             protocol_probe,
         })
@@ -3192,7 +3195,7 @@ impl Session {
         JoinHandle<Result<livemix::Exit>>,
         tokio::sync::mpsc::Sender<(api::PortId, Vec<u8>)>,
         std::sync::Arc<livemix::storage::Memory>,
-        livemix::DeferrableChannels,
+        (livemix::DeferrableChannels, livemix::LibraryFixture),
     ) {
         let (tx, rx) = oneshot::channel::<()>();
 
@@ -3252,6 +3255,7 @@ impl Session {
         let app = livemix::testing::with_protocol_handshake(app, protocol_version, protocol_probe);
 
         let channels = app.deferrable_channels();
+        let library = app.library_fixture();
 
         let app = app.with_shutdown(async move {
             let _ = rx.await;
@@ -3263,7 +3267,7 @@ impl Session {
             tokio::spawn(async move { app.run().await }),
             midi_tx,
             storage,
-            channels,
+            (channels, library),
         )
     }
 
@@ -3657,7 +3661,7 @@ impl Session {
 
         // Only the runtime mode survives; one-shot graph/device fixtures must
         // not be replayed over the state this session has since changed.
-        let (tx, app, midi, storage, channels) = Self::spawn(
+        let (tx, app, midi, storage, (channels, library)) = Self::spawn(
             listener,
             self.db.clone(),
             crate::harness::Setup {
@@ -3674,6 +3678,7 @@ impl Session {
         self.midi = midi;
         self.storage = storage;
         self.channels = channels;
+        self.library = library;
 
         Ok(())
     }
@@ -3689,7 +3694,7 @@ impl Session {
             .await
             .context("binding the peer's own address again")?;
 
-        let (tx, app, midi, storage, channels) = Self::spawn(
+        let (tx, app, midi, storage, (channels, library)) = Self::spawn(
             listener,
             db.clone(),
             crate::harness::Setup {
@@ -3714,6 +3719,7 @@ impl Session {
             peer: None,
             stopped_peer: None,
             channels,
+            library,
             protocol_version: Some(api::PROTOCOL_VERSION),
             protocol_probe: false,
         }));
@@ -3805,15 +3811,55 @@ impl Session {
         Ok(path)
     }
 
-    /// **Put a WAV straight into the desk's takes folder**, as somebody would
-    /// drop one there by hand, and answer where it is. `name` may name a
-    /// subfolder.
+    /// **Bring a WAV into the desk's Library**, as Import would, and answer
+    /// the recording it became. `name` is where it is filed and what it is
+    /// called: `Drums/Kick.wav` is `Kick` in the folder `Drums`.
+    pub fn add_take(&self, name: &str, rate: u32, frames: u32) -> Result<api::RecordingId> {
+        let (folder, file) = name.rsplit_once('/').unwrap_or(("", name));
+        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis() as u64;
+        self.add_take_as(
+            api::RecordingId::random(),
+            stem,
+            folder,
+            started,
+            rate,
+            frames,
+        )
+    }
+
+    /// The same, as the recording `id`, called `name` in `folder` and started
+    /// at `started` in epoch milliseconds.
+    pub fn add_take_as(
+        &self,
+        id: api::RecordingId,
+        name: &str,
+        folder: &str,
+        started: u64,
+        rate: u32,
+        frames: u32,
+    ) -> Result<api::RecordingId> {
+        self.library
+            .add(id, &Self::wav(rate, frames), name, folder, started)?;
+        Ok(id)
+    }
+
+    /// **Put a WAV straight into the desk's takes folder** at `name`, which
+    /// no recording names, and answer where it is: how a take an earlier desk
+    /// set aside is laid out.
     pub fn put_take(&self, name: &str, rate: u32, frames: u32) -> Result<std::path::PathBuf> {
         use livemix::Storage;
 
         let path = std::path::Path::new(livemix::testing::TRACKS).join(name);
         self.storage.write(&path, &Self::wav(rate, frames))?;
         Ok(path)
+    }
+
+    /// Where recording `id`'s audio is kept in the desk's storage.
+    pub fn take_path(&self, id: api::RecordingId) -> std::path::PathBuf {
+        livemix::testing::take_path(id)
     }
 
     /// **A MIDI take of `notes` notes, five seconds apart**, written where the

@@ -1,5 +1,5 @@
-//! The Library's folders and names being the takes folder's own directories
-//! and files.
+//! The Library's folders and names being rows, while a recording's audio
+//! stays where the desk keeps it.
 
 use std::path::Path;
 
@@ -27,11 +27,14 @@ async fn wait_disk(
         .await
 }
 
-/// Rename the one recording from its menu, typing `name` over what the field
+/// Rename recording `id` from its menu, typing `name` over what the field
 /// holds.
-async fn rename(driver: &TestDriver, name: &str) -> Result<()> {
+async fn rename(driver: &TestDriver, id: api::RecordingId, name: &str) -> Result<()> {
     driver
-        .context_press_nth("[data-test='library-row']", 0)
+        .context_press_nth(
+            &format!("[data-test='library-row'][data-recording-id='{id}']"),
+            0,
+        )
         .await?;
     driver
         .press_nth("[data-test='library-menu-rename']", 0)
@@ -43,25 +46,25 @@ async fn rename(driver: &TestDriver, name: &str) -> Result<()> {
         .await
 }
 
-/// **A folder made in the Library is a folder on the disk, filing a
-/// recording moves its file there, and renaming it renames the file** --
-/// keeping its ending. A name the disk already has is refused by the desk
-/// and the reason is shown in the field; a name no file can have is caught
-/// before it is sent, and shown the same way.
+/// **Making a folder, filing a recording into it and renaming it change the
+/// Library and never the disk**: the audio stays where the desk keeps it and
+/// no folder is made beside it. A name another recording in that folder has
+/// is refused by the desk and the reason is shown in the field; a name that
+/// cannot be one is caught before it is sent, and shown the same way.
 #[tracing::instrument(skip_all)]
-pub async fn library_folders_and_names_are_the_takes_folders_own(
+pub async fn library_folders_and_names_leave_the_audio_where_it_is(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
     let takes = Path::new(livemix::testing::TRACKS);
+    let dropped = session.add_take("dropped.wav", 44_100, 441)?;
+    let audio = session.take_path(dropped);
+    let untouched =
+        |disk: &livemix::storage::Memory| disk.exists(&audio) && !disk.is_dir(&takes.join("Drums"));
 
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
-
-    session.put_take("dropped.wav", 44_100, 441)?;
-    driver.open_library_file_menu().await?;
-    driver.press_nth("[data-test='library-refresh']", 0).await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
     driver.wait_texts(TITLE, ["dropped"]).await?;
 
@@ -76,13 +79,7 @@ pub async fn library_folders_and_names_are_the_takes_folders_own(
     driver
         .press_nth("[data-test='library-create-folder']", 0)
         .await?;
-    wait_disk(
-        driver,
-        session,
-        "the folder to be made on the disk",
-        |disk| disk.is_dir(&takes.join("Drums/Kit")),
-    )
-    .await?;
+    driver.wait_count("[data-folder='Drums']", 1).await?;
 
     let recording = driver
         .find_one_by("[data-test='library-recording-playback']")
@@ -102,16 +99,7 @@ pub async fn library_folders_and_names_are_the_takes_folders_own(
         .await?;
     let folder = driver.find_one_by("[data-folder='Drums/Kit']").await?;
     driver.drag_onto(&recording, &folder).await?;
-    wait_disk(
-        driver,
-        session,
-        "the file to move into the folder",
-        |disk| {
-            disk.exists(&takes.join("Drums/Kit/dropped.wav"))
-                && !disk.exists(&takes.join("dropped.wav"))
-        },
-    )
-    .await?;
+    driver.wait_count(LIBRARY_ROW, 0).await?;
     driver
         .find_one_by("[data-test='library-folder-search']")
         .await?
@@ -124,25 +112,21 @@ pub async fn library_folders_and_names_are_the_takes_folders_own(
         .wait_count("[data-folder='Drums/Kit'] [data-test='library-row']", 1)
         .await?;
 
-    rename(driver, "Kick").await?;
-    wait_disk(driver, session, "the file to be renamed", |disk| {
-        disk.exists(&takes.join("Drums/Kit/Kick.wav"))
-    })
-    .await?;
+    rename(driver, dropped, "Kick").await?;
     driver.wait_texts(TITLE, ["Kick"]).await?;
+    wait_disk(driver, session, "the audio to stay where it is", untouched).await?;
 
-    session.put_take("Drums/Kit/Snare.wav", 44_100, 441)?;
+    session.add_take("Drums/Kit/Snare.wav", 44_100, 441)?;
+    driver
+        .wait_count("[data-folder='Drums/Kit'] [data-test='library-row']", 2)
+        .await?;
 
-    rename(driver, "Snare").await?;
+    rename(driver, dropped, "Snare").await?;
     driver.wait_count(RENAME_PROBLEM, 1).await?;
     let said = driver.find_one_by(RENAME_PROBLEM).await?.text().await?;
     ensure!(
         said.contains("already in this folder"),
         "the field does not say the name is taken: {said:?}"
-    );
-    ensure!(
-        session.storage().exists(&takes.join("Drums/Kit/Kick.wav")),
-        "a refused rename moved the file"
     );
 
     driver
@@ -162,7 +146,13 @@ pub async fn library_folders_and_names_are_the_takes_folders_own(
 
     driver.press_key(Key::Escape).await?;
     driver.wait_count(RENAME_FIELD, 0).await?;
-    driver.wait_texts(TITLE, ["Kick"]).await?;
+    driver
+        .wait_texts(
+            &format!("[data-recording-id='{dropped}'] {TITLE}"),
+            ["Kick"],
+        )
+        .await?;
+    wait_disk(driver, session, "the audio to stay where it is", untouched).await?;
 
     Ok(())
 }
@@ -188,23 +178,19 @@ async fn add_folder(driver: &TestDriver, inside: &str, name: &str) -> Result<()>
 }
 
 /// **A folder's own +folder makes a folder inside it**, named where it will
-/// stand, and the new one is drawn inside its parent and made inside its
-/// directory. The folder being shown draws no heading of its own, so the top
-/// one is made from File's new folder instead.
+/// stand, and the new one is drawn inside its parent. The folder being shown
+/// draws no heading of its own, so the top one is made from File's new
+/// folder instead.
 #[tracing::instrument(skip_all)]
 pub async fn a_folder_is_made_inside_a_folder_from_its_own_button(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    let takes = Path::new(livemix::testing::TRACKS);
+    session.add_take("dropped.wav", 44_100, 441)?;
 
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
-
-    session.put_take("dropped.wav", 44_100, 441)?;
-    driver.open_library_file_menu().await?;
-    driver.press_nth("[data-test='library-refresh']", 0).await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
 
     driver
@@ -216,20 +202,12 @@ pub async fn a_folder_is_made_inside_a_folder_from_its_own_button(
         .send_keys("Drums")
         .await?;
     driver.press_key(Key::Enter).await?;
-    wait_disk(driver, session, "the top folder's new folder", |disk| {
-        disk.is_dir(&takes.join("Drums"))
-    })
-    .await?;
     driver.wait_count("[data-folder='Drums']", 1).await?;
     driver
         .wait_count("[data-folder=''] [data-folder='Drums']", 1)
         .await?;
 
     add_folder(driver, "Drums", "Kit").await?;
-    wait_disk(driver, session, "the folder made inside Drums", |disk| {
-        disk.is_dir(&takes.join("Drums/Kit"))
-    })
-    .await?;
     driver.wait_count("[data-folder='Drums/Kit']", 0).await?;
     driver
         .press_nth(

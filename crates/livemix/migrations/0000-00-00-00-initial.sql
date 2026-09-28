@@ -428,12 +428,14 @@ CREATE TABLE recordings (
     id INTEGER PRIMARY KEY
 ) STRICT;
 
--- What a recording *is*. `file` is a name within the tracks directory and never
--- a path, since the directory is a setting. `rate`, `channels` and `format` are
+-- What a recording *is*. `file` is where it is within the tracks directory,
+-- its identifier under a directory named for the identifier's first byte, and
+-- never a path, since the directory is a setting. `name` and `folder` are what
+-- the Library calls it and files it under; nothing on the disk carries them. `rate`, `channels` and `format` are
 -- what the file holds, kept here so a take can be drawn, placed and refused
 -- without opening it — and are *editable*, which matters only for files livemix
--- did not write. `frames` is what bounds a resize; `started` is what the file is
--- named after.
+-- did not write. `frames` is what bounds a resize; `started` is when it was
+-- made.
 CREATE TABLE recording_config (
     recording_id INTEGER NOT NULL REFERENCES recordings (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
@@ -591,5 +593,13 @@ CREATE TABLE project_snippet_config (
 -- window that made them closed. `project_config`'s `folder` key still says
 -- which folder a project is in; this table says which folders there are.
 CREATE TABLE project_folders (
+    name TEXT PRIMARY KEY
+) STRICT;
+
+-- A folder the Library files recordings under, as `project_folders` is for
+-- projects. Recordings are stored by identifier, so a folder is nowhere on the
+-- disk: `recording_config`'s `folder` key says which folder a recording is in,
+-- and this table says which folders there are.
+CREATE TABLE library_folders (
     name TEXT PRIMARY KEY
 ) STRICT;

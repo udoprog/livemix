@@ -20,7 +20,9 @@ pub async fn every_restore_identity_has_activity_through_reconnect_and_batch_com
         .attr("data-file")
         .await?;
     let root = Path::new(livemix::testing::TRACKS);
-    let linked_path = root.join("removed").join(&linked);
+    let linked_path = root
+        .join("removed")
+        .join(Path::new(&linked).file_name().context("the file's name")?);
     session
         .storage()
         .rename(&root.join(&linked), &linked_path)?;

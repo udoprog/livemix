@@ -77,9 +77,6 @@ pub async fn the_library_stands_its_commands_in_one_file_menu(
         .wait_count("[data-test='library-new-folder-action']", 1)
         .await?;
     driver
-        .wait_count("[data-test='library-refresh']", 1)
-        .await?;
-    driver
         .wait_count("[data-test='library-projects-refresh']", 0)
         .await?;
     driver
@@ -321,12 +318,12 @@ async fn menu_row_spins(driver: &TestDriver, item: &str, spins: bool) -> Result<
     driver.close_menu().await
 }
 
-/// **A rebuild or a check still spins after the Library is refreshed or
-/// opened again**, because what is running is the desk's to say rather than
-/// something the window remembers pressing: a refresh or a new window knows
-/// nothing of the press, and asks the desk.
+/// **A rebuild or a check still spins after the Library is opened again**,
+/// because what is running is the desk's to say rather than something the
+/// window remembers pressing: a new window knows nothing of the press, and
+/// asks the desk.
 #[tracing::instrument(skip_all)]
-pub async fn a_running_rebuild_or_check_still_spins_after_a_refresh(
+pub async fn a_running_rebuild_or_check_still_spins_after_a_reopen(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
@@ -352,12 +349,6 @@ pub async fn a_running_rebuild_or_check_still_spins_after_a_refresh(
         let gate = session.storage().hold_reads(&path, held);
 
         driver.library_menu(0, item).await?;
-        menu_row_spins(driver, item, true).await?;
-
-        driver
-            .library_file_command("[data-test='library-refresh']")
-            .await?;
-        driver.wait_count("[data-test='library-row']", 1).await?;
         menu_row_spins(driver, item, true).await?;
 
         driver
@@ -1474,7 +1465,7 @@ pub async fn library_folders_use_explorer_navigation(
     driver
         .find_one_by("[data-test='library-folder-search']")
         .await?
-        .send_keys("Voice.wav")
+        .send_keys("Voice")
         .await?;
     driver
         .wait_count("[data-test='library-folder-match']", 0)

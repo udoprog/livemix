@@ -46,15 +46,14 @@ The **Library** groups recordings in folders. Click a folder to expand it;
 the Import button names the folder new recordings will enter. It takes WAV audio
 and livemix MIDI takes (.lmid), and MIDI recordings are listed with a note in
 place of the play button. Use **New folder**
-to add a folder, and its menu to rename or remove it. The Library's folders
-are real folders inside the recordings folder, and a recording's name is its file's
-name, so filing or renaming a recording moves or renames its file. Only an
-empty folder can be removed, and the desk asks before it does; move out what a
-folder holds first. Audio files you
-put in the recordings folder yourself appear when you press **Refresh**.
+to add a folder, and its menu to rename or remove it. Folders and names belong
+to the Library: filing or renaming a recording never moves or renames its
+file. Only an empty folder can be removed, and the desk asks before it does;
+move out what a folder holds first. Recordings come into the Library through
+Import; audio files you put in the recordings folder yourself are not added.
 
 **Activity**, beside **File**, lists what the Library is working on: imports,
-waveform rebuilds, checks and the look through the recordings folder. Its button
+waveform rebuilds and checks. Its button
 turns while something runs and turns red when something fails; open it to
 read why, and press **Clear finished** to put finished lines away.
 
@@ -212,7 +211,9 @@ selected takes individually.
 
 Set the recordings folder in **Settings > Tracks**. Audio recordings are
 32-bit float WAV files at the current sample rate. MIDI recordings store
-events separately. All sessions share these recordings.
+events separately. All sessions share these recordings. Each file is named
+after a code livemix gives the recording rather than after what the Library
+calls it.
 
 Edits change which parts of a recording play, not the source file. Removing
 a take, a track or a project never removes its recordings: livemix never sets

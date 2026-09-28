@@ -28,13 +28,13 @@ pub(crate) mod presence;
 
 pub(crate) mod retired;
 
-/// Finding recordings in the takes folder that nothing names.
-pub(crate) mod scan;
+/// Moving recordings into the identifier layout at startup.
+pub(crate) mod migrate;
 
-/// The takes folder as a tree of folders and files.
+/// Paths under the takes folder, and how to walk it.
 pub(crate) mod tree;
 
-/// Renaming and moving recordings and folders on the disk.
+/// Naming and filing recordings, and the Library's folders.
 pub(crate) mod library_files;
 
 use std::collections::HashMap;
@@ -102,10 +102,25 @@ pub(crate) fn default_directory() -> Option<std::path::PathBuf> {
 }
 
 pub(crate) fn peaks_path(directory: &Path, recording_id: RecordingId) -> PathBuf {
+    directory.join(sharded(recording_id, "peaks"))
+}
+
+/// **Where a recording's file is, relative to the takes folder**: its
+/// identifier under a directory named for the identifier's first byte, the
+/// same layout [`peaks_path`] keeps. What it is called and which Library folder
+/// it is filed in are rows in the database; nothing on the disk carries them.
+pub(crate) fn recording_file(recording_id: RecordingId, signal: api::Signal) -> String {
+    let ending = match signal {
+        api::Signal::Audio => file::WAV,
+        api::Signal::Midi => midi::MIDI,
+    };
+
+    sharded(recording_id, ending)
+}
+
+fn sharded(recording_id: RecordingId, ending: &str) -> String {
     let [first, ..] = recording_id.get().to_be_bytes();
-    directory
-        .join(format!("{first:02x}"))
-        .join(format!("{recording_id}.peaks"))
+    format!("{first:02x}/{recording_id}.{ending}")
 }
 
 pub(crate) fn default_peaks_directory() -> Option<PathBuf> {
@@ -330,6 +345,17 @@ mod tests {
                 files.peaks_path(RecordingId::new(raw)),
                 Some(root.path().join("peaks").join(expected)),
             );
+        }
+    }
+
+    #[test]
+    fn recording_file_uses_the_identifier_and_its_first_byte_shard() {
+        for (raw, signal, expected) in [
+            (0, api::Signal::Audio, "00/AAAAAAAAAAA.wav"),
+            (0x0123456789abcdef, api::Signal::Audio, "01/ASNFZ4mrze8.wav"),
+            (0xff23456789abcdef, api::Signal::Midi, "ff/_yNFZ4mrze8.lmid"),
+        ] {
+            assert_eq!(recording_file(RecordingId::new(raw), signal), expected);
         }
     }
 

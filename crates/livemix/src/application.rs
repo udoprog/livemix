@@ -61,6 +61,41 @@ impl DeferrableChannels {
     }
 }
 
+/// **A way into a running desk's Library**, for a browser scenario to put
+/// recordings in it the way Import would, named and filed. A production run
+/// never uses it.
+#[derive(Clone, Default)]
+pub struct LibraryFixture(Arc<std::sync::OnceLock<Shared>>);
+
+impl LibraryFixture {
+    /// Store `bytes` as recording `id`, called `name` and filed under
+    /// `folder`, started at `started` in epoch milliseconds. Refused until the
+    /// desk has started, or for bytes that are not a take.
+    pub fn add(
+        &self,
+        id: api::RecordingId,
+        bytes: &[u8],
+        name: &str,
+        folder: &str,
+        started: u64,
+    ) -> anyhow::Result<()> {
+        let shared = self.0.get().context("the desk has not started")?;
+        let state = shared.shared();
+        let imported = crate::tracks::import::store(&state.track_files(), id, bytes)?;
+        state.add_library_recording(id, &imported, started);
+
+        if !name.is_empty() {
+            state.file_recording(id, folder, name);
+        } else {
+            let name = state.recording(id).context("the row")?.name;
+            state.file_recording(id, folder, &name);
+        }
+
+        state.keep_library_folder(folder);
+        Ok(())
+    }
+}
+
 /// One connection's held-back ports and buses, until this is asked to let
 /// them go.
 #[derive(Clone)]
@@ -218,6 +253,7 @@ pub struct Application<F = Pending<Exit>> {
     storage: Arc<dyn crate::Storage>,
     logging: Arc<dyn crate::logging::Log>,
     deferrable_channels: DeferrableChannels,
+    library_fixture: LibraryFixture,
     protocol_version: Option<u32>,
     protocol_probe: bool,
     handle_ctrl_c: bool,
@@ -259,6 +295,7 @@ impl Application {
             storage: Arc::new(storage),
             logging: crate::logging::tracing(),
             deferrable_channels: DeferrableChannels::default(),
+            library_fixture: LibraryFixture::default(),
             protocol_version: Some(api::PROTOCOL_VERSION),
             protocol_probe: false,
             handle_ctrl_c: true,
@@ -280,6 +317,13 @@ impl Application {
     #[inline]
     pub fn deferrable_channels(&self) -> DeferrableChannels {
         self.deferrable_channels.clone()
+    }
+
+    /// Put recordings into this desk's Library once it runs. See
+    /// [`LibraryFixture`].
+    #[inline]
+    pub fn library_fixture(&self) -> LibraryFixture {
+        self.library_fixture.clone()
     }
 
     /// Report what the DSP is doing to a system tray icon.
@@ -522,6 +566,7 @@ where
             storage: self.storage,
             logging: self.logging,
             deferrable_channels: self.deferrable_channels,
+            library_fixture: self.library_fixture,
             protocol_version: self.protocol_version,
             protocol_probe: self.protocol_probe,
             handle_ctrl_c: self.handle_ctrl_c,
@@ -569,6 +614,7 @@ where
         .context("setting up shared state from config")?;
 
         shared.set_db(db.clone());
+        _ = self.library_fixture.0.set(shared.clone());
 
         drop(config);
 
@@ -870,11 +916,11 @@ where
 
         let mut tracks = crate::tracks::Store::new(shared.clone());
 
+        crate::tracks::migrate::at_startup(&shared).await;
+
         if let Err(error) = crate::tracks::retired::forget_leftovers(&shared.shared()).await {
             tracing::warn!(?error, "Could not forget recordings whose audio is gone");
         }
-
-        crate::tracks::scan::start_at_startup(&shared);
 
         let mut was_recording = false;
 

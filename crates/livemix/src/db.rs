@@ -169,6 +169,8 @@ struct Read {
     select_project_config: TypedStatement<(), (ProjectId, ConfigKey, String)>,
     #[sql = "SELECT name FROM project_folders"]
     select_project_folders: TypedStatement<(), (String,)>,
+    #[sql = "SELECT name FROM library_folders"]
+    select_library_folders: TypedStatement<(), (String,)>,
     #[sql = "SELECT project_id, id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id FROM project_tracks"]
     select_project_tracks: TypedStatement<
         (),
@@ -431,6 +433,10 @@ struct Write {
     insert_project_folder: TypedStatement<(String,), ()>,
     #[sql = "DELETE FROM project_folders"]
     delete_project_folders: TypedStatement<(), ()>,
+    #[sql = "INSERT INTO library_folders (name) VALUES (?) ON CONFLICT(name) DO NOTHING"]
+    insert_library_folder: TypedStatement<(String,), ()>,
+    #[sql = "DELETE FROM library_folders"]
+    delete_library_folders: TypedStatement<(), ()>,
     #[sql = "DELETE FROM project_tracks WHERE project_id = ?"]
     delete_project_tracks: TypedStatement<(ProjectId,), ()>,
     #[sql = "DELETE FROM project_track_config WHERE project_id = ?"]
@@ -663,6 +669,11 @@ enum Op {
     ReplaceProjectFolders {
         folders: Vec<String>,
     },
+    /// Every Library folder the desk keeps, written whole for the same reason
+    /// as [`Op::ReplaceProjectFolders`].
+    ReplaceLibraryFolders {
+        folders: Vec<String>,
+    },
     ReplaceRecordingHistory {
         id: RecordingId,
         entries: Vec<api::RecordingHistoryEntry>,
@@ -708,6 +719,7 @@ enum Key {
     Snippet(SnippetId),
     Project(ProjectId),
     ProjectFolders,
+    LibraryFolders,
     History,
 }
 
@@ -804,6 +816,7 @@ impl Pending {
                 ClientEvent::RecordingUpdated(id) => (Key::Recording(id), Tense::Present),
                 ClientEvent::RecordingRemoved(id) => (Key::Recording(id), Tense::Removed),
                 ClientEvent::ProjectFoldersChanged => (Key::ProjectFolders, Tense::Present),
+                ClientEvent::LibraryFoldersChanged => (Key::LibraryFolders, Tense::Present),
                 ClientEvent::ProjectUpdated(id) => (Key::Project(id), Tense::Present),
                 ClientEvent::ProjectRemoved(id) => (Key::Project(id), Tense::Removed),
                 ClientEvent::CurrentProjectChanged
@@ -819,7 +832,6 @@ impl Pending {
                 | ClientEvent::AuditionReady
                 | ClientEvent::GraphLinkReapplied(_)
                 | ClientEvent::ForeignLinksChanged
-                | ClientEvent::LibraryFoldersChanged
                 | ClientEvent::SharedDevicesChanged
                 | ClientEvent::AnalyzerSettingChanged { .. }
                 | ClientEvent::AnalyzerViewRemoved { .. }
@@ -1760,6 +1772,9 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
         Key::ProjectFolders => ops.push(Op::ReplaceProjectFolders {
             folders: state.listed_project_folders(),
         }),
+        Key::LibraryFolders => ops.push(Op::ReplaceLibraryFolders {
+            folders: state.kept_library_folders(),
+        }),
     }
 }
 
@@ -1794,6 +1809,7 @@ fn removed_ops(key: Key, ops: &mut Vec<Op>) {
         Key::PortConfig(id, key) => ops.push(Op::RemovePortConfig { id, key }),
         Key::SessionConfig(..)
         | Key::ProjectFolders
+        | Key::LibraryFolders
         | Key::PortOrder
         | Key::BusConfig(..)
         | Key::BusOrder
@@ -2348,6 +2364,13 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                     w.insert_project_folder.execute((folder,))?;
                 }
             }
+            Op::ReplaceLibraryFolders { folders } => {
+                w.delete_library_folders.execute(())?;
+
+                for folder in folders {
+                    w.insert_library_folder.execute((folder,))?;
+                }
+            }
             Op::ReplaceProjectTracks { id, tracks } => {
                 w.delete_project_snippet_config.execute((id,))?;
                 w.delete_project_snippets.execute((id,))?;
@@ -2428,6 +2451,7 @@ fn op_name(op: &Op) -> &'static str {
         Op::UpsertProjectConfig { .. } => "UpsertProjectConfig",
         Op::ReplaceProjectTracks { .. } => "ReplaceProjectTracks",
         Op::ReplaceProjectFolders { .. } => "ReplaceProjectFolders",
+        Op::ReplaceLibraryFolders { .. } => "ReplaceLibraryFolders",
         Op::RemoveProject(..) => "RemoveProject",
         Op::UpsertConfig { .. } => "UpsertConfig",
         Op::UpsertCache { .. } => "UpsertCache",
@@ -3684,10 +3708,18 @@ fn load_all(r: &mut Read) -> Result<Config> {
         project_folders.insert(name);
     }
 
+    let mut library_folders = BTreeSet::new();
+    let mut q = r.select_library_folders.query()?;
+
+    while let Some((name,)) = q.next()? {
+        library_folders.insert(name);
+    }
+
     Ok(Config {
         recordings,
         projects,
         project_folders,
+        library_folders,
         config: app_config,
         sessions,
         session_config,
@@ -5359,10 +5391,10 @@ mod tests {
             "the recording came back with its file, or the load dropped it"
         );
 
-        let left = state
-            .track_files()
-            .storage()
-            .list(std::path::Path::new(DIRECTORY))?;
+        let left = crate::tracks::tree::files(
+            state.track_files().storage(),
+            std::path::Path::new(DIRECTORY),
+        );
 
         assert_eq!(left.len(), 1, "the take's audio is still there: {left:?}");
 
@@ -6073,14 +6105,12 @@ mod tests {
         // `keep_copy` is a take an earlier desk moved aside, whose name the
         // takes folder has a file of again.
         let set_aside = |recording_id: api::RecordingId, keep_copy: bool| -> Result<()> {
-            let stem = crate::tracks::file::stem(1, recording_id);
-            let path = crate::tracks::file::wav_path(Path::new(DIRECTORY), &stem);
+            let file = state.recording(recording_id).expect("the row").file;
+            let path = Path::new(DIRECTORY).join(&file);
             drop(crate::tracks::file::create(&*storage, &path, 48_000, 2)?);
             if keep_copy {
-                let moved = crate::tracks::file::wav_path(
-                    &crate::tracks::retired::directory(Path::new(DIRECTORY)),
-                    &stem,
-                );
+                let moved = crate::tracks::retired::directory(Path::new(DIRECTORY))
+                    .join(crate::tracks::tree::file_name_of(&file));
                 drop(crate::tracks::file::create(&*storage, &moved, 48_000, 2)?);
             } else {
                 crate::tracks::retired::retire(

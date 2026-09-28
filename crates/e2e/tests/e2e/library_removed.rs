@@ -1,8 +1,6 @@
 //! The Library's Removed view: restoring removed recordings, and deleting
 //! them from the disk, where Settings used to do it.
 
-use std::path::Path;
-
 use e2e::prelude::*;
 use livemix::Storage;
 
@@ -73,23 +71,20 @@ pub async fn recordings_are_deleted_from_the_disk_from_the_library(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    let takes = Path::new(livemix::testing::TRACKS);
+    let [one, two, three] = [
+        session.add_take("one.wav", 44_100, 441)?,
+        session.add_take("two.wav", 44_100, 441)?,
+        session.add_take("three.wav", 44_100, 441)?,
+    ];
 
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
-
-    for name in ["one.wav", "two.wav", "three.wav"] {
-        session.put_take(name, 44_100, 441)?;
-    }
-
-    driver.open_library_file_menu().await?;
-    driver.press_nth("[data-test='library-refresh']", 0).await?;
     driver.wait_count(LIBRARY_ROW, 3).await?;
 
-    let row = |name: &str| format!("{LIBRARY_ROW}[data-file='{name}']");
+    let row = |id: api::RecordingId| format!("{LIBRARY_ROW}[data-recording-id='{id}']");
 
-    driver.context_press_nth(&row("one.wav"), 0).await?;
+    driver.context_press_nth(&row(one), 0).await?;
     driver.press_nth("[data-test='library-delete']", 0).await?;
     driver
         .press_nth("[data-test='library-delete-confirm']", 0)
@@ -97,12 +92,12 @@ pub async fn recordings_are_deleted_from_the_disk_from_the_library(
     driver.wait_count(LIBRARY_ROW, 2).await?;
     driver
         .wait_until("the first file to be deleted", async || {
-            Ok(!session.storage().exists(&takes.join("one.wav")))
+            Ok(!session.storage().exists(&session.take_path(one)))
         })
         .await?;
 
-    for name in ["two.wav", "three.wav"] {
-        driver.context_press_nth(&row(name), 0).await?;
+    for id in [two, three] {
+        driver.context_press_nth(&row(id), 0).await?;
         driver.press_nth("[data-test='library-remove']", 0).await?;
         driver
             .press_nth("[data-test='library-remove-confirm']", 0)
@@ -111,7 +106,7 @@ pub async fn recordings_are_deleted_from_the_disk_from_the_library(
 
     driver.wait_count(LIBRARY_ROW, 0).await?;
     ensure!(
-        session.storage().exists(&takes.join("two.wav")),
+        session.storage().exists(&session.take_path(two)),
         "removing a recording took its file off the disk"
     );
 
@@ -139,7 +134,7 @@ pub async fn recordings_are_deleted_from_the_disk_from_the_library(
     driver
         .wait_until("both removed files to be deleted", async || {
             let disk = session.storage();
-            Ok(!disk.exists(&takes.join("two.wav")) && !disk.exists(&takes.join("three.wav")))
+            Ok(!disk.exists(&session.take_path(two)) && !disk.exists(&session.take_path(three)))
         })
         .await?;
 
@@ -151,14 +146,12 @@ pub async fn trash_from_file_keeps_single_delete_and_empty_actions(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
+    let [single, empty] = [
+        session.add_take("single.wav", 44_100, 441)?,
+        session.add_take("empty.wav", 44_100, 441)?,
+    ];
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
-    for name in ["single.wav", "empty.wav"] {
-        session.put_take(name, 44_100, 441)?;
-    }
-    driver
-        .library_file_command("[data-test='library-refresh']")
-        .await?;
     driver.wait_count(LIBRARY_ROW, 2).await?;
     for _ in 0..2 {
         driver
@@ -173,7 +166,10 @@ pub async fn trash_from_file_keeps_single_delete_and_empty_actions(
     driver.library_file_command(REMOVED_OPEN).await?;
     driver.wait_count(REMOVED_ROW, 2).await?;
     driver
-        .find_one_by("[data-file='single.wav'] [data-test='library-removed-delete']")
+        .find_one_by(&format!(
+            "[data-file='{}'] [data-test='library-removed-delete']",
+            livemix::testing::take_file(single)
+        ))
         .await?
         .send_keys("\u{e007}")
         .await?;
@@ -199,12 +195,8 @@ pub async fn trash_from_file_keeps_single_delete_and_empty_actions(
     driver.wait_count(CONFIRM, 1).await?;
     driver.press_nth(CONFIRM, 0).await?;
     driver.wait_count(REMOVED_NONE, 1).await?;
-    for name in ["single.wav", "empty.wav"] {
-        ensure!(
-            !session
-                .storage()
-                .exists(&Path::new(livemix::testing::TRACKS).join(name))
-        );
+    for id in [single, empty] {
+        ensure!(!session.storage().exists(&session.take_path(id)));
     }
     driver
         .press_nth("[data-test='library-removed-back']", 0)
@@ -221,14 +213,11 @@ pub async fn trash_confirmation_follows_its_trigger(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
+    for n in 0..12 {
+        session.add_take(&format!("anchor-{n:02}.wav"), 44_100, 441)?;
+    }
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
-    for n in 0..12 {
-        session.put_take(&format!("anchor-{n:02}.wav"), 44_100, 441)?;
-    }
-    driver
-        .library_file_command("[data-test='library-refresh']")
-        .await?;
     driver.wait_count(LIBRARY_ROW, 12).await?;
     driver.press_key_with_ctrl(LIBRARY_ROW, "a").await?;
     driver
@@ -248,7 +237,11 @@ pub async fn trash_confirmation_follows_its_trigger(
     driver.set_style(&panel, "top", "100px").await?;
     driver.set_style(&panel, "height", "440px").await?;
     driver.set_style(&panel, "min-width", "0").await?;
-    let row = |n| format!("{REMOVED_ROW}[data-file='anchor-{n:02}.wav']");
+    let mut files = Vec::new();
+    for listed in driver.find_all(By::Css(REMOVED_ROW)).await? {
+        files.push(listed.attr("data-file").await?);
+    }
+    let row = |n: usize| format!("{REMOVED_ROW}[data-file='{}']", files[n]);
     let delete = |n| format!("{} [data-test='library-removed-delete']", row(n));
     let menu = "menu:has([data-test='library-removed-confirm'])";
     for (width, label) in [("704px", "wide"), ("320px", "narrow")] {
@@ -291,7 +284,8 @@ pub async fn trash_confirmation_follows_its_trigger(
                 .context("after row cancellation")?;
             driver
                 .wait_until("focus to return to the triggering row", async || {
-                    Ok(driver.focused_attr("data-file").await?.as_deref() == Some("anchor-11.wav"))
+                    Ok(driver.focused_attr("data-file").await?.as_deref()
+                        == Some(files[11].as_str()))
                 })
                 .await?;
         }
@@ -356,14 +350,11 @@ pub async fn trash_tracks_remote_removal_after_local_restore(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
+    for name in ["restore-one.wav", "restore-two.wav"] {
+        session.add_take(name, 44_100, 441)?;
+    }
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
-    for name in ["restore-one.wav", "restore-two.wav"] {
-        session.put_take(name, 44_100, 441)?;
-    }
-    driver
-        .library_file_command("[data-test='library-refresh']")
-        .await?;
     driver.wait_count(LIBRARY_ROW, 2).await?;
     driver.press_key_with_ctrl(LIBRARY_ROW, "a").await?;
     driver
@@ -413,12 +404,14 @@ pub async fn a_recording_removed_without_its_audio_is_in_trash(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
+    let gone = session.add_take("gone.wav", 44_100, 441)?;
+    let path = session.take_path(gone);
+    let removed = format!(
+        "[data-test='library-removed-row'][data-file='{}']",
+        livemix::testing::take_file(gone)
+    );
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
-    let path = session.put_take("gone.wav", 44_100, 441)?;
-    driver
-        .library_file_command("[data-test='library-refresh']")
-        .await?;
     driver.wait_count(LIBRARY_ROW, 1).await?;
 
     session.storage().remove(&path)?;
@@ -433,12 +426,10 @@ pub async fn a_recording_removed_without_its_audio_is_in_trash(
     driver.wait_count(LIBRARY_ROW, 0).await?;
 
     driver.library_file_command(REMOVED_OPEN).await?;
-    driver
-        .wait_count("[data-test='library-removed-row'][data-file='gone.wav']", 1)
-        .await?;
+    driver.wait_count(&removed, 1).await?;
     driver
         .wait_count(
-            "[data-test='library-removed-row'][data-file='gone.wav'] [data-test='library-removed-missing']",
+            &format!("{removed} [data-test='library-removed-missing']"),
             1,
         )
         .await?;
@@ -468,15 +459,26 @@ pub async fn trash_names_a_recording_as_the_library_does(
 
     let vocals = api::RecordingId::random();
     let bass = api::RecordingId::random();
-    session.put_take(&format!("20260921T052646-{vocals}-Vocals.wav"), 44_100, 441)?;
-    session.put_take(&format!("20260922T163901-{bass}-Bass.wav"), 44_100, 441)?;
+    session.add_take_as(
+        vocals,
+        &format!("20260921T052646-{vocals}-Vocals"),
+        "",
+        1_789_968_406_000,
+        44_100,
+        441,
+    )?;
+    session.add_take_as(
+        bass,
+        &format!("20260922T163901-{bass}-Bass"),
+        "",
+        1_790_095_141_000,
+        44_100,
+        441,
+    )?;
 
     driver.wait_page("page-mix").await?;
     driver.open_window(LIBRARY_ENTRY).await?;
     driver.wait_count(LIBRARY_WINDOW, 1).await?;
-    driver
-        .library_file_command("[data-test='library-refresh']")
-        .await?;
     driver.wait_count(LIBRARY_ROW, 2).await?;
 
     let row = |id: api::RecordingId| format!("{LIBRARY_ROW}[data-recording-id='{id}']");

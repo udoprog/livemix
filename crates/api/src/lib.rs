@@ -132,7 +132,7 @@ pub use self::peer::Peer;
 /// representation. This is deliberately independent from musli-web's envelope
 /// version: that version protects the envelope, while this one protects the
 /// livemix API carried inside it.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// The first message a livemix server sends after websocket negotiation.
 ///
@@ -838,12 +838,6 @@ api::define! {
     impl Endpoint for RemoveLibraryFolder {
         impl Request for RemoveLibraryFolderRequest;
         type Response<'de> = LibraryFolderResponse;
-    }
-
-    pub type ScanLibrary;
-    impl Endpoint for ScanLibrary {
-        impl Request for ScanLibraryRequest;
-        type Response<'de> = Empty;
     }
 
     pub type OpenLogs;

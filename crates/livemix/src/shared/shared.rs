@@ -286,6 +286,7 @@ impl Shared {
                         .collect(),
                 ),
                 project_folders: Mutex::new(config.project_folders.clone()),
+                library_folders: Mutex::new(config.library_folders.clone()),
                 // Only a project the desk still has: one removed while this was
                 // down is nothing to name, and dropping it here keeps that out
                 // of every reader rather than in each one.
@@ -308,7 +309,6 @@ impl Shared {
                 tracks_directory: Mutex::new(std::path::PathBuf::new()),
                 tracks_pinned: std::sync::atomic::AtomicBool::new(false),
                 peaks_directory,
-                library_scan: Arc::default(),
                 storage: Mutex::new(storage),
                 logging,
                 db: Mutex::new(None),
@@ -1483,6 +1483,9 @@ pub(super) struct Inner {
     /// ones that would not survive that: one made to file something into
     /// later, and one whose last project has just been filed elsewhere.
     project_folders: Mutex<BTreeSet<String>>,
+    /// The Library's folders kept on their own, whether or not anything is
+    /// filed in them.
+    library_folders: Mutex<BTreeSet<String>>,
     /// **Which project the timeline came from**, so the desk can say where it
     /// is and save back over it without being told a name.
     ///
@@ -1508,7 +1511,6 @@ pub(super) struct Inner {
     tracks_pinned: std::sync::atomic::AtomicBool,
     peaks_directory: std::path::PathBuf,
     /// The look through the takes folder for recordings nothing names.
-    library_scan: Arc<crate::tracks::scan::Scanner>,
     storage: Mutex<Arc<dyn crate::Storage>>,
     logging: Arc<dyn crate::logging::Log>,
     /// Where retirement records are written, once wired up. `None` for every

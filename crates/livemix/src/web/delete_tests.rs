@@ -106,18 +106,15 @@ async fn deleting_an_orphan_with_a_live_identifier_preserves_the_live_summary() 
     let memory = Arc::new(Memory::new());
     let shared = desk(&memory);
     let state = shared.shared();
-    let (id, original) = recording(&shared, &memory);
-    let name = state.recording(id).unwrap().file;
-    let renamed = Path::new(TRACKS).join("renamed.wav");
-    memory.rename(&original, &renamed).unwrap();
-    state.relocate_recording(id, "renamed.wav".into());
+    let (id, kept) = recording(&shared, &memory);
+    let name = crate::tracks::file::wav_name(&crate::tracks::file::stem(1_000, id));
     let orphan = crate::tracks::retired::directory(Path::new(TRACKS)).join(&name);
     memory.write(&orphan, b"older orphan").unwrap();
     crate::tracks::retired::remove_for_good(&state, Some(name))
         .await
         .unwrap();
     assert!(!memory.exists(&orphan));
-    assert!(memory.exists(&renamed));
+    assert!(memory.exists(&kept));
     assert!(memory.exists(&state.track_files().peaks_path(id).unwrap()));
     assert!(state.recording(id).is_some());
 }
@@ -128,11 +125,8 @@ async fn restoring_an_orphan_with_a_live_identifier_preserves_the_live_summary()
     let memory = Arc::new(Memory::new());
     let shared = desk(&memory);
     let state = shared.shared();
-    let (id, original) = recording(&shared, &memory);
-    let name = state.recording(id).unwrap().file;
-    let renamed = Path::new(TRACKS).join("renamed.wav");
-    memory.rename(&original, &renamed).unwrap();
-    state.relocate_recording(id, "renamed.wav".into());
+    let (id, kept) = recording(&shared, &memory);
+    let name = crate::tracks::file::wav_name(&crate::tracks::file::stem(1_000, id));
     let orphan = retired::directory(Path::new(TRACKS)).join(&name);
     let mut writer = wav::Writer::new(
         memory.create(&orphan).unwrap(),
@@ -157,5 +151,5 @@ async fn restoring_an_orphan_with_a_live_identifier_preserves_the_live_summary()
         b"summary"
     );
     assert!(memory.exists(&state.track_files().peaks_path(restored).unwrap()));
-    assert!(memory.exists(&renamed));
+    assert!(memory.exists(&kept));
 }
