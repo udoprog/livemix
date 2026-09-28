@@ -171,6 +171,17 @@ toggle.quiet {
     @include quiet-press;
 }
 
+.btn.quiet.row-press {
+    width: $row-press-height;
+    height: $row-press-height;
+    min-height: $row-press-height;
+    padding: 0;
+
+    &:hover {
+        background: $raised-high-color;
+    }
+}
+
 .status-label {
     display: inline-flex;
     align-items: center;

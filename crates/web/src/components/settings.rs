@@ -1928,11 +1928,11 @@ impl Settings {
             html! {
                 <div class="entity-row joined-row" data-test="peer" key={id.to_string()}>
                     <span class="joined-cell peer-cell">
-                        <span class="peer-name" data-test="peer-name" title={name.clone()}>{name}</span>
+                        <span class="joined-name" data-test="peer-name" title={name.clone()}>{name}</span>
 
-                        <span class="peer-detail">
+                        <span class="joined-facts">
                             <span
-                                class={classes!("peer-fact", "peer-state", state.short())}
+                                class={classes!("joined-fact", "peer-state", state.short())}
                                 data-test="peer-state"
                                 data-state={state.short()}
                             >
@@ -1941,7 +1941,7 @@ impl Settings {
 
                             if fast {
                                 <span
-                                    class="peer-fact"
+                                    class="joined-fact"
                                     data-test="peer-fast"
                                     title={self.l10n.text("peers-fast-hint")}
                                 >
@@ -1951,7 +1951,7 @@ impl Settings {
 
                             if faults.any() {
                                 <span
-                                    class={classes!("peer-fact", "peer-state", "faulted")}
+                                    class={classes!("joined-fact", "peer-state", "faulted")}
                                     data-test="peer-faults"
                                     data-faults={faults.total().to_string()}
                                     title={self.l10n.msg("peers-faults-hint", &crate::l10n::args([
@@ -1967,7 +1967,7 @@ impl Settings {
                             }
 
                             if let Some(address) = reading {
-                                <span class="peer-fact peer-address" data-test="peer-address" title={address.clone()}>
+                                <span class="joined-fact joined-fact-long" data-test="peer-address" title={address.clone()}>
                                     {address}
                                 </span>
                             }

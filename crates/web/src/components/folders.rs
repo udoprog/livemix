@@ -655,7 +655,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
                 </button>
                 <span class="segmented">
                     if let Some(onadd) = onadd {
-                        <button type="button" class="btn folder-add" data-test={format!("{test}-folder-add")} aria-label={l10n.text("folder-add")} title={l10n.text("folder-add")} onclick={onadd}>
+                        <button type="button" class="btn quiet row-press folder-add" data-test={format!("{test}-folder-add")} aria-label={l10n.text("folder-add")} title={l10n.text("folder-add")} onclick={onadd}>
                             <icon name="folder-plus" />
                         </button>
                     }

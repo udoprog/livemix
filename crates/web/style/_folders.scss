@@ -19,24 +19,6 @@
         gap: $padding-xs;
         opacity: 0;
         transition: opacity $transition-fast;
-
-        > .btn {
-            width: $row-press-height;
-            height: $row-press-height;
-            min-height: $row-press-height;
-            padding: 0;
-            border-radius: $border-radius-lg;
-            background: transparent;
-            box-shadow: none;
-
-            --icon-color: #{$hint-color};
-
-            &:hover {
-                background: $raised-high-color;
-
-                --icon-color: #{$text-color};
-            }
-        }
     }
 
     &:hover > .segmented,
@@ -72,7 +54,7 @@
 .folder-count { color: $hint-color; font-size: $font-size-detail; font-variant-numeric: tabular-nums; }
 .folder-toggle > .folder-busy { --icon-color: #{$hint-color}; width: 0.9rem; height: 0.9rem; }
 .folder-add { color: $hint-color; }
-.folder.selected > .folder-heading { background: theme.alpha($primary-color, 10%); }
+.folder.selected > .folder-heading { background: $row-selected-color; }
 .folder.drop-target { @include drop-target($offset: 0, $radius: $border-radius-lg); }
 .folder-items { padding: 0 0 $padding-sm; }
 .folder-empty { margin: 0; padding: $padding-xl; @include empty-note; }

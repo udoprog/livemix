@@ -245,40 +245,6 @@
     min-width: 0;
 }
 
-.midi-subject-name {
-    flex: none;
-    max-width: 50%;
-    @include truncate;
-    font-weight: 500;
-}
-
-.midi-detail {
-    display: flex;
-    align-items: center;
-    gap: $padding;
-    min-width: 0;
-    color: theme.sink($text-color, 15%);
-    font-size: $font-size-menu;
-    white-space: nowrap;
-}
-
-.midi-subject-address {
-    min-width: 0;
-    @include truncate;
-}
-
-.midi-listens,
-.midi-reading {
-    flex: none;
-    display: flex;
-    gap: $padding-sm;
-
-    &::before {
-        content: '\00b7';
-        margin-inline-end: $padding;
-    }
-}
-
 .btn.quiet.midi-deaf {
     min-height: 0;
     padding: 0;
@@ -290,10 +256,6 @@
 
 .joined-cell.midi-switch {
     flex: none;
-}
-
-.midi-subject-name.off {
-    color: theme.sink($text-color, 30%);
 }
 
 toggle.btn.midi-learn {

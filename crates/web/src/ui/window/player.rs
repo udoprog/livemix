@@ -1536,7 +1536,7 @@ impl WindowManager {
 
         let row_class = classes!(
             "take-playlist-row",
-            current.then_some("current"),
+            current.then_some("selected"),
             carried.then_some("dragging"),
             landing.then_some("drop-target"),
         );

@@ -86,9 +86,10 @@ touched:
 - A row is joined blocks at the form's sizes: an optional `joined-grip` to
   reorder, one `joined-cell` holding what the row is, then its presses as
   square `joined-press` blocks, which stretch to the row's height.
-- The cell reads on one line: the name first, then its details after it in
-  muted text at menu size, separated by middle dots. Never wrap a row onto a
-  second line; truncate instead.
+- The cell reads on one line: the name first (`joined-name`), then its
+  details after it (`joined-facts`, one `joined-fact` each) in muted text at
+  menu size, separated by middle dots. Never wrap a row onto a second line;
+  truncate instead: the fact that may run long is `joined-fact-long`.
 - A meter for the row stands at the right end of its cell, not under the row.
 - Presses are always visible; this is a view for changing things. Remove is
   the last press and is danger-coloured (`joined-press-danger` with a `danger`
@@ -106,7 +107,9 @@ touched:
 project. Their rows are one line at menu size with a soft hover tint, a detail
 at the right, and actions quiet until the row is hovered or focused. Selected
 rows merge into one tinted block, and actions on them stand in the
-`.selection-bar` under the list. Delete, rename and move are on the row's
+`.selection-bar` under the list. The `browse-row` mixin gives a row its hover
+(`$row-hover-color`), selected tint and merged selection; a row's own presses
+are `.quiet.row-press`. Delete, rename and move are on the row's
 context menu, not on per-row buttons.
 
 A list narrowed to one thing says so in a `FilterBar`. In a form it is a
@@ -234,7 +237,8 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
   appear on hover, and destructive text actions turn red only on hover. A
   configuration list shows its presses instead (see Lists). A control-sized
   quiet press is `.quiet` on a `.btn` or `Toggle`, tinted with `soft-lit`
-  while pressed.
+  while pressed; `.quiet.row-press` is the square press inside a browsing
+  row.
 - **Strip colour:** `port-colour` washes the surface with `$port-tint` of the
   strip's colour and lifts its text; `port-wash($amount, $ground)` gives the
   same wash at another strength or over another surface. Wash the whole thing

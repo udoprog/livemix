@@ -220,11 +220,9 @@ strip {
         width: auto;
         contain: inline-size;
 
+        @include section-label;
+
         font-size: $font-size-title;
-        font-weight: 600;
-        font-variant-caps: all-small-caps;
-        letter-spacing: 0.06em;
-        color: $hint-color;
         display: flex;
         flex-direction: row;
         align-items: center;

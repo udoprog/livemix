@@ -89,6 +89,9 @@ $popover-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
 $popover-shadow-near: 0 2px 6px rgba(0, 0, 0, 0.3);
 $window-chrome-color: color-mix(in srgb, #{$raised-color} 45%, #{$background-color});
 $window-edge-color: color-mix(in srgb, #{$border-color} 85%, #fff 8%);
+$row-hover-color: color-mix(in srgb, #{$raised-color} 60%, transparent);
+$row-selected-color: color-mix(in srgb, #{$primary-color} 10%, transparent);
+$row-selected-seam-color: color-mix(in srgb, #{$primary-color} 14%, transparent);
 
 $plot-background-color: var(--sunken-deep-color);
 $plot-grid-color: var(--plot-grid-color);

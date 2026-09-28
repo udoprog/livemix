@@ -958,11 +958,13 @@ impl Controllers {
                 <span class="joined-cell">
                     <icon name="globe-alt" aria-hidden="true" />
                     <span class="fill">{name}</span>
-                    <span class="joined-detail" data-test="controller-from">
-                        {self.l10n.msg(
-                            "controllers-from",
-                            &args([("machine", machine.to_string())]),
-                        )}
+                    <span class="joined-facts">
+                        <span class="joined-fact" data-test="controller-from">
+                            {self.l10n.msg(
+                                "controllers-from",
+                                &args([("machine", machine.to_string())]),
+                            )}
+                        </span>
                     </span>
                 </span>
                 <Toggle

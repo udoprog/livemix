@@ -23,20 +23,19 @@
 }
 
 .matrix-filter-group-name {
-    min-width: 3em;
+    @include section-label;
 
-    color: $hint-color;
+    min-width: 3em;
     font-size: $font-size-detail;
-    font-weight: 600;
     white-space: nowrap;
     user-select: none;
 }
 
 .matrix-filter-set-name {
+    @include section-label;
+
     padding-inline: $padding ($padding + $padding-xs);
-    color: $hint-color;
     font-size: $font-size-detail;
-    font-weight: 600;
     white-space: nowrap;
     user-select: none;
 }

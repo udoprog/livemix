@@ -119,8 +119,8 @@
     min-height: $browse-row-height;
     border-radius: $border-radius-lg;
 
-    &:hover { background: theme.alpha($raised-color, 60%); }
-    &.current { background: theme.alpha($primary-color, 10%); }
+    @include browse-row;
+
     &[aria-busy='true'] { opacity: 0.55; cursor: wait; }
     &.dragging { @include carried; }
     &.drop-target { @include drop-target($offset: -$focus-ring-width); }

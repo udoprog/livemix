@@ -19,6 +19,8 @@ pub(crate) struct Props {
     pub(crate) onactivate: Option<Callback<()>>,
     #[prop_or_default]
     pub(crate) history: bool,
+    #[prop_or_default]
+    pub(crate) class: Classes,
 }
 
 #[function_component(ProblemMark)]
@@ -38,7 +40,7 @@ pub(crate) fn problem_mark(props: &Props) -> Html {
     html! {
         <button
             type="button"
-            class="btn btn-danger"
+            class={classes!("btn", "btn-danger", props.class.clone())}
             data-test={props.test.clone()}
             title={props.message.clone()}
             aria-label={l10n.text(if props.history { "problem-mark-view-history" } else { "problem-mark-view-log" })}

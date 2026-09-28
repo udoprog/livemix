@@ -263,11 +263,44 @@ toggle.controller-name-press.controller-cell-name {
     }
 }
 
-.joined-detail {
+.joined-name {
     flex: none;
+    max-width: 50%;
+    font-weight: 500;
+
+    @include truncate;
+
+    &.off {
+        color: theme.sink($text-color, 30%);
+    }
+}
+
+.joined-facts {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: $padding;
+    min-width: 0;
+    overflow: hidden;
     color: theme.sink($text-color, 15%);
     font-size: $font-size-menu;
     white-space: nowrap;
+}
+
+.joined-fact {
+    flex: none;
+
+    &:not(:first-child)::before {
+        content: '\00b7';
+        margin-inline-end: $padding;
+    }
+
+    &.joined-fact-long {
+        flex: 0 1 auto;
+        min-width: 0;
+
+        @include truncate;
+    }
 }
 
 .btn.value-select.joined-select {

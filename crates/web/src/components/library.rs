@@ -1363,7 +1363,7 @@ impl Library {
                         </div>
                     }
                     if let Some(problem) = problem.clone() {
-                        <ProblemMark message={AttrValue::from(problem)} test="library-problem" history=true onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
+                        <ProblemMark class={classes!("quiet", "row-press")} message={AttrValue::from(problem)} test="library-problem" history=true onactivate={Some(link.callback(move |()| Msg::ShowHistory(id)))} />
                     }
                 </div>
                 <RecordingProgress recording_id={id} />

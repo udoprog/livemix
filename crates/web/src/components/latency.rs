@@ -276,12 +276,12 @@ impl LatencyList {
                 key={id.to_string()}
             >
                 <span class="joined-cell coloured latency-cell">
-                    <span class="latency-name" data-test="latency-name">{port.name.clone()}</span>
-                    <span class="latency-detail" title={format!("{device} \u{b7} {told}")}>
-                        <span class="latency-part latency-device" data-test="latency-device">
+                    <span class="joined-name" data-test="latency-name">{port.name.clone()}</span>
+                    <span class="joined-facts" title={format!("{device} \u{b7} {told}")}>
+                        <span class="joined-fact latency-device" data-test="latency-device">
                             {device}
                         </span>
-                        <span class="latency-part" data-test="latency-told">
+                        <span class="joined-fact joined-fact-long" data-test="latency-told">
                             {told}
                         </span>
                     </span>
@@ -328,9 +328,9 @@ impl LatencyList {
                 key={port.id.to_string()}
             >
                 <span class="joined-cell coloured latency-cell">
-                    <span class="latency-name" data-test="latency-name">{port.name.clone()}</span>
-                    <span class="latency-detail">
-                        <span class="latency-part" data-test="latency-told">
+                    <span class="joined-name" data-test="latency-name">{port.name.clone()}</span>
+                    <span class="joined-facts">
+                        <span class="joined-fact joined-fact-long" data-test="latency-told">
                             {self.told(port)}
                         </span>
                     </span>

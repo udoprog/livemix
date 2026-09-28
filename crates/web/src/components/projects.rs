@@ -549,7 +549,7 @@ impl Projects {
                         if let Some(problem) = problem {
                             <ProblemMark message={problem} test="project-problem" />
                         }
-                        <button ref={open_anchor.clone()} type="button" class={classes!("btn", "quiet", "project-open", open_blocked.then_some("disabled"))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
+                        <button ref={open_anchor.clone()} type="button" class={classes!("btn", "quiet", "row-press", "project-open", open_blocked.then_some("disabled"))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
                             {busy_icon("arrow-up-tray", busy)}
                         </button>
                     }

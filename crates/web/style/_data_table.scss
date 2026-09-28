@@ -44,12 +44,7 @@
 }
 
 .data-heading {
-    color: $hint-color;
-    font-weight: 600;
-    font-size: $font-size-menu;
-    font-variant-caps: all-small-caps;
-    letter-spacing: 0.06em;
-
+    @include section-label;
     @include helped;
 
     &:not(:first-child) {

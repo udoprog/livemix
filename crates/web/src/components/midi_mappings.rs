@@ -435,10 +435,10 @@ impl Component for MidiMappings {
                 >
                     <span class="joined-cell midi-cell">
                         <span class="midi-subject">
-                            <span class={classes!("midi-subject-name", (!enabled).then_some("off"))} data-test="midi-control">{control}</span>
-                            <span class="midi-detail">
+                            <span class={classes!("joined-name", (!enabled).then_some("off"))} data-test="midi-control">{control}</span>
+                            <span class="joined-facts">
                                 <span
-                                    class="midi-subject-address"
+                                    class="joined-fact joined-fact-long"
                                     data-test="midi-address"
                                     title={address.to_string()}
                                 >
@@ -460,14 +460,15 @@ impl Component for MidiMappings {
                                     </button>
                                 }
 
-                                <span class="midi-listens" data-test="midi-listens">
+                                <span class="joined-fact" data-test="midi-listens">
                                     {reads_as(&self.l10n, mapping.trigger)}
                                 </span>
 
-                                <span class="midi-reading" data-test="midi-reading">
+                                <span class="joined-fact" data-test="midi-reading">
                                     <span>{self.l10n.text(mode_key(mapping.mode))}</span>
 
                                     if let Some(range) = mapping.range {
+                                        {" "}
                                         <span
                                             class="midi-narrowed"
                                             data-test="midi-narrowed"
