@@ -288,12 +288,19 @@ impl Component for ContextMenu {
             }
         });
 
+        // A menu is often drawn inside what it was opened from, and events
+        // bubble to that through the portal, so its presses must not also
+        // count as presses on that: a double-click on a lane's menu opening
+        // the lane's notes editor, say.
+        let keep = Callback::from(|e: MouseEvent| e.stop_propagation());
+
         let list = html! {
             <menu
                 class={props.class.clone()}
                 data-test={props.test.clone()}
                 ref={self.menu.clone()}
-                onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
+                onclick={keep.clone()}
+                ondblclick={keep}
                 onkeydown={dismiss_key}
             >
                 if let Some(prompt) = &props.prompt {

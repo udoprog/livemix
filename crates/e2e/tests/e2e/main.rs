@@ -504,6 +504,7 @@ e2e::harness! {
         a_cancelled_head_resize_leaves_the_column_where_it_was(desk),
         a_cancelled_lane_resize_leaves_the_lane_where_it_was(desk),
         a_lanes_height_is_picked_from_its_menu_and_its_grips(desk),
+        a_double_click_in_a_lanes_menu_does_not_open_the_editor(desk),
         the_zoom_reading_offers_the_usual_spans,
         a_closed_window_leaves_no_callback_behind,
         the_titlebars_close_can_be_reached_by_keyboard,

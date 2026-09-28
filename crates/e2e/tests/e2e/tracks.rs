@@ -2779,6 +2779,47 @@ pub async fn a_lanes_height_is_picked_from_its_menu_and_its_grips(
     Ok(())
 }
 
+/// **A double-click inside a lane's menu stays in the menu.** The menu is drawn
+/// inside the lane head, whose own double-click opens the notes editor, so a
+/// double-click on a label in the menu must not open it too.
+#[tracing::instrument(skip_all)]
+pub async fn a_double_click_in_a_lanes_menu_does_not_open_the_editor(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    arm(driver, 0).await?;
+
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    driver.find_first(LANE_HEAD).await?.context_click().await?;
+    driver.wait_count("menu", 1).await?;
+
+    driver
+        .find_first("menu menu-label")
+        .await?
+        .double_click()
+        .await?;
+
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+    ensure!(
+        driver.count(EDITOR).await? == 0,
+        "a double-click on a label in the lane's menu opened the notes editor"
+    );
+    driver.wait_count("menu", 1).await?;
+
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count("menu", 0).await?;
+
+    driver.find_one_by(LANE_NAME).await?.double_click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+
+    Ok(())
+}
+
 /// The lane a track is drawn as, which is what sets the height its head and its
 /// timeline are both measured against.
 const LANE: &str = "[data-test='lane']";
