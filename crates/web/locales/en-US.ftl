@@ -3150,7 +3150,8 @@ library-import-failures = Import failures ({ $count }) - View details
 library-import-failures-title = Import failures
 
 config-auto-output-delay = Automatic output delay
-latency-auto-delay-hint = Automatically delay this output to match the upper end of the highest selected latency. Requires Latency compensation, Use highest latency and one connected device with known latency. The saved manual delay is preserved as a minimum; the total is limited to 2000 ms. Toggle off to return to the manual delay. Changes take effect during playback.
+latency-auto-delay-hint = Automatically delay this output to match the upper end of the highest selected latency. Requires Latency compensation, Use highest latency and one connected device with known latency. The manual delay stays editable and is added on top; the total is limited to 2000 ms. Toggle off to return to the manual delay. Changes take effect during playback.
 latency-auto-delay-unavailable = Automatic delay needs one connected device with known latency. Connect different devices to separate outputs. The saved choice becomes active when this requirement, Latency compensation and Use highest latency are satisfied.
-latency-auto-delay-value = { $time } ms
-latency-device-auto-hint = Automatically delay outputs connected to { $device } to match the highest selected latency. Each output needs one device with known latency. Requires Latency compensation and Use highest latency. The calculated total is shown in the output delay field.
+latency-auto-added = auto +{ $time } ms
+latency-auto-added-short = +{ $time } ms
+latency-reading-unavailable = -

@@ -7,7 +7,7 @@
 }
 
 .latency-cell {
-    gap: $padding-lg;
+    gap: $padding;
 }
 
 .joined-cell.latency-delay {
@@ -36,4 +36,29 @@
 
 .joined-cell.latency-device-switch {
     flex: none;
+}
+
+.joined-name.latency-name {
+    flex: 1 1 auto;
+    max-width: none;
+}
+
+.latency-reading-short {
+    display: none;
+}
+
+@container latency-list (max-width: 28rem) {
+    .latency-told-auto,
+    .latency-reading-full {
+        display: none;
+    }
+
+    .latency-reading-short {
+        display: inline;
+    }
+}
+
+.joined-facts.latency-facts {
+    flex-shrink: 0;
+    max-width: 100%;
 }

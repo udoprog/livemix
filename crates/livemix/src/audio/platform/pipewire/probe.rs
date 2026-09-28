@@ -617,9 +617,20 @@ fn latency_probe() -> Result<()> {
             anyhow::ensure!(
                 aligned
                     .stated
-                    .is_some_and(|span| (span.max_ns - 350_000_000).abs() < 1000),
+                    .is_some_and(|span| (span.max_ns - 320_000_000).abs() < 1000),
                 "automatic delay not reported: {aligned:?}"
             );
+            state.set_port_output_delay(unplugged, 45);
+            anyhow::ensure!(
+                wait_until_long(|| automatic(unplugged).is_some_and(|latency| {
+                    (latency.automatic_delay_ms - aligned.automatic_delay_ms).abs() < 0.001
+                        && latency
+                            .stated
+                            .is_some_and(|span| (span.max_ns - 345_000_000).abs() < 1000)
+                })),
+                "manual delay must add to automatic delay without changing its target"
+            );
+            state.set_port_output_delay(unplugged, 20);
             for _ in 0..3 {
                 auto(unplugged, false);
                 anyhow::ensure!(

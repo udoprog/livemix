@@ -344,15 +344,14 @@ impl Plan {
     }
 }
 
-/// Match upper bounds. The saved manual delay remains a floor and the existing
-/// delay line's capacity bounds the total; neither feeds back into the target.
+/// Match device upper bounds, then let the manual delay add an independent
+/// offset. Only the delay line's capacity limits their sum.
 fn automatic_delay(enabled: bool, target: Option<f32>, device: Option<f32>, manual: u32) -> f32 {
     if !enabled {
         return 0.0;
     }
     target.zip(device).map_or(0.0, |(target, device)| {
-        (target - device - manual as f32)
-            .clamp(0.0, api::MAX_OUTPUT_DELAY_MS as f32 - manual as f32)
+        (target - device).clamp(0.0, api::MAX_OUTPUT_DELAY_MS as f32 - manual as f32)
     })
 }
 
@@ -500,7 +499,7 @@ impl Bridge {
             outputs
                 .iter()
                 .filter(|output| output.report)
-                .filter_map(|output| output_span(true, &output.told, output.delay_ms)),
+                .filter_map(|output| output_span(true, &output.told, 0)),
         )
         .map(|span| span.max_ms(mixer.graph_rate, mixer.duration));
         for output in &mut outputs {
@@ -655,11 +654,11 @@ mod tests {
         );
         assert_eq!(
             super::automatic_delay(true, Some(200.0), Some(20.0), 50),
-            130.0
+            180.0
         );
         assert_eq!(
             super::automatic_delay(true, Some(200.0), Some(20.0), 190),
-            0.0
+            180.0
         );
         assert_eq!(
             super::automatic_delay(false, Some(200.0), Some(20.0), 0),

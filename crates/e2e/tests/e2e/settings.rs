@@ -457,26 +457,42 @@ pub async fn automatic_output_delay_is_live_and_survives_restart(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    const AUTO: &str = "[data-test='config-auto-output-delay']";
+    const AUTO: &str = "[data-test='latency-outputs'] [data-test='latency-auto-delay']";
+    const DELAY: &str = "[data-test='latency-outputs'] [data-test='latency-delay']";
     driver.wait_page("page-mix").await?;
     driver.find_one_by(MIX_EDIT).await?.click().await?;
     driver.press_nth("[data-test='add-output']", 0).await?;
-    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver.wait_count(PORT_STRIP, 2).await?;
     driver.find_one_by(MIX_EDIT).await?.click().await?;
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
-    driver
-        .press_nth(
-            "[data-test='latency-outputs'] [data-test='latency-settings']",
-            0,
-        )
-        .await?;
-    ensure!(!driver.find_one_by(AUTO).await?.pressed().await?);
+    driver.wait_count(AUTO, 2).await?;
+    let toggle = driver.find_nth(AUTO, 0).await?;
+    ensure!(!toggle.pressed().await?);
+    let off_color = toggle.css("color").await?;
     driver.press_nth(AUTO, 0).await?;
     driver
-        .wait_until("automatic output delay enabled", async || {
-            driver.find_one_by(AUTO).await?.pressed().await
-        })
+        .wait_until(
+            "automatic output delay enabled and highlighted",
+            async || Ok(toggle.pressed().await? && toggle.css("color").await? != off_color),
+        )
+        .await?;
+    ensure!(
+        !driver.find_nth(AUTO, 1).await?.pressed().await?,
+        "another output was changed"
+    );
+    let field = driver.find_nth(DELAY, 0).await?;
+    field.clear().await?;
+    field.send_keys("25\u{e007}").await?;
+    driver
+        .wait_until(
+            "manual delay stays editable while automatic is enabled",
+            async || Ok(field.prop("value").await? == "25" && toggle.pressed().await?),
+        )
+        .await?;
+    driver
+        .snapshot("automatic-output-delay-manual-edit")
         .await?;
     session.stop_server().await?;
     session.start_server().await?;
@@ -484,19 +500,17 @@ pub async fn automatic_output_delay_is_live_and_survives_restart(
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
-    driver
-        .press_nth(
-            "[data-test='latency-outputs'] [data-test='latency-settings']",
-            0,
-        )
-        .await?;
-    ensure!(driver.find_one_by(AUTO).await?.pressed().await?);
+    ensure!(driver.find_nth(AUTO, 0).await?.pressed().await?);
+    ensure!(!driver.find_nth(AUTO, 1).await?.pressed().await?);
+    ensure!(driver.find_nth(DELAY, 0).await?.prop("value").await? == "25");
     driver.press_nth(AUTO, 0).await?;
     driver
         .wait_until("automatic output delay disabled", async || {
-            Ok(!driver.find_one_by(AUTO).await?.pressed().await?)
+            Ok(!driver.find_nth(AUTO, 0).await?.pressed().await?)
         })
         .await?;
+    ensure!(driver.find_nth(DELAY, 0).await?.prop("value").await? == "25");
+
     Ok(())
 }
 

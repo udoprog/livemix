@@ -105,7 +105,7 @@ pub(crate) enum Msg {
     SetDelay(PortId, u32),
     SetDevice(String, bool),
     SetHighest(bool),
-    SetAutoDelay(Vec<PortId>, bool),
+    SetAutoDelay(PortId, bool),
 }
 
 #[derive(Properties, PartialEq)]
@@ -175,14 +175,12 @@ impl Component for LatencyList {
                 self.store_latency_config(config);
                 false
             }
-            Msg::SetAutoDelay(ports, enabled) => {
-                for port in ports {
-                    self.global.set_port_config(
-                        port,
-                        api::ConfigField::AutoOutputDelay.key(),
-                        api::Value::from(enabled),
-                    );
-                }
+            Msg::SetAutoDelay(port, enabled) => {
+                self.global.set_port_config(
+                    port,
+                    api::ConfigField::AutoOutputDelay.key(),
+                    api::Value::from(enabled),
+                );
                 false
             }
             Msg::SetHighest(highest) => {
@@ -295,19 +293,13 @@ impl LatencyList {
         for port in ports {
             if let Some(latency) = self.global.port_latency(port.id) {
                 for device in latency.devices {
-                    let entry = devices
-                        .entry(device.name.clone())
-                        .or_insert_with(|| (device, Vec::new()));
-                    entry.1.push(port);
+                    devices.insert(device.name.clone(), device);
                 }
             }
         }
         let config = self.latency_config();
         let empty = devices.is_empty();
-        let rows = devices.into_values().map(|(device, outputs)| {
-            let delayed = outputs.iter().all(|port| port.auto_output_delay);
-            let output_ids = outputs.iter().map(|port| port.id).collect::<Vec<_>>();
-            let delay_hint = self.l10n.msg("latency-device-auto-hint", &args([("device", device.description.clone())]));
+        let rows = devices.into_values().map(|device| {
             let on = config.includes(&device.name);
             let name = device.name.clone();
             let reading = device.latency.as_ref().map(|span|
@@ -317,9 +309,9 @@ impl LatencyList {
                 <div class="entity-row joined-row" data-test="latency-external-device"
                     data-device={device.name.clone()} key={device.name.clone()}>
                     <span class="joined-cell latency-cell">
-                        <span class={classes!("joined-name", (!on).then_some("off"))}
+                        <span class={classes!("joined-name", "latency-name", (!on).then_some("off"))}
                             title={device.description.clone()}>{device.description.clone()}</span>
-                        <span class="joined-facts">
+                        <span class="joined-facts latency-facts">
                             <span class="joined-fact" data-test="latency-external-reading">{reading}</span>
                         </span>
                     </span>
@@ -328,10 +320,6 @@ impl LatencyList {
                             title={self.l10n.msg("latency-device-use", &args([("device", device.description)]))}
                             onchange={ctx.link().callback(move |on| Msg::SetDevice(name.clone(), on))} />
                     </span>
-                    <InlineToggle class="btn joined-press" pressed={delayed} title={delay_hint}
-                        test="latency-device-auto-delay" onclick={ctx.link().callback(move |_: MouseEvent| Msg::SetAutoDelay(output_ids.clone(), !delayed))}>
-                        <icon name="clock" />
-                    </InlineToggle>
                 </div>
             }
         });
@@ -366,10 +354,22 @@ impl LatencyList {
         let available = reading
             .as_ref()
             .is_some_and(|reading| reading.automatic_delay_available);
-        let total_ms = port.output_delay as f32
-            + reading
-                .as_ref()
-                .map_or(0.0, |reading| reading.automatic_delay_ms);
+        let automatic_ms = reading
+            .as_ref()
+            .map_or(0.0, |reading| reading.automatic_delay_ms);
+        let compact_told = reading
+            .as_ref()
+            .and_then(|reading| reading.stated.as_ref())
+            .map(|span| span_ms(&self.l10n, span, &self.global.clock().borrow()))
+            .unwrap_or_else(|| self.l10n.text("latency-reading-unavailable").to_string());
+        let delay_text = format!("{automatic_ms:.2}");
+        let delay_text = delay_text.trim_end_matches('0').trim_end_matches('.');
+        let added = self
+            .l10n
+            .msg("latency-auto-added", &args([("time", delay_text)]));
+        let added_short = self
+            .l10n
+            .msg("latency-auto-added-short", &args([("time", delay_text)]));
         let auto_hint = self.l10n.text(if available {
             "latency-auto-delay-hint"
         } else {
@@ -384,20 +384,24 @@ impl LatencyList {
                 key={id.to_string()}
             >
                 <span class="joined-cell coloured latency-cell">
-                    <span class="joined-name" data-test="latency-name">{port.name.clone()}</span>
-                    <span class="joined-facts" title={format!("{device} \u{b7} {told}")}>
+                    <span class="joined-name latency-name" data-test="latency-name">{port.name.clone()}</span>
+                    <span class="joined-facts latency-facts" title={if auto { format!("{device} \u{b7} {added} \u{b7} {told}") } else { format!("{device} \u{b7} {told}") }}>
                         <span class="joined-fact latency-device" data-test="latency-device">
                             {device}
                         </span>
-                        <span class="joined-fact joined-fact-long" data-test="latency-told">
-                            {told}
+                        if auto {
+                            <span class="joined-fact" data-test="latency-auto-delay-value">
+                                <span class="latency-reading-full">{added.clone()}</span>
+                                <span class="latency-reading-short">{added_short}</span>
+                            </span>
+                        }
+                        <span class={classes!("joined-fact", "joined-fact-long", auto.then_some("latency-told-auto"))} data-test="latency-told">
+                            <span class="latency-reading-full">{told.clone()}</span>
+                            <span class="latency-reading-short">{compact_told}</span>
                         </span>
                     </span>
                 </span>
                 <span class="joined-cell latency-delay" title={self.l10n.text("config-output-delay")}>
-                    if auto {
-                        <span data-test="latency-auto-delay-value" title={auto_hint.clone()}>{self.l10n.msg("latency-auto-delay-value", &args([("time", format!("{total_ms:.2}"))]))}</span>
-                    } else {
                     <NumberField<u32>
                         number={
                             Number::new(Some(port.output_delay), 0, api::MAX_OUTPUT_DELAY_MS)
@@ -407,9 +411,13 @@ impl LatencyList {
                         }
                         on_commit={link.callback(move |ms| Msg::SetDelay(id, ms))}
                     />
-                    }
                 </span>
 
+                <InlineToggle class={classes!("btn", "joined-press", auto.then_some("active"))}
+                    pressed={auto} title={format!("{}: {}. {}", self.l10n.text("config-auto-output-delay"), added, auto_hint)}
+                    test="latency-auto-delay" onclick={link.callback(move |_: MouseEvent| Msg::SetAutoDelay(id, !auto))}>
+                    <icon name="clock" />
+                </InlineToggle>
                 <button
                     ref={anchor}
                     type="button"
@@ -441,8 +449,8 @@ impl LatencyList {
                 key={port.id.to_string()}
             >
                 <span class="joined-cell coloured latency-cell">
-                    <span class="joined-name" data-test="latency-name">{port.name.clone()}</span>
-                    <span class="joined-facts">
+                    <span class="joined-name latency-name" data-test="latency-name">{port.name.clone()}</span>
+                    <span class="joined-facts latency-facts">
                         <span class="joined-fact joined-fact-long" data-test="latency-told">
                             {self.told(port)}
                         </span>
