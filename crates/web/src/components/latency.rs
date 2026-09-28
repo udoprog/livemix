@@ -232,7 +232,7 @@ impl Component for LatencyList {
                 {crate::components::form::heading(&self.l10n, "latency-outputs", None)}
                 <EntityTable
                     test="latency-outputs"
-                    class="joined-list"
+                    class="joined-list latency-list"
                     empty={outputs.is_empty().then(|| self.l10n.text("latency-no-outputs"))}
                 >
                     {for outputs}
@@ -241,7 +241,7 @@ impl Component for LatencyList {
                 {crate::components::form::heading(&self.l10n, "latency-inputs", None)}
                 <EntityTable
                     test="latency-inputs"
-                    class="joined-list"
+                    class="joined-list latency-list"
                     empty={inputs.is_empty().then(|| self.l10n.text("latency-no-inputs"))}
                 >
                     {for inputs}
@@ -254,6 +254,9 @@ impl Component for LatencyList {
 }
 
 impl LatencyList {
+    /// One output's row. Where the list is as narrow as a docked window, the
+    /// device reading gives way to what apps are told, which already counts
+    /// it; the detail's title and the strip's own settings still hold both.
     fn output_row(&self, ctx: &Context<Self>, port: &Strip) -> Html {
         let link = ctx.link();
         let id = port.id;
@@ -262,6 +265,8 @@ impl LatencyList {
         let policy = self
             .l10n
             .text(policy_key(port.report_latency, ctx.props().compensates));
+        let device = self.device(id);
+        let told = self.told(port);
 
         html! {
             <div
@@ -272,12 +277,12 @@ impl LatencyList {
             >
                 <span class="joined-cell coloured latency-cell">
                     <span class="latency-name" data-test="latency-name">{port.name.clone()}</span>
-                    <span class="latency-detail">
-                        <span class="latency-part" data-test="latency-device">
-                            {self.device(id)}
+                    <span class="latency-detail" title={format!("{device} \u{b7} {told}")}>
+                        <span class="latency-part latency-device" data-test="latency-device">
+                            {device}
                         </span>
                         <span class="latency-part" data-test="latency-told">
-                            {self.told(port)}
+                            {told}
                         </span>
                     </span>
                 </span>

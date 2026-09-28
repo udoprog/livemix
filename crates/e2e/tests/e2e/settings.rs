@@ -336,6 +336,35 @@ pub async fn the_latency_page_lists_every_strip_with_its_delay_and_override(
     driver.wait_count(INPUTS, 1).await?;
     driver.snapshot("latency-page").await?;
 
+    let device = driver
+        .find_one_by("[data-test='latency-outputs'] [data-test='latency-device']")
+        .await?;
+    let told = driver
+        .find_one_by("[data-test='latency-outputs'] [data-test='latency-told']")
+        .await?;
+
+    ensure!(
+        device.css("display").await? == "none",
+        "a docked output row still spends its room on the device reading"
+    );
+    let (shown, needed) = (
+        told.prop("clientWidth").await?,
+        told.prop("scrollWidth").await?,
+    );
+    ensure!(
+        shown.parse::<u32>()? >= needed.parse::<u32>()?,
+        "a docked output row cuts what apps are told to {shown} of {needed}px"
+    );
+
+    driver.press_nth(MAXIMIZE, 0).await?;
+    driver
+        .wait_until("the device reading to return with room", async || {
+            Ok(device.css("display").await? != "none")
+        })
+        .await?;
+    driver.snapshot("latency-page-wide").await?;
+    driver.press_nth(MAXIMIZE, 0).await?;
+
     ensure!(
         driver
             .find_one_by(POLICY)

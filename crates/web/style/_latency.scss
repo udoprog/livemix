@@ -2,6 +2,10 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
+.latency-list {
+    container: latency-list / inline-size;
+}
+
 .latency-cell {
     gap: $padding-lg;
 }
@@ -44,4 +48,22 @@
     flex: none;
     width: 5.5rem;
     padding: 0 $padding-xs;
+}
+
+@container latency-list (max-width: 28rem) {
+    .joined-cell.latency-delay {
+        width: 4.5rem;
+
+        .input-text {
+            appearance: textfield;
+        }
+    }
+
+    .latency-device {
+        display: none;
+
+        & + .latency-part::before {
+            content: none;
+        }
+    }
 }
