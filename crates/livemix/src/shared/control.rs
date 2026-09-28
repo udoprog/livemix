@@ -1,9 +1,9 @@
 //! Moving a control the server was only told the *name* of.
 
 use api::{
-    ChainHost, ChannelMap, ControlAddress, ControlTarget, Direction, GlobalControl, Insertion,
-    PluginControl, PluginKey, PortId, RouteAddress, StripControl, TapTarget, TrackControl,
-    TrackTarget, crossing,
+    ChainHost, ChannelMap, ConfigKey, ControlAddress, ControlTarget, Direction, GlobalControl,
+    Insertion, PluginControl, PluginKey, PluginKind, PortId, RouteAddress, StripControl, TapTarget,
+    TrackControl, TrackTarget, crossing,
 };
 
 use super::SharedState;
@@ -21,6 +21,14 @@ const OUTPUT_GAIN_MAX: i32 = (api::MAX_TRIM_DB * TRIM_PER_DB) as i32;
 /// Balance runs from hard left to hard right in a hundred steps each way.
 const BALANCE_MIN: i32 = -100;
 const BALANCE_MAX: i32 = 100;
+
+/// The parameter a key names on one kind of effect.
+fn param_of(kind: PluginKind, key: ConfigKey) -> Option<&'static dsp::ParamDesc> {
+    dsp::descriptor(kind)
+        .params
+        .iter()
+        .find(|param| key.matches(param.key))
+}
 
 impl SharedState<'_> {
     /// Where one control is now, and how far it travels.
@@ -56,7 +64,19 @@ impl SharedState<'_> {
                 return Some((i32::from(self.route_on(route)?), (0, 1)));
             }
             ControlAddress::Strip { strip, control } => (strip, control),
-            ControlAddress::Param { .. } => return None,
+            ControlAddress::Param { host, plugin, key } => {
+                let plugins = self.plugins().lock();
+                let plugin = plugins.get(&host)?.iter().find(|p| p.id == plugin)?;
+                let param = param_of(plugin.kind, key)?;
+                let value = plugin
+                    .setting(&key)
+                    .map_or(param.default_f32(), |value| param.decode(value));
+
+                return Some((
+                    dsp::travel::position_of(param, value),
+                    (0, dsp::travel::steps(param)),
+                ));
+            }
         };
 
         let target = strip.target();
@@ -646,7 +666,28 @@ impl SharedState<'_> {
             } => return self.set_plugin_enabled(host, plugin, position != 0),
             ControlAddress::Route { route } => return self.apply_route(route, position != 0),
             ControlAddress::Strip { strip, control } => (strip, control),
-            ControlAddress::Param { .. } => return,
+            ControlAddress::Param { host, plugin, key } => {
+                let param = {
+                    let plugins = self.plugins().lock();
+
+                    let Some(held) = plugins
+                        .get(&host)
+                        .and_then(|chain| chain.iter().find(|p| p.id == plugin))
+                    else {
+                        return;
+                    };
+
+                    let Some(param) = param_of(held.kind, key) else {
+                        return;
+                    };
+
+                    param
+                };
+
+                let position = position.clamp(0, dsp::travel::steps(param));
+                let value = param.encode_setting(dsp::travel::setting_at(param, position));
+                return self.set_plugin_setting(host, plugin, param.key, &value);
+            }
         };
 
         let target = strip.target();
@@ -1392,6 +1433,83 @@ mod tests {
 
         state.apply_control(at, 1);
         assert_eq!(state.control_position(at), Some((1, (0, 1))));
+    }
+
+    /// **A mapped effect parameter rides its whole declared range**, both ends
+    /// of a sweep and a switch, and reads back where it was put.
+    #[test]
+    fn a_mapped_effect_parameter_moves_through_its_range() {
+        use api::midi_binding::apply_wide;
+        use api::{Grip, MidiMode, Takeover};
+
+        let config = Config::new();
+        let shared =
+            Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, false);
+        let port = *state.ports().lock().keys().next().unwrap();
+        let host = api::ChainHost::Port { id: port };
+
+        state.add_plugin(host, api::PluginKind::Eq, api::Insertion::PostFader, 0);
+        let plugin = state.plugins().lock()[&host][0].id;
+
+        let params = dsp::descriptor(api::PluginKind::Eq).params;
+        let freq = &params[dsp::eq::HIGHPASS_FREQ];
+        let enabled = &params[dsp::eq::HIGHPASS_ENABLED];
+
+        let at = |param: &dsp::ParamDesc| ControlAddress::Param {
+            host,
+            plugin,
+            key: param.key.parse().unwrap(),
+        };
+
+        let value = |param: &dsp::ParamDesc| {
+            let plugins = state.plugins().lock();
+            let held = &plugins[&host][0];
+            held.setting(&param.key.parse().unwrap())
+                .map_or(param.default_f32(), |v| param.decode(v))
+        };
+
+        let (_, span) = state
+            .control_position(at(freq))
+            .expect("a parameter has a position");
+        assert_eq!(span, (0, dsp::travel::steps(freq)));
+
+        let move_to = |raw: i32, from: i32| {
+            apply_wide(
+                MidiMode::Absolute,
+                Takeover::Now,
+                Grip::Held,
+                raw,
+                127,
+                from,
+                span,
+            )
+            .position
+            .expect("an absolute mapping moves")
+        };
+
+        let top = move_to(127, 0);
+        state.apply_control(at(freq), top);
+        assert_eq!(value(freq), freq.max_f32(), "the top of the knob");
+        assert_eq!(state.control_position(at(freq)), Some((top, span)));
+
+        let bottom = move_to(0, top);
+        state.apply_control(at(freq), bottom);
+        assert_eq!(value(freq), freq.min_f32(), "the bottom of the knob");
+
+        state.apply_control(at(freq), i32::MAX);
+        assert_eq!(value(freq), freq.max_f32(), "past the top stays at the top");
+
+        let before = value(enabled) >= 0.5;
+        state.apply_control(at(enabled), i32::from(!before));
+        assert_eq!(value(enabled) >= 0.5, !before);
+        assert_eq!(
+            state.control_position(at(enabled)),
+            Some((i32::from(!before), (0, 1)))
+        );
     }
 
     /// **A crossing of the routing matrix answers to an address**, and reads

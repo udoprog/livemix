@@ -3,6 +3,7 @@
 pub mod biquad;
 pub mod descriptor;
 pub mod dynamics;
+pub mod travel;
 
 pub use self::biquad::{BandShape, Biquad, Coeffs, Pass, cascade};
 pub use self::descriptor::{

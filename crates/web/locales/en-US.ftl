@@ -2028,6 +2028,7 @@ midi-mcu-master-strip = Master
 address-field-pick = Pick a control
 address-field-pick-label = Choose
 address-group-desk = Desk
+address-group-effects = Effects
 address-field-strip = Strip
 address-field-control = Control
 address-field-hint = Enter a control address or choose a control from the list.

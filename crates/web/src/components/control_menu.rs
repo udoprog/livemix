@@ -333,17 +333,12 @@ impl ControlMenu {
         let (label, help) = match &reading {
             Some(reading) => {
                 let named = named(address, reading, &self.l10n);
-
-                let label = match address.strip() {
-                    Some(_) => AttrValue::from(self.l10n.msg(
-                        "control-subject",
-                        &args([
-                            ("control", named.name.to_string()),
-                            ("strip", reading.label.clone()),
-                        ]),
-                    )),
-                    None => named.name,
-                };
+                let label = crate::components::midi_mapping_config::control_name(
+                    &self.global,
+                    address,
+                    reading,
+                    &self.l10n,
+                );
 
                 (label, Some(named.hint))
             }

@@ -871,23 +871,30 @@ impl MidiMappingConfig {
 }
 
 /// **What a mapping's control is called**, said the way the control menu heads
-/// itself: what it is, then which strip it is on.
+/// itself: what it is, then which strip or effect it is on.
 pub(crate) fn control_name(
     global: &Global,
     address: ControlAddress,
     reading: &crate::components::control::Reading,
     l10n: &L10n,
 ) -> AttrValue {
-    let _ = global;
     let named = named(address, reading, l10n);
 
-    match address.strip() {
-        Some(_) => AttrValue::from(l10n.msg(
+    let on = match address {
+        ControlAddress::Param { host, plugin, .. } => global
+            .plugins()
+            .borrow()
+            .chain(host)
+            .iter()
+            .find(|p| p.id == plugin)
+            .map(|p| p.title(l10n).to_string()),
+        _ => address.strip().map(|_| reading.label.clone()),
+    };
+
+    match on {
+        Some(on) => AttrValue::from(l10n.msg(
             "control-subject",
-            &args([
-                ("control", named.name.to_string()),
-                ("strip", reading.label.clone()),
-            ]),
+            &args([("control", named.name.to_string()), ("strip", on)]),
         )),
         None => named.name,
     }

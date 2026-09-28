@@ -411,6 +411,84 @@ pub async fn a_mapping_is_built_by_hand_from_the_ghost(
     Ok(())
 }
 
+/// **An effect's parameter is picked like any other control**: the strip,
+/// then one of its effects under their own heading, then the parameter, and
+/// the mapping's row names it by the parameter and the effect it is on.
+#[tracing::instrument(skip_all)]
+pub async fn an_effect_parameter_is_picked_in_the_address_field(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const STRIP_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
+    const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+    const PICK_EQ: &str = "[data-test='plugin-pick'][data-kind='builtin:eq']";
+    const SLOT_EQ: &str = "[data-test='plugin-slot'][data-kind='builtin:eq']";
+
+    driver.wait_page("page-mix").await?;
+
+    let before_strips = driver.find_all(By::Css(PORT_STRIP)).await?.len();
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, before_strips + 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.press_nth(STRIP_FX, before_strips).await?;
+    driver.press_nth(GAP, 0).await?;
+    driver.find_one_by(PICK_EQ).await?.click().await?;
+    driver.wait_count(SLOT_EQ, 1).await?;
+
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(MIDI_ADD, 1).await?;
+    driver.find_one_by(MIDI_ADD).await?.click().await?;
+    driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
+
+    driver.find_one_by(ADDRESS_OPEN).await?.click().await?;
+
+    driver
+        .find_all(By::Css(ADDRESS_OFFER))
+        .await?
+        .get(before_strips)
+        .context("the picker did not offer the strip this test made")?
+        .click()
+        .await?;
+
+    let effect = format!("{ADDRESS_OFFER}[data-address^='fx:']");
+    driver.wait_count(&effect, 1).await?;
+
+    let named = driver.find_one_by(&effect).await?.text().await?;
+    ensure!(
+        !named.trim().is_empty() && !named.contains("fx:"),
+        "the strip's equalizer was offered as {named:?}"
+    );
+
+    driver.find_one_by(&effect).await?.click().await?;
+
+    driver
+        .find_one_by(&format!("{ADDRESS_OFFER}[data-address$='/highpass.freq']"))
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count("[data-test='midi-config-address'][data-standing='real']", 1)
+        .await?;
+
+    let address = driver.find_one_by(CONFIG_ADDRESS).await?.value().await?;
+    ensure!(
+        address.starts_with("fx:") && address.ends_with("/highpass.freq"),
+        "picking the parameter wrote {address:?}"
+    );
+
+    let control = driver.find_one_by(MIDI_CONTROL).await?.text().await?;
+    ensure!(
+        control.contains("Highpass freq") && control.contains(named.trim()),
+        "the mapping's row names the parameter as {control:?}"
+    );
+
+    Ok(())
+}
+
 /// **A docked window is about 320px wide, and the mapping form must fit it
 /// without scrolling sideways.** A hand-built mapping starts in Absolute
 /// mode, which draws Takeover, and its longest answer ("Jump to hardware

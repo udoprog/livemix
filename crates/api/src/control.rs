@@ -696,7 +696,7 @@ impl fmt::Display for ControlAddress {
         match *self {
             ControlAddress::Strip { strip, control } => write!(f, "{strip}/{control}"),
             ControlAddress::Param { host, plugin, key } => {
-                write!(f, "fx:{}:{plugin}/{key}", host_of(host))
+                write!(f, "{}/{key}", ControlAddress::effect_head(host, plugin))
             }
             ControlAddress::Plugin {
                 host,
@@ -752,14 +752,37 @@ impl FromStr for ControlAddress {
             });
         };
 
-        let (host, plugin) = head.rsplit_once(':').ok_or(ParseControlError)?;
+        let (host, plugin) = effect_from(head)?;
 
         Ok(ControlAddress::Param {
-            host: host_from(host)?,
-            plugin: PluginId::new(id(plugin).ok_or(ParseControlError)?),
+            host,
+            plugin,
             key: tail.parse().map_err(|_| ParseControlError)?,
         })
     }
+}
+
+impl ControlAddress {
+    /// The part of a parameter's address before the `/`, which names the
+    /// effect and nothing more. What the address field writes once an effect
+    /// has been picked and its parameter has not.
+    pub fn effect_head(host: ChainHost, plugin: PluginId) -> String {
+        format!("fx:{}:{plugin}", host_of(host))
+    }
+
+    /// The effect a parameter address names, read from the part before its
+    /// `/`. The inverse of [`Self::effect_head`].
+    pub fn parse_effect_head(head: &str) -> Result<(ChainHost, PluginId), ParseControlError> {
+        effect_from(head.strip_prefix("fx:").ok_or(ParseControlError)?)
+    }
+}
+
+fn effect_from(input: &str) -> Result<(ChainHost, PluginId), ParseControlError> {
+    let (host, plugin) = input.rsplit_once(':').ok_or(ParseControlError)?;
+    Ok((
+        host_from(host)?,
+        PluginId::new(id(plugin).ok_or(ParseControlError)?),
+    ))
 }
 
 /// A chain host, as the middle of an address. Written by hand rather than by
@@ -997,6 +1020,49 @@ mod tests {
                 text.parse(),
                 Ok(address),
                 "{text} did not come back as what it was written from"
+            );
+        }
+    }
+
+    /// **An effect's own head reads back as the effect**, and is exactly what
+    /// its parameters' addresses begin with, so picking an effect and then a
+    /// parameter writes the same address as typing it whole.
+    #[test]
+    fn an_effect_head_round_trips_and_leads_its_parameters() {
+        for host in [
+            ChainHost::Port { id: PortId::new(2) },
+            ChainHost::Bus { id: BusId::new(9) },
+        ] {
+            let plugin = PluginId::new(7);
+            let head = ControlAddress::effect_head(host, plugin);
+
+            assert_eq!(ControlAddress::parse_effect_head(&head), Ok((host, plugin)));
+
+            let param = ControlAddress::Param {
+                host,
+                plugin,
+                key: "threshold".parse().unwrap(),
+            };
+
+            assert_eq!(param.to_string(), format!("{head}/threshold"));
+        }
+
+        assert_eq!(
+            ControlAddress::parse_effect_head("fx:port:7:12"),
+            Ok((ChainHost::Port { id: PortId::new(7) }, PluginId::new(12)))
+        );
+
+        for text in [
+            "",
+            "fx:",
+            "fx:port:7",
+            "fxs:port:7:12",
+            "in:7",
+            "fx:strip:7:12",
+        ] {
+            assert!(
+                ControlAddress::parse_effect_head(text).is_err(),
+                "{text} read as an effect"
             );
         }
     }

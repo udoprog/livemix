@@ -55,7 +55,7 @@ mod tests {
 
     use api::{Channel, Direction, Insertion, Kind, Polarity, PortId, Signal, Style};
 
-    use super::{Standing, controls, standing, step, strips};
+    use super::{Standing, Step, controls, effect_controls, effects, standing, step, strips};
     use crate::Global;
     use crate::error::ErrorSink;
     use crate::l10n::L10n;
@@ -239,6 +239,97 @@ mod tests {
             "a strip and the separator is what a pick writes"
         );
     }
+
+    /// A desk whose one strip carries an equalizer, named by the person.
+    fn desk_with_effect() -> (Global, api::ChainHost, api::PluginId) {
+        let global = desk();
+        let host = api::ChainHost::Port { id: PortId::new(7) };
+        let id = api::PluginId::new(3);
+
+        global.plugins().borrow_mut().update(
+            host,
+            crate::state::Plugin {
+                id,
+                kind: api::PluginKind::Eq,
+                name: String::from("Kick shape"),
+                insertion: Insertion::PostFader,
+                order: 0,
+                enabled: true,
+                width: api::PluginWidth::FOLLOW,
+                settings: Default::default(),
+                keys: Vec::new(),
+                ports: api::ChainPorts::DEFAULT,
+                taps: Vec::new(),
+            },
+        );
+
+        (global, host, id)
+    }
+
+    /// **A strip's effects are offered by the name its editor shows**, and
+    /// picking one leads to its switch and every parameter, each an address
+    /// that reads back as something the desk moves.
+    #[test]
+    fn a_strip_offers_its_effects_and_an_effect_its_parameters() {
+        let (global, host, id) = desk_with_effect();
+        let l10n = L10n::new(crate::l10n::Locale::EN_US);
+
+        let strip = api::ControlStrip::Port {
+            direction: Direction::Input,
+            port: PortId::new(7),
+        };
+
+        let offered = effects(&global, &l10n, strip);
+        assert_eq!(offered.len(), 1);
+        assert_eq!((offered[0].0, offered[0].1), (host, id));
+        assert_eq!(offered[0].2.as_str(), "Kick shape");
+
+        let head = crate::components::ControlAddress::effect_head(host, id);
+        assert_eq!(step(&format!("{head}/")), Some(Step::Effect(host, id)));
+        assert_eq!(
+            step(&format!("{head}/")).map(|s| s.to_string()),
+            Some(head.clone())
+        );
+
+        let all = effect_controls(&global, &l10n, host, id)
+            .into_iter()
+            .map(|address| address.to_string())
+            .collect::<Vec<_>>();
+
+        assert!(all[0].ends_with("/enabled"), "{all:?}");
+        assert!(
+            all.contains(&format!("{head}/highpass.freq")),
+            "a parameter was not offered: {all:?}"
+        );
+
+        for address in &all {
+            assert_eq!(
+                standing(&global, &l10n, address),
+                Standing::Real,
+                "{address} is offered and names nothing"
+            );
+        }
+
+        let dca = api::ControlStrip::Dca {
+            dca: api::DcaId::new(1),
+        };
+        assert!(effects(&global, &l10n, dca).is_empty());
+
+        let freq = crate::components::ControlAddress::Param {
+            host,
+            plugin: id,
+            key: "highpass.freq".parse().expect("a parameter key"),
+        };
+        let look = crate::components::ControlAddressExt::read(freq, &global, &l10n)
+            .expect("the parameter reads");
+        let name =
+            crate::components::midi_mapping_config::control_name(&global, freq, &look, &l10n);
+
+        assert!(
+            name.contains("Highpass freq") && name.contains("Kick shape"),
+            "a mapping to a parameter reads as {name:?}"
+        );
+    }
 }
 
 /// **One strip the desk holds, and what it is called.**
@@ -383,11 +474,109 @@ fn strip_look(
     }
 }
 
+/// **What the part of an address before its `/` has settled**, so the picker
+/// knows what to offer next: a strip's controls and effects, or one effect's
+/// switch and parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    Strip(api::ControlStrip),
+    Effect(api::ChainHost, api::PluginId),
+}
+
+impl std::fmt::Display for Step {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Step::Strip(strip) => strip.fmt(f),
+            Step::Effect(host, plugin) => f.write_str(&ControlAddress::effect_head(host, plugin)),
+        }
+    }
+}
+
 /// **Which half of an address has been typed**, so the picker knows what to
 /// offer next.
-pub(crate) fn step(text: &str) -> Option<api::ControlStrip> {
+pub(crate) fn step(text: &str) -> Option<Step> {
     let (head, _) = text.trim().split_once('/')?;
-    head.parse().ok()
+
+    if head.starts_with("fx:") {
+        let (host, plugin) = ControlAddress::parse_effect_head(head).ok()?;
+        return Some(Step::Effect(host, plugin));
+    }
+
+    head.parse().ok().map(Step::Strip)
+}
+
+/// The chain a strip carries its effects in, where it carries any.
+fn chain_of(strip: api::ControlStrip) -> Option<api::ChainHost> {
+    match strip {
+        api::ControlStrip::Port { direction: _, port } => Some(api::ChainHost::Port { id: port }),
+        api::ControlStrip::Bus { bus } => Some(api::ChainHost::Bus { id: bus }),
+        api::ControlStrip::Send { .. } | api::ControlStrip::Dca { .. } => None,
+    }
+}
+
+/// **The effects on one strip, in chain order**, each called what its editor
+/// calls it.
+pub(crate) fn effects(
+    global: &Global,
+    l10n: &L10n,
+    strip: api::ControlStrip,
+) -> Vec<(api::ChainHost, api::PluginId, AttrValue)> {
+    let Some(host) = chain_of(strip) else {
+        return Vec::new();
+    };
+
+    global
+        .plugins()
+        .borrow()
+        .chain(host)
+        .iter()
+        .map(|plugin| (host, plugin.id, plugin.title(l10n)))
+        .collect()
+}
+
+/// **What one effect offers to be moved**: its switch, then each of its
+/// parameters in the order its editor lists them.
+pub(crate) fn effect_controls(
+    global: &Global,
+    l10n: &L10n,
+    host: api::ChainHost,
+    plugin: api::PluginId,
+) -> Vec<ControlAddress> {
+    let params = {
+        let plugins = global.plugins().borrow();
+
+        let Some(held) = plugins.chain(host).iter().find(|p| p.id == plugin) else {
+            return Vec::new();
+        };
+
+        held.params()
+    };
+
+    let enabled = ControlAddress::Plugin {
+        host,
+        plugin,
+        control: api::PluginControl::Enabled,
+    };
+
+    std::iter::once(enabled)
+        .chain(params.iter().filter_map(|param| {
+            Some(ControlAddress::Param {
+                host,
+                plugin,
+                key: param.key.parse().ok()?,
+            })
+        }))
+        .filter(|address| address.read(global, l10n).is_some())
+        .collect()
+}
+
+/// The colours of the strip an effect stands on.
+fn host_style(global: &Global, host: api::ChainHost) -> api::Style {
+    match host {
+        api::ChainHost::Port { id } => global.ports().borrow().get(&id).map(|port| port.style),
+        api::ChainHost::Bus { id } => global.buses().borrow().get(&id).map(|bus| bus.style),
+    }
+    .unwrap_or_default()
 }
 
 /// A field for typing a control address, which offers what it could be and says
@@ -425,6 +614,13 @@ pub(crate) fn AddressField(props: &Props) -> Html {
         },
     );
 
+    let pick_effect = use_callback(
+        props.onchange.clone(),
+        move |(host, plugin): (api::ChainHost, api::PluginId), onchange| {
+            onchange.emit(format!("{}/", ControlAddress::effect_head(host, plugin)));
+        },
+    );
+
     let pick_control = {
         let open = open.clone();
 
@@ -442,13 +638,63 @@ pub(crate) fn AddressField(props: &Props) -> Html {
         _ => text.clone(),
     };
 
+    let tail = text
+        .trim()
+        .split_once('/')
+        .map(|(_, tail)| tail.to_lowercase())
+        .unwrap_or_default();
+
     let offers: Vec<Offer> = match chosen {
-        Some(strip) => {
-            let tail = text
-                .trim()
-                .split_once('/')
-                .map(|(_, tail)| tail.to_lowercase())
-                .unwrap_or_default();
+        Some(Step::Effect(host, plugin)) => {
+            let style = host_style(&global, host);
+
+            effect_controls(&global, &l10n, host, plugin)
+                .into_iter()
+                .map(|address| {
+                    let label = address
+                        .read(&global, &l10n)
+                        .map(|look| {
+                            let named = crate::components::named(address, &look, &l10n);
+                            named.caption.unwrap_or(named.name)
+                        })
+                        .unwrap_or_else(|| AttrValue::from(address.to_string()));
+
+                    let pick = pick_control.clone();
+
+                    Offer {
+                        label,
+                        path: address.to_string(),
+                        pick: Callback::from(move |()| pick.emit(address)),
+                        group: None,
+                        style,
+                    }
+                })
+                .filter(|offer| {
+                    tail.is_empty()
+                        || offer.path.to_lowercase().contains(&format!("/{tail}"))
+                        || offer.label.to_lowercase().contains(&tail)
+                })
+                .collect()
+        }
+        Some(Step::Strip(strip)) => {
+            let style = strip_look(&global, &l10n, strip).2;
+            let group = l10n.text("address-group-effects");
+
+            let effects = effects(&global, &l10n, strip)
+                .into_iter()
+                .map(|(host, plugin, name)| {
+                    let pick = pick_effect.clone();
+
+                    Offer {
+                        label: name,
+                        path: format!("{}/", ControlAddress::effect_head(host, plugin)),
+                        pick: Callback::from(move |()| pick.emit((host, plugin))),
+                        group: Some(group.clone()),
+                        style,
+                    }
+                })
+                .filter(|offer| tail.is_empty() || offer.label.to_lowercase().contains(&tail))
+                .collect::<Vec<_>>();
 
             controls(&global, &l10n, strip)
                 .into_iter()
@@ -465,7 +711,7 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                         path: address.to_string(),
                         pick: Callback::from(move |()| pick.emit(address)),
                         group: None,
-                        style: strip_look(&global, &l10n, strip).2,
+                        style,
                     }
                 })
                 .filter(|offer| {
@@ -473,6 +719,7 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                         || offer.path.to_lowercase().contains(&format!("/{tail}"))
                         || offer.label.to_lowercase().contains(&tail)
                 })
+                .chain(effects)
                 .collect()
         }
         None => {

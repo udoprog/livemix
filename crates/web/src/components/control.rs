@@ -204,10 +204,7 @@ impl ControlAddressExt for ControlAddress {
                 let plugins = global.plugins().borrow();
                 let plugin = plugins.chain(host).iter().find(|p| p.id == plugin_id)?;
 
-                Some(switch(
-                    plugin.enabled,
-                    l10n.text(plugin.kind.label()).to_string(),
-                ))
+                Some(switch(plugin.enabled, plugin.title(l10n).to_string()))
             }
             ControlAddress::Route { route } => {
                 let on = crate::components::routing::route_on(global, route)?;
