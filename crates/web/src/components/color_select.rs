@@ -58,10 +58,14 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
         .clone()
         .unwrap_or_else(|| l10n.text("colour-select-open"));
 
+    let picking = use_state_eq(|| None::<Color>);
+    let picking_text = use_state_eq(|| None::<Color>);
+
     let oncolor = use_callback(
-        (props.onchange.clone(), props.style),
-        move |e: Event, (onchange, style)| {
+        (props.onchange.clone(), props.style, picking.clone()),
+        move |e: Event, (onchange, style, picking)| {
             let input: web_sys::HtmlInputElement = e.target_unchecked_into();
+            picking.set(None);
 
             if let Ok(color) = input.value().parse() {
                 onchange.emit(Style::new(color, style.text_color));
@@ -70,15 +74,26 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
     );
 
     let ontextcolor = use_callback(
-        (props.onchange.clone(), props.style),
-        move |e: Event, (onchange, style)| {
+        (props.onchange.clone(), props.style, picking_text.clone()),
+        move |e: Event, (onchange, style, picking)| {
             let input: web_sys::HtmlInputElement = e.target_unchecked_into();
+            picking.set(None);
 
             if let Ok(color) = input.value().parse() {
                 onchange.emit(Style::new(style.color, color));
             }
         },
     );
+
+    let onpick = use_callback(picking.clone(), |e: InputEvent, picking| {
+        let input: web_sys::HtmlInputElement = e.target_unchecked_into();
+        picking.set(input.value().parse().ok());
+    });
+
+    let onpicktext = use_callback(picking_text.clone(), |e: InputEvent, picking| {
+        let input: web_sys::HtmlInputElement = e.target_unchecked_into();
+        picking.set(input.value().parse().ok());
+    });
 
     let onroll = use_callback(props.onchange.clone(), move |_: MouseEvent, onchange| {
         onchange.emit(Style::seeded(random_u64()))
@@ -102,10 +117,10 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
         onchange.emit(Style::EMPTY)
     });
 
-    let band = shown(props.style.color, props.auto.color);
+    let band = picking.unwrap_or_else(|| shown(props.style.color, props.auto.color));
     let band_empty = props.style.color == Color::EMPTY;
     let text_empty = props.style.text_color == Color::EMPTY;
-    let text = shown(props.style.text_color, props.auto.text_color);
+    let text = picking_text.unwrap_or_else(|| shown(props.style.text_color, props.auto.text_color));
 
     let test = props
         .test
@@ -141,7 +156,13 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
                     anchor={anchor.clone()}
                     on_close={{
                         let open = open.clone();
-                        Callback::from(move |_: ()| open.set(false))
+                        let picking = picking.clone();
+                        let picking_text = picking_text.clone();
+                        Callback::from(move |_: ()| {
+                            open.set(false);
+                            picking.set(None);
+                            picking_text.set(None);
+                        })
                     }}
                 >
                     <menu-group class="columns">
@@ -151,6 +172,7 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
                                 class="input-color"
                                 type="color"
                                 value={format!("#{:02x}{:02x}{:02x}", band.red(), band.green(), band.blue())}
+                                oninput={onpick}
                                 onchange={oncolor} />
                             {reset_button(
                                 band_empty,
@@ -172,6 +194,7 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
                                         text.green(),
                                         text.blue()
                                     )}
+                                    oninput={onpicktext}
                                     onchange={ontextcolor} />
                                 {reset_button(
                                     text_empty,
