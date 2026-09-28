@@ -1932,6 +1932,9 @@ midi-deaf-unchosen = No controller chosen yet. Click to choose one in this mappi
 midi-deaf-gone = Controller removed. Create or select a replacement in Controllers, then reassign these mappings.
 midi-deaf-unjoined = No MIDI input connected. Connect one in Controllers.
 midi-deaf-protocol = No connection uses this mapping's protocol. Check the controller's settings.
+midi-listen-no-controller = Nothing to listen to yet. Add a controller in Controllers first.
+midi-listen-no-input = No controller has a MIDI input connected. Connect one in Controllers.
+midi-listen-unplugged = Every controller's MIDI input is unplugged or refused. Plug one in, or check Controllers.
 midi-monitor-clear-state-hint = Clear remembered control positions. Logged messages are kept.
 # The Mackie Control vocabulary, named for a person. The controller's own names
 # rather than tidier ones: whoever is reading this has the controller in front

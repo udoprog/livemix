@@ -1427,6 +1427,48 @@ mod tests {
         assert!(!device_link_failed(&global, id));
     }
 
+    /// **Listen says why it cannot hear**: with no controller, with none
+    /// joined to an input, and with every input unplugged; and it can as soon
+    /// as one input is joined and reachable.
+    #[test]
+    fn listen_says_why_nothing_can_be_heard() {
+        use super::midi_mapping_config::listen_blocked;
+
+        let global = global();
+        assert_eq!(listen_blocked(&global), Some("midi-listen-no-controller"));
+
+        let controller = ControllerId::new(1);
+        global.set_config(
+            Controller::key(controller),
+            Controller::default()
+                .encode()
+                .expect("a controller encodes"),
+            Controller::SCOPE,
+        );
+        assert_eq!(listen_blocked(&global), Some("midi-listen-no-input"));
+
+        let id = PortId::new(1);
+        port(&global, id);
+
+        if let Some(held) = global.ports().borrow_mut().get_mut(&id) {
+            held.controllers.push(controller);
+        }
+
+        assert_eq!(listen_blocked(&global), None, "a joined input with no link");
+
+        link_with_rule(
+            &global,
+            id,
+            Rule::equals("node.name", "Interface"),
+            true,
+            false,
+        );
+        assert_eq!(listen_blocked(&global), Some("midi-listen-unplugged"));
+
+        external_port(&global, "Interface", Direction::Output);
+        assert_eq!(listen_blocked(&global), None, "the device is back");
+    }
+
     /// **An unplugged device shows on the controller's row too**, even
     /// though nothing was ever refused: the device's port just left the
     /// graph, which `device_link_failed` cannot see.

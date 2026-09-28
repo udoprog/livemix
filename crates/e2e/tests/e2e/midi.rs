@@ -569,6 +569,78 @@ pub async fn an_effect_parameter_is_picked_in_the_address_field(
     Ok(())
 }
 
+/// The Listen press in a mapping's settings, lit and not.
+const CONFIG_LEARN: &str = "[data-test='midi-config-learn']";
+const CONFIG_LEARN_LIT: &str = "[data-test='midi-config-learn'][aria-pressed='true'].active";
+const CONFIG_LEARN_UNLIT: &str = "[data-test='midi-config-learn'][aria-pressed='false']";
+
+/// **Listen lights while it listens, and goes out when pressed again**, saying
+/// Waiting while it is lit.
+#[tracing::instrument(skip_all)]
+pub async fn a_mappings_listen_lights_while_it_listens(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(MIDI_ADD, 1).await?;
+    driver.find_one_by(MIDI_ADD).await?.click().await?;
+    driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
+
+    driver.wait_count(CONFIG_LEARN_UNLIT, 1).await?;
+    let idle = driver.find_one_by(CONFIG_LEARN).await?.text().await?;
+
+    driver.find_one_by(CONFIG_LEARN).await?.click().await?;
+    driver.wait_count(CONFIG_LEARN_LIT, 1).await?;
+
+    let waiting = driver.find_one_by(CONFIG_LEARN).await?.text().await?;
+    ensure!(
+        waiting.contains("Waiting") && waiting != idle,
+        "the lit press reads {waiting:?}"
+    );
+
+    driver.find_one_by(CONFIG_LEARN).await?.click().await?;
+    driver.wait_count(CONFIG_LEARN_UNLIT, 1).await?;
+
+    let back = driver.find_one_by(CONFIG_LEARN).await?.text().await?;
+    ensure!(back == idle, "the press came back reading {back:?}");
+
+    Ok(())
+}
+
+/// **Listen says why it cannot hear anything** on a desk with no controller,
+/// and cannot be pressed.
+#[tracing::instrument(skip_all)]
+pub async fn a_mappings_listen_says_why_it_cannot_hear(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(MIDI_ADD, 1).await?;
+    driver.find_one_by(MIDI_ADD).await?.click().await?;
+    driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
+
+    let press = driver.find_one_by(CONFIG_LEARN).await?;
+
+    ensure!(
+        press.attr("aria-disabled").await? == "true",
+        "Listen can be pressed on a desk with no controller"
+    );
+
+    let why = press.attr("title").await?;
+    ensure!(
+        why.contains("Add a controller"),
+        "Listen does not say why it cannot hear: {why:?}"
+    );
+
+    Ok(())
+}
+
 /// **A docked window is about 320px wide, and the mapping form must fit it
 /// without scrolling sideways.** A hand-built mapping starts in Absolute
 /// mode, which draws Takeover, and its longest answer ("Jump to hardware

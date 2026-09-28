@@ -772,6 +772,8 @@ e2e::harness! {
         an_effect_parameter_is_picked_in_the_address_field,
         a_picked_strip_is_shown_by_its_name,
         the_mapping_form_fits_a_docked_window,
+        a_mappings_listen_lights_while_it_listens(controllers),
+        a_mappings_listen_says_why_it_cannot_hear,
         a_mapping_added_with_no_controllers_is_not_orphaned,
         a_knobs_range_is_edited_on_a_ring_around_it(controllers),
         a_mapping_that_can_never_fire_says_so(controllers),

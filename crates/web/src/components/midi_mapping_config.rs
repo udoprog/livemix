@@ -22,6 +22,43 @@ const POLL_MS: i32 = 100;
 /// How long after a message a note still reads as sounding, in milliseconds.
 const MOVING_MS: u64 = 400;
 
+/// **Why Listen would hear nothing**, or `None` where it can. Listening takes
+/// the next message from any controller and points the mapping at whichever
+/// sent it, so it is only impossible when no controller on the desk can be
+/// heard at all.
+pub(crate) fn listen_blocked(global: &Global) -> Option<&'static str> {
+    let all = controllers::controllers(global);
+
+    if all.is_empty() {
+        return Some("midi-listen-no-controller");
+    }
+
+    let mut joined = false;
+
+    for (id, _) in all {
+        if controllers::is_subscribed(global, id) {
+            return None;
+        }
+
+        let Some(port) = controllers::side(global, id, api::Direction::Input) else {
+            continue;
+        };
+
+        joined = true;
+
+        if !controllers::device_link_failed(global, port)
+            && !controllers::device_link_absent(global, port)
+        {
+            return None;
+        }
+    }
+
+    Some(match joined {
+        true => "midi-listen-unplugged",
+        false => "midi-listen-no-input",
+    })
+}
+
 /// **A mapping's trigger as its controller reads it.** A mapping follows its
 /// controller's protocol; one stored before it did, or pointed at no
 /// controller, is shown as it was kept.
@@ -90,6 +127,7 @@ pub(crate) struct MidiMappingConfig {
     _ports: Listener<Change<api::PortId>>,
     _buses: Listener<Change<api::BusId>>,
     _learn: Listener<()>,
+    _graph: Listener<()>,
     confirm_clear: bool,
     file_menu: bool,
     file_anchor: NodeRef,
@@ -120,6 +158,7 @@ impl Component for MidiMappingConfig {
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
         let _buses = global.on_buses(link.callback(|_| Msg::Changed));
         let _learn = global.on_midi_learn(link.callback(|_| Msg::Changed));
+        let _graph = global.on_graph(link.callback(|_| Msg::Changed));
 
         Self {
             global,
@@ -132,6 +171,7 @@ impl Component for MidiMappingConfig {
             _ports,
             _buses,
             _learn,
+            _graph,
             confirm_clear: false,
             file_menu: false,
             file_anchor: NodeRef::default(),
@@ -424,6 +464,7 @@ impl MidiMappingConfig {
             .collect::<Vec<_>>();
 
         let learning = self.learning(ctx);
+        let blocked = (!learning).then(|| listen_blocked(&self.global)).flatten();
 
         html! {
             <>
@@ -446,10 +487,12 @@ impl MidiMappingConfig {
                             class="btn midi-learn"
                             active={learning}
                             pressed={learning}
+                            disabled={blocked.is_some()}
                             test="midi-config-learn"
-                            title={self.l10n.text(match learning {
-                                true => "midi-config-learn-waiting-hint",
-                                false => "midi-config-learn-hint",
+                            title={self.l10n.text(match (learning, blocked) {
+                                (true, _) => "midi-config-learn-waiting-hint",
+                                (false, Some(why)) => why,
+                                (false, None) => "midi-config-learn-hint",
                             })}
                             onclick={link.callback(|_: MouseEvent| Msg::Learn)}
                         >
