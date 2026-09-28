@@ -3515,7 +3515,7 @@ impl Component for Library {
                 {self.details_pane(ctx)}
                 </div>
                 if !self.showing_removed && !self.selection.is_empty() {
-                    <div class="library-selection" data-test="library-selection" onkeydown={onlistkey}>
+                    <div class="selection-bar" data-test="library-selection" onkeydown={onlistkey}>
                         <row>
                             <span class="fill" data-test="library-selection-count" role="status">{self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))}</span>
                             <button ref={self.selection_remove.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="library-remove-selected" title={self.l10n.text("library-selection-remove-hint")} disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>

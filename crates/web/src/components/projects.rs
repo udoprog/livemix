@@ -504,12 +504,12 @@ impl Projects {
         let batch = self.selection.acting_on(id).len() > 1;
 
         html! {
-            <article class={classes!("project-card", selected.then_some("selected"))} data-test="project" data-project-id={id.to_string()} key={id.to_string()} tabindex="0" data-row="" aria-selected={selected.to_string()} {onclick} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
-                <div class="project-heading">
+            <article ref={menu_anchor.clone()} class={classes!("project-row", selected.then_some("selected"))} data-test="project" data-project-id={id.to_string()} key={id.to_string()} tabindex="0" data-row="" aria-selected={selected.to_string()} {onclick} {oncontextmenu} {ondblclick} onkeydown={onmenukey}>
+                <div class="project-row-heading">
                     if self.selection.picked().len() > 1 {
                         {self.selection.mark(id)}
                     } else {
-                        <icon name="rectangle-stack" aria-hidden="true" />
+                        <icon name="rectangle-stack" class="project-glyph" aria-hidden="true" />
                     }
                     if editing {
                         <NameEditor
@@ -526,21 +526,15 @@ impl Projects {
                             oncancel={link.callback(|()| Msg::BeginRename(None))}
                         />
                     } else {
-                        <span class="project-text" draggable={(!busy).to_string()} title={self.l10n.text(if batch { "projects-selection-drag-hint" } else { "projects-drag-hint" })} {ondragstart}>
+                        <span ref={remove_anchor.clone()} class="project-text" draggable={(!busy).to_string()} title={self.l10n.text(if batch { "projects-selection-drag-hint" } else { "projects-drag-hint" })} {ondragstart}>
                             <span class="project-name" data-test="project-name">{name.clone()}</span>
                             <span class="project-summary" data-test="project-summary" title={detail.clone()}>{detail}</span>
                         </span>
                         if let Some(problem) = problem {
                             <ProblemMark message={problem} test="project-problem" />
                         }
-                        <button ref={open_anchor.clone()} type="button" class={classes!("btn", "btn-primary", open_blocked.then_some("disabled"))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
+                        <button ref={open_anchor.clone()} type="button" class={classes!("btn", "quiet", "project-open", open_blocked.then_some("disabled"))} disabled={open_blocked} data-test="project-open" title={open_label.clone()} aria-label={open_label.clone()} onclick={link.callback(move |_: MouseEvent| Msg::ArmOpen(Some(id)))}>
                             {busy_icon("arrow-up-tray", busy)}
-                        </button>
-                        <button ref={remove_anchor.clone()} type="button" class={classes!("btn", "btn-danger", busy.then_some("disabled"))} disabled={busy} data-test="project-remove" title={self.l10n.text(if batch { "projects-delete-selected" } else { "project-remove" })} aria-label={self.l10n.text(if batch { "projects-delete-selected" } else { "project-remove" })} onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}>
-                            <icon name="trash" />
-                        </button>
-                        <button ref={menu_anchor.clone()} type="button" class="btn project-more" data-test="project-menu" title={self.l10n.text("project-menu")} aria-label={self.l10n.text("project-menu")} aria-haspopup="menu" onclick={link.callback(move |event: MouseEvent| Msg::Menu(Some((id, Some((event.client_x() as f64, event.client_y() as f64))))))}>
-                            <icon name="ellipsis-horizontal" />
                         </button>
                     }
                 </div>
@@ -1250,18 +1244,7 @@ impl Component for Projects {
                 on_close={ctx.props().on_close.clone()}
             >
                     <ExplorerNav test="projects" carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.folder.clone()} search={self.folder_search.clone()} folders={self.folders.clone()} contents={self.projects.iter().map(|project| ExplorerSearchContent { id: project.project_id.to_string(), name: self.title(project), search: self.title(project), folder: project.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
-                    if !self.selection.is_empty() {
-                        <div class="projects-selection" data-test="projects-selection" onkeydown={onlistkey.clone()}>
-                            <row class="wrap">
-                                <span class="fill" data-test="projects-selection-count" role="status">{self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))}</span>
-                                <button ref={self.selection_remove.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="projects-delete-selected" disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
-                                    <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("projects-delete-selected")}</span>
-                                </button>
-                            </row>
-                            <p>{self.l10n.text("projects-selection-drag-hint")}</p>
-                        </div>
-                    }
-                    <div class="projects-list" data-test="projects-list" data-rows="" onkeydown={onlistkey}>
+                    <div class="projects-list" data-test="projects-list" data-rows="" onkeydown={onlistkey.clone()}>
                         if self.failed {
                             <p class="folder-empty" role="alert" data-test="projects-failed">{self.l10n.text("projects-load-failed")}</p>
                         } else if self.loading && self.projects.is_empty() {
@@ -1272,6 +1255,16 @@ impl Component for Projects {
                             {self.folders_view(ctx)}
                         }
                     </div>
+                    if !self.selection.is_empty() {
+                        <div class="selection-bar" data-test="projects-selection" onkeydown={onlistkey}>
+                            <row>
+                                <span class="fill" data-test="projects-selection-count" role="status">{self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))}</span>
+                                <button ref={self.selection_remove.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="projects-delete-selected" disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
+                                    <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("projects-delete-selected")}</span>
+                                </button>
+                            </row>
+                        </div>
+                    }
             </Dialog>
             {self.folder_menu(ctx)}
             {self.project_menu(ctx)}

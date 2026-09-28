@@ -321,3 +321,45 @@ menu.page-menu.folder-picker-places {
         background-color: theme.alpha($primary-color, 32%);
     }
 }
+
+.selection-bar {
+    flex: none;
+    margin: 0 0 $padding-sm;
+    padding: 3px;
+    border-radius: $border-radius-xl;
+    background: theme.alpha($primary-color, 14%);
+    font-size: $font-size-menu;
+
+    > row {
+        gap: $padding-xs;
+        align-items: center;
+    }
+
+    .fill {
+        padding-inline-start: $padding-lg;
+        color: theme.lift($primary-color, 30%);
+        font-weight: 500;
+    }
+
+    .btn.btn-danger {
+        height: 28px;
+        min-height: 28px;
+        gap: $padding;
+        padding: 0 $padding-lg;
+        border-radius: $border-radius-lg;
+        background: transparent;
+        box-shadow: none;
+        color: $text-color;
+        font-size: $font-size-menu;
+        font-weight: 500;
+
+        --icon-color: #{$hint-color};
+
+        &:not(.disabled):hover {
+            background: theme.alpha($danger-color, 18%);
+            color: $danger-color;
+
+            --icon-color: #{$danger-color};
+        }
+    }
+}

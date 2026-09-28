@@ -3338,7 +3338,7 @@ const PROJECT_OPEN_CONFIRM: &str = "[data-test='project-open-confirm']";
 const PROJECT_MENU_RENAME: &str = "[data-test='project-menu-rename']";
 const PROJECT_RENAME_FIELD: &str = "[data-test='project-rename-field']";
 const PROJECT_RENAME_SAVE: &str = "[data-test='project-rename-save']";
-const PROJECT_REMOVE: &str = "[data-test='project-remove']";
+const PROJECT_MENU_REMOVE: &str = "[data-test='project-menu-remove']";
 const PROJECT_REMOVE_CONFIRM: &str = "[data-test='project-remove-confirm']";
 const PROJECT_BAR_OPEN: &str = "[data-test='tracks-project-open']";
 
@@ -3347,6 +3347,17 @@ const PROJECT_BAR_OPEN: &str = "[data-test='tracks-project-open']";
 async fn open_projects(driver: &TestDriver) -> Result<()> {
     menu_command(driver, PROJECT_BAR, PROJECT_BAR_OPEN).await?;
     driver.wait_count(PROJECTS, 1).await?;
+    Ok(())
+}
+
+/// Ask to delete the `index`th row matching `row`, from its context menu.
+async fn arm_project_remove(driver: &TestDriver, row: &str, index: usize) -> Result<()> {
+    driver.context_press_nth(row, index).await?;
+    driver
+        .find_one_by(PROJECT_MENU_REMOVE)
+        .await?
+        .click()
+        .await?;
     Ok(())
 }
 
@@ -3489,7 +3500,7 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
     driver.wait_count(PROJECT_CARD, 1).await?;
 
     // Removing the project leaves the timeline it put there alone.
-    driver.find_one_by(PROJECT_REMOVE).await?.click().await?;
+    arm_project_remove(driver, PROJECT_CARD, 0).await?;
     driver.wait_count(PROJECT_REMOVE_CONFIRM, 1).await?;
     driver
         .find_one_by(PROJECT_REMOVE_CONFIRM)
@@ -4509,12 +4520,6 @@ pub async fn several_projects_are_selected_and_acted_on_together(
             ["Delete selected"],
         )
         .await?;
-    driver
-        .wait_texts(
-            ".projects-selection p",
-            ["Drag a selected project onto a folder to move the selection."],
-        )
-        .await?;
     let panel = driver.find_one_by(".projects-panel").await?;
     for (width, shot) in [
         ("704px", "projects-batch-actions-wide"),
@@ -4556,9 +4561,7 @@ pub async fn several_projects_are_selected_and_acted_on_together(
     driver.wait_count(PROJECT_OPEN_CONFIRM, 0).await?;
     driver.wait_count(SELECTED, 2).await?;
 
-    driver
-        .press_nth(&format!("{} {PROJECT_REMOVE}", row(1)), 0)
-        .await?;
+    arm_project_remove(driver, &row(1), 0).await?;
     driver
         .wait_texts(".menu-prompt", ["Delete Second?"])
         .await?;
@@ -12628,7 +12631,7 @@ pub async fn the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_
     // the bar saying there is nowhere to save back to.
     open_projects(driver).await?;
     let row = project_row(driver, "First set").await?;
-    driver.press_nth(PROJECT_REMOVE, row).await?;
+    arm_project_remove(driver, PROJECT_CARD, row).await?;
     driver.wait_count(PROJECT_REMOVE_CONFIRM, 1).await?;
     driver
         .find_one_by(PROJECT_REMOVE_CONFIRM)
