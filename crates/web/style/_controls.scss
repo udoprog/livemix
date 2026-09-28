@@ -314,8 +314,11 @@ fader-thumb {
     white-space: nowrap;
 }
 
+.error-card-action-icon { width: 14px; height: 14px; }
+
 .btn.error-card-action {
     flex: none;
+    gap: $padding;
     height: $menu-row-height;
     min-height: $menu-row-height;
     padding: 0 $padding-lg;

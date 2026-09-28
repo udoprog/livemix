@@ -770,20 +770,21 @@ impl WindowManager {
         };
 
         let retrying = player.retrying;
+        let guidance = self.l10n.text(WindowManager::take_player_guidance(*error));
 
         html! {
-            <div class="player-error" data-test="take-player-error" role="alert">
-                <icon name="exclamation-triangle" class="player-error-icon" aria-hidden="true" />
-                <span class="player-error-text">{self.l10n.text(WindowManager::take_player_guidance(*error))}</span>
+            <div class="error-card" data-test="take-player-error" role="alert">
+                <icon name="exclamation-triangle" class="error-card-icon" aria-hidden="true" />
+                <span class="error-card-text" title={guidance.clone()}>{guidance}</span>
                 <button
                     type="button"
-                    class={classes!("btn", "player-error-retry", retrying.then_some("disabled"))}
+                    class={classes!("btn", "error-card-action", retrying.then_some("disabled"))}
                     disabled={retrying}
                     aria-busy={retrying.to_string()}
                     data-test="player-retry"
                     onclick={ctx.link().callback(|_: MouseEvent| Msg::PlayerRetry)}
                 >
-                    <icon name="arrow-path" class={classes!("player-error-retry-icon", retrying.then_some("action-spinner"))} aria-hidden="true" />
+                    <icon name="arrow-path" class={classes!("error-card-action-icon", retrying.then_some("action-spinner"))} aria-hidden="true" />
                     <span>{self.l10n.text("player-retry")}</span>
                 </button>
             </div>

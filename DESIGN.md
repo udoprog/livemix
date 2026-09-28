@@ -150,7 +150,7 @@ check box at its end. Rows that are alternatives to each other are
 
 Give an element whose look changes a class of its own and style that class;
 do not reach it through a descendant or child chain from a parent. A compound
-on the same element (`.btn.player-error-retry`) is fine. For an icon inside a
+on the same element (`.btn.error-card-action`) is fine. For an icon inside a
 component you do not own, set `--icon-color` on the element you do own. An
 `<icon>` you write yourself sets its own `--icon-color`, so colour it with its
 own class (`danger`, `warning`, `primary`, `success`).
