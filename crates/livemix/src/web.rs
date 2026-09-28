@@ -3055,23 +3055,25 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let refused = match api::DeskFile::from_json(&request.json) {
+                let session = self.client.session();
+
+                let (refused, undo) = match api::DeskFile::from_json(&request.json) {
                     Ok(file) => {
-                        shared.import_desk(
-                            self.client.session(),
-                            &file,
-                            &request.sections,
-                            request.mode,
-                        );
-                        None
+                        let undo = shared
+                            .export_desk(session, &api::DeskSection::ALL)
+                            .to_json()
+                            .unwrap_or_default();
+
+                        shared.import_desk(session, &file, &request.sections, request.mode);
+                        (None, undo)
                     }
                     Err(error) => {
                         tracing::warn!(?error, "Refused a desk file");
-                        Some(api::DeskImportRefusal::from(error))
+                        (Some(api::DeskImportRefusal::from(error)), String::new())
                     }
                 };
 
-                outgoing.write(api::ImportDeskResponse { refused });
+                outgoing.write(api::ImportDeskResponse { refused, undo });
             }
             api::Request::AddSession => {
                 let Some(api::AddSessionRequest) = incoming.read::<api::AddSessionRequest>() else {

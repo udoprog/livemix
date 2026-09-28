@@ -2295,6 +2295,45 @@ mod tests {
         assert_eq!(bus.inputs.len(), 4, "the sends into it are still there");
     }
 
+    /// **Replacing every section with a copy taken before an import undoes it**,
+    /// whether the import added or replaced.
+    #[test]
+    fn a_copy_taken_before_an_import_puts_the_desk_back() {
+        let other = desk(&Config::default_desk())
+            .shared()
+            .export_desk(SESSION, &DeskSection::ALL);
+
+        for mode in [DeskImportMode::Add, DeskImportMode::Replace] {
+            let target = furnished();
+            let state = target.shared();
+            let file = if mode == DeskImportMode::Add {
+                state.export_desk(SESSION, &DeskSection::ALL)
+            } else {
+                other.clone()
+            };
+
+            let before = state.export_desk(SESSION, &DeskSection::ALL);
+            state.import_desk(SESSION, &file, &DeskSection::ALL, mode);
+            let during = state.export_desk(SESSION, &DeskSection::ALL);
+            state.import_desk(SESSION, &before, &DeskSection::ALL, DeskImportMode::Replace);
+            let after = state.export_desk(SESSION, &DeskSection::ALL);
+
+            assert_ne!(
+                section(&during, DeskSection::Strips),
+                section(&before, DeskSection::Strips),
+                "{mode:?} changed nothing"
+            );
+
+            for chosen in DeskSection::ALL {
+                assert_eq!(
+                    section(&after, chosen),
+                    section(&before, chosen),
+                    "{chosen:?} did not come back after {mode:?}"
+                );
+            }
+        }
+    }
+
     /// **What an import makes is written down**, parents before the routes that
     /// name them, and a restarted desk reads back the same desk.
     #[tokio::test]

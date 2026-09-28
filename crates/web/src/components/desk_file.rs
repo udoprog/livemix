@@ -192,6 +192,106 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
     }
 }
 
+/// What stands in the import dialog once the file is taken: that it is, and
+/// the presses to undo it or to be done.
+fn undo_body(
+    l10n: &L10n,
+    global: &Global,
+    imported: &UseStateHandle<Option<Imported>>,
+    on_close: &Callback<()>,
+) -> Html {
+    let undo = match &**imported {
+        Some(Imported::Done(undo)) => Some(undo.clone()),
+        _ => None,
+    };
+
+    if let Some(Imported::UndoFailed(undo)) = &**imported {
+        let retry = {
+            let imported = imported.clone();
+            let undo = undo.clone();
+            Callback::from(move |_: MouseEvent| {
+                imported.set(Some(Imported::Done(undo.clone())));
+            })
+        };
+
+        return error_card(
+            "desk-undo",
+            l10n.text("desk-undo-failed"),
+            l10n.text("desk-try-again"),
+            retry,
+        );
+    }
+
+    let onundo = {
+        let imported = imported.clone();
+        let global = global.clone();
+        let on_close = on_close.clone();
+        let undo = undo.clone();
+
+        Callback::from(move |_: MouseEvent| {
+            let Some(undo) = undo.clone() else {
+                return;
+            };
+
+            imported.set(Some(Imported::UndoWaiting));
+
+            let imported = imported.clone();
+            let on_close = on_close.clone();
+
+            global.import_desk(
+                undo.to_string(),
+                DeskSection::ALL.to_vec(),
+                DeskImportMode::Replace,
+                Callback::from(
+                    move |result: Result<String, DeskImportRefusal>| match result {
+                        Ok(_) => on_close.emit(()),
+                        Err(_) => imported.set(Some(Imported::UndoFailed(undo.clone()))),
+                    },
+                ),
+            );
+        })
+    };
+
+    let ondone = {
+        let on_close = on_close.clone();
+        Callback::from(move |_: MouseEvent| on_close.emit(()))
+    };
+
+    let disabled = undo.as_ref().is_none_or(|undo| undo.is_empty());
+
+    html! {
+        <>
+            <div class={classes!(form::class(false), "desk-file-form")}>
+                <span class="form-hint" data-test="desk-import-done">
+                    {l10n.text("desk-import-done")}
+                </span>
+            </div>
+            <footer class="desk-file-footer">
+                <button
+                    type="button"
+                    class={classes!("btn", "desk-file-undo", disabled.then_some("disabled"))}
+                    data-test="desk-import-undo"
+                    title={l10n.text("desk-import-undo-hint")}
+                    {disabled}
+                    onclick={onundo}
+                >
+                    <icon name="arrow-uturn-left" aria-hidden="true" />
+                    <span>{l10n.text("desk-import-undo")}</span>
+                </button>
+                <button
+                    type="button"
+                    class="btn desk-file-go"
+                    data-test="desk-import-finish"
+                    onclick={ondone}
+                >
+                    <icon name="check" aria-hidden="true" />
+                    <span>{l10n.text("desk-import-finish")}</span>
+                </button>
+            </footer>
+        </>
+    }
+}
+
 #[derive(Properties, PartialEq)]
 pub(crate) struct ImportProps {
     /// What the chosen file holds, or `None` where it could not be read.
@@ -209,9 +309,19 @@ fn refusal(refusal: DeskImportRefusal) -> &'static str {
     }
 }
 
+/// Where an import stands once the file is taken.
+#[derive(Clone, PartialEq)]
+enum Imported {
+    /// Taken, with the desk file that puts back the desk as it was before.
+    Done(AttrValue),
+    UndoWaiting,
+    UndoFailed(AttrValue),
+}
+
 /// **Import a desk file**: the parts it holds, each a switch, and whether to
 /// add them beside what the desk has or replace the desk's with them. A file
-/// that is not a desk this livemix can read is an error card instead.
+/// that is not a desk this livemix can read is an error card instead. Once
+/// taken, Undo puts back the whole desk as it stood just before.
 #[function_component]
 pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
     let l10n = use_ctx::<L10n>();
@@ -230,13 +340,16 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
     let chosen = use_state(|| held.clone());
     let waiting = use_state_eq(|| false);
     let refused = use_state_eq(|| None::<DeskImportRefusal>);
+    let imported = use_state_eq(|| None::<Imported>);
 
     let refused_now = match &*read {
         Err(error) => Some(DeskImportRefusal::from(*error)),
         Ok(_) => *refused,
     };
 
-    let body = if let Some(why) = refused_now {
+    let body = if imported.is_some() {
+        undo_body(&l10n, &global, &imported, &props.on_close)
+    } else if let Some(why) = refused_now {
         let again = {
             let on_again = props.on_again.clone();
             Callback::from(move |_: MouseEvent| on_again.emit(()))
@@ -261,7 +374,7 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
             let refused = refused.clone();
             let global = global.clone();
             let text = props.text.clone().unwrap_or_default();
-            let on_close = props.on_close.clone();
+            let imported = imported.clone();
 
             Callback::from(move |_: MouseEvent| {
                 let sections = DeskSection::ALL
@@ -277,17 +390,18 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
 
                 let waiting = waiting.clone();
                 let refused = refused.clone();
-                let on_close = on_close.clone();
+                let imported = imported.clone();
 
                 global.import_desk(
                     text.to_string(),
                     sections,
                     mode,
-                    Callback::from(move |why: Option<DeskImportRefusal>| match why {
-                        None => on_close.emit(()),
-                        Some(why) => {
-                            waiting.set(false);
-                            refused.set(Some(why));
+                    Callback::from(move |result: Result<String, DeskImportRefusal>| {
+                        waiting.set(false);
+
+                        match result {
+                            Ok(undo) => imported.set(Some(Imported::Done(undo.into()))),
+                            Err(why) => refused.set(Some(why)),
                         }
                     }),
                 );

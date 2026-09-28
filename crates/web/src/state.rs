@@ -6844,13 +6844,14 @@ impl Global {
     }
 
     /// Ask the desk to bring the chosen sections of a desk file in, answering
-    /// with why it refused the file, if it did.
+    /// with the desk file that puts back the desk as it was before, or with why
+    /// it refused the file.
     pub(crate) fn import_desk(
         &self,
         json: String,
         sections: Vec<api::DeskSection>,
         mode: api::DeskImportMode,
-        on_imported: Callback<Option<api::DeskImportRefusal>>,
+        on_imported: Callback<Result<String, api::DeskImportRefusal>>,
     ) {
         self.when_open(move |state| {
             let key = state.next_request.get();
@@ -6876,9 +6877,12 @@ impl Global {
                         state.requests.borrow_mut().remove(&key);
 
                         match result.and_then(|packet| packet.decode::<api::ImportDeskResponse>()) {
-                            Ok(response) => on_imported.emit(response.refused),
+                            Ok(response) => on_imported.emit(match response.refused {
+                                Some(why) => Err(why),
+                                None => Ok(response.undo),
+                            }),
                             Err(error) => {
-                                on_imported.emit(Some(api::DeskImportRefusal::Malformed));
+                                on_imported.emit(Err(api::DeskImportRefusal::Malformed));
                                 state.errors.emit(Error::new(Message::ImportingDesk, error));
                             }
                         }

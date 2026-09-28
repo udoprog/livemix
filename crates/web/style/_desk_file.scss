@@ -30,7 +30,8 @@
 }
 
 .btn.desk-file-go,
-.btn.desk-file-replace {
+.btn.desk-file-replace,
+.btn.desk-file-undo {
     @include soft-field;
 
     gap: $padding;

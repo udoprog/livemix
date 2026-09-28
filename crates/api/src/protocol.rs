@@ -1734,6 +1734,10 @@ pub struct ImportDeskRequest {
 #[derive(Debug, Encode, Decode)]
 pub struct ImportDeskResponse {
     pub refused: Option<DeskImportRefusal>,
+    /// The whole desk as it stood just before the import, as a desk file to
+    /// put it back with by replacing every section. Empty where nothing was
+    /// imported.
+    pub undo: String,
 }
 
 /// Why a desk file was not imported.

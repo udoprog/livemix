@@ -23,6 +23,8 @@ const IMPORT_ADD: &str = "[data-test='desk-import-add']";
 const IMPORT_REPLACE: &str = "[data-test='desk-import-replace']";
 const IMPORT_ERROR: &str = "[data-test='desk-import-error']";
 const IMPORT_AGAIN: &str = "[data-test='desk-import-error-action']";
+const IMPORT_UNDO: &str = "[data-test='desk-import-undo']";
+const IMPORT_FINISH: &str = "[data-test='desk-import-finish']";
 
 const PORT_NAMES: &str = "strip[data-target-type='port'] channel > span";
 const BUS_NAMES: &str = "strip[data-target-type='bus'] channel > span";
@@ -72,7 +74,8 @@ async fn wait_names(driver: &TestDriver, by: &str, names: &[&str]) -> Result<()>
 /// desk, all on, and saves the chosen parts as `desk.json`. Importing that file
 /// offers only the parts it holds. Add makes a second desk beside the first,
 /// every clashing name numbered; Replace with the same file puts the desk back
-/// to what it was. A newer file and one that is not a desk file are each
+/// to what it was. After either, Undo puts back the desk as it stood just
+/// before, and Done leaves it. A newer file and one that is not a desk file are each
 /// refused with a one-line card, and change nothing.
 #[tracing::instrument(skip_all)]
 pub async fn the_desk_round_trips_through_a_json_file(
@@ -129,22 +132,36 @@ pub async fn the_desk_round_trips_through_a_json_file(
     driver.wait_count(IMPORT_SETTINGS, 0).await?;
     driver.snapshot("desk-import").await?;
     driver.find_one_by(IMPORT_ADD).await?.click().await?;
-    driver.wait_count(IMPORT_DIALOG, 0).await?;
+    driver.wait_count(IMPORT_UNDO, 1).await?;
 
-    wait_names(
-        driver,
-        PORT_NAMES,
-        &[
-            "Ch 1", "Ch 2", "Ch 3", "Ch 4", "main", "Ch 1 2", "Ch 2 2", "Ch 3 2", "Ch 4 2",
-            "main 2",
-        ],
-    )
-    .await?;
+    const DOUBLED: [&str; 10] = [
+        "Ch 1", "Ch 2", "Ch 3", "Ch 4", "main", "Ch 1 2", "Ch 2 2", "Ch 3 2", "Ch 4 2", "main 2",
+    ];
+
+    wait_names(driver, PORT_NAMES, &DOUBLED).await?;
     wait_names(driver, BUS_NAMES, &["main", "main 2"]).await?;
+    driver.snapshot("desk-import-done").await?;
+    driver.find_one_by(IMPORT_FINISH).await?.click().await?;
+    driver.wait_count(IMPORT_DIALOG, 0).await?;
 
     choose(driver, &file).await?;
     driver.find_one_by(IMPORT_PLUGINS).await?.click().await?;
     driver.find_one_by(IMPORT_REPLACE).await?.click().await?;
+    driver.wait_count(IMPORT_UNDO, 1).await?;
+
+    wait_names(driver, PORT_NAMES, &PORTS).await?;
+    wait_names(driver, BUS_NAMES, &["main"]).await?;
+
+    driver.find_one_by(IMPORT_UNDO).await?.click().await?;
+    driver.wait_count(IMPORT_DIALOG, 0).await?;
+
+    wait_names(driver, PORT_NAMES, &DOUBLED).await?;
+    wait_names(driver, BUS_NAMES, &["main", "main 2"]).await?;
+
+    choose(driver, &file).await?;
+    driver.find_one_by(IMPORT_REPLACE).await?.click().await?;
+    driver.wait_count(IMPORT_UNDO, 1).await?;
+    driver.find_one_by(IMPORT_FINISH).await?.click().await?;
     driver.wait_count(IMPORT_DIALOG, 0).await?;
 
     wait_names(driver, PORT_NAMES, &PORTS).await?;
