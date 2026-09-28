@@ -2351,7 +2351,7 @@ pub async fn a_lanes_colour_is_chosen_in_its_settings(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const TITLE: &str = "[data-test='lane-head'] .tracks-title";
+    const TITLE: &str = "[data-test='lane-head']";
     const TRIGGER: &str = "[data-window='config'] [data-test='colour-select']";
     const FIELD: &str = "menu .segmented input[type='color']";
 

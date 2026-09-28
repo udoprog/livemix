@@ -348,6 +348,7 @@ impl Tracks {
             carry
                 .is_some_and(|drag| drag.landing == Some(track_id))
                 .then_some("drop-target"),
+            (track.style.color != api::Color::EMPTY).then_some("coloured"),
         );
 
         let (placed, stacked) = self.arranged(tracks, track, lane);
@@ -374,6 +375,7 @@ impl Tracks {
                 <column
                     ref={head_anchor}
                     class={head_class}
+                    style={track.style.port_style().to_string()}
                     data-test="lane-head"
                     role="button"
                     tabindex="0"

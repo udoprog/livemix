@@ -306,9 +306,10 @@
 
     flex: 0 0 auto;
 
-    @include port-colour;
+}
 
-    background-color: var(--port-color, transparent);
+.tracks-head.coloured {
+    @include port-colour;
 }
 
 .btn.lane-silent {
@@ -386,6 +387,10 @@
     .tracks-head {
         background: $hover-background-color;
         box-shadow: inset 2px 0 0 0 $primary-color;
+    }
+
+    .tracks-head.coloured {
+        background: port-wash($port-tint-keen);
     }
 
     .tracks-timeline {
