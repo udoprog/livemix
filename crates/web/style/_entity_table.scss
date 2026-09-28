@@ -166,24 +166,7 @@ toggle.controller-name-press.midi-group-name {
 }
 
 .joined-grip {
-    @include row-action;
-
-    width: $compact-press-height;
-    justify-content: center;
-    border-radius: $border-radius-lg;
-    background: $raised-color;
-    color: $hint-color;
-    opacity: 1;
-    cursor: grab;
-
-    &:hover {
-        background: $raised-high-color;
-        color: $text-color;
-    }
-
-    &:active {
-        cursor: grabbing;
-    }
+    @include grip-press;
 }
 
 .joined-cell {

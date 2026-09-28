@@ -351,26 +351,6 @@ block-row.choice-bar.choice-track {
     padding: 0 $padding-lg;
 }
 
-.form-field > row.joined-toggles {
-    gap: $padding-xs;
-
-    > toggle {
-        border-radius: 0;
-    }
-
-    > toggle:first-child {
-        border-radius: $border-radius-lg 0 0 $border-radius-lg;
-    }
-
-    > toggle:last-child {
-        border-radius: 0 $border-radius-lg $border-radius-lg 0;
-    }
-
-    > toggle:only-child {
-        border-radius: $border-radius-lg;
-    }
-}
-
 block-row.segmented.strip-press-row {
     @include press-row;
 }
@@ -379,34 +359,6 @@ block-row.segmented.strip-press-row {
     flex-wrap: nowrap;
 
     @include choice-track(toggle);
-}
-
-.form-field > .segmented:not(.format):not(.segmented-table),
-.form > .segmented.form-wide {
-    gap: $padding-xs;
-    box-shadow: none;
-
-    > :is(.btn, .input-text) {
-        @include soft-field;
-    }
-
-    > .btn {
-        width: $soft-control-height;
-        min-width: $soft-control-height;
-        padding: 0;
-    }
-
-    > .btn.value-select {
-        width: auto;
-        padding: 0 $padding + $padding-xs;
-    }
-
-    > .btn.disabled {
-        opacity: 1;
-        color: $hint-color;
-
-        --icon-color: #{$hint-color};
-    }
 }
 
 .form-field:has(> span.form-label + .form-value) > .form-value {

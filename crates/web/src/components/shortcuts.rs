@@ -764,7 +764,7 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
                 detail={l10n.text("shortcuts-hint-detail")}
             />
 
-            <span class="segmented form-wide">
+            <span class="joined form-wide">
                 <input
                     type="search"
                     class="input-text fill soft-field"

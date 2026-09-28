@@ -34,7 +34,8 @@
 
 @mixin square-control {
     @include control-height;
-    @include control-height($property: width);
+
+    aspect-ratio: 1;
 }
 
 @mixin page-selector {
@@ -364,6 +365,62 @@
             border-top-right-radius: 0;
             border-bottom-right-radius: 0;
         }
+    }
+}
+
+@mixin joined($height: true, $start: true, $end: true) {
+    display: flex;
+    gap: $padding-xs;
+
+    > * {
+        border-radius: 0;
+
+        @if $height {
+            height: $soft-control-height;
+            min-height: $soft-control-height;
+        }
+    }
+
+    @if $start {
+        > :first-child {
+            border-top-left-radius: $border-radius-lg;
+            border-bottom-left-radius: $border-radius-lg;
+        }
+    }
+
+    @if $end {
+        > :last-child {
+            border-top-right-radius: $border-radius-lg;
+            border-bottom-right-radius: $border-radius-lg;
+        }
+    }
+
+    > .btn:has(> icon, > .tap):not(:has(> :not(icon, .tap))) {
+        flex: none;
+        min-width: 0;
+        padding: 0;
+        aspect-ratio: 1;
+    }
+}
+
+@mixin grip-press {
+    @include row-action;
+
+    width: $compact-press-height;
+    justify-content: center;
+    border-radius: $border-radius-lg;
+    background: $raised-color;
+    color: $hint-color;
+    opacity: 1;
+    cursor: grab;
+
+    &:hover {
+        background: $raised-high-color;
+        color: $text-color;
+    }
+
+    &:active {
+        cursor: grabbing;
     }
 }
 

@@ -705,7 +705,7 @@ impl Component for Config {
                 "config-polarity",
                 self.l10n.text("control-polarity-hint"),
                 html! {
-                    <row class="joined-toggles">{for rows}</row>
+                    <row class="joined joined-toggles">{for rows}</row>
                 },
                 ctx.link().callback(|()| Msg::ClearPolarity),
             )

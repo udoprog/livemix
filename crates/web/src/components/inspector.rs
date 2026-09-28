@@ -403,7 +403,7 @@ impl Inspector {
             "inspector-filter",
             "inspector-filter-hint",
             html! {
-                <div class="segmented">
+                <div class="joined">
                     <input
                         class={classes!("input-text", "input-rule", "soft-field", invalid.then_some("invalid"))}
                         type="text"

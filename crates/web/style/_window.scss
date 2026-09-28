@@ -325,6 +325,7 @@ $resize-cursors: (
     .related-button {
         width: auto;
         height: $menu-row-height;
+        aspect-ratio: auto;
         min-width: 0;
         padding-inline: $window-inset;
         border-radius: $border-radius-md;

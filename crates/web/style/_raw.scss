@@ -53,18 +53,7 @@
     overflow-x: auto;
 }
 
-.raw-presses {
-    display: flex;
-    gap: $padding-xs;
-}
-
 .btn.joined-press.raw-press {
     width: $soft-control-height - 2 * $padding-xs;
     height: $soft-control-height;
-    border-radius: 0;
-
-    &:last-child {
-        border-top-right-radius: $border-radius-lg;
-        border-bottom-right-radius: $border-radius-lg;
-    }
 }

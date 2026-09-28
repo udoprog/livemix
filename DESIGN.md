@@ -216,9 +216,13 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
 - **Section headings and menu labels:** `section-label` (small caps in the hint
   colour). A hairline above a heading separates sections; no underline.
 - **Joined controls** (a field and its button, a picker and its tap): the
-  `.joined` class, a 2px gap with only the outer corners rounded and soft
-  fields inside. `TextInput` wears it. The field comes first and its presses
-  follow it, as in `RoutePicker` and `NameColour`.
+  `.joined` class, built on the `joined` mixin: a 2px gap, every child
+  `$soft-control-height` tall and soft, only the outer corners rounded, and an
+  icon-only press square at whatever height it stands. `TextInput`,
+  `RoutePicker` and `NameColour` wear it. The field comes first and its
+  presses follow it. Children never set their own corners; configuration rows,
+  strip layout rows and raw setting presses take the same mixin without the
+  fixed height.
 - **Forms** own their grid and where their direct children stand, nothing
   else: no `.form …` rule styles what a field is. A field wears its look
   itself: `TextInput`, `NumberField` and `Select` write `.soft-field`, with

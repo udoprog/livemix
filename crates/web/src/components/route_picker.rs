@@ -53,7 +53,7 @@ where
     let button = point_button(point, title, props.point_test.clone());
 
     html! {
-        <span class={classes!("segmented", "route-picker", props.class.clone())}>
+        <span class={classes!("joined", "route-picker", props.class.clone())}>
             <Select<T>
                 current={props.target.clone()}
                 current_label={props.target_label.clone()}

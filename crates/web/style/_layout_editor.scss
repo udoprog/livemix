@@ -21,28 +21,6 @@
     }
 }
 
-.layout-row-menu {
-    @include row-action;
-
-    align-self: stretch;
-    width: $compact-press-height;
-    justify-content: center;
-    border-radius: $border-radius-lg 0 0 $border-radius-lg;
-    background: $raised-color;
-    color: $hint-color;
-    opacity: 1;
-    cursor: grab;
-
-    &:hover {
-        background: $raised-high-color;
-        color: $text-color;
-    }
-
-    &:active {
-        cursor: grabbing;
-    }
-}
-
 layout-cell {
     flex: 1 1 0;
     min-width: 0;
@@ -88,7 +66,6 @@ layout-cell {
     flex: 0 0 auto;
     width: $menu-row-height;
     padding: 0;
-    border-radius: 0 $border-radius-lg $border-radius-lg 0;
 }
 
 .layout-add-row {
