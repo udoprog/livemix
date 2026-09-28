@@ -2063,6 +2063,42 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
     Ok(())
 }
 
+/// **A text field in a form rings while it has focus.** The form's soft field
+/// look drops the field's own ring, and once outweighed the focus rule, so a
+/// focused field in every settings form looked exactly like an idle one.
+#[tracing::instrument(skip_all)]
+pub async fn a_focused_form_field_is_ringed(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PORT: &str = "[data-test='peers-udp-port']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, NETWORK_PAGE).await?;
+    driver.press_nth("[data-test='peers-udp']", 0).await?;
+    driver.wait_count(&format!("{PORT}:disabled"), 0).await?;
+
+    let field = driver.find_one_by(PORT).await?;
+    let idle = driver.computed(&field, "", "box-shadow").await?;
+
+    ensure!(
+        idle == "none",
+        "an idle form field draws {idle:?}, not no ring"
+    );
+
+    field.focus().await?;
+
+    driver
+        .wait_until("the focused form field to draw its ring", async || {
+            let ring = driver.computed(&field, "", "box-shadow").await?;
+            Ok(ring != "none" && ring.contains("inset"))
+        })
+        .await?;
+
+    Ok(())
+}
+
 /// **The network page's fields all reach the same right edge**, docked and
 /// wide: the UDP address and port are as wide as the jitter buffer below them.
 #[tracing::instrument(skip_all)]

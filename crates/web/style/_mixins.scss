@@ -640,6 +640,31 @@ $variants: (
     border-radius: $border-radius-lg;
     background-color: $raised-color;
     box-shadow: none;
+
+    &:where(:not(:disabled, .disabled, .unavailable, .active, [aria-disabled='true'], [aria-pressed='true'])):hover {
+        background-color: $raised-high-color;
+    }
+
+    &:where(input, textarea):focus {
+        outline: none;
+
+        @include ring($primary-color);
+    }
+
+    &.invalid,
+    &.invalid:focus {
+        @include ring($danger-color);
+    }
+
+    &.mistake,
+    &.mistake:focus {
+        @include ring($warning-color);
+    }
+
+    @include disabled-state {
+        opacity: 0.5;
+        cursor: default;
+    }
 }
 
 @mixin choice-track($child) {

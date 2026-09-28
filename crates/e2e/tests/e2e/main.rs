@@ -343,6 +343,7 @@ e2e::harness! {
         a_controllers_colour_is_chosen_in_its_settings,
         a_controllers_settings_are_headed,
         the_network_fields_share_a_right_edge,
+        a_focused_form_field_is_ringed,
     },
     keys::{
         only_a_plugin_with_a_key_input_is_offered_one,

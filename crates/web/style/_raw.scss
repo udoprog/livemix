@@ -42,21 +42,6 @@
     color: $text-color;
     font-family: $monospace-font;
     font-size: 12px;
-
-    &:hover {
-        background-color: $raised-high-color;
-    }
-
-    &:focus {
-        outline: none;
-
-        @include ring($primary-color);
-    }
-
-    &.invalid,
-    &.invalid:focus {
-        @include ring($danger-color);
-    }
 }
 
 .raw-field.raw-area {

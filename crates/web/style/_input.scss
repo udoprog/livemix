@@ -216,18 +216,6 @@ input[type='range']::-moz-range-thumb {
         @include soft-field;
     }
 
-    .input-text:disabled {
-        opacity: 0.45;
-    }
-
-    .input-text:focus {
-        @include ring($primary-color);
-    }
-
-    .btn.value-select:hover {
-        background: $raised-high-color;
-    }
-
     .segmented-table,
     .server-port {
         @include choice-track(toggle);
@@ -319,10 +307,6 @@ input[type='range']::-moz-range-thumb {
     font-weight: 500;
     color: $text-color;
 
-    &:not(.active):hover {
-        background: $raised-high-color;
-    }
-
     &.active {
         @include soft-lit;
     }
@@ -357,10 +341,6 @@ input[type='range']::-moz-range-thumb {
     gap: $padding;
     font-size: $font-size-menu;
     color: $text-color;
-
-    &:not(.active):not(.disabled):hover {
-        background: $raised-high-color;
-    }
 
     &.active {
         @include soft-lit;
@@ -435,10 +415,6 @@ input[type='range']::-moz-range-thumb {
     > .btn.value-select {
         width: auto;
         padding: 0 $padding + $padding-xs;
-    }
-
-    > .btn:not(.disabled):hover {
-        background: $raised-high-color;
     }
 
     > .btn.disabled {
