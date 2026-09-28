@@ -1821,64 +1821,66 @@ impl Settings {
             };
 
             html! {
-                <div class="entity-row" data-test="peer" key={id.to_string()}>
-                    <span class="entity-name">{name}</span>
+                <div class="entity-row joined-row" data-test="peer" key={id.to_string()}>
+                    <span class="joined-cell peer-cell">
+                        <span class="peer-name" data-test="peer-name" title={name.clone()}>{name}</span>
 
-                    <row class="entity-cell form-reading-row wrap center gap-sm">
-                        <span
-                            class={classes!("peer-state", state.short())}
-                            data-test="peer-state"
-                            data-state={state.short()}
-                        >
-                            {self.l10n.text(peer_state_key(state))}
+                        <span class="peer-detail">
+                            <span
+                                class={classes!("peer-fact", "peer-state", state.short())}
+                                data-test="peer-state"
+                                data-state={state.short()}
+                            >
+                                {self.l10n.text(peer_state_key(state))}
+                            </span>
+
+                            if fast {
+                                <span
+                                    class="peer-fact"
+                                    data-test="peer-fast"
+                                    title={self.l10n.text("peers-fast-hint")}
+                                >
+                                    {self.l10n.text("peers-fast")}
+                                </span>
+                            }
+
+                            if faults.any() {
+                                <span
+                                    class={classes!("peer-fact", "peer-state", "faulted")}
+                                    data-test="peer-faults"
+                                    data-faults={faults.total().to_string()}
+                                    title={self.l10n.msg("peers-faults-hint", &crate::l10n::args([
+                                        ("lost", faults.lost),
+                                        ("late", faults.late),
+                                        ("dropped", faults.dropped),
+                                    ]))}
+                                >
+                                    {self.l10n.msg("peers-faults", &crate::l10n::args([
+                                        ("count", faults.total()),
+                                    ]))}
+                                </span>
+                            }
+
+                            if let Some(address) = reading {
+                                <span class="peer-fact peer-address" data-test="peer-address" title={address.clone()}>
+                                    {address}
+                                </span>
+                            }
                         </span>
-
-                        if fast {
-                            <span
-                                class="peer-state"
-                                data-test="peer-fast"
-                                title={self.l10n.text("peers-fast-hint")}
-                            >
-                                {self.l10n.text("peers-fast")}
-                            </span>
-                        }
-
-                        if faults.any() {
-                            <span
-                                class={classes!("peer-state", "faulted")}
-                                data-test="peer-faults"
-                                data-faults={faults.total().to_string()}
-                                title={self.l10n.msg("peers-faults-hint", &crate::l10n::args([
-                                    ("lost", faults.lost),
-                                    ("late", faults.late),
-                                    ("dropped", faults.dropped),
-                                ]))}
-                            >
-                                {self.l10n.msg("peers-faults", &crate::l10n::args([
-                                    ("count", faults.total()),
-                                ]))}
-                            </span>
-                        }
-
-                        if let Some(address) = reading {
-                            <span class="form-reading" data-test="peer-address">{address}</span>
-                        }
-                    </row>
-
-                    <span class="actions entity-actions">
-                        <button
-                            ref={armed.then(|| self.peer_anchor.clone()).unwrap_or_default()}
-                            type="button"
-                            class="entity-action"
-                            data-test="peer-remove"
-                            title={self.l10n.text("peers-remove")}
-                            onclick={link.callback(move |_: MouseEvent| {
-                                Msg::ArmRemovePeer(Some(id))
-                            })}
-                        >
-                            <icon name="trash" />
-                        </button>
                     </span>
+
+                    <button
+                        ref={armed.then(|| self.peer_anchor.clone()).unwrap_or_default()}
+                        type="button"
+                        class="btn joined-press joined-press-danger"
+                        data-test="peer-remove"
+                        title={self.l10n.text("peers-remove")}
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::ArmRemovePeer(Some(id))
+                        })}
+                    >
+                        <icon name="trash" class="danger" />
+                    </button>
 
                     {confirm}
                 </div>
@@ -1906,32 +1908,30 @@ impl Settings {
 
         let peer_draft = self.peer_adding.then(|| {
             html! {
-                <div class="entity-row" data-test="peer-draft">
-                    <span class="entity-name">
-                        <input
-                            class="entity-input"
-                            type="text"
-                            data-test="peer-add-address"
-                            placeholder={self.l10n.text("peers-add-address")}
-                            title={self.l10n.text("peers-add-address-hint")}
-                            value={draft.address.clone()}
-                            onchange={onaddress}
-                        />
-                    </span>
+                <div class="peer-draft" data-test="peer-draft">
+                    <input
+                        class="input-text soft-field"
+                        type="text"
+                        data-test="peer-add-address"
+                        placeholder={self.l10n.text("peers-add-address")}
+                        title={self.l10n.text("peers-add-address-hint")}
+                        value={draft.address.clone()}
+                        onchange={onaddress}
+                    />
 
-                    <row class="entity-cell form-reading-row wrap center gap-sm">
-                        <input
-                            class="entity-input"
-                            type="text"
-                            data-test="peer-add-name"
-                            placeholder={self.l10n.text("peers-add-name")}
-                            title={self.l10n.text("peers-add-name-hint")}
-                            value={draft.name.clone()}
-                            onchange={onname}
-                        />
+                    <input
+                        class="input-text soft-field"
+                        type="text"
+                        data-test="peer-add-name"
+                        placeholder={self.l10n.text("peers-add-name")}
+                        title={self.l10n.text("peers-add-name-hint")}
+                        value={draft.name.clone()}
+                        onchange={onname}
+                    />
 
+                    <span class="joined">
                         <input
-                            class="entity-input"
+                            class="input-text"
                             type="text"
                             data-test="peer-add-key"
                             placeholder={self.l10n.text("peers-add-key")}
@@ -1939,23 +1939,21 @@ impl Settings {
                             value={draft.key.clone()}
                             onchange={onkey}
                         />
-                    </row>
 
-                    <span class="actions entity-actions">
                         <button
                             type="button"
-                            class="entity-action entity-action-primary"
+                            class="btn joined-press"
                             data-test="peer-add"
                             disabled={!ready}
                             title={self.l10n.text("peers-add")}
                             onclick={link.callback(|_: MouseEvent| Msg::AddPeer)}
                         >
-                            <icon name="check" />
+                            <icon name="check" class={classes!(ready.then_some("primary"))} />
                         </button>
 
                         <button
                             type="button"
-                            class="entity-action"
+                            class="btn joined-press"
                             data-test="peer-add-cancel"
                             title={self.l10n.text("peers-add-cancel")}
                             onclick={link.callback(|_: MouseEvent| Msg::AddingPeer(false))}
@@ -2004,7 +2002,7 @@ impl Settings {
 
                 <EntityTable
                     test="peers-table"
-                    columns="auto minmax(0, 1fr) auto"
+                    class="joined-list"
                     empty={peers_empty.then(|| self.l10n.text("peers-none"))}
                     {onadd}
                     add_test="peer-add-open"

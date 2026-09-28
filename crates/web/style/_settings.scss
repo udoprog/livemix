@@ -1,5 +1,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
+@use 'theme';
 
 .settings-window {
     display: grid;
@@ -153,16 +154,57 @@
     }
 }
 
+.peer-cell {
+    gap: $padding-lg;
+}
+
+.peer-name {
+    flex: none;
+    max-width: 50%;
+    font-weight: 500;
+
+    @include truncate;
+}
+
+.peer-detail {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: $padding;
+    min-width: 0;
+    color: theme.sink($text-color, 15%);
+    font-size: $font-size-menu;
+    white-space: nowrap;
+}
+
+.peer-fact {
+    flex: none;
+
+    &:not(:first-child)::before {
+        content: '\00b7';
+        margin-inline-end: $padding;
+    }
+}
+
+.peer-fact.peer-address {
+    flex: 0 1 auto;
+    min-width: 0;
+
+    @include truncate;
+}
+
+.peer-draft {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-xs;
+}
+
 .joined.strip-template-field {
     flex: 1 1 auto;
     min-width: 0;
 }
 
 .peer-state {
-    flex: 0 0 auto;
-    font-size: $font-size-detail;
-    color: $hint-color;
-
     &.connected {
         color: $success-color;
     }

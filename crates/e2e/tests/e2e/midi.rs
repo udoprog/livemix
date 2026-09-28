@@ -1912,7 +1912,7 @@ pub async fn a_peer_is_joined_with_an_address_and_a_key(
 
     driver.wait_count("[data-test='peer-address']", 0).await?;
     driver
-        .wait_texts("[data-test='peer'] .entity-name", ["stage-left:8140"])
+        .wait_texts("[data-test='peer-name']", ["stage-left:8140"])
         .await?;
 
     driver
