@@ -367,7 +367,7 @@ impl Tracks {
     ) -> Html {
         html! {
             <column class="tracks-editor-head gap-sm">
-                <span class="tracks-editor-name" data-test="note-editor-name">
+                <span class="tracks-name tracks-editor-name" data-test="note-editor-name">
                     {self.lane_name(track)}
                 </span>
                 {self.editor_head_body(ctx, track, editing)}
@@ -392,7 +392,7 @@ impl Tracks {
     /// arrive here as the next draw.
     fn editor_head_body(&self, ctx: &Context<Self>, track: &Track, editing: Editing) -> Html {
         let Some(take) = editing.take else {
-            return self.track_controls(ctx, track, true);
+            return self.track_controls(ctx, track);
         };
 
         // **A take removed under an open pane leaves the head with nothing to

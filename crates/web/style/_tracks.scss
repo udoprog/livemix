@@ -266,36 +266,8 @@
         @include drop-target($offset: -$focus-ring-width, $radius: 0);
     }
 
-    .tracks-controls,
     .tracks-buttons {
         margin-inline: $padding-sm;
-    }
-
-    .tracks-controls {
-        flex-wrap: nowrap;
-
-        > .rotary {
-            padding-block: 0;
-        }
-
-        > block-row.segmented {
-            flex-wrap: nowrap;
-
-            > block {
-                flex: 0 1 40px;
-                min-width: $input-height;
-            }
-        }
-    }
-
-    block-row {
-        flex-wrap: wrap;
-        justify-content: flex-start;
-
-        > block {
-            flex: 0 0 auto;
-            @include control-min-width;
-        }
     }
 
     &.inline {
@@ -312,6 +284,16 @@
             flex: 0 0 auto;
             margin-inline-start: 0;
         }
+    }
+}
+
+.tracks-buttons > block-row {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+
+    > block {
+        flex: 0 0 auto;
+        @include control-min-width;
     }
 }
 
@@ -367,21 +349,6 @@
     color: inherit;
 
     @include truncate;
-}
-
-.tracks-controls {
-    > block-row {
-        flex: 0 1 auto;
-        min-width: 0;
-    }
-
-    > block-row.segmented {
-        @include press-row;
-    }
-
-    > .rotary {
-        flex: 0 0 auto;
-    }
 }
 
 .lane-item {
@@ -803,21 +770,14 @@ $velocity-lane: clamp(20px, 30%, 48px);
     padding: $padding-sm;
     padding-inline-end: calc(var(--editor-keys) + #{$padding-sm});
     align-content: start;
-
-    > block-row {
-        align-self: start;
-    }
 }
 
 .tracks-editor-name {
+    flex: none;
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-}
-
-.tracks-editor-head .tracks-controls > block-row {
-    min-width: 6rem;
 }
 
 .tracks-editor-take {

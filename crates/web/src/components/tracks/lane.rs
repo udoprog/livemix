@@ -396,7 +396,7 @@ impl Tracks {
                         </span>
                         {self.silent_mark(ctx, track)}
                     </row>
-                    {self.track_controls(ctx, track, false)}
+                    {self.track_controls(ctx, track)}
                     {self.lane_menu(ctx, track)}
                     <span
                         class="tracks-grip"
@@ -445,10 +445,7 @@ impl Tracks {
     /// address is what a MIDI mapping and a surface both aim at - so a mute
     /// that had drifted would be a mute a controller could no longer find.
     ///
-    /// `gain` draws the level beside the presses. A lane head leaves the level
-    /// to its menu and keeps the presses, because those are what say whether
-    /// the track is heard at all.
-    pub(crate) fn track_controls(&self, ctx: &Context<Self>, track: &Track, gain: bool) -> Html {
+    pub(crate) fn track_controls(&self, ctx: &Context<Self>, track: &Track) -> Html {
         let track_id = track.id;
         let presses = self.lane_presses(ctx, track_id);
 
@@ -478,29 +475,8 @@ impl Tracks {
             .address(at(api::TrackControl::Arm), &self.global)
             .onclick(presses.arm.clone());
 
-        let presses_row = block_row([mute, solo, arm]);
-
-        if !gain {
-            return html! {
-                <column class="tracks-buttons">{presses_row}</column>
-            };
-        }
-
         html! {
-            <row class="tracks-controls center wrap gap-sm">
-                {presses_row}
-                <Rotary
-                    name={self.l10n.text("tracks-gain")}
-                    label={self.l10n.text("tracks-gain-label")}
-                    readout={Readout::Gain}
-                    value={gain::from_gain(track.gain, gain::FADER_STEPS) as i32}
-                    min={0}
-                    max={gain::FADER_MAX as i32}
-                    detent={gain::UNARY as i32}
-                    step={10}
-                    address={at(api::TrackControl::Gain)}
-                    onchange={presses.gain.clone()} />
-            </row>
+            <column class="tracks-buttons">{block_row([mute, solo, arm])}</column>
         }
     }
 
@@ -647,10 +623,7 @@ impl Tracks {
             .address(at(api::TrackControl::Arm), &self.global)
             .onclick(link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)));
 
-        let ongain = link.callback(move |knob: i32| {
-            let gain = gain::to_gain(knob.max(0) as u32, gain::FADER_STEPS);
-            Msg::SetGain(track_id, gain)
-        });
+        let ongain = self.lane_presses(ctx, track_id).gain.clone();
 
         html! {
             <ContextMenu
