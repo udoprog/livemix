@@ -4,7 +4,8 @@ use api::{
     ControlAddress, ControlStrip, Controller, ControllerId, DeskBus, DeskBusOutput, DeskBuses,
     DeskChain, DeskController, DeskControllers, DeskDca, DeskDirectOut, DeskFile, DeskImportMode,
     DeskLayouts, DeskLink, DeskMapping, DeskPlugin, DeskPort, DeskSection, DeskSend, DeskSettings,
-    DeskStrips, MidiBindingId, MidiMapping, RouteAddress, StripTemplateId, SurfaceId, TracksConfig,
+    DeskStrips, LAYOUT_VERSION, MidiBindingId, MidiMapping, RouteAddress, SURFACE_VERSION,
+    StoredLayout, StoredSurface, StripTemplateId, SurfaceId, TracksConfig,
 };
 
 use super::super::*;
@@ -62,6 +63,7 @@ struct Ids {
     dcas: HashMap<DcaId, DcaId>,
     plugins: HashMap<PluginId, PluginId>,
     controllers: HashMap<ControllerId, ControllerId>,
+    templates: HashMap<StripTemplateId, StripTemplateId>,
 }
 
 /// What the desk has, read once an import has made everything, so a route
@@ -75,6 +77,56 @@ struct Present {
 }
 
 impl Ids {
+    /// A strip's stored layout, borrowing the template the import made of the
+    /// one it named.
+    fn layout(&self, layout: &Option<Value>) -> Option<Value> {
+        let value = layout.as_ref()?;
+
+        let relinked = value
+            .decode::<StoredLayout>()
+            .filter(|stored| stored.version == LAYOUT_VERSION)
+            .and_then(|mut stored| {
+                let id = stored
+                    .template
+                    .as_deref()?
+                    .parse::<StripTemplateId>()
+                    .ok()?;
+                let id = self.templates.get(&id)?;
+                stored.template = Some(id.to_string());
+                api::value_of(&stored)
+            });
+
+        Some(relinked.unwrap_or_else(|| value.clone()))
+    }
+
+    /// A stored surface with each cell moved onto what was imported, and a
+    /// cell naming nothing there is now taken off. A surface stored at a
+    /// version this build does not know is left as it is.
+    fn surface(&self, value: &Value, present: &Present) -> Value {
+        let Some(mut stored) = value
+            .decode::<StoredSurface>()
+            .filter(|stored| stored.version == SURFACE_VERSION)
+        else {
+            return value.clone();
+        };
+
+        stored.cells.retain_mut(|cell| {
+            let Ok(address) = cell.address.parse::<ControlAddress>() else {
+                return true;
+            };
+
+            match self.control(address, present) {
+                Some(address) => {
+                    cell.address = address.to_string();
+                    true
+                }
+                None => false,
+            }
+        });
+
+        api::value_of(&stored).unwrap_or_else(|| value.clone())
+    }
+
     fn port(&self, id: PortId, present: &Present) -> Option<PortId> {
         let id = self.ports.get(&id).copied().unwrap_or(id);
         present.ports.contains_key(&id).then_some(id)
@@ -133,8 +185,9 @@ impl Ids {
         })
     }
 
-    /// The control a mapping moves, moved onto what was imported. Tracks and
-    /// the desk-wide controls are not in a desk file and stand as they are.
+    /// The control a mapping or a surface cell moves, moved onto what was
+    /// imported. Tracks and the desk-wide controls are not in a desk file and
+    /// stand as they are.
     fn control(&self, address: ControlAddress, present: &Present) -> Option<ControlAddress> {
         Some(match address {
             ControlAddress::Strip { strip, control } => ControlAddress::Strip {
@@ -224,6 +277,87 @@ impl Ids {
                     port: self.port(port, present)?,
                     from,
                     to,
+                },
+            },
+            ControlAddress::Route {
+                route:
+                    RouteAddress::Key {
+                        host,
+                        plugin,
+                        input,
+                        port,
+                        from,
+                        to,
+                    },
+            } => {
+                let host = self.host(host, present)?;
+
+                ControlAddress::Route {
+                    route: RouteAddress::Key {
+                        host,
+                        plugin: self.plugin(host, plugin, present)?,
+                        input,
+                        port: self.port(port, present)?,
+                        from,
+                        to,
+                    },
+                }
+            }
+            ControlAddress::Route {
+                route:
+                    RouteAddress::Tap {
+                        host,
+                        plugin,
+                        output,
+                        target,
+                        from,
+                        to,
+                    },
+            } => {
+                let host = self.host(host, present)?;
+
+                ControlAddress::Route {
+                    route: RouteAddress::Tap {
+                        host,
+                        plugin: self.plugin(host, plugin, present)?,
+                        output,
+                        target: self.tap(target, present)?,
+                        from,
+                        to,
+                    },
+                }
+            }
+            ControlAddress::Route {
+                route:
+                    RouteAddress::Chain {
+                        host,
+                        plugin,
+                        side,
+                        index,
+                        from,
+                        to,
+                    },
+            } => {
+                let host = self.host(host, present)?;
+
+                ControlAddress::Route {
+                    route: RouteAddress::Chain {
+                        host,
+                        plugin: self.plugin(host, plugin, present)?,
+                        side,
+                        index,
+                        from,
+                        to,
+                    },
+                }
+            }
+            ControlAddress::Route {
+                route: RouteAddress::Link { row, port, channel },
+            } => ControlAddress::Route {
+                route: RouteAddress::Link {
+                    row,
+                    port: self.port(port, present)?,
+                    channel,
                 },
             },
             other => other,
@@ -689,6 +823,12 @@ impl SharedState<'_> {
         let chosen = |section| sections.contains(&section) && file.holds(section);
         let mut ids = Ids::default();
 
+        if chosen(DeskSection::Layouts)
+            && let Some(layouts) = &file.layouts
+        {
+            desk.plan_templates(layouts, mode, &mut ids);
+        }
+
         if chosen(DeskSection::Controllers)
             && let Some(controllers) = &file.controllers
         {
@@ -729,7 +869,7 @@ impl SharedState<'_> {
         if chosen(DeskSection::Layouts)
             && let Some(layouts) = &file.layouts
         {
-            desk.import_layouts(session, layouts, mode);
+            desk.import_layouts(session, layouts, mode, &ids);
         }
 
         if chosen(DeskSection::Settings)
@@ -949,6 +1089,7 @@ impl SharedState<'_> {
                 });
 
                 apply_bus(bus, desk, name, order);
+                bus.layout = ids.layout(&desk.layout);
                 touched.push(id);
             }
         }
@@ -996,6 +1137,7 @@ impl SharedState<'_> {
                 });
 
                 apply_dca(dca, desk, name, order);
+                dca.layout = ids.layout(&desk.layout);
                 touched.push(id);
             }
         }
@@ -1124,6 +1266,7 @@ impl SharedState<'_> {
                 });
 
                 apply_port(port, desk, name, order);
+                port.layout = ids.layout(&desk.layout);
                 touched.push(id);
             }
         }
@@ -1464,17 +1607,40 @@ impl SharedState<'_> {
         }
     }
 
-    fn import_layouts(&self, session: Option<SessionId>, file: &DeskLayouts, mode: DeskImportMode) {
-        let held = self
-            .inner
-            .config
-            .lock()
-            .keys()
-            .filter_map(api::strip_template_of)
-            .collect::<HashSet<_>>();
+    /// Which templates an import makes under a fresh identifier: on Add, those
+    /// whose identifier the desk already uses. Decided before the strips come
+    /// in, so a strip borrowing one borrows the copy.
+    fn plan_templates(&self, file: &DeskLayouts, mode: DeskImportMode, ids: &mut Ids) {
+        if mode != DeskImportMode::Add {
+            return;
+        }
 
+        let config = self.inner.config.lock();
+
+        for &id in file.strip_layouts.keys() {
+            if config.contains_key(&api::strip_template_key(id)) {
+                ids.templates.insert(id, StripTemplateId::random());
+            }
+        }
+    }
+
+    fn import_layouts(
+        &self,
+        session: Option<SessionId>,
+        file: &DeskLayouts,
+        mode: DeskImportMode,
+        ids: &Ids,
+    ) {
         if mode == DeskImportMode::Replace {
-            for &id in &held {
+            let held = self
+                .inner
+                .config
+                .lock()
+                .keys()
+                .filter_map(api::strip_template_of)
+                .collect::<Vec<_>>();
+
+            for id in held {
                 if !file.strip_layouts.contains_key(&id) {
                     self.remove_config(api::strip_template_key(id));
                 }
@@ -1482,11 +1648,7 @@ impl SharedState<'_> {
         }
 
         for (&id, value) in &file.strip_layouts {
-            let id = match mode {
-                DeskImportMode::Add if held.contains(&id) => StripTemplateId::random(),
-                _ => id,
-            };
-
+            let id = ids.templates.get(&id).copied().unwrap_or(id);
             self.set_config(api::strip_template_key(id), value.clone());
         }
 
@@ -1515,13 +1677,15 @@ impl SharedState<'_> {
             }
         }
 
+        let present = self.present();
+
         for (&id, value) in &file.surfaces {
             let id = match mode {
                 DeskImportMode::Add if held.contains(&id) => SurfaceId::random(),
                 _ => id,
             };
 
-            self.set_session_setting(session, api::surface_key(id), value.clone());
+            self.set_session_setting(session, api::surface_key(id), ids.surface(value, &present));
         }
     }
 
@@ -1615,7 +1779,8 @@ mod tests {
 
     use api::{
         ControlAddress, ControlStrip, Controller, ControllerId, DeskFile, DeskImportMode,
-        DeskSection, MidiBindingId, MidiMapping, MidiMode, StripControl, StripTemplateId,
+        DeskSection, LAYOUT_VERSION, MidiBindingId, MidiMapping, MidiMode, RouteAddress,
+        SURFACE_VERSION, StoredCell, StoredLayout, StoredSurface, StripControl, StripTemplateId,
         SurfaceId, Takeover, Trigger,
     };
 
@@ -1944,6 +2109,156 @@ mod tests {
                         control: StripControl::Gain,
                     }
         }));
+    }
+
+    /// **Adding points what the layouts name at the copies**: a strip borrows
+    /// the copy of its template, a surface's cells move the copies and lose a
+    /// cell naming nothing, and a mapping onto a plugin key follows the copies
+    /// of the plugin and the strip it listens to.
+    #[test]
+    fn adding_points_layouts_surfaces_and_key_mappings_at_the_copies() {
+        let shared = furnished();
+        let state = shared.shared();
+
+        let ch1 = port_named(&state, "Ch 1");
+        let ch2 = port_named(&state, "Ch 2");
+        let template = StripTemplateId::new(0x3a);
+        let surface = SurfaceId::new(0x4a);
+        let host = ChainHost::Port { id: ch1 };
+        let plugin = state.plugins().lock()[&host][0].id;
+
+        let key = |host, plugin, port| ControlAddress::Route {
+            route: RouteAddress::Key {
+                host,
+                plugin,
+                input: 1,
+                port,
+                from: None,
+                to: None,
+            },
+        };
+
+        let gain = |port| ControlAddress::Strip {
+            strip: ControlStrip::Port {
+                direction: Direction::Input,
+                port,
+            },
+            control: StripControl::Gain,
+        };
+
+        let cell = |address: ControlAddress, col| StoredCell {
+            address: address.to_string(),
+            col,
+            row: 0,
+            w: 1,
+            h: 1,
+            widget: None,
+        };
+
+        state.ports().lock().get_mut(&ch1).unwrap().layout = api::value_of(&StoredLayout {
+            version: LAYOUT_VERSION,
+            template: Some(template.to_string()),
+            rows: Vec::new(),
+        });
+
+        state.set_session_setting(
+            SessionId::DEFAULT,
+            api::surface_key(surface),
+            api::value_of(&StoredSurface {
+                version: SURFACE_VERSION,
+                name: String::from("Desk"),
+                color: api::Color::default(),
+                columns: 8,
+                rows: 4,
+                cells: vec![
+                    cell(gain(ch1), 0),
+                    cell(key(host, plugin, ch2), 1),
+                    cell(gain(PortId::new(0x7777)), 2),
+                ],
+            })
+            .unwrap(),
+        );
+
+        state.set_config(
+            MidiMapping::key(MidiBindingId::new(0x2c)),
+            MidiMapping {
+                controller: ControllerId::new(0x1c),
+                control: key(host, plugin, ch2),
+                trigger: Trigger::default(),
+                mode: MidiMode::Absolute,
+                takeover: Takeover::default(),
+                range: None,
+                enabled: true,
+            }
+            .encode()
+            .unwrap(),
+        );
+
+        let file = state.export_desk(SESSION, &DeskSection::ALL);
+        state.import_desk(SESSION, &file, &DeskSection::ALL, DeskImportMode::Add);
+
+        let new_ch1 = port_named(&state, "Ch 1 2");
+        let new_ch2 = port_named(&state, "Ch 2 2");
+        let new_host = ChainHost::Port { id: new_ch1 };
+        let new_plugin = state.plugins().lock()[&new_host][0].id;
+
+        let layouts = state
+            .export_desk(SESSION, &[DeskSection::Layouts])
+            .layouts
+            .unwrap();
+
+        let copy = *layouts
+            .strip_layouts
+            .keys()
+            .find(|&&id| id != template)
+            .expect("the template was copied");
+
+        let borrowed = state.ports().lock()[&new_ch1]
+            .layout
+            .as_ref()
+            .and_then(|value| value.decode::<StoredLayout>())
+            .and_then(|stored| stored.template);
+        assert_eq!(
+            borrowed,
+            Some(copy.to_string()),
+            "the copy borrows the copy"
+        );
+
+        let original = state.ports().lock()[&ch1]
+            .layout
+            .as_ref()
+            .and_then(|value| value.decode::<StoredLayout>())
+            .and_then(|stored| stored.template);
+        assert_eq!(original, Some(template.to_string()));
+
+        let (_, added) = layouts
+            .surfaces
+            .iter()
+            .find(|&(&id, _)| id != surface)
+            .expect("the surface was copied");
+        let cells = added
+            .decode::<StoredSurface>()
+            .unwrap()
+            .cells
+            .into_iter()
+            .map(|cell| cell.address)
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            cells,
+            [
+                gain(new_ch1).to_string(),
+                key(new_host, new_plugin, new_ch2).to_string(),
+            ]
+        );
+
+        assert!(
+            state
+                .midi_mappings()
+                .iter()
+                .any(|(_, mapping)| mapping.control == key(new_host, new_plugin, new_ch2)),
+            "the key mapping follows the copies"
+        );
     }
 
     fn port_named_in(ports: &HashMap<PortId, Port>, name: &str) -> PortId {

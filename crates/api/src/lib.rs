@@ -99,6 +99,12 @@ pub use midi::{Grip, MidiMode, MidiRange, Takeover, binding as midi_binding};
 mod controller;
 pub use self::controller::{Controller, MidiProtocol};
 
+mod layouts;
+pub use self::layouts::{
+    LAYOUT_VERSION, SURFACE_COLUMNS, SURFACE_ROWS, SURFACE_VERSION, StoredCell, StoredLayout,
+    StoredRow, StoredSurface, StoredTemplate,
+};
+
 mod desk_file;
 pub use self::desk_file::{
     DESK_FILE_FORMAT, DESK_FILE_VERSION, DeskBus, DeskBusOutput, DeskBuses, DeskChain,

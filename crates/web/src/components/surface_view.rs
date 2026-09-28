@@ -3,25 +3,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use api::ValueExt;
-use musli::{Decode, Encode};
+use api::{SURFACE_VERSION, StoredCell, StoredSurface, ValueExt};
 use yew::prelude::*;
 
 use crate::components::{ControlAddress, ControlAddressExt, Widget};
 use crate::l10n::L10n;
-use crate::stored::is_default;
-
-/// A stored surface read at a version this build does not know reads as no
-/// surface at all rather than as a half-read one; see [`SurfaceConfigs::decode`].
-const SURFACE_VERSION: u32 = 2;
 
 /// How many columns a surface has until somebody says otherwise.
-pub(crate) const DEFAULT_COLUMNS: usize = 8;
+pub(crate) const DEFAULT_COLUMNS: usize = api::SURFACE_COLUMNS;
 
 /// How many rows a surface reads in until somebody says otherwise. Four, so an
 /// empty surface is a grid to drop into rather than a line, and so a fader has
 /// somewhere to be two or three squares tall against the knobs beside it.
-pub(crate) const DEFAULT_ROWS: usize = 4;
+pub(crate) const DEFAULT_ROWS: usize = api::SURFACE_ROWS;
 
 /// The widest and tallest a single cell may be, which is also as wide as a
 /// surface may be. A bound rather than a taste: the geometry is stored, and a
@@ -328,63 +322,6 @@ impl SurfaceConfig {
                 .collect(),
         }
     }
-}
-
-fn default_columns() -> usize {
-    DEFAULT_COLUMNS
-}
-
-fn is_default_columns(columns: &usize) -> bool {
-    *columns == DEFAULT_COLUMNS
-}
-
-fn default_rows() -> usize {
-    DEFAULT_ROWS
-}
-
-fn is_default_rows(rows: &usize) -> bool {
-    *rows == DEFAULT_ROWS
-}
-
-fn one() -> usize {
-    1
-}
-
-fn is_one(value: &usize) -> bool {
-    *value == 1
-}
-
-/// One surface, as it is stored.
-#[derive(Debug, Encode, Decode)]
-#[musli(Text, name_all = "kebab-case")]
-struct StoredSurface {
-    version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
-    name: String,
-    #[musli(default, skip_encoding_if = is_default)]
-    color: api::Color,
-    #[musli(default = default_columns, skip_encoding_if = is_default_columns)]
-    columns: usize,
-    #[musli(default = default_rows, skip_encoding_if = is_default_rows)]
-    rows: usize,
-    #[musli(default, skip_encoding_if = is_default)]
-    cells: Vec<StoredCell>,
-}
-
-#[derive(Debug, PartialEq, Encode, Decode)]
-#[musli(Text, name_all = "kebab-case")]
-struct StoredCell {
-    address: String,
-    #[musli(default, skip_encoding_if = is_default)]
-    col: usize,
-    #[musli(default, skip_encoding_if = is_default)]
-    row: usize,
-    #[musli(default = one, skip_encoding_if = is_one)]
-    w: usize,
-    #[musli(default = one, skip_encoding_if = is_one)]
-    h: usize,
-    #[musli(default, skip_encoding_if = is_default)]
-    widget: Option<String>,
 }
 
 /// Every control surface the session has.

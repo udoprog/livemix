@@ -4,16 +4,8 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use api::{StripTemplateId, ValueExt};
-use musli::{Decode, Encode};
+use api::{LAYOUT_VERSION, StoredLayout, StoredRow, StoredTemplate, StripTemplateId, ValueExt};
 use yew::prelude::*;
-
-use crate::stored::is_default;
-
-/// A stored layout read at a version this build does not know reads as no
-/// layout at all rather than as a half-read one, the way a surface does; see
-/// [`StripLayoutConfig::decode`].
-const LAYOUT_VERSION: u32 = 1;
 
 /// As many rows and as many columns in one row as a strip is drawable at. A
 /// bound rather than a taste: the geometry is stored, and a row arriving with a
@@ -476,37 +468,6 @@ impl StripTemplates {
             templates: rows.into_iter().collect(),
         }
     }
-}
-
-/// One strip's layout, as its keyed row holds it.
-#[derive(Debug, Encode, Decode)]
-#[musli(Text, name_all = "kebab-case")]
-struct StoredLayout {
-    version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
-    template: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
-    rows: Vec<StoredRow>,
-}
-
-/// One template, as its own global row holds it.
-#[derive(Debug, Encode, Decode)]
-#[musli(Text, name_all = "kebab-case")]
-struct StoredTemplate {
-    version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
-    name: String,
-    #[musli(default, skip_encoding_if = is_default)]
-    rows: Vec<StoredRow>,
-}
-
-/// A cell holding nothing is written as the empty name, so a row keeps its
-/// shape: the columns either side of a gap are where somebody put them.
-#[derive(Debug, PartialEq, Encode, Decode)]
-#[musli(Text, name_all = "kebab-case")]
-struct StoredRow {
-    #[musli(default, skip_encoding_if = is_default)]
-    cells: Vec<String>,
 }
 
 /// The templates as everyone else sees them: every stored template, and the one
