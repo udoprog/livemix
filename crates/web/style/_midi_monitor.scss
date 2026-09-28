@@ -1,3 +1,4 @@
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -232,52 +233,65 @@
     white-space: nowrap;
 }
 
-.midi-mapping {
+.midi-cell {
+    gap: $padding-lg;
+}
+
+.midi-subject {
     display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: $text-gap-sm;
+    flex: 1 1 auto;
+    align-items: baseline;
+    gap: $padding-lg;
     min-width: 0;
 }
 
 .midi-subject-name {
-    min-width: 0;
+    flex: none;
+    max-width: 50%;
     @include truncate;
-    color: $heading-color;
+    font-weight: 500;
+}
+
+.midi-detail {
+    display: flex;
+    align-items: center;
+    gap: $padding;
+    min-width: 0;
+    color: theme.sink($text-color, 15%);
+    font-size: $font-size-menu;
+    white-space: nowrap;
 }
 
 .midi-subject-address {
     min-width: 0;
     @include truncate;
-    color: $hint-color;
-    font-family: $monospace-font;
-    font-size: $font-size-detail;
 }
 
+.midi-listens,
 .midi-reading {
-    white-space: nowrap;
+    flex: none;
+    display: flex;
+    gap: $padding-sm;
+
+    &::before {
+        content: '\00b7';
+        margin-inline-end: $padding;
+    }
+}
+
+.btn.quiet.midi-deaf {
+    min-height: 0;
+    padding: 0;
 }
 
 .midi-narrowed {
     color: $primary-color;
-    font-size: $font-size-detail;
 }
 
-.midi-switch {
-    @include center;
+.joined-cell.midi-switch {
+    flex: none;
 }
 
-.midi-row[data-enabled='false'] > .entity-name,
-.midi-row[data-enabled='false'] > .midi-hit,
-.midi-row[data-enabled='false'] > .entity-cell {
-    opacity: 0.5;
-}
-
-.midi-listens {
-    min-width: 0;
-    overflow: hidden;
-    color: $hint-color;
-    font-size: $font-size-detail;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+.midi-subject-name.off {
+    color: theme.sink($text-color, 30%);
 }

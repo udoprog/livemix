@@ -55,10 +55,6 @@
     display: none;
 }
 
-.entity-row-metered {
-    row-gap: 0;
-}
-
 .entity-row-reorder {
     &.dragging {
         @include carried;
@@ -110,16 +106,31 @@
 
 .entity-heading.midi-group {
     display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: $text-gap-xs;
-    font-size: $text-base;
-    color: var(--port-color, #{$heading-color});
+    flex-direction: row;
+    align-items: center;
+    gap: $padding;
+    padding-block: $padding-lg $padding-sm;
+    padding-inline: $padding-xs;
+
+    &:not(:first-child) {
+        margin-top: $padding;
+        border-top: $ring-width solid $border-color;
+    }
+}
+
+.midi-group-dot {
+    flex: none;
+    background: var(--port-color, #{$hint-color});
+
+    @include dot($dot-size);
 }
 
 .controller-meters.stacked {
+    flex: none;
     flex-direction: column;
     align-items: stretch;
+    width: 6rem;
+    margin-inline-start: auto;
 
     > line-meter {
         width: auto;
@@ -127,20 +138,32 @@
 }
 
 .midi-group-name {
-    align-self: flex-start;
-    max-width: 100%;
     min-width: 0;
     @include truncate;
 }
 
-.entity-table.controllers-list {
+toggle.controller-name-press.midi-group-name {
+    @include section-label;
+
+    padding: 0;
+    background: none;
+    box-shadow: none;
+
+    &:hover,
+    &.active {
+        background: none;
+        color: $text-color;
+    }
+}
+
+.entity-table.joined-list {
     display: flex;
     flex-direction: column;
     align-items: stretch;
     gap: $padding-xs;
 }
 
-.entity-row.controller-row {
+.entity-row.joined-row {
     display: flex;
     align-items: stretch;
     gap: $padding-xs;
@@ -157,7 +180,7 @@
     @include segmented;
 }
 
-.controller-grip {
+.joined-grip {
     @include row-action;
 
     width: 22px;
@@ -178,7 +201,7 @@
     }
 }
 
-.controller-cell {
+.joined-cell {
     display: flex;
     flex: 1 1 auto;
     align-items: center;
@@ -187,9 +210,17 @@
     min-height: $soft-control-height;
     padding: 0 $padding;
     border-radius: $border-radius-lg;
+    background: $raised-color;
+    font-size: $font-size-form;
+
+    &:hover {
+        background: $raised-high-color;
+    }
+}
+
+.joined-cell.coloured {
     background: port-wash($port-tint, $raised-color);
     color: theme.lift(var(--port-color, currentColor), 35%);
-    font-size: $font-size-form;
 
     &:hover,
     &:has(> .controller-cell-name.active) {
@@ -229,9 +260,10 @@ toggle.controller-name-press.controller-cell-name {
     white-space: nowrap;
 }
 
-.btn.controller-action {
+.btn.joined-press {
     flex: none;
     width: $soft-control-height;
+    height: auto;
     min-height: $soft-control-height;
     padding: 0;
     justify-content: center;
@@ -244,7 +276,7 @@ toggle.controller-name-press.controller-cell-name {
     }
 }
 
-.btn.controller-action.controller-remove {
+.btn.joined-press.joined-press-danger {
     &:hover {
         background: theme.alpha($danger-color, 18%);
     }
@@ -349,9 +381,9 @@ toggle.controller-name-press.controller-cell-name {
 }
 
 .midi-hit {
-    grid-column: 1 / -1;
     display: block;
-    margin-bottom: $padding-sm;
+    flex: none;
+    width: 6rem;
     border-radius: $meter-width;
     background: $sunken-deep-color;
     overflow: hidden;

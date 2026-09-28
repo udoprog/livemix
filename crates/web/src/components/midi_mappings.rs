@@ -373,6 +373,7 @@ impl Component for MidiMappings {
                     })}
                     title={self.l10n.text("controller-menu-open")}
                 >
+                    <span class="midi-group-dot" aria-hidden="true" />
                     <controllers::ControllerName
                         {controller}
                         class="midi-group-name"
@@ -426,95 +427,95 @@ impl Component for MidiMappings {
 
             html! {
                 <div
-                    class="entity-row entity-row-metered midi-row"
+                    class="entity-row joined-row"
                     key={id.to_string()}
                     data-test="midi-row"
                     data-touched={touched.is_some().to_string()}
                     data-enabled={enabled.to_string()}
                 >
-                    <column class="entity-name gap-none">
-                        <span class="midi-subject-name" data-test="midi-control">{control}</span>
-                        <span
-                            class="midi-subject-address"
-                            data-test="midi-address"
-                            title={address.to_string()}
-                        >
-                            {address.to_string()}
-                        </span>
-                    </column>
+                    <span class="joined-cell midi-cell">
+                        <span class="midi-subject">
+                            <span class={classes!("midi-subject-name", (!enabled).then_some("off"))} data-test="midi-control">{control}</span>
+                            <span class="midi-detail">
+                                <span
+                                    class="midi-subject-address"
+                                    data-test="midi-address"
+                                    title={address.to_string()}
+                                >
+                                    {address.to_string()}
+                                </span>
 
-                    <div class="entity-cell midi-mapping">
-                        if let Some(why) = self.deaf(&mapping) {
-                            <button
-                                type="button"
-                                class="btn"
-                                data-test="midi-deaf"
-                                title={self.l10n.text(why)}
-                                onclick={link.callback(move |_: MouseEvent| match unchosen {
-                                    true => Msg::Configure(id),
-                                    false => Msg::ShowController,
-                                })}
-                            >
-                                <icon name="exclamation-triangle" class="danger" />
-                            </button>
-                        }
+                                if let Some(why) = self.deaf(&mapping) {
+                                    <button
+                                        type="button"
+                                        class="btn quiet midi-deaf"
+                                        data-test="midi-deaf"
+                                        title={self.l10n.text(why)}
+                                        onclick={link.callback(move |_: MouseEvent| match unchosen {
+                                            true => Msg::Configure(id),
+                                            false => Msg::ShowController,
+                                        })}
+                                    >
+                                        <icon name="exclamation-triangle" class="danger" />
+                                    </button>
+                                }
 
-                        <span class="midi-listens" data-test="midi-listens">
-                            {reads_as(&self.l10n, mapping.trigger)}
-                        </span>
-                    </div>
+                                <span class="midi-listens" data-test="midi-listens">
+                                    {reads_as(&self.l10n, mapping.trigger)}
+                                </span>
 
-                    <column class="entity-cell midi-reading gap-none" data-test="midi-reading">
-                        <span>{self.l10n.text(mode_key(mapping.mode))}</span>
+                                <span class="midi-reading" data-test="midi-reading">
+                                    <span>{self.l10n.text(mode_key(mapping.mode))}</span>
 
-                        if let Some(range) = mapping.range {
-                            <span
-                                class="midi-narrowed"
-                                data-test="midi-narrowed"
-                                title={self.l10n.text("midi-narrowed-hint")}
-                            >
-                                {self.l10n.msg("midi-narrowed", &args([
-                                    ("low", range.low.to_string()),
-                                    ("high", range.high.to_string()),
-                                ]))}
+                                    if let Some(range) = mapping.range {
+                                        <span
+                                            class="midi-narrowed"
+                                            data-test="midi-narrowed"
+                                            title={self.l10n.text("midi-narrowed-hint")}
+                                        >
+                                            {self.l10n.msg("midi-narrowed", &args([
+                                                ("low", range.low.to_string()),
+                                                ("high", range.high.to_string()),
+                                            ]))}
+                                        </span>
+                                    }
+                                </span>
                             </span>
-                        }
-                    </column>
+                        </span>
 
-                    <div class="entity-cell midi-switch">
+                        <span class="midi-hit" data-test="midi-hit">
+                            <LineMeter level={touched.unwrap_or(0.0)} midi=true />
+                        </span>
+                    </span>
+
+                    <span class="joined-cell midi-switch">
                         <Switch
                             on={enabled}
                             test="midi-enabled"
                             title={self.l10n.text("midi-enabled-hint")}
                             onchange={link.callback(move |on| Msg::SetEnabled(id, on))} />
-                    </div>
-
-                    <div class="actions entity-actions">
-                        <button
-                            type="button"
-                            class="entity-action entity-action-primary"
-                            title={self.l10n.text("midi-configure-hint")}
-                            data-test="midi-configure"
-                            onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
-                        >
-                            <icon name="cog-6-tooth" />
-                        </button>
-
-                        <button
-                            ref={armed.then(|| self.clear_anchor.clone()).unwrap_or_default()}
-                            type="button"
-                            class="entity-action"
-                            title={self.l10n.text("midi-clear-hint")}
-                            data-test="midi-clear"
-                            onclick={link.callback(move |_: MouseEvent| Msg::ArmClear(Some(id)))}
-                        >
-                            <icon name="trash" />
-                        </button>
-                    </div>
-
-                    <span class="midi-hit" data-test="midi-hit">
-                        <LineMeter level={touched.unwrap_or(0.0)} midi=true />
                     </span>
+
+                    <button
+                        type="button"
+                        class="btn joined-press"
+                        title={self.l10n.text("midi-configure-hint")}
+                        data-test="midi-configure"
+                        onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
+                    >
+                        <icon name="cog-6-tooth" />
+                    </button>
+
+                    <button
+                        ref={armed.then(|| self.clear_anchor.clone()).unwrap_or_default()}
+                        type="button"
+                        class="btn joined-press joined-press-danger"
+                        title={self.l10n.text("midi-clear-hint")}
+                        data-test="midi-clear"
+                        onclick={link.callback(move |_: MouseEvent| Msg::ArmClear(Some(id)))}
+                    >
+                        <icon name="trash" class="danger" />
+                    </button>
 
                     {confirm}
                 </div>
@@ -596,7 +597,7 @@ impl Component for MidiMappings {
 
                 <EntityTable
                     test="midi-table"
-                    columns="minmax(0, 1.2fr) minmax(0, 1fr) auto auto auto"
+                    class="joined-list"
                     empty={empty.then(|| self.l10n.text("midi-mappings-empty"))}
                     onadd={link.callback(|_: MouseEvent| Msg::Add)}
                     add_test="midi-add"

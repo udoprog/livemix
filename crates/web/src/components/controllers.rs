@@ -647,7 +647,7 @@ impl Component for Controllers {
                 }))}
                 <EntityTable
                     test="controllers-table"
-                    class="controllers-list"
+                    class="joined-list"
                     columns="auto auto minmax(6em, 1fr) auto auto"
                     empty={rows.is_empty().then(|| self.l10n.text("controllers-none"))}
                     empty_test="controllers-none"
@@ -721,7 +721,7 @@ impl Controllers {
         Some(html! {
             <button
                 type="button"
-                class="btn controller-action"
+                class="btn joined-press"
                 data-test={test}
                 title={self.l10n.text(title)}
                 onclick={Callback::from(move |_: MouseEvent| {
@@ -775,7 +775,7 @@ impl Controllers {
                 class={classes!(
                     "entity-row",
                     "entity-row-reorder",
-                    "controller-row",
+                    "joined-row",
                     carried.then_some("dragging"),
                     landing.then_some("drop-target"),
                 )}
@@ -803,7 +803,7 @@ impl Controllers {
                 })}
             >
                 <span
-                    class="controller-grip"
+                    class="joined-grip"
                     data-test="controller-grip"
                     draggable="true"
                     aria-hidden="true"
@@ -820,7 +820,7 @@ impl Controllers {
                 >
                     <icon name="bars-3" />
                 </span>
-                <span class="controller-cell">
+                <span class="joined-cell coloured">
                     <span class="controller-dot" aria-hidden="true" />
                     <ControllerName
                         controller={id}
@@ -856,7 +856,7 @@ impl Controllers {
                 }
                 <button
                     type="button"
-                    class="btn controller-action"
+                    class="btn joined-press"
                     data-test="controller-mappings"
                     title={self.l10n.text("controllers-mappings-hint")}
                     onclick={
@@ -871,7 +871,7 @@ impl Controllers {
                 </button>
                 <button
                     type="button"
-                    class="btn controller-action"
+                    class="btn joined-press"
                     data-test="controller-config"
                     title={self.l10n.text("controllers-config-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
@@ -881,7 +881,7 @@ impl Controllers {
                 <button
                     ref={anchor}
                     type="button"
-                    class="btn controller-action controller-remove"
+                    class="btn joined-press joined-press-danger"
                     data-test="controller-remove"
                     title={self.l10n.text("controllers-remove-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}
