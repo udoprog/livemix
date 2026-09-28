@@ -9,7 +9,9 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::clock::span_ms;
-use crate::components::{ConfigTarget, EntityTable, Number, NumberField, Switch, form};
+use crate::components::{
+    ConfigTarget, EntityTable, InlineToggle, Number, NumberField, Switch, form,
+};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
@@ -24,6 +26,7 @@ pub(crate) struct Strip {
     order: u32,
     output_delay: u32,
     report_latency: Option<bool>,
+    auto_output_delay: bool,
 }
 
 impl Strip {
@@ -36,6 +39,7 @@ impl Strip {
             order: port.order,
             output_delay: port.output_delay,
             report_latency: port.report_latency,
+            auto_output_delay: port.auto_output_delay,
         }
     }
 
@@ -101,6 +105,7 @@ pub(crate) enum Msg {
     SetDelay(PortId, u32),
     SetDevice(String, bool),
     SetHighest(bool),
+    SetAutoDelay(Vec<PortId>, bool),
 }
 
 #[derive(Properties, PartialEq)]
@@ -168,6 +173,16 @@ impl Component for LatencyList {
                 let mut config = self.latency_config();
                 config.set_included(&device, included);
                 self.store_latency_config(config);
+                false
+            }
+            Msg::SetAutoDelay(ports, enabled) => {
+                for port in ports {
+                    self.global.set_port_config(
+                        port,
+                        api::ConfigField::AutoOutputDelay.key(),
+                        api::Value::from(enabled),
+                    );
+                }
                 false
             }
             Msg::SetHighest(highest) => {
@@ -280,13 +295,19 @@ impl LatencyList {
         for port in ports {
             if let Some(latency) = self.global.port_latency(port.id) {
                 for device in latency.devices {
-                    devices.insert(device.name.clone(), device);
+                    let entry = devices
+                        .entry(device.name.clone())
+                        .or_insert_with(|| (device, Vec::new()));
+                    entry.1.push(port);
                 }
             }
         }
         let config = self.latency_config();
         let empty = devices.is_empty();
-        let rows = devices.into_values().map(|device| {
+        let rows = devices.into_values().map(|(device, outputs)| {
+            let delayed = outputs.iter().all(|port| port.auto_output_delay);
+            let output_ids = outputs.iter().map(|port| port.id).collect::<Vec<_>>();
+            let delay_hint = self.l10n.msg("latency-device-auto-hint", &args([("device", device.description.clone())]));
             let on = config.includes(&device.name);
             let name = device.name.clone();
             let reading = device.latency.as_ref().map(|span|
@@ -307,6 +328,10 @@ impl LatencyList {
                             title={self.l10n.msg("latency-device-use", &args([("device", device.description)]))}
                             onchange={ctx.link().callback(move |on| Msg::SetDevice(name.clone(), on))} />
                     </span>
+                    <InlineToggle class="btn joined-press" pressed={delayed} title={delay_hint}
+                        test="latency-device-auto-delay" onclick={ctx.link().callback(move |_: MouseEvent| Msg::SetAutoDelay(output_ids.clone(), !delayed))}>
+                        <icon name="clock" />
+                    </InlineToggle>
                 </div>
             }
         });
@@ -336,6 +361,20 @@ impl LatencyList {
             .text(policy_key(port.report_latency, ctx.props().compensates));
         let device = self.device(id);
         let told = self.told(port);
+        let auto = port.auto_output_delay;
+        let reading = self.global.port_latency(id);
+        let available = reading
+            .as_ref()
+            .is_some_and(|reading| reading.automatic_delay_available);
+        let total_ms = port.output_delay as f32
+            + reading
+                .as_ref()
+                .map_or(0.0, |reading| reading.automatic_delay_ms);
+        let auto_hint = self.l10n.text(if available {
+            "latency-auto-delay-hint"
+        } else {
+            "latency-auto-delay-unavailable"
+        });
 
         html! {
             <div
@@ -356,6 +395,9 @@ impl LatencyList {
                     </span>
                 </span>
                 <span class="joined-cell latency-delay" title={self.l10n.text("config-output-delay")}>
+                    if auto {
+                        <span data-test="latency-auto-delay-value" title={auto_hint.clone()}>{self.l10n.msg("latency-auto-delay-value", &args([("time", format!("{total_ms:.2}"))]))}</span>
+                    } else {
                     <NumberField<u32>
                         number={
                             Number::new(Some(port.output_delay), 0, api::MAX_OUTPUT_DELAY_MS)
@@ -365,7 +407,9 @@ impl LatencyList {
                         }
                         on_commit={link.callback(move |ms| Msg::SetDelay(id, ms))}
                     />
+                    }
                 </span>
+
                 <button
                     ref={anchor}
                     type="button"

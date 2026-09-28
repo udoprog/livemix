@@ -6104,6 +6104,7 @@ mod tests {
                     output_gain: crate::DEFAULT_OUTPUT_GAIN,
                     output_delay: 0,
                     report_latency: None,
+                    auto_output_delay: false,
                     polarity: Default::default(),
                     balance: 0.0,
                     mute: false,

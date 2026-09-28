@@ -184,6 +184,7 @@ pub(crate) struct OutputPort {
     /// Whether this port hands its device's latency back upstream, where it
     /// overrides the desk's latency compensation.
     pub(crate) report_latency: Option<bool>,
+    pub(crate) auto_output_delay: bool,
     pub(crate) balance: Balance,
     pub(crate) analysis: Analysis,
     pub(crate) inserts: Inserts,
@@ -215,6 +216,7 @@ impl OutputPort {
         self.output_gain = Trim::default();
         self.delay = OutputDelay::default();
         self.report_latency = None;
+        self.auto_output_delay = false;
         self.balance = Balance::default();
         self.analysis.clear();
         self.inserts.clear();
@@ -234,6 +236,7 @@ impl OutputPort {
 #[derive(Default)]
 pub(crate) struct OutputDelay {
     ms: u32,
+    automatic_ms: f32,
     lines: Vec<Delay>,
 }
 
@@ -242,7 +245,7 @@ impl OutputDelay {
     pub(crate) fn configure(&mut self, ms: u32, channels: usize) {
         self.ms = ms;
 
-        if ms == 0 && self.lines.is_empty() {
+        if ms == 0 && self.automatic_ms == 0.0 && self.lines.is_empty() {
             return;
         }
 
@@ -254,7 +257,24 @@ impl OutputDelay {
         }
     }
 
-    /// How long the feed is held back, in milliseconds.
+    pub(crate) fn set_automatic(&mut self, ms: f32, channels: usize) {
+        self.automatic_ms = if ms.is_finite() {
+            ms.clamp(0.0, api::MAX_OUTPUT_DELAY_MS as f32 - self.ms as f32)
+        } else {
+            0.0
+        };
+        self.configure(self.ms, channels);
+    }
+
+    pub(crate) fn automatic_ms(&self) -> f32 {
+        self.automatic_ms
+    }
+
+    pub(crate) fn total_ms(&self) -> f32 {
+        self.ms as f32 + self.automatic_ms
+    }
+
+    /// How long the feed is held back manually, in milliseconds.
     #[inline]
     pub(crate) fn ms(&self) -> u32 {
         self.ms
@@ -268,11 +288,12 @@ impl OutputDelay {
 
     /// Hold one channel's block back.
     pub(crate) fn apply(&mut self, channel: usize, block: &mut [f32], rate: f32) {
+        let total_ms = self.total_ms();
         let Some(line) = self.lines.get_mut(channel) else {
             return;
         };
 
-        let samples = delay_line::delay_samples(self.ms as f32, rate, line.longest());
+        let samples = delay_line::delay_samples(total_ms, rate, line.longest());
         line.retarget(samples, rate);
 
         for sample in block {

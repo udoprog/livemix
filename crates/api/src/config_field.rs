@@ -59,6 +59,7 @@ fields! {
     Trim = "trim",
     OutputGain = "output-gain",
     OutputDelay = "output-delay",
+    AutoOutputDelay = "auto-output-delay",
     ReportLatency = "report-latency",
     Polarity = "polarity",
     Mute = "mute",
@@ -224,7 +225,7 @@ impl ConfigField {
 
     /// Everything one port keeps in `port_config`, which is everything about it
     /// except which side of the graph it is on.
-    pub const PORT_ROW: [ConfigField; 25] = [
+    pub const PORT_ROW: [ConfigField; 26] = [
         ConfigField::Width,
         ConfigField::StripLayout,
         ConfigField::Controller,
@@ -249,6 +250,7 @@ impl ConfigField {
         ConfigField::Meter,
         ConfigField::Monitor,
         ConfigField::OutputDelay,
+        ConfigField::AutoOutputDelay,
         ConfigField::ReportLatency,
     ];
 

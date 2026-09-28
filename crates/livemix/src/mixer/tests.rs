@@ -2441,6 +2441,54 @@ fn an_output_delay_holds_back_the_device_feed_and_not_the_meter() {
     );
 }
 
+#[test]
+fn automatic_output_delay_uses_the_existing_audio_delay_and_leaves_other_outputs_alone() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .direct(0, 0)
+        .direct(0, 1)
+        .build();
+    rig.feed(0, &[0.5; 64]);
+    settle(&mut rig);
+    rig.set_automatic_output_delay(0, 1.0);
+    rig.cycle().unwrap();
+    assert_eq!(&rig.published(0, 0)[..48], &[0.0; 48]);
+    assert_eq!(&rig.published(0, 0)[48..], &[0.5; 16]);
+    assert_eq!(rig.published(1, 0), &[0.5; 64]);
+
+    rig.set_output_delay(0, 1);
+    rig.set_automatic_output_delay(0, 0.5);
+    settle(&mut rig);
+    rig.feed(0, &[0.0; 64]);
+    settle(&mut rig);
+    let mut impulse = [0.0; 64];
+    impulse[0] = 1.0;
+    rig.feed(0, &impulse);
+    rig.cycle().unwrap();
+    assert_eq!(rig.published(0, 0), &[0.0; 64]);
+    assert_eq!(rig.published(1, 0)[0], 1.0);
+    rig.feed(0, &[0.0; 64]);
+    rig.cycle().unwrap();
+    assert_eq!(
+        rig.published(0, 0)[8],
+        1.0,
+        "72 samples = 1 ms manual + 0.5 ms automatic"
+    );
+
+    rig.set_automatic_output_delay(0, 0.0);
+    settle(&mut rig);
+    rig.feed(0, &impulse);
+    rig.cycle().unwrap();
+    assert_eq!(
+        rig.published(0, 0)[48],
+        1.0,
+        "turning off automatic restores 1 ms manual"
+    );
+}
+
 /// **The latency pass sees an input wherever it is heard**: straight out of a
 /// direct out, through a bus, and nowhere it is not routed.
 #[test]

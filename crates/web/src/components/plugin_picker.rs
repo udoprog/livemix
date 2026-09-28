@@ -223,6 +223,7 @@ mod tests {
                 output_gain: 1.0,
                 output_delay: 0,
                 report_latency: None,
+                auto_output_delay: false,
                 polarity: Default::default(),
                 balance: 0.0,
                 monitor: false,

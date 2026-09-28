@@ -70,6 +70,8 @@ pub struct PortUpdatedEvent {
     /// compensation, `Some` overrides it. `None` on an input port.
     #[musli(default)]
     pub report_latency: Option<bool>,
+    #[musli(default)]
+    pub auto_output_delay: bool,
     pub polarity: Polarity,
     pub balance: f32,
     pub mute: bool,
@@ -2375,6 +2377,10 @@ impl LatencySpan {
 /// What the audio backend knows of one port's latency.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct PortLatency {
+    #[musli(default)]
+    pub automatic_delay_ms: f32,
+    #[musli(default)]
+    pub automatic_delay_available: bool,
     #[musli(default)]
     pub devices: Vec<LatencyDevice>,
     pub port_id: PortId,

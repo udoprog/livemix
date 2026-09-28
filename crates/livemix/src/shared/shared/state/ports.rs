@@ -81,6 +81,7 @@ pub struct Port {
     /// Whether an output port hands its device's latency back upstream, where
     /// it overrides the desk's latency compensation. `None` follows it.
     pub(crate) report_latency: Option<bool>,
+    pub(crate) auto_output_delay: bool,
     pub(crate) polarity: Polarity,
     pub(crate) balance: f32,
     pub(crate) analyze: bool,
@@ -199,6 +200,7 @@ impl Port {
             output_gain,
             output_delay: 0,
             report_latency: None,
+            auto_output_delay: false,
             polarity,
             balance,
         }
@@ -227,6 +229,9 @@ impl Port {
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
+            ConfigField::AutoOutputDelay if self.direction == Direction::Output => {
+                set_flag(&mut self.auto_output_delay, value)
+            }
             ConfigField::Device => set_flag(&mut self.device, value),
             ConfigField::MidiEnabled => set_flag(&mut self.midi_enabled, value),
             ConfigField::Width => set_units(&mut self.width, value),
@@ -268,6 +273,7 @@ impl Port {
             ConfigField::Channel => self.channel.as_prop_value().into_owned(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
             ConfigField::Desktop => return flag_config(self.desktop),
+            ConfigField::AutoOutputDelay => return flag_config(self.auto_output_delay),
             ConfigField::Device => return flag_config(self.device),
             ConfigField::MidiEnabled => return flag_config(self.midi_enabled),
             ConfigField::Width => return units_config(self.width),
@@ -563,7 +569,10 @@ impl<'a> SharedState<'a> {
             ));
         }
 
-        if ConfigField::from_key(&key) == Some(ConfigField::MidiEnabled) {
+        if matches!(
+            ConfigField::from_key(&key),
+            Some(ConfigField::MidiEnabled | ConfigField::AutoOutputDelay)
+        ) {
             self.as_desk().notify(ClientEvent::PortUpdated(port_id));
         }
     }

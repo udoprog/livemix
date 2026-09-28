@@ -56,7 +56,24 @@ its midpoint for playback timing. Enable **Use highest latency** to report
 the longest delay instead, so video matches the slowest selected device.
 For example, a 10 ms speaker and a 200 ms headset give a 10-200 ms range;
 with this option on, apps are told 200 ms. Audio on the faster device still
-plays earlier: this option does not add audio delay.
+plays earlier unless its output's **Automatic output delay** is on.
+
+Use the **clock toggle** beside a device in the Latency list, or
+**Automatic output delay** in its output settings. The device toggle sets this
+option on the outputs feeding it. Each delayed device needs its own
+output; an output connected to several devices cannot delay them independently.
+An output with unknown device latency also waits until latency is known.
+The output's delay field shows the calculated total while automatic mode is on.
+The saved manual delay is retained as a minimum and restored when automatic
+mode, **Latency compensation**, or **Use highest latency** is turned off.
+
+Automatic mode compares the upper ends of the reported ranges. A device with
+10-20 ms latency receives 180 ms of delay to match a 200 ms reference, giving
+190-200 ms. A fixed delay cannot remove uncertainty inside that range. The
+reference includes selected devices on reporting outputs and their manual
+delays; calculated delays do not feed back into it. The total delay is limited
+to 2000 ms. Changes crossfade during playback, and the setting is saved with
+the output.
 
 Each output can follow the desk's compensation switch, always report, or
 never report. Its configured output delay is included when it reports.

@@ -756,6 +756,7 @@ pub(crate) struct Port {
     /// An output's override of the desk's latency compensation, or `None`
     /// where it follows it.
     pub(crate) report_latency: Option<bool>,
+    pub(crate) auto_output_delay: bool,
     pub(crate) polarity: Polarity,
     pub(crate) balance: f32,
     pub(crate) monitor: bool,
@@ -815,6 +816,7 @@ impl Port {
             ConfigField::Channel => set(&mut self.channel, value.decode::<Channel>()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
+            ConfigField::AutoOutputDelay => set(&mut self.auto_output_delay, value.as_bool()),
             ConfigField::Device => set(&mut self.device, value.as_bool()),
             ConfigField::MidiEnabled => set(&mut self.midi_enabled, value.as_bool()),
             ConfigField::Width => set(&mut self.width, strip_units(value)),
@@ -8628,6 +8630,7 @@ mod tests {
                 output_gain: 1.0,
                 output_delay: 0,
                 report_latency: None,
+                auto_output_delay: false,
                 polarity: Polarity::default(),
                 balance: 0.0,
                 monitor: false,

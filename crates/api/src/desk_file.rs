@@ -216,6 +216,8 @@ pub struct DeskPort {
     pub output_delay: u32,
     #[musli(default, skip_encoding_if = Option::is_none)]
     pub report_latency: Option<bool>,
+    #[musli(default)]
+    pub auto_output_delay: bool,
     pub polarity: Polarity,
     pub balance: f32,
     pub mute: bool,
@@ -446,6 +448,7 @@ mod tests {
                     output_gain: 1.0,
                     output_delay: 0,
                     report_latency: Some(true),
+                    auto_output_delay: false,
                     polarity: Polarity::FLAT,
                     balance: -0.25,
                     mute: true,

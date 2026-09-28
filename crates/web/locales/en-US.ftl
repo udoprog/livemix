@@ -970,7 +970,7 @@ clock-backend-wasapi = WASAPI
 audio-title = Audio
 latency-title = Latency
 latency-highest = Use highest latency
-latency-highest-hint = Tell apps the longest reported delay of the selected devices reached by each input, instead of a range. This lets video match the slowest selected device. Faster devices still play earlier; no audio delay is added. Takes effect immediately.
+latency-highest-hint = Tell apps the longest reported delay of the selected devices reached by each input, instead of a range. This lets video match the slowest selected device. Enable automatic delay on each faster output to hold its audio back as well. Takes effect immediately.
 latency-devices = Devices used for compensation
 latency-devices-hint = Choose which connected devices contribute to the delay reported to apps. Turn off devices you do not want video to follow. This does not change where audio plays or its volume. Choices are remembered when devices reconnect. With multiple devices selected, their delays form a range unless Use highest latency is on.
 latency-device-use = Use { $device } for latency compensation
@@ -3148,3 +3148,9 @@ fx-kind-synth = Synthesizer
 
 library-import-failures = Import failures ({ $count }) - View details
 library-import-failures-title = Import failures
+
+config-auto-output-delay = Automatic output delay
+latency-auto-delay-hint = Automatically delay this output to match the upper end of the highest selected latency. Requires Latency compensation, Use highest latency and one connected device with known latency. The saved manual delay is preserved as a minimum; the total is limited to 2000 ms. Toggle off to return to the manual delay. Changes take effect during playback.
+latency-auto-delay-unavailable = Automatic delay needs one connected device with known latency. Connect different devices to separate outputs. The saved choice becomes active when this requirement, Latency compensation and Use highest latency are satisfied.
+latency-auto-delay-value = { $time } ms
+latency-device-auto-hint = Automatically delay outputs connected to { $device } to match the highest selected latency. Each output needs one device with known latency. Requires Latency compensation and Use highest latency. The calculated total is shown in the output delay field.

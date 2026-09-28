@@ -879,6 +879,7 @@ impl Component for App {
                         output_gain,
                         output_delay,
                         report_latency,
+                        auto_output_delay,
                         polarity,
                         balance,
                         mute,
@@ -906,6 +907,7 @@ impl Component for App {
                                     && port.output_gain == output_gain
                                     && port.output_delay == output_delay
                                     && port.report_latency == report_latency
+                                    && port.auto_output_delay == auto_output_delay
                                     && port.polarity == polarity
                                     && port.balance == balance
                                     && port.monitor == monitor
@@ -929,6 +931,7 @@ impl Component for App {
                                 port.output_gain = output_gain;
                                 port.output_delay = output_delay;
                                 port.report_latency = report_latency;
+                                port.auto_output_delay = auto_output_delay;
                                 port.polarity = polarity;
                                 port.balance = balance;
                                 port.monitor = monitor;
@@ -954,6 +957,7 @@ impl Component for App {
                                     output_gain,
                                     output_delay,
                                     report_latency,
+                                    auto_output_delay,
                                     polarity,
                                     balance,
                                     monitor,

@@ -1398,6 +1398,11 @@ impl Rig {
         self.mixer.outputs[slot].delay.configure(ms, channels);
     }
 
+    pub fn set_automatic_output_delay(&mut self, output: usize, ms: f32) {
+        let Controls { slot, channels, .. } = self.outputs[output];
+        self.mixer.outputs[slot].delay.set_automatic(ms, channels);
+    }
+
     /// Every output an input reaches, directly or through a bus, as the
     /// latency pass reads it.
     pub fn reached_outputs(&self, input: usize) -> Vec<usize> {

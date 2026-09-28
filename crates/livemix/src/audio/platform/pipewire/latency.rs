@@ -86,6 +86,33 @@ impl Span {
         }
     }
 
+    fn max_ms(self, rate: u32, quantum: usize) -> f32 {
+        let frames = self.max_quantum as f64 * quantum as f64 + self.max_rate as f64;
+        (frames * 1000.0 / rate.max(1) as f64 + self.max_ns as f64 / 1_000_000.0).max(0.0) as f32
+    }
+
+    fn resolved(self, rate: u32, quantum: usize) -> Self {
+        let ns = |q: f32, frames: i32, ns: i64| {
+            (((q as f64 * quantum as f64 + frames as f64) * 1_000_000_000.0 / rate.max(1) as f64)
+                + ns as f64)
+                .round() as i64
+        };
+        Self {
+            min_ns: ns(self.min_quantum, self.min_rate, self.min_ns),
+            max_ns: ns(self.max_quantum, self.max_rate, self.max_ns),
+            ..Self::default()
+        }
+    }
+
+    fn delayed(self, ms: f32) -> Self {
+        let ns = (f64::from(ms) * 1_000_000.0).round() as i64;
+        Self {
+            min_ns: self.min_ns.saturating_add(ns),
+            max_ns: self.max_ns.saturating_add(ns),
+            ..self
+        }
+    }
+
     fn highest(self, enabled: bool) -> Self {
         if !enabled {
             return self;
@@ -220,6 +247,8 @@ pub(super) struct OutputFacts {
     /// What each of its audio channels was told by what it is linked to.
     pub(super) told: Vec<Option<Span>>,
     pub(super) delay_ms: u32,
+    pub(super) automatic_ms: f32,
+    pub(super) automatic_available: bool,
 }
 
 /// Where one input of the mixer is heard.
@@ -253,12 +282,17 @@ impl Plan {
 
         for output in outputs {
             if let Some(span) = output_span(output.report, &output.told, output.delay_ms) {
-                handed_back.insert(output.slot, span.highest(highest));
+                handed_back.insert(
+                    output.slot,
+                    span.delayed(output.automatic_ms).highest(highest),
+                );
                 taking_part.insert(output.port);
             }
 
             shown.push(api::PortLatency {
                 port_id: output.port,
+                automatic_delay_ms: output.automatic_ms,
+                automatic_delay_available: output.automatic_available,
                 device: Span::covering(output.told.iter().flatten().copied()).map(Span::to_api),
                 reported: output.report,
                 stated: handed_back.get(&output.slot).copied().map(Span::to_api),
@@ -283,6 +317,8 @@ impl Plan {
 
             shown.push(api::PortLatency {
                 port_id: input.port,
+                automatic_delay_ms: 0.0,
+                automatic_delay_available: false,
                 device: None,
                 reported: false,
                 stated: Some(span.to_api()),
@@ -308,12 +344,24 @@ impl Plan {
     }
 }
 
+/// Match upper bounds. The saved manual delay remains a floor and the existing
+/// delay line's capacity bounds the total; neither feeds back into the target.
+fn automatic_delay(enabled: bool, target: Option<f32>, device: Option<f32>, manual: u32) -> f32 {
+    if !enabled {
+        return 0.0;
+    }
+    target.zip(device).map_or(0.0, |(target, device)| {
+        (target - device - manual as f32)
+            .clamp(0.0, api::MAX_OUTPUT_DELAY_MS as f32 - manual as f32)
+    })
+}
+
 impl Bridge {
     /// State every livemix port's latency afresh, where anything it depends on
     /// may have moved: the routing, a setting, or what the graph told a port.
     pub(super) fn sync_latency(
         &mut self,
-        mixer: &Processor,
+        mixer: &mut Processor,
         client: &SharedClient,
         main: Option<ClientNodeId>,
         stream: &mut Stream,
@@ -331,6 +379,7 @@ impl Bridge {
         let config = shared.latency_config();
         let mut devices_by_port = HashMap::new();
         let mut outputs = Vec::new();
+        let mut physical = HashMap::new();
         let mut inputs = Vec::new();
 
         for (&port, mapping) in &self.to_port {
@@ -346,6 +395,8 @@ impl Bridge {
 
                     let audio = mapping.audio_channels.min(mapping.channels.len());
                     let mut told = Vec::new();
+                    let mut all_spans = Vec::new();
+                    let mut peer_nodes = HashSet::new();
                     let mut devices = BTreeMap::<String, (String, Vec<Span>)>::new();
                     for channel in 0..audio {
                         let super::graph::Endpoint::At(_, own) =
@@ -366,6 +417,7 @@ impl Bridge {
                             let Some(node) = stream.graph_node(peer.node) else {
                                 continue;
                             };
+                            peer_nodes.insert(node.id);
                             let name = node
                                 .name()
                                 .or_else(|| node.object_path())
@@ -377,21 +429,34 @@ impl Bridge {
                                 .or_insert_with(|| (description, Vec::new()));
                             let span = peer.latency.as_ref().map(Span::from_param);
                             entry.1.extend(span);
+                            let quantum =
+                                f32::from(asynchronous) + f32::from(mapping.device.is_some());
+                            let link_delay = Span {
+                                min_quantum: quantum,
+                                max_quantum: quantum,
+                                ..Span::default()
+                            };
+                            all_spans.push(span.map(|span| span.after(link_delay)));
                             if config.includes(&name) {
-                                // PipeWire adds one quantum per async link.
-                                // A device strip also crosses the mixer's
-                                // internal async link. An unknown device delay
-                                // still carries our own configured delay.
-                                let quantum =
-                                    f32::from(asynchronous) + f32::from(mapping.device.is_some());
-                                told.push(Some(span.unwrap_or_default().after(Span {
-                                    min_quantum: quantum,
-                                    max_quantum: quantum,
-                                    ..Span::default()
-                                })));
+                                told.push(Some(span.unwrap_or_default().after(link_delay)));
                             }
                         }
                     }
+                    let dedicated = peer_nodes.len() == 1
+                        && !all_spans.is_empty()
+                        && all_spans.iter().all(Option::is_some);
+                    physical.insert(
+                        port,
+                        dedicated
+                            .then(|| {
+                                Span::covering(
+                                    all_spans.into_iter().flatten().map(|span| {
+                                        span.resolved(mixer.graph_rate, mixer.duration)
+                                    }),
+                                )
+                            })
+                            .flatten(),
+                    );
                     devices_by_port.insert(
                         port,
                         devices
@@ -410,6 +475,8 @@ impl Bridge {
                         report: out.report_latency.unwrap_or(compensate),
                         told,
                         delay_ms: out.delay.ms(),
+                        automatic_ms: 0.0,
+                        automatic_available: dedicated,
                     });
                 }
                 Direction::Input => {
@@ -420,6 +487,36 @@ impl Bridge {
             }
         }
 
+        // Convert mixed quantum/frame/ns units before choosing a maximum;
+        // taking the maximum of each component could invent a longer path.
+        if config.highest {
+            for output in &mut outputs {
+                for span in output.told.iter_mut().flatten() {
+                    *span = span.resolved(mixer.graph_rate, mixer.duration);
+                }
+            }
+        }
+        let target = Span::covering(
+            outputs
+                .iter()
+                .filter(|output| output.report)
+                .filter_map(|output| output_span(true, &output.told, output.delay_ms)),
+        )
+        .map(|span| span.max_ms(mixer.graph_rate, mixer.duration));
+        for output in &mut outputs {
+            let Some(out) = mixer.outputs.get_mut(output.slot) else {
+                continue;
+            };
+            let device = physical.get(&output.port).copied().flatten();
+            let delay = automatic_delay(
+                compensate && config.highest && out.auto_output_delay,
+                target,
+                device.map(|span| span.max_ms(mixer.graph_rate, mixer.duration)),
+                output.delay_ms,
+            );
+            out.delay.set_automatic(delay, out.audio_channels());
+            output.automatic_ms = out.delay.automatic_ms();
+        }
         let mut plan = Plan::new(&outputs, &inputs, config.highest);
         for port in &mut plan.shown {
             port.devices = devices_by_port.remove(&port.port_id).unwrap_or_default();
@@ -539,6 +636,57 @@ mod tests {
         }
     }
 
+    #[test]
+    fn automatic_delay_matches_upper_bounds_without_feedback() {
+        let device = Span {
+            min_ns: 10_000_000,
+            max_ns: 20_000_000,
+            ..Span::default()
+        };
+        let extra = super::automatic_delay(true, Some(200.0), Some(device.max_ms(48000, 128)), 0);
+        assert_eq!(extra, 180.0);
+        assert_eq!(
+            device.delayed(extra),
+            Span {
+                min_ns: 190_000_000,
+                max_ns: 200_000_000,
+                ..Span::default()
+            }
+        );
+        assert_eq!(
+            super::automatic_delay(true, Some(200.0), Some(20.0), 50),
+            130.0
+        );
+        assert_eq!(
+            super::automatic_delay(true, Some(200.0), Some(20.0), 190),
+            0.0
+        );
+        assert_eq!(
+            super::automatic_delay(false, Some(200.0), Some(20.0), 0),
+            0.0
+        );
+        assert_eq!(super::automatic_delay(true, Some(200.0), None, 0), 0.0);
+        assert_eq!(super::automatic_delay(true, None, Some(20.0), 0), 0.0);
+        assert_eq!(
+            super::automatic_delay(true, Some(5000.0), Some(20.0), 150),
+            1850.0
+        );
+    }
+
+    #[test]
+    fn mixed_units_do_not_invent_a_higher_latency() {
+        let slow = ms(200);
+        let buffered = Span {
+            max_quantum: 1.0,
+            min_quantum: 1.0,
+            ..ms(190)
+        };
+        let range =
+            Span::covering([slow.resolved(48000, 128), buffered.resolved(48000, 128)]).unwrap();
+        assert_eq!(range.max_ns, 200_000_000);
+        assert_eq!(buffered.max_ms(48000, 480), 200.0);
+    }
+
     /// A Bluetooth sink states its delay in nanoseconds, and an input routed
     /// to it states that delay on top of what livemix itself adds.
     #[test]
@@ -595,6 +743,8 @@ mod tests {
                 report: true,
                 told: vec![Some(ms(latency))],
                 delay_ms: 0,
+                automatic_ms: 0.0,
+                automatic_available: true,
             })
             .collect::<Vec<_>>();
         let inputs = [
@@ -634,6 +784,8 @@ mod tests {
                     report,
                     told: vec![speaker, speaker],
                     delay_ms: 30,
+                    automatic_ms: 0.0,
+                    automatic_available: true,
                 },
                 OutputFacts {
                     port: ApiPortId::new(2),
@@ -641,6 +793,8 @@ mod tests {
                     report,
                     told: vec![Some(ms(0))],
                     delay_ms: 0,
+                    automatic_ms: 0.0,
+                    automatic_available: true,
                 },
             ],
             &[

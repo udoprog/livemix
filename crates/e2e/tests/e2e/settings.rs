@@ -453,6 +453,53 @@ pub async fn highest_latency_can_be_toggled_and_survives_restart(
     Ok(())
 }
 
+pub async fn automatic_output_delay_is_live_and_survives_restart(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const AUTO: &str = "[data-test='config-auto-output-delay']";
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
+    driver
+        .press_nth(
+            "[data-test='latency-outputs'] [data-test='latency-settings']",
+            0,
+        )
+        .await?;
+    ensure!(!driver.find_one_by(AUTO).await?.pressed().await?);
+    driver.press_nth(AUTO, 0).await?;
+    driver
+        .wait_until("automatic output delay enabled", async || {
+            driver.find_one_by(AUTO).await?.pressed().await
+        })
+        .await?;
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
+    driver
+        .press_nth(
+            "[data-test='latency-outputs'] [data-test='latency-settings']",
+            0,
+        )
+        .await?;
+    ensure!(driver.find_one_by(AUTO).await?.pressed().await?);
+    driver.press_nth(AUTO, 0).await?;
+    driver
+        .wait_until("automatic output delay disabled", async || {
+            Ok(!driver.find_one_by(AUTO).await?.pressed().await?)
+        })
+        .await?;
+    Ok(())
+}
+
 async fn open_solo(driver: &TestDriver) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;

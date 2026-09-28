@@ -175,7 +175,7 @@ impl<'a> AudioBackend<'a> {
             self.bridge.sync_device_props(&mut self.stream)?;
 
             self.bridge.sync_latency(
-                &self.inner,
+                &mut self.inner,
                 self.client,
                 self.current_node,
                 &mut self.stream,
@@ -267,10 +267,12 @@ impl<'a> AudioBackend<'a> {
             alloc,
         );
 
+        let previous_clock = (self.inner.graph_rate, self.inner.duration);
         self.inner
             .process(alloc, &mut transport)
             .context("Processing node")?;
 
+        self.bridge.latency_dirty |= previous_clock != (self.inner.graph_rate, self.inner.duration);
         self.client.shared().set_graph_rate(self.inner.graph_rate);
         self.client
             .shared()

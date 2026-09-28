@@ -382,6 +382,7 @@ fn desk_port(port: &Port) -> DeskPort {
         output_gain: port.output_gain,
         output_delay: port.output_delay,
         report_latency: port.report_latency,
+        auto_output_delay: port.auto_output_delay,
         polarity: port.polarity,
         balance: port.balance,
         mute: port.state.mute,
@@ -426,6 +427,7 @@ fn apply_port(port: &mut Port, desk: &DeskPort, name: String, order: u32) {
         0
     };
     port.report_latency = desk.report_latency.filter(|_| output);
+    port.auto_output_delay = output && desk.auto_output_delay;
     port.polarity = if input { desk.polarity } else { Polarity::FLAT };
     port.balance = api::clamp_balance(desk.balance);
     port.analyze = desk.analyze;

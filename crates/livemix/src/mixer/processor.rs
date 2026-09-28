@@ -141,6 +141,7 @@ fn finish_output(
         output_gain: _,
         delay: _,
         report_latency: _,
+        auto_output_delay: _,
         balance,
         analysis,
         inserts,

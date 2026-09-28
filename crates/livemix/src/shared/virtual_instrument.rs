@@ -801,6 +801,7 @@ mod tests {
             output_gain: api::DEFAULT_OUTPUT_GAIN,
             output_delay: 0,
             report_latency: None,
+            auto_output_delay: false,
             polarity: api::Polarity::FLAT,
             balance: 0.0,
             mute: false,

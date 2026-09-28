@@ -3011,6 +3011,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             output_gain: api::DEFAULT_OUTPUT_GAIN,
             output_delay: 0,
             report_latency: None,
+            auto_output_delay: false,
             virtual_instrument: false,
             polarity: Polarity::FLAT,
             balance: 0.0,
@@ -7903,6 +7904,7 @@ mod tests {
                     },
                     port_config(7, ConfigField::Kind, Value::i64(Kind::Stereo.to_stored())),
                     port_config(7, ConfigField::OutputDelay, Value::i64(180)),
+                    port_config(7, ConfigField::AutoOutputDelay, Value::i64(1)),
                     port_config(7, ConfigField::ReportLatency, Value::i64(0)),
                     Op::UpsertPort {
                         id: PortId::new(8),
@@ -7924,6 +7926,14 @@ mod tests {
         };
 
         assert_eq!(port(7).output_delay, 180);
+        assert!(port(7).auto_output_delay);
+        assert!(port(7).to_shared().auto_output_delay);
+        assert!(!port(8).auto_output_delay);
+        assert_eq!(
+            port_value(&port(7).to_shared(), ConfigField::AutoOutputDelay)
+                .and_then(|v| v.as_bool()),
+            Some(true)
+        );
         assert_eq!(port(7).report_latency, Some(false));
         assert_eq!(port(8).output_delay, api::MAX_OUTPUT_DELAY_MS);
         assert_eq!(port(8).report_latency, None);

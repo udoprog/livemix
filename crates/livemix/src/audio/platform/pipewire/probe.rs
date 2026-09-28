@@ -394,167 +394,271 @@ fn latency_probe() -> Result<()> {
 
     // Keep one playback stream connected throughout every change. Inspect its
     // PipeWire node, rather than trusting the desk's internal latency event.
-    let result = (|| -> Result<()> {
-        anyhow::ensure!(
-            wait_until_long(|| probe_node_id("livemix.latency-probe").is_some()),
-            "the input device never came up"
-        );
-        let _player = ProbeChild(
-            Command::new("pw-cat")
-                .args([
-                    "--playback",
-                    "--raw",
-                    "--format",
-                    "f32",
-                    "--rate",
-                    "48000",
-                    "--channels",
-                    "2",
-                    "--target",
-                    "livemix.latency-probe",
-                    "--properties",
-                    "node.name=livemix-latency-probe-player",
-                    "/dev/zero",
-                ])
-                .spawn()?,
-        );
-
-        let expect_range = |min_ns: i64, max_ns: i64| -> Result<()> {
-            let mut observed = None;
-            let ready = wait_until_long(|| {
-                observed = player_latency();
-                observed
-                    .as_ref()
-                    .is_some_and(|latency| latency.min_ns == min_ns && latency.max_ns == max_ns)
-            });
+    let result =
+        (|| -> Result<()> {
             anyhow::ensure!(
-                ready,
-                "player expected {min_ns}..{max_ns} ns, got {observed:?}"
+                wait_until_long(|| probe_node_id("livemix.latency-probe").is_some()),
+                "the input device never came up"
             );
-            Ok(())
-        };
-        let expect = |ns| expect_range(ns, ns);
-        let toggle = |on| {
-            let config = api::GraphConfig {
-                latency_compensation: Some(on),
-                ..api::GraphConfig::default()
+            let _player = ProbeChild(
+                Command::new("pw-cat")
+                    .args([
+                        "--playback",
+                        "--raw",
+                        "--format",
+                        "f32",
+                        "--rate",
+                        "48000",
+                        "--channels",
+                        "2",
+                        "--target",
+                        "livemix.latency-probe",
+                        "--properties",
+                        "node.name=livemix-latency-probe-player",
+                        "/dev/zero",
+                    ])
+                    .spawn()?,
+            );
+
+            let expect_range = |min_ns: i64, max_ns: i64| -> Result<()> {
+                let mut observed = None;
+                let ready = wait_until_long(|| {
+                    observed = player_latency();
+                    observed
+                        .as_ref()
+                        .is_some_and(|latency| latency.min_ns == min_ns && latency.max_ns == max_ns)
+                });
+                anyhow::ensure!(
+                    ready,
+                    "player expected {min_ns}..{max_ns} ns, got {observed:?}"
+                );
+                Ok(())
             };
-            state.set_config(api::GraphConfig::KEY, config.encode().unwrap());
-        };
+            let expect = |ns| expect_range(ns, ns);
+            let toggle = |on| {
+                let config = api::GraphConfig {
+                    latency_compensation: Some(on),
+                    ..api::GraphConfig::default()
+                };
+                state.set_config(api::GraphConfig::KEY, config.encode().unwrap());
+            };
 
-        expect(PROBE_SINK_NS)?;
-        if let Some(hold) = std::env::var("LIVEMIX_PROBE_HOLD")
-            .ok()
-            .and_then(|hold| hold.parse::<u64>().ok())
-        {
-            thread::sleep(Duration::from_secs(hold));
-        }
+            expect(PROBE_SINK_NS)?;
+            if let Some(hold) = std::env::var("LIVEMIX_PROBE_HOLD")
+                .ok()
+                .and_then(|hold| hold.parse::<u64>().ok())
+            {
+                thread::sleep(Duration::from_secs(hold));
+            }
 
-        for _ in 0..3 {
+            for _ in 0..3 {
+                toggle(false);
+                expect(0)?;
+                toggle(true);
+                expect(PROBE_SINK_NS)?;
+            }
+
+            state.set_port_config(
+                unplugged,
+                api::ConfigField::Name.key(),
+                api::Value::from(String::from("latency unplugged")),
+            );
+            state.set_port_config(
+                unplugged,
+                api::ConfigField::Device.key(),
+                api::Value::from(true),
+            );
+            anyhow::ensure!(
+                wait_until_long(|| probe_node_id("livemix.latency-unplugged").is_some()),
+                "the unplugged output device never came up"
+            );
+            expect(PROBE_SINK_NS)?;
+
+            state.set_port_output_delay(output, 50);
+            expect(PROBE_SINK_NS + 50_000_000)?;
+            state.set_port_report_latency(output, Some(false));
+            expect(0)?;
+            state.set_port_report_latency(output, None);
+            expect(PROBE_SINK_NS + 50_000_000)?;
+            toggle(false);
+            expect(0)?;
+            state.set_port_report_latency(output, Some(true));
+            expect(PROBE_SINK_NS + 50_000_000)?;
+            state.set_port_report_latency(output, None);
+            expect(0)?;
+            toggle(true);
+            expect(PROBE_SINK_NS + 50_000_000)?;
+
+            // The same player also follows a device changing its own latency and
+            // a live routing change, without reopening its stream.
+            let offset = Command::new("pw-cli")
+                .args([
+                    "set-param",
+                    &id,
+                    "Props",
+                    "{ latencyOffsetNsec: 300000000 }",
+                ])
+                .output()?;
+            anyhow::ensure!(offset.status.success(), "could not change the sink latency");
+            expect(350_000_000)?;
+            state.set_port_output_channels(input, output, api::ChannelMap::NONE);
+            expect(0)?;
+            state.set_port_output_channels(input, output, api::ChannelMap::AUTO);
+            expect(350_000_000)?;
+
+            anyhow::ensure!(
+                wait_until_long(|| probe_node_id(PROBE_FAST_SINK).is_some()),
+                "fast sink missing"
+            );
+            let fast_id = probe_node_id(PROBE_FAST_SINK).unwrap();
+            let offset = Command::new("pw-cli")
+                .args([
+                    "set-param",
+                    &fast_id,
+                    "Props",
+                    "{ latencyOffsetNsec: 10000000 }",
+                ])
+                .output()?;
+            anyhow::ensure!(offset.status.success(), "fast sink latency failed");
+            let previous_links = state
+                .graph_links()
+                .lock()
+                .keys()
+                .copied()
+                .collect::<std::collections::HashSet<_>>();
+            for (channel, name) in ["playback_FL", "playback_FR"].into_iter().enumerate() {
+                state.add_graph_link(
+                    output,
+                    channel as u32,
+                    api::Rule::parse(&format!(
+                        "node.name = \"{PROBE_FAST_SINK}\" and port.name = \"{name}\""
+                    ))?,
+                );
+            }
+            let fast_links = state
+                .graph_links()
+                .lock()
+                .keys()
+                .filter(|id| !previous_links.contains(id))
+                .copied()
+                .collect::<Vec<_>>();
+            expect_range(60_000_000, 350_000_000)?;
+            let mut selection = api::LatencyConfig::default();
+            let save = |config: &api::LatencyConfig| {
+                state.set_config(api::LatencyConfig::KEY, config.encode().unwrap())
+            };
+            selection.set_included(PROBE_FAST_SINK, false);
+            save(&selection);
+            expect(350_000_000)?;
+            selection.set_included(PROBE_SINK, false);
+            save(&selection);
+            expect(0)?;
+            selection.set_included(PROBE_FAST_SINK, true);
+            save(&selection);
+            expect(60_000_000)?;
+            selection.set_included(PROBE_SINK, true);
+            selection.highest = true;
+            save(&selection);
+            expect(350_000_000)?;
             toggle(false);
             expect(0)?;
             toggle(true);
-            expect(PROBE_SINK_NS)?;
-        }
+            expect(350_000_000)?;
+            selection.highest = false;
+            save(&selection);
+            expect_range(60_000_000, 350_000_000)?;
 
-        state.set_port_config(
-            unplugged,
-            api::ConfigField::Name.key(),
-            api::Value::from(String::from("latency unplugged")),
-        );
-        state.set_port_config(
-            unplugged,
-            api::ConfigField::Device.key(),
-            api::Value::from(true),
-        );
-        anyhow::ensure!(
-            wait_until_long(|| probe_node_id("livemix.latency-unplugged").is_some()),
-            "the unplugged output device never came up"
-        );
-        expect(PROBE_SINK_NS)?;
-
-        state.set_port_output_delay(output, 50);
-        expect(PROBE_SINK_NS + 50_000_000)?;
-        state.set_port_report_latency(output, Some(false));
-        expect(0)?;
-        state.set_port_report_latency(output, None);
-        expect(PROBE_SINK_NS + 50_000_000)?;
-        toggle(false);
-        expect(0)?;
-        state.set_port_report_latency(output, Some(true));
-        expect(PROBE_SINK_NS + 50_000_000)?;
-        state.set_port_report_latency(output, None);
-        expect(0)?;
-        toggle(true);
-        expect(PROBE_SINK_NS + 50_000_000)?;
-
-        // The same player also follows a device changing its own latency and
-        // a live routing change, without reopening its stream.
-        let offset = Command::new("pw-cli")
-            .args([
-                "set-param",
-                &id,
-                "Props",
-                "{ latencyOffsetNsec: 300000000 }",
-            ])
-            .output()?;
-        anyhow::ensure!(offset.status.success(), "could not change the sink latency");
-        expect(350_000_000)?;
-        state.set_port_output_channels(input, output, api::ChannelMap::NONE);
-        expect(0)?;
-        state.set_port_output_channels(input, output, api::ChannelMap::AUTO);
-        expect(350_000_000)?;
-
-        anyhow::ensure!(
-            wait_until_long(|| probe_node_id(PROBE_FAST_SINK).is_some()),
-            "fast sink missing"
-        );
-        let fast_id = probe_node_id(PROBE_FAST_SINK).unwrap();
-        let offset = Command::new("pw-cli")
-            .args([
-                "set-param",
-                &fast_id,
-                "Props",
-                "{ latencyOffsetNsec: 10000000 }",
-            ])
-            .output()?;
-        anyhow::ensure!(offset.status.success(), "fast sink latency failed");
-        for (channel, name) in ["playback_FL", "playback_FR"].into_iter().enumerate() {
-            state.add_graph_link(
-                output,
-                channel as u32,
-                api::Rule::parse(&format!(
-                    "node.name = \"{PROBE_FAST_SINK}\" and port.name = \"{name}\""
-                ))?,
+            let auto = |port, enabled| {
+                state.set_port_config(
+                    port,
+                    api::ConfigField::AutoOutputDelay.key(),
+                    api::Value::from(enabled),
+                )
+            };
+            let automatic = |port| {
+                state
+                    .port_latency()
+                    .into_iter()
+                    .find(|latency| latency.port_id == port)
+            };
+            auto(output, true);
+            selection.highest = true;
+            save(&selection);
+            anyhow::ensure!(
+                wait_until_long(|| automatic(output)
+                    .is_some_and(|latency| !latency.automatic_delay_available
+                        && latency.automatic_delay_ms == 0.0)),
+                "shared output must not apply automatic delay"
             );
-        }
-        expect_range(60_000_000, 350_000_000)?;
-        let mut selection = api::LatencyConfig::default();
-        let save = |config: &api::LatencyConfig| {
-            state.set_config(api::LatencyConfig::KEY, config.encode().unwrap())
-        };
-        selection.set_included(PROBE_FAST_SINK, false);
-        save(&selection);
-        expect(350_000_000)?;
-        selection.set_included(PROBE_SINK, false);
-        save(&selection);
-        expect(0)?;
-        selection.set_included(PROBE_FAST_SINK, true);
-        save(&selection);
-        expect(60_000_000)?;
-        selection.set_included(PROBE_SINK, true);
-        selection.highest = true;
-        save(&selection);
-        expect(350_000_000)?;
-        toggle(false);
-        expect(0)?;
-        toggle(true);
-        expect(350_000_000)?;
-        selection.highest = false;
-        save(&selection);
-        expect_range(60_000_000, 350_000_000)?;
-        Ok(())
-    })();
+            expect(350_000_000)?;
+            auto(output, false);
+            for link in fast_links {
+                state.remove_graph_link(link);
+            }
+            for (channel, name) in ["playback_FL", "playback_FR"].into_iter().enumerate() {
+                state.add_graph_link(
+                    unplugged,
+                    channel as u32,
+                    api::Rule::parse(&format!(
+                        "node.name = \"{PROBE_FAST_SINK}\" and port.name = \"{name}\""
+                    ))?,
+                );
+            }
+            state.set_port_output_delay(unplugged, 20);
+            auto(unplugged, true);
+            anyhow::ensure!(
+                wait_until_long(|| automatic(unplugged)
+                    .is_some_and(|latency| latency.automatic_delay_available
+                        && latency.automatic_delay_ms > 250.0)),
+                "dedicated output never acquired automatic delay: {:?}",
+                automatic(unplugged)
+            );
+            let aligned = automatic(unplugged).unwrap();
+            anyhow::ensure!(
+                aligned
+                    .stated
+                    .is_some_and(|span| (span.max_ns - 350_000_000).abs() < 1000),
+                "automatic delay not reported: {aligned:?}"
+            );
+            for _ in 0..3 {
+                auto(unplugged, false);
+                anyhow::ensure!(
+                    wait_until_long(|| automatic(unplugged)
+                        .is_some_and(|latency| latency.automatic_delay_ms == 0.0)),
+                    "output toggle did not remove automatic delay"
+                );
+                auto(unplugged, true);
+                anyhow::ensure!(
+                    wait_until_long(|| automatic(unplugged)
+                        .is_some_and(|latency| latency.automatic_delay_ms > 250.0)),
+                    "output toggle did not restore automatic delay"
+                );
+            }
+            toggle(false);
+            anyhow::ensure!(
+                wait_until_long(|| automatic(unplugged)
+                    .is_some_and(|latency| latency.automatic_delay_ms == 0.0)),
+                "global toggle did not remove automatic delay"
+            );
+            toggle(true);
+            anyhow::ensure!(
+                wait_until_long(|| automatic(unplugged)
+                    .is_some_and(|latency| latency.automatic_delay_ms > 250.0)),
+                "global toggle did not restore automatic delay"
+            );
+            selection.highest = false;
+            save(&selection);
+            anyhow::ensure!(
+                wait_until_long(|| automatic(unplugged)
+                    .is_some_and(|latency| latency.automatic_delay_ms == 0.0)),
+                "highest toggle did not remove automatic delay"
+            );
+            anyhow::ensure!(
+                state.ports().lock()[&unplugged].output_delay == 20,
+                "automatic mode overwrote manual delay"
+            );
+            Ok(())
+        })();
 
     shutdown.signal()?;
     audio.join().expect("audio thread panicked")?;

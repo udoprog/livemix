@@ -117,6 +117,7 @@ impl Config {
             output_gain: api::DEFAULT_OUTPUT_GAIN,
             output_delay: 0,
             report_latency: None,
+            auto_output_delay: false,
             polarity: Polarity::FLAT,
             balance: 0.0,
             mute: false,
@@ -152,6 +153,7 @@ impl Config {
                 output_gain: api::DEFAULT_OUTPUT_GAIN,
                 output_delay: 0,
                 report_latency: None,
+                auto_output_delay: false,
                 polarity: Polarity::FLAT,
                 balance: 0.0,
                 mute: false,
@@ -266,6 +268,7 @@ pub(crate) struct Port {
     /// Whether an output port hands its device's latency back upstream, where
     /// a row overrides the desk's latency compensation.
     pub(crate) report_latency: Option<bool>,
+    pub(crate) auto_output_delay: bool,
     pub(crate) polarity: Polarity,
     pub(crate) balance: f32,
     pub(crate) mute: bool,
@@ -375,6 +378,11 @@ impl Port {
                     self.output_delay = api::clamp_output_delay(u32::try_from(ms).unwrap_or(0));
                 }
             }
+            ConfigField::AutoOutputDelay => {
+                if self.direction == Direction::Output {
+                    self.auto_output_delay = value.as_bool().unwrap_or(false);
+                }
+            }
             ConfigField::ReportLatency => {
                 if let Some(report) = value.as_bool()
                     && self.direction == Direction::Output
@@ -457,6 +465,7 @@ impl Port {
         port.outputs = self.outputs.iter().map(|(&to, &o)| (to, o)).collect();
         port.output_delay = self.output_delay;
         port.report_latency = self.report_latency;
+        port.auto_output_delay = self.auto_output_delay;
         port.controllers = self.controllers.clone();
         port.controller_managed = self.controller_managed;
         port.desktop = self.desktop;

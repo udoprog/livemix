@@ -96,6 +96,7 @@ pub(crate) enum Msg {
     SetStyle(Style),
     SetMonitor(bool),
     SetOutputDelay(u32),
+    SetAutoOutputDelay(bool),
     SetReportLatency(Option<bool>),
     SetDesktop(bool),
     SetDevice(bool),
@@ -425,6 +426,10 @@ impl Component for Config {
                     self.global.set_port_monitor(port_id, monitor);
                 }
 
+                false
+            }
+            Msg::SetAutoOutputDelay(enabled) => {
+                self.set_config_value(ctx, ConfigField::AutoOutputDelay, api::Value::from(enabled));
                 false
             }
             Msg::SetOutputDelay(output_delay) => {
@@ -958,6 +963,13 @@ impl Component for Config {
                 )
             });
 
+            let auto_delay_field = output.map(|port| {
+                self.setting("config-auto-output-delay", self.l10n.text("latency-auto-delay-hint"),
+                    html! { <Switch on={port.auto_output_delay} test="config-auto-output-delay"
+                        onchange={ctx.link().callback(Msg::SetAutoOutputDelay)} /> },
+                    ctx.link().callback(|()| Msg::SetAutoOutputDelay(false)))
+            });
+
             let latency_field = output.map(|port| {
                 let follow = if self.compensates_latency() {
                     "config-report-latency-follow-on"
@@ -1025,6 +1037,7 @@ impl Component for Config {
                         {channel_field}
                         {monitor_field}
                         {delay_field}
+                        {auto_delay_field}
                         {latency_field}
                         {latency_readings}
                     </>
@@ -1647,6 +1660,7 @@ struct PortIdentity {
     monitor: bool,
     output_delay: u32,
     report_latency: Option<bool>,
+    auto_output_delay: bool,
 }
 
 impl Config {
@@ -1702,6 +1716,7 @@ impl Config {
                         monitor: p.monitor,
                         output_delay: p.output_delay,
                         report_latency: p.report_latency,
+                        auto_output_delay: p.auto_output_delay,
                     }),
                     noun: "config-noun-port",
                 })
