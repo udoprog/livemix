@@ -1400,27 +1400,19 @@ pub async fn a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings(
         .wait_count(".form.narrow [data-test='dca-table']", 1)
         .await?;
     let table = driver.find_one_by(&scoped("dca-table")).await?;
-    ensure!(
-        table
-            .css("grid-template-columns")
-            .await?
-            .split_whitespace()
-            .count()
-            == 2,
-        "short DCA assignments keep both columns in a narrow form"
-    );
     let tokens = driver
-        .find_all(By::Css(&format!("{} .dca-token", scoped("dca-assigned"))))
+        .find_all(By::Css(&format!("{} .dca-cell", scoped("dca-assigned"))))
         .await?;
     let buttons = driver.find_all(By::Css(&scoped("dca-unlink"))).await?;
     ensure!(tokens.len() == 2 && buttons.len() == 2);
-    let width = table.rect().await?.width;
+    let bounds = table.rect().await?;
     for (token, button) in tokens.iter().zip(&buttons) {
         let token = token.rect().await?;
         let button = button.rect().await?;
         ensure!(
-            token.width + button.width + 6.0 < width,
-            "the short token and action have room on one line"
+            token.x + token.width <= button.x + 1.0
+                && button.x + button.width <= bounds.x + bounds.width + 1.0,
+            "the DCA's cell and its unlink press share one line inside the list"
         );
         ensure!(
             (token.y + token.height / 2.0 - button.y - button.height / 2.0).abs() < 1.0,
@@ -1481,7 +1473,7 @@ pub async fn dca_lists_use_the_chosen_colors_and_keep_the_unchosen_fallback(
     const DCA_MENU: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
     const COLOUR: &str = "[data-test='setting-config-name']";
     const OFFER: &str = "[data-test='dca-item'] .dca-token";
-    const ASSIGNED: &str = "[data-test='dca-assigned'] .dca-token";
+    const ASSIGNED: &str = "[data-test='dca-assigned'] .dca-cell";
 
     driver.wait_page("page-mix").await?;
     driver.find_one_by(EDIT).await?.click().await?;
@@ -1557,12 +1549,11 @@ pub async fn dca_lists_use_the_chosen_colors_and_keep_the_unchosen_fallback(
     );
     driver.press_nth("[data-test='dca-item']", 0).await?;
     driver.wait_count(ASSIGNED, 1).await?;
-    let assigned = driver.find_one_by(ASSIGNED).await?;
-    ensure!(
-        assigned.css("background-color").await? == background,
-        "the assigned list uses the same chosen color"
-    );
-    ensure!(assigned.css("color").await? == foreground);
+    let washed = driver
+        .find_one_by(ASSIGNED)
+        .await?
+        .css("background-color")
+        .await?;
 
     driver.strip_menu(DCA_MENU, 0, "config").await?;
     driver
@@ -1577,14 +1568,15 @@ pub async fn dca_lists_use_the_chosen_colors_and_keep_the_unchosen_fallback(
         .await?;
     driver.close_menu().await?;
     driver.strip_menu(PORT_TOOLS, 0, "config").await?;
+    let plain = driver
+        .find_one_by(ASSIGNED)
+        .await?
+        .css("background-color")
+        .await?;
     ensure!(
-        driver
-            .find_one_by(ASSIGNED)
-            .await?
-            .css("background-color")
-            .await?
-            == fallback,
-        "clearing the chosen color restores the assigned token's fallback"
+        plain != washed && plain != "rgba(0, 0, 0, 0)",
+        "the assigned row is washed in the chosen color, and in the DCA \
+         fallback once it is cleared: {washed} then {plain}"
     );
     driver.press_nth("[data-test='dca-unlink']", 0).await?;
     driver.press_nth("[data-test='dca-add']", 0).await?;

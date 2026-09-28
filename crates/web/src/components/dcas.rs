@@ -10,10 +10,6 @@ use crate::state::Global;
 use crate::state::{Change, Dca, Listener, use_changes};
 use crate::ui::{ContextMenu, MenuItem};
 
-/// The columns an assignment row is laid on: the DCA's name, and the press that
-/// takes this strip back out from under it.
-const COLUMNS: &str = "minmax(0, 1fr) auto";
-
 pub(crate) enum Msg {
     Changed,
     SetL10n(L10n),
@@ -121,8 +117,7 @@ impl Component for Dcas {
             <>
                 <EntityTable
                     test="dca-table"
-                    class="dca-assignments"
-                    columns={COLUMNS}
+                    class="joined-list"
                     {empty}
                     {empty_test}
                     {onadd}
@@ -159,22 +154,20 @@ impl Dcas {
             .callback(move |_: MouseEvent| Msg::Assign(dca_id, false));
 
         html! {
-            <div class="entity-row" data-test="dca-assigned" key={dca_id.to_string()}>
-                <span class="entity-name">
-                    <span class="member-token dca-token" style={dca.style.port_style()}>{name.clone()}</span>
+            <div class="entity-row joined-row" data-test="dca-assigned" key={dca_id.to_string()}>
+                <span class="joined-cell coloured dca-cell" style={dca.style.port_style()}>
+                    <span class="dca-cell-name">{name.clone()}</span>
                 </span>
 
-                <span class="actions entity-actions">
-                    <button
-                        type="button"
-                        class="entity-action"
-                        data-test="dca-unlink"
-                        title={self.l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
-                        {onclick}
-                    >
-                        <icon name="x-mark" />
-                    </button>
-                </span>
+                <button
+                    type="button"
+                    class="btn joined-press joined-press-danger"
+                    data-test="dca-unlink"
+                    title={self.l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
+                    {onclick}
+                >
+                    <icon name="x-mark" class="danger" />
+                </button>
             </div>
         }
     }

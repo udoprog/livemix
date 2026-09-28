@@ -76,16 +76,14 @@
     color: var(--port-text-color, #{$dark-text-color});
 }
 
-.form.narrow .entity-table.dca-assignments {
-    grid-template-columns: var(--entity-columns);
+.joined-cell.dca-cell {
+    --port-color: #{$dca-color};
 }
 
-.dca-assignments .entity-name {
-    max-width: 100%;
+.dca-cell-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 500;
 
-    .dca-token {
-        display: block;
-        max-width: 100%;
-        @include truncate;
-    }
+    @include truncate;
 }
