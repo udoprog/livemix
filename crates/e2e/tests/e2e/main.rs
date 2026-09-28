@@ -489,6 +489,7 @@ e2e::harness! {
         the_readout_says_bars_and_opens_the_grid,
         a_lane_names_its_channel_in_the_channels_colour(desk),
         a_lanes_colour_is_chosen_in_its_settings(desk),
+        a_colour_being_picked_survives_redraws_until_the_picker_closes(desk),
         most_of_the_lane_menu_moved_to_its_settings_page,
         lane_menu_removal_confirms_and_keeps_library_recordings,
         lane_menu_removal_is_refused_if_recording_starts_after_confirmation(internal_audio),

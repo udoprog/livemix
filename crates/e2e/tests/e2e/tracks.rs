@@ -2430,6 +2430,76 @@ pub async fn a_lanes_colour_is_chosen_in_its_settings(
     Ok(())
 }
 
+/// **A colour being picked holds while the native picker is open.** The picker
+/// says `input` as it is dragged and `change` only when it closes; the redraws
+/// in between must not put the stored colour back into the field, or the
+/// colour snaps back the moment the picker closes.
+#[tracing::instrument(skip_all)]
+pub async fn a_colour_being_picked_survives_redraws_until_the_picker_closes(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const TRIGGER: &str = "[data-window='config'] [data-test='colour-select']";
+    const FIELD: &str = "menu .segmented input[type='color']";
+
+    async fn worn(driver: &TestDriver, property: &str) -> Result<String> {
+        let head = driver.find_one_by(LANE_HEAD).await?;
+        Ok(driver
+            .computed(&head, "", property)
+            .await?
+            .trim()
+            .to_owned())
+    }
+
+    driver.wait_page("page-mix").await?;
+
+    arm(driver, 0).await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    driver.wait_count(TRIGGER, 1).await?;
+    driver.press_nth(TRIGGER, 0).await?;
+    driver.wait_count(FIELD, 2).await?;
+
+    for (index, property, picked) in [
+        (0, "--port-color", "#12ab34"),
+        (1, "--port-text-color", "#c0ffee"),
+    ] {
+        let field = driver
+            .find_all(By::Css(FIELD))
+            .await?
+            .into_iter()
+            .nth(index)
+            .context("the colour menu lost a field")?;
+
+        driver.set_value(&field, picked, "input").await?;
+
+        tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+
+        let held = field.value().await?;
+
+        ensure!(
+            held == picked,
+            "the {property} field went back to {held:?} while {picked:?} was \
+             still being picked"
+        );
+
+        driver.set_value(&field, picked, "change").await?;
+
+        driver
+            .wait_until("the lane head to wear the picked colour", async || {
+                Ok(worn(driver, property).await? == picked)
+            })
+            .await?;
+    }
+
+    driver.close_menu().await?;
+
+    Ok(())
+}
+
 /// A lane is put in order by dragging its head.
 #[tracing::instrument(skip_all)]
 pub async fn a_lane_is_dragged_into_place_by_its_head(

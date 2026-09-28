@@ -1189,6 +1189,27 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **Give a field a value the way a native control would**, then fire
+    /// `event` on it, for fields such as `<input type="color">` whose own
+    /// picker the driver cannot reach.
+    pub async fn set_value(&self, element: &TestElement, value: &str, event: &str) -> Result<()> {
+        tracing::trace!(value, event, "Setting a field's value");
+
+        self.inner
+            .execute(
+                "arguments[0].value = arguments[1]; \
+                 arguments[0].dispatchEvent(new Event(arguments[2], {bubbles: true}));",
+                vec![
+                    element.inner.to_json()?,
+                    serde_json::json!(value),
+                    serde_json::json!(event),
+                ],
+            )
+            .await?;
+
+        Ok(())
+    }
+
     /// **Replace the text an element already shows**, for content the test
     /// machine cannot be relied on to produce, such as an interface with a
     /// long IPv6 address. Only the existing text node's data changes, so the
