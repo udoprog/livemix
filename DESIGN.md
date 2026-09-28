@@ -162,7 +162,10 @@ on the same element (`.btn.error-card-action`) is fine. An `<icon>` (and a
 an icon in a hint-coloured press is hint-coloured. To colour the icons inside
 something, set `--icon-color` on that element: it reaches every icon within.
 Colour a single icon with its own class (`danger`, `warning`, `primary`,
-`success`), which wins over any ancestor's.
+`success`), which wins over any ancestor's. Anything else an owner lends what
+it holds travels the same way, as a custom property the element's own rule
+reads: a strip sets `--unavailable-opacity` and `--unavailable-pointer` for
+the `.unavailable` things inside it, rather than a `strip .unavailable` rule.
 
 `style.scss` loads every module into a cascade layer, and a later layer beats
 an earlier one whatever the specificity or file order. Put a rule in the layer

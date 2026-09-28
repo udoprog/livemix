@@ -1837,7 +1837,7 @@ impl Settings {
                             onclick={link.callback(|_: MouseEvent| Msg::DatagramHostMenu(true))}
                         >
                             <icon name="globe-alt" aria-hidden="true" />
-                            <span class="form-reading fill">{host}</span>
+                            <span class="form-reading btn-reading fill">{host}</span>
                         </button>
                         {menu}
                     </>
@@ -2179,7 +2179,7 @@ impl Settings {
                     onclick={link.callback(|_: MouseEvent| Msg::HostMenu(true))}
                 >
                     <icon name="globe-alt" aria-hidden="true" />
-                    <span class="form-reading fill">{bind.host.clone()}</span>
+                    <span class="form-reading btn-reading fill">{bind.host.clone()}</span>
                 </button>
                 {host_menu}
             </>

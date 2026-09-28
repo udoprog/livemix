@@ -115,11 +115,8 @@ strip {
         @include drop-target;
     }
 
-    .unavailable {
-        opacity: 0.5;
-        pointer-events: none;
-        cursor: default;
-    }
+    --unavailable-opacity: 0.5;
+    --unavailable-pointer: none;
 
     >* {
         flex: 0 0 auto;
@@ -145,59 +142,59 @@ strip {
         min-width: 0;
         min-height: 0;
 
-        > block-row.segmented:has(> block.mute) {
-            @include press-row($fill: true);
-        }
-
         >controls {
             flex: 1 1 auto;
             min-height: 0;
         }
-
-        >column>readout {
-            @include reading;
-            @include block-plain;
-
-            height: math.div($input-height, 2);
-            border-radius: 0;
-
-            &:first-child {
-                border-top-left-radius: $border-radius;
-                border-top-right-radius: $border-radius;
-            }
-
-            &:last-child {
-                border-bottom-left-radius: $border-radius;
-                border-bottom-right-radius: $border-radius;
-            }
-
-            &.under {
-                @include block-variant($success-color, $hover: true);
-            }
-
-            &.warn {
-                @include block-variant($warning-color, $hover: true);
-            }
-
-            &.over {
-                @include block-variant($danger-color, $hover: true);
-            }
-        }
-
-        >column>.value-field {
-            min-width: 0;
-            width: 100%;
-            height: math.div($input-height, 2);
-            padding: 0 $padding-sm;
-
-            border-top-left-radius: $border-radius;
-            border-top-right-radius: $border-radius;
-            border-bottom-left-radius: 0;
-            border-bottom-right-radius: 0;
-
-            text-align: center;
-        }
     }
+}
+
+block-row.segmented.strip-switches {
+    @include press-row($fill: true);
+}
+
+readout.strip-reading {
+    @include reading;
+    @include block-plain;
+
+    height: math.div($input-height, 2);
+    border-radius: 0;
+
+    &:first-child {
+        border-top-left-radius: $border-radius;
+        border-top-right-radius: $border-radius;
+    }
+
+    &:last-child {
+        border-bottom-left-radius: $border-radius;
+        border-bottom-right-radius: $border-radius;
+    }
+
+    &.under {
+        @include block-variant($success-color, $hover: true);
+    }
+
+    &.warn {
+        @include block-variant($warning-color, $hover: true);
+    }
+
+    &.over {
+        @include block-variant($danger-color, $hover: true);
+    }
+}
+
+.input-text.value-field.strip-value {
+    min-width: 0;
+    width: 100%;
+    height: math.div($input-height, 2);
+    padding: 0 $padding-sm;
+
+    border-top-left-radius: $border-radius;
+    border-top-right-radius: $border-radius;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+
+    text-align: center;
 }
 
 .groups {
@@ -236,11 +233,12 @@ strip {
         }
     }
 
-    .group-name {
-        min-width: 0;
-        @include truncate;
-        text-align: center;
-    }
+}
+
+.group-name {
+    min-width: 0;
+    @include truncate;
+    text-align: center;
 }
 
 .strips {
@@ -539,13 +537,6 @@ chain-slot {
     background-color: $input-background-color;
     user-select: none;
 
-    .chain-name {
-        font-weight: bold;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
     &.bypassed {
         opacity: 0.45;
     }
@@ -582,40 +573,43 @@ chain-slot {
             @include post-fader-tint($fader-tint-keen);
         }
     }
+}
 
-    .chain-power {
-        &:hover icon {
-            --icon-color: #{$primary-color};
-        }
-    }
+.chain-name {
+    font-weight: bold;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 
-    .chain-remove {
-        &:hover {
-            --icon-color: #{$danger-color};
-        }
-    }
+.chain-power:hover {
+    --icon-color: #{$primary-color};
+}
+
+.chain-remove:hover {
+    --icon-color: #{$danger-color};
 }
 
 .workspace {
     height: 100%;
     min-height: 0;
+}
 
-    block.plugins {
-        gap: $text-gap;
+block.plugins {
+    gap: $text-gap;
 
-        border-bottom-left-radius: 0;
-        border-bottom-right-radius: 0;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+}
 
-        .plugin-count {
-            @include center;
+.plugin-count {
+    @include center;
 
-            height: 80%;
-            aspect-ratio: 1;
-            border-radius: $border-radius;
+    height: 80%;
+    aspect-ratio: 1;
+    border-radius: $border-radius;
 
-            background: $hover-color;
-        }
-    }
+    background: $hover-color;
 }
 
 strip.hidden {

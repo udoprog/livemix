@@ -130,16 +130,16 @@
     line-height: 1.45;
     color: $hint-color;
     word-break: break-all;
+}
 
-    .btn > & {
-        display: inline;
-        padding: 0;
-        background: none;
-        font-family: inherit;
-        font-size: inherit;
-        font-weight: 500;
-        color: inherit;
-    }
+.form-reading.btn-reading {
+    display: inline;
+    padding: 0;
+    background: none;
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: 500;
+    color: inherit;
 }
 
 .form-reading-row {

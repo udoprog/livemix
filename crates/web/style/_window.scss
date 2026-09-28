@@ -191,11 +191,11 @@
     min-width: 0;
     padding: 0 $window-inset;
     box-shadow: inset 0 (-2px) 0 0 $primary-color;
+}
 
-    .window-title-text {
-        flex: 0 1 auto;
-        color: $light-text-color;
-    }
+.window-title-text.lone {
+    flex: 0 1 auto;
+    color: $light-text-color;
 }
 
 .window-title-text {

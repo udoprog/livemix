@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::components::{Choice, ChoiceBar};
+use crate::components::{Choice, ChoiceBar, block_row_of};
 
 impl Tracks {
     /// Where the playhead is, drawn.
@@ -220,6 +220,7 @@ impl Tracks {
                     current={self.tool}
                     {options}
                     named={false}
+                    class="tracks-bar-part"
                     prompt={self.l10n.text("tracks-tool")}
                     test="tracks-tools"
                     onchange={link.callback(Msg::SetTool)}
@@ -262,14 +263,14 @@ impl Tracks {
         html! {
             <row class="tracks-bar center" data-test="tracks-timeline-bar">
                 {tools}
-                {block_row([snap, grid])}
-                {block_row([follow])}
+                {block_row_of([snap, grid], classes!("tracks-bar-part"))}
+                {block_row_of([follow], classes!("tracks-bar-part"))}
                 {self.snap_menu(ctx)}
                 if self.shortened {
                     <Note
                         text={self.l10n.text("tracks-note-shortened")}
                         test="tracks-note-shortened"
-                        class="tracks-said"
+                        class="tracks-said tracks-bar-part"
                     />
                 }
                 <section class="tracks-zoom">{zoom}</section>

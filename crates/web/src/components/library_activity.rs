@@ -382,8 +382,8 @@ impl LibraryActivity {
         let (title, content) = match report {
             Report::Imports(_) => (
                 self.l10n.text("library-import-failures-title"),
-                html! { <ul>{for details.iter().filter_map(|entry| entry.failed.as_ref().map(|reason| html! {
-                    <li data-test="library-import-failed-file"><strong>{entry.name.clone()}</strong><span>{reason.clone()}</span></li>
+                html! { <ul class="library-failures">{for details.iter().filter_map(|entry| entry.failed.as_ref().map(|reason| html! {
+                    <li class="library-failure" data-test="library-import-failed-file"><strong>{entry.name.clone()}</strong><span class="library-failure-reason">{reason.clone()}</span></li>
                 }))}</ul> },
             ),
         };

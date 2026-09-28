@@ -197,7 +197,7 @@
 .library-pending-identity { min-width: 0; flex: 1; display: grid; gap: $padding-sm; }
 .library-pending-identity > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-spinner { animation: workspace-spin 1s linear infinite; }
-.library-page button:focus-visible, .library-card:focus-visible { outline: 2px solid $primary-color; outline-offset: -2px; }
+.library-card:focus-visible, .library-removed-name:focus-visible { outline: 2px solid $primary-color; outline-offset: -2px; }
 .library-page.narrow {
     .explorer-nav { flex-wrap: wrap; }
     .explorer-search { flex-basis: 100%; width: 100%; }
@@ -261,12 +261,12 @@
     overflow: auto;
     padding: $padding-lg $padding-xl;
     overflow-wrap: anywhere;
-
-    ul { margin: 0; padding: 0; list-style: none; }
-    li { display: flex; flex-direction: column; gap: $padding-sm; padding: $padding 0; }
-    li + li { border-top: 1px solid $border-color; }
-    span { color: $hint-color; }
 }
+
+.library-failures { margin: 0; padding: 0; list-style: none; }
+.library-failure { display: flex; flex-direction: column; gap: $padding-sm; padding: $padding 0; }
+.library-failure + .library-failure { border-top: 1px solid $border-color; }
+.library-failure-reason { color: $hint-color; }
 
 .library-activity-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: $font-size-menu; font-weight: 500; }
 .library-activity-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: $hint-color; font-size: $font-size-detail; }

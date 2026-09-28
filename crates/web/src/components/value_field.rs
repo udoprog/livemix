@@ -25,6 +25,9 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     pub(crate) title: AttrValue,
     #[prop_or_default]
     pub(crate) class: Classes,
+    /// The class of the field while a value is being typed into it.
+    #[prop_or_default]
+    pub(crate) field_class: Classes,
     #[prop_or_default]
     pub(crate) test: Option<AttrValue>,
     #[prop_or_default]
@@ -277,7 +280,7 @@ where
         html! {
             <input
                 ref={self.field.clone()}
-                class={classes!("input-text", "value-field", unread.then_some("invalid"))}
+                class={classes!("input-text", "value-field", props.field_class.clone(), unread.then_some("invalid"))}
                 type="text"
                 size="1"
                 value={typed}

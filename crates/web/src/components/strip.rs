@@ -13,8 +13,8 @@ use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Fader, Feeding, InlineToggle, Landing,
     Meter, MidiReadout, MixView, MixViewId, PeakReadout, PluginPicker, Readout, Rotary,
     SampleSource, Scale, StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates,
-    StripWidget, TapSelect, TemplateView, ValueField, block_row, channel_name, col_with, menu_row,
-    menu_row_middle,
+    StripWidget, TapSelect, TemplateView, ValueField, block_row, block_row_of, channel_name,
+    col_with, menu_row, menu_row_middle,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -2888,21 +2888,25 @@ impl Component for Strip {
                 <column class="gap-none" data-test="readouts">
                     <MidiReadout
                         sample_source={target.sample()}
-                        class={classes!((!signal).then_some("unavailable"))} />
+                        class={classes!("strip-reading", (!signal).then_some("unavailable"))} />
                 </column>
             })
         } else if look.fader.is_some() {
             // The level is a setting and greys with the fader it belongs to;
             // the peak is a measurement and needs a signal to measure, which a
             // DCA does not have at all.
-            let unset = classes!((!usable).then_some("unavailable"));
-            let unread = classes!((!signal || !usable).then_some("unavailable"));
+            let unset = classes!("strip-reading", (!usable).then_some("unavailable"));
+            let unread = classes!(
+                "strip-reading",
+                (!signal || !usable).then_some("unavailable")
+            );
 
             Some(html! {
                 <column class="gap-none" data-test="readouts">
                     <ValueField<u32>
                         test="position"
                         class={unset}
+                        field_class="strip-value"
                         disabled={!usable}
                         title={match usable {
                             true => self.l10n.text("strip-gain-unity"),
@@ -2980,7 +2984,9 @@ impl Component for Strip {
                     </>
                 },
                 StripWidget::Chain => chain.clone(),
-                StripWidget::Switches => block_row(switches.clone()?),
+                StripWidget::Switches => {
+                    block_row_of(switches.clone()?, classes!("strip-switches"))
+                }
                 StripWidget::Arm => block_row([record.clone()?]),
                 StripWidget::Polarity if polarity.is_empty() => return None,
                 StripWidget::Polarity => menu_row_middle(polarity.clone()),

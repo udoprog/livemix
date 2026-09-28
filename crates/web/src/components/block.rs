@@ -196,7 +196,7 @@ pub(crate) fn menu_row_middle(blocks: impl IntoIterator<Item = Block>) -> Html {
     block_row_of(blocks, classes!("menu-row", "menu-row-middle"))
 }
 
-fn block_row_of(blocks: impl IntoIterator<Item = Block>, class: Classes) -> Html {
+pub(crate) fn block_row_of(blocks: impl IntoIterator<Item = Block>, class: Classes) -> Html {
     let blocks = blocks.into_iter().map(Block::render).collect::<Vec<_>>();
 
     if blocks.is_empty() {

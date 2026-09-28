@@ -1410,7 +1410,7 @@ impl Component for Projects {
                     if !self.selection.is_empty() {
                         <div class="selection-bar" data-test="projects-selection" onkeydown={onlistkey}>
                             <row>
-                                <span class="fill" data-test="projects-selection-count" role="status">{self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))}</span>
+                                <span class="fill selection-count" data-test="projects-selection-count" role="status">{self.l10n.msg("selection-count", &args([("count", self.selection.picked().len())]))}</span>
                                 <button ref={self.selection_remove.clone()} type="button" class={classes!("btn", "btn-danger", selection_busy.then_some("disabled"))} data-test="projects-delete-selected" disabled={selection_busy} onclick={link.callback(|_: MouseEvent| Msg::ArmRemoveSelected)}>
                                     <icon name="trash" aria-hidden="true" /><span>{self.l10n.text("projects-delete-selected")}</span>
                                 </button>

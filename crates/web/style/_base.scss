@@ -209,6 +209,11 @@ toggle.quiet {
     cursor: pointer;
 }
 
+:where(.unavailable) {
+    opacity: var(--unavailable-opacity, 1);
+    pointer-events: var(--unavailable-pointer, auto);
+}
+
 .joined > .input-text,
 .joined > .btn {
     @include soft-field;

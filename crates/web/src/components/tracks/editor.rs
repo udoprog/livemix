@@ -25,7 +25,9 @@ use super::*;
 
 use crate::components::seam::{Seam as Split, Seamed};
 use crate::components::transport::timecode;
-use crate::components::{Choice, ChoiceBar, MIN_LEN, field, is_black, pitch_name, row_of};
+use crate::components::{
+    Choice, ChoiceBar, MIN_LEN, block_row_of, field, is_black, pitch_name, row_of,
+};
 use crate::l10n::args;
 
 /// The open track and the in-flight seam drag. Settled sizing belongs to the
@@ -254,59 +256,65 @@ impl Tracks {
             link.callback(move |_: MouseEvent| Msg::PitchStep { steps, pan })
         };
 
-        let keyboard = block_row([
-            Block::new(
-                "source",
-                "note-editor-pitch-out",
-                self.l10n.text("tracks-roll-out"),
-            )
-            .icon("magnifying-glass-minus")
-            .onclick(step(1, false)),
-            Block::new(
-                "source",
-                "note-editor-pitch-in",
-                self.l10n.text("tracks-roll-in"),
-            )
-            .icon("magnifying-glass-plus")
-            .onclick(step(-1, false)),
-            Block::new(
-                "source",
-                "note-editor-pitch-up",
-                self.l10n.text("tracks-roll-up"),
-            )
-            .icon("chevron-double-up")
-            .onclick(step(-1, true)),
-            Block::new(
-                "source",
-                "note-editor-pitch-down",
-                self.l10n.text("tracks-roll-down"),
-            )
-            .icon("chevron-double-down")
-            .onclick(step(1, true)),
-            Block::new(
-                "source",
-                "note-editor-pitch-fit",
-                self.l10n.text("tracks-notes-fit"),
-            )
-            .icon("arrows-pointing-out")
-            .onclick(link.callback(move |_: MouseEvent| Msg::FitPitch(track_id))),
-        ]);
+        let keyboard = block_row_of(
+            [
+                Block::new(
+                    "source",
+                    "note-editor-pitch-out",
+                    self.l10n.text("tracks-roll-out"),
+                )
+                .icon("magnifying-glass-minus")
+                .onclick(step(1, false)),
+                Block::new(
+                    "source",
+                    "note-editor-pitch-in",
+                    self.l10n.text("tracks-roll-in"),
+                )
+                .icon("magnifying-glass-plus")
+                .onclick(step(-1, false)),
+                Block::new(
+                    "source",
+                    "note-editor-pitch-up",
+                    self.l10n.text("tracks-roll-up"),
+                )
+                .icon("chevron-double-up")
+                .onclick(step(-1, true)),
+                Block::new(
+                    "source",
+                    "note-editor-pitch-down",
+                    self.l10n.text("tracks-roll-down"),
+                )
+                .icon("chevron-double-down")
+                .onclick(step(1, true)),
+                Block::new(
+                    "source",
+                    "note-editor-pitch-fit",
+                    self.l10n.text("tracks-notes-fit"),
+                )
+                .icon("arrows-pointing-out")
+                .onclick(link.callback(move |_: MouseEvent| Msg::FitPitch(track_id))),
+            ],
+            classes!("tracks-bar-part"),
+        );
 
         html! {
             <row class="tracks-bar center" data-test="note-editor-bar">
                 {self.roll_tools(ctx)}
                 {self.quantize_row(ctx)}
                 {keyboard}
-                <span class="tracks-editor-shut">
-                    {block_row([
-                        Block::new(
-                            "source",
-                            "note-editor-close",
-                            self.l10n.text("tracks-editor-close"),
-                        )
-                        .icon("x-mark")
-                        .onclick(link.callback(move |_: MouseEvent| Msg::EditNotes(track_id))),
-                    ])}
+                <span class="tracks-editor-shut tracks-bar-part">
+                    {block_row_of(
+                        [
+                            Block::new(
+                                "source",
+                                "note-editor-close",
+                                self.l10n.text("tracks-editor-close"),
+                            )
+                            .icon("x-mark")
+                            .onclick(link.callback(move |_: MouseEvent| Msg::EditNotes(track_id))),
+                        ],
+                        classes!("tracks-bar-part"),
+                    )}
                 </span>
             </row>
         }
@@ -337,6 +345,7 @@ impl Tracks {
                 current={self.roll_tool}
                 {options}
                 named={false}
+                class="tracks-bar-part"
                 prompt={self.l10n.text("tracks-roll-tool")}
                 test="note-editor-tools"
                 onchange={ctx.link().callback(Msg::SetRollTool)}
@@ -519,8 +528,8 @@ impl Tracks {
 
         html! {
             <>
-                {block_row([self.quantize_grid_button(ctx)])}
-                {block_row([
+                {block_row_of([self.quantize_grid_button(ctx)], classes!("tracks-bar-part"))}
+                {block_row_of([
                     what(
                         false,
                         "note-editor-quantize-starts",
@@ -534,7 +543,7 @@ impl Tracks {
                         self.quantize_lengths,
                     ),
                     self.quantize_button(ctx),
-                ])}
+                ], classes!("tracks-bar-part"))}
                 {self.quantize_menu(ctx)}
             </>
         }

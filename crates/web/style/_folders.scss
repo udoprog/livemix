@@ -291,11 +291,6 @@ menu.page-menu.folder-picker-places {
         align-items: center;
     }
 
-    .fill {
-        padding-inline-start: $padding-lg;
-        color: theme.lift($primary-color, 30%);
-        font-weight: 500;
-    }
 
     .btn.btn-danger {
         height: $menu-row-height;
@@ -318,4 +313,10 @@ menu.page-menu.folder-picker-places {
             --icon-color: #{$danger-color};
         }
     }
+}
+
+.selection-count {
+    padding-inline-start: $padding-lg;
+    color: theme.lift($primary-color, 30%);
+    font-weight: 500;
 }

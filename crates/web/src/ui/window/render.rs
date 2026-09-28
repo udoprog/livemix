@@ -409,7 +409,7 @@ impl WindowManager {
             html! {
                 <row class="window-title-lone center">
                     {self.window_icon(kind)}
-                    <span class="window-title-text">{self.window_title(kind)}</span>
+                    <span class="window-title-text lone">{self.window_title(kind)}</span>
                 </row>
             }
         });

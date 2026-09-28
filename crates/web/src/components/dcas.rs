@@ -256,7 +256,7 @@ pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
     });
 
     html! {
-        <column class="assign-list" data-test="dca-connect">
+        <column data-test="dca-connect">
             <div class="assign-rows">
                 { for rows }
             </div>
