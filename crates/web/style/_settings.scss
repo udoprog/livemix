@@ -153,6 +153,11 @@
     }
 }
 
+.joined.strip-template-field {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
 .peer-state {
     flex: 0 0 auto;
     font-size: $font-size-detail;

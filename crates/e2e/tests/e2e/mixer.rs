@@ -1442,24 +1442,20 @@ pub async fn a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings(
     driver
         .wait_count(".form.narrow [data-test='strip-templates-table']", 1)
         .await?;
-    let other = driver
-        .find_one_by("[data-test='strip-templates-table']")
+    let field = driver
+        .find_one_by("[data-test='strip-template-row'] [data-test='strip-template-name']")
+        .await?
+        .rect()
+        .await?;
+    let remove = driver
+        .find_one_by("[data-test='strip-template-row'] [data-test='strip-template-remove']")
+        .await?
+        .rect()
         .await?;
     ensure!(
-        other
-            .css("grid-template-columns")
-            .await?
-            .split_whitespace()
-            .count()
-            == 1,
-        "other entity tables keep their narrow-form collapse"
-    );
-    ensure!(
-        !driver
-            .find_all(By::Css("[data-test='strip-templates-table'] .entity-row"))
-            .await?
-            .is_empty(),
-        "the comparison table must contain real rows"
+        field.x + field.width <= remove.x + 1.0
+            && (field.y + field.height / 2.0 - remove.y - remove.height / 2.0).abs() < 1.0,
+        "a layout's name and its presses share one line in a narrow form"
     );
 
     Ok(())

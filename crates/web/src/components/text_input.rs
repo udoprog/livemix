@@ -9,6 +9,8 @@ use crate::l10n::L10n;
 pub(crate) struct Props {
     pub(crate) value: AttrValue,
     #[prop_or_default]
+    pub(crate) class: Classes,
+    #[prop_or_default]
     pub(crate) placeholder: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) title: Option<AttrValue>,
@@ -112,7 +114,7 @@ pub(crate) fn TextInput(props: &Props) -> Html {
     });
 
     html! {
-        <div class="joined">
+        <div class={classes!("joined", props.class.clone())}>
             <input
                 class="input-text"
                 type="text"

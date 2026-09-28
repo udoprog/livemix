@@ -2600,21 +2600,19 @@ impl Settings {
             });
 
             html! {
-                <div class="entity-row" data-test="strip-template-row" key={id.to_string()}>
-                    <span class="entity-name">
-                        <TextInput
-                            value={name}
-                            test="strip-template-name"
-                            title={self.l10n.text("strip-template-name")}
-                            placeholder={self.l10n.text("strip-template-untitled")}
-                            onchange={link.callback(move |name| Msg::SetTemplateName(id, name))}
-                        />
-                    </span>
-
-                    <span class="actions entity-actions">
+                <div class="entity-row joined-row" data-test="strip-template-row" key={id.to_string()}>
+                    <TextInput
+                        class="strip-template-field"
+                        value={name}
+                        test="strip-template-name"
+                        title={self.l10n.text("strip-template-name")}
+                        placeholder={self.l10n.text("strip-template-untitled")}
+                        onchange={link.callback(move |name| Msg::SetTemplateName(id, name))}
+                    >
                         <button
                             type="button"
-                            class={classes!("entity-action", open.then_some("entity-action-primary"))}
+                            class={classes!("btn", "joined-press", open.then_some("active"))}
+                            aria-pressed={open.to_string()}
                             data-test="strip-template-open"
                             title={self.l10n.text("strip-template-open")}
                             onclick={link.callback(move |_: MouseEvent| {
@@ -2627,18 +2625,18 @@ impl Settings {
                         <button
                             ref={armed.then(|| self.template_anchor.clone()).unwrap_or_default()}
                             type="button"
-                            class="entity-action"
+                            class="btn joined-press joined-press-danger"
                             data-test="strip-template-remove"
                             title={self.l10n.text("strip-template-remove")}
                             onclick={link.callback(move |_: MouseEvent| {
                                 Msg::ArmRemoveTemplate(Some(id))
                             })}
                         >
-                            <icon name="trash" />
+                            <icon name="trash" class="danger" />
                         </button>
+                    </TextInput>
 
-                        {confirm}
-                    </span>
+                    {confirm}
                 </div>
             }
         });
@@ -2668,7 +2666,7 @@ impl Settings {
 
                 <EntityTable
                     test="strip-templates-table"
-                    columns="minmax(0, 1fr) auto"
+                    class="joined-list"
                     empty={ids.is_empty().then(|| self.l10n.text("strip-templates-none"))}
                     empty_test="strip-templates-none"
                     onadd={link.callback(|_: MouseEvent| Msg::AddTemplate)}

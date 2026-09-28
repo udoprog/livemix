@@ -276,6 +276,13 @@ toggle.controller-name-press.controller-cell-name {
     }
 }
 
+.btn.joined-press.active {
+    &,
+    &:hover {
+        @include soft-lit;
+    }
+}
+
 .btn.joined-press.joined-press-danger {
     &:hover {
         background: theme.alpha($danger-color, 18%);
