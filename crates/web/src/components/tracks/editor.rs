@@ -453,7 +453,7 @@ impl Tracks {
         };
 
         html! {
-            <column class="tracks-editor-take gap-sm" data-test="note-editor-take">
+            <column class="tracks-editor-take-facts gap-sm" data-test="note-editor-take">
                 if let Some(recording) = recording {
                     <row class="center gap-sm">
                         <data

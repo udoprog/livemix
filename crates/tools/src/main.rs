@@ -403,6 +403,7 @@ fn check_classes(root: &Path) -> Result<()> {
     let report = sweep::check_classes(&style, &root.join(WEB_SRC_DIR))?;
     let colours = sweep::check_colours(&style)?;
     let importance = sweep::check_importance(&style)?;
+    let duplicates = sweep::check_duplicates(&style)?;
 
     println!(
         "{} classes written, {} names accounted for by a rule or a generated list.",
@@ -442,11 +443,17 @@ fn check_classes(root: &Path) -> Result<()> {
         println!("{at}: {declaration} is !important outside the reduced-motion block");
     }
 
-    if !report.is_clean() || !colours.is_clean() || !importance.is_clean() {
+    for (selector, at, count) in &duplicates.repeated {
+        println!("{at}: {selector} is ruled by {count} top-level rules");
+    }
+
+    if !report.is_clean() || !colours.is_clean() || !importance.is_clean() || !duplicates.is_clean()
+    {
         bail!(
             "{} classes nothing accounts for, {} rules nothing writes, {} allowances \
              nothing needs, {} STYLED_ONLY entries no rule names, {} STYLED_ONLY entries \
-             now written directly, {} legacy colour calls and {} !important declarations. Give one a rule or a \
+             now written directly, {} legacy colour calls, {} !important declarations and {} selectors \
+             ruled twice in one file. Give one a rule or a \
              writer, an entry on the allowance list with a reason, or delete it.",
             report.unaccounted.len(),
             report.dead.len(),
@@ -454,7 +461,8 @@ fn check_classes(root: &Path) -> Result<()> {
             report.unstyled.len(),
             report.now_written.len(),
             colours.legacy.len(),
-            importance.forced.len()
+            importance.forced.len(),
+            duplicates.repeated.len()
         );
     }
 

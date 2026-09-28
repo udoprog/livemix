@@ -1,6 +1,7 @@
 //! The colour audit: no legacy `rgb()` or `rgba()` is handed one of this
-//! stylesheet's colours, almost all of which stand for a custom property - and
-//! no declaration is `!important` outside the reduced-motion block.
+//! stylesheet's colours, almost all of which stand for a custom property - no
+//! declaration is `!important` outside the reduced-motion block, and no file
+//! rules one selector in two top-level rules.
 //!
 //! The sweep itself is `crates/sweep`, so the same reading answers here and at
 //! `cargo run -p tools -- check-classes`. This stays a test because a test is
@@ -31,6 +32,28 @@ mod tests {
             legacy.is_empty(),
             "legacy colour calls handed a variable that is a custom property: \
              {legacy:?} - use theme.alpha() instead",
+        );
+    }
+
+    /// **No stylesheet rules one selector twice at the top level.** The later
+    /// block wins wherever the two disagree, so the earlier one reads as live
+    /// while doing nothing - or two elements share a class by accident.
+    #[test]
+    fn no_selector_is_ruled_twice_in_one_file() {
+        let style = Path::new(env!("CARGO_MANIFEST_DIR")).join("style");
+        let report = sweep::check_duplicates(&style).expect("a sweep of the rules");
+
+        let repeated = report
+            .repeated
+            .iter()
+            .map(|(selector, at, count)| format!("{selector} ({at}, {count} rules)"))
+            .collect::<Vec<_>>();
+
+        assert!(
+            repeated.is_empty(),
+            "selectors ruled more than once in one file: {repeated:?} - merge \
+             each into the rule that wins, or give the elements classes of \
+             their own",
         );
     }
 

@@ -84,10 +84,6 @@ icon.matrix-kind {
     inset-inline-start: $padding;
 }
 
-.matrix-cell[data-slot="head"][data-axis="to"] {
-    align-items: flex-end;
-}
-
 .matrix-kind-to {
     inset-inline-end: $padding;
 }
@@ -155,16 +151,14 @@ line-meter.run-meter-line {
     writing-mode: sideways-lr;
 }
 
-.matrix-cell[data-slot="head"][data-axis="to"] {
-    width: 0;
-    min-width: 100%;
-}
-
 .matrix-cell[data-slot="head"][data-axis="from"] {
     padding-inline-start: calc(1em + #{$padding * 2});
 }
 
 .matrix-cell[data-slot="head"][data-axis="to"] {
+    align-items: flex-end;
+    width: 0;
+    min-width: 100%;
     padding-inline-end: calc(1em + #{$padding * 2});
 }
 
@@ -187,27 +181,6 @@ line-meter.run-meter-line {
     border-radius: $border-radius-xl;
     background: $sunken-color;
 
-}
-
-.matrix-filter {
-    border-radius: $border-radius-lg;
-    background: transparent;
-    box-shadow: none;
-    color: $hint-color;
-
-    &:not(.active) {
-        opacity: 0.6;
-
-        &:hover {
-            background: $raised-color;
-            color: $text-color;
-        }
-    }
-
-    &.active {
-        background: $raised-color;
-        color: $text-color;
-    }
 }
 
 .matrix-filter.unreachable {
@@ -262,6 +235,7 @@ icon.matrix-filter-effect-icon {
     padding: 0 $padding-lg;
     border-radius: $border-radius-lg;
     background: transparent;
+    box-shadow: none;
     color: $hint-color;
     font-weight: 500;
     cursor: pointer;
@@ -516,10 +490,6 @@ icon.matrix-filter-effect-icon {
     run-band,
     .chain-power {
         color: inherit;
-    }
-
-    icon:where(:not(.primary, .success, .danger, .warning)) {
-        --icon-color: currentColor;
     }
 }
 

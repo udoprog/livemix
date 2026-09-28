@@ -107,8 +107,7 @@ icon[name="dice"] {
 
 block.play,
 block.stop,
-block.rewind,
-block.remove {
+block.rewind {
     @include block-plain;
 }
 
