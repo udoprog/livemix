@@ -2389,11 +2389,11 @@ fn parse_position(text: &str) -> Result<(f64, f64)> {
     Ok((parse_timecode(elapsed)?, parse_timecode(duration)?))
 }
 
-/// **The playlist plays through only once it is switched to.** Off, which is
-/// how it starts, a take that plays to its end stops there. On, it goes on to
-/// the next row the way pressing that row does, from a take to a library
-/// recording, and stops after the last row rather than going round again. The
-/// switch is still on after a reload.
+/// **The playlist plays through only while it is switched on.** It starts on,
+/// and switched off it stays off across a reload; off, a take that plays to
+/// its end stops there. On, it goes on to the next row the way pressing that
+/// row does, from a take to a library recording, and stops after the last row
+/// rather than going round again. The switch is still on after a reload.
 #[tracing::instrument(skip_all)]
 pub async fn the_take_players_playlist_plays_through_only_when_switched_on(
     driver: &mut TestDriver,
@@ -2422,8 +2422,23 @@ pub async fn the_take_players_playlist_plays_through_only_when_switched_on(
     driver.open_window("toolbar-player").await?;
     driver.wait_count(PLAY_THROUGH, 1).await?;
     ensure!(
+        driver.find_one_by(PLAY_THROUGH).await?.pressed().await?,
+        "play through starts switched off"
+    );
+
+    driver.press_nth(PLAY_THROUGH, 0).await?;
+    driver
+        .wait_until("play through to read as off", async || {
+            Ok(!driver.find_one_by(PLAY_THROUGH).await?.pressed().await?)
+        })
+        .await?;
+
+    driver.reload().await?;
+    driver.wait_window("player").await?;
+    driver.wait_count(PLAY_THROUGH, 1).await?;
+    ensure!(
         !driver.find_one_by(PLAY_THROUGH).await?.pressed().await?,
-        "play through starts switched on"
+        "play through came back on after it was switched off and the page reloaded"
     );
 
     driver.find_first(TAKE).await?.context_click().await?;

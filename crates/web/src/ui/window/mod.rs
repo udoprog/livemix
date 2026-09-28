@@ -804,8 +804,8 @@ struct WinUi {
     /// removed.
     playlist: Vec<PlayerItem>,
     /// Whether the player goes on to the playlist's next row when what is
-    /// loaded plays to its end, rather than stopping there. Off unless
-    /// somebody switches it on.
+    /// loaded plays to its end, rather than stopping there. On unless
+    /// somebody switches it off.
     play_through: bool,
     /// Whether the player window keeps its playlist out of sight.
     playlist_hidden: bool,
@@ -864,7 +864,7 @@ impl Default for WinUi {
             config_target: None,
             session_target: None,
             playlist: Vec::new(),
-            play_through: false,
+            play_through: true,
             playlist_hidden: false,
             player_item: None,
             player_target: None,
@@ -4011,6 +4011,54 @@ mod tests {
         assert_eq!(stored.ui.rta_attack, Attack::Slow);
         assert_eq!(stored.ui.rta_release, Release::Fast);
         assert_eq!(stored.ui.section, Some(Section::Band(2)));
+    }
+
+    /// **Play through starts on**, for a desk with no player row and for a row
+    /// written before the switch was stored, and an older row that stored it
+    /// as on still reads as on.
+    #[test]
+    fn play_through_starts_on() {
+        assert!(WinUi::default().play_through);
+
+        let player = |ui: WinUi| Window {
+            kind: WindowKind::Player,
+            ui,
+            open: true,
+        };
+
+        let envelope = player(window())
+            .encode()
+            .and_then(|value| value.to_json())
+            .expect("a window payload is JSON");
+
+        assert!(
+            !envelope.contains("play-through"),
+            "an unchanged switch is written: {envelope}"
+        );
+
+        let without = decode_window(&stored(&envelope)).expect("the row decodes");
+        assert!(without.ui.play_through);
+
+        let legacy = envelope.replace("\"kind\":", "\"play-through\":true,\"kind\":");
+        assert_ne!(legacy, envelope);
+        let legacy = decode_window(&stored(&legacy)).expect("an older row decodes");
+        assert!(legacy.ui.play_through);
+    }
+
+    /// **Switching play through off survives a reload**, although on is the
+    /// default and a default is otherwise left out of the row.
+    #[test]
+    fn play_through_switched_off_is_kept() {
+        let stored = roundtrip(&Window {
+            kind: WindowKind::Player,
+            ui: WinUi {
+                play_through: false,
+                ..window()
+            },
+            open: true,
+        });
+
+        assert!(!stored.ui.play_through);
     }
 
     /// What an inspecting window has open. These name PipeWire globals rather

@@ -830,7 +830,7 @@ impl WindowManager {
     /// Whether the player window's play through switch is on.
     fn play_through(&self) -> bool {
         self.aim_of(WindowKind::Player, |ui| Some(ui.play_through))
-            .unwrap_or(false)
+            .unwrap_or(true)
     }
 
     /// Whether the player window keeps its playlist out of sight.

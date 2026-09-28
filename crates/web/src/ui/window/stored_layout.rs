@@ -309,8 +309,10 @@ pub(super) struct StoredWindow {
     session_target: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
     playlist: Vec<String>,
+    /// Written only when switched off, since on is the default; a row that
+    /// leaves it out reads as on, and so does an older row that stored `true`.
     #[musli(default, skip_encoding_if = is_default)]
-    play_through: bool,
+    play_through: Option<bool>,
     #[musli(default, skip_encoding_if = is_default)]
     playlist_hidden: bool,
     #[musli(default, skip_encoding_if = is_default)]
@@ -480,7 +482,7 @@ impl StoredWindow {
             config_target: ui.config_target.map(StoredConfigTarget::from_target),
             session_target: ui.session_target.map(|id| id.to_string()),
             playlist: ui.playlist.iter().map(|id| id.to_string()).collect(),
-            play_through: ui.play_through,
+            play_through: (!ui.play_through).then_some(false),
             playlist_hidden: ui.playlist_hidden,
             player_item: ui.player_item.map(|item| item.to_string()),
             player_target: ui.player_target,
@@ -607,7 +609,7 @@ impl StoredWindow {
                     .iter()
                     .filter_map(|id| id.parse().ok())
                     .collect(),
-                play_through: self.play_through,
+                play_through: self.play_through.unwrap_or(true),
                 playlist_hidden: self.playlist_hidden,
                 player_item: self.player_item.and_then(|id| id.parse().ok()),
                 player_target: self.player_target,
