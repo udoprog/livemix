@@ -13,26 +13,26 @@ const SHOW_RAW: &str = "[data-test='session-related-raw']";
 const RAW_TABLE: &str = "[data-test='raw-table']";
 const RAW_KEY: &str = "[data-test='raw-key']";
 const RAW_REMOVE: &str = "[data-test='raw-remove']";
-const INVALID: &str = ".entity-input.invalid";
+const INVALID: &str = ".raw-field.invalid";
 
 /// The value of the row keyed `layout`, which is written the moment anything is
 /// arranged: opening this very window is enough.
-const LAYOUT_VALUE: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='layout']]\
+const LAYOUT_VALUE: &str = "//div[@data-test='raw-row'][.//*[@data-test='raw-key'][text()='layout']]\
      //input[@data-test='raw-value']";
 
-const LAYOUT_REMOVE: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='layout']]\
+const LAYOUT_REMOVE: &str = "//div[@data-test='raw-row'][.//*[@data-test='raw-key'][text()='layout']]\
      //*[@data-test='raw-remove']";
 
 /// Storing is a press, or Enter in the field; see `Raw::row`.
-const LAYOUT_SAVE: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='layout']]\
+const LAYOUT_SAVE: &str = "//div[@data-test='raw-row'][.//*[@data-test='raw-key'][text()='layout']]\
      //*[@data-test='raw-save']";
 
 /// The same three, for a strip's own `gain`. A number rather than a document,
 /// which is what most of a keyed row is.
-const GAIN_VALUE: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='gain']]\
+const GAIN_VALUE: &str = "//div[@data-test='raw-row'][.//*[@data-test='raw-key'][text()='gain']]\
      //input[@data-test='raw-value']";
 
-const GAIN_SAVE: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='gain']]\
+const GAIN_SAVE: &str = "//div[@data-test='raw-row'][.//*[@data-test='raw-key'][text()='gain']]\
      //*[@data-test='raw-save']";
 
 /// The menu button of one strip on the desk, and the row of it that opens what
@@ -216,8 +216,8 @@ pub async fn long_raw_keys_leave_room_to_read_and_edit_values(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const NAME: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='name']]//input[@data-test='raw-value']";
-    const EXPAND_LAYOUT: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='layout']]//*[@data-test='raw-expand']";
+    const NAME: &str = "//div[@data-test='raw-row'][.//*[@data-test='raw-key'][text()='name']]//input[@data-test='raw-value']";
+    const EXPAND_LAYOUT: &str = "//div[@data-test='raw-row'][.//*[@data-test='raw-key'][text()='layout']]//*[@data-test='raw-expand']";
     driver.set_window_size(1600, 1000).await?;
     open_raw(driver).await?;
     driver
@@ -355,7 +355,7 @@ async fn raw_columns_fit(driver: &TestDriver) -> Result<()> {
     }
     for element in driver
         .find_all(By::Css(
-            "[data-test='raw-table'] .entity-input, [data-test='raw-table'] .entity-action",
+            "[data-test='raw-table'] .raw-field, [data-test='raw-table'] .raw-press",
         ))
         .await?
     {
@@ -524,7 +524,7 @@ const BUS_WINDOW: &str = "raw:bus:";
 fn raw_row(window: &str, key: &str, part: &str) -> String {
     format!(
         "//*[@data-window[starts-with(., '{window}')]]\
-         //div[@class='entity-row'][.//*[@data-test='raw-key'][text()='{key}']]\
+         //div[@data-test='raw-row'][.//*[@data-test='raw-key'][text()='{key}']]\
          //*[@data-test='{part}']"
     )
 }

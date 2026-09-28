@@ -269,8 +269,8 @@ impl Component for Raw {
                 }}
 
                 <EntityTable
-                    class={classes!("raw-table")}
-                    columns="fit-content(35%) minmax(0, 1fr) auto"
+                    class="raw-list"
+                    columns="fit-content(32%) minmax(0, 1fr) auto"
                     test="raw-table"
                     empty={(self.asked && self.entries.is_empty())
                         .then(|| self.l10n.text("raw-empty"))}
@@ -358,12 +358,12 @@ impl Raw {
         let removable = target.scope().is_some();
 
         html! {
-            <div class="entity-row" key={key.to_string()}>
-                <div class="entity-name" data-test="raw-key">{key.to_string()}</div>
-                <row class="entity-cell entity-edit center gap-sm">
+            <div class="raw-row" data-test="raw-row" key={key.to_string()}>
+                <div class="joined-cell raw-key" data-test="raw-key">{key.to_string()}</div>
+                <row class="raw-value center gap-sm">
                     if expanded {
                         <textarea
-                            class={classes!("entity-input", "entity-area", (!valid).then_some("invalid"))}
+                            class={classes!("raw-field", "raw-area", (!valid).then_some("invalid"))}
                             data-test="raw-value"
                             rows={rows}
                             value={value}
@@ -374,7 +374,7 @@ impl Raw {
                     } else {
                         <input
                             type="text"
-                            class={classes!("entity-input", (!valid).then_some("invalid"))}
+                            class={classes!("raw-field", (!valid).then_some("invalid"))}
                             data-test="raw-value"
                             value={value}
                             readonly={!settable}
@@ -392,10 +392,11 @@ impl Raw {
                     }
                 </row>
 
-                <div class="actions entity-actions">
+                <div class="raw-presses">
                     <button
                         type="button"
-                        class="entity-action"
+                        class={classes!("btn", "joined-press", "raw-press", expanded.then_some("active"))}
+                        aria-pressed={expanded.to_string()}
                         data-test="raw-expand"
                         title={self.l10n.text(if expanded { "raw-collapse-hint" } else { "raw-expand-hint" })}
                         onclick={link.callback(move |_: MouseEvent| Msg::Expand(key))}
@@ -408,7 +409,7 @@ impl Raw {
                     if conflict {
                         <button
                             type="button"
-                            class="entity-action"
+                            class="btn joined-press raw-press"
                             data-test="raw-accept"
                             title={self.l10n.text("raw-accept-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Revert(key))}
@@ -418,7 +419,7 @@ impl Raw {
 
                         <button
                             type="button"
-                            class="entity-action"
+                            class="btn joined-press raw-press"
                             data-test="raw-override"
                             title={self.l10n.text("raw-override-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Override(key))}
@@ -430,25 +431,25 @@ impl Raw {
                     if settable {
                         <button
                             type="button"
-                            class="entity-action entity-action-primary"
+                            class="btn joined-press raw-press"
                             data-test="raw-save"
                             disabled={!savable}
                             title={self.l10n.msg("raw-save-hint", &args([("key", key.to_string())]))}
                             onclick={link.callback(move |_: MouseEvent| Msg::Save(key))}
                         >
-                            <icon name="check" />
+                            <icon name="check" class={classes!(savable.then_some("primary"))} />
                         </button>
                     }
 
                     if removable {
                         <button
                             type="button"
-                            class="entity-action"
+                            class="btn joined-press joined-press-danger raw-press"
                             data-test="raw-remove"
                             title={self.l10n.msg("raw-remove-hint", &args([("key", key.to_string())]))}
                             onclick={link.callback(move |_: MouseEvent| Msg::Remove(key))}
                         >
-                            <icon name="trash" />
+                            <icon name="trash" class="danger" />
                         </button>
                     }
                 </div>

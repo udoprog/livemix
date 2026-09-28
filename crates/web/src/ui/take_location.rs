@@ -25,7 +25,7 @@ pub(crate) struct Props {
     /// What copying puts on the clipboard.
     pub(crate) path: AttrValue,
     pub(crate) folder: TakeFolder,
-    /// `"btn"` beside a menu identity, `"entity-action"` in a table row.
+    /// The class of both presses, `"btn"` beside a menu identity.
     #[prop_or_else(|| Classes::from("btn"))]
     pub(crate) button_class: Classes,
     /// Sized against a menu identity with `"identity-glyph"`; left empty

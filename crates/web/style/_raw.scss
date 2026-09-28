@@ -1,0 +1,85 @@
+@use 'variables' as *;
+@use 'mixins' as *;
+
+.entity-table.raw-list {
+    gap: $padding-xs;
+}
+
+.raw-row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: start;
+    column-gap: $padding-xs;
+    min-width: 0;
+}
+
+.joined-cell.raw-key {
+    padding-block: $padding-sm;
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+    color: $text-color;
+    font-family: $monospace-font;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+.raw-value {
+    min-width: 0;
+}
+
+.raw-field {
+    @include soft-field;
+
+    display: block;
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0 ($padding + $padding-xs);
+    border: 0;
+    border-radius: 0;
+    color: $text-color;
+    font-family: $monospace-font;
+    font-size: 12px;
+
+    &:hover {
+        background-color: $raised-high-color;
+    }
+
+    &:focus {
+        outline: none;
+
+        @include ring($primary-color);
+    }
+
+    &.invalid,
+    &.invalid:focus {
+        @include ring($danger-color);
+    }
+}
+
+.raw-field.raw-area {
+    height: auto;
+    padding-block: $padding-sm;
+    resize: vertical;
+    white-space: pre;
+    overflow-wrap: normal;
+    overflow-x: auto;
+}
+
+.raw-presses {
+    display: flex;
+    gap: $padding-xs;
+}
+
+.btn.joined-press.raw-press {
+    width: $soft-control-height - 2 * $padding-xs;
+    height: $soft-control-height;
+    border-radius: 0;
+
+    &:last-child {
+        border-top-right-radius: $border-radius-lg;
+        border-bottom-right-radius: $border-radius-lg;
+    }
+}
