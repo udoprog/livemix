@@ -2345,6 +2345,7 @@ impl PluginWidth {
 /// [`ChannelMap`]: strip-to-plugin for inputs, plugin-to-strip for outputs. An
 /// unset map uses the natural fold between widths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub struct ChainPorts {
     pub inputs: u8,
     pub outputs: u8,

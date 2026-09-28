@@ -6,6 +6,8 @@
 //! identifiers the desk knew them by, so an import can either put them back
 //! where they were or add them beside what is there under fresh ones.
 
+mod export_rule;
+
 use std::collections::BTreeMap;
 
 use musli::{Decode, Encode};
@@ -92,18 +94,22 @@ pub enum DeskFileError {
 pub struct DeskFile {
     pub format: String,
     pub version: u32,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(default, skip_encoding_if = empty_option)]
     pub strips: Option<DeskStrips>,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(default, skip_encoding_if = empty_option)]
     pub buses: Option<DeskBuses>,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(default, skip_encoding_if = empty_option)]
     pub plugins: Option<Vec<DeskChain>>,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(default, skip_encoding_if = empty_option)]
     pub controllers: Option<DeskControllers>,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(default, skip_encoding_if = empty_option)]
     pub layouts: Option<DeskLayouts>,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(default, skip_encoding_if = empty_option)]
     pub settings: Option<DeskSettings>,
+}
+
+fn empty_option<T: Default + PartialEq>(section: &Option<T>) -> bool {
+    section.as_ref().is_none_or(crate::is_default)
 }
 
 /// Only what tells a desk file and its version apart, read before the rest so a
@@ -113,6 +119,29 @@ pub struct DeskFile {
 struct Header {
     format: String,
     version: u32,
+    #[musli(default)]
+    sections: Vec<DeskSection>,
+}
+
+#[derive(Encode)]
+#[musli(Text, name_all = "kebab-case")]
+struct Export<'a> {
+    format: &'a str,
+    version: u32,
+    #[musli(skip_encoding_if = Vec::is_empty)]
+    sections: Vec<DeskSection>,
+    #[musli(skip_encoding_if = empty_option)]
+    strips: &'a Option<DeskStrips>,
+    #[musli(skip_encoding_if = empty_option)]
+    buses: &'a Option<DeskBuses>,
+    #[musli(skip_encoding_if = empty_option)]
+    plugins: &'a Option<Vec<DeskChain>>,
+    #[musli(skip_encoding_if = empty_option)]
+    controllers: &'a Option<DeskControllers>,
+    #[musli(skip_encoding_if = empty_option)]
+    layouts: &'a Option<DeskLayouts>,
+    #[musli(skip_encoding_if = empty_option)]
+    settings: &'a Option<DeskSettings>,
 }
 
 impl Default for DeskFile {
@@ -139,8 +168,8 @@ impl DeskFile {
             .collect()
     }
 
-    /// Whether this file holds `section` at all. A section written empty is
-    /// held: replacing with it clears that part of the desk.
+    /// Whether this file holds `section`. Export records selected empty
+    /// sections in its manifest so importing them can still clear a section.
     pub fn holds(&self, section: DeskSection) -> bool {
         match section {
             DeskSection::Strips => self.strips.is_some(),
@@ -154,7 +183,18 @@ impl DeskFile {
 
     /// The file as text, laid out to be read.
     pub fn to_json(&self) -> Option<String> {
-        musli::json::to_string_pretty(self).ok()
+        musli::json::to_string_pretty(&Export {
+            format: &self.format,
+            version: self.version,
+            sections: self.sections(),
+            strips: &self.strips,
+            buses: &self.buses,
+            plugins: &self.plugins,
+            controllers: &self.controllers,
+            layouts: &self.layouts,
+            settings: &self.settings,
+        })
+        .ok()
     }
 
     /// Read a file, refusing it whole where it is not a desk this build can
@@ -174,7 +214,30 @@ impl DeskFile {
             return Err(DeskFileError::Malformed);
         }
 
-        musli::json::from_str::<Self>(text).map_err(|_| DeskFileError::Malformed)
+        let mut file = musli::json::from_str::<Self>(text).map_err(|_| DeskFileError::Malformed)?;
+        for section in header.sections {
+            match section {
+                DeskSection::Strips => {
+                    file.strips.get_or_insert_default();
+                }
+                DeskSection::Buses => {
+                    file.buses.get_or_insert_default();
+                }
+                DeskSection::Plugins => {
+                    file.plugins.get_or_insert_default();
+                }
+                DeskSection::Controllers => {
+                    file.controllers.get_or_insert_default();
+                }
+                DeskSection::Layouts => {
+                    file.layouts.get_or_insert_default();
+                }
+                DeskSection::Settings => {
+                    file.settings.get_or_insert_default();
+                }
+            }
+        }
+        Ok(file)
     }
 }
 
@@ -183,6 +246,7 @@ impl DeskFile {
 #[musli(Text, name_all = "kebab-case")]
 #[musli(global)]
 pub struct DeskStrips {
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub ports: Vec<DeskPort>,
     #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub direct_outs: Vec<DeskDirectOut>,
@@ -201,12 +265,15 @@ pub struct DeskStrips {
 pub struct DeskPort {
     pub id: PortId,
     pub direction: Direction,
+    #[musli(default, skip_encoding_if = String::is_empty)]
     pub name: String,
     pub order: u32,
     pub channel: Channel,
     pub kind: Kind,
     pub midi_enabled: bool,
+    #[musli(default, skip_encoding_if = crate::is_default)]
     pub color: Color,
+    #[musli(default, skip_encoding_if = crate::is_default)]
     pub text_color: Color,
     #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub controllers: Vec<ControllerId>,
@@ -272,9 +339,11 @@ pub struct DeskBusOutput {
 /// found by a rule.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
+#[musli(global)]
 pub struct DeskLink {
     pub port: PortId,
     pub channel: u32,
+    #[musli(Text, with = export_rule)]
     pub rule: Rule,
     pub enabled: bool,
 }
@@ -284,7 +353,9 @@ pub struct DeskLink {
 #[musli(Text, name_all = "kebab-case")]
 #[musli(global)]
 pub struct DeskBuses {
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub buses: Vec<DeskBus>,
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub dcas: Vec<DeskDca>,
 }
 
@@ -294,11 +365,14 @@ pub struct DeskBuses {
 #[musli(global)]
 pub struct DeskBus {
     pub id: BusId,
+    #[musli(default, skip_encoding_if = String::is_empty)]
     pub name: String,
     pub order: u32,
     pub kind: Kind,
     pub midi_enabled: bool,
+    #[musli(default, skip_encoding_if = crate::is_default)]
     pub color: Color,
+    #[musli(default, skip_encoding_if = crate::is_default)]
     pub text_color: Color,
     pub gain: f32,
     pub balance: f32,
@@ -318,9 +392,12 @@ pub struct DeskBus {
 #[musli(global)]
 pub struct DeskDca {
     pub id: DcaId,
+    #[musli(default, skip_encoding_if = String::is_empty)]
     pub name: String,
     pub order: u32,
+    #[musli(default, skip_encoding_if = crate::is_default)]
     pub color: Color,
+    #[musli(default, skip_encoding_if = crate::is_default)]
     pub text_color: Color,
     pub gain: f32,
     pub mute: bool,
@@ -339,6 +416,7 @@ pub struct DeskDca {
 #[musli(global)]
 pub struct DeskChain {
     pub host: ChainHost,
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub plugins: Vec<DeskPlugin>,
 }
 
@@ -355,6 +433,7 @@ pub struct DeskPlugin {
     pub order: u32,
     pub enabled: bool,
     pub width: PluginWidth,
+    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
     pub parameters: BTreeMap<ConfigKey, Value>,
     #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub keys: Vec<PluginKey>,
@@ -367,7 +446,9 @@ pub struct DeskPlugin {
 #[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct DeskControllers {
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub controllers: Vec<DeskController>,
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub mappings: Vec<DeskMapping>,
 }
 
@@ -376,9 +457,11 @@ pub struct DeskControllers {
 #[musli(Text, name_all = "kebab-case")]
 pub struct DeskController {
     pub id: ControllerId,
-    #[musli(default, skip_encoding_if = Option::is_none)]
+    #[musli(default, skip_encoding_if = empty_option)]
     pub name: Option<String>,
+    #[musli(default, skip_encoding_if = crate::is_default)]
     pub color: Color,
+    #[musli(default, skip_encoding_if = crate::is_default)]
     pub text_color: Color,
     pub order: u32,
     pub advertise: bool,
@@ -393,6 +476,7 @@ pub struct DeskMapping {
     pub id: MidiBindingId,
     pub controller: ControllerId,
     pub control: ControlAddress,
+    #[musli(default, skip_encoding_if = crate::is_default)]
     pub trigger: Trigger,
     pub mode: MidiMode,
     pub takeover: Takeover,
@@ -407,7 +491,9 @@ pub struct DeskMapping {
 #[musli(Text, name_all = "kebab-case")]
 #[musli(global)]
 pub struct DeskLayouts {
+    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
     pub strip_layouts: BTreeMap<StripTemplateId, Value>,
+    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
     pub surfaces: BTreeMap<SurfaceId, Value>,
 }
 
@@ -417,7 +503,9 @@ pub struct DeskLayouts {
 #[musli(Text, name_all = "kebab-case")]
 #[musli(global)]
 pub struct DeskSettings {
+    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
     pub desk: BTreeMap<ConfigKey, Value>,
+    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
     pub session: BTreeMap<ConfigKey, Value>,
 }
 
@@ -497,6 +585,31 @@ mod tests {
     }
 
     #[test]
+    fn exported_rules_omit_empty_fields_and_keep_their_meaning() {
+        for rule in [
+            Rule::always(),
+            Rule::never(),
+            Rule::not(Rule::always()),
+            Rule::equals("node.name", ""),
+            Rule::parse(r#"node.name = "USB" and port.name ~ "playback.*""#).unwrap(),
+            Rule::set("node.name"),
+            Rule::matches("node.name", "").unwrap(),
+        ] {
+            let link = DeskLink {
+                port: PortId::new(1),
+                channel: 0,
+                rule,
+                enabled: false,
+            };
+            let json = musli::json::to_string(&link).unwrap();
+            assert!(!json.contains(":[]"), "{json}");
+            assert!(!json.contains(":\"\""), "{json}");
+            assert!(json.contains("\"enabled\":false"), "{json}");
+            assert_eq!(musli::json::from_str::<DeskLink>(&json).unwrap(), link);
+        }
+    }
+
+    #[test]
     fn a_later_file_is_refused_as_newer() {
         let text = format!(
             r#"{{"format": "{DESK_FILE_FORMAT}", "version": {}, "strips": "anything"}}"#,
@@ -523,6 +636,29 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn empty_sections_are_omitted_from_exports() {
+        let file = DeskFile {
+            strips: Some(DeskStrips::default()),
+            buses: Some(DeskBuses::default()),
+            plugins: Some(Vec::new()),
+            controllers: Some(DeskControllers::default()),
+            layouts: Some(DeskLayouts::default()),
+            settings: Some(DeskSettings::default()),
+            ..DeskFile::default()
+        };
+        let text = file.to_json().unwrap();
+        let value: BTreeMap<String, Value> = musli::json::from_str(&text).unwrap();
+        assert_eq!(
+            value.len(),
+            3,
+            "only format, version and the section manifest: {text}"
+        );
+        assert!(!text.contains("[]"), "{text}");
+        assert!(!text.contains("{}"), "{text}");
+        assert_eq!(DeskFile::from_json(&text).unwrap(), file);
     }
 
     #[test]

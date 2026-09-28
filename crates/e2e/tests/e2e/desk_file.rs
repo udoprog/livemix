@@ -117,6 +117,10 @@ pub async fn the_desk_round_trips_through_a_json_file(
         exported.get("settings").is_none(),
         "a part switched off was written: {exported}"
     );
+    ensure!(
+        exported.get("plugins").is_none(),
+        "empty plugins were exported: {exported}"
+    );
     let ports = exported["strips"]["ports"]
         .as_array()
         .context("the strips")?;

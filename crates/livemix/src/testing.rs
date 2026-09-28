@@ -252,3 +252,39 @@ impl Library {
         Ok(takes.into_iter().map(|take| take.file).collect())
     }
 }
+
+#[cfg(test)]
+pub(crate) fn assert_export_json(text: &str) {
+    use api::{Value, ValueExt};
+    use std::collections::BTreeMap;
+
+    fn visit(value: &Value) {
+        if let Some(fields) = value.decode::<BTreeMap<String, Value>>() {
+            for (key, value) in fields {
+                assert!(!key.contains('_'), "non-kebab-case field: {key}");
+                assert!(!value.is_empty(), "null field: {key}");
+                assert!(
+                    value.as_string().is_none_or(|s| !s.is_empty()),
+                    "empty string: {key}"
+                );
+                assert!(
+                    value.decode::<Vec<Value>>().is_none_or(|v| !v.is_empty()),
+                    "empty list: {key}"
+                );
+                assert!(
+                    value
+                        .decode::<BTreeMap<String, Value>>()
+                        .is_none_or(|v| !v.is_empty()),
+                    "empty object: {key}"
+                );
+                visit(&value);
+            }
+        } else if let Some(items) = value.decode::<Vec<Value>>() {
+            for value in items {
+                visit(&value);
+            }
+        }
+    }
+
+    visit(&api::value_from_json(text).expect("valid export JSON"));
+}

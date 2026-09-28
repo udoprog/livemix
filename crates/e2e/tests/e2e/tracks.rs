@@ -3686,7 +3686,7 @@ pub async fn a_project_round_trips_through_a_json_file(
     let part = &takes[0]["parts"][0];
     ensure!(
         part["recording"].is_string()
-            && part["recording_name"]
+            && part["recording-name"]
                 .as_str()
                 .is_some_and(|name| !name.is_empty()),
         "the take does not name its recording: {part}"

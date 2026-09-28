@@ -1925,6 +1925,9 @@ mod tests {
         let source = furnished();
         let file = source.shared().export_desk(SESSION, &DeskSection::ALL);
         let text = file.to_json().unwrap();
+        crate::testing::assert_export_json(&text);
+        assert!(text.contains("\"input-channels\""), "{text}");
+        assert!(text.contains("\"output-channels\""), "{text}");
         let file = DeskFile::from_json(&text).unwrap();
 
         for chosen in DeskSection::ALL {
@@ -1948,6 +1951,29 @@ mod tests {
                 "{chosen:?} did not survive a replace"
             );
         }
+    }
+
+    #[test]
+    fn an_empty_exported_section_still_clears_that_section_on_replace() {
+        let source = desk(&Config::new());
+        let file = source
+            .shared()
+            .export_desk(SESSION, &[DeskSection::Plugins]);
+        let json = file.to_json().unwrap();
+        crate::testing::assert_export_json(&json);
+        let file = DeskFile::from_json(&json).unwrap();
+        let target = furnished();
+        let state = target.shared();
+        let ports = state.ports().lock().len();
+        assert!(!state.plugins().lock().is_empty());
+        state.import_desk(
+            SESSION,
+            &file,
+            &[DeskSection::Plugins],
+            DeskImportMode::Replace,
+        );
+        assert!(state.plugins().lock().is_empty());
+        assert_eq!(state.ports().lock().len(), ports);
     }
 
     #[test]

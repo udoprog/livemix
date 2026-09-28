@@ -20,10 +20,13 @@ pub(crate) const PROJECT_VERSION: u32 = 1;
 
 /// The whole of a project file.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub(crate) struct ProjectFile {
     pub(crate) format: String,
     pub(crate) version: u32,
+    #[musli(default, skip_encoding_if = String::is_empty)]
     pub(crate) name: String,
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub(crate) lanes: Vec<LaneFile>,
 }
 
@@ -37,15 +40,21 @@ struct Envelope {
 
 /// One lane, in the order it stands.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub(crate) struct LaneFile {
+    #[musli(default, skip_encoding_if = String::is_empty)]
     pub(crate) name: String,
+    #[musli(default, skip_encoding_if = String::is_empty)]
     pub(crate) color: String,
+    #[musli(default, skip_encoding_if = String::is_empty)]
     pub(crate) text_color: String,
+    #[musli(default, skip_encoding_if = Option::is_none)]
     pub(crate) target: Option<api::TrackTarget>,
     pub(crate) insertion: api::Insertion,
     pub(crate) playback_insertion: api::Insertion,
     pub(crate) audio_layout: api::TrackAudioLayout,
     pub(crate) channels: api::ChannelMap,
+    #[musli(default, skip_encoding_if = Option::is_none)]
     pub(crate) feed: Option<api::TrackFeed>,
     pub(crate) fold: api::Fold,
     pub(crate) capture: api::TrackCapture,
@@ -54,27 +63,33 @@ pub(crate) struct LaneFile {
     pub(crate) muted: bool,
     pub(crate) soloed: bool,
     pub(crate) height: u32,
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub(crate) takes: Vec<TakeFile>,
 }
 
 /// One take on a lane.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub(crate) struct TakeFile {
     pub(crate) at: u64,
     /// Which of two overlapping takes is in front.
     pub(crate) order: u32,
     pub(crate) muted: bool,
     /// Its own name, or empty for the name of the recording it plays.
+    #[musli(default, skip_encoding_if = String::is_empty)]
     pub(crate) name: String,
+    #[musli(default, skip_encoding_if = Vec::is_empty)]
     pub(crate) parts: Vec<PartFile>,
 }
 
 /// One stretch of one recording inside a take.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub(crate) struct PartFile {
     pub(crate) recording: RecordingId,
     /// What the recording was called on the desk that wrote the file, so a
     /// reader can tell which recording is meant.
+    #[musli(default, skip_encoding_if = String::is_empty)]
     pub(crate) recording_name: String,
     pub(crate) start: u64,
     pub(crate) offset: u64,
@@ -369,11 +384,27 @@ mod tests {
         assert!(json.contains("\"livemix-project\""), "{json}");
         assert!(json.contains("\"Vocal take\""), "{json}");
 
+        crate::testing::assert_export_json(&json);
+        assert!(json.contains("\"text-color\""), "{json}");
+        assert!(json.contains("\"playback-insertion\""), "{json}");
+        assert!(json.contains("\"fade-in\""), "{json}");
+        assert!(json.contains("\"muted\": false"), "{json}");
+        assert!(json.contains("\"offset\": 0"), "{json}");
         let read = ProjectFile::from_json(&json).expect("reads");
         assert_eq!(read, file);
 
         let again = ProjectFile::of("Second set", &read.stored_tracks(), &recordings);
         assert_eq!(again, file);
+    }
+
+    #[test]
+    fn an_empty_project_omits_its_name_and_lanes_and_reads_back() {
+        let file = ProjectFile::of("", &[], &HashMap::new());
+        let json = file.to_json().unwrap();
+        crate::testing::assert_export_json(&json);
+        assert!(!json.contains("\"lanes\""));
+        assert!(!json.contains("\"name\""));
+        assert_eq!(ProjectFile::from_json(&json).unwrap(), file);
     }
 
     /// **A project read in gets identifiers of its own**, so it never lands on
@@ -427,7 +458,6 @@ mod tests {
             "not json",
             "{}",
             r#"{"format":"something-else","version":1,"name":"x","lanes":[]}"#,
-            r#"{"format":"livemix-project","version":1,"name":"x"}"#,
             &with_version(0),
         ] {
             assert_eq!(
