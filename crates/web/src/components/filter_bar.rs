@@ -76,7 +76,7 @@ pub(crate) fn FilterBar(props: &Props) -> Html {
 
                 <button
                     type="button"
-                    class="btn"
+                    class="btn filter-bar-clear"
                     data-test={props.clear_test.clone()}
                     title={l10n.text("window-clear-filter")}
                     {onclick}

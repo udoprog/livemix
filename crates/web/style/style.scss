@@ -246,6 +246,19 @@ h6 {
     }
 }
 
+.btn.filter-bar-clear {
+    height: 28px;
+    min-height: 28px;
+    padding: 0 $padding;
+    border-radius: $border-radius-lg;
+    background: transparent;
+    box-shadow: none;
+
+    &:hover {
+        background: theme.alpha($primary-color, 18%);
+    }
+}
+
 .controller-name {
     display: inline-flex;
     align-items: center;
