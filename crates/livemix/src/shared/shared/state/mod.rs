@@ -1,5 +1,6 @@
 mod buses;
 mod dcas;
+mod desk;
 mod plugins;
 mod ports;
 mod sessions;

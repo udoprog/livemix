@@ -2997,6 +2997,40 @@ impl ws::Handler for MyHandler {
                     entries: entries.unwrap_or_default(),
                 });
             }
+            api::Request::ExportDesk => {
+                let Some(request) = incoming.read::<api::ExportDeskRequest>() else {
+                    return Ok(());
+                };
+
+                let file = shared.export_desk(self.client.session(), &request.sections);
+
+                outgoing.write(api::ExportDeskResponse {
+                    json: file.to_json().unwrap_or_default(),
+                });
+            }
+            api::Request::ImportDesk => {
+                let Some(request) = incoming.read::<api::ImportDeskRequest>() else {
+                    return Ok(());
+                };
+
+                let refused = match api::DeskFile::from_json(&request.json) {
+                    Ok(file) => {
+                        shared.import_desk(
+                            self.client.session(),
+                            &file,
+                            &request.sections,
+                            request.mode,
+                        );
+                        None
+                    }
+                    Err(error) => {
+                        tracing::warn!(?error, "Refused a desk file");
+                        Some(api::DeskImportRefusal::from(error))
+                    }
+                };
+
+                outgoing.write(api::ImportDeskResponse { refused });
+            }
             api::Request::AddSession => {
                 let Some(api::AddSessionRequest) = incoming.read::<api::AddSessionRequest>() else {
                     return Ok(());

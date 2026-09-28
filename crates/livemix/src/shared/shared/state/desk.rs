@@ -1,0 +1,2036 @@
+//! The desk written out as a [`DeskFile`], and a file brought back in.
+
+use api::{
+    ControlAddress, ControlStrip, Controller, ControllerId, DeskBus, DeskBusOutput, DeskBuses,
+    DeskChain, DeskController, DeskControllers, DeskDca, DeskDirectOut, DeskFile, DeskImportMode,
+    DeskLayouts, DeskLink, DeskMapping, DeskPlugin, DeskPort, DeskSection, DeskSend, DeskSettings,
+    DeskStrips, MidiBindingId, MidiMapping, RouteAddress, StripTemplateId, SurfaceId, TracksConfig,
+};
+
+use super::super::*;
+
+/// The desk-wide settings a file carries. Everything else stored globally is
+/// either another section's, or a fact about this machine (where it listens,
+/// which peers it joins, which devices it has) that must not travel.
+const DESK_SETTINGS: [ConfigField; 6] = [
+    ConfigField::Meters,
+    ConfigField::Analyzer,
+    ConfigField::Solo,
+    ConfigField::Graph,
+    ConfigField::Periods,
+    ConfigField::Tracks,
+];
+
+/// The settings a session keeps for itself that a file carries.
+const SESSION_SETTINGS: [ConfigField; 2] = [ConfigField::Theme, ConfigField::StatusBar];
+
+fn is_setting(fields: &[ConfigField], key: &ConfigKey) -> bool {
+    ConfigField::from_key(key).is_some_and(|field| fields.contains(&field))
+}
+
+/// The same name, or the first `name N` nothing in `taken` has.
+fn unique_name(name: &str, taken: &HashSet<String>) -> String {
+    if !taken.contains(name) {
+        return name.to_owned();
+    }
+
+    for n in 2.. {
+        let candidate = format!("{name} {n}");
+
+        if !taken.contains(&candidate) {
+            return candidate;
+        }
+    }
+
+    name.to_owned()
+}
+
+/// A tracks configuration without the folder recordings are kept in, which
+/// belongs to the machine and not to the desk.
+fn without_directory(value: &Value) -> Option<Value> {
+    let mut config = TracksConfig::decode(value)?;
+    config.directory = None;
+    config.encode()
+}
+
+/// Where each imported thing landed. An identifier the file named that is not
+/// in here stands for itself, where the desk has it.
+#[derive(Default)]
+struct Ids {
+    ports: HashMap<PortId, PortId>,
+    buses: HashMap<BusId, BusId>,
+    dcas: HashMap<DcaId, DcaId>,
+    plugins: HashMap<PluginId, PluginId>,
+    controllers: HashMap<ControllerId, ControllerId>,
+}
+
+/// What the desk has, read once an import has made everything, so a route
+/// naming something that is not there is dropped rather than written.
+struct Present {
+    ports: HashMap<PortId, Direction>,
+    buses: HashSet<BusId>,
+    dcas: HashSet<DcaId>,
+    controllers: HashSet<ControllerId>,
+    plugins: HashSet<(ChainHost, PluginId)>,
+}
+
+impl Ids {
+    fn port(&self, id: PortId, present: &Present) -> Option<PortId> {
+        let id = self.ports.get(&id).copied().unwrap_or(id);
+        present.ports.contains_key(&id).then_some(id)
+    }
+
+    fn bus(&self, id: BusId, present: &Present) -> Option<BusId> {
+        let id = self.buses.get(&id).copied().unwrap_or(id);
+        present.buses.contains(&id).then_some(id)
+    }
+
+    fn dca(&self, id: DcaId, present: &Present) -> Option<DcaId> {
+        let id = self.dcas.get(&id).copied().unwrap_or(id);
+        present.dcas.contains(&id).then_some(id)
+    }
+
+    fn controller(&self, id: ControllerId, present: &Present) -> Option<ControllerId> {
+        let id = self.controllers.get(&id).copied().unwrap_or(id);
+        present.controllers.contains(&id).then_some(id)
+    }
+
+    fn host(&self, host: ChainHost, present: &Present) -> Option<ChainHost> {
+        Some(match host {
+            ChainHost::Port { id } => ChainHost::Port {
+                id: self.port(id, present)?,
+            },
+            ChainHost::Bus { id } => ChainHost::Bus {
+                id: self.bus(id, present)?,
+            },
+        })
+    }
+
+    fn plugin(&self, host: ChainHost, id: PluginId, present: &Present) -> Option<PluginId> {
+        let id = self.plugins.get(&id).copied().unwrap_or(id);
+        present.plugins.contains(&(host, id)).then_some(id)
+    }
+
+    fn dca_target(&self, target: DcaTarget, present: &Present) -> Option<DcaTarget> {
+        Some(match target {
+            DcaTarget::Port { id } => DcaTarget::Port {
+                id: self.port(id, present)?,
+            },
+            DcaTarget::Bus { id } => DcaTarget::Bus {
+                id: self.bus(id, present)?,
+            },
+        })
+    }
+
+    fn tap(&self, target: TapTarget, present: &Present) -> Option<TapTarget> {
+        Some(match target {
+            TapTarget::Port { id } => TapTarget::Port {
+                id: self.port(id, present)?,
+            },
+            TapTarget::Bus { id } => TapTarget::Bus {
+                id: self.bus(id, present)?,
+            },
+        })
+    }
+
+    /// The control a mapping moves, moved onto what was imported. Tracks and
+    /// the desk-wide controls are not in a desk file and stand as they are.
+    fn control(&self, address: ControlAddress, present: &Present) -> Option<ControlAddress> {
+        Some(match address {
+            ControlAddress::Strip { strip, control } => ControlAddress::Strip {
+                strip: match strip {
+                    ControlStrip::Port { direction, port } => ControlStrip::Port {
+                        direction,
+                        port: self.port(port, present)?,
+                    },
+                    ControlStrip::Send { bus, port } => ControlStrip::Send {
+                        bus: self.bus(bus, present)?,
+                        port: self.port(port, present)?,
+                    },
+                    ControlStrip::Bus { bus } => ControlStrip::Bus {
+                        bus: self.bus(bus, present)?,
+                    },
+                    ControlStrip::Dca { dca } => ControlStrip::Dca {
+                        dca: self.dca(dca, present)?,
+                    },
+                },
+                control,
+            },
+            ControlAddress::Param { host, plugin, key } => {
+                let host = self.host(host, present)?;
+
+                ControlAddress::Param {
+                    host,
+                    plugin: self.plugin(host, plugin, present)?,
+                    key,
+                }
+            }
+            ControlAddress::Plugin {
+                host,
+                plugin,
+                control,
+            } => {
+                let host = self.host(host, present)?;
+
+                ControlAddress::Plugin {
+                    host,
+                    plugin: self.plugin(host, plugin, present)?,
+                    control,
+                }
+            }
+            ControlAddress::Route {
+                route:
+                    RouteAddress::Send {
+                        bus,
+                        port,
+                        from,
+                        to,
+                    },
+            } => ControlAddress::Route {
+                route: RouteAddress::Send {
+                    bus: self.bus(bus, present)?,
+                    port: self.port(port, present)?,
+                    from,
+                    to,
+                },
+            },
+            ControlAddress::Route {
+                route:
+                    RouteAddress::Deliver {
+                        bus,
+                        port,
+                        from,
+                        to,
+                    },
+            } => ControlAddress::Route {
+                route: RouteAddress::Deliver {
+                    bus: self.bus(bus, present)?,
+                    port: self.port(port, present)?,
+                    from,
+                    to,
+                },
+            },
+            ControlAddress::Route {
+                route:
+                    RouteAddress::Direct {
+                        source,
+                        port,
+                        from,
+                        to,
+                    },
+            } => ControlAddress::Route {
+                route: RouteAddress::Direct {
+                    source: self.port(source, present)?,
+                    port: self.port(port, present)?,
+                    from,
+                    to,
+                },
+            },
+            other => other,
+        })
+    }
+}
+
+fn desk_port(port: &Port) -> DeskPort {
+    DeskPort {
+        id: port.id,
+        direction: port.direction,
+        name: port.name.clone(),
+        order: port.order,
+        channel: port.channel,
+        kind: port.kind,
+        midi_enabled: port.midi_enabled,
+        color: port.style.color,
+        text_color: port.style.text_color,
+        controllers: port.controllers.clone(),
+        gain: port.state.gain,
+        trim: port.trim,
+        output_gain: port.output_gain,
+        output_delay: port.output_delay,
+        report_latency: port.report_latency,
+        polarity: port.polarity,
+        balance: port.balance,
+        mute: port.state.mute,
+        solo: port.state.solo,
+        analyze: port.analyze,
+        meter: port.meter_insertion,
+        monitor: port.monitor,
+        desktop: port.desktop,
+        device: port.device,
+        width: port.width,
+        layout: port.layout.clone(),
+    }
+}
+
+/// Put what the file says about a port onto one, the lock-free mirrors the
+/// mixer reads included. Everything the file does not describe (a loaded
+/// player, what the mixer last found reaching it) is left as it was.
+fn apply_port(port: &mut Port, desk: &DeskPort, name: String, order: u32) {
+    let input = port.direction == Direction::Input;
+    let output = port.direction == Direction::Output;
+
+    port.name = name;
+    port.order = order;
+    port.channel = desk.channel;
+    port.kind = desk.kind;
+    port.midi_enabled = desk.midi_enabled;
+    port.style = Style::new(desk.color, desk.text_color);
+    port.state = State {
+        gain: desk.gain,
+        mute: desk.mute,
+        solo: desk.solo,
+    };
+    port.trim = api::clamp_trim(desk.trim);
+    port.output_gain = if output {
+        api::clamp_output_gain(desk.output_gain)
+    } else {
+        api::DEFAULT_OUTPUT_GAIN
+    };
+    port.output_delay = if output {
+        api::clamp_output_delay(desk.output_delay)
+    } else {
+        0
+    };
+    port.report_latency = desk.report_latency.filter(|_| output);
+    port.polarity = if input { desk.polarity } else { Polarity::FLAT };
+    port.balance = api::clamp_balance(desk.balance);
+    port.analyze = desk.analyze;
+    port.meter_insertion = desk.meter;
+    port.monitor = desk.monitor && output;
+    port.desktop = desk.desktop;
+    port.device = desk.device;
+    port.width = api::clamp_strip_units(desk.width);
+    port.layout = desk.layout.clone();
+
+    port.control.store(port.state);
+    port.trim_control.store(port.trim);
+    port.output_gain_control.store(port.output_gain);
+    port.polarity_control.store(port.polarity);
+    port.balance_control.store(port.balance);
+}
+
+fn desk_bus(bus: &Bus) -> DeskBus {
+    DeskBus {
+        id: bus.id,
+        name: bus.name.clone(),
+        order: bus.order,
+        kind: bus.kind,
+        midi_enabled: bus.midi_enabled,
+        color: bus.style.color,
+        text_color: bus.style.text_color,
+        gain: bus.state.gain,
+        balance: bus.balance,
+        mute: bus.state.mute,
+        solo: bus.state.solo,
+        analyze: bus.analyze,
+        meter: bus.meter_insertion,
+        desktop: bus.desktop,
+        width: bus.width,
+        layout: bus.layout.clone(),
+    }
+}
+
+/// See [`apply_port`].
+fn apply_bus(bus: &mut Bus, desk: &DeskBus, name: String, order: u32) {
+    bus.name = name;
+    bus.order = order;
+    bus.kind = desk.kind;
+    bus.midi_enabled = desk.midi_enabled;
+    bus.style = Style::new(desk.color, desk.text_color);
+    bus.state = State {
+        gain: desk.gain,
+        mute: desk.mute,
+        solo: desk.solo,
+    };
+    bus.balance = api::clamp_balance(desk.balance);
+    bus.analyze = desk.analyze;
+    bus.meter_insertion = desk.meter;
+    bus.desktop = desk.desktop;
+    bus.width = api::clamp_strip_units(desk.width);
+    bus.layout = desk.layout.clone();
+
+    bus.control.store(bus.state);
+    bus.balance_control.store(bus.balance);
+}
+
+fn desk_dca(dca: &Dca) -> DeskDca {
+    DeskDca {
+        id: dca.id,
+        name: dca.name.clone(),
+        order: dca.order,
+        color: dca.style.color,
+        text_color: dca.style.text_color,
+        gain: dca.state.gain,
+        mute: dca.state.mute,
+        solo: dca.state.solo,
+        desktop: dca.desktop,
+        width: dca.width,
+        layout: dca.layout.clone(),
+        targets: dca.targets.iter().copied().collect(),
+    }
+}
+
+/// See [`apply_port`]. The strips a DCA rides are set once the strips are in.
+fn apply_dca(dca: &mut Dca, desk: &DeskDca, name: String, order: u32) {
+    dca.name = name;
+    dca.order = order;
+    dca.style = Style::new(desk.color, desk.text_color);
+    dca.state = State {
+        gain: desk.gain,
+        mute: desk.mute,
+        solo: desk.solo,
+    };
+    dca.desktop = desk.desktop;
+    dca.width = api::clamp_strip_units(desk.width);
+    dca.layout = desk.layout.clone();
+
+    dca.control.store(dca.state);
+}
+
+fn desk_plugin(plugin: &Plugin) -> DeskPlugin {
+    DeskPlugin {
+        id: plugin.id,
+        kind: plugin.kind,
+        name: plugin.name.clone(),
+        insertion: plugin.insertion,
+        order: plugin.order,
+        enabled: plugin.enabled,
+        width: plugin.width,
+        parameters: plugin
+            .settings()
+            .map(|(&key, value)| (key, value.clone()))
+            .collect(),
+        keys: plugin.keys.clone(),
+        ports: plugin.ports,
+        taps: plugin.taps.clone(),
+    }
+}
+
+/// The order new things take when they are added after `existing` others:
+/// after all of them, in the order the file gave them.
+fn orders<T>(items: &[T], existing: usize, order: impl Fn(&T) -> u32) -> Vec<u32> {
+    let mut sorted = (0..items.len()).collect::<Vec<_>>();
+    sorted.sort_by_key(|&index| order(&items[index]));
+
+    let mut out = vec![0; items.len()];
+
+    for (position, index) in sorted.into_iter().enumerate() {
+        out[index] = (existing + position) as u32;
+    }
+
+    out
+}
+
+impl SharedState<'_> {
+    /// **The chosen sections of the desk, as a file.** What a session keeps for
+    /// itself is read from `session`.
+    pub(crate) fn export_desk(
+        &self,
+        session: Option<SessionId>,
+        sections: &[DeskSection],
+    ) -> DeskFile {
+        let mut file = DeskFile::default();
+
+        for &section in sections {
+            match section {
+                DeskSection::Strips => file.strips = Some(self.export_strips()),
+                DeskSection::Buses => file.buses = Some(self.export_buses()),
+                DeskSection::Plugins => file.plugins = Some(self.export_plugins()),
+                DeskSection::Controllers => file.controllers = Some(self.export_controllers()),
+                DeskSection::Layouts => file.layouts = Some(self.export_layouts(session)),
+                DeskSection::Settings => file.settings = Some(self.export_settings(session)),
+            }
+        }
+
+        file
+    }
+
+    fn export_strips(&self) -> DeskStrips {
+        let mut strips = DeskStrips::default();
+
+        {
+            let ports = self.inner.ports.lock();
+
+            for port in ports.values().filter(|port| !port.controller_managed) {
+                strips.ports.push(desk_port(port));
+
+                for (&to, output) in &port.outputs {
+                    strips.direct_outs.push(DeskDirectOut {
+                        from: port.id,
+                        to,
+                        channels: output.channels,
+                        insertion: output.insertion,
+                    });
+                }
+            }
+        }
+
+        let exported = strips
+            .ports
+            .iter()
+            .map(|port| port.id)
+            .collect::<HashSet<_>>();
+
+        strips.direct_outs.retain(|out| exported.contains(&out.to));
+
+        {
+            let buses = self.inner.buses.lock();
+
+            for bus in buses.values() {
+                for (&port, input) in &bus.inputs {
+                    if !exported.contains(&port) {
+                        continue;
+                    }
+
+                    strips.sends.push(DeskSend {
+                        port,
+                        bus: bus.id,
+                        enabled: input.enabled,
+                        gain: input.state.gain,
+                        balance: input.balance,
+                        mute: input.state.mute,
+                        solo: input.state.solo,
+                        analyze: input.analyze,
+                        meter: input.meter_insertion,
+                        insertion: input.insertion,
+                        channels: input.channels,
+                    });
+                }
+
+                for (&port, output) in &bus.outputs {
+                    if !exported.contains(&port) {
+                        continue;
+                    }
+
+                    strips.bus_outputs.push(DeskBusOutput {
+                        bus: bus.id,
+                        port,
+                        channels: output.channels,
+                    });
+                }
+            }
+        }
+
+        for link in self.inner.graph_links.lock().values() {
+            if !exported.contains(&link.port) {
+                continue;
+            }
+
+            strips.links.push(DeskLink {
+                port: link.port,
+                channel: link.channel,
+                rule: link.rule.clone(),
+                enabled: link.enabled,
+            });
+        }
+
+        strips
+            .ports
+            .sort_by_key(|port| (port.direction, port.order, port.id));
+        strips.direct_outs.sort_by_key(|out| (out.from, out.to));
+        strips.sends.sort_by_key(|send| (send.port, send.bus));
+        strips.bus_outputs.sort_by_key(|out| (out.bus, out.port));
+        strips
+            .links
+            .sort_by(|a, b| (a.port, a.channel).cmp(&(b.port, b.channel)));
+        strips
+    }
+
+    fn export_buses(&self) -> DeskBuses {
+        let mut buses = self
+            .inner
+            .buses
+            .lock()
+            .values()
+            .map(desk_bus)
+            .collect::<Vec<_>>();
+
+        let mut dcas = self
+            .inner
+            .dcas
+            .lock()
+            .values()
+            .map(desk_dca)
+            .collect::<Vec<_>>();
+
+        buses.sort_by_key(|bus| (bus.order, bus.id));
+        dcas.sort_by_key(|dca| (dca.order, dca.id));
+        DeskBuses { buses, dcas }
+    }
+
+    fn export_plugins(&self) -> Vec<DeskChain> {
+        let mut chains = self
+            .inner
+            .plugins
+            .lock()
+            .iter()
+            .filter(|(_, chain)| !chain.is_empty())
+            .map(|(&host, chain)| DeskChain {
+                host,
+                plugins: chain.iter().map(desk_plugin).collect(),
+            })
+            .collect::<Vec<_>>();
+
+        chains.sort_by_key(|chain| chain.host);
+        chains
+    }
+
+    fn export_controllers(&self) -> DeskControllers {
+        let mut controllers = self
+            .controllers()
+            .into_iter()
+            .map(|(id, held)| DeskController {
+                id,
+                name: held.name,
+                color: held.color,
+                text_color: held.text_color,
+                order: held.order,
+                advertise: held.advertise,
+                protocol: held.protocol,
+                feedback: held.feedback,
+            })
+            .collect::<Vec<_>>();
+
+        let mut mappings = self
+            .midi_mappings()
+            .into_iter()
+            .map(|(id, mapping)| DeskMapping {
+                id,
+                controller: mapping.controller,
+                control: mapping.control,
+                trigger: mapping.trigger,
+                mode: mapping.mode,
+                takeover: mapping.takeover,
+                range: mapping.range,
+                enabled: mapping.enabled,
+            })
+            .collect::<Vec<_>>();
+
+        controllers.sort_by_key(|controller| (controller.order, controller.id));
+        mappings.sort_by_key(|mapping| mapping.id);
+        DeskControllers {
+            controllers,
+            mappings,
+        }
+    }
+
+    fn export_layouts(&self, session: Option<SessionId>) -> DeskLayouts {
+        let mut layouts = DeskLayouts::default();
+
+        for (key, value) in self.inner.config.lock().iter() {
+            if let Some(id) = api::strip_template_of(key) {
+                layouts.strip_layouts.insert(id, value.clone());
+            }
+        }
+
+        if let Some(settings) =
+            session.and_then(|id| self.inner.session_config.lock().get(&id).cloned())
+        {
+            for (key, value) in settings {
+                if let Some(id) = api::surface_of(&key) {
+                    layouts.surfaces.insert(id, value);
+                }
+            }
+        }
+
+        layouts
+    }
+
+    fn export_settings(&self, session: Option<SessionId>) -> DeskSettings {
+        let mut settings = DeskSettings::default();
+
+        for (key, value) in self.inner.config.lock().iter() {
+            if !is_setting(&DESK_SETTINGS, key) {
+                continue;
+            }
+
+            let value = if *key == TracksConfig::KEY {
+                match without_directory(value) {
+                    Some(value) => value,
+                    None => continue,
+                }
+            } else {
+                value.clone()
+            };
+
+            settings.desk.insert(*key, value);
+        }
+
+        if let Some(stored) =
+            session.and_then(|id| self.inner.session_config.lock().get(&id).cloned())
+        {
+            for (key, value) in stored {
+                if is_setting(&SESSION_SETTINGS, &key) {
+                    settings.session.insert(key, value);
+                }
+            }
+        }
+
+        settings
+    }
+
+    /// **Bring the chosen sections of `file` into the desk.** A section the
+    /// file does not hold is left alone whatever was chosen.
+    ///
+    /// Adding makes everything again under fresh identifiers, after what is
+    /// there, suffixing a name the desk already uses; replacing makes each
+    /// section exactly the file's, keeping what the file and the desk share in
+    /// place so nothing outside the section that hangs off it is lost. Either
+    /// way a route or reference naming something neither the file nor the desk
+    /// has is dropped.
+    pub(crate) fn import_desk(
+        &self,
+        session: Option<SessionId>,
+        file: &DeskFile,
+        sections: &[DeskSection],
+        mode: DeskImportMode,
+    ) {
+        let desk = self.as_desk();
+        let chosen = |section| sections.contains(&section) && file.holds(section);
+        let mut ids = Ids::default();
+
+        if chosen(DeskSection::Controllers)
+            && let Some(controllers) = &file.controllers
+        {
+            desk.import_controllers(controllers, mode, &mut ids);
+        }
+
+        if chosen(DeskSection::Buses)
+            && let Some(buses) = &file.buses
+        {
+            desk.import_buses(buses, mode, &mut ids);
+        }
+
+        if chosen(DeskSection::Strips)
+            && let Some(strips) = &file.strips
+        {
+            desk.import_ports(strips, mode, &mut ids);
+            desk.import_routes(strips, mode, &ids);
+        }
+
+        if chosen(DeskSection::Buses)
+            && let Some(buses) = &file.buses
+        {
+            desk.import_dca_targets(buses, &ids);
+        }
+
+        if chosen(DeskSection::Plugins)
+            && let Some(chains) = &file.plugins
+        {
+            desk.import_plugins(chains, mode, &mut ids);
+        }
+
+        if chosen(DeskSection::Controllers)
+            && let Some(controllers) = &file.controllers
+        {
+            desk.import_mappings(controllers, mode, &ids);
+        }
+
+        if chosen(DeskSection::Layouts)
+            && let Some(layouts) = &file.layouts
+        {
+            desk.import_layouts(session, layouts, mode);
+        }
+
+        if chosen(DeskSection::Settings)
+            && let Some(settings) = &file.settings
+        {
+            desk.import_settings(session, settings, mode);
+        }
+
+        if chosen(DeskSection::Controllers) || chosen(DeskSection::Strips) {
+            desk.reconcile_controller_ports();
+        }
+    }
+
+    fn present(&self) -> Present {
+        let ports = self
+            .inner
+            .ports
+            .lock()
+            .values()
+            .map(|port| (port.id, port.direction))
+            .collect();
+        let buses = self.inner.buses.lock().keys().copied().collect();
+        let dcas = self.inner.dcas.lock().keys().copied().collect();
+        let plugins = self
+            .inner
+            .plugins
+            .lock()
+            .iter()
+            .flat_map(|(&host, chain)| chain.iter().map(move |plugin| (host, plugin.id)))
+            .collect();
+        let controllers = self.controllers().into_iter().map(|(id, _)| id).collect();
+
+        Present {
+            ports,
+            buses,
+            dcas,
+            controllers,
+            plugins,
+        }
+    }
+
+    fn import_controllers(&self, file: &DeskControllers, mode: DeskImportMode, ids: &mut Ids) {
+        let held = self.controllers();
+
+        if mode == DeskImportMode::Replace {
+            let kept = file
+                .controllers
+                .iter()
+                .map(|controller| controller.id)
+                .collect::<HashSet<_>>();
+
+            for &(id, _) in &held {
+                if !kept.contains(&id) {
+                    self.retire_controller_ports(id);
+                    self.remove_config(Controller::key(id));
+                }
+            }
+
+            let kept = file
+                .mappings
+                .iter()
+                .map(|mapping| mapping.id)
+                .collect::<HashSet<_>>();
+
+            for (id, _) in self.midi_mappings() {
+                if !kept.contains(&id) {
+                    self.remove_config(MidiMapping::key(id));
+                }
+            }
+        }
+
+        let mut taken = match mode {
+            DeskImportMode::Add => held
+                .iter()
+                .filter_map(|(_, held)| held.name.clone())
+                .collect::<HashSet<_>>(),
+            DeskImportMode::Replace => HashSet::new(),
+        };
+
+        let existing = match mode {
+            DeskImportMode::Add => held.len(),
+            DeskImportMode::Replace => 0,
+        };
+
+        let orders = orders(&file.controllers, existing, |controller| controller.order);
+
+        for (controller, order) in file.controllers.iter().zip(orders) {
+            let (id, order) = match mode {
+                DeskImportMode::Add => (ControllerId::random(), order),
+                DeskImportMode::Replace => (controller.id, controller.order),
+            };
+
+            ids.controllers.insert(controller.id, id);
+
+            let name = controller.name.as_ref().map(|name| {
+                let name = unique_name(name, &taken);
+                taken.insert(name.clone());
+                name
+            });
+
+            let held = Controller {
+                name,
+                color: controller.color,
+                text_color: controller.text_color,
+                order,
+                advertise: controller.advertise,
+                protocol: controller.protocol,
+                feedback: controller.feedback,
+            };
+
+            if let Some(payload) = held.encode() {
+                self.set_config(Controller::key(id), payload);
+            }
+        }
+    }
+
+    fn import_mappings(&self, file: &DeskControllers, mode: DeskImportMode, ids: &Ids) {
+        let present = self.present();
+
+        for mapping in &file.mappings {
+            let Some(controller) = ids.controller(mapping.controller, &present) else {
+                continue;
+            };
+
+            let Some(control) = ids.control(mapping.control, &present) else {
+                continue;
+            };
+
+            let id = match mode {
+                DeskImportMode::Add => MidiBindingId::random(),
+                DeskImportMode::Replace => mapping.id,
+            };
+
+            let held = MidiMapping {
+                controller,
+                control,
+                trigger: mapping.trigger,
+                mode: mapping.mode,
+                takeover: mapping.takeover,
+                range: mapping.range,
+                enabled: mapping.enabled,
+            };
+
+            if let Some(payload) = held.encode() {
+                self.set_config(MidiMapping::key(id), payload);
+            }
+        }
+    }
+
+    fn import_buses(&self, file: &DeskBuses, mode: DeskImportMode, ids: &mut Ids) {
+        if mode == DeskImportMode::Replace {
+            let kept = file.buses.iter().map(|bus| bus.id).collect::<HashSet<_>>();
+            let gone = self
+                .inner
+                .buses
+                .lock()
+                .keys()
+                .filter(|id| !kept.contains(id))
+                .copied()
+                .collect::<Vec<_>>();
+
+            for id in gone {
+                self.remove_bus(id);
+            }
+
+            let kept = file.dcas.iter().map(|dca| dca.id).collect::<HashSet<_>>();
+            let gone = self
+                .inner
+                .dcas
+                .lock()
+                .keys()
+                .filter(|id| !kept.contains(id))
+                .copied()
+                .collect::<Vec<_>>();
+
+            for id in gone {
+                self.remove_dca(id);
+            }
+        }
+
+        let mut touched = Vec::new();
+
+        {
+            let mut buses = self.inner.buses.lock();
+
+            let mut taken = match mode {
+                DeskImportMode::Add => buses.values().map(|bus| bus.name.clone()).collect(),
+                DeskImportMode::Replace => HashSet::new(),
+            };
+
+            let orders = orders(&file.buses, buses.len(), |bus| bus.order);
+
+            for (desk, order) in file.buses.iter().zip(orders) {
+                let (id, order) = match mode {
+                    DeskImportMode::Add => (BusId::random(), order),
+                    DeskImportMode::Replace => (desk.id, desk.order),
+                };
+
+                ids.buses.insert(desk.id, id);
+
+                let name = unique_name(&desk.name, &taken);
+                taken.insert(name.clone());
+
+                let bus = buses.entry(id).or_insert_with(|| {
+                    Bus::from_state(
+                        id,
+                        order,
+                        name.clone(),
+                        desk.kind,
+                        desk.midi_enabled,
+                        Style::seeded(id.get()),
+                        State::default(),
+                        0.0,
+                        desk.meter,
+                        desk.analyze,
+                    )
+                });
+
+                apply_bus(bus, desk, name, order);
+                touched.push(id);
+            }
+        }
+
+        for id in touched {
+            self.notify_created(ClientEvent::BusUpdated(id));
+
+            for field in ConfigField::BUS {
+                self.notify_created(ClientEvent::BusConfigChanged(id, field.key()));
+            }
+        }
+
+        let mut touched = Vec::new();
+
+        {
+            let mut dcas = self.inner.dcas.lock();
+
+            let mut taken = match mode {
+                DeskImportMode::Add => dcas.values().map(|dca| dca.name.clone()).collect(),
+                DeskImportMode::Replace => HashSet::new(),
+            };
+
+            let orders = orders(&file.dcas, dcas.len(), |dca| dca.order);
+
+            for (desk, order) in file.dcas.iter().zip(orders) {
+                let (id, order) = match mode {
+                    DeskImportMode::Add => (DcaId::random(), order),
+                    DeskImportMode::Replace => (desk.id, desk.order),
+                };
+
+                ids.dcas.insert(desk.id, id);
+
+                let name = unique_name(&desk.name, &taken);
+                taken.insert(name.clone());
+
+                let dca = dcas.entry(id).or_insert_with(|| {
+                    Dca::from_state(
+                        id,
+                        order,
+                        name.clone(),
+                        Style::seeded(id.get()),
+                        State::default(),
+                        BTreeSet::new(),
+                    )
+                });
+
+                apply_dca(dca, desk, name, order);
+                touched.push(id);
+            }
+        }
+
+        for id in touched {
+            self.notify_created(ClientEvent::DcaUpdated(id));
+
+            for field in ConfigField::DCA {
+                self.notify_created(ClientEvent::DcaConfigChanged(id, field.key()));
+            }
+        }
+    }
+
+    fn import_dca_targets(&self, file: &DeskBuses, ids: &Ids) {
+        let present = self.present();
+        let mut changes = Vec::new();
+
+        {
+            let mut dcas = self.inner.dcas.lock();
+
+            for desk in &file.dcas {
+                let Some(dca) = ids.dcas.get(&desk.id).and_then(|id| dcas.get_mut(id)) else {
+                    continue;
+                };
+
+                let wanted = desk
+                    .targets
+                    .iter()
+                    .filter_map(|&target| ids.dca_target(target, &present))
+                    .collect::<BTreeSet<_>>();
+
+                for &target in dca.targets.difference(&wanted) {
+                    changes.push((dca.id, target, false));
+                }
+
+                for &target in wanted.difference(&dca.targets) {
+                    changes.push((dca.id, target, true));
+                }
+
+                dca.targets = wanted;
+            }
+        }
+
+        for (dca, target, assigned) in changes {
+            self.notify_created(ClientEvent::DcaAssigned(dca, target, assigned));
+        }
+    }
+
+    fn import_ports(&self, file: &DeskStrips, mode: DeskImportMode, ids: &mut Ids) {
+        if mode == DeskImportMode::Replace {
+            let kept = file
+                .ports
+                .iter()
+                .map(|port| port.id)
+                .collect::<HashSet<_>>();
+            let gone = self
+                .inner
+                .ports
+                .lock()
+                .values()
+                .filter(|port| !port.controller_managed && !kept.contains(&port.id))
+                .map(|port| port.id)
+                .collect::<Vec<_>>();
+
+            for id in gone {
+                self.remove_port_inner(id, ChannelId::NONE, |_| true);
+            }
+        }
+
+        let mut touched = Vec::new();
+
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let mut taken = HashMap::<Direction, HashSet<String>>::new();
+
+            if mode == DeskImportMode::Add {
+                for port in ports.values() {
+                    taken
+                        .entry(port.direction)
+                        .or_default()
+                        .insert(port.name.clone());
+                }
+            }
+
+            let orders = orders(&file.ports, ports.len(), |port| port.order);
+
+            for (desk, order) in file.ports.iter().zip(orders) {
+                let (id, order) = match mode {
+                    DeskImportMode::Add => (PortId::random(), order),
+                    DeskImportMode::Replace => (desk.id, desk.order),
+                };
+
+                if ports
+                    .get(&id)
+                    .is_some_and(|port| port.direction != desk.direction || port.controller_managed)
+                {
+                    continue;
+                }
+
+                ids.ports.insert(desk.id, id);
+
+                let taken = taken.entry(desk.direction).or_default();
+                let name = unique_name(&desk.name, taken);
+                taken.insert(name.clone());
+
+                let port = ports.entry(id).or_insert_with(|| {
+                    Port::from_state(
+                        desk.direction,
+                        id,
+                        order,
+                        name.clone(),
+                        desk.channel,
+                        desk.kind,
+                        desk.midi_enabled,
+                        Style::seeded(id.get()),
+                        State::default(),
+                        1.0,
+                        api::DEFAULT_OUTPUT_GAIN,
+                        Polarity::FLAT,
+                        0.0,
+                        false,
+                        Insertion::PostFaderEffects,
+                        false,
+                    )
+                });
+
+                apply_port(port, desk, name, order);
+                touched.push(id);
+            }
+        }
+
+        let present = self.present();
+
+        {
+            let mut ports = self.inner.ports.lock();
+
+            for desk in &file.ports {
+                let Some(port) = ids.ports.get(&desk.id).and_then(|id| ports.get_mut(id)) else {
+                    continue;
+                };
+
+                port.controllers = desk
+                    .controllers
+                    .iter()
+                    .filter_map(|&id| ids.controller(id, &present))
+                    .collect();
+            }
+        }
+
+        for id in touched {
+            self.notify_created(ClientEvent::PortUpdated(id));
+
+            for field in ConfigField::PORT {
+                self.notify_created(ClientEvent::PortConfigChanged(id, field.key()));
+            }
+        }
+    }
+
+    /// Every route between the strips the file brought in. Replacing first
+    /// silences the routes of those strips the file does not have, since a
+    /// route is never taken off a strip that stays, only switched off.
+    fn import_routes(&self, file: &DeskStrips, mode: DeskImportMode, ids: &Ids) {
+        let present = self.present();
+        let imported = ids.ports.values().copied().collect::<HashSet<_>>();
+
+        let mut direct = Vec::new();
+
+        {
+            let mut ports = self.inner.ports.lock();
+
+            if mode == DeskImportMode::Replace {
+                for port in ports.values_mut() {
+                    if !imported.contains(&port.id) {
+                        continue;
+                    }
+
+                    for (&to, output) in &mut port.outputs {
+                        if output.channels != ChannelMap::NONE {
+                            output.channels = ChannelMap::NONE;
+                            direct.push((port.id, to));
+                        }
+                    }
+                }
+            }
+
+            for out in &file.direct_outs {
+                let (Some(from), Some(to)) =
+                    (ids.port(out.from, &present), ids.port(out.to, &present))
+                else {
+                    continue;
+                };
+
+                if present.ports.get(&from) != Some(&Direction::Input)
+                    || present.ports.get(&to) != Some(&Direction::Output)
+                {
+                    continue;
+                }
+
+                let Some(port) = ports.get_mut(&from) else {
+                    continue;
+                };
+
+                port.outputs.insert(
+                    to,
+                    PortOutput {
+                        channels: out.channels,
+                        insertion: out.insertion,
+                    },
+                );
+
+                direct.push((from, to));
+            }
+        }
+
+        let mut sends = Vec::new();
+        let mut deliveries = Vec::new();
+
+        {
+            let mut buses = self.inner.buses.lock();
+
+            if mode == DeskImportMode::Replace {
+                for bus in buses.values_mut() {
+                    for (&port, input) in &mut bus.inputs {
+                        if imported.contains(&port)
+                            && (input.enabled || input.channels != ChannelMap::NONE)
+                        {
+                            input.enabled = false;
+                            input.channels = ChannelMap::NONE;
+                            sends.push((bus.id, port));
+                        }
+                    }
+
+                    for (&port, output) in &mut bus.outputs {
+                        if imported.contains(&port) && output.channels != ChannelMap::NONE {
+                            output.channels = ChannelMap::NONE;
+                            deliveries.push((bus.id, port));
+                        }
+                    }
+                }
+            }
+
+            for send in &file.sends {
+                let (Some(port), Some(bus_id)) =
+                    (ids.port(send.port, &present), ids.bus(send.bus, &present))
+                else {
+                    continue;
+                };
+
+                let Some(bus) = buses.get_mut(&bus_id) else {
+                    continue;
+                };
+
+                let input = bus.inputs.entry(port).or_default();
+                input.enabled = send.enabled;
+                input.state = State {
+                    gain: send.gain,
+                    mute: send.mute,
+                    solo: send.solo,
+                };
+                input.balance = api::clamp_balance(send.balance);
+                input.analyze = send.analyze;
+                input.meter_insertion = send.meter;
+                input.insertion = send.insertion;
+                input.channels = send.channels;
+                input.control.store(input.state);
+                input.balance_control.store(input.balance);
+
+                sends.push((bus_id, port));
+            }
+
+            for out in &file.bus_outputs {
+                let (Some(bus_id), Some(port)) =
+                    (ids.bus(out.bus, &present), ids.port(out.port, &present))
+                else {
+                    continue;
+                };
+
+                let Some(bus) = buses.get_mut(&bus_id) else {
+                    continue;
+                };
+
+                bus.outputs.insert(
+                    port,
+                    BusOutput {
+                        channels: out.channels,
+                    },
+                );
+
+                deliveries.push((bus_id, port));
+            }
+        }
+
+        let mut links = Vec::new();
+
+        {
+            let ports = self.inner.ports.lock();
+            let mut graph_links = self.inner.graph_links.lock();
+
+            if mode == DeskImportMode::Replace {
+                let gone = graph_links
+                    .iter()
+                    .filter(|(_, link)| imported.contains(&link.port))
+                    .map(|(&id, link)| (id, link.port))
+                    .collect::<Vec<_>>();
+
+                for &(id, port) in &gone {
+                    graph_links.remove(&id);
+                    links.push((port, id, false));
+                }
+            }
+
+            for link in &file.links {
+                let Some(port) = ids.port(link.port, &present).and_then(|id| ports.get(&id)) else {
+                    continue;
+                };
+
+                if link.channel as usize >= port.kind.channels() + usize::from(port.midi_enabled) {
+                    continue;
+                }
+
+                let id = GraphLinkId::random();
+
+                graph_links.insert(
+                    id,
+                    GraphLink {
+                        port: port.id,
+                        channel: link.channel,
+                        direction: port.direction,
+                        rule: link.rule.clone(),
+                        enabled: link.enabled,
+                        failed: false,
+                    },
+                );
+
+                links.push((port.id, id, true));
+            }
+
+            self.discard_unrouted_virtual_inject(&ports, &graph_links);
+        }
+
+        for (from, to) in direct {
+            self.notify_created(ClientEvent::PortOutputUpdated(from, to));
+        }
+
+        for (bus, port) in sends {
+            self.notify_created(ClientEvent::BusInputUpdated(bus, port));
+        }
+
+        for (bus, port) in deliveries {
+            self.notify_created(ClientEvent::BusOutputUpdated(bus, port));
+        }
+
+        for (port, id, present) in links {
+            if present {
+                self.notify_created(ClientEvent::GraphLinkUpdated(port, id));
+            } else {
+                self.notify_created(ClientEvent::GraphLinkRemoved(port, id));
+            }
+        }
+    }
+
+    fn import_plugins(&self, file: &[DeskChain], mode: DeskImportMode, ids: &mut Ids) {
+        let present = self.present();
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        let mut hosts = BTreeSet::new();
+
+        {
+            let mut plugins = self.inner.plugins.lock();
+
+            if mode == DeskImportMode::Replace {
+                for (&host, chain) in plugins.iter_mut() {
+                    for plugin in chain.drain(..) {
+                        removed.push((host, plugin.id));
+                    }
+
+                    hosts.insert(host);
+                }
+            }
+
+            for desk in file {
+                let Some(host) = ids.host(desk.host, &present) else {
+                    continue;
+                };
+
+                for plugin in &desk.plugins {
+                    let id = match mode {
+                        DeskImportMode::Add => PluginId::random(),
+                        DeskImportMode::Replace => plugin.id,
+                    };
+
+                    ids.plugins.insert(plugin.id, id);
+                }
+
+                let chain = plugins.entry(host).or_default();
+                let existing = chain.len();
+                let orders = orders(&desk.plugins, existing, |plugin| plugin.order);
+
+                for (plugin, order) in desk.plugins.iter().zip(orders) {
+                    let id = ids.plugins.get(&plugin.id).copied().unwrap_or(plugin.id);
+
+                    let keys = plugin
+                        .keys
+                        .iter()
+                        .filter_map(|&key| {
+                            let mut key = key;
+
+                            if key.plugin.is_empty() {
+                                key.port = ids.port(key.port, &present)?;
+                            } else {
+                                key.plugin = *ids.plugins.get(&key.plugin)?;
+                            }
+
+                            Some(key)
+                        })
+                        .collect();
+
+                    let taps = plugin
+                        .taps
+                        .iter()
+                        .filter_map(|&tap| {
+                            let mut tap = tap;
+                            tap.to = ids.tap(tap.to, &present)?;
+                            Some(tap)
+                        })
+                        .collect();
+
+                    chain.push(Plugin::from_state(
+                        id,
+                        plugin.kind,
+                        StoredPlugin {
+                            name: plugin.name.clone(),
+                            insertion: plugin.insertion,
+                            order,
+                            enabled: plugin.enabled,
+                            width: plugin.width,
+                            settings: plugin.parameters.clone(),
+                            keys,
+                            ports: plugin.ports,
+                            taps,
+                        },
+                    ));
+
+                    added.push((host, id));
+                }
+
+                chain.sort_by_key(|plugin| plugin.order);
+                api::renumber_chain(chain);
+                hosts.insert(host);
+            }
+
+            plugins.retain(|_, chain| !chain.is_empty());
+        }
+
+        for (host, id) in removed {
+            self.notify_created(ClientEvent::PluginRemoved(host, id));
+        }
+
+        for (host, id) in added {
+            self.notify_created(ClientEvent::PluginAdded(host, id));
+        }
+
+        for host in hosts {
+            self.notify_created(ClientEvent::PluginsChanged(host));
+        }
+    }
+
+    fn import_layouts(&self, session: Option<SessionId>, file: &DeskLayouts, mode: DeskImportMode) {
+        let held = self
+            .inner
+            .config
+            .lock()
+            .keys()
+            .filter_map(api::strip_template_of)
+            .collect::<HashSet<_>>();
+
+        if mode == DeskImportMode::Replace {
+            for &id in &held {
+                if !file.strip_layouts.contains_key(&id) {
+                    self.remove_config(api::strip_template_key(id));
+                }
+            }
+        }
+
+        for (&id, value) in &file.strip_layouts {
+            let id = match mode {
+                DeskImportMode::Add if held.contains(&id) => StripTemplateId::random(),
+                _ => id,
+            };
+
+            self.set_config(api::strip_template_key(id), value.clone());
+        }
+
+        let Some(session) = session else {
+            return;
+        };
+
+        let held = self
+            .inner
+            .session_config
+            .lock()
+            .get(&session)
+            .map(|settings| {
+                settings
+                    .keys()
+                    .filter_map(api::surface_of)
+                    .collect::<HashSet<_>>()
+            })
+            .unwrap_or_default();
+
+        if mode == DeskImportMode::Replace {
+            for &id in &held {
+                if !file.surfaces.contains_key(&id) {
+                    self.remove_session_setting(session, api::surface_key(id));
+                }
+            }
+        }
+
+        for (&id, value) in &file.surfaces {
+            let id = match mode {
+                DeskImportMode::Add if held.contains(&id) => SurfaceId::random(),
+                _ => id,
+            };
+
+            self.set_session_setting(session, api::surface_key(id), value.clone());
+        }
+    }
+
+    fn import_settings(
+        &self,
+        session: Option<SessionId>,
+        file: &DeskSettings,
+        mode: DeskImportMode,
+    ) {
+        let held = self
+            .inner
+            .config
+            .lock()
+            .iter()
+            .filter(|(key, _)| is_setting(&DESK_SETTINGS, key))
+            .map(|(&key, value)| (key, value.clone()))
+            .collect::<BTreeMap<_, _>>();
+
+        if mode == DeskImportMode::Replace {
+            for &key in held.keys() {
+                if !file.desk.contains_key(&key) && key != TracksConfig::KEY {
+                    self.remove_config(key);
+                }
+            }
+        }
+
+        for (&key, value) in &file.desk {
+            if !is_setting(&DESK_SETTINGS, &key) {
+                continue;
+            }
+
+            if key == TracksConfig::KEY {
+                let directory = held
+                    .get(&key)
+                    .and_then(TracksConfig::decode)
+                    .and_then(|config| config.directory);
+
+                let Some(mut config) = TracksConfig::decode(value) else {
+                    continue;
+                };
+
+                config.directory = directory;
+
+                if let Some(value) = config.encode() {
+                    self.set_config(key, value);
+                }
+
+                continue;
+            }
+
+            self.set_config(key, value.clone());
+        }
+
+        let Some(session) = session else {
+            return;
+        };
+
+        if mode == DeskImportMode::Replace {
+            let held = self
+                .inner
+                .session_config
+                .lock()
+                .get(&session)
+                .map(|settings| {
+                    settings
+                        .keys()
+                        .filter(|key| is_setting(&SESSION_SETTINGS, key))
+                        .copied()
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+
+            for key in held {
+                if !file.session.contains_key(&key) {
+                    self.remove_session_setting(session, key);
+                }
+            }
+        }
+
+        for (&key, value) in &file.session {
+            if is_setting(&SESSION_SETTINGS, &key) {
+                self.set_session_setting(session, key, value.clone());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use api::{
+        ControlAddress, ControlStrip, Controller, ControllerId, DeskFile, DeskImportMode,
+        DeskSection, MidiBindingId, MidiMapping, MidiMode, StripControl, StripTemplateId,
+        SurfaceId, Takeover, Trigger,
+    };
+
+    use super::super::super::*;
+    use crate::config::Config;
+
+    const SESSION: Option<SessionId> = Some(SessionId::DEFAULT);
+
+    fn desk(config: &Config) -> Shared {
+        Shared::from_config(config, Arc::new(crate::storage::Memory::new())).unwrap()
+    }
+
+    fn port_named(state: &SharedState<'_>, name: &str) -> PortId {
+        let ports = state.ports().lock();
+        let mut named = ports.values().filter(|port| port.name == name);
+        let port = named
+            .next()
+            .unwrap_or_else(|| panic!("no port named {name}"));
+        assert!(named.next().is_none(), "more than one port named {name}");
+        port.id
+    }
+
+    fn bus_named(state: &SharedState<'_>, name: &str) -> BusId {
+        let buses = state.buses().lock();
+        let mut named = buses.values().filter(|bus| bus.name == name);
+        let bus = named
+            .next()
+            .unwrap_or_else(|| panic!("no bus named {name}"));
+        assert!(named.next().is_none(), "more than one bus named {name}");
+        bus.id
+    }
+
+    /// The shipped desk with one of everything a desk file carries set on it.
+    fn furnished() -> Shared {
+        let shared = desk(&Config::default_desk());
+        let state = shared.shared();
+
+        let ch1 = port_named(&state, "Ch 1");
+        let ch2 = port_named(&state, "Ch 2");
+        let out = port_named(&state, "main");
+
+        state.set_port_trim(ch1, 0.5);
+        state.set_port_output_channels(ch1, out, ChannelMap::AUTO);
+        state.add_graph_link(out, 0, Rule::always());
+
+        state.add_dca();
+        let dca = *state.dcas().lock().keys().next().unwrap();
+        state.assign_dca(dca, DcaTarget::Port { id: ch1 }, true);
+
+        let host = ChainHost::Port { id: ch1 };
+        state.add_plugin(host, PluginKind::Compressor, Insertion::PreFader, 0);
+        let plugin = state.plugins().lock()[&host][0].id;
+        state.set_plugin_key(
+            host,
+            plugin,
+            PluginKey::new(1, ch2, Insertion::PreFader, ChannelMap::AUTO),
+        );
+        assert_eq!(state.plugins().lock()[&host][0].keys.len(), 1);
+
+        let controller = ControllerId::new(0x1c);
+        state.set_config(
+            Controller::key(controller),
+            Controller {
+                name: Some(String::from("Pads")),
+                ..Controller::default()
+            }
+            .encode()
+            .unwrap(),
+        );
+        state.reconcile_controller_ports();
+
+        state.set_config(
+            MidiMapping::key(MidiBindingId::new(0x2b)),
+            MidiMapping {
+                controller,
+                control: ControlAddress::Strip {
+                    strip: ControlStrip::Port {
+                        direction: Direction::Input,
+                        port: ch1,
+                    },
+                    control: StripControl::Gain,
+                },
+                trigger: Trigger::default(),
+                mode: MidiMode::Absolute,
+                takeover: Takeover::default(),
+                range: None,
+                enabled: true,
+            }
+            .encode()
+            .unwrap(),
+        );
+
+        state.set_config(
+            api::strip_template_key(StripTemplateId::new(0x3a)),
+            Value::from(String::from("template")),
+        );
+        state.set_session_setting(
+            SessionId::DEFAULT,
+            api::surface_key(SurfaceId::new(0x4a)),
+            Value::from(String::from("surface")),
+        );
+        state.set_config(
+            ConfigField::Meters.key(),
+            Value::from(String::from("meters")),
+        );
+        state.set_config(
+            ConfigField::Server.key(),
+            Value::from(String::from("server")),
+        );
+        state.set_session_setting(
+            SessionId::DEFAULT,
+            ConfigField::Theme.key(),
+            Value::from(String::from("theme")),
+        );
+
+        shared
+    }
+
+    /// The one section of `file` that `section` names, as text, so two files
+    /// are compared a section at a time.
+    fn section(file: &DeskFile, section: DeskSection) -> String {
+        let mut only = DeskFile::default();
+
+        match section {
+            DeskSection::Strips => only.strips = file.strips.clone(),
+            DeskSection::Buses => only.buses = file.buses.clone(),
+            DeskSection::Plugins => only.plugins = file.plugins.clone(),
+            DeskSection::Controllers => only.controllers = file.controllers.clone(),
+            DeskSection::Layouts => only.layouts = file.layouts.clone(),
+            DeskSection::Settings => only.settings = file.settings.clone(),
+        }
+
+        only.to_json().unwrap()
+    }
+
+    /// **Each section comes back as it went out.** Replacing a bare desk with a
+    /// file makes that section of it the file's exactly, identifiers included.
+    #[test]
+    fn every_section_round_trips_through_a_replace() {
+        let source = furnished();
+        let file = source.shared().export_desk(SESSION, &DeskSection::ALL);
+        let text = file.to_json().unwrap();
+        let file = DeskFile::from_json(&text).unwrap();
+
+        for chosen in DeskSection::ALL {
+            let target = desk(&Config::new());
+            let state = target.shared();
+
+            let sections = [
+                DeskSection::Strips,
+                DeskSection::Buses,
+                DeskSection::Controllers,
+                chosen,
+            ];
+
+            state.import_desk(SESSION, &file, &sections, DeskImportMode::Replace);
+
+            let back = state.export_desk(SESSION, &DeskSection::ALL);
+
+            assert_eq!(
+                section(&back, chosen),
+                section(&file, chosen),
+                "{chosen:?} did not survive a replace"
+            );
+        }
+    }
+
+    #[test]
+    fn a_section_not_chosen_is_left_alone() {
+        let source = furnished();
+        let file = source.shared().export_desk(SESSION, &DeskSection::ALL);
+
+        let target = desk(&Config::default_desk());
+        let state = target.shared();
+        let before = state.export_desk(SESSION, &DeskSection::ALL);
+
+        state.import_desk(
+            SESSION,
+            &file,
+            &[DeskSection::Settings],
+            DeskImportMode::Replace,
+        );
+
+        let after = state.export_desk(SESSION, &DeskSection::ALL);
+
+        for untouched in [
+            DeskSection::Strips,
+            DeskSection::Buses,
+            DeskSection::Plugins,
+            DeskSection::Controllers,
+            DeskSection::Layouts,
+        ] {
+            assert_eq!(section(&after, untouched), section(&before, untouched));
+        }
+
+        assert_eq!(
+            section(&after, DeskSection::Settings),
+            section(&file, DeskSection::Settings)
+        );
+    }
+
+    #[test]
+    fn settings_that_belong_to_the_machine_do_not_travel() {
+        let source = furnished();
+        let file = source
+            .shared()
+            .export_desk(SESSION, &[DeskSection::Settings]);
+        let settings = file.settings.unwrap();
+
+        assert!(settings.desk.contains_key(&ConfigField::Meters.key()));
+        assert!(!settings.desk.contains_key(&ConfigField::Server.key()));
+        assert!(settings.session.contains_key(&ConfigField::Theme.key()));
+    }
+
+    /// **Adding a desk to itself makes a second one beside it**, every strip,
+    /// bus, DCA and plugin under a fresh identifier and a name of its own, with
+    /// the routes between the copies joining the copies and not the originals.
+    #[test]
+    fn adding_remaps_ids_and_routes() {
+        let shared = furnished();
+        let state = shared.shared();
+        let file = state.export_desk(
+            SESSION,
+            &[
+                DeskSection::Strips,
+                DeskSection::Buses,
+                DeskSection::Plugins,
+                DeskSection::Controllers,
+            ],
+        );
+
+        let ports_before = state.ports().lock().keys().copied().collect::<HashSet<_>>();
+
+        state.import_desk(
+            SESSION,
+            &file,
+            &[
+                DeskSection::Strips,
+                DeskSection::Buses,
+                DeskSection::Plugins,
+                DeskSection::Controllers,
+            ],
+            DeskImportMode::Add,
+        );
+
+        let old_ch1 = port_named(&state, "Ch 1");
+        let new_ch1 = port_named(&state, "Ch 1 2");
+        let new_ch2 = port_named(&state, "Ch 2 2");
+        let new_out = port_named(&state, "main 2");
+        let old_main = bus_named(&state, "main");
+        let new_main = bus_named(&state, "main 2");
+
+        for id in [new_ch1, new_ch2, new_out] {
+            assert!(
+                !ports_before.contains(&id),
+                "{id} was not a fresh identifier"
+            );
+        }
+
+        {
+            let ports = state.ports().lock();
+            assert_eq!(ports[&new_ch1].trim, 0.5);
+            assert!(
+                ports[&new_ch1].outputs.contains_key(&new_out),
+                "the direct out joins the copies"
+            );
+            assert!(
+                !ports[&new_ch1]
+                    .outputs
+                    .contains_key(&port_named_in(&ports, "main"))
+            );
+        }
+
+        {
+            let buses = state.buses().lock();
+            let copy = &buses[&new_main];
+            assert!(
+                copy.inputs.contains_key(&new_ch1),
+                "the copy is sent the copies"
+            );
+            assert!(!copy.inputs.contains_key(&old_ch1));
+            assert!(copy.outputs.contains_key(&new_out));
+            assert!(!buses[&old_main].inputs.contains_key(&new_ch1));
+        }
+
+        {
+            let dcas = state.dcas().lock();
+            assert_eq!(dcas.len(), 2);
+            let copy = dcas.values().find(|dca| dca.name == "dca1 2").unwrap();
+            assert_eq!(
+                copy.targets,
+                BTreeSet::from([DcaTarget::Port { id: new_ch1 }])
+            );
+        }
+
+        {
+            let plugins = state.plugins().lock();
+            let chain = &plugins[&ChainHost::Port { id: new_ch1 }];
+            assert_eq!(chain.len(), 1);
+            assert_eq!(chain[0].keys[0].port, new_ch2, "the key reads the copy");
+            assert_ne!(chain[0].id, plugins[&ChainHost::Port { id: old_ch1 }][0].id);
+        }
+
+        let links = state.graph_links().lock();
+        assert!(links.values().any(|link| link.port == new_out));
+
+        drop(links);
+
+        let controllers = state.controllers();
+        assert_eq!(controllers.len(), 2);
+        let (copy, _) = controllers
+            .iter()
+            .find(|(_, held)| held.name.as_deref() == Some("Pads 2"))
+            .unwrap();
+
+        let mappings = state.midi_mappings();
+        assert_eq!(mappings.len(), 2);
+        assert!(mappings.iter().any(|(_, mapping)| {
+            mapping.controller == *copy
+                && mapping.control
+                    == ControlAddress::Strip {
+                        strip: ControlStrip::Port {
+                            direction: Direction::Input,
+                            port: new_ch1,
+                        },
+                        control: StripControl::Gain,
+                    }
+        }));
+    }
+
+    fn port_named_in(ports: &HashMap<PortId, Port>, name: &str) -> PortId {
+        ports.values().find(|port| port.name == name).unwrap().id
+    }
+
+    /// **Replacing keeps a bus the file shares where it is**, so what the
+    /// strips send it survives replacing the buses alone.
+    #[test]
+    fn replacing_buses_keeps_the_routes_into_a_bus_the_file_shares() {
+        let shared = furnished();
+        let state = shared.shared();
+        let mut file = state.export_desk(SESSION, &[DeskSection::Buses]);
+        let main = bus_named(&state, "main");
+
+        let buses = file.buses.as_mut().unwrap();
+        buses.buses[0].name = String::from("mix");
+        buses.buses[0].gain = 0.25;
+
+        state.add_bus(Kind::Stereo, false);
+
+        state.import_desk(
+            SESSION,
+            &file,
+            &[DeskSection::Buses],
+            DeskImportMode::Replace,
+        );
+
+        let buses = state.buses().lock();
+        assert_eq!(buses.len(), 1, "the bus the file does not have is gone");
+        let bus = &buses[&main];
+        assert_eq!(bus.name, "mix");
+        assert_eq!(bus.state.gain, 0.25);
+        assert_eq!(bus.inputs.len(), 4, "the sends into it are still there");
+    }
+
+    /// **What an import makes is written down**, parents before the routes that
+    /// name them, and a restarted desk reads back the same desk.
+    #[tokio::test]
+    async fn an_import_survives_a_restart() -> Result<()> {
+        let source = furnished();
+        let file = source.shared().export_desk(SESSION, &DeskSection::ALL);
+
+        let db = crate::Db::open("file:desk-import-restart?mode=memory&cache=shared")?
+            .without_default_desk();
+        let config = db.load().await?;
+        let shared = desk(&config);
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        state.import_desk(SESSION, &file, &DeskSection::ALL, DeskImportMode::Add);
+        let before = state.export_desk(SESSION, &DeskSection::ALL);
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        let restarted = desk(&db.load().await?);
+        let mut after = restarted.shared().export_desk(SESSION, &DeskSection::ALL);
+
+        for chain in after.plugins.iter_mut().flatten() {
+            for plugin in &mut chain.plugins {
+                let fresh = before
+                    .plugins
+                    .iter()
+                    .flatten()
+                    .flat_map(|chain| &chain.plugins)
+                    .find(|fresh| fresh.id == plugin.id)
+                    .expect("the plugin came back");
+
+                for (key, value) in &mut plugin.parameters {
+                    let written = &fresh.parameters[key];
+
+                    if value.as_f64().is_some() && value.as_f64() == written.as_f64() {
+                        *value = written.clone();
+                    }
+                }
+            }
+        }
+
+        for chosen in DeskSection::ALL {
+            assert_eq!(
+                section(&after, chosen),
+                section(&before, chosen),
+                "{chosen:?} did not survive a restart"
+            );
+        }
+
+        Ok(())
+    }
+}

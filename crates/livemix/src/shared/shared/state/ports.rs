@@ -657,7 +657,7 @@ impl<'a> SharedState<'a> {
         self.remove_port_inner(port_id, ChannelId::NONE, |port| port.controller_managed);
     }
 
-    fn remove_port_inner(
+    pub(super) fn remove_port_inner(
         &self,
         port_id: PortId,
         origin: ChannelId,

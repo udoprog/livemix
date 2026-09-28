@@ -1709,6 +1709,51 @@ pub struct RawConfigResponse {
     pub entries: Vec<RawEntry>,
 }
 
+/// Write the chosen sections of the desk out as a desk file. What the session
+/// holds for itself is read from the session that asked.
+#[derive(Debug, Encode, Decode)]
+pub struct ExportDeskRequest {
+    pub sections: Vec<DeskSection>,
+}
+
+/// The file [`ExportDeskRequest`] asked for, as text.
+#[derive(Debug, Encode, Decode)]
+pub struct ExportDeskResponse {
+    pub json: String,
+}
+
+/// Bring the chosen sections of a desk file into the desk.
+#[derive(Debug, Encode, Decode)]
+pub struct ImportDeskRequest {
+    pub json: String,
+    pub sections: Vec<DeskSection>,
+    pub mode: DeskImportMode,
+}
+
+/// Whether [`ImportDeskRequest`] was taken; nothing of a refused file is.
+#[derive(Debug, Encode, Decode)]
+pub struct ImportDeskResponse {
+    pub refused: Option<DeskImportRefusal>,
+}
+
+/// Why a desk file was not imported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum DeskImportRefusal {
+    Malformed,
+    Newer,
+}
+
+impl From<DeskFileError> for DeskImportRefusal {
+    #[inline]
+    fn from(error: DeskFileError) -> Self {
+        match error {
+            DeskFileError::Malformed => Self::Malformed,
+            DeskFileError::Newer => Self::Newer,
+        }
+    }
+}
+
 /// Create a session.
 #[derive(Debug, Encode, Decode)]
 pub struct AddSessionRequest;

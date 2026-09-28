@@ -99,6 +99,14 @@ pub use midi::{Grip, MidiMode, MidiRange, Takeover, binding as midi_binding};
 mod controller;
 pub use self::controller::{Controller, MidiProtocol};
 
+mod desk_file;
+pub use self::desk_file::{
+    DESK_FILE_FORMAT, DESK_FILE_VERSION, DeskBus, DeskBusOutput, DeskBuses, DeskChain,
+    DeskController, DeskControllers, DeskDca, DeskDirectOut, DeskFile, DeskFileError,
+    DeskImportMode, DeskLayouts, DeskLink, DeskMapping, DeskPlugin, DeskPort, DeskSection,
+    DeskSend, DeskSettings, DeskStrips,
+};
+
 mod midi_watch;
 pub use self::midi_watch::{MidiWatch, MidiWatchTarget};
 
@@ -505,6 +513,18 @@ api::define! {
     impl Endpoint for RawConfig {
         impl Request for RawConfigRequest;
         type Response<'de> = RawConfigResponse;
+    }
+
+    pub type ExportDesk;
+    impl Endpoint for ExportDesk {
+        impl Request for ExportDeskRequest;
+        type Response<'de> = ExportDeskResponse;
+    }
+
+    pub type ImportDesk;
+    impl Endpoint for ImportDesk {
+        impl Request for ImportDeskRequest;
+        type Response<'de> = ImportDeskResponse;
     }
 
     pub type AddSession;
