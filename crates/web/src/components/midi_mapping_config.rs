@@ -6,8 +6,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     AddressField, BarHost, Choice, Confirm, ControlAddress, ControlAddressExt, MidiRangeField,
-    Number, NumberField, RelatedItem, RelatedToolbar, Select, Switch, Toggle, controllers, form,
-    mcu, midi_mappings, named,
+    Number, NumberField, RelatedItem, RelatedToolbar, Select, Swatch, Switch, Toggle, controllers,
+    form, mcu, midi_mappings, named,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -335,33 +335,20 @@ impl MidiMappingConfig {
         let link = ctx.link();
         let address = mapping.control;
 
-        let (name, gone) = match address.read(&self.global, &self.l10n) {
-            Some(reading) => (
-                control_name(&self.global, address, &reading, &self.l10n),
-                false,
-            ),
-            None => (AttrValue::from(address.to_string()), true),
-        };
+        let gone = address.read(&self.global, &self.l10n).is_none();
 
         html! {
             <>
-            {form::reading(
-                &self.l10n,
-                "midi-config-control",
-                html! { <span class="form-value" data-test="midi-config-control">{name}</span> },
-            )}
-
             {form::unmarked(
                 &self.l10n,
-                "midi-config-address",
+                "midi-config-control",
                 html! {
-                    <span class="segmented">
-                        <AddressField
-                            value={self.typing.clone().unwrap_or_else(|| address.to_string().into())}
-                            test="midi-config-address"
-                            onchange={link.callback(Msg::TypeAddress)}
-                        />
-
+                    <AddressField
+                        value={self.typing.clone().unwrap_or_else(|| address.to_string().into())}
+                        class="fill"
+                        test="midi-config-address"
+                        onchange={link.callback(Msg::TypeAddress)}
+                    >
                         <button
                             type="button"
                             class="btn"
@@ -383,7 +370,7 @@ impl MidiMappingConfig {
                                 <icon name="arrow-top-right-on-square" />
                             </button>
                         }
-                    </span>
+                    </AddressField>
                 },
             )}
 
@@ -416,33 +403,13 @@ impl MidiMappingConfig {
         let devices = controllers::controllers(&self.global)
             .into_iter()
             .map(|(id, held)| {
-                Choice::new(id, AttrValue::from(controllers::label(id, &held))).key(id.to_string())
+                Choice::new(id, AttrValue::from(controllers::label(id, &held)))
+                    .key(id.to_string())
+                    .glyph(html! { <Swatch color={held.style().color} /> })
             })
             .collect::<Vec<_>>();
 
         let learning = self.learning(ctx);
-
-        let learn_field = form::setting(
-            &self.l10n,
-            "midi-config-learn",
-            "midi-config-learn-hint",
-            html! {
-                <Toggle
-                    active={learning}
-                    pressed={learning}
-                    test="midi-config-learn"
-                    title={self.l10n.text("midi-config-learn-hint")}
-                    onclick={link.callback(|_: MouseEvent| Msg::Learn)}
-                >
-                    <icon name={if learning { "x-mark" } else { "signal" }} />
-                    <span>{self.l10n.text(match learning {
-                        true => "midi-config-learn-waiting",
-                        false => "midi-config-learn-press",
-                    })}</span>
-                </Toggle>
-            },
-            None,
-        );
 
         let mode_field = form::setting(
             &self.l10n,
@@ -474,18 +441,37 @@ impl MidiMappingConfig {
             <>
             {form::heading(&self.l10n, "midi-config-listens", None)}
 
-            {learn_field}
-
             {form::unmarked(
                 &self.l10n,
                 "midi-config-controller",
                 html! {
-                    <Select<api::ControllerId>
-                        current={mapping.controller}
-                        options={devices}
-                        prompt={self.l10n.text("midi-config-controller")}
-                        test="midi-config-controller"
-                        onchange={link.callback(Msg::SetController)} />
+                    <span class="joined">
+                        <Select<api::ControllerId>
+                            current={mapping.controller}
+                            options={devices}
+                            prompt={self.l10n.text("midi-config-controller")}
+                            test="midi-config-controller"
+                            class="port-field"
+                            style={controllers::held(&self.global, mapping.controller).map(|held| AttrValue::from(held.style().port_style().to_string()))}
+                            onchange={link.callback(Msg::SetController)} />
+                        <Toggle
+                            class="btn midi-learn"
+                            active={learning}
+                            pressed={learning}
+                            test="midi-config-learn"
+                            title={self.l10n.text(match learning {
+                                true => "midi-config-learn-waiting-hint",
+                                false => "midi-config-learn-hint",
+                            })}
+                            onclick={link.callback(|_: MouseEvent| Msg::Learn)}
+                        >
+                            <icon name={if learning { "x-mark" } else { "signal" }} />
+                            <span>{self.l10n.text(match learning {
+                                true => "midi-config-learn-waiting",
+                                false => "midi-config-learn-press",
+                            })}</span>
+                        </Toggle>
+                    </span>
                 },
             )}
 

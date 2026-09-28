@@ -116,6 +116,9 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
     pub(crate) extra: Option<Callback<Callback<()>, Html>>,
     #[prop_or_default]
     pub(crate) class: Classes,
+    /// Custom properties for the field, such as the colour of what it holds.
+    #[prop_or_default]
+    pub(crate) style: Option<AttrValue>,
 }
 
 /// What a caller drawing its own button is handed: everything the ordinary one
@@ -180,6 +183,7 @@ where
                 ref={anchor.clone()}
                 type="button"
                 class={classes!("btn", "value-select", "fill", props.class.clone(), props.disabled.then_some("disabled"))}
+                style={props.style.clone()}
                 aria-label={props.aria_label.clone()}
                 aria-haspopup="menu"
                 aria-expanded={open.to_string()}

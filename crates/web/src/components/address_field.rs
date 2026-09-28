@@ -17,6 +17,11 @@ pub(crate) struct Props {
     pub(crate) test: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) disabled: bool,
+    #[prop_or_default]
+    pub(crate) class: Classes,
+    /// Presses joined after the field's own, such as copying the address.
+    #[prop_or_default]
+    pub(crate) children: Html,
 }
 
 /// How an address a person is typing reads against the desk.
@@ -330,6 +335,48 @@ pub(crate) fn controls(
         .collect()
 }
 
+/// Where a strip stands among the offers, what that group is called, and the
+/// colours it wears.
+fn strip_look(
+    global: &Global,
+    l10n: &L10n,
+    strip: api::ControlStrip,
+) -> (u8, AttrValue, api::Style) {
+    match strip {
+        api::ControlStrip::Port { direction, port } => {
+            let style = global
+                .ports()
+                .borrow()
+                .get(&port)
+                .map(|port| port.style)
+                .unwrap_or_default();
+
+            match direction {
+                api::Direction::Input => (0, l10n.text("mix-group-inputs"), style),
+                api::Direction::Output => (1, l10n.text("mix-group-outputs"), style),
+            }
+        }
+        api::ControlStrip::Bus { bus } | api::ControlStrip::Send { bus, .. } => {
+            let style = global
+                .buses()
+                .borrow()
+                .get(&bus)
+                .map(|bus| bus.style)
+                .unwrap_or_default();
+            (2, l10n.text("mix-group-buses"), style)
+        }
+        api::ControlStrip::Dca { dca } => {
+            let style = global
+                .dcas()
+                .borrow()
+                .get(&dca)
+                .map(|dca| dca.style)
+                .unwrap_or_default();
+            (3, l10n.text("mix-group-dcas"), style)
+        }
+    }
+}
+
 /// **Which half of an address has been typed**, so the picker knows what to
 /// offer next.
 pub(crate) fn step(text: &str) -> Option<api::ControlStrip> {
@@ -389,76 +436,218 @@ pub(crate) fn AddressField(props: &Props) -> Html {
         _ => text.clone(),
     };
 
-    let rows = match chosen {
-        Some(strip) => controls(&global, &l10n, strip)
-            .into_iter()
-            .map(|(address, control)| {
-                let label = address
-                    .read(&global, &l10n)
-                    .map(|look| crate::components::named(address, &look, &l10n).name)
-                    .unwrap_or_else(|| AttrValue::from(control.to_string()));
+    let offers: Vec<Offer> = match chosen {
+        Some(strip) => {
+            let tail = text
+                .trim()
+                .split_once('/')
+                .map(|(_, tail)| tail.to_lowercase())
+                .unwrap_or_default();
 
-                let pick = pick_control.clone();
-
-                html! {
-                    <MenuItem
-                        test="address-offer"
-                        address={address.to_string()}
-                        onclick={Callback::from(move |_: MouseEvent| pick.emit(address))}
-                    >
-                        {label}
-                    </MenuItem>
-                }
-            })
-            .collect::<Html>(),
-        None => {
-            let strips = strips(&global, &l10n, &needle)
+            controls(&global, &l10n, strip)
                 .into_iter()
-                .map(|(strip, name)| {
-                    let pick = pick_strip.clone();
-
-                    html! {
-                        <MenuItem
-                            test="address-offer"
-                            address={strip.to_string()}
-                            onclick={Callback::from(move |_: MouseEvent| pick.emit(strip))}
-                        >
-                            {name}
-                        </MenuItem>
-                    }
-                })
-                .collect::<Html>();
-
-            let globals = globals(&global, &l10n, &needle)
-                .into_iter()
-                .map(|address| {
+                .map(|(address, control)| {
                     let label = address
                         .read(&global, &l10n)
                         .map(|look| crate::components::named(address, &look, &l10n).name)
-                        .unwrap_or_else(|| AttrValue::from(address.to_string()));
+                        .unwrap_or_else(|| AttrValue::from(control.to_string()));
 
                     let pick = pick_control.clone();
 
-                    html! {
-                        <MenuItem
-                            test="address-offer"
-                            address={address.to_string()}
-                            onclick={Callback::from(move |_: MouseEvent| pick.emit(address))}
-                        >
-                            {label}
-                        </MenuItem>
+                    Offer {
+                        label,
+                        path: address.to_string(),
+                        pick: Callback::from(move |()| pick.emit(address)),
+                        group: None,
+                        style: strip_look(&global, &l10n, strip).2,
                     }
                 })
-                .collect::<Html>();
+                .filter(|offer| {
+                    tail.is_empty()
+                        || offer.path.to_lowercase().contains(&format!("/{tail}"))
+                        || offer.label.to_lowercase().contains(&tail)
+                })
+                .collect()
+        }
+        None => {
+            let mut strips = strips(&global, &l10n, &needle)
+                .into_iter()
+                .map(|(strip, name)| {
+                    let pick = pick_strip.clone();
+                    let (order, group, style) = strip_look(&global, &l10n, strip);
 
-            html! { <>{strips}{globals}</> }
+                    (
+                        order,
+                        Offer {
+                            label: AttrValue::from(name),
+                            path: format!("{strip}/"),
+                            pick: Callback::from(move |()| pick.emit(strip)),
+                            group: Some(group),
+                            style,
+                        },
+                    )
+                })
+                .collect::<Vec<_>>();
+
+            strips.sort_by_key(|(order, _)| *order);
+            let strips = strips.into_iter().map(|(_, offer)| offer);
+            let desk = l10n.text("address-group-desk");
+
+            let globals = globals(&global, &l10n, &needle).into_iter().map(|address| {
+                let label = address
+                    .read(&global, &l10n)
+                    .map(|look| crate::components::named(address, &look, &l10n).name)
+                    .unwrap_or_else(|| AttrValue::from(address.to_string()));
+
+                let pick = pick_control.clone();
+
+                Offer {
+                    label,
+                    path: address.to_string(),
+                    pick: Callback::from(move |()| pick.emit(address)),
+                    group: Some(desk.clone()),
+                    style: api::Style::EMPTY,
+                }
+            });
+
+            strips.chain(globals).collect()
         }
     };
+
+    let rows = offers
+        .iter()
+        .map(|offer| {
+            let pick = offer.pick.clone();
+
+            html! {
+                <MenuItem
+                    test="address-offer"
+                    address={offer.path.clone()}
+                    onclick={Callback::from(move |_: MouseEvent| pick.emit(()))}
+                >
+                    {offer.label.clone()}
+                </MenuItem>
+            }
+        })
+        .collect::<Html>();
+
+    let suggesting = use_state_eq(|| false);
+    let highlight = use_state_eq(|| 0usize);
+    let lit = (*highlight).min(offers.len().saturating_sub(1));
+
+    let onfocus = {
+        let suggesting = suggesting.clone();
+        Callback::from(move |_: FocusEvent| suggesting.set(true))
+    };
+
+    let onblur = {
+        let suggesting = suggesting.clone();
+        Callback::from(move |_: FocusEvent| suggesting.set(false))
+    };
+
+    let oninput = {
+        let suggesting = suggesting.clone();
+        let highlight = highlight.clone();
+        let oninput = oninput.clone();
+
+        Callback::from(move |e: InputEvent| {
+            suggesting.set(true);
+            highlight.set(0);
+            oninput.emit(e);
+        })
+    };
+
+    let onkeydown = {
+        let suggesting = suggesting.clone();
+        let highlight = highlight.clone();
+        let picks = offers
+            .iter()
+            .map(|offer| offer.pick.clone())
+            .collect::<Vec<_>>();
+        let shown = *suggesting;
+
+        Callback::from(move |e: KeyboardEvent| {
+            if !shown || picks.is_empty() {
+                return;
+            }
+
+            match e.key().as_str() {
+                "ArrowDown" => {
+                    e.prevent_default();
+                    highlight.set((lit + 1).min(picks.len() - 1));
+                }
+                "ArrowUp" => {
+                    e.prevent_default();
+                    highlight.set(lit.saturating_sub(1));
+                }
+                "Enter" | "Tab" => {
+                    if let Some(pick) = picks.get(lit) {
+                        e.prevent_default();
+                        highlight.set(0);
+                        pick.emit(());
+                    }
+                }
+                "Escape" => {
+                    e.prevent_default();
+                    e.stop_propagation();
+                    suggesting.set(false);
+                }
+                _ => {}
+            }
+        })
+    };
+
+    let shown = *suggesting && !*open && !offers.is_empty() && standing != Standing::Real;
+
+    let suggestions = shown.then(|| {
+        html! {
+            <div
+                key="suggest"
+                class="address-suggest"
+                data-test="address-suggest"
+                role="listbox"
+                onmousedown={Callback::from(|e: MouseEvent| e.prevent_default())}
+            >
+                {for offers.iter().enumerate().map(|(index, offer)| {
+                    let pick = offer.pick.clone();
+                    let heading = offer
+                        .group
+                        .clone()
+                        .filter(|group| index == 0 || offers[index - 1].group.as_ref() != Some(group));
+                    let coloured = offer.style.color != api::Color::EMPTY;
+
+                    html! {
+                        <>
+                        if let Some(group) = heading {
+                            <span class="address-suggest-group">{group}</span>
+                        }
+                        <button
+                            style={coloured.then(|| offer.style.port_style().to_string())}
+                            type="button"
+                            class={classes!(
+                                "address-suggest-row",
+                                coloured.then_some("coloured"),
+                                (index == lit).then_some("active"),
+                            )}
+                            data-test="address-suggestion"
+                            data-address={offer.path.clone()}
+                            onclick={Callback::from(move |_: MouseEvent| pick.emit(()))}
+                        >
+                            <span class="address-suggest-name">{offer.label.clone()}</span>
+                            <span class="address-suggest-path">{offer.path.clone()}</span>
+                        </button>
+                        </>
+                    }
+                })}
+            </div>
+        }
+    });
 
     let anchor = use_node_ref();
 
     html! {
-        <span class="segmented">
+        <span class={classes!("address-field", props.class.clone())}>
+        <span key="row" class="joined address-field-row">
             <input
                 type="text"
                 class={classes!(
@@ -476,7 +665,11 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                     Standing::Absent => "absent",
                 }}
                 title={l10n.text("address-field-hint")}
+                autocomplete="off"
                 {oninput}
+                {onfocus}
+                {onblur}
+                {onkeydown}
             />
 
             <button
@@ -488,11 +681,18 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                 title={l10n.text("address-field-pick")}
                 onclick={toggle}
             >
-                <icon name="chevron-down" />
+                <icon name="cursor-arrow-rays" />
+                <span>{l10n.text("address-field-pick-label")}</span>
             </button>
 
-            if *open {
+            {props.children.clone()}
+        </span>
+
+            {for suggestions}
+
+            {for open.then(|| html! {
                 <ContextMenu
+                    key="menu"
                     icon="cursor-arrow-rays"
                     prompt={l10n.text(match chosen {
                         Some(_) => "address-field-control",
@@ -503,7 +703,17 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                 >
                     {rows}
                 </ContextMenu>
-            }
+            })}
         </span>
     }
+}
+
+/// One thing the field offers for what has been typed: a strip to go on from,
+/// or a whole address.
+struct Offer {
+    label: AttrValue,
+    path: String,
+    pick: Callback<()>,
+    group: Option<AttrValue>,
+    style: api::Style,
 }

@@ -1988,6 +1988,8 @@ midi-mcu-master-strip = Master
 # The picker beside the address field, which walks the address a component at a
 # time: which strip, then which of its controls.
 address-field-pick = Pick a control
+address-field-pick-label = Choose
+address-group-desk = Desk
 address-field-strip = Strip
 address-field-control = Control
 address-field-hint = Enter a control address or choose a control from the list.
@@ -2837,6 +2839,7 @@ midi-config-learn = Learn
 midi-config-learn-hint = Move a hardware control to replace this mapping's trigger. Other settings are kept. Press again to cancel.
 midi-config-learn-press = Listen
 midi-config-learn-waiting = Waiting
+midi-config-learn-waiting-hint = Move a control on the hardware now, or press again to stop listening.
 midi-config-control = Control
 midi-config-enabled = Enabled
 midi-config-address = Address
@@ -2849,7 +2852,7 @@ midi-config-kind = Message
 midi-config-channel = Channel
 midi-config-number = Number
 midi-config-note = Note
-midi-config-reading = Value mode
+midi-config-reading = Response
 # How much of the control's travel the mapping reaches. The numbers are on the
 # control's own scale rather than on the controller's, because that is the scale
 # the strip under the control is drawn against.

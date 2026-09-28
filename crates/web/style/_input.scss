@@ -212,7 +212,7 @@ input[type='range']::-moz-range-thumb {
     padding: $window-inset;
 
     .input-text:not(.value-field):not(.joined > .input-text),
-    .btn.value-select {
+    .btn.value-select:not(.joined > .btn) {
         @include soft-field;
     }
 
@@ -899,4 +899,94 @@ toggle.segmented-row {
         overflow: hidden;
         text-overflow: ellipsis;
     }
+}
+
+.address-field {
+    position: relative;
+    display: flex;
+    min-width: 0;
+}
+
+.joined.address-field-row {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.address-suggest {
+    position: absolute;
+    top: calc(100% + #{$padding-xs});
+    left: 0;
+    right: 0;
+    z-index: $layer-menu;
+
+    display: flex;
+    flex-direction: column;
+    max-height: 16rem;
+    overflow-y: auto;
+    padding: $padding-xs;
+
+    border-radius: $border-radius-lg;
+    background: color-mix(in srgb, var(--overlay-raised-color) 75%, #{$background-color});
+    box-shadow:
+        0 0 0 $ring-width color-mix(in srgb, #{$border-color} 60%, #fff 8%),
+        0 10px 30px rgba(0, 0, 0, 0.5);
+    font-size: $font-size-menu;
+}
+
+.address-suggest-row {
+    display: flex;
+    align-items: baseline;
+    gap: $padding-lg;
+    min-height: 28px;
+    padding: 0 $padding;
+    border: 0;
+    border-radius: $border-radius;
+    background: transparent;
+    color: $text-color;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+
+    &:hover,
+    &.active {
+        background: $hover-background-color;
+    }
+
+    &.active {
+        @include soft-lit;
+    }
+}
+
+.address-suggest-group {
+    @include section-label;
+
+    padding: $padding-sm $padding $padding-xs;
+
+    &:not(:first-child) {
+        margin-top: $padding-xs;
+        border-top: $ring-width solid $border-color;
+    }
+}
+
+.address-suggest-row.coloured {
+    @include port-colour;
+
+    &.active,
+    &:hover {
+        background: port-wash($port-tint-keen, $raised-color);
+    }
+}
+
+.address-suggest-name {
+    flex: 1 1 auto;
+    min-width: 0;
+
+    @include truncate;
+}
+
+.address-suggest-path {
+    flex: none;
+    color: theme.sink($text-color, 30%);
+    font-family: $monospace-font;
+    font-size: $font-size-detail;
 }

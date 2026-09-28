@@ -295,3 +295,22 @@
 .midi-subject-name.off {
     color: theme.sink($text-color, 30%);
 }
+
+toggle.btn.midi-learn {
+    flex: none;
+    gap: $text-gap-sm;
+    padding: 0 $padding-lg;
+
+    &.active {
+        @include soft-lit;
+    }
+}
+
+.btn.value-select.port-field {
+    background: port-wash($port-tint, $raised-color);
+    color: theme.lift(var(--port-color, currentColor), 35%);
+
+    &:hover {
+        background: port-wash($port-tint-keen, $raised-color);
+    }
+}
