@@ -152,6 +152,26 @@ component you do not own, set `--icon-color` on the element you do own. An
 `<icon>` you write yourself sets its own `--icon-color`, so colour it with its
 own class (`danger`, `warning`, `primary`, `success`).
 
+`style.scss` loads every module into a cascade layer, and a later layer beats
+an earlier one whatever the specificity or file order. Put a rule in the layer
+that says what it is:
+
+- **reset:** the browser reset.
+- **elements:** the document, element defaults (`row`, `column`, `icon`,
+  taps, flags) and the layout modifiers (`gap-*`, `center`, `wrap`).
+- **base:** shared looks every component starts from: `.btn`, `.input-text`,
+  `.chip`, `soft-field`, `.segmented`, the form grid.
+- **components:** one file per component, with the window chrome last. A
+  component's own class beats the base look it sits on.
+- **compositions:** geometry that must win over any component look, such as
+  the joined row's and joined control's corners.
+- **utilities:** single-purpose overrides: `.offscreen`, the icon colour
+  classes, reduced motion.
+
+Inside a layer, specificity still decides. Keep context selectors in
+`:where()` so they stay flat, and never add `!important`: in an early layer it
+beats every later one.
+
 Rust supplies data the stylesheet cannot know through CSS custom properties;
 CSS owns presentation rules. Give properties fallbacks for the unmeasured state.
 Keep paired Rust/Sass measurement constants synchronized; reuse or generate a
