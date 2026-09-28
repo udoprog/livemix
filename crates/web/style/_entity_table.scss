@@ -223,7 +223,7 @@ toggle.controller-name-press.controller-cell-name {
 
 .controller-protocol {
     flex: none;
-    color: $hint-color;
+    color: $text-color;
     font-size: $font-size-menu;
     white-space: nowrap;
 }
@@ -240,6 +240,12 @@ toggle.controller-name-press.controller-cell-name {
 
     &:hover {
         background: $raised-high-color;
+    }
+}
+
+.btn.controller-action.controller-remove {
+    &:hover {
+        background: theme.alpha($danger-color, 18%);
     }
 }
 

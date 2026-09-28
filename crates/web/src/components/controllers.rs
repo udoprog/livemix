@@ -881,12 +881,12 @@ impl Controllers {
                 <button
                     ref={anchor}
                     type="button"
-                    class="btn controller-action"
+                    class="btn controller-action controller-remove"
                     data-test="controller-remove"
                     title={self.l10n.text("controllers-remove-hint")}
                     onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}
                 >
-                    <icon name="trash" />
+                    <icon name="trash" class="danger" />
                 </button>
 
                 {confirm}
