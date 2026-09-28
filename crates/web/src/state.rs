@@ -3484,6 +3484,54 @@ impl Global {
         );
     }
 
+    /// Set how long an output port holds its signal back on its way to the
+    /// device.
+    #[inline]
+    pub(crate) fn set_port_output_delay(&self, port_id: PortId, output_delay: u32) {
+        let output_delay = api::clamp_output_delay(output_delay);
+
+        let changed = self
+            .ports()
+            .borrow_mut()
+            .get_mut(&port_id)
+            .is_some_and(|port| set(&mut port.output_delay, Some(output_delay)));
+
+        if changed {
+            self.port_changed(Change::One(port_id));
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetPortOutputDelayRequest {
+                port_id,
+                output_delay,
+            },
+        );
+    }
+
+    /// Override whether an output port hands its device's latency back, or
+    /// with `None` leave it to the desk's latency compensation.
+    #[inline]
+    pub(crate) fn set_port_report_latency(&self, port_id: PortId, report_latency: Option<bool>) {
+        let changed = self
+            .ports()
+            .borrow_mut()
+            .get_mut(&port_id)
+            .is_some_and(|port| set(&mut port.report_latency, Some(report_latency)));
+
+        if changed {
+            self.port_changed(Change::One(port_id));
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::SetPortReportLatencyRequest {
+                port_id,
+                report_latency,
+            },
+        );
+    }
+
     /// Invert or restore one of an input port's channels.
     #[inline]
     pub(crate) fn set_port_polarity(&self, port_id: PortId, channel: usize, inverted: bool) {
@@ -7919,6 +7967,17 @@ impl Global {
     #[inline]
     pub(crate) fn latency(&self) -> &RefCell<api::LatencyEvent> {
         &self.state.latency
+    }
+
+    /// One port's latency, as the desk last reported it.
+    pub(crate) fn port_latency(&self, port_id: PortId) -> Option<api::PortLatency> {
+        self.state
+            .latency
+            .borrow()
+            .ports
+            .iter()
+            .find(|latency| latency.port_id == port_id)
+            .cloned()
     }
 
     #[inline]

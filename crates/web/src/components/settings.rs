@@ -24,9 +24,9 @@ use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, BarHost,
-    Choice, Confirm, EntityTable, Face, FolderPicker, LayoutEditor, Note, Number, PageMenu,
-    RelatedItem, RelatedToolbar, Select, Shortcuts, StripLayout, StripTemplate, Switch, TapSelect,
-    TemplateView, TextInput, Toggle, form, include_current,
+    Choice, Confirm, EntityTable, Face, FolderPicker, LatencyList, LayoutEditor, Note, Number,
+    PageMenu, RelatedItem, RelatedToolbar, Select, Shortcuts, StripLayout, StripTemplate, Switch,
+    TapSelect, TemplateView, TextInput, Toggle, form, include_current,
 };
 
 use crate::l10n::{L10n, args};
@@ -44,6 +44,7 @@ pub(crate) enum SettingsTab {
     Meters,
     Analyzer,
     Audio,
+    Latency,
     Solo,
     Startup,
     Server,
@@ -55,11 +56,12 @@ pub(crate) enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Meters,
         Self::Analyzer,
         Self::Solo,
         Self::Audio,
+        Self::Latency,
         Self::Tracks,
         Self::Server,
         Self::Network,
@@ -77,6 +79,7 @@ impl SettingsTab {
             Self::Analyzer => "analyzer-title",
             Self::Solo => "solo-title",
             Self::Audio => "audio-title",
+            Self::Latency => "latency-title",
             Self::Startup => "startup-title",
             Self::Server => "server-title",
             Self::Network => "network-title",
@@ -94,6 +97,7 @@ impl SettingsTab {
             Self::Analyzer => "analyzer",
             Self::Solo => "solo",
             Self::Audio => "audio",
+            Self::Latency => "latency",
             Self::Startup => "startup",
             Self::Server => "server",
             Self::Network => "network",
@@ -112,6 +116,7 @@ impl SettingsTab {
             Self::Analyzer => "chart-bar",
             Self::Solo => "speaker-wave",
             Self::Audio => "cpu-chip",
+            Self::Latency => "clock",
             Self::Startup => "power",
             Self::Server => "globe-alt",
             Self::Network => "link",
@@ -179,6 +184,7 @@ pub(crate) enum Msg {
     SetRate(Option<u32>),
     SetEnforce(bool),
     SetRealtime(Option<bool>),
+    SetLatencyCompensation(Option<bool>),
     SetBackend(Option<api::AudioBackendKind>),
     Force,
     SetVirtualInstrument(bool),
@@ -656,6 +662,13 @@ impl Component for Settings {
                     ..props.graph
                 },
             ),
+            Msg::SetLatencyCompensation(latency_compensation) => self.store_graph(
+                ctx,
+                GraphConfig {
+                    latency_compensation,
+                    ..props.graph
+                },
+            ),
             Msg::SetBackend(backend) => self.store_graph(
                 ctx,
                 GraphConfig {
@@ -959,6 +972,7 @@ impl Component for Settings {
             SettingsTab::Meters => self.meters_page(ctx),
             SettingsTab::Analyzer => self.analyzer_page(ctx),
             SettingsTab::Audio => self.audio_page(ctx),
+            SettingsTab::Latency => self.latency_page(ctx),
             SettingsTab::Solo => self.solo_page(ctx),
             SettingsTab::Startup => self.startup_page(ctx),
             SettingsTab::Server => self.server_page(ctx),
@@ -1493,6 +1507,39 @@ impl Settings {
                     {self.device_setting(ctx, clock)}
                 }
             </>
+        }
+    }
+
+    /// **How long sound takes to leave each strip**, what apps are told of it,
+    /// and the switch that decides whether they are told: outputs hand their
+    /// devices' latency back to what plays into the desk, so a video player can
+    /// hold its picture back to match.
+    fn latency_page(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        let on = ctx.props().graph.compensates_latency();
+
+        html! {
+            <div class={self.form_class()}>
+                <Note
+                    text={self.l10n.text("latency-hint")}
+                    detail={self.l10n.text("latency-hint-detail")}
+                />
+
+                {self.setting(
+                    "clock-latency-compensation",
+                    "clock-latency-compensation-hint",
+                    self.switch(
+                        "clock-latency-compensation",
+                        on,
+                        link.callback(|on| Msg::SetLatencyCompensation(Some(on))),
+                    ),
+                    Some(link.callback(|()| {
+                        Msg::SetLatencyCompensation(GraphConfig::default().latency_compensation)
+                    })),
+                )}
+
+                <LatencyList compensates={on} />
+            </div>
         }
     }
 

@@ -9,6 +9,7 @@ use web_sys::{HtmlInputElement, InputEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
+use crate::components::latency;
 use crate::components::{
     BarHost, Block, Boundary, Channel, ChannelSelect, Choice, DcaConnect, Dcas, FIRST_VIEW,
     Feeding, Flow, Format, KindSelect, LayoutEditor, MidiFormat, MismatchPolicy, MixView,
@@ -94,6 +95,8 @@ pub(crate) enum Msg {
     SetChannel(api::Channel),
     SetStyle(Style),
     SetMonitor(bool),
+    SetOutputDelay(u32),
+    SetReportLatency(Option<bool>),
     SetDesktop(bool),
     SetDevice(bool),
     ToggleMidiEnabled,
@@ -420,6 +423,20 @@ impl Component for Config {
             Msg::SetMonitor(monitor) => {
                 if let ConfigTarget::Port(port_id) = ctx.props().target {
                     self.global.set_port_monitor(port_id, monitor);
+                }
+
+                false
+            }
+            Msg::SetOutputDelay(output_delay) => {
+                if let ConfigTarget::Port(port_id) = ctx.props().target {
+                    self.global.set_port_output_delay(port_id, output_delay);
+                }
+
+                false
+            }
+            Msg::SetReportLatency(report_latency) => {
+                if let ConfigTarget::Port(port_id) = ctx.props().target {
+                    self.global.set_port_report_latency(port_id, report_latency);
                 }
 
                 false
@@ -918,6 +935,57 @@ impl Component for Config {
                     )
                 });
 
+            let output = id
+                .port
+                .filter(|port| matches!(port.direction, Direction::Output));
+
+            let delay_field = output.map(|port| {
+                self.setting(
+                    "config-output-delay",
+                    self.l10n.text("config-output-delay-hint"),
+                    html! {
+                        <NumberField<u32>
+                            number={
+                                Number::new(Some(port.output_delay), 0, api::MAX_OUTPUT_DELAY_MS)
+                                    .title(self.l10n.text("config-output-delay"))
+                                    .unit(self.l10n.text("unit-ms"))
+                                    .test("config-output-delay")
+                            }
+                            on_commit={ctx.link().callback(Msg::SetOutputDelay)}
+                        />
+                    },
+                    ctx.link().callback(|()| Msg::SetOutputDelay(0)),
+                )
+            });
+
+            let latency_field = output.map(|port| {
+                let follow = if self.compensates_latency() {
+                    "config-report-latency-follow-on"
+                } else {
+                    "config-report-latency-follow-off"
+                };
+
+                self.setting(
+                    "config-report-latency",
+                    self.l10n.text("config-report-latency-hint"),
+                    html! {
+                        <Select<Option<bool>>
+                            current={port.report_latency}
+                            options={vec![
+                                Choice::new(None, self.l10n.text(follow)).key("follow"),
+                                Choice::new(Some(true), self.l10n.text("config-report-latency-on")).key("on"),
+                                Choice::new(Some(false), self.l10n.text("config-report-latency-off")).key("off"),
+                            ]}
+                            prompt={self.l10n.text("config-report-latency")}
+                            test="config-report-latency"
+                            onchange={ctx.link().callback(Msg::SetReportLatency)} />
+                    },
+                    ctx.link().callback(|()| Msg::SetReportLatency(None)),
+                )
+            });
+
+            let latency_readings = self.latency_readings(ctx);
+
             let midi_enabled = id.midi_enabled.map(|enabled| {
                 form::setting(
                     &self.l10n,
@@ -946,13 +1014,19 @@ impl Component for Config {
 
             let audio_fields = (layout_field.is_some()
                 || channel_field.is_some()
-                || monitor_field.is_some())
+                || monitor_field.is_some()
+                || delay_field.is_some()
+                || latency_field.is_some()
+                || latency_readings.is_some())
             .then(|| {
                 html! {
                     <>
                         {layout_field}
                         {channel_field}
                         {monitor_field}
+                        {delay_field}
+                        {latency_field}
+                        {latency_readings}
                     </>
                 }
             });
@@ -1570,6 +1644,8 @@ struct PortIdentity {
     channel: api::Channel,
     direction: Direction,
     monitor: bool,
+    output_delay: u32,
+    report_latency: Option<bool>,
 }
 
 impl Config {
@@ -1623,6 +1699,8 @@ impl Config {
                         channel: p.channel,
                         direction: p.direction,
                         monitor: p.monitor,
+                        output_delay: p.output_delay,
+                        report_latency: p.report_latency,
                     }),
                     noun: "config-noun-port",
                 })
@@ -2283,6 +2361,60 @@ impl Config {
             control,
             Some(reset),
         )
+    }
+
+    /// What the graph reports of a port's latency: for an output, what its
+    /// devices report and what apps playing through it are told; for an input,
+    /// what apps playing into it are told.
+    fn latency_readings(&self, ctx: &Context<Self>) -> Option<Html> {
+        let ConfigTarget::Port(port_id) = ctx.props().target else {
+            return None;
+        };
+
+        let port = self
+            .global
+            .ports()
+            .borrow()
+            .get(&port_id)
+            .map(latency::Strip::of)?;
+        let told = latency::told_text(&self.global, &self.l10n, &port);
+
+        let device = matches!(port.direction(), Direction::Output).then(|| {
+            form::reading(
+                &self.l10n,
+                "config-latency-device",
+                html! {
+                    <span class="form-value" data-test="config-latency-device">
+                        {latency::device_text(&self.global, &self.l10n, port_id)}
+                    </span>
+                },
+            )
+        });
+
+        Some(html! {
+            <>
+                {device}
+                {form::reading(
+                    &self.l10n,
+                    "config-latency-told",
+                    html! {
+                        <span class="form-value" data-test="config-latency-told">{told}</span>
+                    },
+                )}
+            </>
+        })
+    }
+
+    /// Whether the desk hands its outputs' latency back, which is what an
+    /// output that follows it does.
+    fn compensates_latency(&self) -> bool {
+        self.global
+            .configs()
+            .borrow()
+            .get(&api::GraphConfig::KEY)
+            .and_then(api::GraphConfig::decode)
+            .unwrap_or_default()
+            .compensates_latency()
     }
 
     /// Whether the desktop offers this strip in its volume panel.

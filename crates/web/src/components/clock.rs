@@ -20,6 +20,19 @@ pub(crate) fn latency_ms(quantum: u32, rate: Option<u32>) -> Option<String> {
     Some(format!("{ms:.2}"))
 }
 
+/// A latency the graph reported, in whole milliseconds at the clock it is
+/// running at: one number where the range is one, both ends where it is not.
+pub(crate) fn span_ms(l10n: &L10n, span: &api::LatencySpan, clock: &GraphClockEvent) -> String {
+    let (min, max) = span.nanos(clock.quantum, clock.rate);
+    let ms = |ns: i64| format!("{:.0}", ns as f64 / 1e6);
+
+    if ms(min) == ms(max) {
+        return l10n.msg("clock-latency", &args([("ms", ms(max))]));
+    }
+
+    l10n.msg("latency-range", &args([("min", ms(min)), ("max", ms(max))]))
+}
+
 /// A quantum, with the latency it amounts to at `rate`, which is the number the
 /// quantum is actually chosen for.
 pub(crate) fn frames(l10n: &L10n, quantum: Option<u32>, rate: Option<u32>) -> AttrValue {

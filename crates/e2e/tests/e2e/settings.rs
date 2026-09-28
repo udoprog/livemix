@@ -35,6 +35,8 @@ pub(crate) const TRACKS_PAGE: &str = "tracks";
 /// Which stack livemix runs on and what its buffers are doing, which is one page
 /// because the second is only answerable once the first is. It was two.
 pub(crate) const AUDIO_PAGE: &str = "audio";
+/// Every strip's latency, and the switch deciding whether apps are told it.
+pub(crate) const LATENCY_PAGE: &str = "latency";
 
 /// The pages no test reaches yet. The rest of the rail is named further down,
 /// each beside the selectors of its own page, and gathered by the run below.
@@ -57,11 +59,12 @@ pub(crate) const STRIP_TEMPLATES_PAGE: &str = "strip-templates";
 /// import. This is the one place the suite says which pages it believes in,
 /// and [`the_rail_offers_exactly_the_pages_the_suite_presses`] is where the
 /// frontend has to agree.
-pub(crate) const ALL_PAGES: [&str; 11] = [
+pub(crate) const ALL_PAGES: [&str; 12] = [
     METERS_PAGE,
     ANALYZER_PAGE,
     SOLO_PAGE,
     AUDIO_PAGE,
+    LATENCY_PAGE,
     TRACKS_PAGE,
     SERVER_PAGE,
     NETWORK_PAGE,
@@ -248,6 +251,140 @@ pub async fn solo_explains_whether_it_can_be_heard_as_monitors_change(
     driver.wait_count(NO_MONITORS, 1).await?;
     driver.wait_count(LISTENING, 0).await?;
     solo_controls(driver).await?;
+    Ok(())
+}
+
+/// **An output keeps its delay and its latency override across a reload**, and
+/// an output that follows the desk says which way the desk's switch is set.
+#[tracing::instrument(skip_all)]
+pub async fn an_output_keeps_its_delay_and_latency_override(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const DELAY: &str = "[data-test='config-output-delay']";
+    const REPORT: &str = "[data-test='config-report-latency']";
+    const COMPENSATION: &str = "[data-test='clock-latency-compensation']";
+
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
+    ensure!(
+        driver.find_one_by(COMPENSATION).await?.pressed().await?,
+        "latency compensation is not on by default"
+    );
+    driver.find_one_by(COMPENSATION).await?.click().await?;
+    driver
+        .wait_until("the switch to turn off", async || {
+            Ok(!driver.find_one_by(COMPENSATION).await?.pressed().await?)
+        })
+        .await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.wait_texts(REPORT, ["Desk setting (off)"]).await?;
+
+    let field = driver.find_one_by(DELAY).await?;
+    field.clear().await?;
+    field.send_keys("150\u{e007}").await?;
+    driver.choose("config-report-latency", "on").await?;
+    driver.wait_texts(REPORT, ["Always"]).await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+
+    driver.wait_texts(REPORT, ["Always"]).await?;
+    let delay = driver.find_one_by(DELAY).await?.prop("value").await?;
+    ensure!(
+        delay == "150",
+        "the delay did not survive a reload: {delay:?}"
+    );
+
+    driver.choose("config-report-latency", "follow").await?;
+    driver.wait_texts(REPORT, ["Desk setting (off)"]).await?;
+    Ok(())
+}
+
+/// **The Latency page lists every strip**: each output with its delay and its
+/// override as presses of its own, and each input with what apps playing into
+/// it are told. A delay typed on the page is the output's own setting.
+#[tracing::instrument(skip_all)]
+pub async fn the_latency_page_lists_every_strip_with_its_delay_and_override(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const OUTPUTS: &str = "[data-test='latency-outputs'] [data-test='latency-output']";
+    const INPUTS: &str = "[data-test='latency-inputs'] [data-test='latency-input']";
+    const DELAY: &str = "[data-test='latency-outputs'] [data-test='latency-delay']";
+    const POLICY: &str = "[data-test='latency-outputs'] [data-test='latency-policy']";
+
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(PORT_STRIP, 2).await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
+    driver.wait_count(OUTPUTS, 1).await?;
+    driver.wait_count(INPUTS, 1).await?;
+    driver.snapshot("latency-page").await?;
+
+    ensure!(
+        driver
+            .find_one_by(POLICY)
+            .await?
+            .attr("data-policy")
+            .await?
+            == "follow",
+        "a new output does not follow the desk"
+    );
+
+    driver.press_nth(POLICY, 0).await?;
+    driver.snapshot("latency-policy-menu").await?;
+    driver
+        .press_nth("[data-test='latency-policy-off']", 0)
+        .await?;
+    driver
+        .wait_until("the override to read never", async || {
+            Ok(driver
+                .find_one_by(POLICY)
+                .await?
+                .attr("data-policy")
+                .await?
+                == "off")
+        })
+        .await?;
+
+    let field = driver.find_one_by(DELAY).await?;
+    field.clear().await?;
+    field.send_keys("40\u{e007}").await?;
+
+    driver
+        .press_nth(
+            "[data-test='latency-outputs'] [data-test='latency-settings']",
+            0,
+        )
+        .await?;
+    driver
+        .wait_until("the strip's own delay to read 40", async || {
+            Ok(driver
+                .find_one_by("[data-test='config-output-delay']")
+                .await?
+                .prop("value")
+                .await?
+                == "40")
+        })
+        .await?;
+    driver
+        .wait_texts("[data-test='config-report-latency']", ["Never"])
+        .await?;
     Ok(())
 }
 

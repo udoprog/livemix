@@ -1,0 +1,437 @@
+//! What every strip's latency reads as, and the list of them on the Latency
+//! settings page.
+
+use api::{Direction, LatencySpan, PortId};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use yew::prelude::*;
+
+use crate::Global;
+use crate::components::clock::span_ms;
+use crate::components::{ConfigTarget, EntityTable, Number, NumberField};
+use crate::ctx::link_ctx;
+use crate::l10n::{L10n, args};
+use crate::state::{Change, Listener, Port};
+
+/// What the latency views need of a strip, taken out of the port it is.
+#[derive(Clone)]
+pub(crate) struct Strip {
+    id: PortId,
+    direction: Direction,
+    name: String,
+    style: api::Style,
+    order: u32,
+    output_delay: u32,
+    report_latency: Option<bool>,
+}
+
+impl Strip {
+    pub(crate) fn of(port: &Port) -> Self {
+        Self {
+            id: port.id,
+            direction: port.direction,
+            name: port.name.clone(),
+            style: port.style,
+            order: port.order,
+            output_delay: port.output_delay,
+            report_latency: port.report_latency,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn direction(&self) -> Direction {
+        self.direction
+    }
+}
+use crate::ui::{ContextMenu, MenuRow, OpenWindows};
+
+const NS_PER_MS: i64 = 1_000_000;
+
+/// What the devices an output is linked to report, in words.
+pub(crate) fn device_text(global: &Global, l10n: &L10n, port: PortId) -> String {
+    let clock = global.clock().borrow();
+
+    match global.port_latency(port).and_then(|latency| latency.device) {
+        Some(span) => span_ms(l10n, &span, &clock),
+        None => l10n.text("latency-device-unknown").to_string(),
+    }
+}
+
+/// What apps playing through a strip are told, in words: for an output, what
+/// its devices report with its delay on top, where it tells anybody at all.
+pub(crate) fn told_text(global: &Global, l10n: &L10n, port: &Strip) -> String {
+    let clock = global.clock().borrow();
+
+    let Some(latency) = global.port_latency(port.id) else {
+        return l10n.text("latency-unknown").to_string();
+    };
+
+    let latency = Some(latency);
+
+    let span = match port.direction {
+        Direction::Input => latency.and_then(|latency| latency.stated),
+        Direction::Output => latency.filter(|latency| latency.reported).map(|latency| {
+            let delay = i64::from(port.output_delay) * NS_PER_MS;
+            let device = latency.device.unwrap_or_default();
+
+            LatencySpan {
+                min_ns: device.min_ns.saturating_add(delay),
+                max_ns: device.max_ns.saturating_add(delay),
+                ..device
+            }
+        }),
+    };
+
+    match span {
+        Some(span) => span_ms(l10n, &span, &clock),
+        None => l10n.text("latency-nothing").to_string(),
+    }
+}
+
+/// The key an output's latency override reads as.
+fn policy_key(report: Option<bool>, compensates: bool) -> &'static str {
+    match (report, compensates) {
+        (None, true) => "config-report-latency-follow-on",
+        (None, false) => "config-report-latency-follow-off",
+        (Some(true), _) => "config-report-latency-on",
+        (Some(false), _) => "config-report-latency-off",
+    }
+}
+
+fn policy_icon(report: Option<bool>) -> &'static str {
+    match report {
+        None => "link",
+        Some(true) => "check-circle",
+        Some(false) => "no-symbol",
+    }
+}
+
+pub(crate) enum Msg {
+    Changed,
+    SetGlobal(Global),
+    SetL10n(L10n),
+    SetOpenWindows(OpenWindows),
+    Policy(Option<PortId>),
+    SetPolicy(PortId, Option<bool>),
+    SetDelay(PortId, u32),
+}
+
+#[derive(Properties, PartialEq)]
+pub(crate) struct Props {
+    /// Whether the desk hands its outputs' latency back where an output does
+    /// not say otherwise.
+    pub(crate) compensates: bool,
+}
+
+/// **Every strip's latency in one place**: what each output's devices report,
+/// its delay and whether apps are told, and what apps playing into each input
+/// are told.
+pub(crate) struct LatencyList {
+    global: Global,
+    _global_handle: Option<ContextHandle<Global>>,
+    l10n: L10n,
+    _l10n_handle: Option<ContextHandle<L10n>>,
+    open_windows: OpenWindows,
+    _open_windows_handle: Option<ContextHandle<OpenWindows>>,
+    _ports: Listener<Change<PortId>>,
+    _clock: Listener<()>,
+    /// The output whose override menu is open.
+    policy: Option<PortId>,
+    /// Each output's override press, bound from the row's first drawing so a
+    /// menu opened from it always has somewhere to stand.
+    anchors: RefCell<HashMap<PortId, NodeRef>>,
+}
+
+impl Component for LatencyList {
+    type Message = Msg;
+    type Properties = Props;
+
+    fn create(ctx: &Context<Self>) -> Self {
+        let link = ctx.link();
+
+        let (global, _global_handle) =
+            link_ctx::<Self, Global>(link, link.callback(Msg::SetGlobal));
+        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
+        let (open_windows, _open_windows_handle) =
+            link_ctx::<Self, OpenWindows>(link, link.callback(Msg::SetOpenWindows));
+
+        let _ports = global.on_ports(link.callback(|_| Msg::Changed));
+        let _clock = global.on_clock(link.callback(|()| Msg::Changed));
+
+        Self {
+            global,
+            _global_handle,
+            l10n,
+            _l10n_handle,
+            open_windows,
+            _open_windows_handle,
+            _ports,
+            _clock,
+            policy: None,
+            anchors: RefCell::default(),
+        }
+    }
+
+    fn update(&mut self, _: &Context<Self>, msg: Msg) -> bool {
+        match msg {
+            Msg::Changed => true,
+            Msg::SetGlobal(global) => {
+                self.global = global;
+                true
+            }
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                true
+            }
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
+            }
+            Msg::Policy(policy) => {
+                self.policy = policy;
+                true
+            }
+            Msg::SetDelay(port, ms) => {
+                self.global.set_port_output_delay(port, ms);
+                false
+            }
+            Msg::SetPolicy(port, report) => {
+                self.policy = None;
+                self.global.set_port_report_latency(port, report);
+                true
+            }
+        }
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        let mut ports = self
+            .global
+            .ports()
+            .borrow()
+            .values()
+            .map(Strip::of)
+            .collect::<Vec<_>>();
+
+        ports.sort_by_key(|port| port.order);
+
+        let outputs = ports
+            .iter()
+            .filter(|port| port.direction == Direction::Output)
+            .map(|port| self.output_row(ctx, port))
+            .collect::<Vec<_>>();
+
+        let inputs = ports
+            .iter()
+            .filter(|port| port.direction == Direction::Input)
+            .map(|port| self.input_row(port))
+            .collect::<Vec<_>>();
+
+        html! {
+            <>
+                {crate::components::form::heading(&self.l10n, "latency-outputs", None)}
+                <EntityTable
+                    test="latency-outputs"
+                    class="joined-list"
+                    empty={outputs.is_empty().then(|| self.l10n.text("latency-no-outputs"))}
+                >
+                    {for outputs}
+                </EntityTable>
+
+                {crate::components::form::heading(&self.l10n, "latency-inputs", None)}
+                <EntityTable
+                    test="latency-inputs"
+                    class="joined-list"
+                    empty={inputs.is_empty().then(|| self.l10n.text("latency-no-inputs"))}
+                >
+                    {for inputs}
+                </EntityTable>
+
+                {self.policy_menu(ctx)}
+            </>
+        }
+    }
+}
+
+impl LatencyList {
+    fn output_row(&self, ctx: &Context<Self>, port: &Strip) -> Html {
+        let link = ctx.link();
+        let id = port.id;
+        let open = self.policy == Some(id);
+        let anchor = self.anchors.borrow_mut().entry(id).or_default().clone();
+        let policy = self
+            .l10n
+            .text(policy_key(port.report_latency, ctx.props().compensates));
+
+        html! {
+            <div
+                class="entity-row joined-row"
+                data-test="latency-output"
+                style={port.style.port_style()}
+                key={id.to_string()}
+            >
+                <span class="joined-cell coloured latency-cell">
+                    <span class="latency-name" data-test="latency-name">{port.name.clone()}</span>
+                    <span class="latency-detail">
+                        <span class="latency-part" data-test="latency-device">
+                            {self.device(id)}
+                        </span>
+                        <span class="latency-part" data-test="latency-told">
+                            {self.told(port)}
+                        </span>
+                    </span>
+                </span>
+                <span class="joined-cell latency-delay" title={self.l10n.text("config-output-delay")}>
+                    <NumberField<u32>
+                        number={
+                            Number::new(Some(port.output_delay), 0, api::MAX_OUTPUT_DELAY_MS)
+                                .title(self.l10n.text("config-output-delay"))
+                                .unit(self.l10n.text("unit-ms"))
+                                .test("latency-delay")
+                        }
+                        on_commit={link.callback(move |ms| Msg::SetDelay(id, ms))}
+                    />
+                </span>
+                <button
+                    ref={anchor}
+                    type="button"
+                    class="btn joined-press"
+                    data-test="latency-policy"
+                    data-policy={match port.report_latency {
+                        None => "follow",
+                        Some(true) => "on",
+                        Some(false) => "off",
+                    }}
+                    title={policy}
+                    aria-haspopup="menu"
+                    aria-expanded={open.to_string()}
+                    onclick={link.callback(move |_: MouseEvent| Msg::Policy((!open).then_some(id)))}
+                >
+                    <icon name={policy_icon(port.report_latency)} />
+                </button>
+                {self.settings_press(id)}
+            </div>
+        }
+    }
+
+    fn input_row(&self, port: &Strip) -> Html {
+        html! {
+            <div
+                class="entity-row joined-row"
+                data-test="latency-input"
+                style={port.style.port_style()}
+                key={port.id.to_string()}
+            >
+                <span class="joined-cell coloured latency-cell">
+                    <span class="latency-name" data-test="latency-name">{port.name.clone()}</span>
+                    <span class="latency-detail">
+                        <span class="latency-part" data-test="latency-told">
+                            {self.told(port)}
+                        </span>
+                    </span>
+                </span>
+                {self.settings_press(port.id)}
+            </div>
+        }
+    }
+
+    fn device(&self, id: PortId) -> String {
+        if self
+            .global
+            .port_latency(id)
+            .and_then(|latency| latency.device)
+            .is_none()
+        {
+            return self.l10n.text("latency-device-unknown").to_string();
+        }
+
+        self.l10n.msg(
+            "latency-device",
+            &args([("time", device_text(&self.global, &self.l10n, id))]),
+        )
+    }
+
+    fn told(&self, port: &Strip) -> String {
+        let Some(latency) = self.global.port_latency(port.id) else {
+            return self.l10n.text("latency-unknown").to_string();
+        };
+
+        if port.direction == Direction::Output && !latency.reported {
+            return self.l10n.text("latency-not-told").to_string();
+        }
+
+        self.l10n.msg(
+            "latency-told",
+            &args([("time", told_text(&self.global, &self.l10n, port))]),
+        )
+    }
+
+    fn settings_press(&self, id: PortId) -> Html {
+        let open_windows = self.open_windows.clone();
+
+        html! {
+            <button
+                type="button"
+                class="btn joined-press"
+                data-test="latency-settings"
+                title={self.l10n.text("latency-settings-hint")}
+                onclick={Callback::from(move |_: MouseEvent| {
+                    open_windows.edit(ConfigTarget::Port(id));
+                })}
+            >
+                <icon name="cog-6-tooth" />
+            </button>
+        }
+    }
+
+    fn policy_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some(id) = self.policy else {
+            return Html::default();
+        };
+
+        let anchor = self.anchors.borrow_mut().entry(id).or_default().clone();
+
+        let current = self
+            .global
+            .ports()
+            .borrow()
+            .get(&id)
+            .and_then(|port| port.report_latency);
+
+        let link = ctx.link();
+        let compensates = ctx.props().compensates;
+
+        let rows = [
+            (None, "latency-policy-follow"),
+            (Some(true), "latency-policy-on"),
+            (Some(false), "latency-policy-off"),
+        ]
+        .into_iter()
+        .map(|(report, test)| {
+            let label = self.l10n.text(policy_key(report, compensates));
+
+            MenuRow::new(
+                test,
+                policy_icon(report),
+                label.clone(),
+                label,
+                link.callback(move |_: MouseEvent| Msg::SetPolicy(id, report)),
+            )
+            .choice(current == report)
+            .render()
+        });
+
+        html! {
+            <ContextMenu
+                icon="clock"
+                prompt={self.l10n.text("config-report-latency")}
+                {anchor}
+                on_close={link.callback(|()| Msg::Policy(None))}
+            >
+                <menu-group>
+                    {for rows}
+                </menu-group>
+            </ContextMenu>
+        }
+    }
+}

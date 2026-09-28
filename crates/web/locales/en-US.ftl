@@ -945,6 +945,8 @@ clock-realtime-rtkit = Realtime priority, granted by rtkit
 # it at the front of a queue.
 clock-realtime-pro-audio = Scheduled as Pro Audio by MMCSS
 clock-realtime-denied = Ordinary priority: realtime request denied
+clock-latency-compensation = Latency compensation
+clock-latency-compensation-hint = Tell apps how long the sound takes to reach each output's device, so a video player can hold back the picture to stay in sync. Wireless speakers and headphones can take a fifth of a second or more. Each output can override this in its settings.
 clock-realtime-denied-detail = On Linux, check your account's realtime priority limit and whether rtkit is running.
 
 clock-backend = Audio backend
@@ -966,6 +968,21 @@ clock-backend-wasapi = WASAPI
 # they are read together rather than a tab apart.
 
 audio-title = Audio
+latency-title = Latency
+latency-hint = How long sound takes to reach each output's devices, and what apps are told of it.
+latency-hint-detail = A video player that knows how long its sound takes to be heard can hold back the picture to match. Wireless speakers and headphones often take a fifth of a second or more. What apps are told of an output is what its devices report plus its output delay, and an input tells apps what the outputs it plays through tell them.
+latency-outputs = Outputs
+latency-inputs = Inputs
+latency-no-outputs = No outputs.
+latency-no-inputs = No inputs.
+latency-device = { $time } at the device
+latency-device-unknown = no device
+latency-unknown = not known yet
+latency-told = apps told { $time }
+latency-not-told = apps not told
+latency-nothing = Nothing
+latency-settings-hint = Open this strip's settings
+latency-range = { $min } to { $max } ms
 backend-hint = Select an audio backend and configure its buffers.
 backend-hint-detail = The backend determines which device and buffer controls are available.
 backend-unknown = Waiting for available audio backends.
@@ -1316,6 +1333,16 @@ config-monitor = Monitor
 config-monitor-hint = Use this output for solo listening. Other audio outputs keep playing normally while solo is active. Requires audio channels.
 config-monitor-on = Dedicated monitor
 config-monitor-off = Normal output
+config-output-delay = Output delay
+config-output-delay-hint = Hold the sound back before it reaches the device, for example to line it up with a slow display or with speakers that are further away. The meter and anything you record are unaffected.
+config-report-latency = Latency compensation
+config-report-latency-hint = Whether apps playing through this output are told how long the sound takes to reach the device, output delay included, so a video player can hold back the picture to match. Choose Never for an output that should not hold anything back.
+config-report-latency-follow-on = Desk setting (on)
+config-report-latency-follow-off = Desk setting (off)
+config-report-latency-on = Always
+config-report-latency-off = Never
+config-latency-device = Device latency
+config-latency-told = Told to apps
 config-strip-title = Strip layout
 config-strip-hint = Set the strip's width and control arrangement.
 config-strip-hint-detail = Arrange controls in rows and columns. Omitted controls remain available by right-clicking the strip's name.
@@ -1380,6 +1407,7 @@ number-custom = Custom value
 unit-db = dB
 unit-frames = frames
 unit-hz = Hz
+unit-ms = ms
 unit-seconds = s
 unit-units = units
 

@@ -1,0 +1,47 @@
+@use 'theme';
+@use 'variables' as *;
+@use 'mixins' as *;
+
+.latency-cell {
+    gap: $padding-lg;
+}
+
+.latency-name {
+    flex: none;
+    max-width: 50%;
+    @include truncate;
+    font-weight: 500;
+}
+
+.latency-detail {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: $padding;
+    min-width: 0;
+    overflow: hidden;
+    color: theme.sink($text-color, 15%);
+    font-size: $font-size-menu;
+    white-space: nowrap;
+}
+
+.latency-part {
+    flex: none;
+
+    & + &::before {
+        content: '\00b7';
+        margin-inline-end: $padding;
+    }
+
+    &:last-child {
+        flex: 0 1 auto;
+        min-width: 0;
+        @include truncate;
+    }
+}
+
+.joined-cell.latency-delay {
+    flex: none;
+    width: 5.5rem;
+    padding: 0 $padding-xs;
+}

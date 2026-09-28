@@ -184,6 +184,9 @@ pub(crate) use self::config::{Config, ConfigTarget, insertion_choices, tap_glyph
 mod clock;
 pub(crate) use self::clock::ToolbarClock;
 
+mod latency;
+pub(crate) use self::latency::LatencyList;
+
 mod settings;
 pub(crate) use self::settings::{Settings, SettingsTab};
 
