@@ -307,18 +307,24 @@ pub(crate) fn strips(
 /// **The desk's own controls**, which stand on no strip and so have no first
 /// step to choose: the whole address is one press.
 pub(crate) fn globals(global: &Global, l10n: &L10n, typed: &str) -> Vec<ControlAddress> {
-    let typed = typed
-        .trim()
-        .split('/')
-        .next()
-        .unwrap_or_default()
-        .to_lowercase();
+    let typed = typed.trim().to_lowercase();
+    let tail = typed.rsplit('/').next().unwrap_or_default();
 
     api::GlobalControl::ALL
         .into_iter()
         .map(|control| ControlAddress::Global { control })
-        .filter(|address| address.read(global, l10n).is_some())
-        .filter(|address| typed.is_empty() || address.to_string().to_lowercase().contains(&typed))
+        .filter(|address| {
+            let Some(look) = address.read(global, l10n) else {
+                return false;
+            };
+
+            typed.is_empty()
+                || address.to_string().to_lowercase().contains(&typed)
+                || crate::components::named(*address, &look, l10n)
+                    .name
+                    .to_lowercase()
+                    .contains(tail)
+        })
         .collect()
 }
 
