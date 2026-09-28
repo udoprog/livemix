@@ -222,7 +222,8 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
   mark), never as a paragraph in the body. A setting locked by a startup option
   says so in its own help.
 - **Errors:** a card in the place of the content it replaces, with the message
-  and its action (Try again) on one line.
+  and its action (Try again) on one line: `.error-card`, with
+  `error-card-icon`, `error-card-text` and an `error-card-action` button.
 - **Paths:** do not print long paths; offer Copy and Open (or Show in folder).
 - **Words match the side:** the recording side says record, the playback side
   says play.

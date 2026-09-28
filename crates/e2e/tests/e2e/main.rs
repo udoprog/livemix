@@ -648,6 +648,7 @@ e2e::harness! {
         project_batches_file_through_root_and_ancestor_breadcrumbs,
         the_editor_saves_over_the_open_project_and_a_copy_becomes_the_open_one,
         the_editor_still_names_the_open_project_after_a_restart,
+        a_project_round_trips_through_a_json_file,
         the_timeline_commands_are_reached_from_the_file_edit_and_view_menus,
     },
     help::{

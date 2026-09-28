@@ -98,3 +98,7 @@
 .project-row-heading:focus-within > .project-open {
     opacity: 1;
 }
+
+.error-card.projects-import-problem {
+    margin: $padding $padding 0;
+}

@@ -17,6 +17,7 @@ use yew::prelude::*;
 
 use crate::components::{Confirm, Projects, RelatedItem};
 use crate::error::{Error, Message};
+use crate::file_io;
 use crate::ui::{ContextMenu, MenuItem, MenuRow};
 
 use super::{Msg, Tracks};
@@ -59,7 +60,8 @@ impl Tracks {
         }
     }
 
-    /// Starting and opening, the two saves, and the two exports. Save says so
+    /// Starting, opening and importing, the two saves and the project file,
+    /// and the two exports of audio. Save says so
     /// even where it will ask for a name first: what it means is the same
     /// either way, and a second wording for the empty desk would only be a
     /// second thing to learn.
@@ -108,6 +110,15 @@ impl Tracks {
                         <icon name="folder-open" class="menu-glyph" />
                         <span>{self.l10n.text("tracks-project-open")}</span>
                     </MenuItem>
+                    <MenuItem
+                        test="tracks-project-import-file"
+                        opens=true
+                        title={self.l10n.text("tracks-project-import-file-hint")}
+                        onclick={link.callback(|_: MouseEvent| Msg::ImportProjectFile)}
+                    >
+                        <icon name="document-arrow-up" class="menu-glyph" />
+                        <span>{self.l10n.text("tracks-project-import-file")}</span>
+                    </MenuItem>
                 </menu-group>
 
                 <separator />
@@ -128,6 +139,15 @@ impl Tracks {
                     >
                         <icon name="document-duplicate" class="menu-glyph" />
                         <span>{self.l10n.text("tracks-project-save-copy")}</span>
+                    </MenuItem>
+                    <MenuItem
+                        test="tracks-project-export-file"
+                        busy={self.exporting_project}
+                        title={self.l10n.text("tracks-project-export-file-hint")}
+                        onclick={link.callback(|_: MouseEvent| Msg::ExportProjectFile)}
+                    >
+                        <icon name="document-arrow-down" class="menu-glyph" />
+                        <span>{self.l10n.text("tracks-project-export-file")}</span>
                     </MenuItem>
                 </menu-group>
 
@@ -195,14 +215,61 @@ impl Tracks {
         }
     }
 
-    /// The window listing the projects to open, while it is standing open.
+    /// The window listing the projects to open, while it is standing open --
+    /// asking for a file to import as it opens when that is what it was
+    /// opened for, so an import from this menu ends where the imported
+    /// project is listed, or where it says why it could not be.
     pub(crate) fn projects_window(&self, ctx: &Context<Self>) -> Html {
         if !self.opening_projects {
             return Html::default();
         }
 
         html! {
-            <Projects on_close={ctx.link().callback(|()| Msg::OpenProjects(false))} />
+            <Projects
+                import={self.importing_project}
+                on_close={ctx.link().callback(|()| Msg::OpenProjects(false))}
+            />
+        }
+    }
+
+    /// Ask the desk for what is on the timeline as a project file.
+    pub(crate) fn export_project_file(&mut self, ctx: &Context<Self>) {
+        self.project_menu = false;
+
+        if self.exporting_project {
+            return;
+        }
+
+        self.exporting_project = true;
+        self.global
+            .export_project(ctx.link().callback(Msg::ProjectFileExported));
+    }
+
+    /// Hand the project file the desk wrote to the browser to save, named
+    /// after the project -- or plainly as a project where the timeline came
+    /// from none.
+    pub(crate) fn project_file_exported(&mut self, response: api::ExportProjectResponse) {
+        self.exporting_project = false;
+
+        if response.json.is_empty() {
+            self.errors.emit(Error::new(
+                Message::UpdatingProject,
+                self.l10n.text("tracks-project-export-file-failed"),
+            ));
+            return;
+        }
+
+        let mut name = file_io::file_name(&response.name);
+
+        if name.is_empty() {
+            name = file_io::file_name(&self.l10n.text("tracks-project-export-file-unnamed"));
+        }
+
+        if let Err(error) =
+            file_io::download_text(&format!("{name}.json"), "application/json", &response.json)
+        {
+            self.errors
+                .emit(Error::new(Message::UpdatingProject, format!("{error:?}")));
         }
     }
 

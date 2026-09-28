@@ -120,7 +120,7 @@ impl Browser {
                 prefs.insert("browser.download.useDownloadDir".into(), true.into());
                 prefs.insert(
                     "browser.helperApps.neverAsk.saveToDisk".into(),
-                    "audio/wav,application/zip".into(),
+                    "audio/wav,application/zip,application/json".into(),
                 );
             }
             Engine::Chrome => {

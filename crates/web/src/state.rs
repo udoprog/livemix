@@ -6383,6 +6383,68 @@ impl Global {
         });
     }
 
+    /// **What is on the timeline, as a project file.** A reply with no JSON
+    /// in it is the desk saying it could not write one.
+    pub(crate) fn export_project(&self, on_done: Callback<api::ExportProjectResponse>) {
+        self.project_file_request(api::ExportProjectRequest, on_done);
+    }
+
+    /// **Make a new project out of a project file's `json`**, called `name`
+    /// where the file names nothing.
+    pub(crate) fn import_project(
+        &self,
+        name: String,
+        json: String,
+        on_done: Callback<api::ImportProjectResponse>,
+    ) {
+        self.project_file_request(api::ImportProjectRequest { name, json }, on_done);
+    }
+
+    /// One request about a project file, answered with its default -- no
+    /// file, no project -- when the reply cannot be read.
+    fn project_file_request<T, R>(&self, body: T, on_done: Callback<R>)
+    where
+        T: musli_web::api::Request + 'static,
+        R: Default + for<'de> musli_web::api::DecodeBody<'de> + 'static,
+    {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(body)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<R>()) {
+                            Ok(response) => on_done.emit(response),
+                            Err(error) => {
+                                state
+                                    .errors
+                                    .emit(Error::new(Message::UpdatingProject, error));
+                                on_done.emit(R::default());
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// **Save the timeline back over the project it came from.** The desk
     /// knows which that is; a reply carrying no project means nothing was open
     /// to write over, and the caller asks for a name instead.

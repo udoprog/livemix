@@ -3628,6 +3628,157 @@ pub async fn a_saved_project_replaces_the_timeline_after_a_warning(
     Ok(())
 }
 
+const PROJECT_BAR_EXPORT_FILE: &str = "[data-test='tracks-project-export-file']";
+const PROJECT_BAR_IMPORT_FILE: &str = "[data-test='tracks-project-import-file']";
+const PROJECTS_IMPORT: &str = "[data-test='projects-import']";
+const PROJECTS_IMPORT_FILE: &str = "[data-test='projects-import-file']";
+const PROJECTS_IMPORT_PROBLEM: &str = "[data-test='projects-import-problem']";
+
+/// Export what is on the timeline from the Project menu and read the file the
+/// browser saved, as JSON.
+async fn export_project_file(driver: &TestDriver, name: &str) -> Result<serde_json::Value> {
+    menu_command(driver, PROJECT_BAR, PROJECT_BAR_EXPORT_FILE).await?;
+    let bytes = export_file(driver, name).await?;
+    std::fs::remove_file(driver.downloads().join(name))?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+/// Wait for the import's one-line refusal to say `said`.
+async fn wait_import_problem(driver: &TestDriver, said: &str) -> Result<()> {
+    driver
+        .wait_until(
+            format!("the import to be refused with {said:?}"),
+            async || {
+                let texts = driver.find_all_texts(PROJECTS_IMPORT_PROBLEM).await?;
+                Ok(texts.iter().any(|text| text.contains(said)))
+            },
+        )
+        .await
+}
+
+/// **A project goes out as a JSON file and comes back as a new project.**
+///
+/// Export from the Project menu downloads `<name>.json`, versioned and naming
+/// the recording its take plays. Import from the same menu makes a second
+/// project beside the first rather than writing over it, and that project,
+/// opened and exported again, holds the same lanes and takes. A file that is
+/// not a project file, and one from a newer version, are each refused with a
+/// one-line card in the projects window, imported from its toolbar, and add
+/// nothing.
+#[tracing::instrument(skip_all)]
+pub async fn a_project_round_trips_through_a_json_file(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+    driver.wait_count(TAKE, 1).await?;
+    driver.wait_count(LANE_HEAD, 1).await?;
+
+    save_project_as(driver, "Live set").await?;
+    wait_project_bar(driver, "Live set").await?;
+
+    let exported = export_project_file(driver, "Live set.json").await?;
+    ensure!(
+        exported["format"] == "livemix-project" && exported["version"] == 1,
+        "the file does not say what it is: {exported}"
+    );
+    ensure!(exported["name"] == "Live set", "{exported}");
+
+    let lanes = exported["lanes"].as_array().context("lanes")?;
+    ensure!(lanes.len() == 1, "{exported}");
+    let takes = lanes[0]["takes"].as_array().context("takes")?;
+    ensure!(takes.len() == 1, "{exported}");
+    let part = &takes[0]["parts"][0];
+    ensure!(
+        part["recording"].is_string()
+            && part["recording_name"]
+                .as_str()
+                .is_some_and(|name| !name.is_empty()),
+        "the take does not name its recording: {part}"
+    );
+
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("Live set.json");
+    std::fs::write(&file, serde_json::to_vec(&exported)?)?;
+
+    driver.find_one_by(PROJECT_BAR).await?.click().await?;
+    driver.wait_count(PROJECT_BAR_IMPORT_FILE, 1).await?;
+    driver
+        .find_one_by(PROJECT_BAR_IMPORT_FILE)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(PROJECTS, 1).await?;
+    driver
+        .find_one_by(PROJECTS_IMPORT_FILE)
+        .await?
+        .send_keys(&file.display().to_string())
+        .await?;
+
+    driver.wait_count(PROJECT_CARD, 2).await?;
+    let names = driver.find_all_texts(PROJECT_NAME).await?;
+    ensure!(
+        names.iter().any(|n| n == "Live set") && names.iter().any(|n| n == "Live set (2)"),
+        "the import did not stand beside the project it came from: {names:?}"
+    );
+    driver.wait_count(PROJECTS_IMPORT_PROBLEM, 0).await?;
+
+    // The timeline and the open project are left alone.
+    wait_project_bar(driver, "Live set").await?;
+
+    let row = project_row(driver, "Live set (2)").await?;
+    let summary = project_summary(driver, "Live set (2)").await?;
+    ensure!(
+        summary.contains("1 lane") && summary.contains("1 take"),
+        "the imported project does not hold what was exported: {summary:?}"
+    );
+
+    // Refusals, from the window's own toolbar.
+    let malformed = dir.path().join("notes.json");
+    std::fs::write(&malformed, "these are not the lanes you are looking for")?;
+    driver.find_one_by(PROJECTS_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(PROJECTS_IMPORT_FILE)
+        .await?
+        .send_keys(&malformed.display().to_string())
+        .await?;
+    wait_import_problem(driver, "not a project file").await?;
+    driver.snapshot("projects-import-refused").await?;
+
+    let mut newer = exported.clone();
+    newer["version"] = serde_json::json!(99);
+    let newer_file = dir.path().join("From the future.json");
+    std::fs::write(&newer_file, serde_json::to_vec(&newer)?)?;
+    driver.find_one_by(PROJECTS_IMPORT).await?.click().await?;
+    driver
+        .find_one_by(PROJECTS_IMPORT_FILE)
+        .await?
+        .send_keys(&newer_file.display().to_string())
+        .await?;
+    wait_import_problem(driver, "newer livemix").await?;
+    driver.wait_count(PROJECT_CARD, 2).await?;
+
+    // Opened and exported again, the imported project is the same project.
+    driver.press_nth(PROJECT_OPEN, row).await?;
+    driver.wait_count(PROJECT_OPEN_CONFIRM, 1).await?;
+    driver
+        .find_one_by(PROJECT_OPEN_CONFIRM)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(PROJECTS, 0).await?;
+    wait_project_bar(driver, "Live set (2)").await?;
+    driver.wait_count(TAKE, 1).await?;
+
+    let again = export_project_file(driver, "Live set (2).json").await?;
+    ensure!(
+        again["lanes"] == exported["lanes"],
+        "the imported project exports differently:\n{again}\nagainst\n{exported}"
+    );
+
+    Ok(())
+}
+
 const PROJECT_PROBLEM: &str = "[data-test='project-problem']";
 
 /// **Open is not offered while a lane is writing a take.**

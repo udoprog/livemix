@@ -1115,6 +1115,13 @@ pub(crate) enum Msg {
     SetCopyName(String),
     SaveCopy,
     ProjectSaved(api::SaveProjectResponse),
+    /// Write what is on the timeline out as a project file, and what the desk
+    /// answered.
+    ExportProjectFile,
+    ProjectFileExported(api::ExportProjectResponse),
+    /// Open the window listing the projects with a file being picked to
+    /// import into it.
+    ImportProjectFile,
     Copy,
     Paste,
     MenuFor(Option<Aimed<SnippetId>>),
@@ -1334,6 +1341,9 @@ pub(crate) struct Tracks {
     confirm_new_project: bool,
     starting_project: bool,
     opening_projects: bool,
+    /// Whether the projects window opens by asking for a file to import.
+    importing_project: bool,
+    exporting_project: bool,
     /// Whether each of the editor's other two menus is open, and the button in
     /// the bar each one stands under. The anchors are also what the prompts
     /// those menus arm hang from -- the grid spacings under View, the remove
@@ -1541,6 +1551,8 @@ impl Component for Tracks {
             confirm_new_project: false,
             starting_project: false,
             opening_projects: false,
+            importing_project: false,
+            exporting_project: false,
             edit_menu: false,
             edit_anchor: NodeRef::default(),
             view_menu: false,
@@ -2058,6 +2070,7 @@ impl Component for Tracks {
             Msg::OpenProjects(open) => {
                 self.project_menu = false;
                 self.opening_projects = open;
+                self.importing_project = false;
 
                 if !open {
                     self.ask_current_project(ctx);
@@ -2098,6 +2111,20 @@ impl Component for Tracks {
             }
             Msg::ProjectSaved(response) => {
                 self.project_saved(ctx, response.project_id);
+                true
+            }
+            Msg::ExportProjectFile => {
+                self.export_project_file(ctx);
+                true
+            }
+            Msg::ProjectFileExported(response) => {
+                self.project_file_exported(response);
+                true
+            }
+            Msg::ImportProjectFile => {
+                self.project_menu = false;
+                self.opening_projects = true;
+                self.importing_project = true;
                 true
             }
             Msg::AddOn(target) => {

@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use api::ProjectId;
 use wasm_bindgen::JsCast;
-use web_sys::{DragEvent, HtmlElement, KeyboardEvent, MouseEvent};
+use web_sys::{DragEvent, HtmlElement, HtmlInputElement, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
@@ -28,6 +28,7 @@ use crate::components::name_editor::NameEditor;
 use crate::components::{Confirm, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
+use crate::file_io;
 use crate::l10n::{FluentValue, L10n, args};
 use crate::state::Change;
 use crate::ui::{
@@ -43,6 +44,9 @@ pub(crate) struct Props {
     /// Asked to close: by the close button, by Escape, by a press on the
     /// shade around the window, or by a project having been opened.
     pub(crate) on_close: Callback<()>,
+    /// Ask for a project file to import as the window opens.
+    #[prop_or_default]
+    pub(crate) import: bool,
 }
 
 pub(crate) enum Msg {
@@ -90,6 +94,12 @@ pub(crate) enum Msg {
     /// The desk's answer to a folder being made, renamed or removed.
     FolderChanged(api::ProjectFolderResponse),
     Escape,
+    /// Ask for a project file to import.
+    ChooseImport,
+    /// A file was picked, and what it held once read.
+    ImportPicked,
+    ImportRead(String, Option<String>),
+    Imported(api::ImportProjectResponse),
 }
 
 pub(crate) struct Projects {
@@ -135,6 +145,12 @@ pub(crate) struct Projects {
     /// Which folder the name being typed is making one inside, empty for the
     /// top and `None` when a folder is being renamed instead.
     adding_in: Option<String>,
+    import_input: NodeRef,
+    importing: bool,
+    /// Why the last project file was not imported, until another is.
+    import_problem: Option<AttrValue>,
+    /// A project just imported, picked out once the list holds it.
+    imported: Option<ProjectId>,
 }
 
 impl Projects {
@@ -767,6 +783,109 @@ impl Projects {
     }
 }
 
+impl Projects {
+    /// Open the browser's file picker on the hidden input, cleared first so
+    /// picking the same file twice still counts as a pick.
+    fn choose_import(&self) {
+        let Some(input) = self.import_input.cast::<HtmlInputElement>() else {
+            return;
+        };
+
+        input.set_value("");
+        input.click();
+    }
+
+    fn import_picked(&mut self, ctx: &Context<Self>) {
+        let Some(file) = self
+            .import_input
+            .cast::<HtmlInputElement>()
+            .and_then(|input| input.files())
+            .and_then(|files| files.get(0))
+        else {
+            return;
+        };
+
+        self.importing = true;
+        let name = file_io::file_stem(&file.name()).to_owned();
+        file_io::read_text(
+            &file,
+            ctx.link()
+                .callback(move |json| Msg::ImportRead(name.clone(), json)),
+        );
+    }
+
+    fn import_read(&mut self, ctx: &Context<Self>, name: String, json: Option<String>) {
+        let Some(json) = json else {
+            self.importing = false;
+            self.import_problem = Some(self.l10n.text("projects-import-refused-malformed"));
+            return;
+        };
+
+        self.global
+            .import_project(name, json, ctx.link().callback(Msg::Imported));
+    }
+
+    /// **What came of an import.** A refusal stands as one line over the
+    /// list until the next import; a new project is picked out once the
+    /// desk's next listing holds it.
+    fn imported_project(&mut self, response: api::ImportProjectResponse) {
+        self.importing = false;
+
+        if response.project_id.is_empty() {
+            self.import_problem = Some(self.l10n.text(match response.refusal {
+                Some(api::ProjectImportRefusal::Malformed) => "projects-import-refused-malformed",
+                Some(api::ProjectImportRefusal::Newer) => "projects-import-refused-newer",
+                None => "projects-import-refused-failed",
+            }));
+            return;
+        }
+
+        self.import_problem = None;
+        self.imported = Some(response.project_id);
+        self.pick_imported();
+    }
+
+    /// Show and select the project just imported, if the list holds it yet.
+    fn pick_imported(&mut self) {
+        let Some(id) = self.imported else {
+            return;
+        };
+
+        let Some(project) = self.projects.iter().find(|p| p.project_id == id) else {
+            return;
+        };
+
+        self.imported = None;
+        self.folder = project.folder.clone();
+        self.selection.only(id);
+        self.follow = Some(id);
+        self.publish_explorer();
+    }
+
+    /// The one line saying why the last file was not imported, with the
+    /// press that picks another.
+    fn import_problem_card(&self, ctx: &Context<Self>) -> Html {
+        let Some(problem) = self.import_problem.clone() else {
+            return Html::default();
+        };
+
+        html! {
+            <div class="error-card projects-import-problem" role="alert" data-test="projects-import-problem">
+                <icon name="exclamation-triangle" class="error-card-icon" aria-hidden="true" />
+                <span class="error-card-text" title={problem.clone()}>{problem}</span>
+                <button
+                    type="button"
+                    class="btn error-card-action"
+                    data-test="projects-import-again"
+                    onclick={ctx.link().callback(|_: MouseEvent| Msg::ChooseImport)}
+                >
+                    {self.l10n.text("projects-import-again")}
+                </button>
+            </div>
+        }
+    }
+}
+
 fn busy_icon(name: &'static str, busy: bool) -> Html {
     html! { <icon name={if busy { "arrow-path" } else { name }} class={classes!(busy.then_some("library-spinner"))} aria-hidden="true" /> }
 }
@@ -816,6 +935,10 @@ impl Component for Projects {
             creating_folder: false,
             adding_in: None,
             menu: None,
+            import_input: NodeRef::default(),
+            importing: false,
+            import_problem: None,
+            imported: None,
         };
 
         projects.recording = projects.lane_is_recording();
@@ -861,6 +984,7 @@ impl Component for Projects {
                             .retain(|id| response.projects.iter().any(|p| p.project_id == id));
                         self.projects = Rc::new(response.projects);
                         self.sync_explorer();
+                        self.pick_imported();
                         self.failed = false;
                     }
                     None => self.failed = true,
@@ -1166,6 +1290,22 @@ impl Component for Projects {
                 self.ask(ctx);
                 true
             }
+            Msg::ChooseImport => {
+                self.choose_import();
+                false
+            }
+            Msg::ImportPicked => {
+                self.import_picked(ctx);
+                true
+            }
+            Msg::ImportRead(name, json) => {
+                self.import_read(ctx, name, json);
+                true
+            }
+            Msg::Imported(response) => {
+                self.imported_project(response);
+                true
+            }
             Msg::Escape => {
                 if self.escape_is_ours() {
                     ctx.props().on_close.emit(());
@@ -1176,14 +1316,19 @@ impl Component for Projects {
         }
     }
 
-    /// Put the hand in the window as it opens, so Escape reaches it.
-    fn rendered(&mut self, _: &Context<Self>, first: bool) {
+    /// Put the hand in the window as it opens, so Escape reaches it, and ask
+    /// for the file to import when that is what it was opened for.
+    fn rendered(&mut self, ctx: &Context<Self>, first: bool) {
         let Some(panel) = self.panel.cast::<HtmlElement>() else {
             return;
         };
 
         if first {
             _ = panel.focus();
+
+            if ctx.props().import {
+                self.choose_import();
+            }
         }
 
         if let Some(id) = self.follow.take() {
@@ -1237,12 +1382,19 @@ impl Component for Projects {
                 panel={self.panel.clone()}
                 onkeydown={onkeydown}
                 actions={html! {
+                    <>
+                    <button type="button" class={classes!("btn", self.importing.then_some("disabled"))} data-test="projects-import" disabled={self.importing} aria-busy={self.importing.to_string()} title={self.l10n.text("projects-import-hint")} aria-label={self.l10n.text("projects-import")} onclick={link.callback(|_: MouseEvent| Msg::ChooseImport)}>
+                        {busy_icon("document-arrow-up", self.importing)}
+                    </button>
                     <button type="button" class="btn" data-test="projects-new-folder-action" title={self.l10n.text("projects-new-folder-hint")} aria-label={self.l10n.text("projects-new-folder")} onclick={link.callback(|_: MouseEvent| Msg::BeginCreateFolder)}>
                         <icon name="folder-plus" />
                     </button>
+                    </>
                 }}
                 on_close={ctx.props().on_close.clone()}
             >
+                    <input ref={self.import_input.clone()} type="file" class="offscreen" accept=".json,application/json" data-test="projects-import-file" onchange={link.callback(|_: Event| Msg::ImportPicked)} />
+                    {self.import_problem_card(ctx)}
                     <ExplorerNav test="projects" carries={CARRIES} onfile={link.callback(|(carried, folder): (String, String)| Msg::FileMany(uncarried(&carried), folder))} folder={self.folder.clone()} search={self.folder_search.clone()} folders={self.folders.clone()} contents={self.projects.iter().map(|project| ExplorerSearchContent { id: project.project_id.to_string(), name: self.title(project), search: self.title(project), folder: project.folder.clone() }).collect::<Vec<_>>()} onopen={link.callback(Msg::ToggleFolder)} onchoose={link.callback(Msg::ChooseSearch)} onsearch={link.callback(Msg::SetFolderSearch)} />
                     <div class="projects-list" data-test="projects-list" data-rows="" onkeydown={onlistkey.clone()}>
                         if self.failed {
