@@ -1237,6 +1237,8 @@ mod tests {
             meter: Insertion::PostFaderEffects,
             trim: 1.0,
             output_gain: 1.0,
+            output_delay: 0,
+            report_latency: None,
             polarity: Polarity::default(),
             balance: 0.0,
             monitor: false,

@@ -317,6 +317,9 @@ pub(super) fn add_port_params(port: &mut Port, rate: u32, signal: Signal) -> Res
     })?)?;
 
     port.params.set_writable(id::Param::FORMAT);
+    // Writable is what asks PipeWire to say what a link carries back; see the
+    // `latency` module.
+    port.params.set_writable(id::Param::LATENCY);
     Ok(())
 }
 

@@ -4,6 +4,7 @@
 use api::{Carries, ChannelMap, Insertion, PortId as ApiPortId};
 
 use crate::plugins::Inserts;
+use crate::plugins::delay_line::{self, Delay};
 
 use super::{
     Analysis, Balance, Dynamics, Notes, Polarity, PortChannel, PortIndex, Scratch, Trim,
@@ -178,6 +179,11 @@ pub(crate) struct OutputPort {
     /// strip does. See [`super::Processor::write_outputs`], which is the only
     /// thing that reads it.
     pub(crate) output_gain: Trim,
+    /// What the device feed is held back by, after the output gain.
+    pub(crate) delay: OutputDelay,
+    /// Whether this port hands its device's latency back upstream, where it
+    /// overrides the desk's latency compensation.
+    pub(crate) report_latency: Option<bool>,
     pub(crate) balance: Balance,
     pub(crate) analysis: Analysis,
     pub(crate) inserts: Inserts,
@@ -207,12 +213,71 @@ impl OutputPort {
         self.monitor = false;
         self.dynamics = Dynamics::default();
         self.output_gain = Trim::default();
+        self.delay = OutputDelay::default();
+        self.report_latency = None;
         self.balance = Balance::default();
         self.analysis.clear();
         self.inserts.clear();
         self.panic = Default::default();
         self.retiring = false;
         self.take_player = None;
+    }
+}
+
+/// The delay an output port holds its device feed back by.
+///
+/// Memory for the longest delay is provisioned by [`OutputDelay::configure`] on
+/// the control plane, so a change of length on the audio thread only moves a
+/// read offset and crossfades across it. A port that has never been delayed
+/// holds no memory; one that goes back to no delay keeps its lines so the
+/// return is faded rather than cut.
+#[derive(Default)]
+pub(crate) struct OutputDelay {
+    ms: u32,
+    lines: Vec<Delay>,
+}
+
+impl OutputDelay {
+    /// Take a new length for a port of `channels` audio channels.
+    pub(crate) fn configure(&mut self, ms: u32, channels: usize) {
+        self.ms = ms;
+
+        if ms == 0 && self.lines.is_empty() {
+            return;
+        }
+
+        let len = delay_line::memory_for(api::MAX_OUTPUT_DELAY_MS as f32);
+        self.lines.truncate(channels);
+
+        while self.lines.len() < channels {
+            self.lines.push(Delay::new(len));
+        }
+    }
+
+    /// How long the feed is held back, in milliseconds.
+    #[inline]
+    pub(crate) fn ms(&self) -> u32 {
+        self.ms
+    }
+
+    /// Whether anything is held back at all.
+    #[inline]
+    pub(crate) fn is_active(&self) -> bool {
+        !self.lines.is_empty()
+    }
+
+    /// Hold one channel's block back.
+    pub(crate) fn apply(&mut self, channel: usize, block: &mut [f32], rate: f32) {
+        let Some(line) = self.lines.get_mut(channel) else {
+            return;
+        };
+
+        let samples = delay_line::delay_samples(self.ms as f32, rate, line.longest());
+        line.retarget(samples, rate);
+
+        for sample in block {
+            *sample = line.step(*sample);
+        }
     }
 }
 

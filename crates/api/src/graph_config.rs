@@ -25,6 +25,8 @@ struct Stored {
     realtime: Option<bool>,
     #[musli(default, skip_encoding_if = is_default)]
     backend: Option<AudioBackendKind>,
+    #[musli(default, skip_encoding_if = is_default)]
+    latency_compensation: Option<bool>,
 }
 
 /// The quantum livemix wants the graph to run at, whether it insists, and
@@ -36,6 +38,9 @@ pub struct GraphConfig {
     pub enforce: bool,
     pub realtime: Option<bool>,
     pub backend: Option<AudioBackendKind>,
+    /// Whether outputs hand their devices' latency back to what plays into
+    /// the desk. `None` is the default, which is on.
+    pub latency_compensation: Option<bool>,
 }
 
 impl GraphConfig {
@@ -88,7 +93,14 @@ impl GraphConfig {
             enforce: stored.enforce,
             realtime: stored.realtime,
             backend: stored.backend,
+            latency_compensation: stored.latency_compensation,
         })
+    }
+
+    /// Whether latency compensation is on, reading no opinion as on.
+    #[inline]
+    pub fn compensates_latency(&self) -> bool {
+        self.latency_compensation.unwrap_or(true)
     }
 
     pub fn encode(&self) -> Option<Value> {
@@ -99,6 +111,7 @@ impl GraphConfig {
             enforce: self.enforce,
             realtime: self.realtime,
             backend: self.backend,
+            latency_compensation: self.latency_compensation,
         })
     }
 }
@@ -133,6 +146,7 @@ mod tests {
             enforce: true,
             realtime: Some(false),
             backend: Some(crate::AudioBackendKind::Wasapi),
+            latency_compensation: Some(false),
         };
 
         let payload = config.encode().unwrap();
@@ -154,6 +168,7 @@ mod tests {
                 enforce: true,
                 realtime: None,
                 backend: None,
+                latency_compensation: None,
             })
         );
     }
@@ -172,6 +187,7 @@ mod tests {
                 enforce: false,
                 realtime: Some(true),
                 backend: None,
+                latency_compensation: None,
             })
         );
     }
@@ -190,8 +206,29 @@ mod tests {
                 enforce: true,
                 realtime: None,
                 backend: None,
+                latency_compensation: None,
             })
         );
+    }
+
+    /// Latency compensation is on unless somebody turned it off, so a row from
+    /// before the switch existed has to read as on and not as off.
+    #[test]
+    fn a_row_written_before_latency_compensation_compensates() {
+        let payload = format!(r#"{{"version":{VERSION},"quantum":256}}"#);
+        let config = GraphConfig::decode(&stored(&payload)).expect("a readable row");
+
+        assert_eq!(config.latency_compensation, None);
+        assert!(config.compensates_latency());
+
+        let off = GraphConfig {
+            latency_compensation: Some(false),
+            ..config
+        };
+
+        let payload = off.encode().expect("an encodable row");
+        let read = GraphConfig::decode(&payload).expect("a readable row");
+        assert!(!read.compensates_latency());
     }
 
     /// A rate is held inside what livemix can be asked for, exactly as a quantum
@@ -236,6 +273,7 @@ mod tests {
                 enforce: false,
                 realtime: None,
                 backend: Some(crate::AudioBackendKind::PipeWire),
+                latency_compensation: None,
             })
         );
     }
@@ -261,6 +299,7 @@ mod tests {
                 enforce: true,
                 realtime: None,
                 backend: None,
+                latency_compensation: None,
             })
         );
 
@@ -274,6 +313,7 @@ mod tests {
                 enforce: false,
                 realtime: None,
                 backend: None,
+                latency_compensation: None,
             })
         );
     }

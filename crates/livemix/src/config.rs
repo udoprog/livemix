@@ -115,6 +115,8 @@ impl Config {
             gain: 1.0,
             trim: 1.0,
             output_gain: api::DEFAULT_OUTPUT_GAIN,
+            output_delay: 0,
+            report_latency: None,
             polarity: Polarity::FLAT,
             balance: 0.0,
             mute: false,
@@ -148,6 +150,8 @@ impl Config {
                 gain: 1.0,
                 trim: 1.0,
                 output_gain: api::DEFAULT_OUTPUT_GAIN,
+                output_delay: 0,
+                report_latency: None,
                 polarity: Polarity::FLAT,
                 balance: 0.0,
                 mute: false,
@@ -256,6 +260,12 @@ pub(crate) struct Port {
     /// effects. Unity where no row says otherwise; an input port keeps it at
     /// unity and nothing reads it.
     pub(crate) output_gain: f32,
+    /// Milliseconds an output port holds its signal back on the way to its
+    /// device. Nothing where no row says otherwise.
+    pub(crate) output_delay: u32,
+    /// Whether an output port hands its device's latency back upstream, where
+    /// a row overrides the desk's latency compensation.
+    pub(crate) report_latency: Option<bool>,
     pub(crate) polarity: Polarity,
     pub(crate) balance: f32,
     pub(crate) mute: bool,
@@ -358,6 +368,20 @@ impl Port {
                     self.output_gain = api::clamp_output_gain(gain as f32);
                 }
             }
+            ConfigField::OutputDelay => {
+                if let Some(ms) = value.as_i64()
+                    && self.direction == Direction::Output
+                {
+                    self.output_delay = api::clamp_output_delay(u32::try_from(ms).unwrap_or(0));
+                }
+            }
+            ConfigField::ReportLatency => {
+                if let Some(report) = value.as_bool()
+                    && self.direction == Direction::Output
+                {
+                    self.report_latency = Some(report);
+                }
+            }
             ConfigField::Polarity => {
                 if let Some(bits) = value.as_i64()
                     && self.direction == Direction::Input
@@ -431,6 +455,8 @@ impl Port {
         );
 
         port.outputs = self.outputs.iter().map(|(&to, &o)| (to, o)).collect();
+        port.output_delay = self.output_delay;
+        port.report_latency = self.report_latency;
         port.controllers = self.controllers.clone();
         port.controller_managed = self.controller_managed;
         port.desktop = self.desktop;

@@ -750,6 +750,12 @@ pub(crate) struct Port {
     /// What an output port trims by on its way to the device, once the strip's
     /// effects have run. Unity on a port nobody has trimmed.
     pub(crate) output_gain: f32,
+    /// Milliseconds an output port holds its signal back on its way to the
+    /// device.
+    pub(crate) output_delay: u32,
+    /// An output's override of the desk's latency compensation, or `None`
+    /// where it follows it.
+    pub(crate) report_latency: Option<bool>,
     pub(crate) polarity: Polarity,
     pub(crate) balance: f32,
     pub(crate) monitor: bool,
@@ -1810,6 +1816,7 @@ struct GlobalState {
     timings_history: RefCell<VecDeque<api::TimingSample>>,
     timings_first: Cell<u64>,
     clock: RefCell<GlobalClock>,
+    latency: RefCell<api::LatencyEvent>,
     midi_learn: RefCell<Option<api::ControlAddress>>,
     midi_range_edit: RefCell<Option<api::MidiBindingId>>,
     peers: RefCell<Vec<api::PeerLink>>,
@@ -2006,6 +2013,7 @@ impl GlobalState {
             timings_history: RefCell::new(VecDeque::new()),
             timings_first: Cell::new(0),
             clock: RefCell::new(GlobalClock::default()),
+            latency: RefCell::new(api::LatencyEvent::default()),
             midi_learn: RefCell::new(None),
             midi_range_edit: RefCell::new(None),
             peers: RefCell::new(Vec::new()),
@@ -7906,6 +7914,13 @@ impl Global {
         &self.state.clock
     }
 
+    /// Every port's latency, as the desk last reported it. Changes are told
+    /// through [`Global::on_clock`], since what they read as depends on it.
+    #[inline]
+    pub(crate) fn latency(&self) -> &RefCell<api::LatencyEvent> {
+        &self.state.latency
+    }
+
     #[inline]
     pub(crate) fn autostart(&self) -> &RefCell<GlobalAutostart> {
         &self.state.autostart
@@ -8394,6 +8409,8 @@ mod tests {
                 meter: Insertion::PostFaderEffects,
                 trim: 1.0,
                 output_gain: 1.0,
+                output_delay: 0,
+                report_latency: None,
                 polarity: Polarity::default(),
                 balance: 0.0,
                 monitor: false,

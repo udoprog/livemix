@@ -297,6 +297,18 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type SetPortOutputDelay;
+    impl Endpoint for SetPortOutputDelay {
+        impl Request for SetPortOutputDelayRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetPortReportLatency;
+    impl Endpoint for SetPortReportLatency {
+        impl Request for SetPortReportLatencyRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type SetPortPolarity;
     impl Endpoint for SetPortPolarity {
         impl Request for SetPortPolarityRequest;
@@ -6034,6 +6046,8 @@ mod tests {
                     gain: 1.0,
                     trim: 1.0,
                     output_gain: crate::DEFAULT_OUTPUT_GAIN,
+                    output_delay: 0,
+                    report_latency: None,
                     polarity: Default::default(),
                     balance: 0.0,
                     mute: false,

@@ -221,6 +221,8 @@ mod tests {
                 meter: Insertion::PreFader,
                 trim: 1.0,
                 output_gain: 1.0,
+                output_delay: 0,
+                report_latency: None,
                 polarity: Default::default(),
                 balance: 0.0,
                 monitor: false,

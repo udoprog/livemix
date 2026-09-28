@@ -277,3 +277,199 @@ fn send_note() {
         .args(["-p", MIDI_THROUGH, NOTE_ON])
         .output();
 }
+
+/// The fake Bluetooth sink the latency probe plays into.
+const PROBE_SINK: &str = "livemix-latency-probe-sink";
+
+/// What the fake sink reports, which is about what a Bluetooth speaker does.
+const PROBE_SINK_NS: i64 = 200_000_000;
+
+/// **A sink's latency reaches whatever plays into the desk**, and switching
+/// compensation off puts the desk back to stating only its own.
+///
+/// A `pw-loopback` stands in for a Bluetooth speaker: its sink side is given a
+/// latency offset, which PipeWire reports on its input ports the way a
+/// Bluetooth sink reports its codec and transport delay. The desk routes an
+/// input that stands as a device of its own to an output linked to that sink.
+/// Set `LIVEMIX_PROBE_HOLD` to a number of seconds to keep the graph up for
+/// `pw-dump` before compensation is switched off and it is torn down.
+#[test]
+#[ignore = "needs a running PipeWire daemon with pw-loopback and pw-cli"]
+fn a_sinks_latency_reaches_what_plays_into_the_desk() -> Result<()> {
+    let mut sink = Command::new("pw-loopback")
+        .args([
+            "-n",
+            "livemix-latency-probe",
+            "--capture-props",
+            &format!(
+                "media.class=Audio/Sink node.name={PROBE_SINK} priority.session=1 priority.driver=1 node.virtual=true"
+            ),
+            "--playback-props",
+            "node.name=livemix-latency-probe-out node.autoconnect=false",
+        ])
+        .spawn()?;
+
+    let result = latency_probe();
+
+    let _ = sink.kill();
+    let _ = sink.wait();
+    result
+}
+
+fn latency_probe() -> Result<()> {
+    anyhow::ensure!(
+        wait_until_long(|| probe_sink_id().is_some()),
+        "the fake sink never came up"
+    );
+
+    let id = probe_sink_id().unwrap_or_default();
+    let offset = Command::new("pw-cli")
+        .args([
+            "set-param",
+            &id,
+            "Props",
+            &format!("{{ latencyOffsetNsec: {PROBE_SINK_NS} }}"),
+        ])
+        .output()?;
+
+    anyhow::ensure!(
+        offset.status.success(),
+        "the fake sink would not take its latency"
+    );
+
+    let shared = crate::shared::Shared::from_config(
+        &crate::config::Config::new(),
+        std::sync::Arc::new(crate::storage::Memory::new()),
+    )?;
+    let state = shared.shared();
+
+    let output = state.add_port(api::Direction::Output, api::Kind::Stereo, false);
+    let input = state.add_port(api::Direction::Input, api::Kind::Stereo, false);
+
+    state.set_port_config(
+        input,
+        api::ConfigField::Name.key(),
+        api::Value::from(String::from("latency probe")),
+    );
+    state.set_port_config(
+        input,
+        api::ConfigField::Device.key(),
+        api::Value::from(true),
+    );
+    state.set_port_output_channels(input, output, api::ChannelMap::AUTO);
+
+    for (channel, name) in ["playback_FL", "playback_FR"].into_iter().enumerate() {
+        state.add_graph_link(
+            output,
+            channel as u32,
+            api::Rule::parse(&format!(
+                "node.name = \"{PROBE_SINK}\" and port.name = \"{name}\""
+            ))?,
+        );
+    }
+
+    let notify = Arc::new(Wake::new()?);
+    let shutdown = Arc::new(Wake::new()?);
+    let client = shared.wake_client(notify.clone());
+    let audio = thread::Builder::new()
+        .name("livemix-latency-probe".to_owned())
+        .spawn({
+            let shutdown = shutdown.clone();
+            move || -> Result<()> {
+                let mut backend = super::AudioBackend::new(
+                    &shutdown,
+                    &notify,
+                    &client,
+                    Arc::new(crate::network::Engine::default()),
+                    None,
+                    false,
+                )?;
+                backend.run()
+            }
+        })?;
+
+    let latency_of = |port| {
+        state
+            .port_latency()
+            .into_iter()
+            .find(|latency| latency.port_id == port)
+    };
+
+    let heard = wait_until_long(|| {
+        latency_of(output)
+            .and_then(|latency| latency.device)
+            .is_some_and(|device| device.min_ns >= PROBE_SINK_NS)
+    });
+    let told = latency_of(input).and_then(|latency| latency.stated);
+
+    if let Some(hold) = std::env::var("LIVEMIX_PROBE_HOLD")
+        .ok()
+        .and_then(|hold| hold.parse::<u64>().ok())
+    {
+        thread::sleep(Duration::from_secs(hold));
+    }
+
+    let off = api::GraphConfig {
+        latency_compensation: Some(false),
+        ..api::GraphConfig::default()
+    };
+
+    if let Some(payload) = off.encode() {
+        state.set_config(api::GraphConfig::KEY, payload);
+    }
+
+    let quiet = wait_until_long(|| {
+        latency_of(input)
+            .and_then(|latency| latency.stated)
+            .is_some_and(|stated| stated.min_ns == 0 && stated.max_ns == 0)
+    });
+
+    shutdown.signal()?;
+    audio.join().expect("audio thread panicked")?;
+
+    assert!(
+        heard,
+        "the desk never heard the sink's latency: {:?}",
+        latency_of(output)
+    );
+    assert!(
+        told.is_some_and(|told| told.min_ns >= PROBE_SINK_NS),
+        "the input did not state the sink's latency: {told:?}"
+    );
+    assert!(
+        quiet,
+        "switching compensation off left the input stating {:?}",
+        latency_of(input)
+    );
+    Ok(())
+}
+
+/// The fake sink's node id, as `pw-cli` lists it.
+fn probe_sink_id() -> Option<String> {
+    let out = Command::new("pw-cli").args(["ls", "Node"]).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut id = None;
+
+    for line in text.lines() {
+        if let Some(rest) = line.trim().strip_prefix("id ") {
+            id = rest.split(',').next().map(str::to_owned);
+        }
+
+        if line.contains(&format!("node.name = \"{PROBE_SINK}\"")) {
+            return id;
+        }
+    }
+
+    None
+}
+
+fn wait_until_long(mut ready: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + PATIENCE;
+    while Instant::now() < deadline {
+        if ready() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    false
+}

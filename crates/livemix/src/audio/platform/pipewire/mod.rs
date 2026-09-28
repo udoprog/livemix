@@ -5,6 +5,7 @@ mod device;
 mod feeds;
 mod format;
 mod graph;
+mod latency;
 /// Probes of real daemon scheduling and transport, beyond the cycle rig.
 #[cfg(test)]
 mod probe;
@@ -172,6 +173,13 @@ impl<'a> AudioBackend<'a> {
             }
 
             self.bridge.sync_device_props(&mut self.stream)?;
+
+            self.bridge.sync_latency(
+                &self.inner,
+                self.client,
+                self.current_node,
+                &mut self.stream,
+            )?;
 
             {
                 let shared = self.client.shared();
@@ -419,6 +427,16 @@ impl<'a> AudioBackend<'a> {
                         self.inner
                             .set_format(client_direction(direction), index, None);
                     }
+                }
+                StreamEvent::SetPortParam(SetPortParamEvent {
+                    param: id::Param::LATENCY,
+                    ..
+                })
+                | StreamEvent::RemovePortParam(RemovePortParamEvent {
+                    param: id::Param::LATENCY,
+                    ..
+                }) => {
+                    self.bridge.latency_dirty = true;
                 }
                 StreamEvent::SetNodeParam(SetNodeParamEvent {
                     node_id,

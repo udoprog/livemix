@@ -4,7 +4,7 @@ mod align;
 mod chain;
 mod compressor;
 mod delay;
-mod delay_line;
+pub(crate) mod delay_line;
 mod dynamics;
 mod eq;
 mod expander;

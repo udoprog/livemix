@@ -139,6 +139,8 @@ fn finish_output(
         dynamics,
         // Applied at the device in `write_outputs`, past every tap below.
         output_gain: _,
+        delay: _,
+        report_latency: _,
         balance,
         analysis,
         inserts,
@@ -1870,6 +1872,25 @@ impl Processor {
         }
     }
 
+    /// Every output slot the input at `input` is heard at, directly or through
+    /// a bus, into `out`.
+    pub(crate) fn reached_outputs(&self, input: usize, out: &mut Vec<usize>) {
+        out.clear();
+
+        if let Some(port) = self.inputs.get(input) {
+            out.extend_from_slice(&port.output_slots);
+        }
+
+        for bus in &self.buses {
+            if bus.input_slots.contains(&input) {
+                out.extend_from_slice(&bus.output_slots);
+            }
+        }
+
+        out.sort_unstable();
+        out.dedup();
+    }
+
     /// Phase 4: run the output chains, apply the fader, meter, mute, and hand
     /// each acquired buffer back to PipeWire.
     ///
@@ -1950,10 +1971,16 @@ impl Processor {
                 // never the normal graph buffers or the MIDI beside this
                 // channel -- and only on a port marked as a monitor. Every
                 // other output keeps publishing its own mix, solo or not.
-                transport.publish(
-                    acquired,
-                    solo.deliver(channel, count, &c.buffer, duration, trim),
-                )
+                let cue = solo.deliver(channel, count, &c.buffer, duration, trim);
+
+                if !d.delay.is_active() {
+                    transport.publish(acquired, cue)
+                } else {
+                    c.buffer.clear();
+                    c.buffer.extend_from_slice(cue);
+                    d.delay.apply(channel, &mut c.buffer, ctx.rate);
+                    transport.publish(acquired, &c.buffer)
+                }
             } else {
                 let (start, end) = trim;
 
@@ -1961,6 +1988,7 @@ impl Processor {
                     math::scale_ramp(&mut c.buffer, start, end);
                 }
 
+                d.delay.apply(channel, &mut c.buffer, ctx.rate);
                 transport.publish(acquired, &c.buffer)
             };
 

@@ -1,18 +1,18 @@
 //! A fixed-capacity delay line, and the arithmetic for sizing one.
 
 /// The highest sample rate delay memory is provisioned for.
-pub(super) const MAX_RATE: f32 = 192_000.0;
+pub(crate) const MAX_RATE: f32 = 192_000.0;
 
 /// How long a change of read offset takes to cross over, in milliseconds.
 const FADE_MS: f32 = 30.0;
 
 /// How much delay memory a line of `ms` needs, in samples.
-pub(super) fn memory_for(ms: f32) -> usize {
+pub(crate) fn memory_for(ms: f32) -> usize {
     (ms * 0.001 * MAX_RATE).ceil() as usize + 1
 }
 
 /// A time in milliseconds as a number of samples, bounded by what exists.
-pub(super) fn delay_samples(ms: f32, rate: f32, longest: usize) -> usize {
+pub(crate) fn delay_samples(ms: f32, rate: f32, longest: usize) -> usize {
     let samples = (ms * 0.001 * rate).round();
 
     if !samples.is_finite() || samples <= 0.0 {
@@ -49,7 +49,7 @@ fn fade_step(rate: f32) -> f32 {
 }
 
 /// A fixed-capacity delay line.
-pub(super) struct Delay {
+pub(crate) struct Delay {
     pub(super) buffer: Vec<f32>,
     write: usize,
     delay: usize,
@@ -61,7 +61,7 @@ pub(super) struct Delay {
 }
 
 impl Delay {
-    pub(super) fn new(len: usize) -> Self {
+    pub(crate) fn new(len: usize) -> Self {
         Self {
             buffer: vec![0.0; len.max(1)],
             write: 0,
@@ -76,12 +76,12 @@ impl Delay {
 
     /// The longest delay this line can be asked for.
     #[inline]
-    pub(super) fn longest(&self) -> usize {
+    pub(crate) fn longest(&self) -> usize {
         self.buffer.len()
     }
 
     /// Ask this line to read `delay` samples back.
-    pub(super) fn retarget(&mut self, delay: usize, rate: f32) {
+    pub(crate) fn retarget(&mut self, delay: usize, rate: f32) {
         self.fade_step = fade_step(rate);
         self.wanted = delay;
 
@@ -161,7 +161,7 @@ impl Delay {
 
     /// Push a sample and take the one the current offset points at.
     #[inline]
-    pub(super) fn step(&mut self, input: f32) -> f32 {
+    pub(crate) fn step(&mut self, input: f32) -> f32 {
         let near = self.read(input, self.delay);
 
         let out = if self.fade >= 1.0 {

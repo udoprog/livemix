@@ -1391,6 +1391,27 @@ impl Rig {
         self.controls(target).trim.store(gain);
     }
 
+    /// Hold an output port's device feed back, as the control plane does when
+    /// its delay setting moves.
+    pub fn set_output_delay(&mut self, output: usize, ms: u32) {
+        let Controls { slot, channels, .. } = self.outputs[output];
+        self.mixer.outputs[slot].delay.configure(ms, channels);
+    }
+
+    /// Every output an input reaches, directly or through a bus, as the
+    /// latency pass reads it.
+    pub fn reached_outputs(&self, input: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        self.mixer
+            .reached_outputs(self.inputs[input].slot, &mut out);
+        out
+    }
+
+    /// Where an output sits in the mixer.
+    pub fn output_slot(&self, output: usize) -> usize {
+        self.outputs[output].slot
+    }
+
     /// Invert or restore one channel of a target, as the polarity buttons on a
     /// strip do.
     pub fn set_polarity(&mut self, target: Target, channel: usize, inverted: bool) {

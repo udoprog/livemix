@@ -75,6 +75,12 @@ pub struct Port {
     /// device, applied after everything else on the strip. Unity on an input
     /// port, which has no device to trim towards.
     pub(crate) output_gain: f32,
+    /// Milliseconds an output port holds its signal back on the way to its
+    /// device. Nothing on an input port.
+    pub(crate) output_delay: u32,
+    /// Whether an output port hands its device's latency back upstream, where
+    /// it overrides the desk's latency compensation. `None` follows it.
+    pub(crate) report_latency: Option<bool>,
     pub(crate) polarity: Polarity,
     pub(crate) balance: f32,
     pub(crate) analyze: bool,
@@ -191,6 +197,8 @@ impl Port {
             state,
             trim,
             output_gain,
+            output_delay: 0,
+            report_latency: None,
             polarity,
             balance,
         }
@@ -827,6 +835,56 @@ impl<'a> SharedState<'a> {
         }
 
         self.mark_state_dirty();
+    }
+
+    /// Set how long an output port holds its signal back on the way to its
+    /// device.
+    pub(crate) fn set_port_output_delay(&self, port_id: PortId, output_delay: u32) {
+        let output_delay = api::clamp_output_delay(output_delay);
+
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if port.direction != Direction::Output || port.output_delay == output_delay {
+                return;
+            }
+
+            port.output_delay = output_delay;
+        }
+
+        self.notify(ClientEvent::PortUpdated(port_id));
+    }
+
+    /// Override whether an output port hands its device's latency back
+    /// upstream, or with `None` leave it to the desk's latency compensation,
+    /// which also takes the stored override off disk.
+    pub(crate) fn set_port_report_latency(&self, port_id: PortId, report_latency: Option<bool>) {
+        {
+            let mut ports = self.inner.ports.lock();
+
+            let Some(port) = ports.get_mut(&port_id) else {
+                return;
+            };
+
+            if port.direction != Direction::Output || port.report_latency == report_latency {
+                return;
+            }
+
+            port.report_latency = report_latency;
+        }
+
+        if report_latency.is_none() {
+            self.notify(ClientEvent::PortConfigRemoved(
+                port_id,
+                ConfigField::ReportLatency.key(),
+            ));
+        }
+
+        self.notify(ClientEvent::PortUpdated(port_id));
     }
 
     /// Set which of a port's channels are inverted.

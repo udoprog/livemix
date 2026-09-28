@@ -42,6 +42,9 @@ pub(super) struct Bridge {
     pub(super) instrument_ports: Vec<PortIndex>,
     pub(super) engine: Arc<crate::network::Engine>,
     pub(super) feeds_dirty: bool,
+    /// Whether any port's latency may need stating afresh. See
+    /// [`Bridge::sync_latency`].
+    pub(super) latency_dirty: bool,
     pub(super) feedback: control::Feedback,
 }
 
@@ -120,6 +123,7 @@ impl Bridge {
             instrument_ports: Vec::new(),
             engine,
             feeds_dirty: true,
+            latency_dirty: true,
             feedback: control::Feedback::default(),
             to_device: HashMap::new(),
             input_slots: Slots::default(),
@@ -157,6 +161,7 @@ impl Bridge {
         };
 
         let mut node_changed = false;
+        self.latency_dirty = true;
 
         let mut pass = control::Reconcile::begin(mixer, client);
 

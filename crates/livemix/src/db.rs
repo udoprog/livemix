@@ -2516,6 +2516,8 @@ pub(crate) fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<
         ConfigField::Analyze => Value::i64(i64::from(p.analyze)),
         ConfigField::Meter => Value::i64(p.meter_insertion.to_stored()),
         ConfigField::Monitor => Value::i64(i64::from(p.monitor)),
+        ConfigField::OutputDelay => Value::i64(i64::from(p.output_delay)),
+        ConfigField::ReportLatency => Value::i64(i64::from(p.report_latency?)),
         field => p.config(field)?,
     })
 }
@@ -3007,6 +3009,8 @@ fn load_all(r: &mut Read) -> Result<Config> {
             gain: 1.0,
             trim: 1.0,
             output_gain: api::DEFAULT_OUTPUT_GAIN,
+            output_delay: 0,
+            report_latency: None,
             virtual_instrument: false,
             polarity: Polarity::FLAT,
             balance: 0.0,
@@ -5058,6 +5062,51 @@ mod tests {
                 .watched(),
             [api::MidiWatchTarget::Port { id: kept }]
         );
+        Ok(())
+    }
+
+    /// **Going back to the desk's latency compensation takes the override off
+    /// disk**, rather than leaving a stored answer that reads as one.
+    #[tokio::test]
+    async fn following_the_desk_again_deletes_a_latency_override() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        db.load().await?;
+        let id = PortId::new(10);
+        let key = ConfigField::ReportLatency.key();
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![
+                    Op::UpsertPort {
+                        id,
+                        direction: Direction::Output,
+                    },
+                    port_config(10, ConfigField::Kind, Value::i64(Kind::Stereo.to_stored())),
+                    port_config(10, ConfigField::ReportLatency, Value::i64(0)),
+                ],
+            )?;
+        }
+
+        let shared = Shared::from_config(
+            &db.load().await?,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
+        let client = shared.notify_client();
+        let state = client.shared();
+        assert_eq!(state.ports().lock()[&id].report_latency, Some(false));
+
+        state.set_port_report_latency(id, None);
+        assert_eq!(state.ports().lock()[&id].report_latency, None);
+        assert!(db.drain(&client), "the override was not written back");
+        db.flush(&client).await?;
+
+        let mut r = db.pool.clone().shared().await?;
+        let mut rows = r.select_port_config.query()?;
+        while let Some((port, field, _)) = rows.next()? {
+            assert!(port != id || field != key, "the override survived");
+        }
+
         Ok(())
     }
 
@@ -7232,6 +7281,7 @@ mod tests {
             enforce: true,
             realtime: Some(true),
             backend: None,
+            latency_compensation: None,
         };
 
         let payload = json_value(&kept.encode().expect("graph configuration"));
@@ -7661,6 +7711,56 @@ mod tests {
             .find(|p| p.id == PortId::new(8))
             .expect("untrimmed output persisted");
         assert_eq!(untouched.output_gain, api::DEFAULT_OUTPUT_GAIN);
+
+        Ok(())
+    }
+
+    /// **An output's delay and its latency override are keyed rows**, and the
+    /// override has three answers: a port with no row follows the desk, which
+    /// is not the same as one that was told never to hand its latency back.
+    #[tokio::test]
+    async fn output_delay_and_latency_override_roundtrip() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![
+                    Op::UpsertPort {
+                        id: PortId::new(7),
+                        direction: Direction::Output,
+                    },
+                    port_config(7, ConfigField::Kind, Value::i64(Kind::Stereo.to_stored())),
+                    port_config(7, ConfigField::OutputDelay, Value::i64(180)),
+                    port_config(7, ConfigField::ReportLatency, Value::i64(0)),
+                    Op::UpsertPort {
+                        id: PortId::new(8),
+                        direction: Direction::Output,
+                    },
+                    port_config(8, ConfigField::Kind, Value::i64(Kind::Stereo.to_stored())),
+                    port_config(8, ConfigField::OutputDelay, Value::i64(1_000_000)),
+                ],
+            )?;
+        }
+
+        let config = db.load().await?;
+        let port = |id| {
+            config
+                .ports
+                .iter()
+                .find(|p| p.id == PortId::new(id))
+                .expect("output persisted")
+        };
+
+        assert_eq!(port(7).output_delay, 180);
+        assert_eq!(port(7).report_latency, Some(false));
+        assert_eq!(port(8).output_delay, api::MAX_OUTPUT_DELAY_MS);
+        assert_eq!(port(8).report_latency, None);
+
+        let stored = |id| port_value(&port(id).to_shared(), ConfigField::ReportLatency);
+        assert_eq!(stored(7).and_then(|v| v.as_i64()), Some(0));
+        assert!(stored(8).is_none(), "following the desk wrote a row");
 
         Ok(())
     }

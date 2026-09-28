@@ -61,6 +61,15 @@ pub struct PortUpdatedEvent {
     /// An input port has none; a port that has never been trimmed is at unity.
     #[musli(default = default_output_gain)]
     pub output_gain: f32,
+    /// How many milliseconds an output port holds its signal back on the way
+    /// to its device. Nothing on an input port, or on an output never delayed.
+    #[musli(default)]
+    pub output_delay: u32,
+    /// Whether an output port hands its device's latency back to what plays
+    /// into the strips routed to it: `None` follows the desk's latency
+    /// compensation, `Some` overrides it. `None` on an input port.
+    #[musli(default)]
+    pub report_latency: Option<bool>,
     pub polarity: Polarity,
     pub balance: f32,
     pub mute: bool,
@@ -1393,6 +1402,30 @@ pub struct SetPortOutputGainRequest {
     pub output_gain: f32,
 }
 
+/// The longest an output port can hold its signal back, in milliseconds.
+pub const MAX_OUTPUT_DELAY_MS: u32 = 2000;
+
+/// Coerce an output delay into the supported range.
+#[inline]
+pub fn clamp_output_delay(ms: u32) -> u32 {
+    ms.min(MAX_OUTPUT_DELAY_MS)
+}
+
+/// Set how long an output port holds its signal back on the way to its device.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPortOutputDelayRequest {
+    pub port_id: PortId,
+    pub output_delay: u32,
+}
+
+/// Set whether an output port hands its device's latency back upstream, or
+/// with `None`, leave it to the desk's latency compensation.
+#[derive(Debug, Encode, Decode)]
+pub struct SetPortReportLatencyRequest {
+    pub port_id: PortId,
+    pub report_latency: Option<bool>,
+}
+
 /// Set which of a port's channels are inverted.
 #[derive(Debug, Encode, Decode)]
 pub struct SetPortPolarityRequest {
@@ -2255,6 +2288,61 @@ pub enum Realtime {
     ProAudio,
 }
 
+/// A latency as the graph reports it: a range in each of the three units
+/// PipeWire counts latency in, which add up.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Encode, Decode)]
+pub struct LatencySpan {
+    pub min_quantum: f32,
+    pub max_quantum: f32,
+    pub min_rate: i32,
+    pub max_rate: i32,
+    pub min_ns: i64,
+    pub max_ns: i64,
+}
+
+impl LatencySpan {
+    /// The range in nanoseconds, at a quantum of `quantum` frames and a rate
+    /// of `rate`. A part counted in a unit the clock does not say is left out.
+    pub fn nanos(&self, quantum: Option<u32>, rate: Option<u32>) -> (i64, i64) {
+        let Some(rate) = rate.filter(|&rate| rate != 0) else {
+            return (self.min_ns, self.max_ns);
+        };
+
+        let frames = |q: f32, r: i32| {
+            let quantum = quantum.map_or(0.0, |quantum| f64::from(q) * f64::from(quantum));
+            let frames = quantum + f64::from(r);
+            (frames * 1e9 / f64::from(rate)) as i64
+        };
+
+        (
+            self.min_ns
+                .saturating_add(frames(self.min_quantum, self.min_rate)),
+            self.max_ns
+                .saturating_add(frames(self.max_quantum, self.max_rate)),
+        )
+    }
+}
+
+/// What the audio backend knows of one port's latency.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub struct PortLatency {
+    pub port_id: PortId,
+    /// On an output, what the devices it is linked to report, or `None` where
+    /// nothing linked has said.
+    pub device: Option<LatencySpan>,
+    /// On an output, whether its latency is handed back upstream, once its
+    /// override and the desk's latency compensation have been settled.
+    pub reported: bool,
+    /// On an input, what apps playing into it are told.
+    pub stated: Option<LatencySpan>,
+}
+
+/// Every port's latency, as the audio backend last worked it out.
+#[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
+pub struct LatencyEvent {
+    pub ports: Vec<PortLatency>,
+}
+
 /// What the graph clock is doing, and what the daemon's settings say it may do.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct GraphClockEvent {
@@ -2532,6 +2620,8 @@ pub enum StateEvent {
     Peers(PeersEvent),
     #[musli(Text, name = "graph-clock-updated")]
     GraphClockUpdated(GraphClockEvent),
+    #[musli(Text, name = "latency-updated")]
+    LatencyUpdated(LatencyEvent),
     #[musli(Text, name = "autostart-updated")]
     AutostartUpdated(AutostartEvent),
     #[musli(Text, name = "server-updated")]
@@ -2614,6 +2704,7 @@ impl StateEvent {
             StateEvent::MidiLearn(_) => "midi-learn",
             StateEvent::Peers(_) => "peers",
             StateEvent::GraphClockUpdated(_) => "graph-clock-updated",
+            StateEvent::LatencyUpdated(_) => "latency-updated",
             StateEvent::AutostartUpdated(_) => "autostart-updated",
             StateEvent::ServerUpdated(_) => "server-updated",
             StateEvent::TrackUpdated(_) => "track-updated",

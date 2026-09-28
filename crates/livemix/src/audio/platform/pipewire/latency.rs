@@ -1,0 +1,599 @@
+//! The latency livemix hands back up the graph.
+//!
+//! PipeWire carries latency across a link on its own, but not across a node:
+//! a node that takes the latency its output ports were told about has to add
+//! its own and state the sum on the input ports that feed them (see PipeWire's
+//! `doc/dox/internals/latency.dox`). A player reads what arrives at its stream
+//! as the delay to the device, and holds its picture back by it.
+//!
+//! Every livemix port states the latency in its own direction and echoes what
+//! the graph told it about the other. An input port of the mixer states the
+//! latency of the outputs its signal reaches where those hand it back, which
+//! is where the desk's latency compensation and each output's override are
+//! decided. A device node passes along what its mix ports were told.
+
+use std::collections::{HashMap, HashSet};
+
+use anyhow::Result;
+use api::PortId as ApiPortId;
+use client::{ClientNodeId, Direction, PortId, Stream};
+use pod::Id;
+use protocol::{id, param};
+
+use crate::SharedClient;
+use crate::mixer::Processor;
+
+use super::Bridge;
+use super::format::PROCESS_LATENCY_QUANTUM;
+
+const NS_PER_MS: i64 = 1_000_000;
+
+/// One direction's latency as PipeWire states it: a range in each of the
+/// three units it can be counted in, which a reader adds up.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(super) struct Span {
+    pub(super) min_quantum: f32,
+    pub(super) max_quantum: f32,
+    pub(super) min_rate: i32,
+    pub(super) max_rate: i32,
+    pub(super) min_ns: i64,
+    pub(super) max_ns: i64,
+}
+
+impl Span {
+    /// What livemix adds itself, and what a port states where nothing more is
+    /// known.
+    pub(super) const PROCESS: Span = Span {
+        min_quantum: PROCESS_LATENCY_QUANTUM,
+        max_quantum: PROCESS_LATENCY_QUANTUM,
+        min_rate: 0,
+        max_rate: 0,
+        min_ns: 0,
+        max_ns: 0,
+    };
+
+    fn from_param(latency: &param::Latency) -> Self {
+        Self {
+            min_quantum: latency.min_quantum,
+            max_quantum: latency.max_quantum,
+            min_rate: latency.min_rate,
+            max_rate: latency.max_rate,
+            min_ns: latency.min_ns,
+            max_ns: latency.max_ns,
+        }
+    }
+
+    pub(super) fn to_param(self, direction: Direction) -> param::Latency {
+        param::Latency {
+            direction: Id(spa_direction(direction)),
+            min_quantum: self.min_quantum,
+            max_quantum: self.max_quantum,
+            min_rate: self.min_rate,
+            max_rate: self.max_rate,
+            min_ns: self.min_ns,
+            max_ns: self.max_ns,
+        }
+    }
+
+    pub(super) fn to_api(self) -> api::LatencySpan {
+        api::LatencySpan {
+            min_quantum: self.min_quantum,
+            max_quantum: self.max_quantum,
+            min_rate: self.min_rate,
+            max_rate: self.max_rate,
+            min_ns: self.min_ns,
+            max_ns: self.max_ns,
+        }
+    }
+
+    /// Both ranges end to end.
+    pub(super) fn after(self, other: Span) -> Span {
+        Span {
+            min_quantum: self.min_quantum + other.min_quantum,
+            max_quantum: self.max_quantum + other.max_quantum,
+            min_rate: self.min_rate.saturating_add(other.min_rate),
+            max_rate: self.max_rate.saturating_add(other.max_rate),
+            min_ns: self.min_ns.saturating_add(other.min_ns),
+            max_ns: self.max_ns.saturating_add(other.max_ns),
+        }
+    }
+
+    /// A fixed delay on top of this one.
+    pub(super) fn delayed_ms(self, ms: u32) -> Span {
+        let ns = i64::from(ms) * NS_PER_MS;
+
+        Span {
+            min_ns: self.min_ns.saturating_add(ns),
+            max_ns: self.max_ns.saturating_add(ns),
+            ..self
+        }
+    }
+
+    /// The range covering every span, the way PipeWire merges the latencies of
+    /// several links: the least of the minimums and the most of the maximums.
+    pub(super) fn covering(spans: impl IntoIterator<Item = Span>) -> Option<Span> {
+        spans.into_iter().reduce(|a, b| Span {
+            min_quantum: a.min_quantum.min(b.min_quantum),
+            max_quantum: a.max_quantum.max(b.max_quantum),
+            min_rate: a.min_rate.min(b.min_rate),
+            max_rate: a.max_rate.max(b.max_rate),
+            min_ns: a.min_ns.min(b.min_ns),
+            max_ns: a.max_ns.max(b.max_ns),
+        })
+    }
+}
+
+/// `enum spa_direction`, which is what the direction of a latency is counted
+/// in.
+fn spa_direction(direction: Direction) -> u32 {
+    match direction {
+        Direction::Input => 0,
+        Direction::Output => 1,
+    }
+}
+
+fn opposite(direction: Direction) -> Direction {
+    match direction {
+        Direction::Input => Direction::Output,
+        Direction::Output => Direction::Input,
+    }
+}
+
+/// What one port currently holds of its latency: the span it states in its own
+/// direction, and the one the graph told it about the other.
+fn held(stream: &Stream, node: ClientNodeId, direction: Direction, port: PortId) -> Held {
+    let mut held = Held::default();
+
+    let Ok(port) = stream
+        .node(node)
+        .and_then(|node| node.ports.get(direction, port))
+    else {
+        return held;
+    };
+
+    for value in port.params.get(id::Param::LATENCY) {
+        let Ok(latency) = value.value.as_ref().read::<param::Latency>() else {
+            continue;
+        };
+
+        let span = Span::from_param(&latency);
+
+        if latency.direction.0 == spa_direction(direction) {
+            held.own = Some(span);
+        } else {
+            held.told = Some(span);
+        }
+    }
+
+    held
+}
+
+#[derive(Default)]
+struct Held {
+    own: Option<Span>,
+    told: Option<Span>,
+}
+
+/// What an output of the mixer hands back to the inputs that reach it, given
+/// what its device ports were told and its own delay; `None` where it does not
+/// hand anything back.
+pub(super) fn output_span(report: bool, told: &[Option<Span>], delay_ms: u32) -> Option<Span> {
+    if !report {
+        return None;
+    }
+
+    let downstream = Span::covering(told.iter().flatten().copied()).unwrap_or_default();
+    Some(downstream.delayed_ms(delay_ms))
+}
+
+/// What an input of the mixer states, given what the outputs it reaches hand
+/// back.
+pub(super) fn input_span(reached: impl IntoIterator<Item = Option<Span>>) -> Span {
+    match Span::covering(reached.into_iter().flatten()) {
+        Some(span) => span.after(Span::PROCESS),
+        None => Span::PROCESS,
+    }
+}
+
+/// What the graph told one output of the mixer, and what is asked of it.
+pub(super) struct OutputFacts {
+    pub(super) port: ApiPortId,
+    pub(super) slot: usize,
+    /// Whether it hands its latency back, once its override and the desk's
+    /// switch have been settled.
+    pub(super) report: bool,
+    /// What each of its audio channels was told by what it is linked to.
+    pub(super) told: Vec<Option<Span>>,
+    pub(super) delay_ms: u32,
+}
+
+/// Where one input of the mixer is heard.
+pub(super) struct InputFacts {
+    pub(super) port: ApiPortId,
+    /// The mixer slots of every output it reaches.
+    pub(super) reached: Vec<usize>,
+}
+
+/// **What every strip states**, worked out from what the graph told the
+/// outputs and where the inputs are heard.
+///
+/// A strip nothing is handed back through states exactly what livemix stated
+/// before it passed latency along at all, device node included, so switching
+/// compensation off leaves the graph as it was.
+pub(super) struct Plan {
+    /// What each input of the mixer states.
+    pub(super) stated: HashMap<ApiPortId, Span>,
+    /// The strips some latency is handed back through.
+    taking_part: HashSet<ApiPortId>,
+    /// Every strip's latency, for the desk to show.
+    pub(super) shown: Vec<api::PortLatency>,
+}
+
+impl Plan {
+    pub(super) fn new(outputs: &[OutputFacts], inputs: &[InputFacts]) -> Self {
+        let mut handed_back = HashMap::new();
+        let mut stated = HashMap::new();
+        let mut taking_part = HashSet::new();
+        let mut shown = Vec::new();
+
+        for output in outputs {
+            if let Some(span) = output_span(output.report, &output.told, output.delay_ms) {
+                handed_back.insert(output.slot, span);
+                taking_part.insert(output.port);
+            }
+
+            shown.push(api::PortLatency {
+                port_id: output.port,
+                device: Span::covering(output.told.iter().flatten().copied()).map(Span::to_api),
+                reported: output.report,
+                stated: None,
+            });
+        }
+
+        for input in inputs {
+            let reached = input
+                .reached
+                .iter()
+                .filter_map(|slot| handed_back.get(slot).copied())
+                .collect::<Vec<_>>();
+
+            let span = input_span(reached.iter().copied().map(Some));
+
+            if !reached.is_empty() {
+                taking_part.insert(input.port);
+            }
+
+            stated.insert(input.port, span);
+
+            shown.push(api::PortLatency {
+                port_id: input.port,
+                device: None,
+                reported: false,
+                stated: Some(span.to_api()),
+            });
+        }
+
+        shown.sort_by_key(|latency| latency.port_id.get());
+
+        Self {
+            stated,
+            taking_part,
+            shown,
+        }
+    }
+
+    /// What one sink of a strip's device node states, given what the mix port
+    /// beside it was told: that, where the strip takes part, and otherwise
+    /// what it always stated.
+    pub(super) fn device(&self, strip: ApiPortId, told: Option<Span>) -> Span {
+        told.filter(|_| self.taking_part.contains(&strip))
+            .unwrap_or(Span::PROCESS)
+    }
+}
+
+impl Bridge {
+    /// State every livemix port's latency afresh, where anything it depends on
+    /// may have moved: the routing, a setting, or what the graph told a port.
+    pub(super) fn sync_latency(
+        &mut self,
+        mixer: &Processor,
+        client: &SharedClient,
+        main: Option<ClientNodeId>,
+        stream: &mut Stream,
+    ) -> Result<()> {
+        let Some(main) = main else {
+            return Ok(());
+        };
+
+        if !std::mem::take(&mut self.latency_dirty) {
+            return Ok(());
+        }
+
+        let compensate = client.shared().graph_config().compensates_latency();
+        let mut outputs = Vec::new();
+        let mut inputs = Vec::new();
+
+        for (&port, mapping) in &self.to_port {
+            match mapping.direction {
+                Direction::Output => {
+                    let Some(out) = mixer.outputs.get(mapping.slot) else {
+                        continue;
+                    };
+
+                    if out.retiring {
+                        continue;
+                    }
+
+                    let audio = mapping.audio_channels.min(mapping.channels.len());
+                    let told = mapping.channels[..audio]
+                        .iter()
+                        .map(|&local| held(stream, main, Direction::Output, local).told)
+                        .collect();
+
+                    outputs.push(OutputFacts {
+                        port,
+                        slot: mapping.slot,
+                        report: out.report_latency.unwrap_or(compensate),
+                        told,
+                        delay_ms: out.delay.ms(),
+                    });
+                }
+                Direction::Input => {
+                    let mut reached = Vec::new();
+                    mixer.reached_outputs(mapping.slot, &mut reached);
+                    inputs.push(InputFacts { port, reached });
+                }
+            }
+        }
+
+        let plan = Plan::new(&outputs, &inputs);
+        let mut wanted = HashMap::<(ClientNodeId, PortId), Span>::new();
+
+        for (port, mapping) in &self.to_port {
+            let Some(&span) = plan.stated.get(port) else {
+                continue;
+            };
+
+            for &local in &mapping.channels {
+                wanted.insert((main, local), span);
+            }
+        }
+
+        for device in self.devices.iter().flatten() {
+            let Some(node) = device.node else {
+                continue;
+            };
+
+            let (sinks, sources) = match device.direction {
+                Direction::Input => (&device.channels, &device.aux),
+                Direction::Output => (&device.aux, &device.channels),
+            };
+
+            for (&sink, &source) in sinks.iter().zip(sources) {
+                let told = held(stream, node, Direction::Output, source).told;
+                wanted.insert((node, sink), plan.device(device.port, told));
+            }
+        }
+
+        let nodes = Some(main)
+            .into_iter()
+            .chain(self.devices.iter().flatten().filter_map(|d| d.node))
+            .collect::<Vec<_>>();
+
+        for node in nodes {
+            restate(stream, node, &wanted)?;
+        }
+
+        client.shared().set_port_latency(plan.shown);
+        Ok(())
+    }
+}
+
+/// Restate the latency of every port on one node that does not already say
+/// what is wanted of it, echoing what the graph told each one.
+fn restate(
+    stream: &mut Stream,
+    node: ClientNodeId,
+    wanted: &HashMap<(ClientNodeId, PortId), Span>,
+) -> Result<()> {
+    let Ok(client_node) = stream.node(node) else {
+        return Ok(());
+    };
+
+    let ports = client_node
+        .ports
+        .input_ports()
+        .map(|port| (Direction::Input, port.id))
+        .chain(
+            client_node
+                .ports
+                .output_ports()
+                .map(|port| (Direction::Output, port.id)),
+        )
+        .collect::<Vec<_>>();
+
+    let mut changed = false;
+
+    for (direction, port) in ports {
+        let own = match direction {
+            Direction::Input => wanted.get(&(node, port)).copied(),
+            Direction::Output => None,
+        }
+        .unwrap_or(Span::PROCESS);
+
+        let held = held(stream, node, direction, port);
+
+        if held.own == Some(own) {
+            continue;
+        }
+
+        let mut first = pod::array();
+        let mut second = pod::array();
+        let own = first.clear_mut().embed(own.to_param(direction))?;
+        let told = held
+            .told
+            .map(|told| second.clear_mut().embed(told.to_param(opposite(direction))))
+            .transpose()?;
+
+        let values = Some(own).into_iter().chain(told).collect::<Vec<_>>();
+        let port = stream.node_mut(node)?.ports.get_mut(direction, port)?;
+        port.params.set(id::Param::LATENCY, values)?;
+        changed = true;
+    }
+
+    if changed {
+        stream.node_updated(node);
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use api::PortId as ApiPortId;
+
+    use super::{InputFacts, OutputFacts, Plan, Span, input_span, output_span};
+
+    fn ms(ms: i64) -> Span {
+        Span {
+            min_ns: ms * 1_000_000,
+            max_ns: ms * 1_000_000,
+            ..Span::default()
+        }
+    }
+
+    /// A Bluetooth sink states its delay in nanoseconds, and an input routed
+    /// to it states that delay on top of what livemix itself adds.
+    #[test]
+    fn an_input_states_the_latency_of_the_device_it_reaches() {
+        let speaker = output_span(true, &[Some(ms(200)), Some(ms(200))], 0);
+        let span = input_span([speaker]);
+
+        assert_eq!(span, ms(200).after(Span::PROCESS));
+    }
+
+    /// Switched off, an output hands nothing back and the input is left
+    /// stating only what livemix adds.
+    #[test]
+    fn an_output_that_does_not_report_hands_nothing_back() {
+        let speaker = output_span(false, &[Some(ms(200))], 0);
+
+        assert_eq!(speaker, None);
+        assert_eq!(input_span([speaker]), Span::PROCESS);
+    }
+
+    /// A delay set on the output is latency like any other.
+    #[test]
+    fn an_output_delay_is_part_of_what_is_handed_back() {
+        let speaker = output_span(true, &[Some(ms(200))], 50);
+
+        assert_eq!(speaker, Some(ms(250)));
+    }
+
+    /// An output nothing is linked to has not been told anything and hands
+    /// back only its own delay.
+    #[test]
+    fn an_unlinked_output_hands_back_its_delay_alone() {
+        assert_eq!(output_span(true, &[None, None], 0), Some(ms(0)));
+        assert_eq!(output_span(true, &[None], 30), Some(ms(30)));
+    }
+
+    /// Two outputs fed a Bluetooth speaker's latency and nothing, and two
+    /// inputs, one heard at the speaker and one heard nowhere.
+    fn desk(report: bool) -> Plan {
+        let speaker = Some(ms(200));
+
+        Plan::new(
+            &[
+                OutputFacts {
+                    port: ApiPortId::new(1),
+                    slot: 0,
+                    report,
+                    told: vec![speaker, speaker],
+                    delay_ms: 30,
+                },
+                OutputFacts {
+                    port: ApiPortId::new(2),
+                    slot: 1,
+                    report,
+                    told: vec![Some(ms(0))],
+                    delay_ms: 0,
+                },
+            ],
+            &[
+                InputFacts {
+                    port: ApiPortId::new(3),
+                    reached: vec![0],
+                },
+                InputFacts {
+                    port: ApiPortId::new(4),
+                    reached: Vec::new(),
+                },
+            ],
+        )
+    }
+
+    /// What a device node's mix port is told of a speaker behind the desk:
+    /// the speaker, the desk and the link between them.
+    fn behind() -> Span {
+        ms(230).after(Span {
+            min_quantum: 2.0,
+            max_quantum: 2.0,
+            ..Span::default()
+        })
+    }
+
+    /// **Switched off, the desk states what it stated before it passed any
+    /// latency along**: its own quantum on every input and on every sink of a
+    /// device node, whatever the graph tells its outputs and whatever those
+    /// device nodes' mix ports are told.
+    #[test]
+    fn compensation_off_states_what_the_desk_always_stated() {
+        let plan = desk(false);
+
+        for input in [3, 4] {
+            assert_eq!(plan.stated[&ApiPortId::new(input)], Span::PROCESS);
+        }
+
+        for strip in [1, 2, 3, 4] {
+            let strip = ApiPortId::new(strip);
+            assert_eq!(plan.device(strip, Some(behind())), Span::PROCESS);
+            assert_eq!(plan.device(strip, None), Span::PROCESS);
+        }
+    }
+
+    /// Switched on, an input heard at the speaker states it and its device
+    /// node passes on what its mix port is told; an input heard nowhere is
+    /// left as it was.
+    #[test]
+    fn compensation_on_hands_the_speaker_back_through_a_device_node() {
+        let plan = desk(true);
+
+        assert_eq!(
+            plan.stated[&ApiPortId::new(3)],
+            ms(230).after(Span::PROCESS)
+        );
+        assert_eq!(plan.stated[&ApiPortId::new(4)], Span::PROCESS);
+
+        assert_eq!(plan.device(ApiPortId::new(3), Some(behind())), behind());
+        assert_eq!(
+            plan.device(ApiPortId::new(4), Some(behind())),
+            Span::PROCESS
+        );
+    }
+
+    /// Reaching two devices, an input states the range between them, which is
+    /// how PipeWire itself merges two links.
+    #[test]
+    fn an_input_reaching_two_devices_states_the_range_between_them() {
+        let headphones = output_span(true, &[Some(ms(5))], 0);
+        let speaker = output_span(true, &[Some(ms(200))], 0);
+        let muted = output_span(false, &[Some(ms(900))], 0);
+
+        let span = input_span([headphones, speaker, muted]);
+
+        assert_eq!(span.min_ns, ms(5).min_ns);
+        assert_eq!(span.max_ns, ms(200).max_ns);
+        assert_eq!(span.min_quantum, Span::PROCESS.min_quantum);
+    }
+}

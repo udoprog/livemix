@@ -167,7 +167,9 @@ impl Changed {
             api::StateEvent::MidiLearn(..) => Changed::MidiLearn,
             api::StateEvent::Peers(..) => Changed::Peers,
             api::StateEvent::SharedDevicesUpdated(..) => Changed::SharedDevices,
-            api::StateEvent::GraphClockUpdated(..) => Changed::Clock,
+            api::StateEvent::GraphClockUpdated(..) | api::StateEvent::LatencyUpdated(..) => {
+                Changed::Clock
+            }
             api::StateEvent::AutostartUpdated(..) => Changed::Autostart,
             api::StateEvent::PersistUpdated(..) => Changed::Persist,
             api::StateEvent::ServerUpdated(..) => Changed::Server,
@@ -875,6 +877,8 @@ impl Component for App {
                         gain,
                         trim,
                         output_gain,
+                        output_delay,
+                        report_latency,
                         polarity,
                         balance,
                         mute,
@@ -900,6 +904,8 @@ impl Component for App {
                                     && port.meter == meter
                                     && port.trim == trim
                                     && port.output_gain == output_gain
+                                    && port.output_delay == output_delay
+                                    && port.report_latency == report_latency
                                     && port.polarity == polarity
                                     && port.balance == balance
                                     && port.monitor == monitor
@@ -921,6 +927,8 @@ impl Component for App {
                                 port.meter = meter;
                                 port.trim = trim;
                                 port.output_gain = output_gain;
+                                port.output_delay = output_delay;
+                                port.report_latency = report_latency;
                                 port.polarity = polarity;
                                 port.balance = balance;
                                 port.monitor = monitor;
@@ -944,6 +952,8 @@ impl Component for App {
                                     meter,
                                     trim,
                                     output_gain,
+                                    output_delay,
+                                    report_latency,
                                     polarity,
                                     balance,
                                     monitor,
@@ -1440,6 +1450,9 @@ impl Component for App {
                     }
                     api::StateEvent::GraphClockUpdated(clock) => {
                         *self.global.clock().borrow_mut() = clock;
+                    }
+                    api::StateEvent::LatencyUpdated(latency) => {
+                        *self.global.latency().borrow_mut() = latency;
                     }
                     api::StateEvent::MidiLearn(api::MidiLearnEvent { control }) => {
                         *self.global.midi_learn().borrow_mut() = control;

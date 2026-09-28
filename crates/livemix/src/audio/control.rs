@@ -299,6 +299,8 @@ pub(crate) fn attach_port(
             data.monitor = p.monitor;
             data.output_gain
                 .attach(&p.output_gain_control, p.output_gain, is_new);
+            data.delay.configure(p.output_delay, p.kind.channels());
+            data.report_latency = p.report_latency;
             attach_port_player(data, &p.take_player);
             (
                 &mut data.channels,

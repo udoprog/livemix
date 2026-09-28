@@ -1743,6 +1743,8 @@ async fn handler(
             gain: p.state.gain,
             trim: p.trim,
             output_gain: p.output_gain,
+            output_delay: p.output_delay,
+            report_latency: p.report_latency,
             polarity: p.polarity,
             balance: p.balance,
             mute: p.state.mute,
@@ -2119,6 +2121,8 @@ async fn handler(
                 gain: 1.0,
                 trim: 1.0,
                 output_gain: api::DEFAULT_OUTPUT_GAIN,
+                output_delay: 0,
+                report_latency: None,
                 polarity: api::Polarity::default(),
                 balance: 0.0,
                 mute: false,
@@ -2133,6 +2137,11 @@ async fn handler(
 
         let mut last_clock = graph_clock_event(&client);
         server.broadcast(api::StateEvent::GraphClockUpdated(last_clock.clone()))?;
+
+        let mut last_latency = api::LatencyEvent {
+            ports: client.shared().port_latency(),
+        };
+        server.broadcast(api::StateEvent::LatencyUpdated(last_latency.clone()))?;
 
         let mut last_devices = api::DevicesHealthEvent {
             devices: client.shared().device_health(),
@@ -2232,6 +2241,15 @@ async fn handler(
                     if clock != last_clock {
                         last_clock = clock.clone();
                         server.broadcast(api::StateEvent::GraphClockUpdated(clock))?;
+                    }
+
+                    let latency = api::LatencyEvent {
+                        ports: client.shared().port_latency(),
+                    };
+
+                    if latency != last_latency {
+                        last_latency = latency.clone();
+                        server.broadcast(api::StateEvent::LatencyUpdated(latency))?;
                     }
 
                     let event = autostart_event(autostart.as_ref()).await;
@@ -2576,6 +2594,24 @@ impl ws::Handler for MyHandler {
                 };
 
                 shared.set_port_output_gain(request.port_id, request.output_gain);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPortOutputDelay => {
+                let Some(request) = incoming.read::<api::SetPortOutputDelayRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_port_output_delay(request.port_id, request.output_delay);
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetPortReportLatency => {
+                let Some(request) = incoming.read::<api::SetPortReportLatencyRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_port_report_latency(request.port_id, request.report_latency);
 
                 outgoing.write(api::Empty);
             }

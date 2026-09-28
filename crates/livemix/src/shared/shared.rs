@@ -225,6 +225,7 @@ impl Shared {
                         .unwrap_or_default(),
                 ),
                 graph_clock: Mutex::new(GraphClock::default()),
+                port_latency: Mutex::new(Vec::new()),
                 config: Mutex::new(config.config.clone()),
                 sessions: Mutex::new(
                     config
@@ -1014,6 +1015,19 @@ impl<'a> SharedState<'a> {
         self.inner.graph_clock.lock().clone()
     }
 
+    /// Publish what the audio backend has worked out about every port's
+    /// latency.
+    #[inline]
+    pub(crate) fn set_port_latency(&self, latency: Vec<api::PortLatency>) {
+        *self.inner.port_latency.lock() = latency;
+    }
+
+    /// What the audio backend last worked out about every port's latency.
+    #[inline]
+    pub(crate) fn port_latency(&self) -> Vec<api::PortLatency> {
+        self.inner.port_latency.lock().clone()
+    }
+
     /// Whether livemix is asking for realtime, without waiting for anybody.
     #[cfg_attr(
         not(windows),
@@ -1436,6 +1450,7 @@ pub(super) struct Inner {
     graph_config: Mutex<GraphConfig>,
     device_periods: Mutex<api::DevicePeriods>,
     graph_clock: Mutex<GraphClock>,
+    port_latency: Mutex<Vec<api::PortLatency>>,
     config: Mutex<BTreeMap<ConfigKey, Value>>,
     sessions: Mutex<BTreeMap<SessionId, Session>>,
     session_config: Mutex<BTreeMap<SessionId, BTreeMap<ConfigKey, Value>>>,

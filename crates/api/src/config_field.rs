@@ -58,6 +58,8 @@ fields! {
     Kind = "kind",
     Trim = "trim",
     OutputGain = "output-gain",
+    OutputDelay = "output-delay",
+    ReportLatency = "report-latency",
     Polarity = "polarity",
     Mute = "mute",
     Balance = "balance",
@@ -221,7 +223,7 @@ impl ConfigField {
 
     /// Everything one port keeps in `port_config`, which is everything about it
     /// except which side of the graph it is on.
-    pub const PORT_ROW: [ConfigField; 23] = [
+    pub const PORT_ROW: [ConfigField; 25] = [
         ConfigField::Width,
         ConfigField::StripLayout,
         ConfigField::Controller,
@@ -245,6 +247,8 @@ impl ConfigField {
         ConfigField::Analyze,
         ConfigField::Meter,
         ConfigField::Monitor,
+        ConfigField::OutputDelay,
+        ConfigField::ReportLatency,
     ];
 
     /// Everything one bus keeps in `bus_config`. A bus is a mix rather than a

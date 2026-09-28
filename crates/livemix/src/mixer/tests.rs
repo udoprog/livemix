@@ -2403,6 +2403,70 @@ fn an_output_gain_trims_the_device_feed_and_not_the_meter() {
     );
 }
 
+/// **An output delay holds the device feed back and nothing else.** One
+/// millisecond at the rig's 48 kHz is 48 samples of silence ahead of the
+/// signal, while the strip's own meter goes on reading the mix as it was built.
+#[test]
+fn an_output_delay_holds_back_the_device_feed_and_not_the_meter() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .output(Kind::Mono)
+        .direct(0, 0)
+        .build();
+    rig.feed(0, &[0.5; 64]);
+    settle(&mut rig);
+
+    let undelayed = rig.meter(Target::Output(0)).left;
+    assert!(undelayed > 0.0, "output meter read nothing to compare with");
+
+    rig.set_output_delay(0, 1);
+    rig.cycle().expect("cycle");
+
+    let published = rig.published(0, 0);
+    assert_eq!(&published[..48], &[0.0; 48], "the delay did not hold back");
+    assert_eq!(&published[48..], &[0.5; 16], "the signal did not follow");
+
+    rig.cycle().expect("cycle");
+    assert_eq!(
+        rig.published(0, 0),
+        &[0.5; 64],
+        "the delayed feed did not settle"
+    );
+
+    let delayed = rig.meter(Target::Output(0)).left;
+    assert!(
+        (delayed - undelayed).abs() < 1e-4,
+        "the output delay moved the strip's own meter: {undelayed} became {delayed}"
+    );
+}
+
+/// **The latency pass sees an input wherever it is heard**: straight out of a
+/// direct out, through a bus, and nowhere it is not routed.
+#[test]
+fn an_input_reaches_its_direct_outs_and_the_outputs_of_its_buses() {
+    let rig = Rig::builder()
+        .input(Kind::Mono)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .direct(0, 0)
+        .route(0, 0)
+        .send(0, 1)
+        .build();
+
+    let mut through = vec![rig.output_slot(0), rig.output_slot(1)];
+    through.sort_unstable();
+
+    assert_eq!(rig.reached_outputs(0), through);
+    assert!(
+        rig.reached_outputs(1).is_empty(),
+        "an unrouted input reached something"
+    );
+}
+
 /// **A recycled output slot starts centred.** Deleting a port clears the slot
 /// before the next port attaches its controls, so the smoother as well as its
 /// shared cell must not retain the departed strip's hard-left balance.
