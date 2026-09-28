@@ -648,7 +648,6 @@ impl Component for Controllers {
                 <EntityTable
                     test="controllers-table"
                     class="joined-list"
-                    columns="auto auto minmax(6em, 1fr) auto auto"
                     empty={rows.is_empty().then(|| self.l10n.text("controllers-none"))}
                     empty_test="controllers-none"
                     onadd={link.callback(|_: MouseEvent| Msg::Add)}
@@ -663,7 +662,7 @@ impl Component for Controllers {
                 }))}
                 <EntityTable
                     test="controllers-remote-table"
-                    columns="auto minmax(6em, 1fr) auto auto"
+                    class="joined-list"
                     empty={shared.is_empty().then(|| self.l10n.text("controllers-none-remote"))}
                     empty_test="controllers-none-remote"
                 >
@@ -936,49 +935,49 @@ impl Controllers {
 
         html! {
             <div
-                class="entity-row"
+                class="entity-row joined-row"
                 data-test="controller-remote"
                 data-taken={local.is_some().to_string()}
                 key={format!("{machine}:{remote}")}
             >
-                <icon name="globe-alt" aria-hidden="true" />
-                <span class="fill">{name}</span>
-                <span class="form-hint" data-test="controller-from">
-                    {self.l10n.msg(
-                        "controllers-from",
-                        &args([("machine", machine.to_string())]),
-                    )}
+                <span class="joined-cell">
+                    <icon name="globe-alt" aria-hidden="true" />
+                    <span class="fill">{name}</span>
+                    <span class="joined-detail" data-test="controller-from">
+                        {self.l10n.msg(
+                            "controllers-from",
+                            &args([("machine", machine.to_string())]),
+                        )}
+                    </span>
                 </span>
-                <div class="actions entity-actions">
+                <Toggle
+                    class={classes!("btn", "joined-press", local.is_some().then_some("active"))}
+                    test="controller-listen"
+                    pressed={local.is_some()}
+                    title={self.l10n.text("controllers-listen-hint")}
+                    onclick={link.callback(move |_: MouseEvent| {
+                        Msg::Listen(machine, remote, taken_up)
+                    })}
+                >
+                    <icon name="signal" />
+                </Toggle>
+                if device.feedback {
                     <Toggle
-                        class={classes!("btn", local.is_some().then_some("btn-primary"))}
-                        test="controller-listen"
-                        pressed={local.is_some()}
-                        title={self.l10n.text("controllers-listen-hint")}
+                        class={classes!("btn", "joined-press", driving.then_some("active"))}
+                        test="controller-drive"
+                        pressed={driving}
+                        disabled={elsewhere || local.is_none()}
+                        title={self.l10n.text(match elsewhere {
+                            true => "controllers-drive-taken",
+                            false => "controllers-drive-hint",
+                        })}
                         onclick={link.callback(move |_: MouseEvent| {
-                            Msg::Listen(machine, remote, taken_up)
+                            Msg::Drive(machine, remote, !driving)
                         })}
                     >
-                        <icon name="signal" />
+                        <icon name="arrow-uturn-left" />
                     </Toggle>
-                    if device.feedback {
-                        <Toggle
-                            class={classes!("btn", driving.then_some("btn-primary"))}
-                            test="controller-drive"
-                            pressed={driving}
-                            disabled={elsewhere || local.is_none()}
-                            title={self.l10n.text(match elsewhere {
-                                true => "controllers-drive-taken",
-                                false => "controllers-drive-hint",
-                            })}
-                            onclick={link.callback(move |_: MouseEvent| {
-                                Msg::Drive(machine, remote, !driving)
-                            })}
-                        >
-                            <icon name="arrow-uturn-left" />
-                        </Toggle>
-                    }
-                </div>
+                }
             </div>
         }
     }

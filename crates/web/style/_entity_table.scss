@@ -58,10 +58,6 @@
     }
 }
 
-.entity-actions {
-    justify-content: flex-end;
-}
-
 .entity-ghost {
     @include ghost-add;
 
@@ -269,6 +265,20 @@ toggle.controller-name-press.controller-cell-name {
     }
 }
 
+.joined-detail {
+    flex: none;
+    color: theme.sink($text-color, 15%);
+    font-size: $font-size-menu;
+    white-space: nowrap;
+}
+
+.btn.value-select.joined-select {
+    flex: 0 1 16rem;
+    min-width: 0;
+
+    @include soft-field;
+}
+
 .btn.joined-press.active {
     &,
     &:hover {
@@ -295,23 +305,6 @@ toggle.controller-name-press.controller-cell-name {
 
         @include meter-track;
     }
-}
-
-.entity-name {
-    grid-column: 1;
-    justify-self: start;
-    min-width: 0;
-    color: $heading-color;
-    font-family: $monospace-font;
-    font-size: $font-size-detail;
-}
-
-.entity-cell {
-    min-width: 0;
-    overflow-wrap: anywhere;
-    font-family: $monospace-font;
-    font-size: $font-size-detail;
-    color: $text-color;
 }
 
 .midi-hit {

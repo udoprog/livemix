@@ -539,21 +539,20 @@ impl Component for MidiMappings {
                     .collect::<Vec<_>>();
 
                 html! {
-                    <div class="entity-row" key={dead.to_string()} data-test="midi-orphans">
-                        <div class="entity-name">{
+                    <div class="entity-row joined-row" key={dead.to_string()} data-test="midi-orphans">
+                        <span class="joined-cell">{
                             self.l10n.msg(
                                 "midi-orphaned",
                                 &args([("count", FluentValue::from(count))]),
                             )
-                        }</div>
-                        <div class="entity-cell">
-                            <Select<api::ControllerId>
-                                current={dead}
-                                options={options}
-                                prompt={self.l10n.text("midi-reattach")}
-                                test="midi-reattach"
-                                onchange={link.callback(move |to| Msg::Reattach(dead, to))} />
-                        </div>
+                        }</span>
+                        <Select<api::ControllerId>
+                            current={dead}
+                            options={options}
+                            prompt={self.l10n.text("midi-reattach")}
+                            test="midi-reattach"
+                            class="joined-select"
+                            onchange={link.callback(move |to| Msg::Reattach(dead, to))} />
                     </div>
                 }
             })
@@ -590,7 +589,7 @@ impl Component for MidiMappings {
                         detail={self.l10n.text("midi-orphaned-hint-detail")}
                     />
 
-                    <EntityTable test="midi-orphan-table" columns="auto minmax(0, 1fr)">
+                    <EntityTable test="midi-orphan-table" class="joined-list">
                         { for orphans }
                     </EntityTable>
                 }
