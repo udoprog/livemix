@@ -231,6 +231,21 @@ h6 {
     padding: $padding-sm $padding;
 }
 
+.filter-bar.filter-bar-line.form-wide {
+    width: auto;
+    margin-block-end: $padding;
+    padding: 3px 3px 3px $padding-lg;
+    border-radius: $border-radius-xl;
+    background: theme.alpha($primary-color, 14%);
+    box-shadow: none;
+    color: theme.lift($primary-color, 30%);
+    font-size: $font-size-menu;
+
+    > .phrase {
+        flex: 1;
+    }
+}
+
 .controller-name {
     display: inline-flex;
     align-items: center;

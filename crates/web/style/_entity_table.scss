@@ -186,8 +186,14 @@
     min-height: $soft-control-height;
     padding: 0 $padding;
     border-radius: $border-radius-lg;
-    background: $raised-color;
+    background: port-wash($port-tint, $raised-color);
+    color: theme.lift(var(--port-color, currentColor), 35%);
     font-size: $font-size-form;
+
+    &:hover,
+    &:has(> .controller-cell-name.active) {
+        background: port-wash($port-tint-keen, $raised-color);
+    }
 }
 
 .controller-dot {
@@ -199,11 +205,20 @@
 
 .controller-name.controller-cell-name {
     flex: 1 1 auto;
+    align-self: stretch;
     padding: 0;
-    background: none;
-    color: $text-color;
     font-size: $font-size-form;
     font-weight: 500;
+}
+
+toggle.controller-name-press.controller-cell-name {
+    &,
+    &:hover,
+    &.active {
+        background: none;
+        color: inherit;
+        box-shadow: none;
+    }
 }
 
 .controller-protocol {
