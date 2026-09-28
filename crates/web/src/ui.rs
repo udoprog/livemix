@@ -4,7 +4,7 @@ mod random;
 pub(crate) use self::random::random_u64;
 
 mod keys;
-pub(crate) use self::keys::{is_pressing, is_typing};
+pub(crate) use self::keys::{is_field, is_pressing, is_typing};
 
 mod clipboard;
 pub(crate) use self::clipboard::copy;

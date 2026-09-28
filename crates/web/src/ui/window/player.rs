@@ -33,6 +33,7 @@ use crate::error::{Error, Message};
 use crate::l10n::FluentValue;
 use crate::state::recording_player_target;
 use crate::ui::Help;
+use crate::ui::{is_field, is_pressing};
 
 /// How often the open player asks its channel what it is doing.
 const POLL_MS: i32 = 100;
@@ -1007,8 +1008,17 @@ impl WindowManager {
                 </button>
             }
         };
+        let onkeydown = link.batch_callback(move |e: KeyboardEvent| {
+            if e.key() != " " || e.default_prevented() || !player_takes_space(&e) {
+                return None;
+            }
+
+            e.prevent_default();
+            (!e.repeat() && !not_ready && !pending).then_some(Msg::PlayerControl(command))
+        });
+
         html! {
-            <div class="player-page">
+            <div class="player-page" tabindex="-1" {onkeydown}>
                 {toolbar}
                 <div class="player-identity">
                     <data class="player-title" data-test="take-player-recording" value={title} title={recording.map(|r| self.take_path(r))}>
@@ -1680,6 +1690,27 @@ fn ended(before: Option<&api::TakePlayerState>, now: Option<&api::TakePlayerStat
         && !now.playing
         && now.frames > 0
         && now.position >= now.frames
+}
+
+/// Whether a space bar pressed inside the Player plays or pauses it: not in a
+/// field, and not on a control the space bar presses, except a playlist row,
+/// whose load is an Enter or a click.
+fn player_takes_space(e: &KeyboardEvent) -> bool {
+    if e.ctrl_key() || e.meta_key() || e.alt_key() || is_field(e.target()) {
+        return false;
+    }
+
+    let row = e
+        .target()
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        .is_some_and(|element| {
+            element
+                .class_name()
+                .split_whitespace()
+                .any(|class| class == "take-playlist-load")
+        });
+
+    row || !is_pressing(e.target())
 }
 
 fn player_icon(name: &'static str, busy: bool) -> Html {

@@ -2068,6 +2068,108 @@ pub async fn the_take_player_skips_to_the_previous_and_next_playlist_row(
     Ok(())
 }
 
+/// **The space bar plays and pauses the Player while it has the focus**: on
+/// its waveform, on a playlist row and on the window itself. A focused button
+/// in it is pressed once and nothing more, and outside the Player the space
+/// bar stays the transport's.
+#[tracing::instrument(skip_all)]
+pub async fn the_space_bar_plays_and_pauses_the_focused_player(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TAKE_ADD: &str = "[data-test='take-add-to-playlist']";
+    const LOAD: &str = "[data-test='take-playlist-load']";
+    const WAVEFORM: &str = "[data-test='take-player-waveform']";
+    const IDENTITY: &str = "[data-window='player'] .player-identity";
+    const TRANSPORT_PLAY: &str = ".toolbar-transport [data-test='play']";
+
+    const TAKE_RATE: u32 = 48_000;
+    ensure_take_plays(TAKE_RATE)?;
+
+    driver.set_window_size(1600, 900).await?;
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 20).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.open_window("toolbar-player").await?;
+
+    driver.find_first(TAKE).await?.context_click().await?;
+    driver.find_one_by(TAKE_ADD).await?.click().await?;
+    driver.wait_count(LOAD, 1).await?;
+
+    driver.find_first(TAKE).await?.context_click().await?;
+    driver.wait_count(TAKE_PLAY, 1).await?;
+    driver.find_one_by(TAKE_PLAY).await?.click().await?;
+
+    let playing = async || -> Result<bool> { Ok(player_loaded(driver).await?.1) };
+    let transport = async || driver.find_one_by(TRANSPORT_PLAY).await?.pressed().await;
+    let wait_playing = async |on: bool, what: &str| {
+        driver
+            .wait_until(what, async || Ok(playing().await? == on))
+            .await
+    };
+
+    wait_playing(true, "the take to load and play").await?;
+
+    let waveform = driver.find_one_by(WAVEFORM).await?;
+    waveform.focus().await?;
+    waveform.send_keys(" ").await?;
+    wait_playing(false, "the space bar on the waveform to pause").await?;
+
+    driver.find_one_by(WAVEFORM).await?.send_keys(" ").await?;
+    wait_playing(true, "the space bar on the waveform to play").await?;
+
+    let row = driver.find_one_by(LOAD).await?;
+    row.focus().await?;
+    row.send_keys(" ").await?;
+    wait_playing(false, "the space bar on a playlist row to pause").await?;
+
+    driver.find_one_by(IDENTITY).await?.click().await?;
+    ensure!(
+        driver.focused_test().await?.is_none(),
+        "clicking the window's body focused {:?}",
+        driver.focused_test().await?
+    );
+    driver.press_key(Key::Space).await?;
+    wait_playing(true, "the space bar on the window itself to play").await?;
+
+    let play = driver.find_one_by(TAKE_PLAYER_PLAY).await?;
+    play.focus().await?;
+    play.send_keys(" ").await?;
+    wait_playing(false, "the space bar on the play button to pause").await?;
+
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    ensure!(
+        !playing().await?,
+        "the space bar on the play button pressed it and toggled it again"
+    );
+    ensure!(
+        !transport().await?,
+        "the space bar inside the Player started the transport"
+    );
+
+    driver.blur().await?;
+    driver.press_key(Key::Space).await?;
+    driver
+        .wait_until(
+            "the space bar outside the Player to play the transport",
+            async || transport().await,
+        )
+        .await?;
+    ensure!(
+        !playing().await?,
+        "the space bar outside the Player played the Player"
+    );
+
+    driver.press_key(Key::Space).await?;
+    driver
+        .wait_until("the transport to stop", async || Ok(!transport().await?))
+        .await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    Ok(())
+}
+
 /// **A recording in the library plays in the take player even when no track
 /// uses it any more**, landing on a bus of its own accord, naming itself by
 /// its library name, drawing its waveform, and going on the playlist like a

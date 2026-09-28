@@ -24,6 +24,22 @@ pub(crate) fn is_typing(target: Option<EventTarget>) -> bool {
     )
 }
 
+/// Whether the press landed in a field or editable text, where a key types.
+/// Unlike [`is_typing`], a widget that takes some keys is not a field.
+pub(crate) fn is_field(target: Option<EventTarget>) -> bool {
+    let Some(element) = target.and_then(|target| target.dyn_into::<Element>().ok()) else {
+        return false;
+    };
+
+    holds_keyboard(
+        element.tag_name().as_str(),
+        element
+            .dyn_ref::<HtmlElement>()
+            .is_some_and(|element| element.is_content_editable()),
+        None,
+    )
+}
+
 /// The roles that say a control has the keyboard on purpose: a slider takes
 /// its arrows and its ends, and an application takes whatever it likes - the
 /// virtual instrument's keyboard, where the letters are notes.
@@ -101,6 +117,15 @@ mod tests {
         }
 
         assert!(holds_keyboard("DIV", true, None), "editable text does not");
+    }
+
+    /// **A widget that takes some keys is not a field.** The Player answers
+    /// the space bar on its waveform, which is a slider, but never in a field.
+    #[test]
+    fn a_slider_is_not_a_field() {
+        assert!(!holds_keyboard("SPAN", false, None));
+        assert!(holds_keyboard("INPUT", false, None));
+        assert!(holds_keyboard("DIV", true, None));
     }
 
     /// **And so does a custom control with a widget role.** `Home` and `End`
