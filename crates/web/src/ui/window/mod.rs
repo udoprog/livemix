@@ -769,6 +769,18 @@ impl WindowKind {
     }
 }
 
+/// Whether a changed setting is one the workspace is read from: its layout,
+/// a window or a dock. Every other setting (a Library's selection, say) leaves
+/// the windows as they are.
+fn shapes_workspace(change: &Change<api::ConfigKey>) -> bool {
+    match change {
+        Change::All => true,
+        Change::One(key) => {
+            *key == LAYOUT_KEY || api::window_of(key).is_some() || api::dock_of(key).is_some()
+        }
+    }
+}
+
 /// The title of a window whose subject has been removed, named by `noun`.
 fn removed(l10n: &L10n, noun: &str) -> AttrValue {
     AttrValue::from(l10n.msg(
@@ -1170,6 +1182,10 @@ pub(crate) struct WindowManager {
     /// Counts every player opened, so a late answer from one that already
     /// closed or was replaced can be told from the one in front of it.
     player_token: u64,
+    /// What a restore last found nothing playing at, so a later change does
+    /// not ask again and flash the empty player as loading. A session switch
+    /// or a reconnect asks afresh.
+    player_found_empty: Option<(PlayerItem, api::TrackTarget)>,
     /// Which press last asked the player to play a take, so that request is
     /// acted on once. Starts at whatever was asked before this manager
     /// existed, so mounting it again does not play that take a second time.
@@ -2170,7 +2186,9 @@ impl Component for WindowManager {
         let _tracks = global.on_tracks(link.callback(|_| Msg::Changed));
         let _sessions = global.on_sessions(link.callback(|()| Msg::Changed));
         let _plugins = global.on_plugins(link.callback(|_| Msg::Changed));
-        let _config = global.on_config(link.callback(|_| Msg::Changed));
+        let _config = global.on_config(
+            link.batch_callback(|change| shapes_workspace(&change).then_some(Msg::Changed)),
+        );
 
         let (l10n, _l10n_handle) =
             link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(Msg::SetL10n));
@@ -2258,6 +2276,7 @@ impl Component for WindowManager {
             player: None,
             player_ticker: None,
             player_token: 0,
+            player_found_empty: None,
             player_asked,
             playlist_asked,
             player_menu: None,
@@ -2352,6 +2371,7 @@ impl Component for WindowManager {
         if ctx.props().session != old.session || !old.ready {
             self.apply_layout(self.shipped());
             self.layout_payload = None;
+            self.player_found_empty = None;
 
             self.dirty.borrow_mut().clear();
             self.stored.borrow_mut().clear();

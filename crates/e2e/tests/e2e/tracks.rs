@@ -18,7 +18,7 @@ pub use take_player::{
     a_failed_load_reads_the_same_empty_player_in_a_second_tab,
     a_lane_the_players_feed_is_past_greys_its_arm_and_says_why,
     a_library_opened_player_uses_its_takes_own_destination_and_its_pickers_still_work,
-    a_library_recording_plays_in_the_take_player,
+    a_library_pick_leaves_the_player_alone, a_library_recording_plays_in_the_take_player,
     a_live_take_player_follows_recording_and_stops_at_its_final_frame,
     a_menu_opened_inside_a_menu_is_closed_with_it,
     a_players_destination_and_feed_pickers_are_reached_by_keyboard,

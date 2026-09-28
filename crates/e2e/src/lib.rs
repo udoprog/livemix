@@ -1836,6 +1836,61 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **Start counting what changes in the document under `element`**: every
+    /// node added or removed, attribute set and text changed there, and the
+    /// element itself taken out of the page (moving it does that), and every
+    /// canvas in it cleared to be drawn again, read back with
+    /// [`Self::mutations`]. Watching again starts the count over.
+    pub async fn watch_mutations(&self, element: &TestElement) -> Result<()> {
+        self.inner
+            .execute(
+                "if (window.__e2eMutations) { \
+                   window.__e2eMutations.observer.disconnect(); \
+                   window.__e2eMutations.outer.disconnect(); \
+                 } \
+                 const watch = { count: 0, kinds: [] }; \
+                 watch.observer = new MutationObserver(records => { \
+                   watch.count += records.length; \
+                   for (const r of records) watch.kinds.push(r.type + ':' + (r.attributeName || '') + ':' + (r.target.className || r.target.nodeName)); \
+                 }); \
+                 watch.observer.observe(arguments[0], \
+                   { subtree: true, childList: true, attributes: true, characterData: true }); \
+                 const node = arguments[0]; \
+                 watch.outer = new MutationObserver(records => { \
+                   for (const r of records) for (const n of r.removedNodes) \
+                     if (n === node || n.contains(node)) { watch.count += 1; watch.kinds.push('removed'); } \
+                 }); \
+                 watch.outer.observe(document.body, { subtree: true, childList: true }); \
+                 if (!window.__e2eClearRect) { \
+                   window.__e2eClearRect = CanvasRenderingContext2D.prototype.clearRect; \
+                   CanvasRenderingContext2D.prototype.clearRect = function (...args) { \
+                     const watch = window.__e2eMutations; \
+                     if (watch && watch.node.contains(this.canvas)) { watch.count += 1; watch.kinds.push('redrawn'); } \
+                     return window.__e2eClearRect.apply(this, args); \
+                   }; \
+                 } \
+                 watch.node = node; \
+                 window.__e2eMutations = watch;",
+                vec![element.inner.to_json()?],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// How many changes [`Self::watch_mutations`] has seen, and what each was:
+    /// its kind, the attribute where it was one, and the class of the node.
+    pub async fn mutations(&self) -> Result<(u64, Vec<String>)> {
+        let value = self
+            .inner
+            .execute(
+                "const watch = window.__e2eMutations; \
+                 return watch ? [watch.count, watch.kinds] : [0, []];",
+                Vec::new(),
+            )
+            .await?;
+        Ok(serde_json::from_value(value.json().clone())?)
+    }
+
     /// Observe native selection and recording drags without manufacturing either.
     pub async fn watch_text_selection(&self) -> Result<()> {
         self.inner.execute(

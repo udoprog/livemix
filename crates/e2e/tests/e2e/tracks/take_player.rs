@@ -2170,6 +2170,140 @@ pub async fn the_space_bar_plays_and_pauses_the_focused_player(
     Ok(())
 }
 
+/// **Picking in the Library leaves an open player alone**, the empty one a
+/// reload leaves when nothing is playing there any more included: a click that
+/// only changes what the Library has selected changes nothing in the player
+/// window, and neither that nor a change to the desk has the empty player
+/// look for something to play again.
+#[tracing::instrument(skip_all)]
+pub async fn a_library_pick_leaves_the_player_alone(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const LIBRARY_ROW: &str = "[data-test='library-row']";
+    const LIBRARY_PLAY: &str = "[data-test='library-play']";
+    const TAKE_RATE: u32 = 48_000;
+
+    ensure_take_plays(TAKE_RATE)?;
+
+    driver.set_window_size(1600, 900).await?;
+    import_take_at(driver, session, TAKE_RATE, TAKE_RATE * 3).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
+
+    driver.open_window("toolbar-library").await?;
+    driver.wait_count(LIBRARY_ROW, 1).await?;
+    driver.press_nth(LIBRARY_PLAY, 0).await?;
+    driver.wait_count(TAKE_PLAYER_WAVE_DRAWN, 1).await?;
+    driver
+        .wait_until("the player to be playing", async || {
+            driver.find_one_by(TAKE_PLAYER_PLAY).await?.pressed().await
+        })
+        .await?;
+    driver.press_nth(TAKE_PLAYER_PLAY, 0).await?;
+    driver
+        .wait_until("the player to be paused", async || {
+            Ok(!driver
+                .find_one_by(TAKE_PLAYER_PLAY)
+                .await?
+                .pressed()
+                .await?)
+        })
+        .await?;
+
+    let picks = async |driver: &TestDriver| -> Result<()> {
+        let window = driver.find_one_by(PLAYER_WINDOW).await?;
+        driver.watch_mutations(&window).await?;
+
+        for _ in 0..3 {
+            driver.find_one_by(LIBRARY_ROW).await?.click().await?;
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+
+        let (count, kinds) = driver.mutations().await?;
+        ensure!(
+            count == 0,
+            "picking in the Library changed the player {count} times: {kinds:?}"
+        );
+        Ok(())
+    };
+
+    picks(driver).await?;
+
+    let mut service = ws::connect(format!("ws://127.0.0.1:{}/ws", session.port()))
+        .format(Format::Descriptive)
+        .reconnect(false)
+        .build();
+    let handle = service.handle().clone();
+    let mut states = handle.on_broadcast::<api::State>();
+    let running = tokio::spawn(async move {
+        let _ = service.run().await;
+    });
+
+    let result = async {
+        handle
+            .wait_until_open()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+        let bus_id = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let packet = states
+                    .recv()
+                    .await
+                    .context("state stream closed")?
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                if let api::StateEvent::BusUpdated(event) =
+                    packet.decode_event().map_err(|e| anyhow::anyhow!("{e}"))?
+                {
+                    return Ok::<_, anyhow::Error>(event.bus_id);
+                }
+            }
+        })
+        .await
+        .context("waiting for the desk's one bus to resync")??;
+
+        let unloaded = command(&handle, bus_id, api::TakePlayerCommand::Unload).await?;
+        ensure!(unloaded.error.is_none() && unloaded.player.is_none());
+
+        driver.reload().await?;
+        driver.wait_count(PLAYER_WINDOW, 1).await?;
+        driver.wait_count(TAKE_PLAYER_WAVE_DRAWN, 0).await?;
+        driver.wait_count(LIBRARY_ROW, 1).await?;
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+        picks(driver).await?;
+
+        let window = driver.find_one_by(PLAYER_WINDOW).await?;
+        driver.watch_mutations(&window).await?;
+        handle
+            .request()
+            .body(api::SetBusConfigRequest {
+                bus_id,
+                key: api::ConfigField::Width.key(),
+                value: api::value_of(&3u32).context("width")?,
+            })
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+        let (count, kinds) = driver.mutations().await?;
+        ensure!(
+            count == 0,
+            "a change to the bus changed the empty player {count} times: {kinds:?}"
+        );
+        Ok(())
+    }
+    .await;
+
+    handle.close();
+    let _ = running.await;
+    result?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **A recording in the library plays in the take player even when no track
 /// uses it any more**, landing on a bus of its own accord, naming itself by
 /// its library name, drawing its waveform, and going on the playlist like a

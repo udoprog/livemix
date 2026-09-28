@@ -482,6 +482,7 @@ e2e::harness! {
         the_take_player_skips_to_the_previous_and_next_playlist_row(internal_audio),
         the_space_bar_plays_and_pauses_the_focused_player(internal_audio),
         a_library_recording_plays_in_the_take_player(internal_audio),
+        a_library_pick_leaves_the_player_alone(internal_audio),
         a_library_recording_is_carried_onto_a_lanes_timeline_with_the_pointer,
         a_library_recording_can_be_dragged_onto_a_lane_and_undone,
         the_take_players_playlist_plays_through_only_when_switched_on(internal_audio),

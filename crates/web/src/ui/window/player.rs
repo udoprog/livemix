@@ -434,7 +434,7 @@ impl WindowManager {
             return false;
         };
 
-        if !target_exists(&self.global, target) {
+        if !target_exists(&self.global, target) || self.player_found_empty == Some((item, target)) {
             return false;
         }
 
@@ -485,6 +485,7 @@ impl WindowManager {
         player.loading = false;
 
         if response.player.is_none() {
+            self.player_found_empty = Some((player.item, player.target));
             self.player = None;
             self.player_ticker = None;
             self.global.set_player_feed(None);
