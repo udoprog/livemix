@@ -25,7 +25,7 @@ pub struct Meta {
 }
 
 /// A [`PARAM_LATENCY`] object type.
-#[derive(Readable, Writable)]
+#[derive(Debug, Clone, Copy, PartialEq, Readable, Writable)]
 #[pod(object(type = id::ObjectType::PARAM_LATENCY, id = id::Param::LATENCY))]
 pub struct Latency {
     #[pod(property(key = id::ParamLatency::DIRECTION))]

@@ -31,6 +31,8 @@ pub use self::stored::is_default;
 mod graph_config;
 pub use self::graph_config::GraphConfig;
 
+mod latency_config;
+pub use self::latency_config::LatencyConfig;
 mod device_periods;
 pub use self::device_periods::DevicePeriods;
 

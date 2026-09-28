@@ -12,7 +12,7 @@
 //! is where the desk's latency compensation and each output's override are
 //! decided. A device node passes along what its mix ports were told.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
 use api::PortId as ApiPortId;
@@ -83,6 +83,18 @@ impl Span {
             max_rate: self.max_rate,
             min_ns: self.min_ns,
             max_ns: self.max_ns,
+        }
+    }
+
+    fn highest(self, enabled: bool) -> Self {
+        if !enabled {
+            return self;
+        }
+        Self {
+            min_quantum: self.max_quantum,
+            min_rate: self.max_rate,
+            min_ns: self.max_ns,
+            ..self
         }
     }
 
@@ -182,7 +194,10 @@ pub(super) fn output_span(report: bool, told: &[Option<Span>], delay_ms: u32) ->
         return None;
     }
 
-    let downstream = Span::covering(told.iter().flatten().copied()).unwrap_or_default();
+    // No linked device is not a zero-latency device. Including an unplugged
+    // output would widen 200–200 ms to 0–200 ms; pw_stream_get_time_n uses
+    // the midpoint, leaving a player compensating for only half the delay.
+    let downstream = Span::covering(told.iter().flatten().copied())?;
     Some(downstream.delayed_ms(delay_ms))
 }
 
@@ -230,7 +245,7 @@ pub(super) struct Plan {
 }
 
 impl Plan {
-    pub(super) fn new(outputs: &[OutputFacts], inputs: &[InputFacts]) -> Self {
+    pub(super) fn new(outputs: &[OutputFacts], inputs: &[InputFacts], highest: bool) -> Self {
         let mut handed_back = HashMap::new();
         let mut stated = HashMap::new();
         let mut taking_part = HashSet::new();
@@ -238,7 +253,7 @@ impl Plan {
 
         for output in outputs {
             if let Some(span) = output_span(output.report, &output.told, output.delay_ms) {
-                handed_back.insert(output.slot, span);
+                handed_back.insert(output.slot, span.highest(highest));
                 taking_part.insert(output.port);
             }
 
@@ -246,7 +261,8 @@ impl Plan {
                 port_id: output.port,
                 device: Span::covering(output.told.iter().flatten().copied()).map(Span::to_api),
                 reported: output.report,
-                stated: None,
+                stated: handed_back.get(&output.slot).copied().map(Span::to_api),
+                devices: Vec::new(),
             });
         }
 
@@ -257,7 +273,7 @@ impl Plan {
                 .filter_map(|slot| handed_back.get(slot).copied())
                 .collect::<Vec<_>>();
 
-            let span = input_span(reached.iter().copied().map(Some));
+            let span = input_span(reached.iter().copied().map(Some)).highest(highest);
 
             if !reached.is_empty() {
                 taking_part.insert(input.port);
@@ -270,6 +286,7 @@ impl Plan {
                 device: None,
                 reported: false,
                 stated: Some(span.to_api()),
+                devices: Vec::new(),
             });
         }
 
@@ -309,7 +326,10 @@ impl Bridge {
             return Ok(());
         }
 
-        let compensate = client.shared().graph_config().compensates_latency();
+        let shared = client.shared();
+        let compensate = shared.graph_config().compensates_latency();
+        let config = shared.latency_config();
+        let mut devices_by_port = HashMap::new();
         let mut outputs = Vec::new();
         let mut inputs = Vec::new();
 
@@ -325,10 +345,64 @@ impl Bridge {
                     }
 
                     let audio = mapping.audio_channels.min(mapping.channels.len());
-                    let told = mapping.channels[..audio]
-                        .iter()
-                        .map(|&local| held(stream, main, Direction::Output, local).told)
-                        .collect();
+                    let mut told = Vec::new();
+                    let mut devices = BTreeMap::<String, (String, Vec<Span>)>::new();
+                    for channel in 0..audio {
+                        let super::graph::Endpoint::At(_, own) =
+                            self.strip_endpoint(port, channel, main, stream)
+                        else {
+                            continue;
+                        };
+                        let peers = stream
+                            .graph_connections()
+                            .filter(|link| link.output_port == own)
+                            .map(|link| (link.input_port, link.asynchronous))
+                            .collect::<Vec<_>>();
+                        for (peer, asynchronous) in peers {
+                            stream.watch_port_latency(peer)?;
+                            let Some(peer) = stream.graph_port(peer) else {
+                                continue;
+                            };
+                            let Some(node) = stream.graph_node(peer.node) else {
+                                continue;
+                            };
+                            let name = node
+                                .name()
+                                .or_else(|| node.object_path())
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| format!("node:{}", node.id.get()));
+                            let description = node.description().unwrap_or(&name).to_owned();
+                            let entry = devices
+                                .entry(name.clone())
+                                .or_insert_with(|| (description, Vec::new()));
+                            let span = peer.latency.as_ref().map(Span::from_param);
+                            entry.1.extend(span);
+                            if config.includes(&name) {
+                                // PipeWire adds one quantum per async link.
+                                // A device strip also crosses the mixer's
+                                // internal async link. An unknown device delay
+                                // still carries our own configured delay.
+                                let quantum =
+                                    f32::from(asynchronous) + f32::from(mapping.device.is_some());
+                                told.push(Some(span.unwrap_or_default().after(Span {
+                                    min_quantum: quantum,
+                                    max_quantum: quantum,
+                                    ..Span::default()
+                                })));
+                            }
+                        }
+                    }
+                    devices_by_port.insert(
+                        port,
+                        devices
+                            .into_iter()
+                            .map(|(name, (description, spans))| api::LatencyDevice {
+                                name,
+                                description,
+                                latency: Span::covering(spans).map(Span::to_api),
+                            })
+                            .collect::<Vec<_>>(),
+                    );
 
                     outputs.push(OutputFacts {
                         port,
@@ -346,7 +420,10 @@ impl Bridge {
             }
         }
 
-        let plan = Plan::new(&outputs, &inputs);
+        let mut plan = Plan::new(&outputs, &inputs, config.highest);
+        for port in &mut plan.shown {
+            port.devices = devices_by_port.remove(&port.port_id).unwrap_or_default();
+        }
         let mut wanted = HashMap::<(ClientNodeId, PortId), Span>::new();
 
         for (port, mapping) in &self.to_port {
@@ -490,12 +567,58 @@ mod tests {
         assert_eq!(speaker, Some(ms(250)));
     }
 
-    /// An output nothing is linked to has not been told anything and hands
-    /// back only its own delay.
+    /// An output with no downstream connection must not lower the minimum of another
+    /// output's latency, even if a delay is configured on it.
     #[test]
-    fn an_unlinked_output_hands_back_its_delay_alone() {
-        assert_eq!(output_span(true, &[None, None], 0), Some(ms(0)));
-        assert_eq!(output_span(true, &[None], 30), Some(ms(30)));
+    fn an_unlinked_output_does_not_dilute_a_connected_device() {
+        let speaker = output_span(true, &[Some(ms(200))], 0);
+        for delay in [0, 30] {
+            let unplugged = output_span(true, &[None, None], delay);
+            assert_eq!(unplugged, None);
+            assert_eq!(
+                input_span([speaker, unplugged]),
+                ms(200).after(Span::PROCESS)
+            );
+        }
+        // A linked device explicitly reporting zero is still a real path.
+        assert_eq!(output_span(true, &[Some(ms(0))], 30), Some(ms(30)));
+    }
+
+    #[test]
+    fn highest_latency_follows_only_the_outputs_each_input_reaches() {
+        let outputs = [5, 200]
+            .into_iter()
+            .enumerate()
+            .map(|(slot, latency)| OutputFacts {
+                port: ApiPortId::new(slot as u64 + 1),
+                slot,
+                report: true,
+                told: vec![Some(ms(latency))],
+                delay_ms: 0,
+            })
+            .collect::<Vec<_>>();
+        let inputs = [
+            InputFacts {
+                port: ApiPortId::new(3),
+                reached: vec![0, 1],
+            },
+            InputFacts {
+                port: ApiPortId::new(4),
+                reached: vec![0],
+            },
+        ];
+        let range = Plan::new(&outputs, &inputs, false);
+        assert_eq!(range.stated[&ApiPortId::new(3)].min_ns, 5_000_000);
+        assert_eq!(range.stated[&ApiPortId::new(3)].max_ns, 200_000_000);
+        let highest = Plan::new(&outputs, &inputs, true);
+        assert_eq!(
+            highest.stated[&ApiPortId::new(3)],
+            ms(200).after(Span::PROCESS)
+        );
+        assert_eq!(
+            highest.stated[&ApiPortId::new(4)],
+            ms(5).after(Span::PROCESS)
+        );
     }
 
     /// Two outputs fed a Bluetooth speaker's latency and nothing, and two
@@ -530,6 +653,7 @@ mod tests {
                     reached: Vec::new(),
                 },
             ],
+            false,
         )
     }
 

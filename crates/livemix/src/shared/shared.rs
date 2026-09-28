@@ -17,6 +17,19 @@ use musli_web::api::ChannelId;
 use parking_lot::{Mutex, MutexGuard};
 use slab::Slab;
 
+fn read_latency_config(value: Option<&Value>) -> api::LatencyConfig {
+    let Some(value) = value else {
+        return api::LatencyConfig::default();
+    };
+    match api::LatencyConfig::decode(value) {
+        Some(config) => config,
+        None => {
+            tracing::warn!("Ignoring unsupported latency configuration");
+            api::LatencyConfig::default()
+        }
+    }
+}
+
 /// The name a newly added port or bus takes.
 fn next_name(base: &str, taken: &std::collections::HashSet<&str>) -> String {
     for n in 1.. {
@@ -217,6 +230,9 @@ impl Shared {
                         .and_then(GraphConfig::decode)
                         .unwrap_or_default(),
                 ),
+                latency_config: Mutex::new(read_latency_config(
+                    config.config.get(&api::LatencyConfig::KEY),
+                )),
                 device_periods: Mutex::new(
                     config
                         .config
@@ -679,6 +695,10 @@ impl<'a> SharedState<'a> {
                 *self.inner.graph_config.lock() = GraphConfig::decode(&value).unwrap_or_default();
             }
 
+            if key == api::LatencyConfig::KEY {
+                *self.inner.latency_config.lock() = read_latency_config(Some(&value));
+            }
+
             if key == api::DevicePeriods::KEY {
                 *self.inner.device_periods.lock() =
                     api::DevicePeriods::decode(&value).unwrap_or_default();
@@ -707,6 +727,9 @@ impl<'a> SharedState<'a> {
             let mut config = self.inner.config.lock();
             if config.remove(&key).is_none() {
                 return;
+            }
+            if key == api::LatencyConfig::KEY {
+                *self.inner.latency_config.lock() = api::LatencyConfig::default();
             }
             if key == api::ServerConfig::KEY {
                 self.inner.logging.set_level(None);
@@ -978,6 +1001,10 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn graph_quantum(&self) -> u32 {
         self.inner.graph_quantum.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn latency_config(&self) -> api::LatencyConfig {
+        self.inner.latency_config.lock().clone()
     }
 
     /// What livemix wants of the graph clock.
@@ -1448,6 +1475,7 @@ pub(super) struct Inner {
     graph_rate: AtomicU32,
     graph_quantum: AtomicU32,
     graph_config: Mutex<GraphConfig>,
+    latency_config: Mutex<api::LatencyConfig>,
     device_periods: Mutex<api::DevicePeriods>,
     graph_clock: Mutex<GraphClock>,
     port_latency: Mutex<Vec<api::PortLatency>>,

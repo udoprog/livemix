@@ -1,15 +1,15 @@
 //! What every strip's latency reads as, and the list of them on the Latency
 //! settings page.
 
-use api::{Direction, LatencySpan, PortId};
+use api::{Direction, PortId};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::clock::span_ms;
-use crate::components::{ConfigTarget, EntityTable, Number, NumberField};
+use crate::components::{ConfigTarget, EntityTable, Number, NumberField, Switch, form};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
@@ -46,8 +46,6 @@ impl Strip {
 }
 use crate::ui::{ContextMenu, MenuRow, OpenWindows};
 
-const NS_PER_MS: i64 = 1_000_000;
-
 /// What the devices an output is linked to report, in words.
 pub(crate) fn device_text(global: &Global, l10n: &L10n, port: PortId) -> String {
     let clock = global.clock().borrow();
@@ -67,21 +65,7 @@ pub(crate) fn told_text(global: &Global, l10n: &L10n, port: &Strip) -> String {
         return l10n.text("latency-unknown").to_string();
     };
 
-    let latency = Some(latency);
-
-    let span = match port.direction {
-        Direction::Input => latency.and_then(|latency| latency.stated),
-        Direction::Output => latency.filter(|latency| latency.reported).map(|latency| {
-            let delay = i64::from(port.output_delay) * NS_PER_MS;
-            let device = latency.device.unwrap_or_default();
-
-            LatencySpan {
-                min_ns: device.min_ns.saturating_add(delay),
-                max_ns: device.max_ns.saturating_add(delay),
-                ..device
-            }
-        }),
-    };
+    let span = latency.stated;
 
     match span {
         Some(span) => span_ms(l10n, &span, &clock),
@@ -115,6 +99,8 @@ pub(crate) enum Msg {
     Policy(Option<PortId>),
     SetPolicy(PortId, Option<bool>),
     SetDelay(PortId, u32),
+    SetDevice(String, bool),
+    SetHighest(bool),
 }
 
 #[derive(Properties, PartialEq)]
@@ -136,6 +122,7 @@ pub(crate) struct LatencyList {
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _ports: Listener<Change<PortId>>,
     _clock: Listener<()>,
+    _config: Listener<Change<api::ConfigKey>>,
     /// The output whose override menu is open.
     policy: Option<PortId>,
     /// Each output's override press, bound from the row's first drawing so a
@@ -158,6 +145,7 @@ impl Component for LatencyList {
 
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
         let _clock = global.on_clock(link.callback(|()| Msg::Changed));
+        let _config = global.on_config(link.callback(|_| Msg::Changed));
 
         Self {
             global,
@@ -168,6 +156,7 @@ impl Component for LatencyList {
             _open_windows_handle,
             _ports,
             _clock,
+            _config,
             policy: None,
             anchors: RefCell::default(),
         }
@@ -175,6 +164,18 @@ impl Component for LatencyList {
 
     fn update(&mut self, _: &Context<Self>, msg: Msg) -> bool {
         match msg {
+            Msg::SetDevice(device, included) => {
+                let mut config = self.latency_config();
+                config.set_included(&device, included);
+                self.store_latency_config(config);
+                false
+            }
+            Msg::SetHighest(highest) => {
+                let mut config = self.latency_config();
+                config.highest = highest;
+                self.store_latency_config(config);
+                false
+            }
             Msg::Changed => true,
             Msg::SetGlobal(global) => {
                 self.global = global;
@@ -229,6 +230,10 @@ impl Component for LatencyList {
 
         html! {
             <>
+                {form::setting(&self.l10n, "latency-highest", "latency-highest-hint",
+                    html! { <Switch on={self.latency_config().highest}
+                        test="latency-highest" onchange={ctx.link().callback(Msg::SetHighest)} /> }, None)}
+                {self.devices(ctx, &ports)}
                 {crate::components::form::heading(&self.l10n, "latency-outputs", None)}
                 <EntityTable
                     test="latency-outputs"
@@ -254,6 +259,70 @@ impl Component for LatencyList {
 }
 
 impl LatencyList {
+    fn latency_config(&self) -> api::LatencyConfig {
+        self.global
+            .configs()
+            .borrow()
+            .get(&api::LatencyConfig::KEY)
+            .and_then(api::LatencyConfig::decode)
+            .unwrap_or_default()
+    }
+
+    fn store_latency_config(&self, config: api::LatencyConfig) {
+        if let Some(value) = config.encode() {
+            self.global
+                .set_config(api::LatencyConfig::KEY, value, api::LatencyConfig::SCOPE);
+        }
+    }
+
+    fn devices(&self, ctx: &Context<Self>, ports: &[Strip]) -> Html {
+        let mut devices = BTreeMap::new();
+        for port in ports {
+            if let Some(latency) = self.global.port_latency(port.id) {
+                for device in latency.devices {
+                    devices.insert(device.name.clone(), device);
+                }
+            }
+        }
+        let config = self.latency_config();
+        let empty = devices.is_empty();
+        let rows = devices.into_values().map(|device| {
+            let on = config.includes(&device.name);
+            let name = device.name.clone();
+            let reading = device.latency.as_ref().map(|span|
+                span_ms(&self.l10n, span, &self.global.clock().borrow()))
+                .unwrap_or_else(|| self.l10n.text("latency-unknown").to_string());
+            html! {
+                <div class="entity-row joined-row" data-test="latency-external-device"
+                    data-device={device.name.clone()} key={device.name.clone()}>
+                    <span class="joined-cell latency-cell">
+                        <span class={classes!("joined-name", (!on).then_some("off"))}
+                            title={device.description.clone()}>{device.description.clone()}</span>
+                        <span class="joined-facts">
+                            <span class="joined-fact" data-test="latency-external-reading">{reading}</span>
+                        </span>
+                    </span>
+                    <span class="joined-cell latency-device-switch">
+                        <Switch {on} test="latency-device-include"
+                            title={self.l10n.msg("latency-device-use", &args([("device", device.description)]))}
+                            onchange={ctx.link().callback(move |on| Msg::SetDevice(name.clone(), on))} />
+                    </span>
+                </div>
+            }
+        });
+        html! {
+            <>
+                {form::heading(&self.l10n, "latency-devices", Some(html! {
+                    <crate::ui::Help text={self.l10n.text("latency-devices-hint")} />
+                }))}
+                <EntityTable test="latency-devices" class="joined-list latency-list"
+                    empty={empty.then(|| self.l10n.text("latency-no-devices"))}>
+                    {for rows}
+                </EntityTable>
+            </>
+        }
+    }
+
     /// One output's row. Where the list is as narrow as a docked window, the
     /// device reading gives way to what apps are told, which already counts
     /// it; the detail's title and the strip's own settings still hold both.

@@ -2375,6 +2375,8 @@ impl LatencySpan {
 /// What the audio backend knows of one port's latency.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct PortLatency {
+    #[musli(default)]
+    pub devices: Vec<LatencyDevice>,
     pub port_id: PortId,
     /// On an output, what the devices it is linked to report, or `None` where
     /// nothing linked has said.
@@ -2382,8 +2384,16 @@ pub struct PortLatency {
     /// On an output, whether its latency is handed back upstream, once its
     /// override and the desk's latency compensation have been settled.
     pub reported: bool,
-    /// On an input, what apps playing into it are told.
+    /// What this strip hands upstream, including selection, delay and policy.
     pub stated: Option<LatencySpan>,
+}
+
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub struct LatencyDevice {
+    /// Persistent PipeWire node name; numeric graph IDs change on reconnect.
+    pub name: String,
+    pub description: String,
+    pub latency: Option<LatencySpan>,
 }
 
 /// Every port's latency, as the audio backend last worked it out.

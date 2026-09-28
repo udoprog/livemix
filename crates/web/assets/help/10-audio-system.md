@@ -41,6 +41,26 @@ requested size now; **Enforce while running** reapplies it if something else
 changes it. To release a forced size, choose **Auto** and apply it.
 A forced size can remain after livemix exits.
 
+## Latency compensation
+
+**Settings > Latency** controls the delay reported to apps, so video can
+follow the sound. Changes take effect while playback continues.
+
+Under **Devices used for compensation**, select the connected devices you
+want apps to follow. Turning a device off here does not disconnect it or
+change its volume. The choice is remembered by the device's name when it
+reconnects. Only devices reached by an input contribute to that input's delay.
+
+With several selected devices, the reported delay is a range. PipeWire uses
+its midpoint for playback timing. Enable **Use highest latency** to report
+the longest delay instead, so video matches the slowest selected device.
+For example, a 10 ms speaker and a 200 ms headset give a 10-200 ms range;
+with this option on, apps are told 200 ms. Audio on the faster device still
+plays earlier: this option does not add audio delay.
+
+Each output can follow the desk's compensation switch, always report, or
+never report. Its configured output delay is included when it reports.
+
 ## Browser and server
 
 The server runs the mix; the browser displays and controls it. Closing a

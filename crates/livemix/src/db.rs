@@ -7063,6 +7063,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn latency_device_selection_survives_database_reload() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        db.load().await?;
+        let mut wanted = api::LatencyConfig::default();
+        wanted.set_included("usb-speakers", false);
+        wanted.highest = true;
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![Op::UpsertConfig {
+                    key: api::LatencyConfig::KEY,
+                    value: wanted.encode().unwrap(),
+                }],
+            )?;
+        }
+        let loaded = db.load().await?;
+        let shared =
+            Shared::from_config(&loaded, std::sync::Arc::new(crate::storage::Memory::new()))?;
+        assert_eq!(shared.shared().latency_config(), wanted);
+        shared.shared().remove_config(api::LatencyConfig::KEY);
+        assert_eq!(
+            shared.shared().latency_config(),
+            api::LatencyConfig::default()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn json_config_roundtrips_by_key() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
         db.load().await?;

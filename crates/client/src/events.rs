@@ -73,6 +73,7 @@ pub enum StreamEvent {
     GraphNodeRemoved(GlobalId),
     GraphPortAdded(GlobalId),
     GraphPortRemoved(GlobalId),
+    GraphPortLatencyChanged(GlobalId),
     GraphConnectionAdded(GlobalId),
     GraphConnectionRemoved(GlobalId),
     GraphLinkCreated {

@@ -374,6 +374,7 @@ impl<'a> AudioBackend<'a> {
                     param: id::Param::FORMAT,
                     ..
                 }) => {
+                    self.bridge.latency_dirty = true;
                     let node = self.stream.node(node_id)?;
                     let port = node.ports.get(direction, port_id)?;
 
@@ -421,6 +422,7 @@ impl<'a> AudioBackend<'a> {
                     param: id::Param::FORMAT,
                     ..
                 }) => {
+                    self.bridge.latency_dirty = true;
                     tracing::trace!("Removed format parameter from port {direction}/{port_id}");
 
                     if let Some(index) = self.bridge.transport_index(node_id, port_id) {
@@ -459,6 +461,9 @@ impl<'a> AudioBackend<'a> {
                 StreamEvent::SetNodeParam(SetNodeParamEvent { node_id, param, .. }) => {
                     tracing::debug!(target: "livemix::device", ?node_id, ?param, "Unhandled node param");
                 }
+                StreamEvent::GraphPortLatencyChanged(_) => {
+                    self.bridge.latency_dirty = true;
+                }
                 StreamEvent::GraphNodeAdded(_)
                 | StreamEvent::GraphNodeRemoved(_)
                 | StreamEvent::GraphPortAdded(_)
@@ -466,6 +471,7 @@ impl<'a> AudioBackend<'a> {
                 | StreamEvent::GraphConnectionAdded(_)
                 | StreamEvent::GraphConnectionRemoved(_) => {
                     self.bridge.graph.dirty = true;
+                    self.bridge.latency_dirty = true;
                 }
                 StreamEvent::GraphLinkCreated { object, id } => {
                     self.bridge.note_graph_link_created(self.client, object, id);

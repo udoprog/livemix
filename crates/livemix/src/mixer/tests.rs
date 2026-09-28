@@ -2467,6 +2467,29 @@ fn an_input_reaches_its_direct_outs_and_the_outputs_of_its_buses() {
     );
 }
 
+#[test]
+fn latency_ignores_routes_without_audio_channels() {
+    let mut rig = Rig::builder()
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .output(Kind::Mono)
+        .direct_map(0, 0, api::ChannelMap::NONE)
+        .route_map(0, 0, api::ChannelMap::NONE)
+        .send(0, 1)
+        .route(0, 1)
+        .send_map(1, 2, api::ChannelMap::NONE)
+        .build();
+
+    assert!(rig.reached_outputs(0).is_empty());
+    rig.set_direct_channels(0, 0, api::ChannelMap::AUTO);
+    assert_eq!(rig.reached_outputs(0), [rig.output_slot(0)]);
+    rig.set_direct_channels(0, 0, api::ChannelMap::NONE);
+    assert!(rig.reached_outputs(0).is_empty());
+}
+
 /// **A recycled output slot starts centred.** Deleting a port clears the slot
 /// before the next port attaches its controls, so the smoother as well as its
 /// shared cell must not retain the departed strip's hard-left balance.

@@ -283,6 +283,7 @@ const PROBE_SINK: &str = "livemix-latency-probe-sink";
 
 /// What the fake sink reports, which is about what a Bluetooth speaker does.
 const PROBE_SINK_NS: i64 = 200_000_000;
+const PROBE_FAST_SINK: &str = "livemix-latency-probe-fast";
 
 /// **A sink's latency reaches whatever plays into the desk**, and switching
 /// compensation off puts the desk back to stating only its own.
@@ -293,36 +294,35 @@ const PROBE_SINK_NS: i64 = 200_000_000;
 /// input that stands as a device of its own to an output linked to that sink.
 /// Set `LIVEMIX_PROBE_HOLD` to a number of seconds to keep the graph up for
 /// `pw-dump` before compensation is switched off and it is torn down.
+///
+/// A silent `pw-cat` stays connected while the desk is toggled in both
+/// directions, overrides and delays change, and routing changes. Its latency
+/// is read back from the daemon, not from livemix's internal report. A routed
+/// but unplugged output must never reduce the player's compensation.
 #[test]
-#[ignore = "needs a running PipeWire daemon with pw-loopback and pw-cli"]
+#[ignore = "needs PipeWire and a session manager, pw-loopback, pw-cli, pw-cat and pw-dump"]
 fn a_sinks_latency_reaches_what_plays_into_the_desk() -> Result<()> {
-    let mut sink = Command::new("pw-loopback")
+    let _sink = latency_sink(PROBE_SINK)?;
+    let _fast = latency_sink(PROBE_FAST_SINK)?;
+    latency_probe()
+}
+
+fn latency_sink(name: &str) -> Result<ProbeChild> {
+    Ok(ProbeChild(Command::new("pw-loopback")
         .args([
-            "-n",
-            "livemix-latency-probe",
-            "--capture-props",
-            &format!(
-                "media.class=Audio/Sink node.name={PROBE_SINK} priority.session=1 priority.driver=1 node.virtual=true"
-            ),
-            "--playback-props",
-            "node.name=livemix-latency-probe-out node.autoconnect=false",
-        ])
-        .spawn()?;
-
-    let result = latency_probe();
-
-    let _ = sink.kill();
-    let _ = sink.wait();
-    result
+            "-n", name, "--capture-props",
+            &format!("media.class=Audio/Sink node.name={name} priority.session=1 priority.driver=1 node.virtual=true"),
+            "--playback-props", &format!("node.name={name}-out node.autoconnect=false"),
+        ]).spawn()?))
 }
 
 fn latency_probe() -> Result<()> {
     anyhow::ensure!(
-        wait_until_long(|| probe_sink_id().is_some()),
+        wait_until_long(|| probe_node_id(PROBE_SINK).is_some()),
         "the fake sink never came up"
     );
 
-    let id = probe_sink_id().unwrap_or_default();
+    let id = probe_node_id(PROBE_SINK).unwrap_or_default();
     let offset = Command::new("pw-cli")
         .args([
             "set-param",
@@ -357,6 +357,10 @@ fn latency_probe() -> Result<()> {
         api::Value::from(true),
     );
     state.set_port_output_channels(input, output, api::ChannelMap::AUTO);
+    // A routed but unplugged output must not turn a 200 ms device into a
+    // 0–200 ms range, which pw_stream_get_time_n averages to only 100 ms.
+    let unplugged = state.add_port(api::Direction::Output, api::Kind::Stereo, false);
+    state.set_port_output_channels(input, unplugged, api::ChannelMap::AUTO);
 
     for (channel, name) in ["playback_FL", "playback_FR"].into_iter().enumerate() {
         state.add_graph_link(
@@ -388,64 +392,236 @@ fn latency_probe() -> Result<()> {
             }
         })?;
 
-    let latency_of = |port| {
-        state
-            .port_latency()
-            .into_iter()
-            .find(|latency| latency.port_id == port)
-    };
+    // Keep one playback stream connected throughout every change. Inspect its
+    // PipeWire node, rather than trusting the desk's internal latency event.
+    let result = (|| -> Result<()> {
+        anyhow::ensure!(
+            wait_until_long(|| probe_node_id("livemix.latency-probe").is_some()),
+            "the input device never came up"
+        );
+        let _player = ProbeChild(
+            Command::new("pw-cat")
+                .args([
+                    "--playback",
+                    "--raw",
+                    "--format",
+                    "f32",
+                    "--rate",
+                    "48000",
+                    "--channels",
+                    "2",
+                    "--target",
+                    "livemix.latency-probe",
+                    "--properties",
+                    "node.name=livemix-latency-probe-player",
+                    "/dev/zero",
+                ])
+                .spawn()?,
+        );
 
-    let heard = wait_until_long(|| {
-        latency_of(output)
-            .and_then(|latency| latency.device)
-            .is_some_and(|device| device.min_ns >= PROBE_SINK_NS)
-    });
-    let told = latency_of(input).and_then(|latency| latency.stated);
+        let expect_range = |min_ns: i64, max_ns: i64| -> Result<()> {
+            let mut observed = None;
+            let ready = wait_until_long(|| {
+                observed = player_latency();
+                observed
+                    .as_ref()
+                    .is_some_and(|latency| latency.min_ns == min_ns && latency.max_ns == max_ns)
+            });
+            anyhow::ensure!(
+                ready,
+                "player expected {min_ns}..{max_ns} ns, got {observed:?}"
+            );
+            Ok(())
+        };
+        let expect = |ns| expect_range(ns, ns);
+        let toggle = |on| {
+            let config = api::GraphConfig {
+                latency_compensation: Some(on),
+                ..api::GraphConfig::default()
+            };
+            state.set_config(api::GraphConfig::KEY, config.encode().unwrap());
+        };
 
-    if let Some(hold) = std::env::var("LIVEMIX_PROBE_HOLD")
-        .ok()
-        .and_then(|hold| hold.parse::<u64>().ok())
-    {
-        thread::sleep(Duration::from_secs(hold));
-    }
+        expect(PROBE_SINK_NS)?;
+        if let Some(hold) = std::env::var("LIVEMIX_PROBE_HOLD")
+            .ok()
+            .and_then(|hold| hold.parse::<u64>().ok())
+        {
+            thread::sleep(Duration::from_secs(hold));
+        }
 
-    let off = api::GraphConfig {
-        latency_compensation: Some(false),
-        ..api::GraphConfig::default()
-    };
+        for _ in 0..3 {
+            toggle(false);
+            expect(0)?;
+            toggle(true);
+            expect(PROBE_SINK_NS)?;
+        }
 
-    if let Some(payload) = off.encode() {
-        state.set_config(api::GraphConfig::KEY, payload);
-    }
+        state.set_port_config(
+            unplugged,
+            api::ConfigField::Name.key(),
+            api::Value::from(String::from("latency unplugged")),
+        );
+        state.set_port_config(
+            unplugged,
+            api::ConfigField::Device.key(),
+            api::Value::from(true),
+        );
+        anyhow::ensure!(
+            wait_until_long(|| probe_node_id("livemix.latency-unplugged").is_some()),
+            "the unplugged output device never came up"
+        );
+        expect(PROBE_SINK_NS)?;
 
-    let quiet = wait_until_long(|| {
-        latency_of(input)
-            .and_then(|latency| latency.stated)
-            .is_some_and(|stated| stated.min_ns == 0 && stated.max_ns == 0)
-    });
+        state.set_port_output_delay(output, 50);
+        expect(PROBE_SINK_NS + 50_000_000)?;
+        state.set_port_report_latency(output, Some(false));
+        expect(0)?;
+        state.set_port_report_latency(output, None);
+        expect(PROBE_SINK_NS + 50_000_000)?;
+        toggle(false);
+        expect(0)?;
+        state.set_port_report_latency(output, Some(true));
+        expect(PROBE_SINK_NS + 50_000_000)?;
+        state.set_port_report_latency(output, None);
+        expect(0)?;
+        toggle(true);
+        expect(PROBE_SINK_NS + 50_000_000)?;
+
+        // The same player also follows a device changing its own latency and
+        // a live routing change, without reopening its stream.
+        let offset = Command::new("pw-cli")
+            .args([
+                "set-param",
+                &id,
+                "Props",
+                "{ latencyOffsetNsec: 300000000 }",
+            ])
+            .output()?;
+        anyhow::ensure!(offset.status.success(), "could not change the sink latency");
+        expect(350_000_000)?;
+        state.set_port_output_channels(input, output, api::ChannelMap::NONE);
+        expect(0)?;
+        state.set_port_output_channels(input, output, api::ChannelMap::AUTO);
+        expect(350_000_000)?;
+
+        anyhow::ensure!(
+            wait_until_long(|| probe_node_id(PROBE_FAST_SINK).is_some()),
+            "fast sink missing"
+        );
+        let fast_id = probe_node_id(PROBE_FAST_SINK).unwrap();
+        let offset = Command::new("pw-cli")
+            .args([
+                "set-param",
+                &fast_id,
+                "Props",
+                "{ latencyOffsetNsec: 10000000 }",
+            ])
+            .output()?;
+        anyhow::ensure!(offset.status.success(), "fast sink latency failed");
+        for (channel, name) in ["playback_FL", "playback_FR"].into_iter().enumerate() {
+            state.add_graph_link(
+                output,
+                channel as u32,
+                api::Rule::parse(&format!(
+                    "node.name = \"{PROBE_FAST_SINK}\" and port.name = \"{name}\""
+                ))?,
+            );
+        }
+        expect_range(60_000_000, 350_000_000)?;
+        let mut selection = api::LatencyConfig::default();
+        let save = |config: &api::LatencyConfig| {
+            state.set_config(api::LatencyConfig::KEY, config.encode().unwrap())
+        };
+        selection.set_included(PROBE_FAST_SINK, false);
+        save(&selection);
+        expect(350_000_000)?;
+        selection.set_included(PROBE_SINK, false);
+        save(&selection);
+        expect(0)?;
+        selection.set_included(PROBE_FAST_SINK, true);
+        save(&selection);
+        expect(60_000_000)?;
+        selection.set_included(PROBE_SINK, true);
+        selection.highest = true;
+        save(&selection);
+        expect(350_000_000)?;
+        toggle(false);
+        expect(0)?;
+        toggle(true);
+        expect(350_000_000)?;
+        selection.highest = false;
+        save(&selection);
+        expect_range(60_000_000, 350_000_000)?;
+        Ok(())
+    })();
 
     shutdown.signal()?;
     audio.join().expect("audio thread panicked")?;
-
-    assert!(
-        heard,
-        "the desk never heard the sink's latency: {:?}",
-        latency_of(output)
-    );
-    assert!(
-        told.is_some_and(|told| told.min_ns >= PROBE_SINK_NS),
-        "the input did not state the sink's latency: {told:?}"
-    );
-    assert!(
-        quiet,
-        "switching compensation off left the input stating {:?}",
-        latency_of(input)
-    );
-    Ok(())
+    result
 }
 
-/// The fake sink's node id, as `pw-cli` lists it.
-fn probe_sink_id() -> Option<String> {
+struct ProbeChild(std::process::Child);
+
+impl Drop for ProbeChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[derive(musli::Decode)]
+struct DumpObject {
+    #[musli(default)]
+    info: Option<DumpInfo>,
+}
+
+#[derive(musli::Decode)]
+struct DumpInfo {
+    #[musli(default)]
+    props: DumpProps,
+    #[musli(default)]
+    params: DumpParams,
+}
+
+#[derive(Default, musli::Decode)]
+struct DumpProps {
+    #[musli(Text, name = "node.name")]
+    #[musli(default)]
+    node_name: Option<String>,
+}
+
+#[derive(Default, musli::Decode)]
+struct DumpParams {
+    #[musli(Text, name = "Latency")]
+    #[musli(default)]
+    latency: Vec<DumpLatency>,
+}
+
+#[derive(Debug, musli::Decode)]
+struct DumpLatency {
+    direction: String,
+    #[musli(Text, name = "minNs")]
+    min_ns: i64,
+    #[musli(Text, name = "maxNs")]
+    max_ns: i64,
+}
+
+fn player_latency() -> Option<DumpLatency> {
+    let dump = Command::new("pw-dump").output().ok()?;
+    let objects: Vec<DumpObject> = musli::json::from_slice(&dump.stdout).ok()?;
+    objects
+        .into_iter()
+        .filter_map(|object| object.info)
+        .find(|info| info.props.node_name.as_deref() == Some("livemix-latency-probe-player"))?
+        .params
+        .latency
+        .into_iter()
+        .find(|latency| latency.direction == "Input")
+}
+
+/// A named node's id, as `pw-cli` lists it.
+fn probe_node_id(name: &str) -> Option<String> {
     let out = Command::new("pw-cli").args(["ls", "Node"]).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let mut id = None;
@@ -455,7 +631,7 @@ fn probe_sink_id() -> Option<String> {
             id = rest.split(',').next().map(str::to_owned);
         }
 
-        if line.contains(&format!("node.name = \"{PROBE_SINK}\"")) {
+        if line.contains(&format!("node.name = \"{name}\"")) {
             return id;
         }
     }

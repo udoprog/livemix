@@ -202,3 +202,25 @@ pod::macros::consts! {
         PORT_SET_MIX_INFO = 11;
     }
 }
+
+pod::macros::consts! {
+    constants;
+
+    #[example = SUBSCRIBE_PARAMS]
+    #[module = protocol::op]
+    pub struct Port(u8) {
+        UNKNOWN;
+        #[display = "Port::SubscribeParams"]
+        SUBSCRIBE_PARAMS = 1;
+    }
+
+    #[example = PARAM]
+    #[module = protocol::op]
+    pub struct PortEvent(u8) {
+        UNKNOWN;
+        #[display = "Port::Info"]
+        INFO = 0;
+        #[display = "Port::Param"]
+        PARAM = 1;
+    }
+}

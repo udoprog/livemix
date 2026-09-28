@@ -313,6 +313,7 @@ e2e::harness! {
         solo_explains_whether_it_can_be_heard_as_monitors_change,
         an_output_keeps_its_delay_and_latency_override,
         the_latency_page_lists_every_strip_with_its_delay_and_override,
+        highest_latency_can_be_toggled_and_survives_restart,
         every_settings_page_is_read_in_a_dock(graph),
         address_choices_keep_selection_separate_from_custom_input,
         server_port_modes_are_distinct_and_keep_bind_semantics,

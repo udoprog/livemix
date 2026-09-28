@@ -143,6 +143,7 @@ fields! {
     Analyzer = "analyzer",
     Graph = "graph",
     Periods = "periods",
+    Latency = "latency",
     Solo = "solo",
     Layout = "layout",
     Theme = "theme",

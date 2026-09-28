@@ -64,6 +64,8 @@ impl GraphNode {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct GraphPort {
+    /// Playback latency read from this port, before aggregation across links.
+    pub latency: Option<protocol::param::Latency>,
     pub id: GlobalId,
     pub node: GlobalId,
     pub port_index: PortId,
@@ -119,6 +121,7 @@ impl GraphPort {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct GraphConnection {
+    pub asynchronous: bool,
     pub id: GlobalId,
     pub output_node: GlobalId,
     pub output_port: GlobalId,
@@ -133,6 +136,7 @@ impl GraphConnection {
         let get = |key| props.get(key).and_then(|v| str::parse::<GlobalId>(v).ok());
 
         Some(Self {
+            asynchronous: props.get("link.async") == Some("true"),
             id,
             output_node: get(prop::LINK_OUTPUT_NODE)?,
             output_port: get(prop::LINK_OUTPUT_PORT)?,
@@ -174,6 +178,7 @@ mod tests {
         }
 
         GraphPort {
+            latency: None,
             id: GlobalId::new(1),
             node: GlobalId::new(1),
             port_index: crate::PortId::new(0),

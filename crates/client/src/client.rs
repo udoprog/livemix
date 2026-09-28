@@ -170,6 +170,22 @@ impl Client {
         Ok(())
     }
 
+    /// Subscribe to a bound port's latency, including its current value.
+    pub fn port_subscribe_latency(&mut self, port: LocalId) -> Result<()> {
+        let mut pod = pod::array();
+        pod.as_mut().write_struct(|st| {
+            st.field()
+                .write_array(pod::Type::ID, |array| array.write(id::Param::LATENCY))
+        })?;
+        self.connection.request(
+            &mut self.outgoing,
+            port.into_u32(),
+            op::Port::SUBSCRIBE_PARAMS,
+            pod.as_ref(),
+        )?;
+        Ok(())
+    }
+
     /// Destroy an object identified by its client-side proxy (local) id.
     pub fn core_destroy(&mut self, id: LocalId) -> Result<()> {
         let mut pod = pod::array();

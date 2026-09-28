@@ -1877,13 +1877,38 @@ impl Processor {
     pub(crate) fn reached_outputs(&self, input: usize, out: &mut Vec<usize>) {
         out.clear();
 
-        if let Some(port) = self.inputs.get(input) {
-            out.extend_from_slice(&port.output_slots);
-        }
+        let Some(port) = self.inputs.get(input) else {
+            return;
+        };
+        let channels = port.audio_channels();
+
+        // Sparse route lists also include MIDI-only routes. A route with no
+        // audio channels must not contribute to an audio stream's latency.
+        out.extend(port.output_slots.iter().copied().filter(|&slot| {
+            self.outputs.get(slot).is_some_and(|output| {
+                !port.outputs[slot]
+                    .channels
+                    .resolve(channels, output.audio_channels())
+                    .is_empty(channels, output.audio_channels())
+            })
+        }));
 
         for bus in &self.buses {
-            if bus.input_slots.contains(&input) {
-                out.extend_from_slice(&bus.output_slots);
+            let bus_channels = bus.kind.channels();
+            if bus.input_slots.contains(&input)
+                && !bus.inputs[input]
+                    .channels
+                    .resolve(channels, bus_channels)
+                    .is_empty(channels, bus_channels)
+            {
+                out.extend(bus.output_slots.iter().copied().filter(|&slot| {
+                    self.outputs.get(slot).is_some_and(|output| {
+                        !bus.outputs[slot]
+                            .channels
+                            .resolve(bus_channels, output.audio_channels())
+                            .is_empty(bus_channels, output.audio_channels())
+                    })
+                }));
             }
         }
 

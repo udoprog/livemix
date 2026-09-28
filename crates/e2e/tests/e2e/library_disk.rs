@@ -136,10 +136,7 @@ pub async fn library_folders_and_names_leave_the_audio_where_it_is(
         .await?;
     driver.wait_count(RENAME_FIELD, 0).await?;
     driver
-        .wait_texts(
-            &format!("[data-recording-id='{dropped}'] {TITLE}"),
-            ["?"],
-        )
+        .wait_texts(&format!("[data-recording-id='{dropped}'] {TITLE}"), ["?"])
         .await?;
     wait_disk(driver, session, "the audio to stay where it is", untouched).await?;
 

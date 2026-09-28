@@ -417,6 +417,42 @@ pub async fn the_latency_page_lists_every_strip_with_its_delay_and_override(
     Ok(())
 }
 
+pub async fn highest_latency_can_be_toggled_and_survives_restart(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const HIGHEST: &str = "[data-test='latency-highest']";
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
+    ensure!(!driver.find_one_by(HIGHEST).await?.pressed().await?);
+    driver.press_nth(HIGHEST, 0).await?;
+    driver
+        .wait_until("highest latency enabled", async || {
+            driver.find_one_by(HIGHEST).await?.pressed().await
+        })
+        .await?;
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
+    ensure!(driver.find_one_by(HIGHEST).await?.pressed().await?);
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
+    ensure!(driver.find_one_by(HIGHEST).await?.pressed().await?);
+    driver.press_nth(HIGHEST, 0).await?;
+    driver
+        .wait_until("highest latency disabled", async || {
+            Ok(!driver.find_one_by(HIGHEST).await?.pressed().await?)
+        })
+        .await?;
+    Ok(())
+}
+
 async fn open_solo(driver: &TestDriver) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;

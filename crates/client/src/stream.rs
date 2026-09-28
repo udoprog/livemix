@@ -458,6 +458,9 @@ impl Stream {
                 Op::GraphNodeRemoved { id } => {
                     return Ok(Some(StreamEvent::GraphNodeRemoved(id)));
                 }
+                Op::GraphPortLatencyChanged { id } => {
+                    return Ok(Some(StreamEvent::GraphPortLatencyChanged(id)));
+                }
                 Op::GraphPortAdded { id } => {
                     return Ok(Some(StreamEvent::GraphPortAdded(id)));
                 }
@@ -824,6 +827,24 @@ impl Stream {
     pub fn node_global(&self, node: ClientNodeId) -> Option<GlobalId> {
         let local_id = self.client_nodes.get(node).ok()?.id;
         self.globals.by_local(local_id)
+    }
+
+    /// Observe a connected external input port's playback latency separately
+    /// from the merged latency PipeWire sends our output port.
+    pub fn watch_port_latency(&mut self, port: GlobalId) -> Result<()> {
+        if self.globals.by_global(port).is_some() || !self.graph_ports.contains_key(&port) {
+            return Ok(());
+        }
+        let Some(registry) = self.registry else {
+            return Ok(());
+        };
+        let local = LocalId::new(self.ids.alloc().context("ran out of identifiers")?);
+        self.c
+            .registry_bind(registry, port, consts::INTERFACE_PORT, 3, local)?;
+        self.local_id_to_kind.insert(local, Kind::LatencyPort(port));
+        self.globals.insert(local, port);
+        self.c.port_subscribe_latency(local)?;
+        Ok(())
     }
 
     /// The daemon's graph settings, as last reported.
@@ -1196,6 +1217,30 @@ impl Stream {
                     }
                 }
             }
+            Kind::LatencyPort(port) => {
+                if op::PortEvent::from_raw(self.header.op()) == op::PortEvent::PARAM {
+                    let mut st = st;
+                    let (_seq, param, _index, _next) = st.read::<(i32, id::Param, u32, u32)>()?;
+                    if param == id::Param::LATENCY {
+                        let value = st.read::<Option<Object<Slice<'_>>>>()?;
+                        let latency = value
+                            .map(|value| value.read::<protocol::param::Latency>())
+                            .transpose()?;
+                        if let Some(p) = self.graph_ports.get_mut(&port) {
+                            // Output latency on an input port is the other
+                            // direction and must not replace playback latency.
+                            if latency
+                                .as_ref()
+                                .is_none_or(|latency| latency.direction.0 == 0)
+                                && p.latency != latency
+                            {
+                                p.latency = latency;
+                                self.ops.push_back(Op::GraphPortLatencyChanged { id: port });
+                            }
+                        }
+                    }
+                }
+            }
             Kind::GraphLink(object) => {
                 tracing::trace!(?object, ?self.header, "Unexpected event addressed to a graph link");
             }
@@ -1440,6 +1485,7 @@ impl Stream {
                     self.graph_ports.insert(
                         id,
                         GraphPort {
+                            latency: None,
                             id,
                             node: node_id,
                             port_index: port_id,
@@ -1498,7 +1544,7 @@ impl Stream {
                         });
                     }
                 }
-                Kind::GraphLink(_) | Kind::Metadata => {}
+                Kind::GraphLink(_) | Kind::Metadata | Kind::LatencyPort(_) => {}
             }
         }
 
@@ -1587,6 +1633,9 @@ impl Stream {
                         self.note_graph_settings_changed();
                     }
                     Kind::GraphLink(_) => {}
+                    Kind::LatencyPort(_) => {
+                        self.c.core_destroy(local_id)?;
+                    }
                 }
             }
         }
@@ -2240,6 +2289,7 @@ enum Kind {
     ClientNode(ClientNodeId),
     GraphLink(GraphLinkObjectId),
     Metadata,
+    LatencyPort(GlobalId),
 }
 
 /// A PipeWire link object created by this client.
@@ -2301,6 +2351,9 @@ enum Op {
         id: GlobalId,
     },
     GraphPortRemoved {
+        id: GlobalId,
+    },
+    GraphPortLatencyChanged {
         id: GlobalId,
     },
     GraphConnectionAdded {
