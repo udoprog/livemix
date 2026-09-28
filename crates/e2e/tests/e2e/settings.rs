@@ -451,11 +451,9 @@ async fn solo_controls(driver: &TestDriver) -> Result<()> {
 
 async fn close_output_settings(driver: &TestDriver) -> Result<()> {
     driver
-        .find_one_by_xpath(
-            "//*[@data-window][.//*[@data-test='config-monitor']]//*[@data-test='window-close']",
-        )
-        .await?
-        .click()
+        .close_window(By::XPath(
+            "//*[@data-window][.//*[@data-test='config-monitor']]",
+        ))
         .await
 }
 
@@ -1608,11 +1606,7 @@ pub async fn a_side_window_opens_maximized_on_a_phone_narrow_page(
         .await?;
     driver.wait_count(SIDE_DOCKS, 0).await?;
 
-    driver
-        .find_one_by(&format!("{WINDOW} [data-test='window-close']"))
-        .await?
-        .click()
-        .await?;
+    driver.close_window(WINDOW).await?;
     driver.wait_count(WINDOW, 0).await?;
     driver.wait_count(".window-maximized", 0).await?;
 

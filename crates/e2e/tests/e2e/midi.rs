@@ -2422,7 +2422,6 @@ const WATCHED_ROW: &str = "[data-test='midi-devices-row'][data-held='watch']";
 const STRIP_MENU_OPEN: &str = ".context-catcher";
 /// The traffic window's own close, which has to be used between presses on a
 /// strip: the window docks over the mixer.
-const TRAFFIC_CLOSE: &str = "//*[@data-window='midi-monitor']//*[@data-test='window-close']";
 
 /// **The traffic window is attached to a MIDI channel from the channel's own
 /// menu, and says so.**
@@ -2476,11 +2475,7 @@ pub async fn a_midi_channel_is_watched_from_its_own_menu(
     driver.wait_count(TRAFFIC_NONE, 0).await?;
     driver.wait_count(DETACH, 1).await?;
 
-    driver
-        .find_one_by(By::XPath(TRAFFIC_CLOSE))
-        .await?
-        .click()
-        .await?;
+    driver.close_window(TRAFFIC_WINDOW).await?;
 
     driver.wait_count(TRAFFIC_WINDOW, 0).await?;
 
@@ -2498,11 +2493,7 @@ pub async fn a_midi_channel_is_watched_from_its_own_menu(
     driver.wait_count(DETACH, 0).await?;
     driver.wait_count(TRAFFIC_NONE, 1).await?;
 
-    driver
-        .find_one_by(By::XPath(TRAFFIC_CLOSE))
-        .await?
-        .click()
-        .await?;
+    driver.close_window(TRAFFIC_WINDOW).await?;
 
     driver.wait_count(TRAFFIC_WINDOW, 0).await?;
 
@@ -2580,11 +2571,7 @@ pub async fn a_bus_is_watched_from_its_strip_and_let_go_from_the_list(
 
     // The strip says it is being listened to, read with the window out of the
     // way -- it docks over the mixer.
-    driver
-        .find_one_by(By::XPath(TRAFFIC_CLOSE))
-        .await?
-        .click()
-        .await?;
+    driver.close_window(TRAFFIC_WINDOW).await?;
 
     driver.wait_count(TRAFFIC_WINDOW, 0).await?;
     driver.context_press_nth(MIDI_BUS_MENU, 0).await?;
@@ -2601,11 +2588,7 @@ pub async fn a_bus_is_watched_from_its_strip_and_let_go_from_the_list(
     driver.wait_count(DETACH_BUS, 0).await?;
     driver.wait_count(TRAFFIC_NONE, 1).await?;
 
-    driver
-        .find_one_by(By::XPath(TRAFFIC_CLOSE))
-        .await?
-        .click()
-        .await?;
+    driver.close_window(TRAFFIC_WINDOW).await?;
 
     driver.wait_count(TRAFFIC_WINDOW, 0).await?;
     driver.context_press_nth(MIDI_BUS_MENU, 0).await?;

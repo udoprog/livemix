@@ -1032,6 +1032,8 @@ pub(crate) enum Msg {
     RefitTabs,
     TabsScrolled(api::WindowId),
     CloseOthers(api::WindowId),
+    /// Close the window standing at this id with every tab in it.
+    CloseGroup(api::WindowId),
     Close(WindowKind),
     WebSocketError(ws::Error),
     SetPlayerTarget(api::TrackTarget),
@@ -3210,6 +3212,23 @@ impl Component for WindowManager {
             }
             Msg::Close(id) => {
                 self.close_window(id);
+                true
+            }
+            Msg::CloseGroup(id) => {
+                let group = Group::of(id, &self.ui(id));
+
+                let members = self
+                    .group_members(group)
+                    .into_iter()
+                    .filter_map(|member| self.kind(member))
+                    .collect::<Vec<_>>();
+
+                self.window_menu = None;
+
+                for kind in members {
+                    self.close_window(kind);
+                }
+
                 true
             }
             Msg::CloseOthers(id) => {

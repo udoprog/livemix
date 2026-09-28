@@ -19,7 +19,6 @@ const RTA_PANEL: &str = "[data-window='rta'] .rta";
 
 /// The analyzer's own close button, named through the window it is in: every
 /// panel on screen has one.
-const RTA_CLOSE: &str = "//*[@data-window='rta']//*[@data-test='window-close']";
 
 /// **Pressing the analyzer on a strip opens the analyzer.**
 #[tracing::instrument(skip_all)]
@@ -46,7 +45,7 @@ pub async fn the_analyzer_opens_when_a_strip_is_analyzed(
     driver.wait_count(RTA_PANEL, 1).await?;
     assert!(driver.find_one_by(PORT_ANALYZE).await?.pressed().await?);
 
-    driver.find_one_by_xpath(RTA_CLOSE).await?.click().await?;
+    driver.close_window(RTA_WINDOW).await?;
     driver.wait_count(RTA_WINDOW, 0).await?;
 
     driver

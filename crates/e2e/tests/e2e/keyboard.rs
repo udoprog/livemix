@@ -22,7 +22,6 @@ const RAISE: &str = "[data-test='keyboard-raise']";
 
 /// The channel the keys send on, and the press that shuts the window.
 const CHANNEL: &str = "[data-test='keyboard-channel']";
-const KEYBOARD_CLOSE: &str = "[data-window='keyboard'] [data-test='window-close']";
 
 /// The settings row that mints the device, reached the way every other setting
 /// is.
@@ -210,7 +209,6 @@ async fn plays_both_ways(driver: &TestDriver, played: Played) -> Result<()> {
 /// stands for is this window being open, so a test about the marker closes
 /// exactly this.
 const MIX_WINDOW: &str = "[data-window^='mix:']";
-const MIX_CLOSE: &str = "[data-window^='mix:'] [data-test='window-close']";
 const PAGE_MIX: &str = "body[data-page='page-mix']";
 
 /// **The page marker stands for a mix view being open, and goes with the last
@@ -232,7 +230,7 @@ pub async fn the_page_marker_goes_when_the_last_mix_view_does(
     driver.wait_count(MIX_WINDOW, 1).await?;
     driver.wait_count(PAGE_MIX, 1).await?;
 
-    driver.find_one_by(MIX_CLOSE).await?.click().await?;
+    driver.close_window(MIX_WINDOW).await?;
 
     driver.wait_count(MIX_WINDOW, 0).await?;
     driver
@@ -565,7 +563,7 @@ pub async fn the_channel_drops_what_is_held_and_is_still_there_next_time(
 
     driver.drop_held().await?;
 
-    driver.find_one_by(KEYBOARD_CLOSE).await?.click().await?;
+    driver.close_window(KEYBOARD_WINDOW).await?;
     driver.wait_count(KEYBOARD_WINDOW, 0).await?;
 
     driver.open_window(KEYBOARD_ENTRY).await?;

@@ -351,9 +351,7 @@ pub async fn a_running_rebuild_or_check_still_spins_after_a_reopen(
         driver.library_menu(0, item).await?;
         menu_row_spins(driver, item, true).await?;
 
-        driver
-            .press_nth("[data-window='library'] [data-test='window-close']", 0)
-            .await?;
+        driver.close_window("[data-window='library']").await?;
         driver.wait_count(LIBRARY_WINDOW, 0).await?;
         driver.open_window(LIBRARY_ENTRY).await?;
         driver.wait_count("[data-test='library-row']", 1).await?;

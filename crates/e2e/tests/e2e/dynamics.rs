@@ -845,7 +845,7 @@ const PLUGIN_WINDOW: &str = "[data-window^='plugin:']";
 const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 const CONFIG_NAME: &str = "[data-test='config-name']";
 const STRIP_NAME: &str = "strip[data-target-type='port'] channel > span";
-const CONFIG_CLOSE: &str = "[data-window='config'] [data-test='window-close']";
+const CONFIG_WINDOW: &str = "[data-window='config']";
 
 /// **A title with more writing than its bar has room for is cut to fit rather
 /// than wrapped past it.** Docked, a panel is a fifth of the screen, and
@@ -880,7 +880,7 @@ pub async fn a_title_too_long_for_its_bar_is_cut_rather_than_wrapped(
         .wait_texts(STRIP_NAME, ["drum kit overhead left"])
         .await?;
 
-    driver.find_one_by(CONFIG_CLOSE).await?.click().await?;
+    driver.close_window(CONFIG_WINDOW).await?;
 
     driver.press_nth(PLUGINS, 0).await?;
     driver.press_nth(GAP, 0).await?;

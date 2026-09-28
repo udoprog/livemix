@@ -560,9 +560,7 @@ pub async fn a_route_strips_menu_watches_another_strips_routes(
             == "output1",
         "the direct route's configuration must target the displayed output"
     );
-    driver
-        .press_nth("[data-window='config'] [data-test='window-close']", 0)
-        .await?;
+    driver.close_window("[data-window='config']").await?;
     driver.wait_page("page-mix").await?;
     // An unconnected candidate has no stored route for the raw window to read.
     driver.press_nth(EDIT, 0).await?;
@@ -583,9 +581,7 @@ pub async fn a_route_strips_menu_watches_another_strips_routes(
     driver
         .wait_count("[data-window^='raw:direct:'] [data-test='raw-table']", 1)
         .await?;
-    driver
-        .press_nth("[data-window^='raw:direct:'] [data-test='window-close']", 0)
-        .await?;
+    driver.close_window("[data-window^='raw:direct:']").await?;
     driver.wait_page("page-mix").await?;
 
     driver
@@ -2955,9 +2951,7 @@ pub async fn strip_settings_transport_controls_share_one_size(
     }
 
     driver.snapshot("strip-settings-transport-wide").await?;
-    driver
-        .press_nth("[data-window='config'] [data-test='window-close']", 0)
-        .await?;
+    driver.close_window("[data-window='config']").await?;
     driver.find_one_by(EDIT).await?.click().await?;
     driver.press_nth("[data-test='add-dca']", 0).await?;
     driver
@@ -3091,11 +3085,9 @@ pub async fn group_headings_use_room_without_stretching_strips(
         .wait_texts("strip[data-target-type='dca'] channel > span", [&long])
         .await?;
     driver
-        .find_one_by_xpath(
-            "//*[@data-window][.//*[@data-test='config-name']]//*[@data-test='window-close']",
-        )
-        .await?
-        .click()
+        .close_window(By::XPath(
+            "//*[@data-window][.//*[@data-test='config-name']]",
+        ))
         .await?;
     driver.strip_menu(DCA_MENU, 0, "receives").await?;
     driver.wait_count(SENDS_TITLE, 1).await?;
@@ -4308,6 +4300,41 @@ pub async fn a_tab_closes_from_the_tab(driver: &mut TestDriver, _: &mut Session)
     Ok(())
 }
 
+/// **The titlebar's close takes the whole window, every tab in it**, where a
+/// tab's own close takes that tab alone.
+#[tracing::instrument(skip_all)]
+pub async fn a_windows_close_takes_every_tab_with_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const MIXERS: &str = "[data-window^='mix:']";
+    const WINDOW_CLOSE: &str = "[data-window^='mix:'] [data-test='window-close']";
+    const TAB_CLOSE: &str = ".window-tabs .tab:not(.active) [data-test='tab-close']";
+
+    driver.set_window_size(1280, 900).await?;
+    driver.wait_page("page-mix").await?;
+
+    driver.add_mixer().await?;
+    driver.add_mixer().await?;
+    driver.wait_count(TABS, 3).await?;
+
+    driver
+        .find_first(".window-tabs .tab:not(.active)")
+        .await?
+        .hover()
+        .await?;
+    driver.press_nth(TAB_CLOSE, 0).await?;
+    driver.wait_count(TABS, 2).await?;
+    driver.wait_count(MIXERS, 1).await?;
+
+    driver.press_nth(WINDOW_CLOSE, 0).await?;
+    driver.wait_count(MIXERS, 0).await?;
+    driver.wait_count(TABS, 0).await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// **A right-click on a titlebar or a tab opens the window's own menu.**
 #[tracing::instrument(skip_all)]
 pub async fn a_right_click_opens_the_windows_own_menu(
@@ -4463,7 +4490,6 @@ pub async fn a_closed_mixer_is_kept_and_reopened_from_the_windows_menu(
     const FORGET: &str = "[data-test='mixers-forget']";
     const FORGET_CONFIRM: &str = "[data-test='mixers-forget-confirm']";
     const MIX_WINDOW: &str = "[data-window^='mix:']";
-    const CLOSE: &str = "//*[@data-window[starts-with(., 'mix:')]]//*[@data-test='window-close']";
 
     driver.wait_page("page-mix").await?;
     driver.wait_count(MIX_WINDOW, 1).await?;
@@ -4475,7 +4501,7 @@ pub async fn a_closed_mixer_is_kept_and_reopened_from_the_windows_menu(
     driver.wait_count("[data-test='toolbar-tracks']", 1).await?;
     driver.close_menu().await?;
 
-    driver.press_nth(By::XPath(CLOSE), 0).await?;
+    driver.close_window(MIX_WINDOW).await?;
     driver.wait_count(MIX_WINDOW, 0).await?;
 
     driver.open_windows_run(RUN).await?;
@@ -4603,9 +4629,7 @@ pub async fn a_mixers_settings_are_behind_its_cog(
     // Shut it again before asking the row's cog for it. Left open, the count
     // below is the count already on screen and the row cog -- half of what this
     // states -- is never actually asked to open anything.
-    driver
-        .press_nth(&format!("{SETTINGS_WINDOW} [data-test='window-close']"), 0)
-        .await?;
+    driver.close_window(SETTINGS_WINDOW).await?;
     driver.wait_count(SETTINGS_WINDOW, 0).await?;
 
     driver.open_windows_run("toolbar-mixers").await?;
@@ -5352,9 +5376,7 @@ pub async fn a_mixer_gives_its_height_to_its_strips(
                 Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
             })
             .await?;
-        driver
-            .press_nth(&format!("{APP_SETTINGS} [data-test='window-close']"), 0)
-            .await?;
+        driver.close_window(APP_SETTINGS).await?;
         driver.wait_count(APP_SETTINGS, 0).await?;
 
         for (width, (w, h)) in [("docked", DOCKED), ("wide", WIDE)] {

@@ -61,9 +61,7 @@ pub async fn lane_menu_removal_confirms_and_keeps_library_recordings(
     const REMOVE: &str = "[data-test='lane-menu-remove']";
     const CONFIRM: &str = "[data-test='lane-remove-confirm']";
     import_take(driver, session).await?;
-    driver
-        .press_nth("[data-window='config'] [data-test='window-close']", 0)
-        .await?;
+    driver.close_window("[data-window='config']").await?;
     driver.find_one_by(LANE_HEAD).await?.context_click().await?;
     driver.press_nth(REMOVE, 0).await?;
     driver.wait_count(CONFIRM, 1).await?;
@@ -216,9 +214,7 @@ pub async fn a_track_is_renamed_in_settings_and_reordered_by_dragging(
             .snapshot(&format!("track-settings-no-order-{label}"))
             .await?;
     }
-    driver
-        .press_nth("[data-window='config'] [data-test='window-close']", 0)
-        .await?;
+    driver.close_window("[data-window='config']").await?;
     driver.wait_count(CONFIG_WINDOW, 0).await?;
     let lane_names = driver.find_all(By::Css(LANE_NAME)).await?;
     driver.drag_onto(&lane_names[0], &lane_names[1]).await?;
@@ -514,9 +510,7 @@ pub async fn a_lanes_menu_routes_and_settings_agree(
         .wait_count(&format!("{SOURCE_POINT}[data-point='post']"), 1)
         .await?;
     driver.close_menu().await?;
-    driver
-        .press_nth("[data-window='config'] [data-test='window-close']", 0)
-        .await?;
+    driver.close_window("[data-window='config']").await?;
 
     driver
         .find_one_by(HEAD_GRIP)

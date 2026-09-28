@@ -557,9 +557,9 @@ async fn open_strip_raw(driver: &TestDriver, menu: &str, window: &str) -> Result
 /// Shut the raw window aimed at `window`, so the next strip's menu is not
 /// standing under one.
 async fn close_raw(driver: &TestDriver, window: &str) -> Result<()> {
-    let close = format!("[data-window^='{window}'] [data-test='window-close']");
-    driver.find_one_by(&close).await?.click().await?;
-    driver.wait_count(&close, 0).await
+    let raw = format!("[data-window^='{window}']");
+    driver.close_window(&raw).await?;
+    driver.wait_count(&raw, 0).await
 }
 
 /// Put `payload` in one strip's MIDI flag and store it, leaving the window shut.
@@ -672,11 +672,10 @@ const BUS_STRIPS: &str = "strip[data-target-type='bus']";
 
 /// The strip's own arrangement editor, reached from its menu, the press in it
 /// that gives the strip a row of its own — which is the whole of what puts a
-/// `strip-layout` row on the strip at all — and the way back out.
+/// `strip-layout` row on the strip at all — and the window it stands in.
 const STRIP_CONFIG: &str = "config";
 const LAYOUT_EDITOR: &str = "[data-test='config-layout']";
-const LAYOUT_CLOSE: &str =
-    "//*[@data-window][.//*[@data-test='config-layout']]//*[@data-test='window-close']";
+const LAYOUT_WINDOW: &str = "//*[@data-window][.//*[@data-test='config-layout']]";
 
 /// An arrangement of one row holding one part, written the way the strip itself
 /// writes one. Unlike anything the editor leaves behind, so the strip obeying it
@@ -889,11 +888,7 @@ pub async fn the_arrangement_of_a_strip_is_stored_from_its_own_row(
         .await?;
 
     driver.wait_count(cells.as_str(), before + 1).await?;
-    driver
-        .find_one_by_xpath(LAYOUT_CLOSE)
-        .await?
-        .click()
-        .await?;
+    driver.close_window(By::XPath(LAYOUT_WINDOW)).await?;
 
     store_row(driver, PORT_STRIP_MENU, 0, PORT_WINDOW, LAYOUT_KEY, ONE_ROW).await?;
 
@@ -959,11 +954,7 @@ pub async fn the_width_place_and_arrangement_of_a_dca_are_stored_from_its_own_ro
         .await?;
 
     driver.wait_count(cells.as_str(), before + 1).await?;
-    driver
-        .find_one_by_xpath(LAYOUT_CLOSE)
-        .await?
-        .click()
-        .await?;
+    driver.close_window(By::XPath(LAYOUT_WINDOW)).await?;
 
     store_row(driver, DCA_STRIP_MENU, 0, DCA_WINDOW, LAYOUT_KEY, ONE_ROW).await?;
     driver.wait_count(DCA_STRIP_MUTES, mutes - 1).await?;

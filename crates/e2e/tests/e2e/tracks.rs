@@ -1802,11 +1802,7 @@ pub async fn a_takes_recording_missing_from_disk_is_marked_broken_without_trying
     // would go unnoticed first. Close the config window import_take left
     // open (reload restores it too), or it -- not the tracks pane -- is
     // what gets the width; see `a_take_covered_by_the_one_in_front_is_shadowed`.
-    driver
-        .find_one_by("[data-window='config'] [data-test='window-close']")
-        .await?
-        .click()
-        .await?;
+    driver.close_window("[data-window='config']").await?;
     driver.wait_count(CONFIG_WINDOW, 0).await?;
 
     driver.set_window_size(320, 700).await?;
@@ -2954,7 +2950,6 @@ pub async fn a_closed_window_leaves_no_callback_behind(
     _: &mut Session,
 ) -> Result<()> {
     const TRACKS: &str = "[data-window='tracks']";
-    const CLOSE: &str = "//*[@data-window='tracks']//*[@data-test='window-close']";
 
     driver.set_window_size(1280, 900).await?;
     driver.wait_page("page-mix").await?;
@@ -2962,7 +2957,7 @@ pub async fn a_closed_window_leaves_no_callback_behind(
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(TRACKS, 1).await?;
 
-    driver.press_nth(By::XPath(CLOSE), 0).await?;
+    driver.close_window(TRACKS).await?;
     driver.wait_count(TRACKS, 0).await?;
 
     for (width, height) in [(1000, 700), (1280, 900), (900, 640)] {
@@ -5650,12 +5645,7 @@ pub async fn restored_tracks_view_keeps_editing_usable(
 }
 
 async fn close_tracks(driver: &TestDriver) -> Result<()> {
-    driver
-        .press_nth(
-            By::XPath("//*[@data-window='tracks']//*[@data-test='window-close']"),
-            0,
-        )
-        .await?;
+    driver.close_window("[data-window='tracks']").await?;
     driver.wait_count("[data-window='tracks']", 0).await
 }
 
@@ -6042,11 +6032,7 @@ pub async fn a_take_covered_by_the_one_in_front_is_shadowed(
     // A docked window is ~320px wide, and that is where a mark this small
     // would go unnoticed first. Close the config window import_take_of left
     // open, or it -- not the tracks pane -- is what gets the width.
-    driver
-        .find_one_by("[data-window='config'] [data-test='window-close']")
-        .await?
-        .click()
-        .await?;
+    driver.close_window("[data-window='config']").await?;
     driver.wait_count(CONFIG_WINDOW, 0).await?;
 
     driver.set_window_size(320, 700).await?;
@@ -6172,11 +6158,7 @@ pub async fn the_take_in_front_of_a_stack_is_the_one_actually_heard(
         .await?;
     ensure!(!name.is_empty(), "the fixture needs a named lane to export");
 
-    driver
-        .find_one_by("[data-window='config'] [data-test='window-close']")
-        .await?
-        .click()
-        .await?;
+    driver.close_window("[data-window='config']").await?;
     driver.wait_count(CONFIG_WINDOW, 0).await?;
     driver.wait_count(TAKE_SHADOW, 1).await?;
 
@@ -6277,11 +6259,7 @@ async fn import_midi_onto_lane(driver: &mut e2e::TestDriver, session: &e2e::Sess
     driver.wait_count(ROLL, 1).await?;
     driver.wait_count(NOTE, SEEDED_NOTES).await?;
 
-    driver
-        .find_one_by("[data-window='config'] [data-test='window-close']")
-        .await?
-        .click()
-        .await?;
+    driver.close_window("[data-window='config']").await?;
     driver.wait_count(CONFIG_WINDOW, 0).await?;
 
     Ok(())
@@ -13119,9 +13097,7 @@ async fn menus_at_a_docked_width(driver: &TestDriver) -> Result<()> {
                 Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
             })
             .await?;
-        driver
-            .press_nth("[data-window='settings'] [data-test='window-close']", 0)
-            .await?;
+        driver.close_window("[data-window='settings']").await?;
         driver.wait_count("[data-window='settings']", 0).await?;
 
         let frame = driver.find_one_by(TRACKS_WINDOW).await?.rect().await?;

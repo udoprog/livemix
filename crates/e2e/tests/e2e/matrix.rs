@@ -362,7 +362,6 @@ const WATCH_ON: &str = "[data-test='routing-watch-midi'][aria-pressed='true']";
 /// The window the ear opens, and the press that puts it away again -- it stands
 /// over the matrix, and the line menu has to be reachable underneath it.
 const MONITOR: &str = "[data-window='midi-monitor']";
-const MONITOR_CLOSE: &str = "//*[@data-window='midi-monitor']//*[@data-test='window-close']";
 
 /// **Which device runs offer the ear**, by their place on the axis.
 async fn ears(driver: &TestDriver) -> Result<Vec<usize>> {
@@ -446,11 +445,7 @@ pub async fn a_device_is_watched_from_its_own_line(
     driver.find_one_by(WATCH).await?.click().await?;
     driver.wait_count(MONITOR, 1).await?;
 
-    driver
-        .find_one_by_xpath(MONITOR_CLOSE)
-        .await?
-        .click()
-        .await?;
+    driver.close_window(MONITOR).await?;
     driver.wait_count(MONITOR, 0).await?;
 
     driver.close_menu().await?;

@@ -37,7 +37,6 @@ const LEVEL_COST: &str = "[data-test='logs-level-cost']";
 
 /// The way out of the window, for the half of the level test that is about
 /// whether anything is remembered.
-const LOGS_CLOSE: &str = "//*[@data-window='logs']//*[@data-test='window-close']";
 
 /// The toolbar's error mark, and the row a jump lands on and highlights.
 const ERROR_MARK: &str = "[data-test='toolbar-error']";
@@ -179,11 +178,7 @@ pub async fn the_level_reaches_the_server_and_is_remembered(
     wait_for_line(driver, "ordinary", async || Ok(())).await?;
     wait_for_line(driver, "trouble", async || Ok(())).await?;
 
-    driver
-        .find_one_by(By::XPath(LOGS_CLOSE))
-        .await?
-        .click()
-        .await?;
+    driver.close_window(LOGS_WINDOW).await?;
     driver.wait_count(LOGS_WINDOW, 0).await?;
 
     open_logs(driver, MARKER).await?;
@@ -340,11 +335,7 @@ pub async fn an_editor_error_opens_the_log_at_its_row(
 
     wait_for_line(driver, LOST, async || Ok(())).await?;
 
-    driver
-        .find_one_by(By::XPath(LOGS_CLOSE))
-        .await?
-        .click()
-        .await?;
+    driver.close_window(LOGS_WINDOW).await?;
     driver.wait_count(LOGS_WINDOW, 0).await?;
 
     driver.find_one_by(ERROR_MARK).await?.click().await?;

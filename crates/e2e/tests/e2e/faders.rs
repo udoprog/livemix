@@ -154,9 +154,7 @@ pub async fn output_gain_reaches_the_server_and_survives_reload(
 
     driver.strip_menu(PORT_MENU, 0, "config").await?;
     driver.wait_count(OUTPUT_GAIN, 0).await?;
-    driver
-        .press_nth(&format!("{CONFIG} [data-test='window-close']"), 0)
-        .await?;
+    driver.close_window(CONFIG).await?;
 
     driver.strip_menu(PORT_MENU, 4, "config").await?;
     driver.wait_count(OUTPUT_GAIN, 1).await?;
@@ -492,11 +490,9 @@ pub async fn very_short_strips_scroll_to_optional_bottom_controls(
         .await?;
     driver.wait_count(TRIM, 1).await?;
     driver
-        .find_one_by_xpath(
-            "//*[@data-window][.//*[@data-test='config-layout']]//*[@data-test='window-close']",
-        )
-        .await?
-        .click()
+        .close_window(By::XPath(
+            "//*[@data-window][.//*[@data-test='config-layout']]",
+        ))
         .await?;
 
     let trim = driver.find_one_by(TRIM).await?;

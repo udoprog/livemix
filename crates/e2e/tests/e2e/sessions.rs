@@ -89,11 +89,6 @@ const MIX_SETTINGS_WINDOW: &str = "[data-window^='mix-settings:']";
 const INSPECTOR_ENTRY: &str = "toolbar-inspector";
 const INSPECTOR_WINDOW: &str = "[data-window='inspector']";
 
-/// The tabs the centre grows once there is more than one window taking turns in
-/// it. A mixer asked for from the windows menu is numbered at random, so it is
-/// the one thing on a surface that the arrangement livemix ships cannot name.
-const MIX_CLOSE: &str = "[data-window^='mix:'] .window-btn[title='Close']";
-
 /// The windows menu's run of mixers: the row leading into it, one row of it, the
 /// press that hands one to another session, and what a session with no mixers
 /// left says instead of a list.
@@ -439,7 +434,7 @@ pub async fn a_join_does_not_close_what_the_shipped_arrangement_cannot_name(
     driver.wait_page("page-mix").await?;
     driver.wait_count(MIX_WINDOW, 1).await?;
 
-    driver.find_one_by(MIX_CLOSE).await?.click().await?;
+    driver.close_window(MIX_WINDOW).await?;
     driver.wait_count(MIX_WINDOW, 0).await?;
     driver.add_mixer().await?;
     driver.wait_count(MIX_WINDOW, 1).await?;
@@ -731,11 +726,7 @@ pub async fn a_crowded_session_pickers_rows_keep_their_height(
         driver.find_one_by(SESSION_SELECT).await?.click().await?;
         driver.find_one_by(SESSION_ADD).await?.click().await?;
         driver.wait_count(SESSION_WINDOW, 1).await?;
-        driver
-            .find_one_by(&format!("{SESSION_WINDOW} [data-test='window-close']"))
-            .await?
-            .click()
-            .await?;
+        driver.close_window(SESSION_WINDOW).await?;
         driver.wait_count(SESSION_WINDOW, 0).await?;
     }
 

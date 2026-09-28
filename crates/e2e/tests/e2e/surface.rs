@@ -1570,14 +1570,12 @@ pub async fn a_closed_surface_is_kept_and_reopened_from_the_windows_menu(
     const OPEN: &str = "[data-test='surfaces-open']";
     const FORGET: &str = "[data-test='surfaces-forget']";
     const FORGET_CONFIRM: &str = "[data-test='surfaces-forget-confirm']";
-    const CLOSE: &str =
-        "//*[@data-window[starts-with(., 'surface:')]]//*[@data-test='window-close']";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
     mute_onto_a_new_surface(driver).await?;
 
-    driver.press_nth(By::XPath(CLOSE), 0).await?;
+    driver.close_window(SURFACE_WINDOW).await?;
     driver.wait_count(SURFACE_WINDOW, 0).await?;
 
     driver.open_windows_run(RUN).await?;

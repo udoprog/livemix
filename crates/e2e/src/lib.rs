@@ -2660,6 +2660,49 @@ impl TestDriver {
         self.watch_for_errors().await
     }
 
+    /// **Close the window `window` names, and only it.** A window standing in
+    /// a tab group is closed from its own tab, since the titlebar's close takes
+    /// every tab in the group; one standing alone has only the titlebar's.
+    /// `window` names the element carrying `data-window`, which is the tab in
+    /// front.
+    pub async fn close_window(&self, window: impl IntoBy) -> Result<()> {
+        let by = window.into_by();
+
+        tracing::trace!(?by, "Closing a window");
+
+        let deadline = time::Instant::now() + self.wait_timeout;
+
+        loop {
+            if self.try_close_window(by.clone()).await.is_ok() {
+                return Ok(());
+            }
+
+            if time::Instant::now() >= deadline {
+                return self.try_close_window(by).await;
+            }
+
+            time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
+    async fn try_close_window(&self, by: By) -> Result<()> {
+        let window = self.find_one_by(by).await?;
+        let key = window.attr("data-window").await?;
+        let tab = format!("[data-tab='{key}'] [data-test='tab-close']");
+
+        let close = match window
+            .find_all(By::Css(tab.as_str()))
+            .await?
+            .into_iter()
+            .next()
+        {
+            Some(close) => close,
+            None => window.find_one_by("[data-test='window-close']").await?,
+        };
+
+        close.click().await
+    }
+
     /// Open one of the windows the toolbar offers, named by its `data-test`.
     pub async fn open_window(&self, test: &str) -> Result<()> {
         tracing::trace!(test, "Opening a window from the toolbar");

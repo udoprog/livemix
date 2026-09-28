@@ -55,11 +55,7 @@ async fn resize(session: &Session, snippet_id: api::SnippetId, len: u64) -> Resu
 /// from the tracks pane beside it, and at a phone-narrow page is drawn
 /// maximized over it.
 async fn close_import_config(driver: &TestDriver) -> Result<()> {
-    driver
-        .find_one_by("[data-window='config'] [data-test='window-close']")
-        .await?
-        .click()
-        .await?;
+    driver.close_window("[data-window='config']").await?;
     driver.wait_count("[data-window='config']", 0).await?;
     Ok(())
 }
@@ -876,11 +872,7 @@ pub async fn a_waveform_canvas_covered_at_mount_still_matches_its_box(
     // maximized over the pane instead, so the lane mounts covered at its full
     // width, and this checks it is still measured once uncovered. Settings is
     // put away first, since at 320px it too is maximized over the lane head.
-    driver
-        .find_one_by("[data-window='settings'] [data-test='window-close']")
-        .await?
-        .click()
-        .await?;
+    driver.close_window("[data-window='settings']").await?;
     driver.wait_count("[data-window='settings']", 0).await?;
 
     driver.set_window_size(320, 700).await?;

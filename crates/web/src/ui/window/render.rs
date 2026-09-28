@@ -329,7 +329,8 @@ impl WindowManager {
     ///
     /// A side window on a page too narrow for its dock is drawn maximized and
     /// offers no maximize of its own, since there is nothing smaller for it to
-    /// be restored to until the page is wider.
+    /// be restored to until the page is wider. Its title bar x closes the whole
+    /// window, every tab in it; a tab's own x closes just that tab.
     pub(super) fn render_window(
         &self,
         ctx: &Context<Self>,
@@ -348,7 +349,7 @@ impl WindowManager {
         let on_focus = link.callback(move |_: MouseEvent| Msg::Focus(id));
         let on_maximize = link.callback(move |_| Msg::ToggleMaximize(id));
         let on_restore = link.callback(move |_| Msg::RestoreLayout(id));
-        let on_close = link.callback(move |_| Msg::Close(kind));
+        let on_close = link.callback(move |_| Msg::CloseGroup(id));
         let on_release = link.callback(|_: MouseEvent| Msg::DragEnd(true));
 
         let on_drag_start = link.callback(move |e: MouseEvent| {

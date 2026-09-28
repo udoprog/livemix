@@ -1531,9 +1531,8 @@ const CONTROLLER: &str = "[data-test='controller']";
 const CONTROLLER_ADD: &str = "[data-test='controller-add']";
 const CONTROLLER_NAME: &str = "[data-test='controller-name']";
 const CONTROLLER_REMOVE: &str = "[data-test='controller-remove']";
-/// The press that puts the controllers window away, so the mixer behind it is
-/// drawn again.
-const CONTROLLERS_CLOSE: &str = "//*[@data-window='controllers']//*[@data-test='window-close']";
+/// The controllers window, put away so the mixer behind it is drawn again.
+const CONTROLLERS_WINDOW: &str = "[data-window='controllers']";
 const CONTROLLER_REMOVE_CONFIRM: &str = "[data-test='controller-remove-confirm']";
 /// The cog on a row, which opens the window that says what a controller *is*,
 /// and the feedback switch in that window, which is the only place it stands.
@@ -1614,11 +1613,7 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
 
     switch_feedback(driver, mine).await?;
 
-    driver
-        .find_one_by(By::XPath(CONTROLLERS_CLOSE))
-        .await?
-        .click()
-        .await?;
+    driver.close_window(CONTROLLERS_WINDOW).await?;
     driver.wait_page("page-mix").await?;
 
     driver
@@ -1636,11 +1631,7 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
     driver.open_window("toolbar-controllers").await?;
     switch_feedback(driver, mine).await?;
 
-    driver
-        .find_one_by(By::XPath(CONTROLLERS_CLOSE))
-        .await?
-        .click()
-        .await?;
+    driver.close_window(CONTROLLERS_WINDOW).await?;
 
     driver.open_window("toolbar-routing").await?;
     named(driver, FROM_HEAD, 1, "kept the ear it hears on").await?;
@@ -1656,11 +1647,7 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
 
     driver.wait_count(CONTROLLER, before).await?;
 
-    driver
-        .find_one_by(By::XPath(CONTROLLERS_CLOSE))
-        .await?
-        .click()
-        .await?;
+    driver.close_window(CONTROLLERS_WINDOW).await?;
 
     driver.open_window("toolbar-routing").await?;
     named(driver, FROM_HEAD, 0, "was removed").await?;
@@ -1702,11 +1689,7 @@ pub async fn a_new_controller_reads_a_numbered_name(
         })
         .await?;
 
-    driver
-        .find_one_by(By::XPath(CONTROLLERS_CLOSE))
-        .await?
-        .click()
-        .await?;
+    driver.close_window(CONTROLLERS_WINDOW).await?;
 
     driver.open_window("toolbar-routing").await?;
     driver.wait_count(MATRIX, 1).await?;
@@ -2203,9 +2186,9 @@ const ROUTES_OUT: &str = "routes-out";
 const PORT_MENU_BUTTON: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 const BUS_MENU_BUTTON: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
 
-/// The way to put the window away between two presses, so the second press is
-/// made on a mixer nothing is standing over.
-const ROUTING_CLOSE: &str = "[data-window^='routing'] [data-test='window-close']";
+/// The window put away between two presses, so the second press is made on a
+/// mixer nothing is standing over.
+const ROUTING_WINDOW: &str = "[data-window^='routing']";
 
 /// One of this desk's ports on the axis it is drawn on, which is what tells a
 /// side showing the desk from a side showing the machine.
@@ -2291,7 +2274,7 @@ pub async fn an_inputs_two_presses_ask_the_machine_then_the_desk(
 
     driver.snapshot("routing-input-fed-by").await?;
 
-    driver.press_nth(ROUTING_CLOSE, 0).await?;
+    driver.close_window(ROUTING_WINDOW).await?;
     driver.wait_count(MATRIX, 0).await?;
 
     driver.strip_menu(PORT_MENU_BUTTON, 0, ROUTES_OUT).await?;
@@ -2348,7 +2331,7 @@ pub async fn an_outputs_two_presses_are_the_mirror_of_an_inputs(
     switch(driver, FROM_AUDIO, false).await?;
     switch(driver, TO_OUTPUTS, true).await?;
 
-    driver.press_nth(ROUTING_CLOSE, 0).await?;
+    driver.close_window(ROUTING_WINDOW).await?;
     driver.wait_count(MATRIX, 0).await?;
 
     driver.strip_menu(PORT_MENU_BUTTON, 1, ROUTES_OUT).await?;
@@ -2406,7 +2389,7 @@ pub async fn a_buss_two_presses_stay_inside_the_desk(
     switch(driver, FROM_AUDIO, false).await?;
     switch(driver, TO_BUSES, true).await?;
 
-    driver.press_nth(ROUTING_CLOSE, 0).await?;
+    driver.close_window(ROUTING_WINDOW).await?;
     driver.wait_count(MATRIX, 0).await?;
 
     driver.strip_menu(BUS_MENU_BUTTON, 0, ROUTES_OUT).await?;
@@ -2450,7 +2433,7 @@ pub async fn a_wiring_press_asks_the_machine_for_what_this_end_carries(
     switch(driver, FROM_MIDI, false).await?;
     driver.wait_count(FROM_LINE, 0).await?;
 
-    driver.press_nth(ROUTING_CLOSE, 0).await?;
+    driver.close_window(ROUTING_WINDOW).await?;
     driver.wait_count(MATRIX, 0).await?;
 
     driver.strip_menu(PORT_MENU_BUTTON, 1, ROUTES_IN).await?;

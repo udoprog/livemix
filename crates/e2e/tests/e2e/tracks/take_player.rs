@@ -3,18 +3,13 @@ use musli_web::api::Format;
 use musli_web::tungstenite029::prelude::*;
 
 const PLAYER_WINDOW: &str = "[data-window='player']";
-const PLAYER_CLOSE: &str = "//*[@data-window='player']//*[@data-test='window-close']";
 
 /// The take player is a real window now, not a popover, so closing it means
 /// the same titlebar button every other window closes with, once any of its
 /// menus is put down.
 pub(crate) async fn close_player(driver: &TestDriver) -> Result<()> {
     driver.close_menu().await?;
-    driver
-        .find_one_by(By::XPath(PLAYER_CLOSE))
-        .await?
-        .click()
-        .await?;
+    driver.close_window(PLAYER_WINDOW).await?;
     driver.wait_count(PLAYER_WINDOW, 0).await
 }
 
@@ -660,7 +655,6 @@ pub async fn the_take_players_waveform_zooms_scrolls_and_seeks_while_zoomed(
     const ZOOM_OUT: &str = "[data-test='take-player-zoom-out']";
     const ZOOM_FIT: &str = "[data-test='take-player-zoom-fit']";
     const SETTINGS_WINDOW: &str = "[data-window='settings']";
-    const SETTINGS_CLOSE: &str = "[data-window='settings'] [data-test='window-close']";
 
     ensure_take_plays(TAKE_RATE)?;
     import_take_at(driver, session, TAKE_RATE, FRAMES as u32).await?;
@@ -680,7 +674,7 @@ pub async fn the_take_players_waveform_zooms_scrolls_and_seeks_while_zoomed(
                 Ok(driver.find_one_by("html").await?.attr("data-theme").await? == theme)
             })
             .await?;
-        driver.press_nth(SETTINGS_CLOSE, 0).await?;
+        driver.close_window(SETTINGS_WINDOW).await?;
         driver.wait_count(SETTINGS_WINDOW, 0).await?;
 
         let head = driver.find_one_by(HEAD).await?;

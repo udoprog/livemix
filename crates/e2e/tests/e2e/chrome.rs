@@ -1084,9 +1084,7 @@ impl Frame {
 /// Shut one window and wait for it to go, so the next one in the tour is the
 /// only thing docked.
 async fn close(driver: &TestDriver, window: &str) -> Result<()> {
-    driver
-        .press_nth(&format!("{window} [data-test='window-close']"), 0)
-        .await?;
+    driver.close_window(window).await?;
     driver.wait_count(window, 0).await
 }
 
