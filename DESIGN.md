@@ -9,7 +9,8 @@ existing component before adding another implementation of the same behavior.
 The more often something is used, the more visible it is.
 
 - **Heading or body:** only the most frequent interactions. A lane head holds
-  mute, solo, arm and level; a player holds its transport.
+  mute, solo and arm, and leaves its level to its menu; a player holds its
+  transport.
 - **Context menu or window toolbar:** less frequent choices, such as where a
   track or the player plays into. A window's own controls stand in its toolbar
   band (`RelatedToolbar`), not in its body.
@@ -63,12 +64,54 @@ controls from shared components. Matrix and patchbay styling should agree.
 | Mute, solo or arm press | `Block` in a `block-row`; `Block::named` when the body is an abbreviation such as "M" |
 | Count on a toolbar press | the `badge` field of `RelatedItem` |
 | A strip and a point along it | `RoutePicker` |
+| A name and its colour | `NameColour` (the colour tap joined after the name) |
+| Actions on selected rows | the `.selection-bar` band under the list |
 
 Use the existing pressable behavior for keyboard activation and ARIA state.
 Menu openers expose expanded/has-popup state, not a false pressed state.
 `LinkToggle` is a routing cell with multiple connection states; it is not a
 boolean form toggle. Keep raw `<icon name="...">` and `<flag code="...">`
 elements rather than adding wrappers with no behavior.
+
+## Lists
+
+Two kinds of list, drawn differently because they are used differently.
+
+**Configuration lists** stand in a form and are there to be set up: the
+controllers and the MIDI mappings, drawn the way the Strip layout rows already
+were. Draw them with `EntityTable` and the `joined-list` class, each row a
+`joined-row`. Tables still on the older grid rows move to this as they are
+touched:
+
+- A row is joined blocks at the form's sizes: an optional `joined-grip` to
+  reorder, one `joined-cell` holding what the row is, then its presses as
+  square `joined-press` blocks, which stretch to the row's height.
+- The cell reads on one line: the name first, then its details after it in
+  muted text at menu size, separated by middle dots. Never wrap a row onto a
+  second line; truncate instead.
+- A meter for the row stands at the right end of its cell, not under the row.
+- Presses are always visible; this is a view for changing things. Remove is
+  the last press and is danger-coloured (`joined-press-danger` with a `danger`
+  icon).
+- A thing with a colour of its own washes its cell with it (`joined-cell
+  coloured`), deepening under the pointer and while the list is narrowed to
+  it. The name does not wear its colour as a separate chip.
+- A switched-off row dims its name only; the switch says the rest.
+- A run of rows under a heading uses a `section-label` heading, with the
+  owner's colour dot before its name.
+- The add press closes the list: a full-width ghost as tall as the rows it
+  adds, saying what it adds (`add_label`: "Add a controller").
+
+**Browsing lists** are for finding and opening things: the Library, Open
+project. Their rows are one line at menu size with a soft hover tint, a detail
+at the right, and actions quiet until the row is hovered or focused. Selected
+rows merge into one tinted block, and actions on them stand in the
+`.selection-bar` under the list. Delete, rename and move are on the row's
+context menu, not on per-row buttons.
+
+A list narrowed to one thing says so in a `FilterBar`. In a form it is a
+full-width primary band like the selection bar, with its clear press quiet at
+the end.
 
 ## Choices
 
@@ -105,7 +148,9 @@ check box at its end. Rows that are alternatives to each other are
 Give an element whose look changes a class of its own and style that class;
 do not reach it through a descendant or child chain from a parent. A compound
 on the same element (`.btn.player-error-retry`) is fine. For an icon inside a
-component you do not own, set `--icon-color` on the element you do own.
+component you do not own, set `--icon-color` on the element you do own. An
+`<icon>` you write yourself sets its own `--icon-color`, so colour it with its
+own class (`danger`, `warning`, `primary`, `success`).
 
 Rust supplies data the stylesheet cannot know through CSS custom properties;
 CSS owns presentation rules. Give properties fallbacks for the unmeasured state.
@@ -140,7 +185,9 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
   colour). A hairline above a heading separates sections; no underline.
 - **Joined controls** (a field and its button, a picker and its tap): the
   `.joined` class, a 2px gap with only the outer corners rounded and soft
-  fields inside. `TextInput` wears it. A lone soft field or button outside a
+  fields inside. `TextInput` wears it. The field comes first and its presses
+  follow it, as in `RoutePicker` and `NameColour`. A form's own field rules
+  must not reach into a joined control. A lone soft field or button outside a
   form takes `.soft-field`.
 - **Read-only values** in a narrow form are one key/value row, value
   right-aligned, with a faint divider.
@@ -148,15 +195,20 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
 - **Text sizes:** forms `$font-size-form`, menus and list rows
   `$font-size-menu`, details and hints `$font-size-detail`, a single leading
   figure `$font-size-headline`.
-- **Quiet by default:** row actions are icon-only and transparent until
-  hovered; secondary actions such as a folder's own buttons appear on hover;
-  destructive text actions turn red only on hover. A table row's actions are
-  `.entity-action`; a control-sized quiet press is `.quiet` on a `.btn` or
-  `Toggle`, tinted with `soft-lit` while pressed.
+- **Quiet by default** where things are browsed: a browsing list's row
+  actions are icon-only and transparent until hovered, a folder's own buttons
+  appear on hover, and destructive text actions turn red only on hover. A
+  configuration list shows its presses instead (see Lists). A control-sized
+  quiet press is `.quiet` on a `.btn` or `Toggle`, tinted with `soft-lit`
+  while pressed.
 - **Strip colour:** `port-colour` washes the surface with `$port-tint` of the
-  strip's colour and lifts its text; `port-wash($amount)` gives the same wash
-  at another strength. A meter drawn inside such a band uses `meter-track`,
-  inset `$meter-inset` with a track in the band's own colour.
+  strip's colour and lifts its text; `port-wash($amount, $ground)` gives the
+  same wash at another strength or over another surface. Wash the whole thing
+  the colour belongs to (a strip, a lane head, a list row), never just its
+  text, and deepen it with `$port-tint-keen` for selected or aimed rather than
+  covering it. Things with no colour of their own keep their plain surface. A
+  meter drawn inside such a band uses `meter-track`, inset `$meter-inset` with
+  a track in the band's own colour.
 - **Empty messages:** `.empty-page` for a window or panel with nothing to show,
   centred at the top; `.empty-note` for an empty list or section, in place.
   Both are hint-coloured at `$font-size-menu`.
@@ -175,10 +227,13 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
 - **Words match the side:** the recording side says record, the playback side
   says play.
 - **Contrast:** hint-coloured text and raised buttons need a dark surface;
-  never fill a row or card with `$raised-color` behind them.
+  never fill a row or card with `$raised-color` behind them. Secondary text on
+  a raised row (a joined cell) is the text colour sunk a little, not the hint
+  colour.
 - **Spacing:** keep a window's vertical and horizontal padding in proportion,
   and row gaps in proportion to column gaps.
-- **Adding:** "add a ..." buttons are dashed ghosts, through any restyle.
+- **Adding:** "add a ..." buttons are dashed ghosts, through any restyle,
+  and say what they add.
 - **Window titles:** a window alone in its dock draws its title as a single
   active tab.
 - **Keys and mouse presses** in shortcuts are chips: `kbd.key` for a key, with a
