@@ -414,11 +414,20 @@ pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
 struct Import {
     track: Option<api::TrackId>,
     at: u64,
+    /// The uploaded file's own name, which the recording is named after.
+    name: Option<String>,
+    /// The Library folder a library-only import is filed in.
+    folder: String,
 }
 
 impl Import {
     fn parse(query: Option<&str>) -> Self {
-        let mut import = Import { track: None, at: 0 };
+        let mut import = Import {
+            track: None,
+            at: 0,
+            name: None,
+            folder: String::new(),
+        };
 
         for pair in query.unwrap_or_default().split('&') {
             let Some((key, value)) = pair.split_once('=') else {
@@ -428,6 +437,8 @@ impl Import {
             match key {
                 "track" => import.track = value.parse::<api::TrackId>().ok(),
                 "at" => import.at = value.parse::<u64>().unwrap_or(0),
+                "name" => import.name = percent_decoded(value),
+                "folder" => import.folder = percent_decoded(value).unwrap_or_default(),
                 _ => {}
             }
         }
@@ -436,12 +447,37 @@ impl Import {
     }
 }
 
+/// A query value as `encodeURIComponent` wrote it, or `None` where it is not
+/// one.
+fn percent_decoded(value: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(value.len());
+    let mut rest = value.as_bytes();
+
+    while let [first, tail @ ..] = rest {
+        match (first, tail) {
+            (b'%', [high, low, tail @ ..]) => {
+                let hex = std::str::from_utf8(&[*high, *low]).ok()?.to_owned();
+                bytes.push(u8::from_str_radix(&hex, 16).ok()?);
+                rest = tail;
+            }
+            (b'%', _) => return None,
+            (byte, tail) => {
+                bytes.push(*byte);
+                rest = tail;
+            }
+        }
+    }
+
+    String::from_utf8(bytes).ok()
+}
+
 /// Take a WAV, or a MIDI take, either onto a lane as a finished take or
-/// straight into the library. A library-only import (no `track` named) hands
-/// the new recording's id back as the response body, in plain text, so the
-/// caller can file it -- there is no other way for it to learn the id, since
-/// nothing about this request rides the websocket the rest of the library's
-/// edits use.
+/// straight into the library, named after the uploaded file where the query
+/// gives its name. A library-only import (no `track` named) is filed in the
+/// query's `folder` and hands the new recording's id back as the response
+/// body, in plain text, so the caller can follow it -- there is no other way
+/// for it to learn the id, since nothing about this request rides the
+/// websocket the rest of the library's edits use.
 async fn import(
     State(state): State<WebState>,
     uri: axum::http::Uri,
@@ -479,9 +515,14 @@ async fn import(
     };
 
     let state = shared.shared();
+    let name = import
+        .name
+        .as_deref()
+        .and_then(crate::tracks::library_files::upload_name);
 
     let Some(track_id) = import.track else {
         state.add_library_recording(recording_id, &imported, started);
+        crate::tracks::library_files::file_import(&state, recording_id, &import.folder, name);
         return (StatusCode::OK, recording_id.to_string()).into_response();
     };
 
@@ -492,6 +533,7 @@ async fn import(
         return StatusCode::NOT_FOUND.into_response();
     }
 
+    crate::tracks::library_files::file_import(&state, recording_id, "", name);
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -5659,7 +5701,28 @@ async fn restore_retired_take(
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_track_feed, apply_track_tap, restored_history_target, take_player_error};
+    use super::{
+        Import, apply_track_feed, apply_track_tap, percent_decoded, restored_history_target,
+        take_player_error,
+    };
+
+    /// **An import says what the uploaded file was called and where it is
+    /// filed**, spelled as the browser's `encodeURIComponent` spells it.
+    #[test]
+    fn an_import_reads_its_file_name_and_folder() {
+        let import = Import::parse(Some(
+            "name=Kick%20%26%20Snare%20%C3%A9.wav&folder=Drums%2FKit",
+        ));
+
+        assert_eq!(import.name.as_deref(), Some("Kick & Snare \u{e9}.wav"));
+        assert_eq!(import.folder, "Drums/Kit");
+        assert!(import.track.is_none());
+
+        assert_eq!(percent_decoded("plain"), Some(String::from("plain")));
+        assert_eq!(percent_decoded("bad%2"), None);
+        assert_eq!(percent_decoded("bad%zz"), None);
+        assert_eq!(percent_decoded("%FF"), None, "not UTF-8");
+    }
 
     #[test]
     fn track_audio_layout_event_reports_authoritative_value() {

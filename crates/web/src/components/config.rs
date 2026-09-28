@@ -2537,7 +2537,10 @@ impl Config {
             }
         };
 
-        let url = format!("/tracks/import?track={track_id}&at={at}");
+        let url = format!(
+            "/tracks/import?track={track_id}&at={at}&name={}",
+            js_sys::encode_uri_component(&file.name()),
+        );
 
         if let Err(error) = request.open_with_async("POST", &url, true) {
             self.errors

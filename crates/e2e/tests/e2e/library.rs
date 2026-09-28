@@ -618,6 +618,65 @@ pub async fn a_midi_take_is_imported_into_the_library(
     Ok(())
 }
 
+/// **An import is named after the file it came from and filed where the
+/// Library stands**, and a second file of the same name in that folder is
+/// numbered rather than refused.
+#[tracing::instrument(skip_all)]
+pub async fn an_import_is_named_after_its_file(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const TITLE: &str = "[data-folder='Set'] [data-test='library-recording-title']";
+
+    driver.wait_page("page-mix").await?;
+    driver.open_window(LIBRARY_ENTRY).await?;
+    driver.wait_count(LIBRARY_WINDOW, 1).await?;
+
+    driver
+        .library_file_command("[data-test='library-new-folder-action']")
+        .await?;
+    driver
+        .find_one_by("[data-test='library-new-folder']")
+        .await?
+        .send_keys("Set")
+        .await?;
+    driver
+        .press_nth("[data-test='library-create-folder']", 0)
+        .await?;
+    driver
+        .press_nth("[data-folder='Set'] [data-test='library-select-folder']", 0)
+        .await?;
+    driver.open_library_file_menu().await?;
+    driver
+        .wait_texts("[data-test='library-import-target']", ["Set"])
+        .await?;
+    driver.close_library_file_menu().await?;
+
+    let kick = session.write_wav("Kick & Snare.wav", 44_100, 32)?;
+    driver.library_import(&kick.display().to_string()).await?;
+    driver.wait_texts(TITLE, ["Kick & Snare"]).await?;
+
+    driver.library_import(&kick.display().to_string()).await?;
+    driver
+        .wait_count(&format!("[data-folder='Set'] {ROW}"), 2)
+        .await?;
+
+    let mut titles = Vec::new();
+
+    for title in driver.find_all(By::Css(TITLE)).await? {
+        titles.push(title.text().await?);
+    }
+
+    titles.sort();
+    ensure!(
+        titles == ["Kick & Snare", "Kick & Snare 2"],
+        "the two imports read as {titles:?}"
+    );
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// Whether the first recording's Rebuild waveform is unavailable on its menu,
 /// as it is while a rebuild or check runs. The menu is put down again.
 async fn rebuild_disabled(driver: &TestDriver) -> Result<bool> {

@@ -1983,7 +1983,7 @@ impl Library {
     /// Send one file to the server to become a recording in the library
     /// alone -- stored, listed, playable, organized, but placed on no lane.
     /// The current folder filter, if any, is where it lands.
-    fn import(&mut self, ctx: &Context<Self>, token: u64, file: &web_sys::File) {
+    fn import(&mut self, ctx: &Context<Self>, token: u64, file: &web_sys::File, folder: &str) {
         let request = match web_sys::XmlHttpRequest::new() {
             Ok(request) => request,
             Err(error) => {
@@ -1997,7 +1997,13 @@ impl Library {
             }
         };
 
-        if let Err(error) = request.open_with_async("POST", "/tracks/import", true) {
+        let url = format!(
+            "/tracks/import?name={}&folder={}",
+            js_sys::encode_uri_component(&file.name()),
+            js_sys::encode_uri_component(folder),
+        );
+
+        if let Err(error) = request.open_with_async("POST", &url, true) {
             self.errors
                 .emit(Error::new(Message::Importing, format!("{error:?}")));
             ctx.link().send_message(Msg::ImportFailed(
@@ -2999,7 +3005,7 @@ impl Component for Library {
                         folder: folder.clone(),
                         stage: ImportStage::Importing,
                     });
-                    self.import(ctx, token, &file);
+                    self.import(ctx, token, &file, &folder);
                 }
 
                 true
@@ -3012,13 +3018,6 @@ impl Component for Library {
                     .find(|pending| pending.token == token)
                 {
                     pending.stage = ImportStage::Awaiting(id);
-                    if !pending.folder.is_empty() {
-                        self.global.set_recording_folder(
-                            id,
-                            pending.folder.clone(),
-                            ctx.link().callback(moved),
-                        );
-                    }
                 }
                 set_import_problem(
                     &mut self.import_problem,
@@ -3053,11 +3052,12 @@ impl Component for Library {
                 }
                 pending.stage = ImportStage::Importing;
                 let file = pending.file.clone();
+                let folder = pending.folder.clone();
                 set_import_problem(
                     &mut self.import_problem,
                     pending_import_problem(&self.pending_imports),
                 );
-                self.import(ctx, token, &file);
+                self.import(ctx, token, &file, &folder);
                 true
             }
             Msg::DismissImport(token) => {

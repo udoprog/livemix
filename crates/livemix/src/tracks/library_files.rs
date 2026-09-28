@@ -135,6 +135,71 @@ pub(crate) fn place(
     Ok(true)
 }
 
+/// What a recording imported from the file called `file_name` is named: the
+/// file's name without its ending, or nothing where that leaves no name the
+/// Library takes.
+pub(crate) fn upload_name(file_name: &str) -> Option<&str> {
+    let name = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
+
+    let name = match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.trim().is_empty() => stem,
+        _ => name,
+    }
+    .trim();
+
+    check_name(name).ok().map(|()| name)
+}
+
+/// **File a recording just imported**: into `folder`, or the top where that
+/// cannot be a folder, and as `name` where one is given, or else what it is
+/// already called. A name another recording there has gets the first free
+/// number after it, so an import is never refused for its name.
+pub(crate) fn file_import(
+    state: &SharedState<'_>,
+    recording_id: RecordingId,
+    folder: &str,
+    name: Option<&str>,
+) {
+    let Some(recording) = state.recording(recording_id) else {
+        return;
+    };
+
+    let folder = match check_folder(folder) {
+        Ok(()) => folder,
+        Err(_) => "",
+    };
+
+    let name = name.unwrap_or(recording.library_name());
+
+    let taken = state
+        .recordings()
+        .lock()
+        .values()
+        .filter(|other| {
+            other.id != recording_id
+                && !other.removed
+                && !other.file.is_empty()
+                && other.library_folder() == folder
+        })
+        .map(|other| other.library_name().to_owned())
+        .collect::<std::collections::HashSet<_>>();
+
+    let mut free = name.to_owned();
+    let mut n = 2u32;
+
+    while taken.contains(&free) {
+        free = format!("{name} {n}");
+        n += 1;
+    }
+
+    if folder == recording.library_folder() && free == recording.library_name() {
+        return;
+    }
+
+    state.file_recording(recording_id, folder, &free);
+    state.keep_library_folder(folder);
+}
+
 /// **Make a folder**, and every folder above it that is not there yet.
 pub(crate) fn create_folder(state: &SharedState<'_>, folder: &str) -> Result<(), LibraryRefusal> {
     if folder.is_empty() {

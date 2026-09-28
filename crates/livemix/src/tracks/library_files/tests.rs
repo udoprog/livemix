@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use api::{LibraryRefusal, RecordingId};
 
-use super::{create_folder, folders, place, remove_folder, rename_folder};
+use super::{
+    create_folder, file_import, folders, place, remove_folder, rename_folder, upload_name,
+};
 use crate::shared::Shared;
 use crate::storage::{Memory, Storage};
 use crate::tracks::import::Imported;
@@ -253,4 +255,46 @@ async fn folders_and_names_survive_a_restart() {
         state.kept_library_folders(),
         ["Drums", "Drums/Kit", "Empty"]
     );
+}
+
+/// **An imported recording is named after the file it came from**, without
+/// the file's ending; a name taken in its folder gets the next free number,
+/// and a file whose name is no name keeps the one the desk gave it.
+#[test]
+fn an_import_is_named_after_its_file() {
+    assert_eq!(upload_name("Kick.wav"), Some("Kick"));
+    assert_eq!(upload_name("Take.one.wav"), Some("Take.one"));
+    assert_eq!(upload_name("C:\\takes\\Snare.wav"), Some("Snare"));
+    assert_eq!(upload_name(".wav"), Some(".wav"));
+    assert_eq!(upload_name("   "), None);
+    assert_eq!(upload_name(""), None);
+
+    let memory = Arc::new(Memory::new());
+    let shared = desk(memory.clone());
+    let state = shared.shared();
+
+    let first = recording(&shared, &memory, 1_000);
+    let second = recording(&shared, &memory, 2_000);
+    let third = recording(&shared, &memory, 3_000);
+    let unnamed = recording(&shared, &memory, 4_000);
+    let stamped = state.recording(unnamed).unwrap().library_name().to_owned();
+
+    file_import(&state, first, "Drums", Some("Kick"));
+    file_import(&state, second, "Drums", Some("Kick"));
+    file_import(&state, third, "", Some("Kick"));
+    file_import(&state, unnamed, "Bad\nFolder", None);
+
+    let placed = |id| {
+        let recording = state.recording(id).unwrap();
+        (
+            recording.library_folder().to_owned(),
+            recording.library_name().to_owned(),
+        )
+    };
+
+    assert_eq!(placed(first), ("Drums".to_owned(), "Kick".to_owned()));
+    assert_eq!(placed(second), ("Drums".to_owned(), "Kick 2".to_owned()));
+    assert_eq!(placed(third), (String::new(), "Kick".to_owned()));
+    assert_eq!(placed(unnamed), (String::new(), stamped));
+    assert!(folders(&state).contains(&"Drums".to_owned()));
 }
