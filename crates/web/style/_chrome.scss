@@ -1,0 +1,382 @@
+@use 'theme';
+@use 'variables' as *;
+@use 'mixins' as *;
+
+.container {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: min-content minmax(0, 1fr);
+    grid-template-areas:
+        "toolbar"
+        "workspace";
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+}
+
+.workspace-row {
+    grid-area: workspace;
+    position: relative;
+    padding: $padding;
+    min-height: 0;
+}
+
+.workspace-center {
+    flex: 1 1 0;
+    min-height: 0;
+    position: relative;
+}
+
+.window-dock-seam {
+    @include grip;
+
+    top: 0;
+    bottom: 0;
+    width: $padding;
+    z-index: 3;
+
+    &-left {
+        right: 100%;
+    }
+
+    &-right {
+        left: 100%;
+    }
+
+    &-active::before {
+        opacity: 1;
+    }
+}
+
+.filter-bar {
+    display: flex;
+    flex-direction: column;
+    gap: $padding;
+
+    width: max-content;
+    max-width: 100%;
+    margin-block-end: $padding-lg;
+    padding: $padding-lg;
+
+    border-radius: $border-radius-lg;
+    background-color: theme.sink($background-color, 10%);
+
+    @include ring(theme.fade($border-color, 40%));
+
+    font-size: $text-detail;
+}
+
+.filter-bar-line {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: $padding;
+}
+
+.filter-bar.filter-bar-line {
+    padding: $padding-sm $padding;
+}
+
+.filter-bar.filter-bar-line.form-wide {
+    width: auto;
+    margin-block-end: $padding;
+    padding: 3px 3px 3px $padding-lg;
+    border-radius: $border-radius-xl;
+    background: theme.alpha($primary-color, 14%);
+    box-shadow: none;
+    color: theme.lift($primary-color, 30%);
+    font-size: $font-size-menu;
+
+    > .phrase {
+        flex: 1;
+    }
+}
+
+.btn.filter-bar-clear {
+    height: 28px;
+    min-height: 28px;
+    padding: 0 $padding;
+    border-radius: $border-radius-lg;
+    background: transparent;
+    box-shadow: none;
+
+    &:hover {
+        background: theme.alpha($primary-color, 18%);
+    }
+}
+
+.controller-name {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    padding: 0 $padding-sm;
+    border-radius: $border-radius-sm;
+
+    font-size: $text-base;
+    font-weight: bold;
+
+    @include truncate;
+    @include port-colour;
+}
+
+.controller-name.active {
+    @include ring($primary-color);
+}
+
+.entity-tag {
+    @include truncate;
+
+    padding: $padding-xs $padding;
+    border-radius: $border-radius-lg;
+    user-select: none;
+
+    @include port-colour;
+}
+
+.controller-name-press {
+    border: 0;
+    font: inherit;
+    text-align: inherit;
+    cursor: pointer;
+
+    @include pressable;
+}
+
+toggle.controller-name-press {
+    flex: 0 0 auto;
+    justify-content: flex-start;
+    min-height: 0;
+
+    &:hover,
+    &.active {
+        @include port-colour;
+    }
+}
+
+.dsp-legend-swatch,
+.rta-swatch {
+    display: inline-block;
+    flex: none;
+    width: 0.75em;
+    height: 0.75em;
+    border-radius: $border-radius-sm;
+}
+
+.btn.colour-tap {
+    flex: 0 0 auto;
+    width: $soft-control-height;
+    padding: 0;
+    justify-content: center;
+}
+
+toolbar {
+    grid-area: toolbar;
+    display: flex;
+    align-items: center;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: $padding-xl;
+    padding: $padding $padding-lg;
+    background-color: $background-color;
+    box-shadow: inset 0 (-$ring-width) 0 0 $border-color;
+
+    icon,
+    .tap {
+        height: 1.1em;
+    }
+}
+
+.toolbar-item {
+    display: inline-flex;
+    align-items: center;
+    gap: $text-gap-sm;
+}
+
+toggle.toolbar-item {
+    flex: 0 0 auto;
+    min-height: 0;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+
+    &:not(.disabled):hover {
+        background: none;
+    }
+}
+
+.toolbar-solo {
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+
+    padding: 0 $padding;
+    border: 0;
+    border-radius: $border-radius;
+    background-color: $solo-color;
+    color: $dark-text-color;
+    font: inherit;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+
+    @include control-height;
+
+    outline: 1px solid $solo-color;
+    outline-offset: 1px;
+
+    @include attention(toolbar-solo-pulse);
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: default;
+    }
+
+    &:hover,
+    &:focus-visible {
+        animation: none;
+    }
+}
+
+@keyframes toolbar-solo-pulse {
+    50% {
+        outline-color: theme.alpha($solo-color, $attention-floor * 100%);
+    }
+}
+
+.toolbar-end {
+    display: flex;
+    align-items: center;
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-left: auto;
+    gap: $text-gap;
+}
+
+.window-tabs,
+.window-tabs.center {
+    flex: 1 1 0;
+    align-items: stretch;
+    min-width: 0;
+    gap: $padding-xs;
+    overflow-x: auto;
+    scrollbar-width: none;
+
+    --tabs-fade-start: 0px;
+    --tabs-fade-end: 0px;
+
+    &.tabs-hidden-start {
+        --tabs-fade-start: #{$tab-height};
+    }
+
+    &.tabs-hidden-end {
+        --tabs-fade-end: #{$tab-height};
+    }
+
+    &.tabs-hidden-start,
+    &.tabs-hidden-end {
+        mask-image: linear-gradient(
+            to right,
+            transparent,
+            #000 var(--tabs-fade-start),
+            #000 calc(100% - var(--tabs-fade-end)),
+            transparent
+        );
+    }
+
+    > .tab {
+        cursor: grab;
+        flex: none;
+        height: auto;
+        gap: $padding;
+        padding: 0 $window-inset;
+        border-radius: 0;
+        box-shadow: none;
+        font-weight: 500;
+
+        background: transparent;
+        color: $hint-color;
+
+        &:hover {
+            background: transparent;
+            color: $text-color;
+        }
+
+        &.active {
+            background: transparent;
+            color: $light-text-color;
+            box-shadow: inset 0 -2px 0 0 $primary-color;
+        }
+
+        &.tab-dragging {
+            @include carried;
+        }
+    }
+
+    &.tabs-front-named > .tab:not(.active),
+    &.tabs-glyphs > .tab {
+        justify-content: center;
+        width: $tab-height;
+        padding: 0;
+
+        > .tab-text,
+        > .tab-close {
+            display: none;
+        }
+    }
+}
+
+.tab {
+    @include page-selector;
+}
+
+.tab-text {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.tab-close {
+    @include bare-button;
+
+    flex: 0 0 auto;
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: $bar-control;
+    height: $bar-control;
+    border-radius: $border-radius;
+    color: $hint-color;
+    opacity: 0;
+    pointer-events: none;
+
+    icon {
+        height: 0.85em;
+        --icon-color: currentColor;
+    }
+
+    &:hover,
+    &:focus-visible {
+        background: theme.alpha($danger-color, 35%);
+        color: $light-text-color;
+    }
+}
+
+.tab:hover > .tab-close,
+.tab.active > .tab-close,
+.tab-close:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.tab.tab-ghost {
+    @include drop-ghost;
+
+    color: theme.alpha($light-text-color, 75%);
+    pointer-events: none;
+}
+
+.fill {
+    flex: 1;
+}

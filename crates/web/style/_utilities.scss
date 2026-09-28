@@ -1,0 +1,41 @@
+@use 'theme';
+@use 'variables' as *;
+@use 'mixins' as *;
+
+.offscreen {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+icon.primary {
+    --icon-color: #{$primary-color};
+}
+
+icon.success {
+    --icon-color: #{$success-color};
+}
+
+icon.danger {
+    --icon-color: #{$danger-color};
+}
+
+icon.warning {
+    --icon-color: #{$warning-color};
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+}

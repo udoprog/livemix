@@ -181,6 +181,8 @@ menu-group.segmented {
 
         @include control-min-width;
     }
+
+    @include segmented;
 }
 
 menu-item.menu-offer {

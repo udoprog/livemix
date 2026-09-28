@@ -21,22 +21,6 @@ icon {
     mask-repeat: no-repeat;
     mask-position: center;
 
-    &.primary {
-        --icon-color: #{$primary-color};
-    }
-
-    &.success {
-        --icon-color: #{$success-color};
-    }
-
-    &.danger {
-        --icon-color: #{$danger-color};
-    }
-
-    &.warning {
-        --icon-color: #{$warning-color};
-    }
-
     @each $name in icons.$names {
         @include icon($name);
     }

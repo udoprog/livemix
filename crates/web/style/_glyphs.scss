@@ -1,10 +1,5 @@
 @use 'variables' as *;
 
-:where(.btn, toggle) > icon {
-    flex: 0 0 auto;
-    height: 1em;
-}
-
 .menu-glyph,
 .menu-tap {
     flex: 0 0 auto;

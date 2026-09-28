@@ -1,0 +1,221 @@
+@use 'theme';
+@use 'variables' as *;
+@use 'mixins' as *;
+
+.inset {
+    @include inset;
+}
+
+.link {
+    text-decoration: none;
+    color: $link-color;
+    cursor: pointer;
+
+    &:hover {
+        color: $link-hover-color;
+    }
+}
+
+.segmented {
+    @include segmented;
+}
+
+.segmented-column {
+    @include segmented($vertical: true);
+}
+
+.phrase {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: $text-gap;
+    white-space: nowrap;
+    flex: 1;
+}
+
+.actions {
+    @include segmented;
+
+    align-items: center;
+    flex: 0 0 auto;
+}
+
+.btn {
+    @include center;
+    gap: $text-gap;
+
+    border-width: 0;
+    border-style: solid;
+    border-color: transparent;
+    border-radius: $border-radius;
+
+    text-align: center;
+    overflow: hidden;
+
+    font: inherit;
+
+    user-select: none;
+    text-wrap: nowrap;
+
+    min-height: 0;
+    padding: 0 $padding-lg;
+
+    @include control-height;
+
+    &.disabled {
+        opacity: 0.5;
+    }
+
+    &:not(.disabled) {
+        cursor: pointer;
+    }
+
+    @include pressable;
+
+    @include block-plain;
+    @include block-variants($hover: true);
+}
+
+:where(.btn, toggle) > icon {
+    flex: 0 0 auto;
+    height: 1em;
+}
+
+.btn:has(> icon):not(:has(> :not(icon))) {
+    padding: 0;
+
+    @include square-control;
+}
+
+.btn[aria-pressed='true'] {
+    @include lit;
+
+    icon,
+    .tap {
+        --icon-color: currentColor;
+    }
+}
+
+.btn:has(> .fill) {
+    justify-content: start;
+    text-align: start;
+}
+
+.swatch {
+    flex: 0 0 auto;
+    display: inline-block;
+    width: 0.85em;
+    height: 0.85em;
+    border-radius: 50%;
+    background: var(--port-color, #{$hint-color});
+
+    @include ring(theme.alpha($text-color, 25%));
+}
+
+.chip {
+    padding: $padding-sm $padding;
+    border: 0;
+    border-radius: $border-radius;
+    background: $sunken-color;
+    color: $text-color;
+    font: inherit;
+    font-size: $font-size-detail;
+    white-space: nowrap;
+    cursor: pointer;
+
+    @include ring($border-color);
+    @include pressable;
+
+    &:hover:not(:disabled) {
+        background: $hover-background-color;
+    }
+
+    &:disabled {
+        cursor: default;
+    }
+
+    &.selected {
+        background: theme.wash($primary-color, 22%, $sunken-color);
+        color: $light-text-color;
+
+        @include ring($primary-color);
+    }
+
+    &.bypassed {
+        opacity: 0.5;
+    }
+}
+
+.empty-note {
+    grid-column: 1 / -1;
+    margin: 0;
+
+    @include empty-note;
+}
+
+.empty-page {
+    @include empty-page;
+}
+
+.section-label {
+    @include section-label;
+}
+
+.btn.soft-field,
+.input-text.soft-field {
+    @include soft-field;
+}
+
+.btn.quiet,
+toggle.quiet {
+    @include quiet-press;
+}
+
+.status-label {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    padding: $padding-xs $padding;
+    border-radius: $border-radius;
+    background: $sunken-color;
+    color: $hint-color;
+    font-size: $font-size-detail;
+    font-weight: 600;
+
+    &.success {
+        color: $success-color;
+    }
+
+    &.warning {
+        color: $warning-color;
+    }
+
+    &.danger {
+        color: $danger-color;
+    }
+}
+
+.text {
+    @include color-variants();
+}
+
+.clickable {
+    cursor: pointer;
+}
+
+.joined > .input-text,
+.joined > .btn {
+    @include soft-field;
+}
+
+.banner {
+    font-size: $text-lg;
+    font-weight: bold;
+    text-align: center;
+}
+
+.banner-warning {
+    font-size: $text-base;
+    text-align: left;
+    color: $warning-color;
+}

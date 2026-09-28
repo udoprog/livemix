@@ -39,7 +39,3 @@ column.center {
 row.wrap {
     flex-wrap: wrap;
 }
-
-.inset {
-    @include inset;
-}

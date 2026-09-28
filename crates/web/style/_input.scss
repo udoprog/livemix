@@ -394,16 +394,6 @@ input[type='range']::-moz-range-thumb {
 
     > :is(.btn, .input-text) {
         @include soft-field;
-
-        border-radius: 0;
-    }
-
-    > :is(.btn, .input-text):first-child {
-        border-radius: $border-radius-lg 0 0 $border-radius-lg;
-    }
-
-    > :is(.btn, .input-text):last-child {
-        border-radius: 0 $border-radius-lg $border-radius-lg 0;
     }
 
     > .btn {

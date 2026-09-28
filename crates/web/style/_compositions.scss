@@ -1,0 +1,33 @@
+@use 'theme';
+@use 'variables' as *;
+@use 'mixins' as *;
+
+.joined {
+    gap: $padding-xs;
+
+    > .input-text {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    @include segmented;
+}
+
+.entity-row.joined-row {
+    @include segmented;
+}
+
+.form-field > .segmented:not(.format):not(.segmented-table),
+.form > .segmented.form-wide {
+    > :is(.btn, .input-text) {
+        border-radius: 0;
+    }
+
+    > :is(.btn, .input-text):first-child {
+        border-radius: $border-radius-lg 0 0 $border-radius-lg;
+    }
+
+    > :is(.btn, .input-text):last-child {
+        border-radius: 0 $border-radius-lg $border-radius-lg 0;
+    }
+}
