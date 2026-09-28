@@ -3110,8 +3110,8 @@ mod tests {
         Ok(())
     }
 
-    /// **A take that does not fit where the lane is heard is refused, and
-    /// folded once it is told to fold.**
+    /// **A take that does not fit where the lane is heard is refused while the
+    /// lane is set not to fold, and folded once it is told to fold.**
     #[tokio::test]
     async fn a_take_wider_than_its_lane_is_refused_until_it_is_folded() -> anyhow::Result<()> {
         let rig = Rig::new()?;
@@ -3128,6 +3128,10 @@ mod tests {
 
         rig.rolling(false, false);
         rig.store.work().await?;
+
+        rig.shared
+            .shared()
+            .set_track_fold(track_id, api::Fold::Refuse);
 
         rig.shared.exchange().provision(
             track_id,

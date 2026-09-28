@@ -279,6 +279,8 @@ pub async fn track_audio_layout_is_changeable_and_survives_reload(
     Ok(())
 }
 
+/// **A lane fits a mismatch until told not to, and only then warns that it
+/// records nothing and greys its arm.**
 #[tracing::instrument(skip_all)]
 pub async fn one_mismatch_policy_follows_takes_taps_and_feeds(
     driver: &mut TestDriver,
@@ -286,14 +288,27 @@ pub async fn one_mismatch_policy_follows_takes_taps_and_feeds(
 ) -> Result<()> {
     const POLICY: &str = "[data-test='track-mismatch-policy']";
     const ACTIVE: &str = "[data-test='track-mismatch-policy'] .active";
+    const SILENT: &str = "[data-test='lane-silent']";
+    const ARM_DEAF: &str = "[data-test='arm'][aria-disabled='true']";
     import_take(driver, session).await?;
     set_kind(driver, "mono", "Mono").await?;
     let head = driver.find_one_by(LANE_HEAD).await?;
     open_lane_settings(driver, &head).await?;
     driver.wait_count(POLICY, 2).await?;
     driver
+        .wait_texts(ACTIVE, ["Spread across", "Sum down"])
+        .await?;
+    driver.wait_count("[data-test='arm']", 1).await?;
+    driver.wait_count(SILENT, 0).await?;
+    driver.wait_count(ARM_DEAF, 0).await?;
+    driver
+        .press_key_on("[data-test='feed-refuse']", "Enter")
+        .await?;
+    driver
         .wait_texts(ACTIVE, ["Don't record", "Don't play"])
         .await?;
+    driver.wait_count(SILENT, 1).await?;
+    driver.wait_count(ARM_DEAF, 1).await?;
     driver
         .wait_texts("[data-test='tap-fold']", ["Spread across"])
         .await?;

@@ -3338,7 +3338,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 audio_layout: api::TrackAudioLayout::MISSING,
                 channels: ChannelMap::AUTO,
                 feed,
-                fold: api::Fold::Refuse,
+                fold: api::Fold::default(),
                 capture: api::TrackCapture::Both,
                 armed: false,
                 gain: 1.0,
@@ -3590,7 +3590,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 audio_layout: api::TrackAudioLayout::MISSING,
                 channels: ChannelMap::AUTO,
                 feed,
-                fold: api::Fold::Refuse,
+                fold: api::Fold::default(),
                 capture: api::TrackCapture::Both,
                 armed: false,
                 gain: 1.0,
@@ -7079,6 +7079,72 @@ mod tests {
             q.next::<String>()?.as_deref(),
             Some("1"),
             "the playback tap reads what the record tap already held"
+        );
+
+        Ok(())
+    }
+
+    /// **A lane stored as refusing a channel mismatch fits it after the
+    /// upgrade, once.** Refusing was only ever the default, never a choice, so
+    /// every lane and every saved project's lane moves; a refusal chosen after
+    /// the migration ran is left alone.
+    #[tokio::test]
+    async fn stored_refusals_fit_once() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+        drop(Db::open(&path)?);
+
+        {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            c.execute(
+                r#"
+                DELETE FROM migrations WHERE id = '2026-09-28-01-fit-by-default.sql';
+                INSERT INTO ports (id, direction) VALUES (1, 0);
+                INSERT INTO tracks (id, kind, port_id) VALUES (10, 0, 1), (11, 0, 1), (12, 0, 1);
+                INSERT INTO track_config (track_id, key, value) VALUES
+                    (10, 'fold', '0'), (11, 'fold', '1'), (12, 'capture', '0');
+                INSERT INTO projects (id) VALUES (5);
+                INSERT INTO project_track_config (project_id, track_id, key, value) VALUES
+                    (5, 10, 'fold', '0'), (5, 12, 'capture', '0');
+            "#,
+            )?;
+        }
+
+        drop(Db::open(&path)?);
+        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+
+        let rows = |sql: &str| -> Result<Vec<(i64, String, String)>> {
+            let mut q = c.prepare(sql)?;
+            let mut rows = Vec::new();
+            while let Some(row) = q.next::<(i64, String, String)>()? {
+                rows.push(row);
+            }
+            Ok(rows)
+        };
+
+        let tracks = "SELECT track_id, key, value FROM track_config ORDER BY 1, 2";
+        let projects = "SELECT track_id, key, value FROM project_track_config ORDER BY 1, 2";
+        let row = |id: i64, key: &str, value: &str| (id, key.to_owned(), value.to_owned());
+
+        assert_eq!(
+            rows(tracks)?,
+            [
+                row(10, "fold", "1"),
+                row(11, "fold", "1"),
+                row(12, "capture", "0")
+            ]
+        );
+        assert_eq!(
+            rows(projects)?,
+            [row(10, "fold", "1"), row(12, "capture", "0")]
+        );
+
+        c.execute("UPDATE track_config SET value = '0' WHERE track_id = 10 AND key = 'fold'")?;
+        do_migrations(&c)?;
+        assert_eq!(
+            rows(tracks)?[0],
+            row(10, "fold", "0"),
+            "a refusal chosen after the upgrade stays"
         );
 
         Ok(())

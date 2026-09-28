@@ -2966,12 +2966,13 @@ impl ::sqll::BindValue for Insertion {
 }
 
 /// What a lane does with a take that does not fit where the lane feeds.
+/// Summing down or spreading across is the default; refusing is an opt-out.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Fold {
     #[musli(Text, name = "refuse")]
-    #[default]
     Refuse,
     #[musli(Text, name = "natural")]
+    #[default]
     Natural,
 }
 
@@ -2986,13 +2987,13 @@ impl Fold {
         }
     }
 
-    /// And back. Anything else — the sentinel, and any future or corrupt
-    /// discriminant — is the refusal, which is the safe answer.
+    /// And back. Anything but an explicit refusal, a future or corrupt
+    /// discriminant included, is the default.
     #[inline]
     pub const fn from_stored(value: i64) -> Self {
         match value {
-            1 => Fold::Natural,
-            _ => Fold::Refuse,
+            0 => Fold::Refuse,
+            _ => Fold::Natural,
         }
     }
 }
@@ -5576,6 +5577,21 @@ mod tests {
                 "{:?} is not distinguishable from an earlier point",
                 Insertion::ALL[index]
             );
+        }
+    }
+
+    /// **A lane fits a channel mismatch unless told not to**, and a missing,
+    /// future or corrupt stored value reads as that same default.
+    #[test]
+    fn a_fold_defaults_to_fitting_and_only_an_explicit_refusal_refuses() {
+        use crate::Fold;
+
+        assert_eq!(Fold::default(), Fold::Natural);
+        for fold in [Fold::Refuse, Fold::Natural] {
+            assert_eq!(Fold::from_stored(fold.to_stored()), fold);
+        }
+        for stored in [-1, 2, i64::MAX] {
+            assert_eq!(Fold::from_stored(stored), Fold::default(), "{stored}");
         }
     }
 
