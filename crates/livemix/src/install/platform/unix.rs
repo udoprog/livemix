@@ -9,6 +9,8 @@ use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
 use autostart::desktop;
+use tokio_dbus::{ObjectPath, Signature};
+use tokio_dbus_runtime::{Arguments, Connection};
 
 use crate::install::{APP_ID, Report};
 
@@ -72,6 +74,11 @@ const EXTENSION: &[(&str, &str)] = &[
 /// What Plasma knows the widget by, which is also the directory it lives in.
 const APPLET_ID: &str = "se.tedro.livemix";
 
+/// Where Plasma's system tray listens for widgets being installed, updated and
+/// removed, which is what KPackage announces when it installs one itself.
+const PACKAGE_PATH: &ObjectPath = ObjectPath::new_const(b"/KPackage/Plasma/Applet");
+const PACKAGE_INTERFACE: &str = "org.kde.plasma.kpackage";
+
 /// The Plasma widget, as the files it is made of. The level icons are the
 /// extension's own, so the two indicators cannot drift apart.
 const APPLET: &[(&str, &str)] = &[
@@ -121,6 +128,8 @@ pub(crate) async fn install() -> Result<Report> {
         write(&extension.join(name), body.as_bytes())?;
     }
 
+    let applet_change = applet_change(&applet);
+
     for (name, body) in APPLET {
         write(&applet.join(name), body.as_bytes())?;
     }
@@ -144,12 +153,13 @@ pub(crate) async fn install() -> Result<Report> {
         Enabling::Refused(note) => notes.push(note),
     }
 
+    let announced = match applet_change {
+        Some(change) => announce_applet(change.member()).await,
+        None => true,
+    };
+
     if is_plasma() {
-        notes.push(String::from(
-            "Installed the Plasma widget. It shows in the system tray while livemix \
-             runs; if it does not, restart Plasma with \
-             `systemctl --user restart plasma-plasmashell`",
-        ));
+        notes.extend(applet_note(applet_change, announced));
     }
 
     Ok(Report { paths, notes })
@@ -193,9 +203,87 @@ pub(crate) async fn uninstall() -> Result<Report> {
         }
     }
 
+    if paths.contains(&applet_path(&data)) {
+        announce_applet("packageUninstalled").await;
+    }
+
     let notes = reloaded().await.into_iter().collect();
 
     Ok(Report { paths, notes })
+}
+
+/// What writing the widget does to the copy already installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AppletChange {
+    Installed,
+    Updated,
+}
+
+impl AppletChange {
+    /// The signal KPackage sends for it.
+    fn member(self) -> &'static str {
+        match self {
+            AppletChange::Installed => "packageInstalled",
+            AppletChange::Updated => "packageUpdated",
+        }
+    }
+}
+
+/// How the widget at `dir` differs from the one about to be written, or `None`
+/// when it is already that one.
+fn applet_change(dir: &Path) -> Option<AppletChange> {
+    if !dir.join("metadata.json").is_file() {
+        return Some(AppletChange::Installed);
+    }
+
+    let current = APPLET.iter().all(|(name, body)| {
+        fs::read(dir.join(name)).is_ok_and(|on_disk| on_disk == body.as_bytes())
+    });
+
+    (!current).then_some(AppletChange::Updated)
+}
+
+/// Tell a running Plasma that the widget changed, the way KPackage does, so
+/// its system tray takes it up without a new login. Answers whether the
+/// session bus took the signal.
+async fn announce_applet(member: &str) -> bool {
+    let result = async {
+        let mut conn = Connection::session_bus().await?;
+        let mut arguments = Arguments::new_const(Signature::new_const(b"s"));
+        arguments.store(APPLET_ID);
+        conn.emit(PACKAGE_PATH, PACKAGE_INTERFACE, member, &arguments)?;
+        conn.flush().await
+    };
+
+    match result.await {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::debug!("Could not tell Plasma about the widget ({error})");
+            false
+        }
+    }
+}
+
+/// What to say about the widget once it has been written and announced.
+fn applet_note(change: Option<AppletChange>, announced: bool) -> Option<String> {
+    const RESTART: &str = "`systemctl --user restart plasma-plasmashell`";
+
+    let note = match (change, announced) {
+        (None, _) => return None,
+        (Some(AppletChange::Installed), true) => String::from(
+            "Installed the Plasma widget. It shows in the system tray while livemix runs",
+        ),
+        (Some(AppletChange::Updated), true) => format!(
+            "Updated the Plasma widget. If the system tray still shows the previous one, \
+             restart Plasma with {RESTART}"
+        ),
+        (Some(_), false) => format!(
+            "Installed the Plasma widget, but could not tell Plasma about it. Restart \
+             Plasma with {RESTART} to show it in the system tray"
+        ),
+    };
+
+    Some(note)
 }
 
 /// Tell the session bus about what was just written or removed, answering with
@@ -472,9 +560,10 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        APP_ID, APPLET, APPLET_ID, EXTENSION, EXTENSION_UUID, applet_path, desktop_entry,
-        entry_path, extension_path, format_list, icon_path, legacy_entry_path, parse_list,
-        service_exec, service_file, service_path, with_extension,
+        APP_ID, APPLET, APPLET_ID, AppletChange, EXTENSION, EXTENSION_UUID, applet_change,
+        applet_note, applet_path, desktop_entry, entry_path, extension_path, format_list,
+        icon_path, legacy_entry_path, parse_list, service_exec, service_file, service_path,
+        with_extension,
     };
 
     fn list(uuids: &[&str]) -> Vec<String> {
@@ -640,5 +729,41 @@ mod tests {
         }
 
         assert!(APPLET.iter().all(|(_, body)| !body.is_empty()));
+    }
+
+    /// **A first install is announced as one, a changed widget as an update,
+    /// and rewriting the same widget as nothing**, so Plasma is only asked to
+    /// reload what actually moved and only an update mentions a restart.
+    #[test]
+    fn writing_the_widget_is_announced_by_what_it_changed() {
+        let dir = std::env::temp_dir().join(format!("livemix-applet-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(applet_change(&dir), Some(AppletChange::Installed));
+
+        for (name, body) in APPLET {
+            super::write(&dir.join(name), body.as_bytes()).unwrap();
+        }
+
+        assert_eq!(applet_change(&dir), None);
+
+        std::fs::write(dir.join("contents/ui/main.qml"), "Item {}").unwrap();
+        assert_eq!(applet_change(&dir), Some(AppletChange::Updated));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let installed = applet_note(Some(AppletChange::Installed), true).unwrap();
+        assert!(!installed.contains("restart"), "{installed}");
+        assert!(
+            applet_note(Some(AppletChange::Updated), true)
+                .unwrap()
+                .contains("restart")
+        );
+        assert!(
+            applet_note(Some(AppletChange::Installed), false)
+                .unwrap()
+                .contains("restart")
+        );
+        assert_eq!(applet_note(None, true), None);
     }
 }

@@ -18,6 +18,12 @@ impl Status {
         }
     }
 
+    /// The share of a cycle the worst one took, or `None` before anything was
+    /// measured.
+    pub fn load_share(&self) -> Option<f64> {
+        self.load.map(Load::share)
+    }
+
     /// One line saying what the DSP is spending of the time it is given.
     pub fn summary(&self) -> String {
         match self.load {

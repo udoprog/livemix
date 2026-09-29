@@ -352,7 +352,9 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
         return app.run().await;
     }
 
-    let mut systray = Systray::new(&url).with_icons(livemix::tray_icons::icons());
+    let mut systray = Systray::new(&url)
+        .with_icons(livemix::tray_icons::icons())
+        .with_volume_limit(api::fader::SLIDER_MAX);
 
     if let Some(logs) = &logs {
         systray = systray.with_logs(logs);

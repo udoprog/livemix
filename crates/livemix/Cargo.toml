@@ -95,6 +95,9 @@ required-features = ["bench"]
 pod = { path = "../pod" }
 protocol = { path = "../protocol" }
 client = { path = "../client" }
+# `--install` tells Plasma about the widget it wrote, over the session bus.
+tokio-dbus = "0.2.1"
+tokio-dbus-runtime = "0.2.1"
 
 # The Win32 surface the WASAPI backend and the doorbell beside it are written
 # against. `windows-sys` rather than `windows`: everything reached for here is a

@@ -96,6 +96,7 @@ impl Systray {
                 url: url.into(),
                 icons: Icons::new(),
                 logs: None,
+                volume_limit: 1.0,
             },
         }
     }
@@ -110,6 +111,13 @@ impl Systray {
     /// it in the desktop's file browser.
     pub fn with_logs(mut self, logs: impl Into<PathBuf>) -> Self {
         self.config.logs = Some(logs.into());
+        self
+    }
+
+    /// How far past unity a [`Control::volume`] goes, where `1.0` is unity and
+    /// the default. Panels draw their sliders up to it.
+    pub fn with_volume_limit(mut self, limit: f64) -> Self {
+        self.config.volume_limit = limit.max(1.0);
         self
     }
 
@@ -329,6 +337,7 @@ pub(crate) struct Config {
     pub(crate) url: String,
     pub(crate) icons: Icons,
     pub(crate) logs: Option<PathBuf>,
+    pub(crate) volume_limit: f64,
 }
 
 #[cfg(test)]
@@ -354,6 +363,7 @@ mod tests {
                 url: String::from("http://localhost:8140"),
                 icons: Icons::new(),
                 logs: None,
+                volume_limit: 1.0,
             },
             shutdown: shutdown.clone(),
             commands,

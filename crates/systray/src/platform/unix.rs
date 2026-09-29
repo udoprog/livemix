@@ -446,7 +446,8 @@ impl<'a> Item<'a> {
             return;
         };
 
-        let volume = (control.volume + f64::from(delta) * SCROLL_STEP).clamp(0.0, 1.0);
+        let limit = self.tray.config.volume_limit;
+        let volume = (control.volume + f64::from(delta) * SCROLL_STEP).clamp(0.0, limit);
 
         if volume != control.volume {
             self.tray.command(Command::SetVolume {
@@ -466,6 +467,10 @@ impl<'a> Item<'a> {
             self.pending.push(Emit::NewIcon);
             self.pending.push(Emit::NewStatus);
             properties.push(tray::Property::Level);
+        }
+
+        if previous.load_share() != self.status.load_share() {
+            properties.push(tray::Property::Load);
         }
 
         let mut updated = Vec::new();
@@ -759,6 +764,14 @@ impl TrayServer for Item<'_> {
         Ok(self.status.glitches_text())
     }
 
+    async fn load(&mut self) -> Result<f64> {
+        Ok(self.status.load_share().unwrap_or(-1.0))
+    }
+
+    async fn volume_limit(&mut self) -> Result<f64> {
+        Ok(self.tray.config.volume_limit)
+    }
+
     async fn controls(&mut self) -> Result<Vec<(String, String, f64, bool)>> {
         Ok(self
             .controls
@@ -787,7 +800,7 @@ impl TrayServer for Item<'_> {
     async fn set_volume(&mut self, id: String, volume: f64) -> Result<()> {
         self.tray.command(Command::SetVolume {
             id,
-            volume: volume.clamp(0.0, 1.0),
+            volume: volume.clamp(0.0, self.tray.config.volume_limit),
         });
 
         Ok(())
@@ -1103,6 +1116,7 @@ mod tests {
                 url: String::from("http://localhost:8140"),
                 icons: Icons::new(),
                 logs: None,
+                volume_limit: 1.2,
             },
             shutdown: Arc::new(watch::Sender::new(None)),
             commands,
@@ -1500,6 +1514,66 @@ mod tests {
         assert!(!item.gone(":1.12"));
         assert!(item.gone(":1.11"));
         assert!(item.panels.is_empty());
+    }
+
+    /// **A control reaches past unity**, up to the limit it was configured
+    /// with and no further, whether moved by a panel or the wheel.
+    #[tokio::test]
+    async fn a_control_goes_past_unity_up_to_the_limit() {
+        let (tray, mut commands) = tray();
+        let mut item = Item::new(
+            &tray,
+            Status::default(),
+            vec![Control {
+                id: String::from("bus:1"),
+                name: String::from("Music"),
+                volume: 1.18,
+                mute: false,
+            }],
+            Vec::new(),
+        );
+
+        assert_eq!(TrayServer::volume_limit(&mut item).await.ok(), Some(1.2));
+
+        item.nudge(1);
+        TrayServer::set_volume(&mut item, String::from("bus:1"), 1.1)
+            .await
+            .ok();
+        TrayServer::set_volume(&mut item, String::from("bus:1"), 5.0)
+            .await
+            .ok();
+
+        let volumes = std::iter::from_fn(|| commands.try_recv().ok())
+            .map(|command| match command {
+                Command::SetVolume { volume, .. } => volume,
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(volumes, [1.2, 1.1, 1.2]);
+    }
+
+    /// The load a panel plots is announced whenever it moves, and reads as
+    /// negative before anything was measured.
+    #[tokio::test]
+    async fn the_load_is_served_as_a_share_of_a_cycle() {
+        let (tray, _) = tray();
+        let mut item = Item::new(&tray, Status::default(), Vec::new(), Vec::new());
+
+        assert_eq!(TrayServer::load(&mut item).await.ok(), Some(-1.0));
+
+        let graph = crate::Graph::new(480, 48000);
+        item.set_status(Status {
+            graph,
+            load: graph.and_then(|graph| crate::Load::new(graph, 100, 5_000_000)),
+            glitches: 0,
+        });
+
+        assert!(item.pending.iter().any(|emit| matches!(
+            emit,
+            Emit::Properties(properties) if properties.contains(&tray::Property::Load)
+        )));
+        assert_eq!(TrayServer::load(&mut item).await.ok(), Some(0.5));
     }
 
     /// Each control is a reading and a mute check, and checking it asks for

@@ -42,7 +42,9 @@ const IFACE = `
     <property name="Summary" type="s" access="read"/>
     <property name="Graph" type="s" access="read"/>
     <property name="Glitches" type="s" access="read"/>
+    <property name="Load" type="d" access="read"/>
     <property name="Controls" type="a(ssdb)" access="read"/>
+    <property name="VolumeLimit" type="d" access="read"/>
     <property name="Devices" type="a(ssb)" access="read"/>
     <property name="Logs" type="b" access="read"/>
     <method name="Open"/>
@@ -82,8 +84,10 @@ const LEVELS = ['unknown', 'clear', 'tight', 'over'];
  * It asks for little more than its knob, and the menu is only as wide as its
  * widest row, so `livemix-control-slider` gives it a minimum width.
  *
- * **What the slider carries is a fraction of the fader's travel, not a gain.**
- * The taper is livemix's own (`api::fader`), so the conversion is livemix's too;
+ * **What the slider carries is a fader position, not a gain**: `1` is unity and
+ * the slider runs on past it to `VolumeLimit`, marked as overdrive the way the
+ * system volume marks amplification. The taper is livemix's own (`api::fader`),
+ * so the conversion is livemix's too;
  * this file has no opinion about decibels and must not acquire one, or the panel
  * and the mixing surface would put the same channel in two places.
  *
@@ -145,6 +149,8 @@ class ControlItem extends PopupMenu.PopupBaseMenuItem {
         this._label.text = control.name;
 
         this._writing = true;
+        this._slider.maximum_value = Math.max(1, control.limit);
+        this._slider.overdrive_start = 1;
         this._slider.value = control.volume;
         this._writing = false;
 
@@ -472,8 +478,9 @@ export default class LivemixExtension extends Extension {
 
         /* `a(ssdb)` arrives as an array of arrays, positionally. Named here
          * once so nothing below is reading `control[2]` and hoping. */
+        const limit = this._proxy.VolumeLimit ?? 1;
         const controls = (this._proxy.Controls ?? []).map(
-            ([id, name, volume, mute]) => ({id, name, volume, mute}));
+            ([id, name, volume, mute]) => ({id, name, volume, mute, limit}));
 
         this._indicator.setControls(controls, {
             onVolume: (id, volume) => this._proxy?.SetVolumeRemote(id, volume, report),

@@ -6,6 +6,8 @@
 pub struct Control {
     pub id: String,
     pub name: String,
+    /// Where the fader sits, where `1.0` is unity; see
+    /// [`Systray::with_volume_limit`][crate::Systray::with_volume_limit].
     pub volume: f64,
     pub mute: bool,
 }

@@ -92,22 +92,25 @@ pub fn from_gain(gain: f32, steps: &[Step]) -> u32 {
     last.knob.start + ((last.knob.end - last.knob.start) as f32 * t).round() as u32
 }
 
-/// A fader position as the fraction of its travel a desktop slider is, in
-/// `0.0..=1.0`.
+/// The top of a desktop slider. `1.0` is unity, the way a desktop reads "100%",
+/// and the slider goes past it as far as the fader's travel goes past unity.
+pub const SLIDER_MAX: f64 = FADER_MAX as f64 / FADER_UNITY as f64;
+
+/// A fader position as a desktop slider holds it, in `0.0..=SLIDER_MAX`.
 pub fn gain_to_slider(gain: f32) -> f64 {
-    f64::from(from_gain(gain, FADER_STEPS).min(FADER_MAX)) / f64::from(FADER_MAX)
+    f64::from(from_gain(gain, FADER_STEPS).min(FADER_MAX)) / f64::from(FADER_UNITY)
 }
 
 /// And back: what a slider dragged to `position` asks the fader to be.
 pub fn slider_to_gain(position: f64) -> f32 {
-    let knob = (position.clamp(0.0, 1.0) * f64::from(FADER_MAX)).round() as u32;
+    let knob = (position.clamp(0.0, SLIDER_MAX) * f64::from(FADER_UNITY)).round() as u32;
     to_gain(knob, FADER_STEPS)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        FADER_MAX, FADER_SILENCE_DB, FADER_STEPS, FADER_UNITY, gain_to_slider, slider_to_gain,
+        FADER_MAX, FADER_SILENCE_DB, FADER_STEPS, SLIDER_MAX, gain_to_slider, slider_to_gain,
         to_gain,
     };
 
@@ -139,11 +142,13 @@ mod tests {
     #[test]
     fn a_slider_agrees_with_the_fader_at_the_places_that_are_named() {
         assert_eq!(slider_to_gain(0.0), 0.0);
+        assert!(close(slider_to_gain(1.0), 1.0));
+        assert_eq!(gain_to_slider(1.0), 1.0);
         assert!(close(
-            slider_to_gain(f64::from(FADER_UNITY) / f64::from(FADER_MAX)),
-            1.0
+            slider_to_gain(SLIDER_MAX),
+            to_gain(FADER_MAX, FADER_STEPS)
         ));
-        assert!(close(slider_to_gain(1.0), to_gain(FADER_MAX, FADER_STEPS)));
+        assert_eq!(gain_to_slider(to_gain(FADER_MAX, FADER_STEPS)), SLIDER_MAX);
     }
 
     /// **A round trip lands where it started.** This is the whole reason the
@@ -151,7 +156,7 @@ mod tests {
     /// the channel is a volume slider that drifts every time it is looked at.
     #[test]
     fn a_slider_position_survives_the_round_trip() {
-        for step in 0..=20 {
+        for step in 0..=24 {
             let position = f64::from(step) / 20.0;
             let gain = slider_to_gain(position);
 
@@ -168,7 +173,7 @@ mod tests {
     #[test]
     fn a_position_past_either_end_is_the_end() {
         assert_eq!(slider_to_gain(-1.0), slider_to_gain(0.0));
-        assert_eq!(slider_to_gain(2.0), slider_to_gain(1.0));
+        assert_eq!(slider_to_gain(2.0), slider_to_gain(SLIDER_MAX));
         assert_eq!(gain_to_slider(0.0), 0.0);
     }
 }
