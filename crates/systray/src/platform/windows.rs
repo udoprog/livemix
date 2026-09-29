@@ -19,15 +19,17 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, HICON, HMENU,
-    ICONINFO, InSendMessage, InsertMenuItemW, MENUINFO, MENUITEMINFOW, MFT_SEPARATOR, MFT_STRING,
-    MIIM_FTYPE, MIIM_STRING, MIM_APPLYTOSUBMENUS, MIM_STYLE, MNS_NOTIFYBYPOS, MSG, PostMessageW,
-    RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetMenuInfo, TrackPopupMenu,
-    TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_MENUCOMMAND, WM_NULL, WM_RBUTTONUP,
-    WNDCLASSW, WS_DISABLED,
+    ICONINFO, InSendMessage, InsertMenuItemW, MENUINFO, MENUITEMINFOW, MFS_CHECKED, MFS_DISABLED,
+    MFS_UNCHECKED, MFT_SEPARATOR, MFT_STRING, MIIM_FTYPE, MIIM_STATE, MIIM_STRING,
+    MIM_APPLYTOSUBMENUS, MIM_STYLE, MNS_NOTIFYBYPOS, MSG, PostMessageW, RegisterClassW,
+    RegisterWindowMessageW, SetForegroundWindow, SetMenuInfo, TrackPopupMenu, TranslateMessage,
+    WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_MENUCOMMAND, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+    WS_DISABLED,
 };
 
+use super::windows_menu::{self, Action, Line};
 use crate::status::Level;
-use crate::{Control, Device, Pixmap, Status, Tray};
+use crate::{Command, Control, Device, Pixmap, Status, Tray};
 
 /// The message the shell posts to say something happened to the icon.
 const TRAY_MESSAGE: u32 = WM_APP + 1;
@@ -169,9 +171,11 @@ fn icon(pixmap: &Pixmap) -> AnyResult<Icon> {
 
     let out = unsafe { std::slice::from_raw_parts_mut(bits.cast::<u8>(), pixels * 4) };
 
-    for (to, from) in out.chunks_exact_mut(4).zip(pixmap.data.chunks_exact(4)) {
-        let [a, r, g, b] = [from[0], from[1], from[2], from[3]];
-        to.copy_from_slice(&[b, g, r, a]);
+    let (out, _) = out.as_chunks_mut::<4>();
+    let (data, _) = pixmap.data.as_chunks::<4>();
+
+    for (to, &[a, r, g, b]) in out.iter_mut().zip(data) {
+        *to = [b, g, r, a];
     }
 
     let mask = unsafe { CreateBitmap(width, height, 1, 1, ptr::null()) };
@@ -270,20 +274,20 @@ fn show(menu: HMENU, window: HWND) {
 /// A popup menu, destroyed when it goes.
 struct Menu {
     handle: HMENU,
-    actions: Vec<Option<Action>>,
+    lines: Vec<Line>,
 }
 
 impl Menu {
-    fn new(logs: bool) -> AnyResult<Self> {
+    fn new(logs: bool, devices: &[Device]) -> AnyResult<Self> {
         let handle = unsafe { CreatePopupMenu() };
 
         if handle.is_null() {
             return Err(io::Error::last_os_error()).context("making the tray menu");
         }
 
-        let mut menu = Self {
+        let menu = Self {
             handle,
-            actions: Vec::new(),
+            lines: windows_menu::lines(logs, devices),
         };
 
         let info = MENUINFO {
@@ -300,60 +304,56 @@ impl Menu {
             return Err(io::Error::last_os_error()).context("styling the tray menu");
         }
 
-        menu.string("Open livemix", Action::Open)?;
-        menu.separator()?;
-
-        if logs {
-            menu.string("Open log folder", Action::Logs)?;
-            menu.separator()?;
+        for (at, line) in menu.lines.iter().enumerate() {
+            insert(menu.handle, at, line)?;
         }
 
-        menu.string("Restart", Action::Restart)?;
-        menu.string("Quit", Action::Quit)?;
         Ok(menu)
     }
 
-    /// What the line at `at` does, or `None` for a separator or a position the
-    /// shell named that this menu does not have.
-    fn action_at(&self, at: usize) -> Option<Action> {
-        *self.actions.get(at)?
+    /// What the line at `at` does, or `None` for a line which does nothing or a
+    /// position the shell named that this menu does not have.
+    fn action_at(&self, at: usize) -> Option<&Action> {
+        windows_menu::action_at(&self.lines, at)
     }
+}
 
-    /// One item somebody can press, appended at the end.
-    fn string(&mut self, text: &str, action: Action) -> AnyResult<()> {
-        let at = self.actions.len();
-        let text = wide(text);
+/// Put one line into `menu` at position `at`.
+fn insert(menu: HMENU, at: usize, line: &Line) -> AnyResult<()> {
+    let mut item: MENUITEMINFOW = unsafe { std::mem::zeroed() };
+    item.cbSize = size_of::<MENUITEMINFOW>() as u32;
 
-        let mut item: MENUITEMINFOW = unsafe { std::mem::zeroed() };
-        item.cbSize = size_of::<MENUITEMINFOW>() as u32;
-        item.fMask = MIIM_FTYPE | MIIM_STRING;
+    let text = match line {
+        Line::Separator => {
+            item.fMask = MIIM_FTYPE;
+            item.fType = MFT_SEPARATOR;
+            None
+        }
+        Line::Heading(text) => {
+            item.fState = MFS_DISABLED;
+            Some(wide(text))
+        }
+        Line::Item { text, checked, .. } => {
+            item.fState = match checked {
+                Some(true) => MFS_CHECKED,
+                Some(false) | None => MFS_UNCHECKED,
+            };
+
+            Some(wide(text))
+        }
+    };
+
+    if let Some(text) = &text {
+        item.fMask = MIIM_FTYPE | MIIM_STRING | MIIM_STATE;
         item.fType = MFT_STRING;
         item.dwTypeData = text.as_ptr() as *mut u16;
-
-        if unsafe { InsertMenuItemW(self.handle, at as u32, 1, &item) } == 0 {
-            return Err(io::Error::last_os_error()).context("adding a menu item");
-        }
-
-        self.actions.push(Some(action));
-        Ok(())
     }
 
-    /// A line between two groups of them.
-    fn separator(&mut self) -> AnyResult<()> {
-        let at = self.actions.len();
-
-        let mut item: MENUITEMINFOW = unsafe { std::mem::zeroed() };
-        item.cbSize = size_of::<MENUITEMINFOW>() as u32;
-        item.fMask = MIIM_FTYPE;
-        item.fType = MFT_SEPARATOR;
-
-        if unsafe { InsertMenuItemW(self.handle, at as u32, 1, &item) } == 0 {
-            return Err(io::Error::last_os_error()).context("adding a menu separator");
-        }
-
-        self.actions.push(None);
-        Ok(())
+    if unsafe { InsertMenuItemW(menu, at as u32, 1, &item) } == 0 {
+        return Err(io::Error::last_os_error()).context("adding a menu item");
     }
+
+    Ok(())
 }
 
 impl Drop for Menu {
@@ -362,15 +362,6 @@ impl Drop for Menu {
             DestroyMenu(self.handle);
         }
     }
-}
-
-/// What the user pressed, on its way back to the async side.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Action {
-    Open,
-    Logs,
-    Restart,
-    Quit,
 }
 
 /// Everything the thread needs, owned rather than borrowed.
@@ -404,6 +395,7 @@ fn serve(
     owned: Owned,
     first: Status,
     statuses: std::sync::mpsc::Receiver<Status>,
+    mut devices: watch::Receiver<Vec<Device>>,
     actions: tokio::sync::mpsc::Sender<Action>,
     ready: tokio::sync::oneshot::Sender<isize>,
 ) -> AnyResult<()> {
@@ -424,7 +416,8 @@ fn serve(
         return Err(io::Error::last_os_error()).context("adding the tray icon");
     }
 
-    let menu = Menu::new(owned.logs)?;
+    let shown = devices.borrow_and_update().clone();
+    let mut menu = Menu::new(owned.logs, &shown)?;
 
     tracing::debug!("Tray icon added");
 
@@ -457,16 +450,27 @@ fn serve(
             let pressed = match said {
                 WM_LBUTTONUP => Some(Action::Open),
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
+                    if devices.has_changed().unwrap_or(false) {
+                        let shown = devices.borrow_and_update().clone();
+
+                        match Menu::new(owned.logs, &shown) {
+                            Ok(fresh) => menu = fresh,
+                            Err(error) => {
+                                tracing::warn!("Could not rebuild the tray menu: {error:#}");
+                            }
+                        }
+                    }
+
                     show(menu.handle, window.0);
                     None
                 }
                 _ => None,
             };
 
-            if let Some(pressed) = pressed {
-                if actions.try_send(pressed).is_err() {
-                    tracing::debug!("Nobody is listening for tray presses");
-                }
+            if let Some(pressed) = pressed
+                && actions.try_send(pressed).is_err()
+            {
+                tracing::debug!("Nobody is listening for tray presses");
             }
         } else if message.message == restored {
             tracing::debug!("The shell restarted; adding the tray icon again");
@@ -497,8 +501,8 @@ fn serve(
                     tracing::debug!("The shell would not update the tray icon");
                 }
             }
-        } else if message.message == WM_MENUCOMMAND {
-            let pressed = menu.action_at(message.wParam);
+        } else if message.message == WM_MENUCOMMAND && message.lParam == menu.handle as LPARAM {
+            let pressed = menu.action_at(message.wParam).cloned();
 
             if let Some(pressed) = pressed
                 && actions.try_send(pressed).is_err()
@@ -525,7 +529,7 @@ pub(crate) async fn run(
     tray: &Tray,
     status: &mut watch::Receiver<Status>,
     _: &mut watch::Receiver<Vec<Control>>,
-    _: &mut watch::Receiver<Vec<Device>>,
+    devices: &mut watch::Receiver<Vec<Device>>,
     closing: &mut watch::Receiver<bool>,
 ) -> AnyResult<()> {
     let owned = Owned {
@@ -541,10 +545,11 @@ pub(crate) async fn run(
     let (send_status, statuses) = std::sync::mpsc::channel();
     let (send_action, mut actions) = tokio::sync::mpsc::channel(8);
     let (send_window, window) = tokio::sync::oneshot::channel();
+    let devices = devices.clone();
 
     let thread = std::thread::Builder::new()
         .name("systray".to_owned())
-        .spawn(move || serve(owned, first, statuses, send_action, send_window))
+        .spawn(move || serve(owned, first, statuses, devices, send_action, send_window))
         .context("spawning the tray thread")?;
 
     let window = window.await.ok();
@@ -568,6 +573,9 @@ pub(crate) async fn run(
                     Some(Action::Logs) => tray.open_logs(),
                     Some(Action::Restart) => tray.restart(),
                     Some(Action::Quit) => tray.quit(),
+                    Some(Action::Device { id, active }) => {
+                        tray.command(Command::SetDeviceActive { id, active });
+                    }
                     None => break,
                 }
             }
@@ -586,8 +594,12 @@ pub(crate) async fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, Menu, icon, tooltip, wide};
-    use crate::{Pixmap, Status};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetMenuItemCount, GetMenuState, MF_BYPOSITION, MF_CHECKED, MF_GRAYED,
+    };
+
+    use super::{Menu, icon, tooltip, wide};
+    use crate::{Device, Pixmap, Status};
 
     /// **A tooltip that overruns `szTip` is refused, not cut.** The shell shows
     /// no tooltip at all rather than a short one, so a long reading would take
@@ -611,42 +623,41 @@ mod tests {
         assert_eq!(wide("hi"), [b'h' as u16, b'i' as u16, 0]);
     }
 
-    /// **A press is named by where it sits, so the table has to move with the
-    /// menu.**
+    /// The lines are drawn as the model says: the heading greyed, each device
+    /// checked as it is active, and nothing left out that would shift the
+    /// positions a press is reported by.
     #[test]
-    fn a_menu_says_what_each_of_its_positions_does() {
-        let plain = Menu::new(false).expect("a menu");
+    fn a_device_line_is_checked_as_the_device_is_active() {
+        let devices = [
+            Device {
+                id: String::from("hdmi"),
+                name: String::from("HDMI speakers"),
+                active: true,
+            },
+            Device {
+                id: String::from("headset"),
+                name: String::from("Headset"),
+                active: false,
+            },
+        ];
+
+        let menu = Menu::new(false, &devices).expect("a menu");
 
         assert_eq!(
-            plain.actions,
-            [
-                Some(Action::Open),
-                None,
-                Some(Action::Restart),
-                Some(Action::Quit),
-            ]
+            unsafe { GetMenuItemCount(menu.handle) },
+            menu.lines.len() as i32
         );
 
-        let with_logs = Menu::new(true).expect("a menu");
+        let state = |at: u32| unsafe { GetMenuState(menu.handle, at, MF_BYPOSITION) };
 
-        assert_eq!(
-            with_logs.actions,
-            [
-                Some(Action::Open),
-                None,
-                Some(Action::Logs),
-                None,
-                Some(Action::Restart),
-                Some(Action::Quit),
-            ]
+        assert_ne!(state(2) & MF_GRAYED, 0, "the heading should be greyed");
+        assert_ne!(
+            state(3) & MF_CHECKED,
+            0,
+            "an active device should be checked"
         );
-
-        assert_eq!(plain.action_at(3), Some(Action::Quit));
-        assert_eq!(with_logs.action_at(3), None);
-        assert_eq!(with_logs.action_at(5), Some(Action::Quit));
-
-        assert_eq!(plain.action_at(1), None);
-        assert_eq!(plain.action_at(9), None);
+        assert_eq!(state(4) & MF_CHECKED, 0, "an inactive device should not be");
+        assert_eq!(state(3) & MF_GRAYED, 0, "a device should be pressable");
     }
 
     /// **A pixmap is A, R, G, B and a Windows bitmap is B, G, R, A**, so an icon
@@ -658,7 +669,7 @@ mod tests {
         let pixmap = Pixmap {
             width: 2,
             height: 2,
-            data: vec![255, 255, 0, 0].repeat(4),
+            data: [255, 255, 0, 0].repeat(4),
         };
 
         let made = icon(&pixmap).expect("an icon from four pixels");
@@ -720,6 +731,7 @@ mod serve_tests {
         let (send_status, statuses) = mpsc::channel();
         let (send_action, mut actions) = tokio::sync::mpsc::channel(8);
         let (send_window, window) = tokio::sync::oneshot::channel();
+        let (_devices, devices) = tokio::sync::watch::channel(Vec::new());
 
         let thread = std::thread::spawn(move || {
             serve(
@@ -729,6 +741,7 @@ mod serve_tests {
                 },
                 Status::default(),
                 statuses,
+                devices,
                 send_action,
                 send_window,
             )

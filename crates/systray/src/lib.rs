@@ -263,7 +263,6 @@ impl Handle {
 pub(crate) struct Tray {
     pub(crate) config: Config,
     shutdown: Arc<watch::Sender<Option<Shutdown>>>,
-    #[cfg_attr(windows, allow(unused))]
     commands: mpsc::Sender<Command>,
 }
 
@@ -289,7 +288,6 @@ impl Tray {
     }
 
     /// Pass on what the desktop has asked of a control.
-    #[cfg_attr(windows, allow(unused))]
     pub(crate) fn command(&self, command: Command) {
         use tokio::sync::mpsc::error::TrySendError;
 

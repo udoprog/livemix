@@ -51,4 +51,8 @@ cfg_select! {
     }
 }
 
+#[cfg(any(windows, test))]
+#[path = "platform/windows_menu.rs"]
+mod windows_menu;
+
 pub(crate) use self::imp::run;
