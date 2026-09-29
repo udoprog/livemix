@@ -19,9 +19,9 @@ use crate::ui::{
 
 use crate::components::Toolbar;
 use crate::components::{
-    AnalyzerConfig, ConfigTarget, ControlMenu, Drag, Feeding, Flow, Help, MeterConfig, MixConfigs,
-    MixView, MixViewId, PersistNotice, StripKey, StripTemplates, SurfaceConfigs, SurfaceId,
-    SurfaceView, TemplateView,
+    AnalyzerConfig, Banner, ConfigTarget, ControlMenu, Drag, Feeding, Flow, Help, MeterConfig,
+    MixConfigs, MixView, MixViewId, PersistNotice, StripKey, StripTemplates, SurfaceConfigs,
+    SurfaceId, SurfaceView, TemplateView,
 };
 
 use crate::{Fader, Global, GlobalSamples, Port};
@@ -2243,15 +2243,22 @@ impl Component for App {
                             <PersistNotice key="persist-notice" />
 
                             if self.protocol == ProtocolState::Mismatch {
-                                <div class="banner banner-warning form-wide" data-test="protocol-mismatch">
-                                    <span>{self.l10n.text("protocol-mismatch")}</span>
+                                <Banner
+                                    class="app-notice"
+                                    test="protocol-mismatch"
+                                    icon="exclamation-triangle"
+                                    text={self.l10n.text("protocol-mismatch")}
+                                >
                                     <button
                                         type="button"
-                                        class="btn"
+                                        class="btn app-notice-action"
                                         data-test="protocol-reload"
                                         onclick={ctx.link().callback(|_: MouseEvent| Msg::Reload)}
-                                    >{self.l10n.text("protocol-reload")}</button>
-                                </div>
+                                    >
+                                        <icon name="arrow-path" aria-hidden="true" />
+                                        <span>{self.l10n.text("protocol-reload")}</span>
+                                    </button>
+                                </Banner>
                             }
 
                             if ready || self.ever_ready {

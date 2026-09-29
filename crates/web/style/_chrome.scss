@@ -385,3 +385,55 @@ toggle.toolbar-item {
 .fill {
     flex: 1;
 }
+
+.banner.app-notice {
+    position: fixed;
+    inset-inline: 0;
+    bottom: $padding-lg;
+    z-index: $layer-overlay;
+
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $padding $padding-lg;
+
+    width: fit-content;
+    max-width: calc(100% - 2 * #{$padding-lg});
+    margin-inline: auto;
+    padding: $padding $padding $padding $padding-lg;
+
+    @include popover-surface;
+
+    color: $text-color;
+    font-size: $font-size-menu;
+    font-weight: 500;
+    line-height: $line-height-prose;
+}
+
+.banner-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+}
+
+.banner-text {
+    flex: 1 1 14rem;
+    min-width: 0;
+}
+
+.btn.app-notice-action {
+    flex: none;
+    margin-inline-start: auto;
+    height: $menu-row-height;
+    min-height: $menu-row-height;
+    padding: 0 $padding-lg;
+    border-radius: $border-radius-lg;
+    font-size: $font-size-menu;
+    font-weight: 600;
+
+    @include soft-lit;
+
+    &:hover {
+        background-color: theme.alpha($primary-color, 34%);
+    }
+}

@@ -292,6 +292,12 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
 - **Errors:** a card in the place of the content it replaces, with the message
   and its action (Try again) on one line: `.error-card`, with
   `error-card-icon`, `error-card-text` and an `error-card-action` button.
+- **App notices:** something about the whole page rather than any window
+  (the page is out of date with the desk) is a `Banner` with the
+  `app-notice` class: a floating card at the bottom centre over the
+  workspace, a warning icon, one short line and its action as the Banner's
+  child, an `app-notice-action` press in the primary tint. It wraps its action
+  under the line when narrow.
 - **Paths:** do not print long paths; offer Copy and Open (or Show in folder).
 - **Words match the side:** the recording side says record, the playback side
   says play.
