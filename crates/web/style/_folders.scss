@@ -88,8 +88,8 @@
 .explorer-path {
     display: flex;
     align-items: center;
-    min-width: 0;
-    flex: 1;
+    min-width: calc(#{2 * ($padding-sm + $padding)} + 1ch);
+    flex: 1 1 auto;
     height: $soft-control-height;
     padding: 0 $padding-sm;
     border-radius: $border-radius-lg;
@@ -101,7 +101,9 @@
 }
 
 .btn.explorer-path-part {
-    flex: 0 0 auto;
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
     height: $bar-control;
     min-height: $bar-control;
     padding: 0 $padding;
@@ -111,6 +113,11 @@
     color: $hint-color;
     font-weight: 500;
     white-space: nowrap;
+    text-overflow: ellipsis;
+
+    &:first-child {
+        flex-shrink: 0;
+    }
 
     &:hover {
         background: $raised-high-color;
@@ -134,7 +141,7 @@
 }
 .explorer-path-part.drop-target { @include drop-target($offset: -$focus-ring-width, $radius: $border-radius); }
 .explorer-search {
-    flex: 0 1 16rem;
+    flex: 0 1000 16rem;
     min-width: 8rem;
     box-shadow: none;
 

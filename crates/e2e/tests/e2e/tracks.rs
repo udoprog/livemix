@@ -4295,6 +4295,92 @@ pub async fn project_names_come_before_their_summaries_when_narrow(
     Ok(())
 }
 
+/// **The path above the projects keeps its crumbs when narrow**, and the
+/// search beside it gives way first. At the width a window docks at, the top
+/// folder, /, shows whole, and a folder name too long for what is left is cut
+/// short rather than squeezed out of sight. See `E2E_SHOTS`.
+#[tracing::instrument(skip_all)]
+pub async fn the_project_path_keeps_its_crumbs_when_narrow(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const FOLDER: &str = "Saturday evening at the harbour stage";
+    const PATH: &str = "[data-test='projects-path']";
+    const PATH_PART: &str = "[data-test='projects-path-part']";
+
+    one_lane(driver).await?;
+    save_project_as(driver, "Early set").await?;
+    open_projects(driver).await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
+
+    driver
+        .find_one_by("[data-test='projects-new-folder-action']")
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by("[data-test='projects-new-folder']")
+        .await?
+        .send_keys(FOLDER)
+        .await?;
+    driver
+        .find_one_by("[data-test='projects-create-folder']")
+        .await?
+        .click()
+        .await?;
+
+    let folder = format!("[data-folder='{FOLDER}']");
+    driver.wait_count(&folder, 1).await?;
+    let project = driver.find_nth(PROJECT_NAME, 0).await?;
+    let target = driver.find_one_by(&folder).await?;
+    driver.drag_onto(&project, &target).await?;
+    driver
+        .wait_count(&format!("[data-folder=''] {PROJECT_CARD}"), 0)
+        .await?;
+    driver
+        .press_key_on(
+            &format!("{folder} [data-test='projects-select-folder']"),
+            "ArrowRight",
+        )
+        .await?;
+    driver.wait_count(PATH_PART, 2).await?;
+
+    let panel = driver
+        .find_one_by(&format!("{PROJECTS} .projects-panel"))
+        .await?;
+
+    driver.set_style(&panel, "width", "704px").await?;
+    driver.snapshot("project-path-704").await?;
+    driver.set_style(&panel, "width", "320px").await?;
+    driver.snapshot("project-path-320").await?;
+
+    let path = driver.find_one_by(PATH).await?.rect().await?;
+    let parts = driver.find_all(By::Css(PATH_PART)).await?;
+
+    let root = TextSpan::measure(&parts[0]).await?;
+    ensure!(
+        root.left >= path.x && root.right <= path.x + path.width + 0.5,
+        "at 320px the root crumb stands at {}..{} in a path showing {}..{}",
+        root.left,
+        root.right,
+        path.x,
+        path.x + path.width
+    );
+
+    let leaf = TextSpan::measure(&parts[1]).await?;
+    ensure!(
+        leaf.shown < leaf.whole && leaf.shown >= 24.0 && leaf.right <= path.x + path.width + 0.5,
+        "at 320px the folder crumb shows {}px of its {}px, ending at {} in a path ending at {}",
+        leaf.shown,
+        leaf.whole,
+        leaf.right,
+        path.x + path.width
+    );
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
 /// Where a line of text sits and how much of it shows.
 struct TextSpan {
     left: f64,
