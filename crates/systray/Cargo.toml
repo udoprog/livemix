@@ -15,13 +15,13 @@ tracing = "0.1.41"
 # Only the StatusNotifierItem backend talks D-Bus, and it is the only backend
 # which builds anywhere a session bus is expected.
 [target.'cfg(unix)'.dependencies]
-tokio-dbus = "0.2.0"
-tokio-dbus-runtime = "0.2.0"
+tokio-dbus = "0.2.1"
+tokio-dbus-runtime = "0.2.1"
 
 # Unconditional, because build dependencies are resolved against the host and
 # `build.rs` decides for itself whether the target wants any bindings.
 [build-dependencies]
-tokio-dbus-codegen = "0.2.0"
+tokio-dbus-codegen = "0.2.1"
 
 # A message-only window, a shell notification, and an icon built from the
 # pixmaps the caller already decoded.

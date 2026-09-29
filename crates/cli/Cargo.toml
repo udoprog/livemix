@@ -30,13 +30,13 @@ tracing-subscriber = { version = "0.3.19", features = ["fmt", "env-filter"] }
 # default and `--url` are the whole answer. Same shape as `realtime` and
 # `systray` take for a platform with no backend.
 [target.'cfg(unix)'.dependencies]
-tokio-dbus = "0.2.0"
-tokio-dbus-runtime = "0.2.0"
+tokio-dbus = "0.2.1"
+tokio-dbus-runtime = "0.2.1"
 
 # Unconditional, because build dependencies resolve against the host and
 # `build.rs` decides for itself whether the target wants any bindings.
 [build-dependencies]
-tokio-dbus-codegen = "0.2.0"
+tokio-dbus-codegen = "0.2.1"
 
 [dev-dependencies]
 # The tests stand a real livemix up in-process, on a database in memory, exactly
