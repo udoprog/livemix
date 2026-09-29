@@ -464,10 +464,7 @@ impl<'a> Item<'a> {
 
         if !self.devices.is_empty() {
             entries.push(Entry::separator(DEVICE_HEAD));
-            entries.push(Entry::readout(
-                DEVICE_TITLE,
-                String::from("Devices used for compensation"),
-            ));
+            entries.push(Entry::readout(DEVICE_TITLE, String::from("Used devices")));
 
             for (index, device) in self.devices.iter().enumerate() {
                 entries.push(Entry::check(
@@ -1052,7 +1049,7 @@ mod tests {
         assert_eq!(
             device_lines(&item),
             [
-                (String::from("Devices used for compensation"), None),
+                (String::from("Used devices"), None),
                 (String::from("HDMI speakers"), Some(true)),
                 (String::from("Headset"), Some(false)),
             ]

@@ -47,7 +47,7 @@ pub(crate) fn lines(logs: bool, devices: &[Device]) -> Vec<Line> {
     let mut lines = vec![Line::item("Open livemix", Action::Open), Line::Separator];
 
     if !devices.is_empty() {
-        lines.push(Line::Heading(String::from("Devices used for compensation")));
+        lines.push(Line::Heading(String::from("Used devices")));
 
         for device in devices {
             lines.push(Line::Item {
@@ -151,7 +151,7 @@ mod tests {
             [
                 Line::item("Open livemix", Action::Open),
                 Line::Separator,
-                Line::Heading(String::from("Devices used for compensation")),
+                Line::Heading(String::from("Used devices")),
                 Line::Item {
                     text: String::from("HDMI speakers"),
                     action: Action::Device {
