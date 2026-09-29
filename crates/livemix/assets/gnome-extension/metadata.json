@@ -2,6 +2,6 @@
   "uuid": "livemix@tedro.se",
   "name": "livemix",
   "description": "Mixes livemix from the panel, and says what its DSP is doing. Every strip offered as a desktop control gets a volume slider with mute and solo beside it, and each enabled latency device a switch for whether it counts toward compensation; above them are the load against the deadline one cycle has, the graph buffer size, and the glitches counted over the last minute. Stock GNOME hosts no StatusNotifierItem, so this is livemix's own tray. It hides itself while an AppIndicator-style host is running, since that host is already showing the same icon.",
-  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
   "url": "https://github.com/udoprog/livemix"
 }
