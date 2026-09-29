@@ -59,7 +59,7 @@
 }
 
 .project-name {
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
     font-weight: 500;
     overflow: hidden;
@@ -68,8 +68,9 @@
 }
 
 .project-summary {
-    flex-shrink: 1;
+    flex: 1 1 0;
     min-width: 0;
+    text-align: end;
     color: $hint-color;
     font-size: $font-size-detail;
     overflow: hidden;

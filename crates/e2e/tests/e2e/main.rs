@@ -644,6 +644,7 @@ e2e::harness! {
         a_project_refused_mid_recording_says_so_on_its_row(internal_audio),
         a_new_project_clears_the_timeline_after_a_warning,
         projects_are_filed_in_folders,
+        project_names_come_before_their_summaries_when_narrow,
         projects_explorer_state_reaches_other_clients,
         an_empty_project_folder_is_kept_by_the_desk,
         an_empty_projects_list_creates_its_first_folder,

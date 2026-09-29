@@ -4224,6 +4224,98 @@ pub async fn projects_are_filed_in_folders(driver: &mut TestDriver, _: &mut Sess
     Ok(())
 }
 
+/// **A project's name has first claim on its row**, and the summary beside it
+/// gives way. At the width a window docks at, a name of ordinary length shows
+/// whole while its summary is cut short, and a name too long for the row is
+/// cut short itself but still takes more of the row than its summary. Wide,
+/// both show whole with the summary after the name. See `E2E_SHOTS`.
+#[tracing::instrument(skip_all)]
+pub async fn project_names_come_before_their_summaries_when_narrow(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SHORT: &str = "Early set";
+    const LONG: &str = "Saturday evening at the harbour stage with the full horn section";
+
+    one_lane(driver).await?;
+    save_project_as(driver, SHORT).await?;
+    save_project_as(driver, LONG).await?;
+    open_projects(driver).await?;
+    driver.wait_count(PROJECT_CARD, 2).await?;
+
+    let panel = driver
+        .find_one_by(&format!("{PROJECTS} .projects-panel"))
+        .await?;
+
+    for (width, narrow) in [(704, false), (320, true)] {
+        driver
+            .set_style(&panel, "width", &format!("{width}px"))
+            .await?;
+        driver.snapshot(&format!("project-names-{width}")).await?;
+
+        let row = project_row(driver, SHORT).await?;
+        let name = TextSpan::measure(&driver.find_nth(PROJECT_NAME, row).await?).await?;
+        let summary = TextSpan::measure(&driver.find_nth(PROJECT_SUMMARY, row).await?).await?;
+        ensure!(
+            name.shown >= name.whole,
+            "at {width}px {SHORT:?} shows {}px of its {}px",
+            name.shown,
+            name.whole
+        );
+        ensure!(
+            summary.left >= name.right,
+            "at {width}px the summary starts at {} inside the name ending at {}",
+            summary.left,
+            name.right
+        );
+        ensure!(
+            narrow || summary.shown >= summary.whole,
+            "at {width}px the summary of {SHORT:?} shows {}px of its {}px",
+            summary.shown,
+            summary.whole
+        );
+
+        let row = project_row(driver, LONG).await?;
+        let name = TextSpan::measure(&driver.find_nth(PROJECT_NAME, row).await?).await?;
+        let summary = TextSpan::measure(&driver.find_nth(PROJECT_SUMMARY, row).await?).await?;
+        ensure!(
+            name.shown > summary.shown,
+            "at {width}px the long name has {}px beside a summary of {}px",
+            name.shown,
+            summary.shown
+        );
+        ensure!(
+            !narrow || name.shown < name.whole,
+            "at {width}px the long name shows its whole {}px rather than being cut short",
+            name.whole
+        );
+    }
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}
+
+/// Where a line of text sits and how much of it shows.
+struct TextSpan {
+    left: f64,
+    right: f64,
+    shown: f64,
+    whole: f64,
+}
+
+impl TextSpan {
+    async fn measure(element: &e2e::TestElement) -> Result<Self> {
+        let rect = element.rect().await?;
+
+        Ok(Self {
+            left: rect.x,
+            right: rect.x + rect.width,
+            shown: element.prop("clientWidth").await?.parse()?,
+            whole: element.prop("scrollWidth").await?.parse()?,
+        })
+    }
+}
+
 /// **Projects explorer navigation, folder finding, and current-folder
 /// selection belong to the session.** A peer sees the folder and finder that
 /// were committed here, selection alone redraws it, and a fresh session does
