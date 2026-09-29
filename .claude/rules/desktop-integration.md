@@ -47,10 +47,16 @@ a delta, not a total.
   gets a readout plus checkmarks, and the wheel over the icon
   (`StatusNotifierItem::Scroll`).
 
-`platform.rs` picks one backend per target: a module exposing `run(&Tray, &mut
-watch::Receiver<Status>, &mut watch::Receiver<Vec<Control>>)`. The Linux backend
-serves `org.kde.StatusNotifierItem` and `com.canonical.dbusmenu` over tokio-dbus.
-Tray text is not localized.
+**Latency devices** follow the same path: the enabled ones go out as
+`systray::Device` on the same tick, as dbusmenu checkmarks and as the `Devices`
+property; `SetDeviceActive` comes back as `Command::SetDeviceActive`. The
+extension draws them as switches under a "Devices used for compensation"
+heading.
+
+`platform.rs` picks one backend per target: a module exposing `run`, taking the
+`&Tray` and a `&mut watch::Receiver` each for the `Status`, the controls, the
+devices and closing. The Linux backend serves `org.kde.StatusNotifierItem` and
+`com.canonical.dbusmenu` over tokio-dbus. Tray text is not localized.
 
 **Stock GNOME hosts no StatusNotifierItem**, so the Linux backend also serves
 `se.tedro.Livemix.Tray` at `/se/tedro/Livemix/Tray`, which livemix's **own GNOME

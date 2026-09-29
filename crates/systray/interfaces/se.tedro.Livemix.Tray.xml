@@ -42,6 +42,11 @@
          lot is what lets the extension stay a `Gio.DBusProxy`. -->
     <property name="Controls" type="a(ssdbb)" access="read"/>
 
+    <!-- The enabled latency devices, in the order the tray menu lists them: an
+         identifier, a name, and whether the device counts toward compensation.
+         Disabled devices are left out. -->
+    <property name="Devices" type="a(ssb)" access="read"/>
+
     <!-- Open the web UI. -->
     <method name="Open"/>
     <!-- Ask the mixer to shut down and start again, reloading the executable. -->
@@ -63,6 +68,13 @@
     <method name="SetSolo">
       <arg name="id" type="s" direction="in"/>
       <arg name="solo" type="b" direction="in"/>
+    </method>
+
+    <!-- Switch one of the devices above in or out of compensation. As with the
+         controls, an `id` the mixer does not know is ignored. -->
+    <method name="SetDeviceActive">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="active" type="b" direction="in"/>
     </method>
   </interface>
 </node>

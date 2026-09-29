@@ -304,20 +304,24 @@ impl<'a> Item<'a> {
         if reshaped {
             self.revision = self.revision.wrapping_add(1);
             self.pending.push(Emit::Layout);
-            return;
+        } else {
+            let updated = self
+                .devices
+                .iter()
+                .zip(&previous)
+                .enumerate()
+                .filter(|(_, (now, before))| now != before)
+                .map(|(index, _)| device_id(index))
+                .collect::<Vec<_>>();
+
+            if !updated.is_empty() {
+                self.pending.push(Emit::Updated(updated));
+            }
         }
 
-        let updated = self
-            .devices
-            .iter()
-            .zip(&previous)
-            .enumerate()
-            .filter(|(_, (now, before))| now != before)
-            .map(|(index, _)| device_id(index))
-            .collect::<Vec<_>>();
-
-        if !updated.is_empty() {
-            self.pending.push(Emit::Updated(updated));
+        if previous != self.devices {
+            self.pending
+                .push(Emit::Properties(vec![tray::Property::Devices]));
         }
     }
 
@@ -671,9 +675,17 @@ impl TrayServer for Item<'_> {
             .collect())
     }
 
-    /// The three setters below take an identifier the panel was handed rather
+    async fn devices(&mut self) -> Result<Vec<(String, String, bool)>> {
+        Ok(self
+            .devices
+            .iter()
+            .map(|d| (d.id.clone(), d.name.clone(), d.active))
+            .collect())
+    }
+
+    /// The setters below take an identifier the panel was handed rather
     /// than an index, so a press that arrives just after the set changed names a
-    /// strip rather than whatever now stands in its place. A name the mixer no
+    /// strip or device rather than whatever now stands in its place. A name the mixer no
     /// longer knows is dropped there rather than answered with an error: it is
     /// not a caller doing something wrong, it is a menu being a moment behind.
     async fn set_volume(&mut self, id: String, volume: f64) -> Result<()> {
@@ -692,6 +704,11 @@ impl TrayServer for Item<'_> {
 
     async fn set_solo(&mut self, id: String, solo: bool) -> Result<()> {
         self.tray.command(Command::SetSolo { id, solo });
+        Ok(())
+    }
+
+    async fn set_device_active(&mut self, id: String, active: bool) -> Result<()> {
+        self.tray.command(Command::SetDeviceActive { id, active });
         Ok(())
     }
 
@@ -1093,17 +1110,117 @@ mod tests {
         item.set_devices(vec![hdmi.clone(), device("headset", "Headset", false)]);
         let pending = mem::take(&mut item.pending);
         assert!(
-            matches!(&pending[..], [Emit::Updated(ids)] if *ids == [device_id(1)]),
-            "a switched device did not update only its own line"
+            matches!(
+                &pending[..],
+                [Emit::Updated(ids), Emit::Properties(properties)]
+                    if *ids == [device_id(1)] && *properties == [tray::Property::Devices]
+            ),
+            "a switched device did not update only its own line and the Devices property"
         );
         assert_eq!(item.revision, revision);
 
         item.set_devices(vec![hdmi.clone()]);
         let pending = mem::take(&mut item.pending);
-        assert!(matches!(&pending[..], [Emit::Layout]));
+        assert!(matches!(
+            &pending[..],
+            [Emit::Layout, Emit::Properties(properties)] if *properties == [tray::Property::Devices]
+        ));
         assert_ne!(item.revision, revision);
 
         item.set_devices(vec![hdmi]);
         assert!(item.pending.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_extension_reads_the_devices_and_switches_one_by_its_id() {
+        let (tray, mut commands) = tray();
+        let mut item = Item::new(
+            &tray,
+            Status::default(),
+            Vec::new(),
+            vec![
+                device("hdmi", "HDMI speakers", true),
+                device("headset", "Headset", false),
+            ],
+        );
+
+        assert_eq!(
+            TrayServer::devices(&mut item).await.ok(),
+            Some(vec![
+                (String::from("hdmi"), String::from("HDMI speakers"), true),
+                (String::from("headset"), String::from("Headset"), false),
+            ])
+        );
+
+        TrayServer::set_device_active(&mut item, String::from("headset"), true)
+            .await
+            .ok();
+        TrayServer::set_device_active(&mut item, String::from("gone"), false)
+            .await
+            .ok();
+
+        assert_eq!(
+            commands.try_recv().ok(),
+            Some(Command::SetDeviceActive {
+                id: String::from("headset"),
+                active: true,
+            })
+        );
+        assert_eq!(
+            commands.try_recv().ok(),
+            Some(Command::SetDeviceActive {
+                id: String::from("gone"),
+                active: false,
+            })
+        );
+        assert!(commands.try_recv().is_err());
+    }
+
+    /// The tags of the `se.tedro.Livemix.Tray` interface in `source`, with
+    /// comments dropped and whitespace inside each tag collapsed.
+    fn interface_tags(source: &str) -> Vec<String> {
+        let start = source
+            .find("<interface name=\"se.tedro.Livemix.Tray\">")
+            .expect("interface start");
+        let end = start + source[start..].find("</interface>").expect("interface end");
+        let mut rest = &source[start..end];
+        let mut tags = Vec::new();
+
+        while let Some(open) = rest.find('<') {
+            rest = &rest[open..];
+
+            if let Some(comment) = rest.strip_prefix("<!--") {
+                let close = comment.find("-->").expect("comment end");
+                rest = &comment[close + 3..];
+                continue;
+            }
+
+            let close = rest.find('>').expect("tag end");
+            tags.push(
+                rest[..=close]
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+            rest = &rest[close + 1..];
+        }
+
+        tags
+    }
+
+    /// The GNOME extension carries its own copy of the interface; it has to
+    /// bind what this backend serves.
+    #[test]
+    fn the_gnome_extension_binds_the_interface_served_here() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let xml = std::fs::read_to_string(root.join("interfaces/se.tedro.Livemix.Tray.xml"))
+            .expect("interface xml");
+        let extension =
+            std::fs::read_to_string(root.join("../livemix/assets/gnome-extension/extension.js"))
+                .expect("extension.js");
+
+        let served = interface_tags(&xml);
+        assert!(served.iter().any(|tag| tag.contains("\"Devices\"")));
+        assert_eq!(interface_tags(&extension), served);
     }
 }

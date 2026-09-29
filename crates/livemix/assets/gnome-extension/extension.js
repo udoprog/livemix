@@ -43,6 +43,7 @@ const IFACE = `
     <property name="Graph" type="s" access="read"/>
     <property name="Glitches" type="s" access="read"/>
     <property name="Controls" type="a(ssdbb)" access="read"/>
+    <property name="Devices" type="a(ssb)" access="read"/>
     <method name="Open"/>
     <method name="Restart"/>
     <method name="Quit"/>
@@ -57,6 +58,10 @@ const IFACE = `
     <method name="SetSolo">
       <arg name="id" type="s" direction="in"/>
       <arg name="solo" type="b" direction="in"/>
+    </method>
+    <method name="SetDeviceActive">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="active" type="b" direction="in"/>
     </method>
   </interface>
 </node>`;
@@ -165,6 +170,38 @@ class ControlItem extends PopupMenu.PopupBaseMenuItem {
     }
 });
 
+/* One enabled latency device: a switch saying whether it counts toward
+ * compensation, the same state Settings > Latency and the tray menu show.
+ *
+ * `_writing` guards the same bounce as `ControlItem`'s: on newer shells
+ * `setToggleState` emits `toggled` too, and a refresh from the mixer must not be
+ * sent straight back as a press. */
+const DeviceItem = GObject.registerClass(
+class DeviceItem extends PopupMenu.PopupSwitchMenuItem {
+    _init(device, onActive) {
+        super._init(device.name, device.active);
+
+        this._id = device.id;
+        this._writing = false;
+
+        this.connect('toggled', (_item, state) => {
+            if (this._writing) {
+                return;
+            }
+
+            onActive(this._id, state);
+        });
+    }
+
+    setDevice(device) {
+        this.label.text = device.name;
+
+        this._writing = true;
+        this.setToggleState(device.active);
+        this._writing = false;
+    }
+});
+
 const Indicator = GObject.registerClass(
 class Indicator extends PanelMenu.Button {
     _init(iconDir) {
@@ -201,6 +238,17 @@ class Indicator extends PanelMenu.Button {
          * that are already there rather than rebuilding the run: a slider torn
          * down and remade under a pointer is a drag that stops halfway. */
         this._items = new Map();
+
+        /* The latency devices, below the sliders as the tray menu has them, under
+         * a heading that is also their separator. */
+        this._devicesSeparator = new PopupMenu.PopupSeparatorMenuItem(
+            'Devices used for compensation');
+        this.menu.addMenuItem(this._devicesSeparator);
+
+        this._devices = new PopupMenu.PopupMenuSection();
+        this.menu.addMenuItem(this._devices);
+
+        this._deviceItems = new Map();
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
@@ -270,6 +318,35 @@ class Indicator extends PanelMenu.Button {
          * shows the readouts and the actions, with no gap between them where a
          * missing section used to be. */
         this._controlsSeparator.visible = this._items.size > 0;
+    }
+
+    /* The enabled latency devices, reconciled by identifier like the controls,
+     * and kept in livemix's order. */
+    setDevices(devices, onActive) {
+        const seen = new Set(devices.map(device => device.id));
+
+        for (const [id, item] of this._deviceItems) {
+            if (!seen.has(id)) {
+                item.destroy();
+                this._deviceItems.delete(id);
+            }
+        }
+
+        devices.forEach((device, index) => {
+            let item = this._deviceItems.get(device.id);
+
+            if (item) {
+                item.setDevice(device);
+            } else {
+                item = new DeviceItem(device, onActive);
+                this._deviceItems.set(device.id, item);
+                this._devices.addMenuItem(item);
+            }
+
+            this._devices.moveMenuItem(item, index);
+        });
+
+        this._devicesSeparator.visible = this._deviceItems.size > 0;
     }
 
     connectActions(onOpen, onRestart, onQuit) {
@@ -409,5 +486,11 @@ export default class LivemixExtension extends Extension {
             onMute: (id, mute) => this._proxy?.SetMuteRemote(id, mute, report),
             onSolo: (id, solo) => this._proxy?.SetSoloRemote(id, solo, report),
         });
+
+        const devices = (this._proxy.Devices ?? []).map(
+            ([id, name, active]) => ({id, name, active}));
+
+        this._indicator.setDevices(devices,
+            (id, active) => this._proxy?.SetDeviceActiveRemote(id, active, report));
     }
 }
