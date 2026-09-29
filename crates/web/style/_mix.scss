@@ -149,7 +149,8 @@ strip {
     }
 }
 
-block-row.segmented.strip-switches {
+block-row.segmented.strip-switches,
+block-row.segmented.strip-edit-presses {
     @include press-row($fill: true);
 }
 

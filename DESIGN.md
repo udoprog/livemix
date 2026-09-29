@@ -220,6 +220,12 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
 - **Armed record:** `record-lit`, the same red tint wherever a record press is
   armed: strips, lane heads, strip settings, menus and the transport. The
   transport's record press also pulses slowly while armed.
+- **Armed removal:** `danger-lit`, a soft danger tint, while a remove press
+  waits for its confirmation; never a solid fill.
+- **Strip edit presses:** the eye and the bin an unlocked strip shows are a
+  `press-row($fill: true)`, drawn like the mute and solo row. The eye's glyph
+  already says whether the strip is shown, so it keeps its plain ground while
+  on.
 - **Short sets of choices:** `choice-track(child)`, a recessed
   `$sunken-color` track holding transparent options, with `soft-lit` on the
   chosen one. Used for Capture, the audio backend, the port and routing filters.

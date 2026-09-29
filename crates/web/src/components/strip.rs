@@ -1997,7 +1997,7 @@ impl Component for Strip {
         });
 
         let shown_press = look.shown.map(|shown| StripPress {
-            purpose: "strip-press",
+            purpose: "strip-eye",
             test: "strip-shown",
             on_strip: "strip-edit-shown",
             icon: if shown { "eye" } else { "eye-slash" },
@@ -2121,7 +2121,7 @@ impl Component for Strip {
                     .map(|press| press.block().anchor(self.strip_remove_anchor.clone())),
             );
 
-            block_row(blocks)
+            block_row_of(blocks, classes!("strip-edit-presses"))
         });
 
         let receives = look.receives.map(|enabled| {

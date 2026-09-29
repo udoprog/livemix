@@ -90,6 +90,11 @@ const STYLED_ONLY: &[(&str, &str)] = &[
          struct-field indirection as `monitor` above",
     ),
     (
+        "strip-eye",
+        "the strip's own show/hide press, the same `StripPress` \
+         struct-field indirection as `strip-press` above",
+    ),
+    (
         "source-tap",
         "`strip.rs` passes it as `TapSelect`'s `purpose` prop; `tap_select.rs` \
          reads it back as `Block::new(purpose, purpose, ...)` from the prop, \

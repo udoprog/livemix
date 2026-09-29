@@ -130,8 +130,25 @@ block.polarity {
     @include block-plain;
 }
 
+block.strip-eye {
+    @include block-plain;
+
+    &.active {
+        color: $text-color;
+        background-color: $raised-color;
+
+        &:hover {
+            background-color: $raised-high-color;
+        }
+    }
+}
+
 block.remove {
     @include block-variant($danger-color, $hover: true);
+
+    &.active {
+        @include danger-lit;
+    }
 }
 
 block.follow {

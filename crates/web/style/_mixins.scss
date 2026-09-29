@@ -730,6 +730,11 @@ $variants: (
     background-color: theme.alpha($primary-color, 22%);
 }
 
+@mixin danger-lit {
+    color: theme.lift($danger-color, 15%);
+    background-color: theme.alpha($danger-color, 24%);
+}
+
 @mixin soft-field {
     height: $soft-control-height;
     min-height: $soft-control-height;
