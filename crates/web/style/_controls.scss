@@ -182,10 +182,6 @@ meters {
     gap: $text-gap-xs;
 }
 
-meters.mono > .meter {
-    width: calc(#{$meter-width} * 2 + #{$text-gap-xs});
-}
-
 fader {
     flex: 1 1 auto;
     position: relative;

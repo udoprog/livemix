@@ -321,6 +321,10 @@ add-strip {
     width: $meter-width;
     overflow: hidden;
 
+    meters.mono > & {
+        width: calc(#{$meter-width} * 2 + #{$text-gap-xs});
+    }
+
     &::before {
         content: '';
         position: absolute;
