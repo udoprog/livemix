@@ -12,7 +12,7 @@ doctest = false
 [dependencies]
 # The runner, the browser and the driver every test is handed; this crate adds
 # the livemix started for each test and what its frontend asks of a browser.
-yew-e2e = { path = "../yew-e2e" }
+yew-e2e = "0.1.0"
 tracing = "0.1.41"
 tracing-subscriber = "0.3.19"
 thirtyfour = "0.37.4"
