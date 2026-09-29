@@ -8,7 +8,6 @@ pub struct Control {
     pub name: String,
     pub volume: f64,
     pub mute: bool,
-    pub solo: bool,
 }
 
 /// What the desktop has asked of one of them.
@@ -21,10 +20,6 @@ pub enum Command {
     SetMute {
         id: String,
         mute: bool,
-    },
-    SetSolo {
-        id: String,
-        solo: bool,
     },
     /// Switch a latency device in or out of compensation, by its
     /// [`Device::id`][crate::Device::id].
@@ -40,7 +35,6 @@ impl Command {
         match self {
             Command::SetVolume { id, .. }
             | Command::SetMute { id, .. }
-            | Command::SetSolo { id, .. }
             | Command::SetDeviceActive { id, .. } => id,
         }
     }

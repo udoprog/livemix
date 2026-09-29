@@ -1,0 +1,22 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "John-John Tedro"
+            }
+        ],
+        "Category": "Multimedia",
+        "Description": "Mixes livemix from the system tray: a volume slider and a mute switch for every strip offered as a desktop control, and what its DSP is doing.",
+        "EnabledByDefault": true,
+        "Icon": "livemix",
+        "Id": "se.tedro.livemix",
+        "Name": "livemix",
+        "Version": "1",
+        "Website": "https://github.com/udoprog/livemix"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-DBusActivationService": "se.tedro.Livemix.Tray",
+    "X-Plasma-NotificationArea": "true",
+    "X-Plasma-NotificationAreaCategory": "Hardware"
+}

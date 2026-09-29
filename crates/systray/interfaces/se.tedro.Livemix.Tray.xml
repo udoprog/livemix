@@ -1,13 +1,14 @@
 <!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
 <!--
-  What livemix's own GNOME Shell extension binds, because stock GNOME hosts no
-  StatusNotifierItem and there is nothing to publish one to.
+  What livemix's own panel indicators bind: the GNOME Shell extension, because
+  stock GNOME hosts no StatusNotifierItem and there is nothing to publish one to,
+  and the Plasma widget, because a StatusNotifierItem menu cannot hold a slider.
 
   It is not a second tray protocol. Everything an SNI host has to be told about
   itself - categories, window ids, whether the item is a menu - is a question our
   own extension does not have to ask, so what is left is the status and the three
   things a user does with it. In particular no icon crosses the bus: the
-  extension ships the same drawing rendered per level, and picks one by name.
+  indicator ships the same drawing rendered per level, and picks one by name.
 
   Changes arrive as the standard PropertiesChanged, which is what lets the
   extension be a Gio.DBusProxy and almost no code of its own.
@@ -29,7 +30,7 @@
 
     <!-- The strips the desktop is offered as volume controls, in the order the
          mixing surface draws them: an identifier, a name, where the fader sits
-         as a fraction of its travel, and the two switches beside it.
+         as a fraction of its travel, and whether the strip is muted.
 
          **A fraction rather than a gain**, because the taper a fader travels on
          is the mixer's (`api::fader`) and a panel drawing a linear gain against
@@ -40,15 +41,20 @@
          One property rather than an object per strip: the set is a handful, it
          changes only when somebody says so, and `PropertiesChanged` carrying the
          lot is what lets the extension stay a `Gio.DBusProxy`. -->
-    <property name="Controls" type="a(ssdbb)" access="read"/>
+    <property name="Controls" type="a(ssdb)" access="read"/>
 
     <!-- The enabled latency devices, in the order the tray menu lists them: an
          identifier, a name, and whether the device counts toward compensation.
          Disabled devices are left out. -->
     <property name="Devices" type="a(ssb)" access="read"/>
 
+    <!-- Whether there is a log folder for OpenLogs to show. -->
+    <property name="Logs" type="b" access="read"/>
+
     <!-- Open the web UI. -->
     <method name="Open"/>
+    <!-- Show the log folder in the desktop's file browser. -->
+    <method name="OpenLogs"/>
     <!-- Ask the mixer to shut down and start again, reloading the executable. -->
     <method name="Restart"/>
     <!-- Ask the mixer to shut down. -->
@@ -65,10 +71,6 @@
       <arg name="id" type="s" direction="in"/>
       <arg name="mute" type="b" direction="in"/>
     </method>
-    <method name="SetSolo">
-      <arg name="id" type="s" direction="in"/>
-      <arg name="solo" type="b" direction="in"/>
-    </method>
 
     <!-- Switch one of the devices above in or out of compensation. As with the
          controls, an `id` the mixer does not know is ignored. -->
@@ -76,5 +78,12 @@
       <arg name="id" type="s" direction="in"/>
       <arg name="active" type="b" direction="in"/>
     </method>
+
+    <!-- A panel drawing all of the above itself, which is what the Plasma
+         widget is. While one is attached the StatusNotifierItem is withdrawn,
+         so the tray shows livemix once; it is published again on Detach, or
+         when the caller leaves the bus without saying so. -->
+    <method name="Attach"/>
+    <method name="Detach"/>
   </interface>
 </node>

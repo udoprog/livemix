@@ -1352,7 +1352,6 @@ fn systray_controls(client: &SharedClient) -> Vec<systray::Control> {
             name: c.name,
             volume: api::fader::gain_to_slider(c.state.gain),
             mute: c.state.mute,
-            solo: c.state.solo,
         })
         .collect()
 }
@@ -1401,7 +1400,6 @@ fn systray_command(client: &SharedClient, command: systray::Command) {
                 state.gain = api::fader::slider_to_gain(volume);
             }
             systray::Command::SetMute { mute, .. } => state.mute = mute,
-            systray::Command::SetSolo { solo, .. } => state.solo = solo,
             systray::Command::SetDeviceActive { .. } => {}
         });
 }

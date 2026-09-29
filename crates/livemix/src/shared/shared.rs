@@ -1696,7 +1696,7 @@ impl Inner {
     }
 }
 
-/// One strip as the desktop is offered it: a name, a fader and the two switches
+/// One strip as the desktop is offered it: a name, a fader and the mute switch
 /// beside it.
 #[derive(Debug, Clone)]
 pub struct DesktopControl {

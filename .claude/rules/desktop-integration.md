@@ -43,9 +43,11 @@ a delta, not a total.
   kind plus the identifier's base64 token (`port:dulpNuZCppU`). Off by default,
   except the main bus.
 - **A dbusmenu has no slider.** The GNOME extension draws the shell's `Slider`
-  with Mute and Solo, reconciled by identifier rather than rebuilt. An SNI host
-  gets a readout plus checkmarks, and the wheel over the icon
+  with a speaker-icon mute, reconciled by identifier rather than rebuilt; the
+  Plasma widget does the same with a `ListModel`. An SNI host gets a readout
+  plus a Mute checkmark, and the wheel over the icon
   (`StatusNotifierItem::Scroll`).
+- **Solo is not offered to the desktop** anywhere: it stays in the mixer.
 
 **Latency devices** follow the same path: the enabled ones go out as
 `systray::Device` on the same tick, as dbusmenu checkmarks and as the `Devices`
@@ -63,9 +65,21 @@ devices and closing. The Linux backend serves `org.kde.StatusNotifierItem` and
 Shell extension** (`crates/livemix/assets/gnome-extension`, `livemix@tedro.se`)
 binds as a `Gio.DBusProxy`. No icon crosses that bus — the extension ships one
 drawing per level and picks by `Level::name`. It **hides itself while
-`org.kde.StatusNotifierWatcher` has an owner**. It is the only JavaScript in the
-tree. The tray's bus name sits one below `se.tedro.Livemix`, which `instance`
-claims: two names, because only the application's is activatable.
+`org.kde.StatusNotifierWatcher` has an owner**. The tray's bus name sits one
+below `se.tedro.Livemix`, which `instance` claims: two names, because only the
+application's is activatable.
+
+**On Plasma, a dbusmenu cannot hold a slider**, so livemix ships a **Plasma 6
+widget** too (`crates/livemix/assets/plasma-applet`, id `se.tedro.livemix`),
+binding the same interface through `org.kde.plasma.workspace.dbus`. The system
+tray loads it while `se.tedro.Livemix.Tray` has an owner
+(`X-Plasma-DBusActivationService`); a left click opens its popup, the right
+click carries Open, the log folder, Restart and Quit. It calls `Attach` when
+bound and `Detach` when it goes, and **while any caller is attached the SNI
+item releases its bus name**, which is how a watcher drops it, so the tray
+shows livemix once. A caller leaving the bus counts as detaching. Its calls are
+held to the interface by `the_plasma_applet_binds_the_interface_served_here`,
+since it has no proxy built from the XML.
 
 `Item::set_status` computes what moved once, as a `LINES` table naming each
 line's menu id and its `tray::Property` together. `tray::properties_changed`
@@ -84,10 +98,11 @@ A tray is a nicety: a backend that cannot start is logged and livemix carries on
 
 ## Installing into the desktop
 
-`livemix --install` writes four things under `$XDG_DATA_HOME`: a desktop entry in
+`livemix --install` writes five things under `$XDG_DATA_HOME`: a desktop entry in
 `applications/`, `icons/hicolor/scalable/apps/livemix.svg`, a D-Bus service file
-in `dbus-1/services/`, and the GNOME extension. `--uninstall` removes all four,
-and removing nothing is a success. Per-user.
+in `dbus-1/services/`, the GNOME extension, and the Plasma widget in
+`plasma/plasmoids/`. `--uninstall` removes all five, and removing nothing is a
+success. Per-user.
 
 The entry is `se.tedro.Livemix.desktop`: the spec says a `DBusActivatable`
 application's bus name **is** its desktop file name, so the entry, the service
@@ -114,9 +129,9 @@ not GNOME / agreed), none of them an error; `install`/`uninstall` answer a
 so the escaping for both is `autostart::desktop` (`escape`, `quote`, `exec`),
 unconditional. The autostart entry names the icon only via
 `install::installed_icon`, taken as a *function* so it is asked when the entry is
-written. The icon and extension are embedded (`include_str!`) and live under
-`crates/livemix/assets`; extension files are **listed** in `EXTENSION`, not
-walked.
+written. The icon, extension and widget are embedded (`include_str!`) and live
+under `crates/livemix/assets`; their files are **listed** in `EXTENSION` and
+`APPLET`, not walked. The widget reuses the extension's level SVGs.
 
 ## One instance, and how anything reaches it
 

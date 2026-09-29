@@ -69,14 +69,47 @@ const EXTENSION: &[(&str, &str)] = &[
     ),
 ];
 
-/// Install the desktop entry, its icon and the GNOME extension, reporting what
-/// was written.
+/// What Plasma knows the widget by, which is also the directory it lives in.
+const APPLET_ID: &str = "se.tedro.livemix";
+
+/// The Plasma widget, as the files it is made of. The level icons are the
+/// extension's own, so the two indicators cannot drift apart.
+const APPLET: &[(&str, &str)] = &[
+    (
+        "metadata.json",
+        include_str!("../../../assets/plasma-applet/metadata.json"),
+    ),
+    (
+        "contents/ui/main.qml",
+        include_str!("../../../assets/plasma-applet/contents/ui/main.qml"),
+    ),
+    (
+        "contents/icons/livemix-unknown.svg",
+        include_str!("../../../assets/gnome-extension/icons/livemix-unknown.svg"),
+    ),
+    (
+        "contents/icons/livemix-clear.svg",
+        include_str!("../../../assets/gnome-extension/icons/livemix-clear.svg"),
+    ),
+    (
+        "contents/icons/livemix-tight.svg",
+        include_str!("../../../assets/gnome-extension/icons/livemix-tight.svg"),
+    ),
+    (
+        "contents/icons/livemix-over.svg",
+        include_str!("../../../assets/gnome-extension/icons/livemix-over.svg"),
+    ),
+];
+
+/// Install the desktop entry, its icon, the GNOME extension and the Plasma
+/// widget, reporting what was written.
 pub(crate) async fn install() -> Result<Report> {
     let data = data_home()?;
     let entry = entry_path(&data);
     let icon = icon_path(&data);
     let service = service_path(&data);
     let extension = extension_path(&data);
+    let applet = applet_path(&data);
 
     let exe = current_exe()?;
 
@@ -88,9 +121,13 @@ pub(crate) async fn install() -> Result<Report> {
         write(&extension.join(name), body.as_bytes())?;
     }
 
+    for (name, body) in APPLET {
+        write(&applet.join(name), body.as_bytes())?;
+    }
+
     remove(&legacy_entry_path(&data))?;
 
-    let paths = vec![entry, icon, service, extension];
+    let paths = vec![entry, icon, service, extension, applet];
     let mut notes = Vec::new();
 
     if let Some(note) = reloaded().await {
@@ -105,6 +142,14 @@ pub(crate) async fn install() -> Result<Report> {
         )),
         Enabling::NotGnome => {}
         Enabling::Refused(note) => notes.push(note),
+    }
+
+    if is_plasma() {
+        notes.push(String::from(
+            "Installed the Plasma widget. It shows in the system tray while livemix \
+             runs; if it does not, restart Plasma with \
+             `systemctl --user restart plasma-plasmashell`",
+        ));
     }
 
     Ok(Report { paths, notes })
@@ -138,13 +183,13 @@ pub(crate) async fn uninstall() -> Result<Report> {
         }
     }
 
-    let extension = extension_path(&data);
-
-    match fs::remove_dir_all(&extension) {
-        Ok(()) => paths.push(extension),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(error).with_context(|| anyhow!("Removing {}", extension.display()));
+    for dir in [extension_path(&data), applet_path(&data)] {
+        match fs::remove_dir_all(&dir) {
+            Ok(()) => paths.push(dir),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| anyhow!("Removing {}", dir.display()));
+            }
         }
     }
 
@@ -323,6 +368,18 @@ fn extension_path(data: &Path) -> PathBuf {
         .join(EXTENSION_UUID)
 }
 
+/// Where the widget goes: Plasma finds a user's widgets by their id under here.
+fn applet_path(data: &Path) -> PathBuf {
+    data.join("plasma").join("plasmoids").join(APPLET_ID)
+}
+
+/// Whether this session is a Plasma one, which is only asked to decide whether
+/// the widget is worth a note.
+fn is_plasma() -> bool {
+    env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|desktops| desktops.split(':').any(|desktop| desktop == "KDE"))
+}
+
 /// The binary to launch, which is this one.
 fn current_exe() -> Result<String> {
     let exe = env::current_exe().context("Resolving the executable to launch")?;
@@ -415,9 +472,9 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        APP_ID, EXTENSION, EXTENSION_UUID, desktop_entry, entry_path, extension_path, format_list,
-        icon_path, legacy_entry_path, parse_list, service_exec, service_file, service_path,
-        with_extension,
+        APP_ID, APPLET, APPLET_ID, EXTENSION, EXTENSION_UUID, applet_path, desktop_entry,
+        entry_path, extension_path, format_list, icon_path, legacy_entry_path, parse_list,
+        service_exec, service_file, service_path, with_extension,
     };
 
     fn list(uuids: &[&str]) -> Vec<String> {
@@ -498,6 +555,10 @@ mod tests {
             Path::new("/home/me/.local/share/gnome-shell/extensions/livemix@tedro.se")
         );
         assert_eq!(
+            applet_path(data),
+            Path::new("/home/me/.local/share/plasma/plasmoids/se.tedro.livemix")
+        );
+        assert_eq!(
             legacy_entry_path(data),
             Path::new("/home/me/.local/share/applications/livemix.desktop")
         );
@@ -553,5 +614,31 @@ mod tests {
         }
 
         assert!(EXTENSION.iter().all(|(_, body)| !body.is_empty()));
+    }
+
+    /// Plasma loads a widget from the directory named after the id in its
+    /// metadata, with its main script where the metadata does not say
+    /// otherwise, and draws a level icon for every level.
+    #[test]
+    fn the_applet_ships_what_plasma_needs() {
+        let metadata = APPLET
+            .iter()
+            .find(|(n, _)| *n == "metadata.json")
+            .map(|(_, body)| *body)
+            .expect("the applet does not ship metadata.json");
+
+        assert!(metadata.contains(&format!("\"Id\": \"{APPLET_ID}\"")));
+        assert!(APPLET.iter().any(|(n, _)| *n == "contents/ui/main.qml"));
+
+        for level in systray::Level::ALL {
+            let icon = format!("contents/icons/livemix-{}.svg", level.name());
+
+            assert!(
+                APPLET.iter().any(|(n, _)| *n == icon),
+                "the applet does not ship {icon}"
+            );
+        }
+
+        assert!(APPLET.iter().all(|(_, body)| !body.is_empty()));
     }
 }

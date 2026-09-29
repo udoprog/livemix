@@ -42,9 +42,11 @@ const IFACE = `
     <property name="Summary" type="s" access="read"/>
     <property name="Graph" type="s" access="read"/>
     <property name="Glitches" type="s" access="read"/>
-    <property name="Controls" type="a(ssdbb)" access="read"/>
+    <property name="Controls" type="a(ssdb)" access="read"/>
     <property name="Devices" type="a(ssb)" access="read"/>
+    <property name="Logs" type="b" access="read"/>
     <method name="Open"/>
+    <method name="OpenLogs"/>
     <method name="Restart"/>
     <method name="Quit"/>
     <method name="SetVolume">
@@ -55,14 +57,12 @@ const IFACE = `
       <arg name="id" type="s" direction="in"/>
       <arg name="mute" type="b" direction="in"/>
     </method>
-    <method name="SetSolo">
-      <arg name="id" type="s" direction="in"/>
-      <arg name="solo" type="b" direction="in"/>
-    </method>
     <method name="SetDeviceActive">
       <arg name="id" type="s" direction="in"/>
       <arg name="active" type="b" direction="in"/>
     </method>
+    <method name="Attach"/>
+    <method name="Detach"/>
   </interface>
 </node>`;
 
@@ -73,7 +73,7 @@ const LivemixProxy = Gio.DBusProxy.makeProxyWrapper(IFACE);
  * livemix worth showing. */
 const LEVELS = ['unknown', 'clear', 'tight', 'over'];
 
-/* One strip livemix has offered the desktop: a slider, and the two switches a
+/* One strip livemix has offered the desktop: a slider, and the mute switch a
  * volume widget has always had beside one.
  *
  * The shell's own `Slider` rather than a bar drawn here, so it is dragged, keyed
@@ -87,13 +87,13 @@ const LEVELS = ['unknown', 'clear', 'tight', 'over'];
  * this file has no opinion about decibels and must not acquire one, or the panel
  * and the mixing surface would put the same channel in two places.
  *
- * Mute and solo are icon buttons on the same row rather than menu items of their
- * own: they are switches *belonging to* this slider, and a row of three is how
- * every volume widget on this desktop is read. */
+ * Mute is an icon button on the same row rather than a menu item of its own:
+ * it is a switch *belonging to* this slider, drawn as the speaker every volume
+ * widget on this desktop draws. */
 const ControlItem = GObject.registerClass(
 class ControlItem extends PopupMenu.PopupBaseMenuItem {
     _init(control, handlers) {
-        /* Not activatable: the row is three controls, and a press meant for one
+        /* Not activatable: the row holds its own controls, and a press meant for one
          * of them must not also be a press on the row that would close the
          * menu. */
         super._init({activate: false, reactive: true});
@@ -125,27 +125,18 @@ class ControlItem extends PopupMenu.PopupBaseMenuItem {
         });
         this.add_child(this._slider);
 
-        this._mute = this._toggle('Mute', () => this._handlers.onMute(this._id, !this._muted));
-        this._solo = this._toggle('Solo', () => this._handlers.onSolo(this._id, !this._soloed));
-
-        this.setControl(control);
-    }
-
-    /* A small square button that lights when it is on, which is what both of
-     * these are. Text rather than an icon: `Mute` and `Solo` are the words on
-     * the strip in livemix, and a picture would be a second vocabulary for the
-     * same two switches. */
-    _toggle(label, onclick) {
-        const button = new St.Button({
-            label,
+        this._muteIcon = new St.Icon({styleClass: 'popup-menu-icon'});
+        this._mute = new St.Button({
+            child: this._muteIcon,
             styleClass: 'livemix-control-toggle',
             yAlign: Clutter.ActorAlign.CENTER,
             canFocus: true,
+            accessibleName: 'Mute',
         });
+        this._mute.connect('clicked', () => this._handlers.onMute(this._id, !this._muted));
+        this.add_child(this._mute);
 
-        button.connect('clicked', onclick);
-        this.add_child(button);
-        return button;
+        this.setControl(control);
     }
 
     /* The strip as the mixer now holds it. Called on every refresh, so it must
@@ -158,10 +149,10 @@ class ControlItem extends PopupMenu.PopupBaseMenuItem {
         this._writing = false;
 
         this._muted = control.mute;
-        this._soloed = control.solo;
-
+        this._muteIcon.iconName = control.mute
+            ? 'audio-volume-muted-symbolic'
+            : 'audio-volume-high-symbolic';
         this._lit(this._mute, control.mute);
-        this._lit(this._solo, control.solo);
     }
 
     _lit(button, on) {
@@ -479,15 +470,14 @@ export default class LivemixExtension extends Extension {
             this._proxy.Graph ?? '',
             this._proxy.Glitches ?? '');
 
-        /* `a(ssdbb)` arrives as an array of arrays, positionally. Named here
+        /* `a(ssdb)` arrives as an array of arrays, positionally. Named here
          * once so nothing below is reading `control[2]` and hoping. */
         const controls = (this._proxy.Controls ?? []).map(
-            ([id, name, volume, mute, solo]) => ({id, name, volume, mute, solo}));
+            ([id, name, volume, mute]) => ({id, name, volume, mute}));
 
         this._indicator.setControls(controls, {
             onVolume: (id, volume) => this._proxy?.SetVolumeRemote(id, volume, report),
             onMute: (id, mute) => this._proxy?.SetMuteRemote(id, mute, report),
-            onSolo: (id, solo) => this._proxy?.SetSoloRemote(id, solo, report),
         });
 
         const devices = (this._proxy.Devices ?? []).map(

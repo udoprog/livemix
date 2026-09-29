@@ -35,7 +35,7 @@ const MENU_PATH: &ObjectPath = ObjectPath::new_const(b"/MenuBar");
 /// The object serving `se.tedro.Livemix.Tray`.
 const TRAY_PATH: &ObjectPath = ObjectPath::new_const(b"/se/tedro/Livemix/Tray");
 
-/// The name the GNOME extension looks livemix up by.
+/// The name livemix's own panel indicators look it up by.
 const TRAY_NAME: &str = "se.tedro.Livemix.Tray";
 
 const WATCHER_NAME: &str = "org.kde.StatusNotifierWatcher";
@@ -55,7 +55,7 @@ const DEVICE_TITLE: i32 = 11;
 
 /// Where the per-control entries begin, and how many each takes.
 const CONTROL_BASE: i32 = 100;
-const CONTROL_STRIDE: i32 = 4;
+const CONTROL_STRIDE: i32 = 3;
 
 /// Where the latency device entries begin, one each, far past any control.
 const DEVICE_BASE: i32 = 1 << 24;
@@ -81,8 +81,10 @@ pub(crate) async fn run(
         devices.borrow_and_update().clone(),
     );
 
-    let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
-    conn.acquire_name(&name, NameFlag::DO_NOT_QUEUE).await?;
+    let mut sni = Sni {
+        name: format!("org.kde.StatusNotifierItem-{}-1", std::process::id()),
+        published: false,
+    };
 
     let tray_name = match conn.acquire_name(TRAY_NAME, NameFlag::DO_NOT_QUEUE).await {
         Ok(()) => true,
@@ -95,7 +97,7 @@ pub(crate) async fn run(
     conn.watch_name(WATCHER_NAME).await?;
 
     let watcher = StatusNotifierWatcher::new(WATCHER_NAME, WATCHER_PATH);
-    register(&watcher, &mut conn, &name).await;
+    sni.sync(&mut conn, &watcher, true).await?;
 
     while item.running {
         let wake = tokio::select! {
@@ -126,6 +128,22 @@ pub(crate) async fn run(
 
         match wake {
             Wake::Incoming(Incoming::Call(call)) => {
+                if call.path() == TRAY_PATH
+                    && let Some(sender) = call.sender()
+                {
+                    let sender = sender.to_owned();
+
+                    match call.member() {
+                        "Attach" => attach(&mut item, &mut conn, &sender).await?,
+                        "Detach" => {
+                            if item.detach(&sender) {
+                                conn.unwatch_name(&sender).await?;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+
                 let handled = if call.path() == ITEM_PATH {
                     status_notifier_item::dispatch(&mut item, &mut conn, &call).await?
                 } else if call.path() == MENU_PATH {
@@ -141,11 +159,14 @@ pub(crate) async fn run(
                 }
             }
             Wake::Incoming(Incoming::Signal(message)) => {
-                if let Some(changed) = NameOwnerChanged::decode(&message)?
-                    && changed.name == WATCHER_NAME
-                    && changed.new_owner.is_some()
-                {
-                    register(&watcher, &mut conn, &name).await;
+                if let Some(changed) = NameOwnerChanged::decode(&message)? {
+                    if changed.name == WATCHER_NAME {
+                        if changed.new_owner.is_some() && sni.published {
+                            register(&watcher, &mut conn, &sni.name).await;
+                        }
+                    } else if changed.new_owner.is_none() && item.gone(&changed.name) {
+                        conn.unwatch_name(&changed.name).await?;
+                    }
                 }
             }
             Wake::Incoming(_) => {}
@@ -155,13 +176,15 @@ pub(crate) async fn run(
         }
 
         item.flush(&mut conn).await?;
+        sni.sync(&mut conn, &watcher, item.panels.is_empty())
+            .await?;
     }
 
     if tray_name {
         conn.release_name(TRAY_NAME).await?;
     }
 
-    conn.release_name(&name).await?;
+    sni.sync(&mut conn, &watcher, false).await?;
     conn.flush().await?;
     Ok(())
 }
@@ -173,6 +196,54 @@ enum Wake {
     Status,
     Controls,
     Devices,
+}
+
+/// The StatusNotifierItem's own bus name, held only while no panel is attached:
+/// a watcher drops an item whose name goes away, which is how it steps aside.
+struct Sni {
+    name: String,
+    published: bool,
+}
+
+impl Sni {
+    async fn sync(
+        &mut self,
+        conn: &mut Connection,
+        watcher: &StatusNotifierWatcher,
+        wanted: bool,
+    ) -> Result<()> {
+        if wanted == self.published {
+            return Ok(());
+        }
+
+        if wanted {
+            conn.acquire_name(&self.name, NameFlag::DO_NOT_QUEUE)
+                .await?;
+            register(watcher, conn, &self.name).await;
+        } else {
+            conn.release_name(&self.name).await?;
+        }
+
+        self.published = wanted;
+        Ok(())
+    }
+}
+
+/// Count an attachment from `sender`, watching for it to leave the bus. The
+/// watch only reports changes, so a caller already gone by the time it is in
+/// place is asked after once.
+async fn attach(item: &mut Item<'_>, conn: &mut Connection, sender: &str) -> Result<()> {
+    if !item.attach(sender) {
+        return Ok(());
+    }
+
+    conn.watch_name(sender).await?;
+
+    if conn.name_owner(sender).await?.is_none() && item.gone(sender) {
+        conn.unwatch_name(sender).await?;
+    }
+
+    Ok(())
 }
 
 /// Ask the watcher to start tracking this item, reporting rather than failing
@@ -204,6 +275,9 @@ struct Item<'a> {
     revision: u32,
     pending: Vec<Emit>,
     running: bool,
+    /// Attached panels by unique name, counting each `Attach` not yet matched
+    /// by a `Detach`, since one process may host several.
+    panels: HashMap<String, usize>,
 }
 
 /// A signal owed to the host, emitted once the call being handled has been
@@ -253,7 +327,35 @@ impl<'a> Item<'a> {
             revision: 1,
             pending: Vec::new(),
             running: true,
+            panels: HashMap::new(),
         }
+    }
+
+    /// Count one `Attach` from `sender`, answering whether it is its first.
+    fn attach(&mut self, sender: &str) -> bool {
+        let count = self.panels.entry(sender.to_owned()).or_default();
+        *count += 1;
+        *count == 1
+    }
+
+    /// Count one `Detach` from `sender`, answering whether it was its last.
+    fn detach(&mut self, sender: &str) -> bool {
+        match self.panels.get_mut(sender) {
+            Some(count) if *count > 1 => {
+                *count -= 1;
+                false
+            }
+            Some(_) => {
+                self.panels.remove(sender);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// `name` left the bus, answering whether it was an attached panel.
+    fn gone(&mut self, name: &str) -> bool {
+        self.panels.remove(name).is_some()
     }
 
     /// Take a new set of controls, and work out what the host has to be told.
@@ -454,12 +556,11 @@ impl<'a> Item<'a> {
         ];
 
         for (index, control) in self.controls.iter().enumerate() {
-            let [head, level, mute, solo] = control_ids(index);
+            let [head, level, mute] = control_ids(index);
 
             entries.push(Entry::separator(head));
             entries.push(Entry::readout(level, control.reading()));
             entries.push(Entry::check(mute, String::from("Mute"), control.mute));
-            entries.push(Entry::check(solo, String::from("Solo"), control.solo));
         }
 
         if !self.devices.is_empty() {
@@ -500,19 +601,13 @@ impl<'a> Item<'a> {
         }
 
         if let Some((control, line)) = self.control_at(id) {
-            let command = match line {
-                CONTROL_MUTE => Command::SetMute {
+            if line == CONTROL_MUTE {
+                self.tray.command(Command::SetMute {
                     id: control.id.clone(),
                     mute: !control.mute,
-                },
-                CONTROL_SOLO => Command::SetSolo {
-                    id: control.id.clone(),
-                    solo: !control.solo,
-                },
-                _ => return,
-            };
+                });
+            }
 
-            self.tray.command(command);
             return;
         }
 
@@ -664,12 +759,16 @@ impl TrayServer for Item<'_> {
         Ok(self.status.glitches_text())
     }
 
-    async fn controls(&mut self) -> Result<Vec<(String, String, f64, bool, bool)>> {
+    async fn controls(&mut self) -> Result<Vec<(String, String, f64, bool)>> {
         Ok(self
             .controls
             .iter()
-            .map(|c| (c.id.clone(), c.name.clone(), c.volume, c.mute, c.solo))
+            .map(|c| (c.id.clone(), c.name.clone(), c.volume, c.mute))
             .collect())
+    }
+
+    async fn logs(&mut self) -> Result<bool> {
+        Ok(self.tray.config.logs.is_some())
     }
 
     async fn devices(&mut self) -> Result<Vec<(String, String, bool)>> {
@@ -699,11 +798,6 @@ impl TrayServer for Item<'_> {
         Ok(())
     }
 
-    async fn set_solo(&mut self, id: String, solo: bool) -> Result<()> {
-        self.tray.command(Command::SetSolo { id, solo });
-        Ok(())
-    }
-
     async fn set_device_active(&mut self, id: String, active: bool) -> Result<()> {
         self.tray.command(Command::SetDeviceActive { id, active });
         Ok(())
@@ -716,6 +810,11 @@ impl TrayServer for Item<'_> {
         Ok(())
     }
 
+    async fn open_logs(&mut self) -> Result<()> {
+        self.clicked(LOGS);
+        Ok(())
+    }
+
     async fn restart(&mut self) -> Result<()> {
         self.clicked(RESTART);
         Ok(())
@@ -723,6 +822,15 @@ impl TrayServer for Item<'_> {
 
     async fn quit(&mut self) -> Result<()> {
         self.clicked(QUIT);
+        Ok(())
+    }
+
+    /// Counted in `run`, which has the caller's name; see [`Item::attach`].
+    async fn attach(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    async fn detach(&mut self) -> Result<()> {
         Ok(())
     }
 }
@@ -843,16 +951,14 @@ impl DbusmenuServer for Item<'_> {
 const CONTROL_HEAD: i32 = 0;
 const CONTROL_LEVEL: i32 = 1;
 const CONTROL_MUTE: i32 = 2;
-const CONTROL_SOLO: i32 = 3;
 
-/// The four menu identifiers belonging to the control at `index`.
+/// The three menu identifiers belonging to the control at `index`.
 fn control_ids(index: usize) -> [i32; CONTROL_STRIDE as usize] {
     let base = CONTROL_BASE + index as i32 * CONTROL_STRIDE;
     [
         base + CONTROL_HEAD,
         base + CONTROL_LEVEL,
         base + CONTROL_MUTE,
-        base + CONTROL_SOLO,
     ]
 }
 
@@ -1219,5 +1325,223 @@ mod tests {
         let served = interface_tags(&xml);
         assert!(served.iter().any(|tag| tag.contains("\"Devices\"")));
         assert_eq!(interface_tags(&extension), served);
+    }
+
+    /// The methods of the served interface with the types of the arguments
+    /// each takes, and its properties.
+    fn served() -> (HashMap<String, Vec<String>>, Vec<String>) {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let xml = std::fs::read_to_string(root.join("interfaces/se.tedro.Livemix.Tray.xml"))
+            .expect("interface xml");
+
+        let mut methods = HashMap::new();
+        let mut properties = Vec::new();
+        let mut method = None;
+
+        let attribute = |tag: &str, name: &str| {
+            tag.split(&format!("{name}=\""))
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .map(str::to_owned)
+        };
+
+        for tag in interface_tags(&xml) {
+            if tag.starts_with("<property ") {
+                properties.extend(attribute(&tag, "name"));
+            } else if tag.starts_with("<method ") {
+                let name = attribute(&tag, "name").expect("method name");
+                methods.insert(name.clone(), Vec::new());
+
+                if !tag.ends_with("/>") {
+                    method = Some(name);
+                }
+            } else if tag.starts_with("<arg ") && tag.contains("direction=\"in\"") {
+                methods
+                    .get_mut(method.as_deref().expect("arg outside a method"))
+                    .expect("method")
+                    .push(attribute(&tag, "type").expect("arg type"));
+            } else if tag == "</method>" {
+                method = None;
+            }
+        }
+
+        (methods, properties)
+    }
+
+    /// One `call("Member", "(sd)", [a, b])` in the applet.
+    #[derive(Debug)]
+    struct AppletCall {
+        member: String,
+        signature: String,
+        arguments: usize,
+    }
+
+    /// The string literal `rest` starts with, and what follows it.
+    fn literal(rest: &str) -> (&str, &str) {
+        let rest = rest.trim_start().strip_prefix('"').expect("string literal");
+        let end = rest.find('"').expect("string end");
+        (&rest[..end], &rest[end + 1..])
+    }
+
+    fn applet_calls(qml: &str) -> Vec<AppletCall> {
+        let mut out = Vec::new();
+
+        for (at, prefix) in qml.match_indices("call(\"") {
+            let (member, rest) = literal(&qml[at + prefix.len() - 1..]);
+            let rest = rest.trim_start().strip_prefix(',').expect("signature");
+            let (signature, rest) = literal(rest);
+            let list = rest
+                .trim_start()
+                .strip_prefix(',')
+                .and_then(|rest| rest.trim_start().strip_prefix('['))
+                .expect("argument list");
+
+            let mut depth = 0;
+            let mut commas = 0;
+            let mut empty = true;
+
+            for c in list.chars() {
+                match c {
+                    '[' | '(' => depth += 1,
+                    ']' | ')' if depth == 0 => break,
+                    ']' | ')' => depth -= 1,
+                    ',' if depth == 0 => commas += 1,
+                    c if !c.is_whitespace() => empty = false,
+                    _ => {}
+                }
+            }
+
+            out.push(AppletCall {
+                member: member.to_owned(),
+                signature: signature.to_owned(),
+                arguments: if empty { 0 } else { commas + 1 },
+            });
+        }
+
+        out
+    }
+
+    /// The Plasma widget calls the interface by hand rather than through a
+    /// proxy built from it, so every method it calls has to be served, with the
+    /// arguments it passes and the signature the binding converts them by, and
+    /// every property it reads has to be served.
+    #[test]
+    fn the_plasma_applet_binds_the_interface_served_here() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let applet = root.join("../livemix/assets/plasma-applet");
+        let qml = std::fs::read_to_string(applet.join("contents/ui/main.qml")).expect("main.qml");
+        let metadata =
+            std::fs::read_to_string(applet.join("metadata.json")).expect("metadata.json");
+
+        let (methods, properties) = served();
+        let calls = applet_calls(&qml);
+
+        for call in &calls {
+            let Some(types) = methods.get(&call.member) else {
+                panic!("the applet calls {}, which is not served", call.member);
+            };
+
+            let signature = if types.is_empty() {
+                String::new()
+            } else {
+                format!("({})", types.concat())
+            };
+
+            assert_eq!(call.signature, signature, "{call:?}");
+            assert_eq!(call.arguments, types.len(), "{call:?}");
+        }
+
+        let reads = qml
+            .match_indices("value(\"")
+            .map(|(at, prefix)| literal(&qml[at + prefix.len() - 1..]).0)
+            .collect::<Vec<_>>();
+
+        for name in &reads {
+            assert!(
+                properties.iter().any(|p| p == name),
+                "the applet reads {name}"
+            );
+        }
+
+        for name in ["Attach", "Detach", "Open", "SetVolume", "SetMute"] {
+            assert!(
+                calls.iter().any(|call| call.member == name),
+                "the applet never calls {name}"
+            );
+        }
+
+        assert!(reads.contains(&"Controls"));
+
+        assert!(qml.contains(&format!("\"{TRAY_NAME}\"")));
+        assert!(qml.contains(&format!("\"{TRAY_PATH}\"")));
+        assert!(metadata.contains(&format!(
+            "\"X-Plasma-DBusActivationService\": \"{TRAY_NAME}\""
+        )));
+    }
+
+    /// A panel's attachments are counted per caller, and one leaving the bus
+    /// takes all of its own with it.
+    #[test]
+    fn the_item_steps_aside_while_any_panel_is_attached() {
+        let (tray, _) = tray();
+        let mut item = Item::new(&tray, Status::default(), Vec::new(), Vec::new());
+
+        assert!(item.panels.is_empty());
+
+        assert!(item.attach(":1.10"));
+        assert!(!item.attach(":1.10"));
+        assert!(item.attach(":1.11"));
+
+        assert!(!item.detach(":1.10"));
+        assert!(item.detach(":1.10"));
+        assert!(!item.detach(":1.10"));
+        assert!(!item.panels.is_empty());
+
+        assert!(!item.gone(":1.12"));
+        assert!(item.gone(":1.11"));
+        assert!(item.panels.is_empty());
+    }
+
+    /// Each control is a reading and a mute check, and checking it asks for
+    /// the opposite of what it showed.
+    #[test]
+    fn a_control_is_a_reading_and_a_mute_switch() {
+        let (tray, mut commands) = tray();
+        let item = Item::new(
+            &tray,
+            Status::default(),
+            vec![Control {
+                id: String::from("bus:1"),
+                name: String::from("Music"),
+                volume: 0.5,
+                mute: true,
+            }],
+            Vec::new(),
+        );
+
+        let [head, level, mute] = control_ids(0);
+        let entries = item.entries();
+        let block = entries
+            .iter()
+            .skip_while(|entry| entry.id != head)
+            .take(4)
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>();
+
+        assert_eq!(block[..3], [head, level, mute]);
+        assert!(block.get(3).is_none_or(|id| *id < CONTROL_BASE));
+
+        let mut item = item;
+        item.clicked(level);
+        item.clicked(mute);
+
+        assert_eq!(
+            commands.try_recv().ok(),
+            Some(Command::SetMute {
+                id: String::from("bus:1"),
+                mute: false,
+            })
+        );
+        assert!(commands.try_recv().is_err());
     }
 }
