@@ -386,21 +386,31 @@ toggle.toolbar-item {
     flex: 1;
 }
 
-.banner.app-notice {
+.app-notices {
     position: fixed;
-    inset-inline: 0;
+    inset-inline: $padding-lg;
     bottom: $padding-lg;
     z-index: $layer-overlay;
 
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: $padding;
+
+    pointer-events: none;
+}
+
+.banner.app-notice {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: $padding $padding-lg;
 
-    width: fit-content;
-    max-width: calc(100% - 2 * #{$padding-lg});
-    margin-inline: auto;
+    max-width: 100%;
+    min-height: calc(#{$menu-row-height} + 2 * #{$padding});
     padding: $padding $padding $padding $padding-lg;
+
+    pointer-events: auto;
 
     @include popover-surface;
 

@@ -2240,26 +2240,28 @@ impl Component for App {
                                 toolbar={self.toolbar.clone()}
                             />
 
-                            <PersistNotice key="persist-notice" />
+                            <div key="app-notices" class="app-notices">
+                                <PersistNotice />
 
-                            if self.protocol == ProtocolState::Mismatch {
-                                <Banner
-                                    class="app-notice"
-                                    test="protocol-mismatch"
-                                    icon="exclamation-triangle"
-                                    text={self.l10n.text("protocol-mismatch")}
-                                >
-                                    <button
-                                        type="button"
-                                        class="btn app-notice-action"
-                                        data-test="protocol-reload"
-                                        onclick={ctx.link().callback(|_: MouseEvent| Msg::Reload)}
+                                if self.protocol == ProtocolState::Mismatch {
+                                    <Banner
+                                        class="app-notice"
+                                        test="protocol-mismatch"
+                                        icon="exclamation-triangle"
+                                        text={self.l10n.text("protocol-mismatch")}
                                     >
-                                        <icon name="arrow-path" aria-hidden="true" />
-                                        <span>{self.l10n.text("protocol-reload")}</span>
-                                    </button>
-                                </Banner>
-                            }
+                                        <button
+                                            type="button"
+                                            class="btn app-notice-action"
+                                            data-test="protocol-reload"
+                                            onclick={ctx.link().callback(|_: MouseEvent| Msg::Reload)}
+                                        >
+                                            <icon name="arrow-path" aria-hidden="true" />
+                                            <span>{self.l10n.text("protocol-reload")}</span>
+                                        </button>
+                                    </Banner>
+                                }
+                            </div>
 
                             if ready || self.ever_ready {
                                 <WindowManager

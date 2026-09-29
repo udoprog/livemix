@@ -18,7 +18,8 @@ pub(crate) struct Props {
     pub(crate) icon: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) test: Option<AttrValue>,
-    /// Where the banner stands; `form-wide` for the whole width of a form.
+    /// Where the banner stands; `form-wide` for the whole width of a form,
+    /// `app-notice` for a notice about the whole page.
     #[prop_or_default]
     pub(crate) class: Classes,
     /// The action that answers the warning, after the text.
@@ -61,9 +62,9 @@ fn persist_words(problem: api::PersistProblem) -> &'static str {
 
 /// **Whether saving to the configuration database is currently failing**,
 /// watched live so it appears without anyone opening a window to find it and
-/// clears itself the moment a save gets through again. Stands wherever the
-/// workspace always does, since a save failing is not a fault of whichever
-/// window happens to be open.
+/// clears itself the moment a save gets through again. Floats as an app notice
+/// over the workspace, since a save failing is not a fault of whichever window
+/// happens to be open.
 #[function_component]
 pub(crate) fn PersistNotice() -> Html {
     let l10n = use_ctx::<L10n>();
@@ -79,8 +80,9 @@ pub(crate) fn PersistNotice() -> Html {
 
     html! {
         <Banner
-            class="form-wide"
+            class="app-notice"
             test="persist-problem"
+            icon="exclamation-triangle"
             text={l10n.text(key)}
             detail={l10n.text(&format!("{key}-detail"))}
         />
