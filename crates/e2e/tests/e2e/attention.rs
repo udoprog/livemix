@@ -86,7 +86,7 @@ pub async fn recording_and_solo_share_a_readable_attention_cadence(
     ensure!(!label.trim().is_empty());
     let background = solo.css("background-color").await?;
     let foreground = solo.css("color").await?;
-    pulse(driver, &solo, "toolbar-solo-pulse", true, reduced).await?;
+    pulse(driver, &solo, "toolbar-solo-pulse", false, reduced).await?;
     ensure!(solo.css("background-color").await? == background);
     ensure!(solo.css("color").await? == foreground);
     ensure!(solo.css("opacity").await? == "1");
@@ -94,9 +94,13 @@ pub async fn recording_and_solo_share_a_readable_attention_cadence(
     ensure!(driver.color_alpha(&solo, "background-color").await? == 1.0);
     ensure!(solo.text().await? == label);
 
+    ensure!(solo.css("outline-style").await? == "none");
+    ensure!(solo.css("height").await? == "24px");
+
     solo.hover().await?;
+    ensure!(solo.css("background-color").await? != background);
     ensure!(solo.css("animation-name").await? == "none");
-    ensure!(driver.color_alpha(&solo, "outline-color").await? == 1.0);
+    ensure!(solo.css("opacity").await? == "1");
     driver
         .find_one_by("strip[data-target-type='bus'] fader")
         .await?
@@ -105,7 +109,7 @@ pub async fn recording_and_solo_share_a_readable_attention_cadence(
     driver.press_key(Key::Tab).await?;
     solo.focus().await?;
     ensure!(solo.css("animation-name").await? == "none");
-    ensure!(driver.color_alpha(&solo, "outline-color").await? == 1.0);
+    ensure!(solo.css("opacity").await? == "1");
     solo.click().await?;
     driver.wait_count(SOLO, 0).await?;
 
