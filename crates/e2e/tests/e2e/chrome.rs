@@ -1,6 +1,6 @@
 use crate::settings::APPEARANCE_PAGE;
 use anyhow::{Context, Result, bail, ensure};
-use e2e::{Session, TestDriver};
+use e2e::{DriverExt, Session, TestDriver};
 
 /// The size the suite opens the browser at, to go back to after a wide look.
 const DOCKED: (u32, u32) = (1600, 1000);

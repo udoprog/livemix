@@ -16,9 +16,6 @@ const POLL: Duration = Duration::from_millis(200);
 /// reads as a hang to whoever is watching the terminal.
 const ANNOUNCE: Duration = Duration::from_secs(30);
 
-/// What the lock is called inside whichever directory the scope names.
-const NAME: &str = "livemix-e2e.lock";
-
 /// **Which other runs this one is held apart from.**
 ///
 /// Everything a run writes, it writes under [`crate::dist::target_dir`]: the
@@ -27,13 +24,11 @@ const NAME: &str = "livemix-e2e.lock";
 /// directory genuinely collide, and [`Scope::Target`] is the scope that says so
 /// and no more.
 ///
-/// Nothing else a run touches is shared, which was checked before this default
-/// moved. The app binds `127.0.0.1:0` and each driver is told `--port 0`, so
-/// ports are taken rather than agreed; the browser's profile and its download
-/// directory are made per session; the desk runs on an in-memory database with
-/// no platform audio device and with MIDI fed from a channel, so no device is
-/// opened. What is left is the machine itself, and [`Scope::Project`] is how to
-/// ask for that back.
+/// Nothing else the runner touches is shared: each driver is told `--port 0`,
+/// so its port is taken rather than agreed, and the browser's profile and its
+/// download directory are made per session. Whatever the application under
+/// test shares beyond that is for its fixture to keep apart. What is left is
+/// the machine itself, and [`Scope::Project`] is how to ask for that back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 #[value(rename_all = "lower")]
 pub(crate) enum Scope {
@@ -41,9 +36,8 @@ pub(crate) enum Scope {
     /// `CARGO_TARGET_DIR` says otherwise. The default, because it is the set of
     /// files a run actually writes.
     Target,
-    /// One run at a time across every worktree of this Git project, which is
-    /// what every run took unconditionally before 2026-09-18. Two reasons to
-    /// ask for it, neither of them correctness of the tests themselves: several
+    /// One run at a time across every worktree of this Git project. Two
+    /// reasons to ask for it, neither of them correctness of the tests themselves: several
     /// cold `trunk` builds at once are heavy enough to matter on a small
     /// machine, and `~/.cache/trunk` is shared by every worktree, so a
     /// wasm-bindgen bump leaves two cold builds racing to populate it for the
@@ -95,14 +89,19 @@ fn project(root: &Path) -> Result<PathBuf> {
 /// let a later runner lock a different file. The OS releases ownership even
 /// when the runner dies, so the file's continued existence is not a stale lock.
 ///
-/// `directory` is what [`directory`] answered, `None` taking no lock.
+/// `directory` is what [`directory`] answered, `None` taking no lock, and
+/// `name` is what the lock is called inside it.
 ///
 /// `wait` caps how long a contended runner waits, `None` waiting for ever. The
 /// cap is there because this wait is not the outermost deadline: runs are
 /// wrapped in `timeout`, which puts the process down with SIGTERM once its
 /// budget is gone. A runner that blocks silently until that lands reports the
 /// peer it was waiting for as `signal 15`, so it gives up first and says so.
-pub(crate) fn acquire(directory: Option<&Path>, wait: Option<Duration>) -> Result<Option<File>> {
+pub(crate) fn acquire(
+    directory: Option<&Path>,
+    name: &str,
+    wait: Option<Duration>,
+) -> Result<Option<File>> {
     let Some(directory) = directory else {
         return Ok(None);
     };
@@ -110,7 +109,7 @@ pub(crate) fn acquire(directory: Option<&Path>, wait: Option<Duration>) -> Resul
     std::fs::create_dir_all(directory)
         .with_context(|| format!("creating {} for the e2e run lock", directory.display()))?;
 
-    let path = directory.join(NAME);
+    let path = directory.join(name);
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -181,6 +180,8 @@ fn held(file: &File, path: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const NAME: &str = "yew-e2e.lock";
     use std::process::{Child, Stdio};
     use std::time::{Duration, Instant};
 
@@ -208,12 +209,12 @@ mod tests {
 
     #[test]
     fn child_runner() {
-        let Some(directory) = std::env::var_os("LIVEMIX_LOCK_TEST_DIR") else {
+        let Some(directory) = std::env::var_os("YEW_E2E_LOCK_TEST_DIR") else {
             return;
         };
-        let _lock = acquire(Some(Path::new(&directory)), None).unwrap();
+        let _lock = acquire(Some(Path::new(&directory)), NAME, None).unwrap();
         std::fs::write(
-            std::env::var_os("LIVEMIX_LOCK_TEST_READY").unwrap(),
+            std::env::var_os("YEW_E2E_LOCK_TEST_READY").unwrap(),
             "ready",
         )
         .unwrap();
@@ -227,11 +228,11 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let directory = temp.path().join("target");
 
-        let holder = acquire(Some(&directory), None).unwrap();
+        let holder = acquire(Some(&directory), NAME, None).unwrap();
         let cap = Duration::from_millis(300);
 
         let started = Instant::now();
-        let error = acquire(Some(&directory), Some(cap)).unwrap_err();
+        let error = acquire(Some(&directory), NAME, Some(cap)).unwrap_err();
         let waited = started.elapsed();
 
         assert!(waited >= cap, "gave up early, after {waited:?}");
@@ -243,7 +244,7 @@ mod tests {
 
         // Within its cap the peer is waited out rather than reported.
         drop(holder);
-        acquire(Some(&directory), Some(cap)).unwrap();
+        acquire(Some(&directory), NAME, Some(cap)).unwrap();
     }
 
     /// **The directory is made rather than required**, because the scope that
@@ -254,7 +255,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let directory = temp.path().join("target/nested");
 
-        let _lock = acquire(Some(&directory), None).unwrap();
+        let _lock = acquire(Some(&directory), NAME, None).unwrap();
 
         assert!(directory.join(NAME).is_file());
     }
@@ -268,8 +269,8 @@ mod tests {
         let mine = temp.path().join("mine/target");
         let theirs = temp.path().join("theirs/target");
 
-        let _held = acquire(Some(&mine), None).unwrap();
-        let _also = acquire(Some(&theirs), Some(Duration::from_millis(100))).unwrap();
+        let _held = acquire(Some(&mine), NAME, None).unwrap();
+        let _also = acquire(Some(&theirs), NAME, Some(Duration::from_millis(100))).unwrap();
     }
 
     /// **Asking for no lock takes none**, and says so with `None` rather than
@@ -278,7 +279,7 @@ mod tests {
     fn no_lock_is_asked_for_and_none_is_taken() {
         assert_eq!(directory(Scope::None).unwrap(), None);
         assert!(
-            acquire(None, Some(Duration::from_millis(0)))
+            acquire(None, NAME, Some(Duration::from_millis(0)))
                 .unwrap()
                 .is_none()
         );
@@ -349,8 +350,8 @@ mod tests {
         let mut runner = Runner(
             Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "run_lock::tests::child_runner", "--nocapture"])
-                .env("LIVEMIX_LOCK_TEST_DIR", &held_by_child)
-                .env("LIVEMIX_LOCK_TEST_READY", &ready)
+                .env("YEW_E2E_LOCK_TEST_DIR", &held_by_child)
+                .env("YEW_E2E_LOCK_TEST_READY", &ready)
                 .stdout(Stdio::null())
                 .spawn()
                 .unwrap(),
@@ -371,12 +372,12 @@ mod tests {
             .open(held_by_child.join(NAME))
             .unwrap();
         assert!(matches!(probe.try_lock(), Err(TryLockError::WouldBlock)));
-        let _independent = acquire(Some(&elsewhere), None).unwrap();
+        let _independent = acquire(Some(&elsewhere), NAME, None).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let waiting = std::thread::spawn({
             let held_by_child = held_by_child.clone();
             move || {
-                tx.send(acquire(Some(&held_by_child), None)).unwrap();
+                tx.send(acquire(Some(&held_by_child), NAME, None)).unwrap();
             }
         });
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());

@@ -88,10 +88,10 @@ pub enum Engine {
     Chrome,
 }
 
-/// Which desk `E2E_THEME` asks the browser to report, or `None` where it says
-/// nothing and the machine answers for itself. Nothing in the suite presses the
-/// theme setting, so without this every run is read in daylight and the dark
-/// desk is never looked at.
+/// Which colour scheme `E2E_THEME` asks the browser to report, or `None` where
+/// it says nothing and the machine answers for itself. Without it every run is
+/// read in whatever the machine prefers, and the other scheme is never looked
+/// at.
 fn forced_dark() -> Option<bool> {
     match std::env::var("E2E_THEME").ok()?.as_str() {
         "dark" => Some(true),

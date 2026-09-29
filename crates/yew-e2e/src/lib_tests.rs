@@ -22,7 +22,7 @@ mod browser_death {
     #[test]
     fn a_death_buried_in_the_chain_is_still_found() {
         let error = anyhow::anyhow!("session deleted because of page crash")
-            .context("waiting for the strip to answer");
+            .context("waiting for the page to answer");
 
         assert_eq!(
             browser_death(&error),
@@ -44,7 +44,7 @@ mod browser_death {
             "the log to be showing [\"e2e-log\"] did not agree, last read []",
             "the test was still running after 30s, which is --timeout",
             "the page threw: something a component said",
-            "no such element: unable to locate the strip",
+            "no such element: unable to locate the button",
         ] {
             let error = anyhow::anyhow!("{said}");
             assert_eq!(browser_death(&error), None, "{said} is not a death");

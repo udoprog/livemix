@@ -1,8 +1,8 @@
 //! What one run of the suite did, kept so the next run can pick up where it
 //! left off.
 //!
-//! A *session* here is a record of a run, and is not [`crate::Session`], which
-//! is one livemix started for one test. Each run writes one, named after the
+//! A *session* here is a record of a run, and is not a [`crate::Fixture`],
+//! which is the application started for one test. Each run writes one, named after the
 //! moment it started so the newest sorts last, and `--last-session` reads the
 //! newest back and runs everything in it that did not pass.
 
@@ -185,7 +185,17 @@ impl Session {
 /// Where sessions are kept, which is with the rest of what the suite leaves
 /// behind.
 pub(crate) fn dir() -> Result<PathBuf> {
-    Ok(crate::dist::target_dir()?.join("e2e-sessions"))
+    let name = DIR.get().map_or("e2e-sessions", String::as_str);
+    Ok(crate::dist::target_dir()?.join(name))
+}
+
+/// What [`dir`] is called, once the suite has said; see
+/// [`crate::Config::sessions_dir`].
+static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Name the directory sessions are kept in, before any is read or written.
+pub(crate) fn name_dir(name: &str) {
+    _ = DIR.set(name.to_owned());
 }
 
 /// Read one back by name.

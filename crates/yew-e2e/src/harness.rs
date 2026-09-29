@@ -11,37 +11,18 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser};
 use futures_util::stream::{FuturesUnordered, StreamExt};
-use tracing_subscriber::filter::LevelFilter;
-use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::util::SubscriberInitExt;
 
+use crate::Fixture;
 use crate::driver::Engine;
 use crate::sessions::{self, Outcome};
 
-/// One test's own future, borrowing the browser and the server it was handed.
+/// One test's own future, borrowing the browser and the fixture it was handed.
 pub type TestFuture<'a> = Pin<Box<dyn Future<Output = Result<()>> + 'a>>;
 
 /// How the runner starts one test.
-pub type Start = for<'a> fn(&'a mut crate::TestDriver, &'a mut crate::Session) -> TestFuture<'a>;
-
-/// What one test wants of the livemix started for it.
-#[derive(Default, Clone, Copy)]
-pub struct Setup {
-    /// Real internal processing without platform audio or external devices.
-    pub internal_audio: bool,
-    pub desk: bool,
-    pub tutorial: bool,
-    pub timings: bool,
-    pub graph: bool,
-    pub controllers: bool,
-    pub midi: bool,
-    pub mcu: bool,
-    pub mapped: bool,
-    pub peer: bool,
-    pub retired: bool,
-}
+pub type Start<F> = for<'a> fn(&'a mut crate::TestDriver, &'a mut F) -> TestFuture<'a>;
 
 /// Whether the browser is drawn where somebody can watch it.
 static HEADED: OnceLock<bool> = OnceLock::new();
@@ -93,31 +74,35 @@ fn choose(named: Option<Engine>) -> Result<Engine> {
 }
 
 /// The tests this run may choose from, in the order they were declared.
-pub struct Suite {
-    tests: Vec<Test>,
+pub struct Suite<F: Fixture> {
+    tests: Vec<Test<F>>,
+    config: crate::Config,
 }
 
-struct Test {
+struct Test<F: Fixture> {
     name: String,
-    start: Start,
-    setup: Setup,
+    start: Start<F>,
+    setup: F::Setup,
 }
 
-impl Default for Suite {
+impl<F: Fixture> Default for Suite<F> {
     #[inline]
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Suite {
+impl<F: Fixture> Suite<F> {
     #[inline]
     pub fn new() -> Self {
-        Self { tests: Vec::new() }
+        Self {
+            tests: Vec::new(),
+            config: F::config(),
+        }
     }
 
     /// Declare one test.
-    pub fn add(&mut self, name: impl Into<String>, start: Start, setup: Setup) {
+    pub fn add(&mut self, name: impl Into<String>, start: Start<F>, setup: F::Setup) {
         self.tests.push(Test {
             name: name.into(),
             start,
@@ -127,7 +112,26 @@ impl Suite {
 
     /// Read the arguments, run what they name, and report.
     pub fn run(self) -> ! {
-        let code = match self.try_run(Options::parse()) {
+        let parsed = Options::command()
+            .name(program().leak() as &str)
+            .about(self.config.about.clone())
+            .long_about(format!(
+                "{}\n\n\
+                 Also read: E2E_HEADED, which --headed overrides, E2E_BROWSER, which \
+                 --browser overrides, E2E_DIST to serve a frontend that is already built \
+                 rather than building one, E2E_THEME, E2E_MOTION and E2E_SCALE for what \
+                 the browser reports, E2E_SHOTS for where snapshots go, and the usual \
+                 RUST_LOG.",
+                self.config.about
+            ))
+            .get_matches();
+
+        let options = match Options::from_arg_matches(&parsed) {
+            Ok(options) => options,
+            Err(error) => error.exit(),
+        };
+
+        let code = match self.try_run(options) {
             Ok(true) => 0,
             Ok(false) => 1,
             Err(error) => {
@@ -151,8 +155,10 @@ impl Suite {
             };
 
             let directory = crate::run_lock::directory(options.lock)?;
-            crate::run_lock::acquire(directory.as_deref(), wait)?
+            crate::run_lock::acquire(directory.as_deref(), &self.config.lock, wait)?
         };
+
+        sessions::name_dir(&self.config.sessions);
 
         let picked = match (options.last_session, options.session.as_deref()) {
             (true, _) => Some(sessions::latest()?),
@@ -230,11 +236,7 @@ impl Suite {
 
         _ = HEADED.set(options.headed);
         _ = ENGINE.set(engine);
-        _ = tracing_subscriber::fmt()
-            .with_max_level(LevelFilter::TRACE)
-            .finish()
-            .with(livemix::logging::filter())
-            .try_init();
+        F::init_tracing();
 
         let driver = engine.provision()?;
         tracing::info!("Driving {engine} with {}", driver.display());
@@ -243,10 +245,12 @@ impl Suite {
             .enable_all()
             .build()?;
 
-        let sandbox = crate::sandbox::Sandbox::enter()?;
+        let sandbox = crate::sandbox::Sandbox::enter(F::enter_sandbox)?;
+
+        let frontend = self.config.frontend;
 
         let ok = runtime.block_on(async move {
-            crate::dist::build().await?;
+            crate::dist::build(&frontend).await?;
             drive(chosen, &options).await
         })?;
 
@@ -264,7 +268,7 @@ error: {error:?}"
 
 /// Run `tests`, at most [`Options::parallel`] of them at once, reporting each as
 /// it finishes.
-async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
+async fn drive<F: Fixture>(tests: Vec<Test<F>>, options: &Options) -> Result<bool> {
     let started = Instant::now();
     let total = tests.len();
 
@@ -389,7 +393,12 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
     }
 
     if !ok {
-        println!("run the rest with: cargo test -p e2e -- --last-session");
+        match std::env::var("CARGO_PKG_NAME") {
+            Ok(package) => {
+                println!("run the rest with: cargo test -p {package} -- --last-session")
+            }
+            Err(_) => println!("run the rest with: {} --last-session", program()),
+        }
     }
 
     Ok(ok)
@@ -490,12 +499,8 @@ impl Report {
     /// **How much the sibling costs depends on what it wants, so there is no one
     /// factor to correct by.** A test that spends its time waiting on a browser
     /// barely notices one beside it; a test that spends its time restarting a
-    /// server does. Measured on 2026-09-08: `help::` at `--parallel 2` reads
-    /// 1.09x its own `--parallel 1` readings while the run's wall clock falls to
-    /// 0.61x, which is the parallelism working almost for free — against about
-    /// 1.8x reported for `keyboard::`, which restarts a server mid-test. Read a
-    /// reading against others from the same run, not against a remembered
-    /// number.
+    /// server does. Read a reading against others from the same run, not
+    /// against a remembered number.
     fn record(&mut self, name: String, result: Result<()>, took: Option<Duration>) {
         let seconds = took.map(|took| took.as_secs_f64());
 
@@ -539,8 +544,8 @@ fn settle(report: &RefCell<Report>, closing: Result<Option<anyhow::Error>>) -> R
 /// and what it answers in that time counts. Only a test still running when the
 /// grace is up is dropped, and that one is left as it was found - not run,
 /// rather than a failure it did not earn.
-async fn worker(
-    queue: Rc<RefCell<VecDeque<Test>>>,
+async fn worker<F: Fixture>(
+    queue: Rc<RefCell<VecDeque<Test<F>>>>,
     report: Rc<RefCell<Report>>,
     cancel: Rc<Cancel>,
     grace: Duration,
@@ -549,13 +554,13 @@ async fn worker(
     worker_with(queue, report, cancel, grace, limit, crate::Browser::open).await
 }
 
-async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
-    queue: Rc<RefCell<VecDeque<Test>>>,
+async fn worker_with<F: Fixture, O: std::future::Future<Output = Result<crate::Browser>>>(
+    queue: Rc<RefCell<VecDeque<Test<F>>>>,
     report: Rc<RefCell<Report>>,
     cancel: Rc<Cancel>,
     grace: Duration,
     limit: Option<Duration>,
-    mut open_browser: impl FnMut() -> F,
+    mut open_browser: impl FnMut() -> O,
 ) -> Result<()> {
     let mut browser = None;
     let mut used = 0usize;
@@ -656,6 +661,28 @@ async fn worker_with<F: std::future::Future<Output = Result<crate::Browser>>>(
     Ok(())
 }
 
+/// A fixture for the runner's own tests, none of which gets as far as
+/// starting one.
+#[cfg(test)]
+struct Nothing;
+
+#[cfg(test)]
+impl Fixture for Nothing {
+    type Setup = ();
+
+    async fn start((): ()) -> Result<Self> {
+        anyhow::bail!("the runner's own tests start no fixture")
+    }
+
+    fn url(&self) -> String {
+        String::new()
+    }
+
+    async fn quit(self) -> Result<()> {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
@@ -668,14 +695,14 @@ mod lifecycle_tests {
         assert!(!keeps_browser(BROWSER_LIFE + 1));
     }
 
-    fn queue() -> Rc<RefCell<VecDeque<Test>>> {
+    fn queue() -> Rc<RefCell<VecDeque<Test<Nothing>>>> {
         Rc::new(RefCell::new(
             ["first", "second"]
                 .into_iter()
                 .map(|name| Test {
                     name: name.to_owned(),
                     start: |_, _| Box::pin(async { panic!("a failed browser never runs a test") }),
-                    setup: Setup::default(),
+                    setup: (),
                 })
                 .collect(),
         ))
@@ -959,13 +986,11 @@ const SLOWEST: usize = 3;
 ///
 /// Thirty seconds is room, not a measurement of stuckness. A test waits on
 /// observations that each carry a deadline of their own, so most of them cannot
-/// approach this - but the longest test in a module is not most of them.
-/// `keyboard::virtual_instrument_reaches_a_regular_input_without_hardware` used
-/// to run its whole body twice around a server restart and a second page mount,
-/// and measured 26.2s on a quiet machine and 30.3s on a loaded one: it was cut
-/// off here about one run in eight while it was only slow. Splitting it in two
-/// settled that one, and the lesson stands for the next such test. Read a drop
-/// as *how long it took*, and read the wait it names for where the time went.
+/// approach this - but the longest test in a module is not most of them. A test
+/// that runs its whole body twice around a server restart can land just under
+/// this on a quiet machine and just over it on a loaded one, and is better
+/// split in two than given a longer cap. Read a drop as *how long it took*, and
+/// read the wait it names for where the time went.
 const DEFAULT_TIMEOUT: u16 = 30;
 
 /// **How much longer than `--timeout` the runner waits before it stops asking
@@ -1019,17 +1044,25 @@ fn keeps_browser(used: usize) -> bool {
     used < BROWSER_LIFE
 }
 
+/// What the run calls itself: the package under test while cargo runs it, and
+/// the binary's own name otherwise.
+fn program() -> String {
+    if let Ok(package) = std::env::var("CARGO_PKG_NAME") {
+        return package;
+    }
+
+    std::env::args()
+        .next()
+        .as_deref()
+        .map(std::path::Path::new)
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| String::from("e2e"))
+}
+
 /// What the run was asked for.
 #[derive(Parser)]
-#[command(
-    name = "e2e",
-    about = "The livemix browser suite.",
-    long_about = "The livemix browser suite.\n\n\
-        Also read: E2E_HEADED, which --headed overrides, E2E_BROWSER, which \
-        --browser overrides, E2E_DIST to serve a frontend that is already built \
-        rather than building one, and the usual RUST_LOG.",
-    disable_version_flag = true
-)]
+#[command(name = "e2e", disable_version_flag = true)]
 struct Options {
     #[arg(value_name = "FILTER")]
     filters: Vec<String>,
@@ -1085,12 +1118,8 @@ struct Options {
     /// sharing its build directory, `project` for every worktree of this Git
     /// project, `none` for nothing.
     ///
-    /// `project` is what every run took before 2026-09-18, and the hazard it
-    /// was guarding was never the tests: ports are taken rather than agreed,
-    /// browser profiles and downloads are per session, and the desk opens no
-    /// audio or MIDI device. It guarded the files a run writes -- `e2e-dist`,
-    /// `e2e-sessions`, the fetched driver -- and those all live under the build
-    /// directory, which `target` is. Ask for `project` to keep two cold `trunk`
+    /// What a run writes -- `e2e-dist`, `e2e-sessions`, the fetched driver --
+    /// all lives under the build directory, which `target` is. Ask for `project` to keep two cold `trunk`
     /// builds off the machine at once, or when a wasm-bindgen bump leaves them
     /// racing to fill the shared `~/.cache/trunk` for the first time.
     #[arg(long, value_name = "SCOPE", default_value = "target")]
@@ -1137,11 +1166,11 @@ mod selection_tests {
         ] {
             let options = Options::parse_from(&args);
             let allowed = options.allow_empty || options.list;
-            let mut suite = Suite::new();
+            let mut suite = Suite::<Nothing>::new();
             suite.add(
                 "module::present",
                 |_, _| Box::pin(async { panic!("selection checks must not run a browser test") }),
-                Setup::default(),
+                (),
             );
 
             let result = suite.try_run(options);
@@ -1160,27 +1189,29 @@ mod selection_tests {
 
 /// Declare the suite and the entrypoint that runs it.
 ///
-/// One list, in one file, which is the whole of what says a test exists: an
-/// undeclared test function is dead code and the compiler says so. A test needing
-/// something other than the bare server names it in parentheses, each word being
-/// a field of [`Setup`].
+/// The [`Fixture`](crate::Fixture) every test is handed comes first, then one
+/// list, in one file, which is the whole of what says a test exists: an
+/// undeclared test function is dead code and the compiler says so. A test
+/// needing something other than the bare fixture names it in parentheses, each
+/// word being a `bool` field of the fixture's `Setup` that is set for it.
 ///
 /// ```ignore
-/// e2e::harness! {
-///     mixer::{a_thing, another_thing},
-///     buses::{and_a_third},
-///     defaults::{what_livemix_ships_with(desk)},
+/// yew_e2e::harness! {
+///     App;
+///     cart::{adds_an_item, removes_an_item},
+///     login::{remembers_the_user(signed_in)},
 /// }
 /// ```
 #[macro_export]
 macro_rules! harness {
     (
+        $fixture:ty;
         $($module:ident :: {
             $($test:ident $(($($setup:ident),* $(,)?))?),* $(,)?
         }),* $(,)?
     ) => {
         fn main() -> ! {
-            let mut suite = $crate::harness::Suite::new();
+            let mut suite = $crate::harness::Suite::<$fixture>::new();
 
             $(
                 $(
@@ -1189,16 +1220,16 @@ macro_rules! harness {
                         {
                             fn start<'a>(
                                 driver: &'a mut $crate::TestDriver,
-                                session: &'a mut $crate::Session,
+                                fixture: &'a mut $fixture,
                             ) -> $crate::harness::TestFuture<'a> {
-                                Box::pin($module::$test(driver, session))
+                                Box::pin($module::$test(driver, fixture))
                             }
 
                             start
                         },
                         {
                             #[allow(unused_mut)]
-                            let mut setup = $crate::harness::Setup::default();
+                            let mut setup = <<$fixture as $crate::Fixture>::Setup as ::core::default::Default>::default();
                             $($(setup.$setup = true;)*)?
                             setup
                         },

@@ -43,7 +43,7 @@ The Library cohort was green at every level. Its wall time improved through
 database, device, or general scheduler collisions. The harness confines each
 desk to a per-process target sandbox and uses an in-memory database; ports,
 profiles, downloads, and MIDI/audio devices are also isolated
-(`crates/e2e/src/sandbox.rs`, `crates/e2e/src/run_lock.rs`).
+(`crates/yew-e2e/src/sandbox.rs`, `crates/yew-e2e/src/run_lock.rs`).
 
 The recovered cohort failed the Logs test at every level. The attention test
 failed at 1, 8, and 16, and passed at 2 and 4. The other recovered tests
@@ -87,7 +87,7 @@ does not preserve its environment. A controlled original-code run with
 * Chrome rejected a 2000-pixel screenshot / 1600-CSS-pixel page because its
   screenshot reader accepted only integer scale factors.
 
-`crates/e2e/src/driver.rs` deliberately accepts every positive `E2E_SCALE`,
+`crates/yew-e2e/src/driver.rs` deliberately accepts every positive `E2E_SCALE`,
 so the integer-only assertion was inconsistent with the harness contract.
 
 ## Fixed failures
