@@ -54,6 +54,7 @@ e2e::harness! {
     },
     desk_file::{
         the_desk_round_trips_through_a_json_file(desk),
+        a_mixer_exports_itself_from_its_file_menu(desk),
     },
     dynamics::{
         a_plugins_meters_stand_together_beside_its_curve,

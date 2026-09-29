@@ -3,9 +3,10 @@
 use api::{
     ControlAddress, ControlStrip, Controller, ControllerId, DeskBus, DeskBusOutput, DeskBuses,
     DeskChain, DeskController, DeskControllers, DeskDca, DeskDirectOut, DeskFile, DeskImportMode,
-    DeskLayouts, DeskLink, DeskMapping, DeskPlugin, DeskPort, DeskSection, DeskSend, DeskSettings,
-    DeskStrips, LAYOUT_VERSION, MidiBindingId, MidiMapping, RouteAddress, SURFACE_VERSION,
-    StoredLayout, StoredSurface, StripTemplateId, SurfaceId, TracksConfig,
+    DeskLayouts, DeskLink, DeskMapping, DeskMixers, DeskPlugin, DeskPort, DeskSection, DeskSend,
+    DeskSettings, DeskStrips, LAYOUT_VERSION, MIX_VERSION, MidiBindingId, MidiMapping, MixId,
+    RouteAddress, SURFACE_VERSION, StoredLayout, StoredMix, StoredSurface, StripTemplateId,
+    SurfaceId, TracksConfig,
 };
 
 use super::super::*;
@@ -125,6 +126,53 @@ impl Ids {
         });
 
         api::value_of(&stored).unwrap_or_else(|| value.clone())
+    }
+
+    /// A stored mixer with the strips it hides and the one its inputs are given
+    /// over to moved onto what was imported. A hidden strip that is not there
+    /// is no longer hidden; what the inputs are given over to stays as it was
+    /// where it cannot be moved, so a mixer opened on routes stays one.
+    fn mixer(&self, value: &Value, present: &Present) -> Value {
+        let Some(mut stored) = value
+            .decode::<StoredMix>()
+            .filter(|stored| stored.version == MIX_VERSION)
+        else {
+            return value.clone();
+        };
+
+        stored.hidden = stored
+            .hidden
+            .iter()
+            .filter_map(|token| self.strip_token(token, present))
+            .collect();
+
+        if let Some(feeding) = &stored.feeding {
+            let (mark, token) = match feeding.split_at_checked(1) {
+                Some((mark @ ("<" | ">"), token)) => (mark, token),
+                _ => ("", feeding.as_str()),
+            };
+
+            if let Some(token) = self.strip_token(token, present) {
+                stored.feeding = Some(format!("{mark}{token}"));
+            }
+        }
+
+        api::value_of(&stored).unwrap_or_else(|| value.clone())
+    }
+
+    /// One strip as a stored mixer names it, moved onto what was imported.
+    fn strip_token(&self, token: &str, present: &Present) -> Option<String> {
+        let (kind, raw) = token.split_once(':')?;
+        let raw = raw.parse::<u64>().ok()?;
+
+        let raw = match kind {
+            "in" | "out" => self.port(PortId::new(raw), present)?.get(),
+            "bus" => self.bus(BusId::new(raw), present)?.get(),
+            "dca" => self.dca(DcaId::new(raw), present)?.get(),
+            _ => return None,
+        };
+
+        Some(format!("{kind}:{raw}"))
     }
 
     fn port(&self, id: PortId, present: &Present) -> Option<PortId> {
@@ -565,6 +613,16 @@ impl SharedState<'_> {
         session: Option<SessionId>,
         sections: &[DeskSection],
     ) -> DeskFile {
+        self.export_desk_with(session, sections, None)
+    }
+
+    /// [`Self::export_desk`] with only the session's `mixers`, where given.
+    pub(crate) fn export_desk_with(
+        &self,
+        session: Option<SessionId>,
+        sections: &[DeskSection],
+        mixers: Option<&[MixId]>,
+    ) -> DeskFile {
         let mut file = DeskFile::default();
 
         for &section in sections {
@@ -574,6 +632,7 @@ impl SharedState<'_> {
                 DeskSection::Plugins => file.plugins = Some(self.export_plugins()),
                 DeskSection::Controllers => file.controllers = Some(self.export_controllers()),
                 DeskSection::Layouts => file.layouts = Some(self.export_layouts(session)),
+                DeskSection::Mixers => file.mixers = Some(self.export_mixers(session, mixers)),
                 DeskSection::Settings => file.settings = Some(self.export_settings(session)),
             }
         }
@@ -772,6 +831,31 @@ impl SharedState<'_> {
         layouts
     }
 
+    fn export_mixers(&self, session: Option<SessionId>, chosen: Option<&[MixId]>) -> DeskMixers {
+        let mut mixers = DeskMixers::default();
+
+        let Some(settings) =
+            session.and_then(|id| self.inner.session_config.lock().get(&id).cloned())
+        else {
+            return mixers;
+        };
+
+        for (key, value) in settings {
+            let Some(id) = api::mix_of(&key) else {
+                continue;
+            };
+
+            if chosen.is_some_and(|chosen| !chosen.contains(&id)) {
+                mixers.partial = true;
+                continue;
+            }
+
+            mixers.mixers.insert(id, value);
+        }
+
+        mixers
+    }
+
     fn export_settings(&self, session: Option<SessionId>) -> DeskSettings {
         let mut settings = DeskSettings::default();
 
@@ -872,6 +956,12 @@ impl SharedState<'_> {
             && let Some(layouts) = &file.layouts
         {
             desk.import_layouts(session, layouts, mode, &ids);
+        }
+
+        if chosen(DeskSection::Mixers)
+            && let Some(mixers) = &file.mixers
+        {
+            desk.import_mixers(session, mixers, mode, &ids);
         }
 
         if chosen(DeskSection::Settings)
@@ -1691,6 +1781,52 @@ impl SharedState<'_> {
         }
     }
 
+    /// Replacing with a partial set of mixers puts back just those, leaving
+    /// the session's others as they are.
+    fn import_mixers(
+        &self,
+        session: Option<SessionId>,
+        file: &DeskMixers,
+        mode: DeskImportMode,
+        ids: &Ids,
+    ) {
+        let Some(session) = session else {
+            return;
+        };
+
+        let held = self
+            .inner
+            .session_config
+            .lock()
+            .get(&session)
+            .map(|settings| {
+                settings
+                    .keys()
+                    .filter_map(api::mix_of)
+                    .collect::<HashSet<_>>()
+            })
+            .unwrap_or_default();
+
+        if mode == DeskImportMode::Replace && !file.partial {
+            for &id in &held {
+                if !file.mixers.contains_key(&id) {
+                    self.remove_session_setting(session, api::mix_key(id));
+                }
+            }
+        }
+
+        let present = self.present();
+
+        for (&id, value) in &file.mixers {
+            let id = match mode {
+                DeskImportMode::Add if held.contains(&id) => MixId::random(),
+                _ => id,
+            };
+
+            self.set_session_setting(session, api::mix_key(id), ids.mixer(value, &present));
+        }
+    }
+
     fn import_settings(
         &self,
         session: Option<SessionId>,
@@ -1781,15 +1917,51 @@ mod tests {
 
     use api::{
         ControlAddress, ControlStrip, Controller, ControllerId, DeskFile, DeskImportMode,
-        DeskSection, LAYOUT_VERSION, MidiBindingId, MidiMapping, MidiMode, RouteAddress,
-        SURFACE_VERSION, StoredCell, StoredLayout, StoredSurface, StripControl, StripTemplateId,
-        SurfaceId, Takeover, Trigger,
+        DeskSection, LAYOUT_VERSION, MIX_VERSION, MidiBindingId, MidiMapping, MidiMode, MixId,
+        RouteAddress, SURFACE_VERSION, StoredCell, StoredLayout, StoredMix, StoredSurface,
+        StripControl, StripTemplateId, SurfaceId, Takeover, Trigger,
     };
 
     use super::super::super::*;
     use crate::config::Config;
 
     const SESSION: Option<SessionId> = Some(SessionId::DEFAULT);
+
+    /// The two mixers [`furnished`] has: one hiding Ch 1, and one opened on
+    /// where Ch 1 sends.
+    const BAND: MixId = MixId::new(0x5a);
+    const SENDS: MixId = MixId::new(0x5b);
+
+    fn stored_mixer(name: &str, hidden: Vec<String>, feeding: Option<String>) -> Value {
+        api::value_of(&StoredMix {
+            version: MIX_VERSION,
+            name: String::from(name),
+            color: api::Color::default(),
+            show_inputs: true,
+            show_outputs: true,
+            show_buses: true,
+            show_dcas: true,
+            page_size: 0,
+            hidden,
+            feeding,
+            pages: BTreeMap::new(),
+            show_all_routes: true,
+        })
+        .unwrap()
+    }
+
+    /// Every mixer the session has, by identifier.
+    fn mixers_of(state: &SharedState<'_>) -> BTreeMap<MixId, StoredMix> {
+        state
+            .inner
+            .session_config
+            .lock()
+            .get(&SessionId::DEFAULT)
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, value)| Some((api::mix_of(key)?, value.decode()?)))
+            .collect()
+    }
 
     fn desk(config: &Config) -> Shared {
         Shared::from_config(config, Arc::new(crate::storage::Memory::new())).unwrap()
@@ -1897,6 +2069,16 @@ mod tests {
             ConfigField::Theme.key(),
             Value::from(String::from("theme")),
         );
+        state.set_session_setting(
+            SessionId::DEFAULT,
+            api::mix_key(BAND),
+            stored_mixer("Band", vec![format!("in:{}", ch1.get())], None),
+        );
+        state.set_session_setting(
+            SessionId::DEFAULT,
+            api::mix_key(SENDS),
+            stored_mixer("", Vec::new(), Some(format!(">in:{}", ch1.get()))),
+        );
 
         shared
     }
@@ -1912,6 +2094,7 @@ mod tests {
             DeskSection::Plugins => only.plugins = file.plugins.clone(),
             DeskSection::Controllers => only.controllers = file.controllers.clone(),
             DeskSection::Layouts => only.layouts = file.layouts.clone(),
+            DeskSection::Mixers => only.mixers = file.mixers.clone(),
             DeskSection::Settings => only.settings = file.settings.clone(),
         }
 
@@ -2000,6 +2183,7 @@ mod tests {
             DeskSection::Plugins,
             DeskSection::Controllers,
             DeskSection::Layouts,
+            DeskSection::Mixers,
         ] {
             assert_eq!(section(&after, untouched), section(&before, untouched));
         }
@@ -2007,6 +2191,109 @@ mod tests {
         assert_eq!(
             section(&after, DeskSection::Settings),
             section(&file, DeskSection::Settings)
+        );
+    }
+
+    /// **A file of one mixer holds that mixer and every other section**, says
+    /// it is only some of the mixers, and replacing with it puts that mixer
+    /// back while the session's others stay.
+    #[test]
+    fn a_file_of_one_mixer_puts_back_that_mixer_and_keeps_the_others() {
+        let shared = furnished();
+        let state = shared.shared();
+
+        let file = state.export_desk_with(SESSION, &DeskSection::ALL, Some(&[BAND]));
+        let text = file.to_json().unwrap();
+        crate::testing::assert_export_json(&text);
+        let file = DeskFile::from_json(&text).unwrap();
+
+        assert_eq!(file.sections(), DeskSection::ALL.to_vec());
+        let mixers = file.mixers.as_ref().unwrap();
+        assert!(mixers.partial, "{text}");
+        assert_eq!(
+            mixers.mixers.keys().copied().collect::<Vec<_>>(),
+            vec![BAND],
+            "{text}"
+        );
+
+        let later = MixId::new(0x5c);
+        state.remove_session_setting(SessionId::DEFAULT, api::mix_key(BAND));
+        state.set_session_setting(
+            SessionId::DEFAULT,
+            api::mix_key(later),
+            stored_mixer("Later", Vec::new(), None),
+        );
+
+        state.import_desk(SESSION, &file, &DeskSection::ALL, DeskImportMode::Replace);
+
+        let held = mixers_of(&state);
+        assert_eq!(
+            held.keys().copied().collect::<Vec<_>>(),
+            vec![BAND, SENDS, later]
+        );
+        assert_eq!(held[&BAND].name, "Band");
+        let ch1 = port_named(&state, "Ch 1");
+        assert_eq!(held[&BAND].hidden, vec![format!("in:{}", ch1.get())]);
+    }
+
+    /// **A file of every mixer leaves the session exactly those.**
+    #[test]
+    fn a_file_of_every_mixer_replaces_them_all() {
+        let shared = furnished();
+        let state = shared.shared();
+
+        let file = state.export_desk(SESSION, &[DeskSection::Mixers]);
+        let text = file.to_json().unwrap();
+        assert!(!text.contains("partial"), "{text}");
+        let file = DeskFile::from_json(&text).unwrap();
+
+        state.set_session_setting(
+            SessionId::DEFAULT,
+            api::mix_key(MixId::new(0x5c)),
+            stored_mixer("Later", Vec::new(), None),
+        );
+
+        state.import_desk(
+            SESSION,
+            &file,
+            &[DeskSection::Mixers],
+            DeskImportMode::Replace,
+        );
+
+        assert_eq!(
+            mixers_of(&state).keys().copied().collect::<Vec<_>>(),
+            vec![BAND, SENDS]
+        );
+    }
+
+    /// **Adding mixers points them at the copies**: a copied mixer hides the
+    /// copy of the strip it hid, and one opened on a strip's sends is opened
+    /// on the copy's.
+    #[test]
+    fn adding_points_mixers_at_the_copies() {
+        let shared = furnished();
+        let state = shared.shared();
+
+        let file = state.export_desk(SESSION, &DeskSection::ALL);
+        state.import_desk(SESSION, &file, &DeskSection::ALL, DeskImportMode::Add);
+
+        let new_ch1 = port_named(&state, "Ch 1 2");
+        let held = mixers_of(&state);
+        assert_eq!(held.len(), 4);
+
+        let copies = held
+            .iter()
+            .filter(|(id, _)| ![BAND, SENDS].contains(id))
+            .map(|(_, mixer)| mixer)
+            .collect::<Vec<_>>();
+
+        let band = copies.iter().find(|mixer| mixer.name == "Band").unwrap();
+        assert_eq!(band.hidden, vec![format!("in:{}", new_ch1.get())]);
+
+        let sends = copies.iter().find(|mixer| mixer.feeding.is_some()).unwrap();
+        assert_eq!(
+            sends.feeding.as_deref(),
+            Some(format!(">in:{}", new_ch1.get()).as_str())
         );
     }
 

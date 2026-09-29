@@ -1714,8 +1714,12 @@ pub struct RawConfigResponse {
 /// Write the chosen sections of the desk out as a desk file. What the session
 /// holds for itself is read from the session that asked.
 #[derive(Debug, Encode, Decode)]
+#[musli(global)]
 pub struct ExportDeskRequest {
     pub sections: Vec<DeskSection>,
+    /// The mixers to write, where not every one: the file then says it holds
+    /// only some of them.
+    pub mixers: Option<Vec<MixId>>,
 }
 
 /// The file [`ExportDeskRequest`] asked for, as text.

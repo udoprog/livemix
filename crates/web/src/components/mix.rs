@@ -7,14 +7,14 @@ use yew::virtual_dom::VList;
 use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
-    BarHost, Choice, ChoiceBar, Feeding, FilterBar, Flow, Group, Landing, MixConfig, MixView,
-    MixViewId, RelatedItem, RelatedToolbar, Strip, StripKey, StripTarget, Toggle, chip, col_with,
-    controllers,
+    BarHost, Choice, ChoiceBar, ExportDesk, Feeding, FilterBar, Flow, Group, Landing, MixConfig,
+    MixView, MixViewId, RelatedItem, RelatedToolbar, Strip, StripKey, StripTarget, Toggle, chip,
+    col_with, controllers,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
-use crate::ui::{ContextMenu, MenuItem, press};
+use crate::ui::{ContextMenu, MenuItem, MenuRow, press};
 use api::Style;
 
 /// What an empty slot at the end of a run of strips adds when pressed.
@@ -52,6 +52,8 @@ pub(crate) enum Msg {
     AddDca,
     AddMenu(Option<(f64, f64, Add)>),
     ViewMenu(bool),
+    FileMenu(bool),
+    Export(bool),
     DragOverPage(Group, usize),
     DragLeavePage(Group, usize),
     DropOnPage(Group, usize),
@@ -89,6 +91,9 @@ pub(crate) struct Mix {
     add_at: Option<(f64, f64, Add)>,
     view_menu: bool,
     view_ref: NodeRef,
+    file_menu: bool,
+    file_ref: NodeRef,
+    exporting: bool,
     showing: Option<crate::e2e::Showing>,
 }
 
@@ -123,6 +128,9 @@ impl Component for Mix {
             add_at: None,
             view_menu: false,
             view_ref: NodeRef::default(),
+            file_menu: false,
+            file_ref: NodeRef::default(),
+            exporting: false,
             view,
             _view_handle,
             l10n,
@@ -188,6 +196,14 @@ impl Component for Mix {
                 self.view_menu = open;
                 true
             }
+            Msg::FileMenu(open) => {
+                self.file_menu = open;
+                true
+            }
+            Msg::Export(open) => {
+                self.exporting = open;
+                true
+            }
             Msg::AddDca => {
                 self.global.add_dca();
                 false
@@ -243,6 +259,16 @@ impl Component for Mix {
         let view_id = ctx.props().view;
 
         let tools = vec![
+            RelatedItem {
+                test: "mix-file",
+                icon: "document",
+                tooltip: self.l10n.text("mix-file-hint"),
+                label: Some(self.l10n.text("mix-file")),
+                opens: true,
+                node_ref: self.file_ref.clone(),
+                onpress: ctx.link().callback(|_: MouseEvent| Msg::FileMenu(true)),
+                ..Default::default()
+            },
             RelatedItem {
                 test: "mix-view",
                 icon: "eye",
@@ -427,6 +453,8 @@ impl Component for Mix {
                     {self.showing_bar(ctx, &config)}
                     <row class="groups">{inner}</row>
                     {self.view_menu(ctx, &config)}
+                    {self.file_menu(ctx)}
+                    {self.export_dialog(ctx)}
                 </column>
             };
         }
@@ -497,6 +525,8 @@ impl Component for Mix {
                 </row>
 
                 {self.view_menu(ctx, &config)}
+                {self.file_menu(ctx)}
+                {self.export_dialog(ctx)}
                 {self.add_menu(ctx)}
             </column>
         }
@@ -504,6 +534,50 @@ impl Component for Mix {
 }
 
 impl Mix {
+    /// What this mixer can be written out as.
+    fn file_menu(&self, ctx: &Context<Self>) -> Html {
+        if !self.file_menu {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+
+        html! {
+            <ContextMenu
+                icon="document"
+                prompt={self.l10n.text("mix-file")}
+                anchor={self.file_ref.clone()}
+                on_close={link.callback(|()| Msg::FileMenu(false))}
+            >
+                <menu-group>
+                    {MenuRow::new(
+                        "mix-export",
+                        "arrow-up-tray",
+                        self.l10n.text("mix-export-hint"),
+                        self.l10n.text("mix-export"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::Export(true)]
+                        }),
+                    ).render()}
+                </menu-group>
+            </ContextMenu>
+        }
+    }
+
+    /// The desk export, opened with this mixer as the only one chosen.
+    fn export_dialog(&self, ctx: &Context<Self>) -> Html {
+        if !self.exporting {
+            return Html::default();
+        }
+
+        html! {
+            <ExportDesk
+                mixer={Some(ctx.props().view)}
+                on_close={ctx.link().callback(|()| Msg::Export(false))}
+            />
+        }
+    }
+
     /// Which signal the channel about to be made carries, asked only when
     /// somebody asks.
     fn add_menu(&self, ctx: &Context<Self>) -> Html {

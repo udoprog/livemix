@@ -1,6 +1,8 @@
-//! How strip layouts, layout templates and control surfaces are stored. The
-//! page draws them; the desk reads them only to point what they name at
-//! something else, as adding a desk file does.
+//! How strip layouts, layout templates, control surfaces and mixers are
+//! stored. The page draws them; the desk reads them only to point what they
+//! name at something else, as adding a desk file does.
+
+use std::collections::BTreeMap;
 
 use musli::{Decode, Encode};
 
@@ -11,6 +13,9 @@ pub const LAYOUT_VERSION: u32 = 1;
 
 /// The version a control surface is stored at.
 pub const SURFACE_VERSION: u32 = 2;
+
+/// The version a mixer is stored at.
+pub const MIX_VERSION: u32 = 4;
 
 /// How many columns a surface has until somebody says otherwise.
 pub const SURFACE_COLUMNS: usize = 8;
@@ -82,6 +87,47 @@ pub struct StoredCell {
     pub h: usize,
     #[musli(default, skip_encoding_if = is_default)]
     pub widget: Option<String>,
+}
+
+/// One mixer, as its session row holds it. Strips are named by the tokens
+/// `in:N`, `out:N`, `bus:N` and `dca:N`, with the identifier in decimal; what
+/// the inputs section is given over to is one of those, a DCA or a bus alone,
+/// or a strip after `<` (what feeds it) or `>` (where it sends).
+#[derive(Debug, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct StoredMix {
+    pub version: u32,
+    #[musli(default, skip_encoding_if = is_default)]
+    pub name: String,
+    #[musli(default, skip_encoding_if = is_default)]
+    pub color: Color,
+    #[musli(default = shown, skip_encoding_if = is_shown)]
+    pub show_inputs: bool,
+    #[musli(default = shown, skip_encoding_if = is_shown)]
+    pub show_outputs: bool,
+    #[musli(default = shown, skip_encoding_if = is_shown)]
+    pub show_buses: bool,
+    #[musli(default = shown, skip_encoding_if = is_shown)]
+    pub show_dcas: bool,
+    #[musli(default, skip_encoding_if = is_default)]
+    pub page_size: usize,
+    #[musli(default, skip_encoding_if = is_default)]
+    pub hidden: Vec<String>,
+    #[musli(default, skip_encoding_if = is_default)]
+    pub feeding: Option<String>,
+    #[musli(default, skip_encoding_if = is_default)]
+    pub pages: BTreeMap<String, usize>,
+    #[musli(default = shown, skip_encoding_if = is_shown)]
+    pub show_all_routes: bool,
+}
+
+/// A mixer shows what a payload says nothing about.
+fn shown() -> bool {
+    true
+}
+
+fn is_shown(value: &bool) -> bool {
+    *value
 }
 
 fn default_columns() -> usize {

@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use api::{BusId, DcaId, Direction, MixId, PortId, SessionId, ValueExt};
-use musli::{Decode, Encode};
 use yew::prelude::*;
 
 use crate::Global;
@@ -14,10 +13,6 @@ use crate::components::{Flow, controllers};
 use crate::ui::direction_icon;
 
 use crate::l10n::L10n;
-use crate::stored::is_default;
-
-/// Stored under the database's `mix` config key.
-const MIX_VERSION: u32 = 4;
 
 /// The page sizes offered, in the order they are offered. [`PAGE_ALL`] first,
 /// because a mixer small enough not to need paging is the normal case.
@@ -249,9 +244,8 @@ impl StripKey {
         }
     }
 
-    /// Shared with [`crate::components::ControlAddress`], which names a control
-    /// on a strip and so has to name the strip: a second spelling of a port id
-    /// in a stored payload is a second thing to keep in step with the tables.
+    /// The spelling [`api::StoredMix`] documents, which a desk import reads to
+    /// move a mixer onto the strips it copied.
     pub(crate) fn to_token(self) -> String {
         match self {
             StripKey::Port(Direction::Input, id) => format!("in:{}", id.get()),
@@ -287,47 +281,6 @@ impl fmt::Display for StripKey {
             StripKey::Dca(id) => write!(f, "dca-{id}"),
         }
     }
-}
-
-fn shown() -> bool {
-    true
-}
-
-/// The other half of [`shown`]: a group that is on show is what a payload
-/// saying nothing about it reads as, so saying it is what there is no reason to
-/// write. Its own predicate rather than [`is_default`], because the default here
-/// is not `bool`'s.
-fn is_shown(value: &bool) -> bool {
-    *value
-}
-
-/// JSON envelope for one view.
-#[derive(Debug, Encode, Decode)]
-#[musli(Text, name_all = "kebab-case")]
-struct StoredView {
-    version: u32,
-    #[musli(default, skip_encoding_if = is_default)]
-    name: String,
-    #[musli(default, skip_encoding_if = is_default)]
-    color: api::Color,
-    #[musli(default = shown, skip_encoding_if = is_shown)]
-    show_inputs: bool,
-    #[musli(default = shown, skip_encoding_if = is_shown)]
-    show_outputs: bool,
-    #[musli(default = shown, skip_encoding_if = is_shown)]
-    show_buses: bool,
-    #[musli(default = shown, skip_encoding_if = is_shown)]
-    show_dcas: bool,
-    #[musli(default, skip_encoding_if = is_default)]
-    page_size: usize,
-    #[musli(default, skip_encoding_if = is_default)]
-    hidden: Vec<String>,
-    #[musli(default, skip_encoding_if = is_default)]
-    feeding: Option<String>,
-    #[musli(default, skip_encoding_if = is_default)]
-    pages: BTreeMap<String, usize>,
-    #[musli(default = shown, skip_encoding_if = is_shown)]
-    show_all_routes: bool,
 }
 
 /// Which groups of strips one mixer is showing, which of them it hides, and how
@@ -494,9 +447,9 @@ impl MixConfig {
         Some((start + 1, end))
     }
 
-    fn to_stored(&self) -> StoredView {
-        StoredView {
-            version: MIX_VERSION,
+    fn to_stored(&self) -> api::StoredMix {
+        api::StoredMix {
+            version: api::MIX_VERSION,
             name: self.name.clone(),
             color: self.color,
             show_inputs: self.show_inputs,
@@ -515,7 +468,7 @@ impl MixConfig {
         }
     }
 
-    fn from_stored(stored: StoredView) -> Self {
+    fn from_stored(stored: api::StoredMix) -> Self {
         Self {
             name: stored.name,
             color: stored.color,
@@ -593,12 +546,12 @@ impl MixConfigs {
     /// Read one view's settings back, or `None` if the payload is not a version
     /// this build understands.
     pub(crate) fn decode(value: &api::Value) -> Option<MixConfig> {
-        let stored: StoredView = value.decode()?;
+        let stored: api::StoredMix = value.decode()?;
 
-        if stored.version != MIX_VERSION {
+        if stored.version != api::MIX_VERSION {
             tracing::warn!(
                 version = stored.version,
-                expected = MIX_VERSION,
+                expected = api::MIX_VERSION,
                 "Ignoring incompatible mixer view settings"
             );
             return None;
@@ -1065,7 +1018,7 @@ mod tests {
     fn a_view_stored_with_the_bar_setting_still_reads() {
         let payload = stored(&format!(
             "{{\"version\":{},\"name\":\"Tracking\",\"page-size\":8,\"bar-hidden\":true}}",
-            super::MIX_VERSION,
+            api::MIX_VERSION,
         ));
 
         let config = MixConfigs::decode(&payload).expect("a view that still names the old setting");

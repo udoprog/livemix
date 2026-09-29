@@ -15,8 +15,8 @@ use musli::{Decode, Encode};
 use crate::{
     BusId, ChainHost, ChainPorts, Channel, ChannelMap, Color, ConfigKey, ControlAddress,
     ControllerId, DcaId, DcaTarget, Direction, Insertion, Kind, MidiBindingId, MidiMode,
-    MidiProtocol, MidiRange, PluginId, PluginKey, PluginKind, PluginTap, PluginWidth, Polarity,
-    PortId, Rule, StripTemplateId, SurfaceId, Takeover, Trigger, Value,
+    MidiProtocol, MidiRange, MixId, PluginId, PluginKey, PluginKind, PluginTap, PluginWidth,
+    Polarity, PortId, Rule, StripTemplateId, SurfaceId, Takeover, Trigger, Value,
 };
 
 /// What every desk file says it is, so a file of something else is refused
@@ -39,17 +39,19 @@ pub enum DeskSection {
     Plugins,
     Controllers,
     Layouts,
+    Mixers,
     Settings,
 }
 
 impl DeskSection {
     /// Every section, in the order a form offers them.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Strips,
         Self::Buses,
         Self::Plugins,
         Self::Controllers,
         Self::Layouts,
+        Self::Mixers,
         Self::Settings,
     ];
 
@@ -61,6 +63,7 @@ impl DeskSection {
             Self::Plugins => "plugins",
             Self::Controllers => "controllers",
             Self::Layouts => "layouts",
+            Self::Mixers => "mixers",
             Self::Settings => "settings",
         }
     }
@@ -105,6 +108,8 @@ pub struct DeskFile {
     #[musli(default, skip_encoding_if = empty_option)]
     pub layouts: Option<DeskLayouts>,
     #[musli(default, skip_encoding_if = empty_option)]
+    pub mixers: Option<DeskMixers>,
+    #[musli(default, skip_encoding_if = empty_option)]
     pub settings: Option<DeskSettings>,
 }
 
@@ -141,6 +146,8 @@ struct Export<'a> {
     #[musli(skip_encoding_if = empty_option)]
     layouts: &'a Option<DeskLayouts>,
     #[musli(skip_encoding_if = empty_option)]
+    mixers: &'a Option<DeskMixers>,
+    #[musli(skip_encoding_if = empty_option)]
     settings: &'a Option<DeskSettings>,
 }
 
@@ -154,6 +161,7 @@ impl Default for DeskFile {
             plugins: None,
             controllers: None,
             layouts: None,
+            mixers: None,
             settings: None,
         }
     }
@@ -177,6 +185,7 @@ impl DeskFile {
             DeskSection::Plugins => self.plugins.is_some(),
             DeskSection::Controllers => self.controllers.is_some(),
             DeskSection::Layouts => self.layouts.is_some(),
+            DeskSection::Mixers => self.mixers.is_some(),
             DeskSection::Settings => self.settings.is_some(),
         }
     }
@@ -192,6 +201,7 @@ impl DeskFile {
             plugins: &self.plugins,
             controllers: &self.controllers,
             layouts: &self.layouts,
+            mixers: &self.mixers,
             settings: &self.settings,
         })
         .ok()
@@ -231,6 +241,9 @@ impl DeskFile {
                 }
                 DeskSection::Layouts => {
                     file.layouts.get_or_insert_default();
+                }
+                DeskSection::Mixers => {
+                    file.mixers.get_or_insert_default();
                 }
                 DeskSection::Settings => {
                     file.settings.get_or_insert_default();
@@ -497,6 +510,21 @@ pub struct DeskLayouts {
     pub surfaces: BTreeMap<SurfaceId, Value>,
 }
 
+/// The mixers of the session that exported them, each as the page that draws
+/// it stores it.
+#[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+#[musli(global)]
+pub struct DeskMixers {
+    /// Whether these are only the mixers somebody chose out of more. Replacing
+    /// with a partial set swaps just the mixers it holds and keeps the others;
+    /// replacing with a whole one leaves the session exactly its mixers.
+    #[musli(default, skip_encoding_if = crate::is_default)]
+    pub partial: bool,
+    #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
+    pub mixers: BTreeMap<MixId, Value>,
+}
+
 /// The desk's settings: those every session shares, and those of the session
 /// that exported them.
 #[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
@@ -512,6 +540,7 @@ pub struct DeskSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ValueExt;
 
     #[test]
     fn a_desk_file_round_trips_through_its_text() {
@@ -646,6 +675,7 @@ mod tests {
             plugins: Some(Vec::new()),
             controllers: Some(DeskControllers::default()),
             layouts: Some(DeskLayouts::default()),
+            mixers: Some(DeskMixers::default()),
             settings: Some(DeskSettings::default()),
             ..DeskFile::default()
         };
@@ -659,6 +689,51 @@ mod tests {
         assert!(!text.contains("[]"), "{text}");
         assert!(!text.contains("{}"), "{text}");
         assert_eq!(DeskFile::from_json(&text).unwrap(), file);
+    }
+
+    /// **A file of some of the mixers says so**, and keeps saying so with
+    /// none of them in it; a file of every mixer says nothing about it.
+    #[test]
+    fn a_partial_set_of_mixers_round_trips_and_says_it_is_partial() {
+        let mixer = MixId::new(0x1f);
+        let stored = Value::from(String::from("mixer"));
+
+        let file = DeskFile {
+            strips: Some(DeskStrips::default()),
+            mixers: Some(DeskMixers {
+                partial: true,
+                mixers: BTreeMap::from([(mixer, stored.clone())]),
+            }),
+            ..DeskFile::default()
+        };
+
+        let text = file.to_json().unwrap();
+        let value: BTreeMap<String, Value> = musli::json::from_str(&text).unwrap();
+        let mixers: BTreeMap<String, Value> = value["mixers"].decode().unwrap();
+        assert_eq!(mixers["partial"].as_bool(), Some(true), "{text}");
+        let held: BTreeMap<MixId, Value> = mixers["mixers"].decode().unwrap();
+        assert_eq!(held, BTreeMap::from([(mixer, stored)]), "{text}");
+        assert_eq!(DeskFile::from_json(&text).unwrap(), file);
+
+        let none = DeskFile {
+            mixers: Some(DeskMixers {
+                partial: true,
+                mixers: BTreeMap::new(),
+            }),
+            ..DeskFile::default()
+        };
+        let text = none.to_json().unwrap();
+        assert!(!text.contains("{}"), "{text}");
+        assert_eq!(DeskFile::from_json(&text).unwrap(), none);
+
+        let whole = DeskFile {
+            mixers: Some(DeskMixers::default()),
+            ..DeskFile::default()
+        };
+        let text = whole.to_json().unwrap();
+        assert!(!text.contains("partial"), "{text}");
+        assert_eq!(DeskFile::from_json(&text).unwrap(), whole);
+        assert_eq!(whole.sections(), vec![DeskSection::Mixers]);
     }
 
     #[test]

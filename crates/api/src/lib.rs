@@ -103,16 +103,16 @@ pub use self::controller::{Controller, MidiProtocol};
 
 mod layouts;
 pub use self::layouts::{
-    LAYOUT_VERSION, SURFACE_COLUMNS, SURFACE_ROWS, SURFACE_VERSION, StoredCell, StoredLayout,
-    StoredRow, StoredSurface, StoredTemplate,
+    LAYOUT_VERSION, MIX_VERSION, SURFACE_COLUMNS, SURFACE_ROWS, SURFACE_VERSION, StoredCell,
+    StoredLayout, StoredMix, StoredRow, StoredSurface, StoredTemplate,
 };
 
 mod desk_file;
 pub use self::desk_file::{
     DESK_FILE_FORMAT, DESK_FILE_VERSION, DeskBus, DeskBusOutput, DeskBuses, DeskChain,
     DeskController, DeskControllers, DeskDca, DeskDirectOut, DeskFile, DeskFileError,
-    DeskImportMode, DeskLayouts, DeskLink, DeskMapping, DeskPlugin, DeskPort, DeskSection,
-    DeskSend, DeskSettings, DeskStrips,
+    DeskImportMode, DeskLayouts, DeskLink, DeskMapping, DeskMixers, DeskPlugin, DeskPort,
+    DeskSection, DeskSend, DeskSettings, DeskStrips,
 };
 
 mod midi_watch;

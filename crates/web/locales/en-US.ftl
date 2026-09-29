@@ -238,6 +238,10 @@ mix-showing-all-hint = Include strips without a route
 mix-name-hint = Mixer name and colour, shown on its tab
 mix-name-reset = Clear the mixer name
 mix-settings-hint = Open this mixer's settings
+mix-file = File
+mix-file-hint = Export this mixer with the rest of the desk.
+mix-export = Export mixer
+mix-export-hint = Save this mixer and the rest of the desk to a file.
 mix-group-dcas = DCAs
 # The control ports and the feedback ports, in one run and folded away unless
 # somebody unfolds it. Named for what is on the other end rather than for the
@@ -1203,6 +1207,8 @@ desk-section-controllers = Controllers and mappings
 desk-section-controllers-hint = Controllers, and which of their knobs and keys move what on the desk.
 desk-section-layouts = Layouts and surfaces
 desk-section-layouts-hint = Strip layouts, and the control surfaces of this session.
+desk-section-mixers = Mixers
+desk-section-mixers-hint = The mixers of this session: their names, colours and which strips each shows. Choose which ones below.
 desk-section-settings = Settings
 desk-section-settings-hint = Meters, analyzer, solo, audio and recording settings, and this session's appearance. Where livemix listens and its links to other machines stay as they are.
 layout-reset = Reset layout

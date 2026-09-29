@@ -1,10 +1,10 @@
 //! Exporting the desk to a file, and importing one, each in a dialog of its
 //! own that asks which parts of the desk to take.
 
-use api::{DeskFile, DeskFileError, DeskImportMode, DeskImportRefusal, DeskSection};
+use api::{DeskFile, DeskFileError, DeskImportMode, DeskImportRefusal, DeskSection, MixId};
 use yew::prelude::*;
 
-use crate::components::{Dialog, Switch, form};
+use crate::components::{Dialog, MixView, Swatch, Switch, form};
 use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 use crate::state::Global;
@@ -20,6 +20,7 @@ fn words(section: DeskSection) -> (&'static str, &'static str) {
         DeskSection::Plugins => ("desk-section-plugins", "desk-section-plugins-hint"),
         DeskSection::Controllers => ("desk-section-controllers", "desk-section-controllers-hint"),
         DeskSection::Layouts => ("desk-section-layouts", "desk-section-layouts-hint"),
+        DeskSection::Mixers => ("desk-section-mixers", "desk-section-mixers-hint"),
         DeskSection::Settings => ("desk-section-settings", "desk-section-settings-hint"),
     }
 }
@@ -61,6 +62,48 @@ fn switches(
         .collect()
 }
 
+/// One switch per mixer offered, each on while it is chosen, under the
+/// section's own.
+fn mixer_switches(
+    l10n: &L10n,
+    mix_view: &MixView,
+    offered: &[MixId],
+    chosen: &UseStateHandle<Vec<MixId>>,
+) -> Html {
+    offered
+        .iter()
+        .map(|&id| {
+            let name = mix_view.name_of(id, l10n);
+            let on = chosen.contains(&id);
+
+            let onchange = {
+                let chosen = chosen.clone();
+
+                Callback::from(move |on: bool| {
+                    let mut next = (*chosen).clone();
+                    next.retain(|&held| held != id);
+
+                    if on {
+                        next.push(id);
+                    }
+
+                    chosen.set(next);
+                })
+            };
+
+            html! {
+                <div class="form-field" data-test="desk-export-mixer" data-mixer={id.to_string()}>
+                    <label class="form-label desk-file-mixer">
+                        <Swatch color={mix_view.color_of(id)} />
+                        <span class="desk-file-mixer-name">{name}</span>
+                    </label>
+                    <Switch {on} {onchange} test="desk-export-mixer-switch" />
+                </div>
+            }
+        })
+        .collect()
+}
+
 /// The error card standing in place of a dialog's form, with the one thing to
 /// do about it.
 fn error_card(
@@ -87,6 +130,9 @@ fn error_card(
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct ExportProps {
+    /// The mixer this was opened from, which starts as the only mixer chosen.
+    #[prop_or_default]
+    pub(crate) mixer: Option<MixId>,
     pub(crate) on_close: Callback<()>,
 }
 
@@ -98,17 +144,38 @@ enum Exporting {
     Failed,
 }
 
-/// **Export the desk**: a switch for each part of it, all on, and the press
-/// that saves the chosen parts as `desk.json`.
+/// **Export the desk**: a switch for each part of it, all on, and one for
+/// each mixer, and the press that saves the chosen parts as `desk.json`.
+/// Opened from a mixer, that mixer is the only one chosen.
 #[function_component]
 pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
     let l10n = use_ctx::<L10n>();
     let global = use_ctx::<Global>();
+    let mix_view = use_ctx::<MixView>();
     let chosen = use_state(|| DeskSection::ALL.to_vec());
     let stage = use_state_eq(|| Exporting::Choosing);
 
+    let mut offered = mix_view.listed();
+
+    if let Some(id) = props.mixer
+        && !offered.contains(&id)
+    {
+        offered.push(id);
+    }
+
+    let chosen_mixers = {
+        let offered = offered.clone();
+        let mixer = props.mixer;
+        use_state(move || match mixer {
+            Some(id) => vec![id],
+            None => offered,
+        })
+    };
+
     let export = {
         let chosen = chosen.clone();
+        let chosen_mixers = chosen_mixers.clone();
+        let offered = offered.clone();
         let stage = stage.clone();
         let on_close = props.on_close.clone();
 
@@ -122,6 +189,11 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
                 return;
             }
 
+            let mixers = offered
+                .iter()
+                .any(|id| !chosen_mixers.contains(id))
+                .then(|| (*chosen_mixers).clone());
+
             stage.set(Exporting::Waiting);
 
             let stage = stage.clone();
@@ -129,6 +201,7 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
 
             global.export_desk(
                 sections,
+                mixers,
                 Callback::from(move |json: Option<String>| match json {
                     Some(json) => {
                         let _ = crate::file_io::download_text(FILE_NAME, "application/json", &json);
@@ -155,12 +228,22 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
     } else {
         let waiting = *stage == Exporting::Waiting;
         let disabled = waiting || chosen.is_empty();
+        let (before, after) = DeskSection::ALL.split_at(
+            DeskSection::ALL
+                .iter()
+                .position(|&section| section == DeskSection::Mixers)
+                .map_or(DeskSection::ALL.len(), |index| index + 1),
+        );
 
         html! {
             <>
                 <div class={classes!(form::class(false), "desk-file-form")}>
                     <span class="form-hint">{l10n.text("desk-export-lead")}</span>
-                    {switches(&l10n, "desk-export", &DeskSection::ALL, &chosen)}
+                    {switches(&l10n, "desk-export", before, &chosen)}
+                    if chosen.contains(&DeskSection::Mixers) {
+                        {mixer_switches(&l10n, &mix_view, &offered, &chosen_mixers)}
+                    }
+                    {switches(&l10n, "desk-export", after, &chosen)}
                 </div>
                 <footer class="desk-file-footer">
                     <button

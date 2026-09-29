@@ -6801,11 +6801,12 @@ impl Global {
         });
     }
 
-    /// Ask for whatever the server has logged since `after`.
     /// Ask the desk to write the chosen sections out as a desk file.
+    /// Only `mixers` of the session's mixers go in, where given.
     pub(crate) fn export_desk(
         &self,
         sections: Vec<api::DeskSection>,
+        mixers: Option<Vec<api::MixId>>,
         on_exported: Callback<Option<String>>,
     ) {
         self.when_open(move |state| {
@@ -6818,7 +6819,7 @@ impl Global {
                 .channel
                 .borrow()
                 .request()
-                .body(api::ExportDeskRequest { sections })
+                .body(api::ExportDeskRequest { sections, mixers })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {
                         let Some(state) = weak.upgrade() else {

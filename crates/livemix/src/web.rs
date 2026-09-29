@@ -3046,7 +3046,11 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let file = shared.export_desk(self.client.session(), &request.sections);
+                let file = shared.export_desk_with(
+                    self.client.session(),
+                    &request.sections,
+                    request.mixers.as_deref(),
+                );
 
                 outgoing.write(api::ExportDeskResponse {
                     json: file.to_json().unwrap_or_default(),

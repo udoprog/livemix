@@ -19,6 +19,7 @@ const IMPORT_STRIPS: &str = "[data-test='desk-import-strips']";
 const IMPORT_BUSES: &str = "[data-test='desk-import-buses']";
 const IMPORT_PLUGINS: &str = "[data-test='desk-import-plugins']";
 const IMPORT_SETTINGS: &str = "[data-test='desk-import-settings']";
+const IMPORT_MIXERS: &str = "[data-test='desk-import-mixers']";
 const IMPORT_ADD: &str = "[data-test='desk-import-add']";
 const IMPORT_REPLACE: &str = "[data-test='desk-import-replace']";
 const IMPORT_ERROR: &str = "[data-test='desk-import-error']";
@@ -207,6 +208,183 @@ pub async fn the_desk_round_trips_through_a_json_file(
         names == PORTS.iter().map(|name| name.to_string()).collect(),
         "a refused file changed the desk: {names:?}"
     );
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    Ok(())
+}
+
+/// A mixer's window and the File menu on it.
+const MIX_WINDOW: &str = "[data-window^='mix:']";
+const MIX_FILE: &str = "[data-test='mix-file']";
+const MIX_EXPORT: &str = "[data-test='mix-export']";
+const MIX_SETTINGS: &str = "[data-test='mix-settings']";
+const MIX_NAME: &str = "[data-test='mix-name']";
+const MIX_TITLE: &str = "[data-window^='mix:'] .window-title-text";
+
+/// The export dialog's row for one mixer, its name and its switch.
+const EXPORT_MIXER: &str = "[data-test='desk-export-mixer']";
+const EXPORT_MIXER_NAME: &str = "[data-test='desk-export-mixer'] .desk-file-mixer-name";
+const EXPORT_MIXER_SWITCH: &str = "[data-test='desk-export-mixer-switch']";
+
+/// The windows menu's run of mixers.
+const MIXERS_RUN: &str = "toolbar-mixers";
+const MIXERS_OPEN: &str = "[data-test='mixers-open']";
+const MIXERS_FORGET: &str = "[data-test='mixers-forget']";
+const MIXERS_FORGET_CONFIRM: &str = "[data-test='mixers-forget-confirm']";
+
+/// The names of every mixer the windows menu lists, sorted.
+async fn mixer_names(driver: &TestDriver) -> Result<Vec<String>> {
+    driver.open_windows_run(MIXERS_RUN).await?;
+    let mut names = driver.find_all_texts(MIXERS_OPEN).await?;
+    driver.close_menu().await?;
+    names.sort();
+    Ok(names)
+}
+
+/// **A mixer's File menu exports that mixer and the rest of the desk.**
+///
+/// The export opens with every part of the desk chosen and, of the mixers,
+/// only the one it was opened from. The file holds that mixer alone and says it
+/// is only some of them; importing it with Replace after that mixer is removed
+/// brings it back and keeps the mixer the file left out.
+#[tracing::instrument(skip_all)]
+pub async fn a_mixer_exports_itself_from_its_file_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(MIX_WINDOW, 1).await?;
+    driver.close_window(MIX_WINDOW).await?;
+    driver.wait_count(MIX_WINDOW, 0).await?;
+    driver.add_mixer().await?;
+    driver.wait_count(MIX_WINDOW, 1).await?;
+
+    driver.press_nth(MIX_SETTINGS, 0).await?;
+    driver
+        .find_one_by(MIX_NAME)
+        .await?
+        .send_keys("Band")
+        .await?;
+    driver.wait_texts(MIX_TITLE, ["Band"]).await?;
+
+    driver.press_nth(MIX_FILE, 0).await?;
+    driver.press_nth(MIX_EXPORT, 0).await?;
+    driver.wait_count(EXPORT_DIALOG, 1).await?;
+    driver.wait_count(EXPORT_MIXER, 2).await?;
+
+    for section in [
+        "strips",
+        "buses",
+        "plugins",
+        "controllers",
+        "layouts",
+        "mixers",
+        "settings",
+    ] {
+        let switch = format!("[data-test='desk-export-{section}']");
+        ensure!(
+            driver.find_one_by(&switch).await?.pressed().await?,
+            "{section} does not start chosen"
+        );
+    }
+
+    let names = driver.find_all_texts(EXPORT_MIXER_NAME).await?;
+    let ids = driver.find_all_attrs(EXPORT_MIXER, "data-mixer").await?;
+    let mut chosen = Vec::new();
+
+    for (index, switch) in driver
+        .find_all(By::Css(EXPORT_MIXER_SWITCH))
+        .await?
+        .iter()
+        .enumerate()
+    {
+        chosen.push((names[index].clone(), switch.pressed().await?));
+    }
+
+    chosen.sort();
+    ensure!(
+        chosen == [("Band".to_owned(), true), ("Mixer".to_owned(), false)],
+        "only the mixer it was opened from starts chosen: {chosen:?}"
+    );
+
+    let band = names
+        .iter()
+        .position(|name| name == "Band")
+        .map(|index| ids[index].clone())
+        .context("the mixer it was opened from")?;
+
+    driver.snapshot("mix-export").await?;
+    driver.find_one_by(EXPORT_SAVE).await?.click().await?;
+    driver.wait_count(EXPORT_DIALOG, 0).await?;
+
+    let saved = driver.downloads().join("desk.json");
+    driver
+        .wait_until("the desk file to be saved", async || {
+            Ok(saved.is_file() && std::fs::metadata(&saved)?.len() > 0)
+        })
+        .await?;
+
+    let exported: serde_json::Value = serde_json::from_slice(&std::fs::read(&saved)?)?;
+    ensure!(
+        exported["sections"]
+            == serde_json::json!([
+                "strips",
+                "buses",
+                "plugins",
+                "controllers",
+                "layouts",
+                "mixers",
+                "settings"
+            ]),
+        "every part of the desk is in the file: {exported}"
+    );
+    ensure!(
+        exported["mixers"]["partial"] == true,
+        "the file does not say it holds only some mixers: {exported}"
+    );
+    let held = exported["mixers"]["mixers"]
+        .as_object()
+        .context("the mixers")?;
+    ensure!(
+        held.keys().collect::<Vec<_>>() == [&band],
+        "the file holds other mixers than {band}: {exported}"
+    );
+    ensure!(held[&band]["name"] == "Band", "{exported}");
+
+    driver.open_windows_run(MIXERS_RUN).await?;
+    let rows = driver.find_all_texts(MIXERS_OPEN).await?;
+    let row = rows
+        .iter()
+        .position(|name| name == "Band")
+        .context("Band in the windows menu")?;
+    driver.press_nth(MIXERS_FORGET, row).await?;
+    driver.press_nth(MIXERS_FORGET_CONFIRM, 0).await?;
+    driver.wait_count(MIX_WINDOW, 0).await?;
+    driver.close_menu().await?;
+    driver
+        .wait_until("Band to be removed", async || {
+            Ok(mixer_names(driver).await? == ["Mixer"])
+        })
+        .await?;
+
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("desk.json");
+    std::fs::write(&file, serde_json::to_vec(&exported)?)?;
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    choose(driver, &file).await?;
+    driver.wait_count(IMPORT_MIXERS, 1).await?;
+    driver.find_one_by(IMPORT_REPLACE).await?.click().await?;
+    driver.wait_count(IMPORT_UNDO, 1).await?;
+    driver.find_one_by(IMPORT_FINISH).await?.click().await?;
+    driver.wait_count(IMPORT_DIALOG, 0).await?;
+
+    driver
+        .wait_until("Band to be back beside the other mixer", async || {
+            Ok(mixer_names(driver).await? == ["Band", "Mixer"])
+        })
+        .await?;
 
     ensure!(driver.error_seen().await?.is_none());
 
