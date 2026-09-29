@@ -1691,7 +1691,9 @@ pub async fn library_explorer_state_reaches_other_clients(
 
 /// **The Library answers the keyboard the way a file manager does**, and the
 /// same way the projects window does: the arrow keys walk recordings and
-/// folder headings, F2 renames in place and leaves the hand on the recording,
+/// folder headings, Right enters a folder onto its first row and Left from a
+/// row goes back up onto the folder it left, F2 renames in place and leaves
+/// the hand on the recording,
 /// the menu key opens its actions, and Delete asks before removing.
 #[tracing::instrument(skip_all)]
 pub async fn the_library_answers_the_keyboard_like_a_file_manager(
@@ -1750,12 +1752,14 @@ pub async fn the_library_answers_the_keyboard_like_a_file_manager(
     driver
         .wait_texts("[data-test='library-path-part']", ["/", "Set two"])
         .await?;
-    // Inside a folder its heading is not drawn; the way back up is the back
-    // press beside the path.
+    // Inside a folder its heading is not drawn, and an empty one has no row,
+    // so the hand lands on the back press beside the path.
+    focused("data-test", "library-parent").await?;
     driver.press_nth("[data-test='library-parent']", 0).await?;
     driver
         .wait_texts("[data-test='library-path-part']", ["/"])
         .await?;
+    focused("data-test", "library-select-folder").await?;
     driver.find_one_by(&row(&ids[0])).await?.focus().await?;
     driver.press_key(Key::F2).await?;
     driver
@@ -1807,6 +1811,18 @@ pub async fn the_library_answers_the_keyboard_like_a_file_manager(
     driver
         .wait_count(&format!("[data-folder='Set two'] {}", row(&ids[0])), 1)
         .await?;
+    focused("data-recording-id", &ids[0]).await?;
+    driver.press_key(Key::Left).await?;
+    driver
+        .wait_texts("[data-test='library-path-part']", ["/"])
+        .await?;
+    driver.wait_count(&row(&ids[1]), 1).await?;
+    focused("data-test", "library-select-folder").await?;
+    driver.press_key(Key::Right).await?;
+    driver
+        .wait_count(&format!("[data-folder='Set two'] {}", row(&ids[0])), 1)
+        .await?;
+    focused("data-recording-id", &ids[0]).await?;
 
     driver.find_one_by(&row(&ids[0])).await?.focus().await?;
     driver.press_key(Key::Delete).await?;

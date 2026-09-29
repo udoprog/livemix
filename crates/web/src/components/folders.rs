@@ -20,7 +20,7 @@ use crate::components::Confirm;
 use crate::components::name_editor::NameEditor;
 use crate::ctx::use_ctx;
 use crate::l10n::{L10n, args};
-use crate::ui::{ContextMenu, MenuItem, walk_rows};
+use crate::ui::{ContextMenu, Landing, MenuItem, walk_rows};
 
 /// The part of an explorer that belongs to a session.  Folder contents are
 /// already the desk's state; this makes two views agree on where and how they
@@ -190,6 +190,34 @@ pub(crate) fn folder_leaf(folder: &str) -> &str {
 
 pub(crate) fn parent_folder(folder: &str) -> &str {
     folder.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+/// Where the hand goes when the folder on screen changes from `from` to
+/// `to`: back onto the folder just left, the one inside `to` on the way
+/// down to `from`, when going up, and inside otherwise.
+pub(crate) fn landing(from: &str, to: &str) -> Option<Landing> {
+    if from == to {
+        return None;
+    }
+
+    let rest = if to.is_empty() {
+        Some(from)
+    } else {
+        from.strip_prefix(to)
+            .and_then(|rest| rest.strip_prefix('/'))
+    };
+
+    let Some(rest) = rest else {
+        return Some(Landing::Inside);
+    };
+
+    let leaf = rest.split('/').next().unwrap_or(rest);
+
+    Some(Landing::Back(if to.is_empty() {
+        leaf.to_owned()
+    } else {
+        format!("{to}/{leaf}")
+    }))
 }
 
 pub(crate) fn nearest_folder(folder: &str, folders: &[String]) -> String {
@@ -848,6 +876,24 @@ pub(crate) fn FolderEditor(props: &FolderEditorProps) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn going_up_lands_on_the_folder_left_and_going_down_lands_inside() {
+        assert_eq!(landing("Gigs", "Gigs"), None);
+        assert_eq!(landing("", "Gigs"), Some(Landing::Inside));
+        assert_eq!(landing("Gigs", "Gigs/Winter"), Some(Landing::Inside));
+        assert_eq!(landing("Gigs", "Talks"), Some(Landing::Inside));
+        assert_eq!(landing("Gigs", ""), Some(Landing::Back("Gigs".into())));
+        assert_eq!(
+            landing("Gigs/Winter/Late", ""),
+            Some(Landing::Back("Gigs".into()))
+        );
+        assert_eq!(
+            landing("Gigs/Winter/Late", "Gigs"),
+            Some(Landing::Back("Gigs/Winter".into()))
+        );
+        assert_eq!(landing("Gigsy", "Gigs"), Some(Landing::Inside));
+    }
 
     #[test]
     fn folder_names_do_not_allow_empty_duplicate_or_noop_edits() {

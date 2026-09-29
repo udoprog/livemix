@@ -58,7 +58,8 @@ pub(crate) use self::later::later;
 
 mod refocus;
 pub(crate) use self::refocus::{
-    at_item, focused_item, follow_item, hold_item, homes_of, refocus_later, walk_rows,
+    Landing, at_item, focused_item, follow_item, hold_item, homes_of, land, refocus_later,
+    walk_rows,
 };
 
 mod carry;

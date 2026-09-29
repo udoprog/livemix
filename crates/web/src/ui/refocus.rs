@@ -205,3 +205,72 @@ pub(crate) fn follow_item(root: &Element, selector: &str) {
         _ = item.focus();
     }
 }
+
+/// Where the hand goes once the folder on screen changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Landing {
+    /// Onto the first row drawn in the folder entered, or the up press when
+    /// it has none.
+    Inside,
+    /// Onto the heading of the named folder, the one just left.
+    Back(String),
+}
+
+/// **Put the hand where a file manager would once the folder on screen has
+/// changed**: `list` holds the rows and `up` names the press that goes to the
+/// parent. Nothing happens when the hand is somewhere else on purpose.
+pub(crate) fn land(root: &Element, list: &str, up: &str, landing: &Landing) {
+    let Some(document) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+
+    let free = match document.active_element() {
+        None => true,
+        Some(active) => {
+            let node: &web_sys::Node = active.as_ref();
+            document.body().is_some_and(|body| {
+                let body: &Element = body.as_ref();
+                *body == active
+            }) || root.contains(Some(node))
+        }
+    };
+
+    if !free {
+        return;
+    }
+
+    let drawn = |element: &Element| {
+        element
+            .dyn_ref::<HtmlElement>()
+            .is_some_and(|element| element.offset_parent().is_some())
+    };
+
+    let all = |selector: &str| {
+        root.query_selector_all(selector)
+            .ok()
+            .map(|found| {
+                (0..found.length())
+                    .filter_map(|n| found.item(n))
+                    .filter_map(|node| node.dyn_into::<Element>().ok())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+
+    let back = match landing {
+        Landing::Inside => None,
+        Landing::Back(folder) => all(&format!("{list} .folder"))
+            .into_iter()
+            .find(|element| element.get_attribute("data-folder").as_deref() == Some(folder))
+            .and_then(|element| element.query_selector(".folder-toggle").ok().flatten())
+            .filter(drawn),
+    };
+
+    let target = back
+        .or_else(|| all(&format!("{list} [data-row]")).into_iter().find(drawn))
+        .or_else(|| root.query_selector(up).ok().flatten());
+
+    if let Some(target) = target.and_then(|t| t.dyn_into::<HtmlElement>().ok()) {
+        _ = target.focus();
+    }
+}

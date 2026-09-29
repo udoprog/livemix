@@ -4818,16 +4818,23 @@ pub async fn projects_answer_the_keyboard_like_a_file_manager(
     driver.press_key(Key::Down).await?;
     focused("data-project-id", &ids[1]).await?;
 
-    // Root is a location, never a collapsible tree node.  Right enters Gigs;
-    // Left comes back to root and keeps both root projects visible.
+    // Root is a location, never a collapsible tree node.  Right enters Gigs,
+    // which is empty, so the hand lands on the up press; Left comes back to
+    // root onto Gigs and keeps both root projects visible.
     let gigs_toggle = "[data-folder='Gigs'] [data-test='projects-select-folder']";
     driver.find_one_by(gigs_toggle).await?.focus().await?;
     focused("data-test", FOLDER).await?;
     driver.press_key(Key::Right).await?;
     driver.wait_count(PROJECT_CARD, 0).await?;
-    driver.find_one_by(gigs_toggle).await?.focus().await?;
+    focused("data-test", "projects-parent").await?;
+    driver
+        .find_one_by(&format!("{PROJECTS} .projects-panel"))
+        .await?
+        .focus()
+        .await?;
     driver.press_key(Key::Left).await?;
     driver.wait_count(PROJECT_CARD, 2).await?;
+    focused("data-test", FOLDER).await?;
 
     // F2 renames where the name is, and the hand comes back to the project.
     driver.find_one_by(&row(&ids[0])).await?.focus().await?;
@@ -4858,6 +4865,17 @@ pub async fn projects_answer_the_keyboard_like_a_file_manager(
         .await?;
     driver.find_one_by(gigs_toggle).await?.click().await?;
     driver.wait_texts(PROJECT_NAME, ["Opener"]).await?;
+    focused("data-project-id", &ids[0]).await?;
+
+    // Left from a row goes up onto the folder it was in, and Right goes back
+    // in onto the first row.
+    driver.press_key(Key::Left).await?;
+    driver.wait_count(PROJECT_CARD, 1).await?;
+    driver.wait_count(&row(&ids[1]), 1).await?;
+    focused("data-test", FOLDER).await?;
+    driver.press_key(Key::Right).await?;
+    driver.wait_texts(PROJECT_NAME, ["Opener"]).await?;
+    focused("data-project-id", &ids[0]).await?;
 
     // Delete and Enter ask the same questions the row's own buttons do.
     driver.find_one_by(&row(&ids[0])).await?.focus().await?;

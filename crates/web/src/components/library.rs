@@ -19,7 +19,8 @@ use crate::Global;
 use crate::components::folders::{
     EXPLORER_VERSION, ExplorerNav, ExplorerSearchChoice, ExplorerSearchContent, ExplorerState,
     Folder, FolderEditor, FolderMenu, Selection, carried, explorer_child_label, explorer_children,
-    explorer_key, folder_names, nearest_folder, parent_folder, uncarried, valid_folder_name,
+    explorer_key, folder_names, landing, nearest_folder, parent_folder, uncarried,
+    valid_folder_name,
 };
 use crate::components::library_activity::{ImportActivity, operation_label, outcome_text};
 use crate::components::library_names::{
@@ -36,9 +37,9 @@ use crate::error::{Error, ErrorSink, Message, import_message};
 use crate::l10n::{FluentValue, L10n, args};
 use crate::state::{Change, recording_player_target};
 use crate::ui::{
-    ContextMenu, MenuItem, MenuRow, OpenWindows, ProblemMark, RECORDING, RecordingProgress,
-    SizeWatch, at_item, carry_recording, focused_item, follow_item, hold_item, is_typing, press,
-    walk_rows,
+    ContextMenu, Landing, MenuItem, MenuRow, OpenWindows, ProblemMark, RECORDING,
+    RecordingProgress, SizeWatch, at_item, carry_recording, focused_item, follow_item, hold_item,
+    is_typing, land, press, walk_rows,
 };
 
 /// Below this, the entity table's columns cannot hold what they are asked to
@@ -378,6 +379,8 @@ pub(crate) struct Library {
     confirming_selection: bool,
     /// A recording just filed, whose row the hand follows to its new folder.
     follow: Option<RecordingId>,
+    /// Where the hand goes once the folder just opened is drawn.
+    land: Option<Landing>,
     relink: Option<Relink>,
     menu: Option<(RecordingId, (f64, f64))>,
     file_menu: bool,
@@ -1218,6 +1221,7 @@ impl Library {
             ))))
         });
         let key_busy = self.busy(id);
+        let up = (!self.filter.is_empty()).then(|| parent_folder(&self.filter).to_owned());
         let onmenukey = link.batch_callback(move |event: KeyboardEvent| {
             let menu_key =
                 event.key() == "ContextMenu" || (event.shift_key() && event.key() == "F10");
@@ -1227,6 +1231,7 @@ impl Library {
                     "F2" => Msg::BeginRename(Some(id)),
                     "Enter" if playable && !key_busy => Msg::Play(id),
                     "Delete" if !key_busy => Msg::ArmRemove(Some(id)),
+                    "ArrowLeft" if up.is_some() => Msg::ToggleFolder(up.clone()?),
                     "ArrowUp" | "ArrowDown" => {
                         walk_rows(&event);
                         event.prevent_default();
@@ -1854,7 +1859,7 @@ impl Library {
                             selected={false}
                             busy={false}
                             ontoggle={link.callback(move |()| Msg::ToggleFolder(open.clone()))}
-                            onparent={link.callback({ let parent = parent_folder(&child).to_owned(); move |()| Msg::ToggleFolder(parent.clone()) })}
+                            onparent={link.callback({ let parent = parent_folder(&folder).to_owned(); move |()| Msg::ToggleFolder(parent.clone()) })}
                             onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
                             onadd={Some(link.callback(move |()| Msg::BeginAddFolder(add.clone())))}
                             renaming={(self.editing_folder.as_deref() == Some(child.as_str())).then(|| self.folder_editor(ctx))}
@@ -2434,6 +2439,7 @@ impl Component for Library {
             selection_delete: NodeRef::default(),
             confirming_selection: false,
             follow: None,
+            land: None,
             relink: None,
             menu: None,
             file_menu: false,
@@ -2698,7 +2704,9 @@ impl Component for Library {
                 true
             }
             Msg::ToggleFolder(folder) => {
+                let from = self.filter.clone();
                 self.open_folder(folder);
+                self.land = landing(&from, &self.filter).or(self.land.take());
                 true
             }
             Msg::ChooseSearch(choice) => {
@@ -3379,6 +3387,17 @@ impl Component for Library {
             && let Some(root) = self.root.cast::<web_sys::Element>()
         {
             follow_item(&root, &format!("[data-recording-id='{id}']"));
+        }
+
+        if let Some(landing) = self.land.take()
+            && let Some(root) = self.root.cast::<web_sys::Element>()
+        {
+            land(
+                &root,
+                ".library-browser",
+                "[data-test='library-parent']",
+                &landing,
+            );
         }
 
         self.size

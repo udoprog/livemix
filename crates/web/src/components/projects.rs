@@ -20,7 +20,7 @@ use crate::components::Dialog;
 use crate::components::folders::{
     EXPLORER_VERSION, ExplorerNav, ExplorerSearchChoice, ExplorerSearchContent, ExplorerState,
     Folder, FolderEditor, FolderMenu, Selection, carried, explorer_child_label, explorer_children,
-    explorer_key, folder_leaf, move_to_rows, nearest_folder, parent_folder, uncarried,
+    explorer_key, folder_leaf, landing, move_to_rows, nearest_folder, parent_folder, uncarried,
     valid_folder_name,
 };
 use crate::components::library_names::sibling_folder;
@@ -32,7 +32,8 @@ use crate::file_io;
 use crate::l10n::{FluentValue, L10n, args};
 use crate::state::Change;
 use crate::ui::{
-    ContextMenu, MenuItem, ProblemMark, at_item, focused_item, follow_item, is_typing, walk_rows,
+    ContextMenu, Landing, MenuItem, ProblemMark, at_item, focused_item, follow_item, is_typing,
+    land, walk_rows,
 };
 
 /// The kind of drag a project row starts, carrying the project's id, which
@@ -129,6 +130,8 @@ pub(crate) struct Projects {
     selection: Selection<ProjectId>,
     /// A project just filed, whose row the hand follows to its new folder.
     follow: Option<ProjectId>,
+    /// Where the hand goes once the folder just opened is drawn.
+    land: Option<Landing>,
     anchors: HashMap<ProjectId, (NodeRef, NodeRef, NodeRef)>,
     menu: Option<(ProjectId, Option<(f64, f64)>)>,
     problems: HashMap<ProjectId, AttrValue>,
@@ -454,6 +457,8 @@ impl Projects {
             )))
         });
 
+        let up = (!self.folder.is_empty()).then(|| parent_folder(&self.folder).to_owned());
+
         let onmenukey = link.batch_callback(move |event: KeyboardEvent| {
             let editing = event
                 .target()
@@ -477,6 +482,7 @@ impl Projects {
                 "F2" if !busy => Msg::BeginRename(Some(id)),
                 "Enter" if !open_blocked => Msg::ArmOpen(Some(id)),
                 "Delete" if !busy => Msg::ArmRemove(Some(id)),
+                "ArrowLeft" if up.is_some() => Msg::ToggleFolder(up.clone()?),
                 "ArrowUp" | "ArrowDown" => {
                     walk_rows(&event);
                     event.prevent_default();
@@ -706,7 +712,7 @@ impl Projects {
                             selected={false}
                             busy={false}
                             ontoggle={link.callback(move |()| Msg::ToggleFolder(open.clone()))}
-                            onparent={link.callback({ let parent = parent_folder(&child).to_owned(); move |()| Msg::ToggleFolder(parent.clone()) })}
+                            onparent={link.callback({ let parent = parent_folder(&folder).to_owned(); move |()| Msg::ToggleFolder(parent.clone()) })}
                             onmenu={link.callback(move |at| Msg::FolderMenu(Some((menu.clone(), at))))}
                             onadd={Some(link.callback(move |()| Msg::BeginAddFolder(add.clone())))}
                             renaming={(self.editing_folder.as_deref() == Some(child.as_str())).then(|| self.folder_editor(ctx))}
@@ -923,6 +929,7 @@ impl Component for Projects {
             remove_set: Vec::new(),
             selection: Selection::default(),
             follow: None,
+            land: None,
             anchors: HashMap::new(),
             problems: HashMap::new(),
             recording: false,
@@ -1158,6 +1165,7 @@ impl Component for Projects {
                 if self.folder != folder {
                     self.selection.clear();
                 }
+                self.land = landing(&self.folder, &folder).or(self.land.take());
                 self.folder = folder;
                 self.publish_explorer();
                 true
@@ -1334,6 +1342,15 @@ impl Component for Projects {
         if let Some(id) = self.follow.take() {
             follow_item(&panel, &format!("[data-project-id='{id}']"));
         }
+
+        if let Some(landing) = self.land.take() {
+            land(
+                &panel,
+                ".projects-list",
+                "[data-test='projects-parent']",
+                &landing,
+            );
+        }
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
@@ -1344,9 +1361,24 @@ impl Component for Projects {
             .iter()
             .any(|id| self.busy.contains(id));
 
-        let onkeydown = link.batch_callback(|event: KeyboardEvent| {
-            (event.key() == "Escape").then_some(Msg::Escape)
-        });
+        let up = (!self.folder.is_empty()).then(|| parent_folder(&self.folder).to_owned());
+
+        let panel = self.panel.clone();
+
+        let onkeydown =
+            link.batch_callback(move |event: KeyboardEvent| match event.key().as_str() {
+                "Escape" => Some(Msg::Escape),
+                "ArrowLeft"
+                    if event
+                        .target()
+                        .and_then(|target| target.dyn_into::<web_sys::Node>().ok())
+                        == panel.get() =>
+                {
+                    event.prevent_default();
+                    Some(Msg::ToggleFolder(up.clone()?))
+                }
+                _ => None,
+            });
 
         let escape_clears = !self.selection.is_empty()
             && self.menu.is_none()
