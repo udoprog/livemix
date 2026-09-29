@@ -603,10 +603,6 @@ $take-band: $padding-lg;
         height: 1.2em;
         animation: workspace-spin 1.2s linear infinite;
     }
-
-    &.error {
-        color: $danger-color;
-    }
 }
 
 $velocity-lane: clamp(20px, 30%, 48px);
