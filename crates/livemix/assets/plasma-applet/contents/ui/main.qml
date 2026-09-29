@@ -39,9 +39,11 @@ PlasmoidItem {
     readonly property int holdTime: 3000
     property var held: ({})
 
+    property var known: ({})
+
     // The binding hands values over as its own D-Bus types, which only
-    // serialize faithfully: as JSON a property is the one-element list of its
-    // variant, and a string or a double inside it is `{"value": x}`.
+    // serialize faithfully, and a string or a double among them is
+    // `{"value": x}`.
     function plain(value) {
         if (Array.isArray(value)) {
             return value.map(plain);
@@ -54,22 +56,55 @@ PlasmoidItem {
         return value;
     }
 
-    // A property of the Tray interface, or `fallback` before it has been read
-    // or while it holds something other than what `fallback` is. Reading
-    // `revision` makes a binding over this re-run when the map changes,
-    // including for a property that did not exist yet when it first ran.
-    function value(name, fallback) {
-        root.revision;
-        const raw = tray.properties ? tray.properties[name] : undefined;
+    // The binding stores a property in one of three shapes depending on how it
+    // arrived: a `Get` reply wraps it in a one-element list, `GetAll` does not,
+    // and `PropertiesChanged` stores scalars bare and an array of structs as
+    // something that does not serialize at all. Only the element types of this
+    // interface tell a wrapped list of rows from a bare one, since no field of a
+    // row is itself a list.
+    function decode(raw, fallback) {
         const json = raw === undefined || raw === null ? undefined : JSON.stringify(raw);
 
         if (json === undefined) {
-            return fallback;
+            return undefined;
         }
 
-        const variant = JSON.parse(json);
-        const value = Array.isArray(variant) && variant.length === 1 ? plain(variant[0]) : undefined;
-        return typeof value === typeof fallback && Array.isArray(value) === Array.isArray(fallback) ? value : fallback;
+        let value = plain(JSON.parse(json));
+
+        if (Array.isArray(fallback)) {
+            if (!Array.isArray(value)) {
+                return undefined;
+            }
+
+            if (value.length === 1 && Array.isArray(value[0]) && value[0].every(Array.isArray)) {
+                value = value[0];
+            }
+
+            return value.every(Array.isArray) ? value : undefined;
+        }
+
+        if (Array.isArray(value) && value.length === 1) {
+            value = value[0];
+        }
+
+        return typeof value === typeof fallback && !Array.isArray(value) ? value : undefined;
+    }
+
+    // A property of the Tray interface: the last readable value it held, so a
+    // moment where the binding holds it unreadably changes nothing on screen,
+    // or `fallback` before it was ever read. Reading `revision` makes a binding
+    // over this re-run when the map changes, including for a property that did
+    // not exist yet when it first ran.
+    function value(name, fallback) {
+        root.revision;
+        const value = decode(tray.properties ? tray.properties[name] : undefined, fallback);
+
+        if (value !== undefined) {
+            root.known[name] = value;
+            return value;
+        }
+
+        return name in root.known ? root.known[name] : fallback;
     }
 
     // A D-Bus array of structs, as an array of arrays, with each field named
@@ -101,6 +136,8 @@ PlasmoidItem {
             call("Attach", "", []);
         } else if (!root.bound) {
             root.attached = false;
+            root.known = {};
+            root.revision++;
         }
     }
 
