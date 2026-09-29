@@ -22,6 +22,10 @@
     max-width: 10em;
 }
 
+.livemix-control-slider {
+    min-width: 10em;
+}
+
 /*
  * Mute and solo. Words rather than pictures, because those are the words on the
  * strip in livemix, and sized by the label so the pair reads as one run.

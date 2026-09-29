@@ -79,6 +79,8 @@ const LEVELS = ['unknown', 'clear', 'tight', 'over'];
  * The shell's own `Slider` rather than a bar drawn here, so it is dragged, keyed
  * and scrolled exactly as the system volume is — a livemix channel in this menu
  * should not be a different kind of control from the one directly above it.
+ * It asks for little more than its knob, and the menu is only as wide as its
+ * widest row, so `livemix-control-slider` gives it a minimum width.
  *
  * **What the slider carries is a fraction of the fader's travel, not a gain.**
  * The taper is livemix's own (`api::fader`), so the conversion is livemix's too;
@@ -112,6 +114,7 @@ class ControlItem extends PopupMenu.PopupBaseMenuItem {
         this.add_child(this._label);
 
         this._slider = new Slider.Slider(0);
+        this._slider.add_style_class_name('livemix-control-slider');
         this._slider.x_expand = true;
         this._slider.connect('notify::value', () => {
             if (this._writing) {
