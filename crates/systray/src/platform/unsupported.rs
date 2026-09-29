@@ -4,12 +4,13 @@ use anyhow::Result;
 use tokio::sync::watch;
 
 use crate::status::Status;
-use crate::{Control, Tray};
+use crate::{Control, Device, Tray};
 
 pub(crate) async fn run(
     _: &Tray,
     _: &mut watch::Receiver<Status>,
     _: &mut watch::Receiver<Vec<Control>>,
+    _: &mut watch::Receiver<Vec<Device>>,
     _: &mut watch::Receiver<bool>,
 ) -> Result<()> {
     tracing::debug!("No systray backend for this platform");

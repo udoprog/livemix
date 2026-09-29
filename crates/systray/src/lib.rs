@@ -61,6 +61,10 @@ mod icon;
 pub use self::control::{Command, Control};
 mod control;
 
+#[doc(inline)]
+pub use self::device::Device;
+mod device;
+
 mod platform;
 
 /// How many commands are held for a caller that is not draining them.
@@ -127,6 +131,7 @@ impl Systray {
     pub fn spawn(self) -> Handle {
         let (sender, mut receiver) = watch::channel(Status::default());
         let (controls, mut controls_rx) = watch::channel(Vec::new());
+        let (devices, mut devices_rx) = watch::channel(Vec::new());
         let (commands, commands_rx) = mpsc::channel(COMMAND_QUEUE);
         let shutdown = Arc::new(watch::Sender::new(None));
 
@@ -141,7 +146,15 @@ impl Systray {
         let task = tokio::spawn(async move {
             let mut closing = closing_rx;
 
-            match platform::run(&tray, &mut receiver, &mut controls_rx, &mut closing).await {
+            let run = platform::run(
+                &tray,
+                &mut receiver,
+                &mut controls_rx,
+                &mut devices_rx,
+                &mut closing,
+            );
+
+            match run.await {
                 Ok(()) => tracing::debug!("Systray shut down"),
                 Err(error) => tracing::warn!("Systray unavailable: {error}"),
             }
@@ -150,6 +163,7 @@ impl Systray {
         Handle {
             status: Arc::new(sender),
             controls: Arc::new(controls),
+            devices: Arc::new(devices),
             commands: Arc::new(tokio::sync::Mutex::new(commands_rx)),
             shutdown,
             closing: Arc::new(closing),
@@ -164,6 +178,7 @@ impl Systray {
 pub struct Handle {
     status: Arc<watch::Sender<Status>>,
     controls: Arc<watch::Sender<Vec<Control>>>,
+    devices: Arc<watch::Sender<Vec<Device>>>,
     commands: Arc<tokio::sync::Mutex<mpsc::Receiver<Command>>>,
     shutdown: Arc<watch::Sender<Option<Shutdown>>>,
     closing: Arc<watch::Sender<bool>>,
@@ -195,7 +210,19 @@ impl Handle {
         });
     }
 
-    /// The next thing the desktop has asked of a control.
+    /// Publish the enabled latency devices, in the order the menu lists them.
+    pub fn set_devices(&self, devices: Vec<Device>) {
+        self.devices.send_if_modified(|current| {
+            if *current == devices {
+                return false;
+            }
+
+            *current = devices;
+            true
+        });
+    }
+
+    /// The next thing the desktop has asked of a control or a device.
     pub async fn command(&self) -> Option<Command> {
         self.commands.lock().await.recv().await
     }
@@ -337,6 +364,7 @@ mod tests {
         let handle = Handle {
             status: Arc::new(watch::Sender::new(Status::default())),
             controls: Arc::new(watch::Sender::new(Vec::new())),
+            devices: Arc::new(watch::Sender::new(Vec::new())),
             commands: Arc::new(tokio::sync::Mutex::new(commands_rx)),
             shutdown,
             closing: Arc::new(watch::Sender::new(false)),

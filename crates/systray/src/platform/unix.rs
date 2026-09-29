@@ -11,7 +11,7 @@ use tokio_dbus::{ObjectPath, Signature};
 use tokio_dbus_runtime::{Connection, Error, Incoming, NameOwnerChanged, Result, Value};
 
 use crate::status::{Level, Status};
-use crate::{Command, Control, Pixmap, Tray};
+use crate::{Command, Control, Device, Pixmap, Tray};
 
 /// The generated bindings, in a module of their own so that the one thing they
 /// warn about can be scoped to them.
@@ -50,10 +50,15 @@ const GLITCHES: i32 = 5;
 const RESTART: i32 = 7;
 const QUIT: i32 = 8;
 const LOGS: i32 = 9;
+const DEVICE_HEAD: i32 = 10;
+const DEVICE_TITLE: i32 = 11;
 
 /// Where the per-control entries begin, and how many each takes.
 const CONTROL_BASE: i32 = 100;
 const CONTROL_STRIDE: i32 = 4;
+
+/// Where the latency device entries begin, one each, far past any control.
+const DEVICE_BASE: i32 = 1 << 24;
 
 /// How far one notch of the scroll wheel moves a fader, as a fraction of its
 /// travel.
@@ -63,6 +68,7 @@ pub(crate) async fn run(
     tray: &Tray,
     status: &mut watch::Receiver<Status>,
     controls: &mut watch::Receiver<Vec<Control>>,
+    devices: &mut watch::Receiver<Vec<Device>>,
     closing: &mut watch::Receiver<bool>,
 ) -> AnyResult<()> {
     let mut conn = Connection::session_bus().await?;
@@ -72,6 +78,7 @@ pub(crate) async fn run(
         tray,
         *status.borrow_and_update(),
         controls.borrow_and_update().clone(),
+        devices.borrow_and_update().clone(),
     );
 
     let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
@@ -107,6 +114,13 @@ pub(crate) async fn run(
 
                 Wake::Controls
             }
+            result = devices.changed() => {
+                if result.is_err() {
+                    break;
+                }
+
+                Wake::Devices
+            }
             _ = closing.changed() => break,
         };
 
@@ -137,6 +151,7 @@ pub(crate) async fn run(
             Wake::Incoming(_) => {}
             Wake::Status => item.set_status(*status.borrow_and_update()),
             Wake::Controls => item.set_controls(controls.borrow_and_update().clone()),
+            Wake::Devices => item.set_devices(devices.borrow_and_update().clone()),
         }
 
         item.flush(&mut conn).await?;
@@ -157,6 +172,7 @@ enum Wake {
     Incoming(Incoming),
     Status,
     Controls,
+    Devices,
 }
 
 /// Ask the watcher to start tracking this item, reporting rather than failing
@@ -184,6 +200,7 @@ struct Item<'a> {
     tray: &'a Tray,
     status: Status,
     controls: Vec<Control>,
+    devices: Vec<Device>,
     revision: u32,
     pending: Vec<Emit>,
     running: bool,
@@ -227,11 +244,12 @@ static LINES: [Line; 3] = [
 ];
 
 impl<'a> Item<'a> {
-    fn new(tray: &'a Tray, status: Status, controls: Vec<Control>) -> Self {
+    fn new(tray: &'a Tray, status: Status, controls: Vec<Control>, devices: Vec<Device>) -> Self {
         Self {
             tray,
             status,
             controls,
+            devices,
             revision: 1,
             pending: Vec::new(),
             running: true,
@@ -270,6 +288,43 @@ impl<'a> Item<'a> {
             self.pending
                 .push(Emit::Properties(vec![tray::Property::Controls]));
         }
+    }
+
+    /// Take a new set of latency devices: a device coming or going reshapes
+    /// the menu, and one switched or renamed in place updates its own line.
+    fn set_devices(&mut self, devices: Vec<Device>) {
+        let previous = mem::replace(&mut self.devices, devices);
+
+        let reshaped = previous.len() != self.devices.len()
+            || previous
+                .iter()
+                .zip(&self.devices)
+                .any(|(a, b)| a.id != b.id);
+
+        if reshaped {
+            self.revision = self.revision.wrapping_add(1);
+            self.pending.push(Emit::Layout);
+            return;
+        }
+
+        let updated = self
+            .devices
+            .iter()
+            .zip(&previous)
+            .enumerate()
+            .filter(|(_, (now, before))| now != before)
+            .map(|(index, _)| device_id(index))
+            .collect::<Vec<_>>();
+
+        if !updated.is_empty() {
+            self.pending.push(Emit::Updated(updated));
+        }
+    }
+
+    /// The latency device one menu identifier belongs to.
+    fn device_at(&self, id: i32) -> Option<&Device> {
+        let offset = id.checked_sub(DEVICE_BASE).filter(|o| *o >= 0)?;
+        self.devices.get(offset as usize)
     }
 
     /// The control one menu identifier belongs to, and which of its lines it is.
@@ -381,10 +436,10 @@ impl<'a> Item<'a> {
         }
     }
 
-    /// The menu, rebuilt from the status rather than kept as a tree and patched.
-    /// It is one level deep and eight lines long, and three of those lines are
-    /// nothing but a rendering of the status, so a tree would be a copy of the
-    /// status that could disagree with it.
+    /// The menu, rebuilt from the status, the controls and the devices rather
+    /// than kept as a tree and patched. It is one level deep, and three of its
+    /// lines are nothing but a rendering of the status, so a tree would be a
+    /// copy of the status that could disagree with it.
     fn entries(&self) -> Vec<Entry> {
         let mut entries = vec![
             Entry::new(OPEN, format!("Open {}", self.tray.config.title)),
@@ -403,6 +458,22 @@ impl<'a> Item<'a> {
             entries.push(Entry::check(solo, String::from("Solo"), control.solo));
         }
 
+        if !self.devices.is_empty() {
+            entries.push(Entry::separator(DEVICE_HEAD));
+            entries.push(Entry::readout(
+                DEVICE_TITLE,
+                String::from("Devices used for compensation"),
+            ));
+
+            for (index, device) in self.devices.iter().enumerate() {
+                entries.push(Entry::check(
+                    device_id(index),
+                    device.name.clone(),
+                    device.active,
+                ));
+            }
+        }
+
         entries.push(Entry::separator(6));
 
         if self.tray.config.logs.is_some() {
@@ -419,6 +490,14 @@ impl<'a> Item<'a> {
     }
 
     fn clicked(&mut self, id: i32) {
+        if let Some(device) = self.device_at(id) {
+            self.tray.command(Command::SetDeviceActive {
+                id: device.id.clone(),
+                active: !device.active,
+            });
+            return;
+        }
+
         if let Some((control, line)) = self.control_at(id) {
             let command = match line {
                 CONTROL_MUTE => Command::SetMute {
@@ -763,6 +842,11 @@ fn control_ids(index: usize) -> [i32; CONTROL_STRIDE as usize] {
     ]
 }
 
+/// The menu identifier of the latency device at `index`.
+fn device_id(index: usize) -> i32 {
+    DEVICE_BASE + index as i32
+}
+
 impl Control {
     /// What this strip reads as on one line of a menu: its name, and where its
     /// fader is as a percentage of its travel.
@@ -878,4 +962,148 @@ fn node(id: i32, properties: HashMap<String, Value>) -> Value {
             values: Vec::new(),
         },
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use tokio::sync::{mpsc, watch};
+
+    use super::*;
+    use crate::{Config, Icons};
+
+    fn tray() -> (Tray, mpsc::Receiver<Command>) {
+        let (commands, commands_rx) = mpsc::channel(crate::COMMAND_QUEUE);
+
+        let tray = Tray {
+            config: Config {
+                id: String::from("livemix"),
+                title: String::from("livemix"),
+                url: String::from("http://localhost:8140"),
+                icons: Icons::new(),
+                logs: None,
+            },
+            shutdown: Arc::new(watch::Sender::new(None)),
+            commands,
+        };
+
+        (tray, commands_rx)
+    }
+
+    fn device(id: &str, name: &str, active: bool) -> Device {
+        Device {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            active,
+        }
+    }
+
+    /// The device lines: label, whether each is a checkmark, and its state.
+    fn device_lines(item: &Item<'_>) -> Vec<(String, Option<bool>)> {
+        let entries = item.entries();
+        let Some(title) = entries.iter().position(|entry| entry.id == DEVICE_TITLE) else {
+            return Vec::new();
+        };
+
+        entries[title..]
+            .iter()
+            .take_while(|entry| !matches!(entry.kind, Kind::Separator))
+            .map(|entry| {
+                let checked = match entry.kind {
+                    Kind::Check(checked) => Some(checked),
+                    _ => None,
+                };
+                (entry.label.clone(), checked)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_device_is_a_checkmark_under_its_heading() {
+        let (tray, _) = tray();
+        let mut item = Item::new(&tray, Status::default(), Vec::new(), Vec::new());
+
+        assert!(device_lines(&item).is_empty());
+        assert!(item.entries().iter().all(|entry| entry.id != DEVICE_HEAD));
+
+        item.set_devices(vec![
+            device("hdmi", "HDMI speakers", true),
+            device("headset", "Headset", false),
+        ]);
+
+        assert_eq!(
+            device_lines(&item),
+            [
+                (String::from("Devices used for compensation"), None),
+                (String::from("HDMI speakers"), Some(true)),
+                (String::from("Headset"), Some(false)),
+            ]
+        );
+    }
+
+    #[test]
+    fn checking_a_device_asks_for_the_opposite_of_its_state() {
+        let (tray, mut commands) = tray();
+        let mut item = Item::new(
+            &tray,
+            Status::default(),
+            Vec::new(),
+            vec![
+                device("hdmi", "HDMI speakers", true),
+                device("headset", "Headset", false),
+            ],
+        );
+
+        item.clicked(device_id(0));
+        item.clicked(device_id(1));
+        item.clicked(device_id(2));
+
+        assert_eq!(
+            commands.try_recv().ok(),
+            Some(Command::SetDeviceActive {
+                id: String::from("hdmi"),
+                active: false,
+            })
+        );
+        assert_eq!(
+            commands.try_recv().ok(),
+            Some(Command::SetDeviceActive {
+                id: String::from("headset"),
+                active: true,
+            })
+        );
+        assert!(commands.try_recv().is_err());
+        assert!(item.running);
+    }
+
+    #[test]
+    fn a_switched_device_updates_its_line_and_a_new_one_reshapes_the_menu() {
+        let (tray, _) = tray();
+        let hdmi = device("hdmi", "HDMI speakers", true);
+        let headset = device("headset", "Headset", true);
+        let mut item = Item::new(
+            &tray,
+            Status::default(),
+            Vec::new(),
+            vec![hdmi.clone(), headset.clone()],
+        );
+        let revision = item.revision;
+
+        item.set_devices(vec![hdmi.clone(), device("headset", "Headset", false)]);
+        let pending = mem::take(&mut item.pending);
+        assert!(
+            matches!(&pending[..], [Emit::Updated(ids)] if *ids == [device_id(1)]),
+            "a switched device did not update only its own line"
+        );
+        assert_eq!(item.revision, revision);
+
+        item.set_devices(vec![hdmi.clone()]);
+        let pending = mem::take(&mut item.pending);
+        assert!(matches!(&pending[..], [Emit::Layout]));
+        assert_ne!(item.revision, revision);
+
+        item.set_devices(vec![hdmi]);
+        assert!(item.pending.is_empty());
+    }
 }

@@ -1090,6 +1090,7 @@ where
                     if let Some(systray) = &systray {
                         systray.set_status(systray_status(&client));
                         systray.set_controls(systray_controls(&client));
+                        systray.set_devices(systray_devices(&client));
                     }
                 }
                 command = maybe_command(systray.as_ref()) => {
@@ -1356,8 +1357,38 @@ fn systray_controls(client: &SharedClient) -> Vec<systray::Control> {
         .collect()
 }
 
-/// Act on what the desktop asked of a control.
+/// The enabled latency devices, each checked where it counts toward
+/// compensation: the same state as Settings > Latency.
+fn systray_devices(client: &SharedClient) -> Vec<systray::Device> {
+    let shared = client.shared();
+
+    shared
+        .latency_config()
+        .devices(&shared.port_latency())
+        .into_iter()
+        .filter(|device| device.enabled)
+        .map(|device| systray::Device {
+            id: device.name,
+            name: device.description,
+            active: device.active,
+        })
+        .collect()
+}
+
+/// Act on what the desktop asked of a control or a latency device.
 fn systray_command(client: &SharedClient, command: systray::Command) {
+    if let systray::Command::SetDeviceActive { id, active } = &command {
+        let shared = client.shared();
+        let mut config = shared.latency_config();
+        config.set_active(id, *active);
+
+        if let Some(value) = config.encode() {
+            shared.set_config(api::LatencyConfig::KEY, value);
+        }
+
+        return;
+    }
+
     let Ok(target) = command.id().parse::<api::DesktopTarget>() else {
         tracing::debug!("Tray named a strip that does not parse: {command:?}");
         return;
@@ -1371,6 +1402,7 @@ fn systray_command(client: &SharedClient, command: systray::Command) {
             }
             systray::Command::SetMute { mute, .. } => state.mute = mute,
             systray::Command::SetSolo { solo, .. } => state.solo = solo,
+            systray::Command::SetDeviceActive { .. } => {}
         });
 }
 
@@ -1400,6 +1432,59 @@ mod tests {
             );
             assert_eq!(wanted_backend(&client, None, false), *backend);
         }
+    }
+
+    /// **The tray offers the enabled latency devices and switches the same
+    /// compensation selection Settings does.**
+    #[test]
+    fn the_tray_switches_enabled_latency_devices() {
+        let shared = crate::shared::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let client = shared.notify_client();
+        let device = |name: &str| api::LatencyDevice {
+            name: name.to_owned(),
+            description: name.to_uppercase(),
+            latency: None,
+        };
+        client.shared().set_port_latency(vec![api::PortLatency {
+            automatic_delay_ms: 0.0,
+            automatic_delay_available: false,
+            devices: vec![device("hdmi"), device("headset")],
+            port_id: api::PortId::new(1),
+            device: None,
+            reported: true,
+            stated: None,
+        }]);
+        let mut config = api::LatencyConfig::default();
+        config.set_enabled("hdmi", false);
+        client
+            .shared()
+            .set_config(api::LatencyConfig::KEY, config.encode().unwrap());
+
+        let offered = || systray_devices(&client);
+        assert_eq!(
+            offered(),
+            [systray::Device {
+                id: String::from("headset"),
+                name: String::from("HEADSET"),
+                active: true,
+            }]
+        );
+
+        systray_command(
+            &client,
+            systray::Command::SetDeviceActive {
+                id: String::from("headset"),
+                active: false,
+            },
+        );
+        let config = client.shared().latency_config();
+        assert!(!config.active("headset"));
+        assert!(!config.enabled("hdmi"));
+        assert!(!offered()[0].active);
     }
 
     /// **A daemon restart must not take the mixer with it, and a machine with no

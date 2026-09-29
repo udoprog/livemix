@@ -14,18 +14,34 @@ pub struct Control {
 /// What the desktop has asked of one of them.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    SetVolume { id: String, volume: f64 },
-    SetMute { id: String, mute: bool },
-    SetSolo { id: String, solo: bool },
+    SetVolume {
+        id: String,
+        volume: f64,
+    },
+    SetMute {
+        id: String,
+        mute: bool,
+    },
+    SetSolo {
+        id: String,
+        solo: bool,
+    },
+    /// Switch a latency device in or out of compensation, by its
+    /// [`Device::id`][crate::Device::id].
+    SetDeviceActive {
+        id: String,
+        active: bool,
+    },
 }
 
 impl Command {
-    /// Which strip this is about.
+    /// Which strip or device this is about.
     pub fn id(&self) -> &str {
         match self {
             Command::SetVolume { id, .. }
             | Command::SetMute { id, .. }
-            | Command::SetSolo { id, .. } => id,
+            | Command::SetSolo { id, .. }
+            | Command::SetDeviceActive { id, .. } => id,
         }
     }
 }

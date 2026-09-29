@@ -27,7 +27,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::status::Level;
-use crate::{Control, Pixmap, Status, Tray};
+use crate::{Control, Device, Pixmap, Status, Tray};
 
 /// The message the shell posts to say something happened to the icon.
 const TRAY_MESSAGE: u32 = WM_APP + 1;
@@ -525,6 +525,7 @@ pub(crate) async fn run(
     tray: &Tray,
     status: &mut watch::Receiver<Status>,
     _: &mut watch::Receiver<Vec<Control>>,
+    _: &mut watch::Receiver<Vec<Device>>,
     closing: &mut watch::Receiver<bool>,
 ) -> AnyResult<()> {
     let owned = Owned {

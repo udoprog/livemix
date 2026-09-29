@@ -9,6 +9,8 @@
 //!     tray: &Tray,
 //!     status: &mut watch::Receiver<Status>,
 //!     controls: &mut watch::Receiver<Vec<Control>>,
+//!     devices: &mut watch::Receiver<Vec<Device>>,
+//!     closing: &mut watch::Receiver<bool>,
 //! ) -> anyhow::Result<()>;
 //! ```
 //!
@@ -22,6 +24,9 @@
 //! strips the desktop is offered as volume sliders, and `Tray::command` is how a
 //! press on one is passed back. A platform with nowhere to draw a slider simply
 //! never reads it, exactly as one with no menu never draws a menu.
+//!
+//! `devices` is the same for the latency devices a menu offers as checkable
+//! items, a check passed back as `Command::SetDeviceActive`.
 //!
 //! Everything else is already decided for it: `Tray::open` opens the web UI,
 //! `Tray::quit` asks the application to stop, `Status` renders itself to a
