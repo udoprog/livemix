@@ -9,6 +9,13 @@ Each strip controls an input, output, bus, send or DCA. Use its fader for level,
 Right-click a strip's name for settings, connections and related windows.
 Unlock the mixer with the pencil button to add, remove or hide strips.
 
+The **configuration strip** above the strips holds settings worth reaching
+from the mixer. It shows a switch for each enabled latency device, the same
+switch as under **Devices used for compensation** in Settings > Latency. To hide
+the strip, turn off **Configuration strip** in the **View** menu. Each mixer
+remembers this on its own. The strip does not appear while there is nothing to
+show on it.
+
 ## Audio and MIDI
 
 Channels and buses have **None**, **Mono** or **Stereo** audio channels and an

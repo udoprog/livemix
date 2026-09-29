@@ -243,6 +243,8 @@ mix-file-hint = Export this mixer with the rest of the desk.
 mix-export = Export mixer
 mix-export-hint = Save this mixer and the rest of the desk to a file.
 mix-group-dcas = DCAs
+mix-group-config = Configuration strip
+config-strip-latency = Latency
 # The control ports and the feedback ports, in one run and folded away unless
 # somebody unfolds it. Named for what is on the other end rather than for the
 # ports, since that is what a person is looking for.
@@ -975,7 +977,7 @@ latency-title = Latency
 latency-highest = Use highest latency
 latency-highest-hint = Tell apps the longest reported delay of the selected devices reached by each input, instead of a range. This lets video match the slowest selected device. Enable automatic delay on each faster output to hold its audio back as well. Takes effect immediately.
 latency-devices = Devices used for compensation
-latency-devices-hint = Choose which connected devices contribute to the delay reported to apps. Turn off devices you do not want video to follow. This does not change where audio plays or its volume. The power button disables a device altogether: it no longer counts, whatever its switch says, and it is left out of the tray menu. Its switch keeps its position for when it is enabled again. Choices are remembered when devices reconnect. With multiple devices selected, their delays form a range unless Use highest latency is on.
+latency-devices-hint = Choose which connected devices contribute to the delay reported to apps. Turn off devices you do not want video to follow. This does not change where audio plays or its volume. The power button disables a device altogether: it no longer counts, whatever its switch says, and it is left out of the tray menu and the mixer. Its switch keeps its position for when it is enabled again. Choices are remembered when devices reconnect. With multiple devices selected, their delays form a range unless Use highest latency is on.
 latency-device-use = Use { $device } for latency compensation
 latency-device-enabled = Enable { $device }
 latency-no-devices = No connected output devices.

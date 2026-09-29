@@ -119,6 +119,8 @@ pub struct StoredMix {
     pub pages: BTreeMap<String, usize>,
     #[musli(default = shown, skip_encoding_if = is_shown)]
     pub show_all_routes: bool,
+    #[musli(default = shown, skip_encoding_if = is_shown)]
+    pub show_config: bool,
 }
 
 /// A mixer shows what a payload says nothing about.

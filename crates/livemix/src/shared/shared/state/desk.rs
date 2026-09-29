@@ -1946,6 +1946,7 @@ mod tests {
             feeding,
             pages: BTreeMap::new(),
             show_all_routes: true,
+            show_config: true,
         })
         .unwrap()
     }

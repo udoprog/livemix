@@ -302,6 +302,8 @@ pub(crate) struct MixConfig {
     /// down is the ask; hiding by default was never it. See
     /// [`MixConfig::with_feeding`].
     pub(crate) show_all_routes: bool,
+    /// Whether the configuration strip above the strips is shown.
+    pub(crate) show_config: bool,
 }
 
 impl Default for MixConfig {
@@ -319,6 +321,7 @@ impl Default for MixConfig {
             feeding: None,
             pages: BTreeMap::new(),
             show_all_routes: true,
+            show_config: true,
         }
     }
 }
@@ -465,6 +468,7 @@ impl MixConfig {
                 .map(|(&group, &page)| (group.to_token().to_owned(), page))
                 .collect(),
             show_all_routes: self.show_all_routes,
+            show_config: self.show_config,
         }
     }
 
@@ -489,6 +493,7 @@ impl MixConfig {
                 .filter_map(|(token, page)| Some((Group::from_token(&token)?, page)))
                 .collect(),
             show_all_routes: stored.show_all_routes,
+            show_config: stored.show_config,
         }
     }
 }
@@ -1009,6 +1014,28 @@ mod tests {
         );
     }
 
+    /// The configuration strip is shown unless a view hides it, and hiding it
+    /// is remembered by that view alone.
+    #[test]
+    fn a_hidden_configuration_strip_is_remembered_per_view() {
+        let configs = MixConfigs::default()
+            .with(
+                FIRST_VIEW,
+                MixConfig {
+                    show_config: false,
+                    ..MixConfig::default()
+                },
+            )
+            .with(MixId::new(4), MixConfig::default());
+
+        assert!(json(&configs, FIRST_VIEW).contains("\"show-config\":false"));
+        assert!(!json(&configs, MixId::new(4)).contains("show-config"));
+
+        let read = |id| MixConfigs::decode(&configs.encode(id).unwrap()).unwrap();
+        assert!(!read(FIRST_VIEW).show_config);
+        assert!(read(MixId::new(4)).show_config);
+    }
+
     /// **A view stored while the bar could be hidden still reads.** The control
     /// that wrote `bar-hidden` is gone and so is the field behind it, but the
     /// rows livemix already wrote still carry the key: a session that has one
@@ -1048,6 +1075,7 @@ mod tests {
                 show_outputs: false,
                 show_buses: false,
                 show_dcas: false,
+                show_config: false,
                 page_size: 8,
                 feeding: Some(super::Feeding::Routes(
                     StripKey::Bus(api::BusId::new(3)),
@@ -1064,6 +1092,7 @@ mod tests {
             "show-outputs",
             "show-buses",
             "show-dcas",
+            "show-config",
             "page-size",
         ] {
             assert!(payload.contains(&format!("\"{key}\"")), "missing {key}");

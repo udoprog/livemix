@@ -1,0 +1,43 @@
+@use 'theme';
+@use 'variables' as *;
+@use 'mixins' as *;
+
+.config-strip {
+    flex: none;
+    min-width: 0;
+    padding-block: $padding-sm;
+    margin-block-end: $padding;
+}
+
+.config-strip-label {
+    display: inline-flex;
+    align-items: center;
+    gap: $text-gap-sm;
+    @include section-label;
+    font-size: $font-size-title;
+}
+
+.config-strip-glyph {
+    flex: none;
+    height: 13px;
+}
+
+toggle.config-strip-switch {
+    min-width: 0;
+    max-width: 100%;
+    height: $row-press-height;
+    min-height: $row-press-height;
+    border-radius: $border-radius-lg;
+    background: $raised-color;
+    box-shadow: none;
+    font-size: $font-size-menu;
+
+    &.active {
+        @include soft-lit;
+    }
+}
+
+.config-strip-name {
+    min-width: 0;
+    @include truncate;
+}

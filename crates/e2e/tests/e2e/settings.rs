@@ -5,12 +5,12 @@ use e2e::prelude::*;
 
 /// The settings row of the toolbar's windows menu, and the picker that opens
 /// the pages.
-const SETTINGS_ENTRY: &str = "toolbar-settings";
+pub(crate) const SETTINGS_ENTRY: &str = "toolbar-settings";
 
 /// The page picker: one button naming the page showing, with the rest behind
 /// it. Named by what `driver.choose` wants rather than as a selector, since
 /// every page below is reached by answering it.
-const SETTINGS_TAB: &str = "settings-tab";
+pub(crate) const SETTINGS_TAB: &str = "settings-tab";
 
 /// The picker as a selector, for the one test that reads what it offers rather
 /// than answering it. It is the button where the window is narrow and the

@@ -57,9 +57,10 @@ its position for when the device is enabled again. Use it for a device you
 never want to follow, such as a monitor's HDMI speakers. A device seen for the
 first time is enabled.
 
-The tray icon's menu lists every enabled device under **Devices used for
-compensation**, with a checkmark where its switch is on. Choosing a device
-there flips the same switch as in Settings. Disabled devices are not listed.
+The tray icon's menu and the mixer's configuration strip list every enabled
+device, the tray with a checkmark where its switch is on. Choosing a device
+in either place flips the same switch as in Settings. Disabled devices are not
+listed.
 
 With several selected devices, the reported delay is a range. PipeWire uses
 its midpoint for playback timing. Enable **Use highest latency** to report

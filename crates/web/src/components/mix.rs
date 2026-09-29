@@ -7,9 +7,9 @@ use yew::virtual_dom::VList;
 use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
-    BarHost, Choice, ChoiceBar, ExportDesk, Feeding, FilterBar, Flow, Group, Landing, MixConfig,
-    MixView, MixViewId, RelatedItem, RelatedToolbar, Strip, StripKey, StripTarget, Toggle, chip,
-    col_with, controllers,
+    BarHost, Choice, ChoiceBar, ConfigStrip, ExportDesk, Feeding, FilterBar, Flow, Group, Landing,
+    MixConfig, MixView, MixViewId, RelatedItem, RelatedToolbar, Strip, StripKey, StripTarget,
+    Toggle, chip, col_with, controllers,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -451,6 +451,9 @@ impl Component for Mix {
                         items={tools}
                     />
                     {self.showing_bar(ctx, &config)}
+                    if config.show_config {
+                        <ConfigStrip />
+                    }
                     <row class="groups">{inner}</row>
                     {self.view_menu(ctx, &config)}
                     {self.file_menu(ctx)}
@@ -519,6 +522,9 @@ impl Component for Mix {
                     items={tools}
                 />
                 {self.showing_bar(ctx, &config)}
+                if config.show_config {
+                    <ConfigStrip />
+                }
 
                 <row class="groups">
                     {inner}
@@ -1087,6 +1093,10 @@ impl Mix {
                 })}
                 {group("mix-group-dcas", "mix-group-dcas", config.show_dcas, MixConfig {
                     show_dcas: !config.show_dcas,
+                    ..config.clone()
+                })}
+                {group("mix-group-config", "mix-group-config", config.show_config, MixConfig {
+                    show_config: !config.show_config,
                     ..config.clone()
                 })}
 

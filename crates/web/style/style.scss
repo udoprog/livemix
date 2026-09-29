@@ -24,6 +24,7 @@
     @include meta.load-css('glyphs');
     @include meta.load-css('matrix');
     @include meta.load-css('mix');
+    @include meta.load-css('config_strip');
     @include meta.load-css('surface');
     @include meta.load-css('rotary');
     @include meta.load-css('slider');

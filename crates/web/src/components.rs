@@ -77,6 +77,9 @@ pub(crate) use self::mix::Mix;
 mod mix_settings;
 pub(crate) use self::mix_settings::MixSettings;
 
+mod config_strip;
+pub(crate) use self::config_strip::ConfigStrip;
+
 mod surface_settings;
 pub(crate) use self::surface_settings::SurfaceSettings;
 

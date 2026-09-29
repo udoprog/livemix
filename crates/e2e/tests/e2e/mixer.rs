@@ -203,6 +203,103 @@ pub async fn a_group_switched_off_stays_off_across_a_reload(
     Ok(())
 }
 
+/// **The configuration strip switches a latency device the way Settings
+/// does**, and back from Settings; a disabled device leaves it, and hiding the
+/// strip from the View menu is remembered across a reload.
+#[tracing::instrument(skip_all)]
+pub async fn the_configuration_strip_switches_latency_devices_with_settings(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const STRIP: &str = "[data-test='config-strip']";
+    const SWITCH: &str = "[data-test='config-strip-latency-device']";
+    const GROUP_CONFIG: &str = "menu [data-test='mix-group-config']";
+    const HEADSET_INCLUDE: &str = "[data-test='latency-external-device'][data-device='e2e-headset'] \
+         [data-test='latency-device-include']";
+    const HDMI_ENABLED: &str = "[data-test='latency-external-device'][data-device='e2e-hdmi'] \
+         [data-test='latency-device-enabled']";
+
+    let switch = |name: &str| {
+        format!(
+            "//*[@data-test='config-strip-latency-device']\
+             [.//*[contains(@class, 'config-strip-name')][text()='{name}']]"
+        )
+    };
+    let pressed = async |selector: &str| -> Result<bool> {
+        driver
+            .find_one_by(By::XPath(selector))
+            .await?
+            .pressed()
+            .await
+    };
+
+    driver.wait_page("page-mix").await?;
+    session.link_latency_devices(&[("e2e-hdmi", "HDMI speakers"), ("e2e-headset", "Headset")])?;
+    driver.wait_count(SWITCH, 2).await?;
+    ensure!(pressed(&switch("HDMI speakers")).await? && pressed(&switch("Headset")).await?);
+
+    driver
+        .find_one_by(By::XPath(&switch("Headset")))
+        .await?
+        .click()
+        .await?;
+    driver
+        .wait_until("the headset switched off in the strip", async || {
+            Ok(!pressed(&switch("Headset")).await?)
+        })
+        .await?;
+    ensure!(
+        pressed(&switch("HDMI speakers")).await?,
+        "the other device moved"
+    );
+
+    driver.snapshot("config-strip-wide").await?;
+
+    driver.open_window(crate::settings::SETTINGS_ENTRY).await?;
+    driver
+        .choose(crate::settings::SETTINGS_TAB, crate::settings::LATENCY_PAGE)
+        .await?;
+    ensure!(
+        !driver.find_one_by(HEADSET_INCLUDE).await?.pressed().await?,
+        "Settings does not show the headset switched off"
+    );
+    driver.set_window_size(660, 900).await?;
+    driver.snapshot("config-strip-narrow").await?;
+    driver.set_window_size(DOCKED.0, DOCKED.1).await?;
+    driver.press_nth(HEADSET_INCLUDE, 0).await?;
+    driver
+        .wait_until("the headset back on in the strip", async || {
+            pressed(&switch("Headset")).await
+        })
+        .await?;
+
+    driver.press_nth(HDMI_ENABLED, 0).await?;
+    driver.wait_count(SWITCH, 1).await?;
+    driver
+        .wait_count(By::XPath(&switch("HDMI speakers")), 0)
+        .await?;
+    driver.close_window(APP_SETTINGS).await?;
+
+    open_view(driver).await?;
+    driver.press_nth(GROUP_CONFIG, 0).await?;
+    driver.wait_count(STRIP, 0).await?;
+    driver.close_menu().await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    open_view(driver).await?;
+    driver
+        .wait_count(&format!("{GROUP_CONFIG}[aria-pressed='false']"), 1)
+        .await?;
+    ensure!(
+        driver.find_all(By::Css(STRIP)).await?.is_empty(),
+        "a hidden configuration strip came back after a reload"
+    );
+    driver.press_nth(GROUP_CONFIG, 0).await?;
+    driver.wait_count(STRIP, 1).await?;
+    driver.close_menu().await
+}
+
 /// **Putting two channels the right way round is not a decision that wants a
 /// mode.** A strip is dragged into place on a locked mixer, like every other
 /// mixer there is.
