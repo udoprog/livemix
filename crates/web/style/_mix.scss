@@ -1,6 +1,6 @@
 @use 'sass:color';
-@use 'theme';
 @use 'sass:math';
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -247,33 +247,43 @@ readout.strip-reading {
 }
 
 .pages {
+    @include choice-track(page);
+
     flex: 0 0 auto;
-    align-self: stretch;
+    align-self: flex-start;
+    max-height: 100%;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-width: thin;
+
+    > page.target {
+        @include drop-target($offset: 0, $radius: $border-radius-lg);
+    }
 }
 
 page {
     flex: 0 0 auto;
-    min-width: $input-height;
-    aspect-ratio: 1;
-    padding: 0 $padding-sm;
+    height: $menu-row-height;
+    min-width: $menu-row-height;
+    padding: 0 $padding;
 
     @include center;
     white-space: nowrap;
 
-    font-family: $monospace-font;
-    font-size: $font-size-detail;
-    font-weight: bold;
-    border-radius: $border-radius;
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
     cursor: pointer;
     user-select: none;
+}
 
-    @include block-variant($primary-color, $hover: true);
+block-row.choice-track.mix-page-sizes {
+    flex: 1 1 auto;
+    background: theme.gloss($sunken-deep-color, -5%);
 
-    &.target {
-        background-color: theme.lift($primary-color, 45%);
-        color: $dark-text-color;
+    > block.choice {
+        flex: 1 1 0;
+        justify-content: center;
+        padding: 0;
     }
 }
 

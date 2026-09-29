@@ -1776,7 +1776,7 @@ pub async fn removing_a_strip_is_asked_about_from_its_menu(
 /// one, beside the strips rather than in the heading above them. The buttons are
 /// a way *between* pages rather than part of the arrangement, so they stay once
 /// the mixer is locked again - unlike the size they page at, which is asked for
-/// in the View menu.
+/// in the View menu, where every size stands at once with the one in force lit.
 #[tracing::instrument(skip_all)]
 pub async fn a_paged_group_names_its_pages_beside_the_strips(
     driver: &mut TestDriver,
@@ -1813,6 +1813,28 @@ pub async fn a_paged_group_names_its_pages_beside_the_strips(
 
     driver.find_all(By::Css(PAGE)).await?[0].click().await?;
     driver.wait_count(INPUT_PORTS, 4).await?;
+
+    let target = driver.find_all(By::Css(PAGE)).await?.remove(1);
+    driver.set_class(&target, "target", true).await?;
+    driver.snapshot("mix-pages-wide").await?;
+    let workspace = driver.find_one_by(".workspace").await?;
+    driver.set_style(&workspace, "width", "320px").await?;
+    driver.snapshot("mix-pages-320").await?;
+    driver.set_style(&workspace, "width", "").await?;
+    driver.set_class(&target, "target", false).await?;
+
+    open_view(driver).await?;
+    driver
+        .wait_count("[data-test='mix-page-size'] [data-test='select-option']", 6)
+        .await?;
+    driver
+        .wait_count(
+            "[data-test='mix-page-size'] [data-choice='4'][aria-pressed='true']",
+            1,
+        )
+        .await?;
+    driver.snapshot("mix-page-size-menu").await?;
+    driver.close_menu().await?;
     Ok(())
 }
 

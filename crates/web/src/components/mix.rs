@@ -7,8 +7,8 @@ use yew::virtual_dom::VList;
 use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
-    BarHost, Choice, Feeding, FilterBar, Flow, Group, Landing, MixConfig, MixView, MixViewId,
-    RelatedItem, RelatedToolbar, Select, Strip, StripKey, StripTarget, Toggle, chip, col_with,
+    BarHost, Choice, ChoiceBar, Feeding, FilterBar, Flow, Group, Landing, MixConfig, MixView,
+    MixViewId, RelatedItem, RelatedToolbar, Strip, StripKey, StripTarget, Toggle, chip, col_with,
     controllers,
 };
 use crate::ctx::link_ctx;
@@ -1018,12 +1018,11 @@ impl Mix {
 
                 <menu-label>{self.l10n.text("mix-page-size")}</menu-label>
                 <menu-item class="menu-form">
-                    <Select<usize>
-                        soft=false
+                    <ChoiceBar<usize>
                         current={config.page_size}
                         options={sizes}
                         prompt={self.l10n.text("mix-page-size")}
-                        help={self.l10n.text("mix-page-size-hint")}
+                        class="choice-track mix-page-sizes"
                         onchange={on_size}
                         test="mix-page-size"
                     />
@@ -1164,6 +1163,6 @@ impl Mix {
             })
         };
 
-        col_with(classes!("pages", "gap-sm"), (0..pages).filter_map(button))
+        col_with("pages", (0..pages).filter_map(button))
     }
 }

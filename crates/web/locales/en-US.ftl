@@ -218,7 +218,6 @@ mix-view-groups = Groups
 # How many strips a group shows. It was `mixer-page-size-*`, named after the
 # Mixer settings *page*, which is gone: what a mixer shows is the mixer's own.
 mix-page-size = Strips per page
-mix-page-size-hint = Strips shown per page in each group.
 mix-page-all = All
 mix-group-inputs = Inputs
 mix-group-outputs = Outputs
