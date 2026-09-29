@@ -436,7 +436,7 @@ impl Bridge {
                                 ..Span::default()
                             };
                             all_spans.push(span.map(|span| span.after(link_delay)));
-                            if config.includes(&name) {
+                            if config.counts(&name) {
                                 told.push(Some(span.unwrap_or_default().after(link_delay)));
                             }
                         }

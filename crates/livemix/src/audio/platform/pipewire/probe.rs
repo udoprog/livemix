@@ -547,16 +547,22 @@ fn latency_probe() -> Result<()> {
             let save = |config: &api::LatencyConfig| {
                 state.set_config(api::LatencyConfig::KEY, config.encode().unwrap())
             };
-            selection.set_included(PROBE_FAST_SINK, false);
+            selection.set_enabled(PROBE_FAST_SINK, false);
             save(&selection);
             expect(350_000_000)?;
-            selection.set_included(PROBE_SINK, false);
+            selection.set_enabled(PROBE_FAST_SINK, true);
+            save(&selection);
+            expect_range(60_000_000, 350_000_000)?;
+            selection.set_active(PROBE_FAST_SINK, false);
+            save(&selection);
+            expect(350_000_000)?;
+            selection.set_active(PROBE_SINK, false);
             save(&selection);
             expect(0)?;
-            selection.set_included(PROBE_FAST_SINK, true);
+            selection.set_active(PROBE_FAST_SINK, true);
             save(&selection);
             expect(60_000_000)?;
-            selection.set_included(PROBE_SINK, true);
+            selection.set_active(PROBE_SINK, true);
             selection.highest = true;
             save(&selection);
             expect(350_000_000)?;

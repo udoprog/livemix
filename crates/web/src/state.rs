@@ -8140,6 +8140,35 @@ impl Global {
             .cloned()
     }
 
+    /// The latency settings: which devices are enabled and which are selected
+    /// for compensation.
+    pub(crate) fn latency_config(&self) -> api::LatencyConfig {
+        self.state
+            .configs
+            .borrow()
+            .get(&api::LatencyConfig::KEY)
+            .and_then(api::LatencyConfig::decode)
+            .unwrap_or_default()
+    }
+
+    /// Change the latency settings. Every view of a latency device changes
+    /// it through here, so they all read and write the one state.
+    pub(crate) fn update_latency_config(&self, update: impl FnOnce(&mut api::LatencyConfig)) {
+        let mut config = self.latency_config();
+        update(&mut config);
+
+        if let Some(value) = config.encode() {
+            self.set_config(api::LatencyConfig::KEY, value, api::LatencyConfig::SCOPE);
+        }
+    }
+
+    /// Every device the desk's outputs are linked to, with its state. Changes
+    /// are told through [`Global::on_clock`] and [`Global::on_config`].
+    pub(crate) fn latency_devices(&self) -> Vec<api::LatencySwitch> {
+        self.latency_config()
+            .devices(&self.state.latency.borrow().ports)
+    }
+
     #[inline]
     pub(crate) fn autostart(&self) -> &RefCell<GlobalAutostart> {
         &self.state.autostart

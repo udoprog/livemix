@@ -7068,7 +7068,8 @@ mod tests {
         let db = Db::open(memory_db())?.without_default_desk();
         db.load().await?;
         let mut wanted = api::LatencyConfig::default();
-        wanted.set_included("usb-speakers", false);
+        wanted.set_active("usb-speakers", false);
+        wanted.set_enabled("hdmi-output", false);
         wanted.highest = true;
         {
             let mut w = db.pool.clone().exclusive().await?;

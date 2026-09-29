@@ -96,6 +96,48 @@ impl LibraryFixture {
     }
 }
 
+/// **A way to say which devices a running desk's first output is linked
+/// to**, as the audio backend would, for a browser scenario run without one.
+/// A production run never uses it.
+#[derive(Clone)]
+pub struct LatencyFixture(Arc<std::sync::OnceLock<Shared>>);
+
+impl LatencyFixture {
+    /// Report the output with the lowest order as linked to `devices`, each a
+    /// node name and a description. Refused until the desk has started, or
+    /// while it has no output.
+    pub fn link(&self, devices: &[(&str, &str)]) -> anyhow::Result<()> {
+        let shared = self.0.get().context("the desk has not started")?;
+        let state = shared.shared();
+        let port = state
+            .ports()
+            .lock()
+            .iter()
+            .filter(|(_, port)| port.direction == api::Direction::Output)
+            .min_by_key(|(_, port)| port.order)
+            .map(|(id, _)| *id)
+            .context("the desk has no output")?;
+        let devices = devices
+            .iter()
+            .map(|&(name, description)| api::LatencyDevice {
+                name: name.to_owned(),
+                description: description.to_owned(),
+                latency: None,
+            })
+            .collect();
+        state.set_port_latency(vec![api::PortLatency {
+            automatic_delay_ms: 0.0,
+            automatic_delay_available: false,
+            devices,
+            port_id: port,
+            device: None,
+            reported: false,
+            stated: None,
+        }]);
+        Ok(())
+    }
+}
+
 /// One connection's held-back ports and buses, until this is asked to let
 /// them go.
 #[derive(Clone)]
@@ -324,6 +366,12 @@ impl Application {
     #[inline]
     pub fn library_fixture(&self) -> LibraryFixture {
         self.library_fixture.clone()
+    }
+
+    /// Link latency devices to this desk once it runs. See [`LatencyFixture`].
+    #[inline]
+    pub fn latency_fixture(&self) -> LatencyFixture {
+        LatencyFixture(self.library_fixture.0.clone())
     }
 
     /// Report what the DSP is doing to a system tray icon.

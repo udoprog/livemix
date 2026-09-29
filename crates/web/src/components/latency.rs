@@ -3,7 +3,7 @@
 
 use api::{Direction, PortId};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use yew::prelude::*;
 
@@ -103,7 +103,8 @@ pub(crate) enum Msg {
     Policy(Option<PortId>),
     SetPolicy(PortId, Option<bool>),
     SetDelay(PortId, u32),
-    SetDevice(String, bool),
+    SetActive(String, bool),
+    SetEnabled(String, bool),
     SetHighest(bool),
     SetAutoDelay(PortId, bool),
 }
@@ -169,10 +170,14 @@ impl Component for LatencyList {
 
     fn update(&mut self, _: &Context<Self>, msg: Msg) -> bool {
         match msg {
-            Msg::SetDevice(device, included) => {
-                let mut config = self.latency_config();
-                config.set_included(&device, included);
-                self.store_latency_config(config);
+            Msg::SetActive(device, active) => {
+                self.global
+                    .update_latency_config(|config| config.set_active(&device, active));
+                false
+            }
+            Msg::SetEnabled(device, enabled) => {
+                self.global
+                    .update_latency_config(|config| config.set_enabled(&device, enabled));
                 false
             }
             Msg::SetAutoDelay(port, enabled) => {
@@ -184,9 +189,8 @@ impl Component for LatencyList {
                 false
             }
             Msg::SetHighest(highest) => {
-                let mut config = self.latency_config();
-                config.highest = highest;
-                self.store_latency_config(config);
+                self.global
+                    .update_latency_config(|config| config.highest = highest);
                 false
             }
             Msg::Changed => true,
@@ -244,9 +248,9 @@ impl Component for LatencyList {
         html! {
             <>
                 {form::setting(&self.l10n, "latency-highest", "latency-highest-hint",
-                    html! { <Switch on={self.latency_config().highest}
+                    html! { <Switch on={self.global.latency_config().highest}
                         test="latency-highest" onchange={ctx.link().callback(Msg::SetHighest)} /> }, None)}
-                {self.devices(ctx, &ports)}
+                {self.devices(ctx)}
                 {crate::components::form::heading(&self.l10n, "latency-outputs", None)}
                 <EntityTable
                     test="latency-outputs"
@@ -272,54 +276,43 @@ impl Component for LatencyList {
 }
 
 impl LatencyList {
-    fn latency_config(&self) -> api::LatencyConfig {
-        self.global
-            .configs()
-            .borrow()
-            .get(&api::LatencyConfig::KEY)
-            .and_then(api::LatencyConfig::decode)
-            .unwrap_or_default()
-    }
-
-    fn store_latency_config(&self, config: api::LatencyConfig) {
-        if let Some(value) = config.encode() {
-            self.global
-                .set_config(api::LatencyConfig::KEY, value, api::LatencyConfig::SCOPE);
-        }
-    }
-
-    fn devices(&self, ctx: &Context<Self>, ports: &[Strip]) -> Html {
-        let mut devices = BTreeMap::new();
-        for port in ports {
-            if let Some(latency) = self.global.port_latency(port.id) {
-                for device in latency.devices {
-                    devices.insert(device.name.clone(), device);
-                }
-            }
-        }
-        let config = self.latency_config();
+    /// Every device the outputs are linked to, each with its compensation
+    /// switch and the press enabling it. A disabled device keeps its switch's
+    /// position but it no longer counts, so the switch is out of play.
+    fn devices(&self, ctx: &Context<Self>) -> Html {
+        let devices = self.global.latency_devices();
         let empty = devices.is_empty();
-        let rows = devices.into_values().map(|device| {
-            let on = config.includes(&device.name);
-            let name = device.name.clone();
+        let link = ctx.link();
+        let rows = devices.into_iter().map(|device| {
+            let enabled = device.enabled;
+            let counts = enabled && device.active;
             let reading = device.latency.as_ref().map(|span|
                 span_ms(&self.l10n, span, &self.global.clock().borrow()))
                 .unwrap_or_else(|| self.l10n.text("latency-unknown").to_string());
+            let named = args([("device", device.description.clone())]);
+            let active_name = device.name.clone();
+            let enabled_name = device.name.clone();
             html! {
                 <div class="entity-row joined-row" data-test="latency-external-device"
                     data-device={device.name.clone()} key={device.name.clone()}>
                     <span class="joined-cell latency-cell">
-                        <span class={classes!("joined-name", "latency-name", (!on).then_some("off"))}
+                        <span class={classes!("joined-name", "latency-name", (!counts).then_some("off"))}
                             title={device.description.clone()}>{device.description.clone()}</span>
                         <span class="joined-facts latency-facts">
                             <span class="joined-fact" data-test="latency-external-reading">{reading}</span>
                         </span>
                     </span>
                     <span class="joined-cell latency-device-switch">
-                        <Switch {on} test="latency-device-include"
-                            title={self.l10n.msg("latency-device-use", &args([("device", device.description)]))}
-                            onchange={ctx.link().callback(move |on| Msg::SetDevice(name.clone(), on))} />
+                        <Switch on={device.active} test="latency-device-include" disabled={!enabled}
+                            title={self.l10n.msg("latency-device-use", &named)}
+                            onchange={link.callback(move |on| Msg::SetActive(active_name.clone(), on))} />
                     </span>
+                    <InlineToggle class={classes!("btn", "joined-press", enabled.then_some("active"))}
+                        pressed={enabled} test="latency-device-enabled"
+                        title={self.l10n.msg("latency-device-enabled", &named)}
+                        onclick={link.callback(move |_: MouseEvent| Msg::SetEnabled(enabled_name.clone(), !enabled))}>
+                        <icon name="power" />
+                    </InlineToggle>
                 </div>
             }
         });

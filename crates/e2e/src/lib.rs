@@ -3213,6 +3213,8 @@ pub struct Session {
     channels: livemix::DeferrableChannels,
     /// Puts recordings into the desk's Library; see [`Self::add_take`].
     library: livemix::LibraryFixture,
+    /// Links latency devices to the desk; see [`Self::link_latency_devices`].
+    latency: livemix::LatencyFixture,
     protocol_version: Option<u32>,
     protocol_probe: bool,
 }
@@ -3251,7 +3253,7 @@ impl Session {
         let protocol_version = Some(api::PROTOCOL_VERSION);
         let protocol_probe = false;
         let logs = std::sync::Arc::new(livemix::logging::Memory::new());
-        let (tx, app, midi, storage, (channels, library)) = Self::spawn(
+        let (tx, app, midi, storage, (channels, library, latency)) = Self::spawn(
             listener,
             db.clone(),
             setup,
@@ -3274,6 +3276,7 @@ impl Session {
             stopped_peer: None,
             channels,
             library,
+            latency,
             protocol_version,
             protocol_probe,
         })
@@ -3293,7 +3296,11 @@ impl Session {
         JoinHandle<Result<livemix::Exit>>,
         tokio::sync::mpsc::Sender<(api::PortId, Vec<u8>)>,
         std::sync::Arc<livemix::storage::Memory>,
-        (livemix::DeferrableChannels, livemix::LibraryFixture),
+        (
+            livemix::DeferrableChannels,
+            livemix::LibraryFixture,
+            livemix::LatencyFixture,
+        ),
     ) {
         let (tx, rx) = oneshot::channel::<()>();
 
@@ -3354,6 +3361,7 @@ impl Session {
 
         let channels = app.deferrable_channels();
         let library = app.library_fixture();
+        let latency = app.latency_fixture();
 
         let app = app.with_shutdown(async move {
             let _ = rx.await;
@@ -3365,7 +3373,7 @@ impl Session {
             tokio::spawn(async move { app.run().await }),
             midi_tx,
             storage,
-            (channels, library),
+            (channels, library, latency),
         )
     }
 
@@ -3759,7 +3767,7 @@ impl Session {
 
         // Only the runtime mode survives; one-shot graph/device fixtures must
         // not be replayed over the state this session has since changed.
-        let (tx, app, midi, storage, (channels, library)) = Self::spawn(
+        let (tx, app, midi, storage, (channels, library, latency)) = Self::spawn(
             listener,
             self.db.clone(),
             crate::harness::Setup {
@@ -3777,6 +3785,7 @@ impl Session {
         self.storage = storage;
         self.channels = channels;
         self.library = library;
+        self.latency = latency;
 
         Ok(())
     }
@@ -3792,7 +3801,7 @@ impl Session {
             .await
             .context("binding the peer's own address again")?;
 
-        let (tx, app, midi, storage, (channels, library)) = Self::spawn(
+        let (tx, app, midi, storage, (channels, library, latency)) = Self::spawn(
             listener,
             db.clone(),
             crate::harness::Setup {
@@ -3818,6 +3827,7 @@ impl Session {
             stopped_peer: None,
             channels,
             library,
+            latency,
             protocol_version: Some(api::PROTOCOL_VERSION),
             protocol_probe: false,
         }));
@@ -3942,6 +3952,13 @@ impl Session {
         self.library
             .add(id, &Self::wav(rate, frames), name, folder, started)?;
         Ok(id)
+    }
+
+    /// **Report the desk's first output as linked to `devices`**, each a
+    /// node name and a description, the way the audio backend would. The
+    /// report lasts until the server stops.
+    pub fn link_latency_devices(&self, devices: &[(&str, &str)]) -> Result<()> {
+        self.latency.link(devices)
     }
 
     /// **Put a WAV straight into the desk's takes folder** at `name`, which

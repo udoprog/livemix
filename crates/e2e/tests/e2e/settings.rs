@@ -453,6 +453,106 @@ pub async fn highest_latency_can_be_toggled_and_survives_restart(
     Ok(())
 }
 
+/// **A latency device is disabled and enabled again from its power press**:
+/// its compensation switch keeps its position but goes out of play, the other
+/// device is left alone, and both survive a restart.
+pub async fn a_latency_device_is_enabled_from_its_row_and_survives_restart(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    const HDMI: &str = "[data-test='latency-external-device'][data-device='e2e-hdmi']";
+    const HEADSET: &str = "[data-test='latency-external-device'][data-device='e2e-headset']";
+    const DEVICES: &[(&str, &str)] = &[("e2e-hdmi", "HDMI speakers"), ("e2e-headset", "Headset")];
+
+    let enabled = |row: &str| format!("{row} [data-test='latency-device-enabled']");
+    let include = |row: &str| format!("{row} [data-test='latency-device-include']");
+    let name = |row: &str| format!("{row} .latency-name");
+
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    session.link_latency_devices(DEVICES)?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
+    driver
+        .wait_count("[data-test='latency-external-device']", 2)
+        .await?;
+
+    for row in [HDMI, HEADSET] {
+        ensure!(driver.find_one_by(&enabled(row)).await?.pressed().await?);
+        let switch = driver.find_one_by(&include(row)).await?;
+        ensure!(switch.pressed().await? && !switch.disabled().await?);
+    }
+
+    driver.press_nth(&enabled(HDMI), 0).await?;
+    driver
+        .wait_until("the HDMI speakers disabled", async || {
+            Ok(!driver.find_one_by(&enabled(HDMI)).await?.pressed().await?)
+        })
+        .await?;
+    let switch = driver.find_one_by(&include(HDMI)).await?;
+    ensure!(
+        switch.pressed().await? && switch.disabled().await?,
+        "a disabled device's switch moved or stayed in play"
+    );
+    ensure!(
+        driver
+            .find_one_by(&name(HDMI))
+            .await?
+            .attr("class")
+            .await?
+            .contains("off"),
+        "a disabled device's name is not dimmed"
+    );
+    ensure!(
+        driver
+            .find_one_by(&enabled(HEADSET))
+            .await?
+            .pressed()
+            .await?,
+        "disabling one device disabled another"
+    );
+    driver.snapshot("latency-device-disabled").await?;
+    driver.press_nth(MAXIMIZE, 0).await?;
+    driver.snapshot("latency-device-disabled-wide").await?;
+    driver.press_nth(MAXIMIZE, 0).await?;
+
+    session.stop_server().await?;
+    session.start_server().await?;
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    session.link_latency_devices(DEVICES)?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
+    driver
+        .wait_count("[data-test='latency-external-device']", 2)
+        .await?;
+    ensure!(
+        !driver.find_one_by(&enabled(HDMI)).await?.pressed().await?,
+        "a disabled device came back enabled after a restart"
+    );
+    ensure!(
+        driver
+            .find_one_by(&enabled(HEADSET))
+            .await?
+            .pressed()
+            .await?
+    );
+
+    driver.press_nth(&enabled(HDMI), 0).await?;
+    driver
+        .wait_until("the HDMI speakers enabled again", async || {
+            let switch = driver.find_one_by(&include(HDMI)).await?;
+            Ok(driver.find_one_by(&enabled(HDMI)).await?.pressed().await?
+                && switch.pressed().await?
+                && !switch.disabled().await?)
+        })
+        .await?;
+    Ok(())
+}
+
 pub async fn automatic_output_delay_is_live_and_survives_restart(
     driver: &mut TestDriver,
     session: &mut Session,

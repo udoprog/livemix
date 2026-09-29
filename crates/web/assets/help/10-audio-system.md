@@ -51,6 +51,12 @@ want apps to follow. Turning a device off here does not disconnect it or
 change its volume. The choice is remembered by the device's name when it
 reconnects. Only devices reached by an input contribute to that input's delay.
 
+The **power button** at the end of a device's row enables or disables it. A
+disabled device never counts, even while its switch is on, and the switch keeps
+its position for when the device is enabled again. Use it for a device you
+never want to follow, such as a monitor's HDMI speakers. A device seen for the
+first time is enabled.
+
 With several selected devices, the reported delay is a range. PipeWire uses
 its midpoint for playback timing. Enable **Use highest latency** to report
 the longest delay instead, so video matches the slowest selected device.
