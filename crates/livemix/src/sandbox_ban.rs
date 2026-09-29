@@ -17,6 +17,9 @@ mod tests {
         "BaseDirs",
     ];
 
+    /// `XDG_` variables that name no directory.
+    const NOT_DIRECTORIES: [&str; 1] = ["\"XDG_CURRENT_DESKTOP\""];
+
     /// The files allowed to say them: the one that resolves, and this one.
     const OWNERS: [&str; 2] = ["sandbox.rs", "sandbox_ban.rs"];
 
@@ -54,7 +57,11 @@ mod tests {
             let source = std::fs::read_to_string(&path).expect("a source file");
 
             for (index, line) in source.lines().enumerate() {
-                if REACHES.iter().any(|reach| line.contains(reach)) {
+                let line_without = NOT_DIRECTORIES
+                    .iter()
+                    .fold(line.to_owned(), |line, name| line.replace(name, ""));
+
+                if REACHES.iter().any(|reach| line_without.contains(reach)) {
                     found.push(format!(
                         "{}:{}: {}",
                         relative.display(),
