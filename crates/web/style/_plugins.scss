@@ -130,6 +130,9 @@
 
     @include port-colour;
 
+    &:hover:not(:disabled) {
+        background-color: port-wash($port-tint-keen);
+    }
 }
 
 .plugin-param {

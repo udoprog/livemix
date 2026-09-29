@@ -2586,6 +2586,30 @@ pub async fn a_lane_is_dragged_into_place_by_its_head(
     Ok(())
 }
 
+/// **A lane head answers the pointer before it is pressed.** A click on it
+/// aims the lane, so the head deepens under the pointer the way any press
+/// does, coloured or not.
+#[tracing::instrument(skip_all)]
+pub async fn a_lane_head_deepens_under_the_pointer(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    one_lane(driver).await?;
+
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    let rest = driver.computed(&head, "", "background-color").await?;
+
+    head.hover().await?;
+
+    driver
+        .wait_until("the hovered lane head to deepen its ground", async || {
+            Ok(driver.computed(&head, "", "background-color").await? != rest)
+        })
+        .await?;
+
+    Ok(())
+}
+
 /// **A lane head is reached by keyboard, not only by a click.** Focusing it
 /// and pressing Enter aims the lane exactly as a click on it would; editing
 /// stays behind a double-click or the lane's own menu.

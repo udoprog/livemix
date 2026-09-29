@@ -178,8 +178,9 @@ that says what it is:
   `.chip`, `soft-field`, `.segmented`, the form grid.
 - **components:** one file per component, with the window chrome last. A
   component's own class beats the base look it sits on.
-- **compositions:** geometry that must win over any component look, such as
-  the joined row's and joined control's corners.
+- **compositions:** what must win over any component look: the joined row's
+  and joined control's corners, and the press a `.btn`, `.chip`, `<toggle>`,
+  `<inline-toggle>` or `<block>` shows while it is held down.
 - **utilities:** single-purpose overrides: `.offscreen`, the icon colour
   classes, reduced motion.
 
@@ -208,6 +209,14 @@ Surfaces and tints carry state; outlines do not. The shared pieces live in
   dims instead of turning into an outline.
 - **Chosen or on:** `soft-lit`, a primary tint with lifted primary text.
   Solid `lit` is kept for mute and solo.
+- **Every press answers the pointer:** it changes under the pointer, shows a
+  held press, and looks different while on. A component that restyles a base
+  press's ground or opacity takes those states over, so it states its own
+  `:hover` and, where it can be on, `.active`: a raised ground lifts to
+  `$raised-high-color`, a transparent one takes `$raised-color`, a colour wash
+  deepens to `$port-tint-keen`. Where the pointer's answer belongs to the row
+  around a press, the row states it. The held press is drawn in the
+  compositions layer and needs nothing from a component.
 - **Armed record:** `record-lit`, the same red tint wherever a record press is
   armed: strips, lane heads, strip settings, menus and the transport. The
   transport's record press also pulses slowly while armed.

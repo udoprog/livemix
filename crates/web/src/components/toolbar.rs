@@ -1166,6 +1166,8 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
             _ => ("text-success", l10n.text("toolbar-dsp-open")),
         };
 
+        let open = windows.contains(WindowKind::Dsp);
+
         let ondsp = {
             let windows = windows.clone();
             Callback::from(move |_: MouseEvent| windows.toggle_window(WindowKind::Dsp))
@@ -1173,15 +1175,16 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
 
         html! {
             <Toggle
-                class={classes!("toolbar-item", color)}
+                class="toolbar-item"
                 {title}
                 test="toolbar-dsp"
-                pressed={windows.contains(WindowKind::Dsp)}
+                active={open}
+                pressed={open}
                 onclick={ondsp}
             >
-                <icon name={WindowKind::Dsp.icon()} />
+                <icon name={WindowKind::Dsp.icon()} class={color} />
                 if total > 0 {
-                    <span class="toolbar-count">{total.to_string()}</span>
+                    <span class={classes!("toolbar-count", color)}>{total.to_string()}</span>
                 }
             </Toggle>
         }

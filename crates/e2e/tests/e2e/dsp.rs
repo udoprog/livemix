@@ -1,8 +1,11 @@
 //! The DSP window: two charts on one set of columns, and everything else folded
 //! away until it is asked for.
 
+use std::time::Duration;
+
 use crate::settings::APPEARANCE_PAGE;
 use e2e::prelude::*;
+use tokio::time;
 
 /// **The toolbar's own indicator**, which is one way into this window: it
 /// toggles rather than shows, standing for the window rather than naming
@@ -11,6 +14,7 @@ use e2e::prelude::*;
 const DSP_INDICATOR: &str = "[data-test='toolbar-dsp']";
 const DSP_ENTRY: &str = "toolbar-dsp-window";
 const DSP_WINDOW: &str = "[data-window='dsp']";
+const TOOLBAR_WINDOWS: &str = "[data-test='toolbar-windows']";
 
 /// The two charts. The second is what these tests are about; the first is here
 /// so that "both are drawn" is one assertion rather than an assumption.
@@ -99,6 +103,150 @@ pub async fn a_toolbar_item_wears_no_box_of_its_own(
         ground == "rgba(0, 0, 0, 0)",
         "the DSP item is filled with {ground:?} where the bar's own ground should show through"
     );
+
+    Ok(())
+}
+
+/// **Wearing no box does not mean giving no answer.** The item clears the
+/// ground every other press lifts under the pointer, so the lift has to be its
+/// own or the pointer goes unanswered.
+#[tracing::instrument(skip_all)]
+pub async fn a_toolbar_item_lifts_under_the_pointer(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    let item = driver.find_one_by(DSP_INDICATOR).await?;
+    item.hover().await?;
+
+    driver
+        .wait_until("the hovered DSP item to lift its ground", async || {
+            Ok(driver.color_alpha(&item, "background-color").await? > 0.0)
+        })
+        .await?;
+
+    Ok(())
+}
+
+/// **A held press shows whatever the press has cleared.** The held look is a
+/// wash laid over the ground, and an item that clears its ground must not clear
+/// the wash with it.
+#[tracing::instrument(skip_all)]
+pub async fn a_toolbar_item_shows_it_is_held(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    let item = driver.find_one_by(DSP_INDICATOR).await?;
+    item.drag_by(0, 0).await?;
+    let held = driver.computed(&item, "", "background-image").await?;
+    driver.drop_held().await?;
+
+    ensure!(
+        held != "none",
+        "the held DSP item shows no press where every other press does"
+    );
+
+    Ok(())
+}
+
+/// **An item whose window is open says so.** Once the pointer has gone, the
+/// pressed item still stands on a ground of its own rather than the bar's bare
+/// one. The ground is read after it stops moving, so the fade of a hover that
+/// is just leaving cannot pass for it.
+#[tracing::instrument(skip_all)]
+pub async fn a_pressed_toolbar_item_keeps_a_ground(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_dsp(driver).await?;
+    driver.find_one_by(DSP_WINDOW).await?.hover().await?;
+    driver
+        .wait_count(&format!("{DSP_INDICATOR}[aria-pressed='true']"), 1)
+        .await?;
+
+    let item = driver.find_one_by(DSP_INDICATOR).await?;
+    let mut ground = String::new();
+
+    driver
+        .wait_until("the pressed DSP item's ground to settle", async || {
+            let before = driver.computed(&item, "", "background-color").await?;
+            time::sleep(Duration::from_millis(200)).await;
+            ground = driver.computed(&item, "", "background-color").await?;
+            Ok(before == ground)
+        })
+        .await?;
+
+    ensure!(
+        driver.color_alpha(&item, "background-color").await? > 0.0,
+        "the pressed DSP item stands on the bar's bare ground ({ground:?}), so nothing says its window is open"
+    );
+
+    Ok(())
+}
+
+/// **The item's colour is the desk's health, and pressing it does not change
+/// the desk's health.** The item itself is plain text on the bar and takes the
+/// pressed look every press takes, so the health colour belongs to its glyph,
+/// where it reads the same with the window shut or open.
+#[tracing::instrument(skip_all)]
+pub async fn a_pressed_toolbar_item_keeps_its_health_colour(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    let glyph = driver
+        .find_one_by(&format!("{DSP_INDICATOR} > icon"))
+        .await?;
+    let health = driver.computed(&glyph, "", "color").await?;
+    let bar = driver.find_one_by("toolbar").await?;
+    let plain = driver.computed(&bar, "", "color").await?;
+
+    ensure!(
+        health != plain,
+        "the DSP item's glyph is the bar's plain {plain:?} rather than a health colour"
+    );
+
+    open_dsp(driver).await?;
+    driver.find_one_by(DSP_WINDOW).await?.hover().await?;
+    driver
+        .wait_count(&format!("{DSP_INDICATOR}[aria-pressed='true']"), 1)
+        .await?;
+
+    let glyph = driver
+        .find_one_by(&format!("{DSP_INDICATOR} > icon"))
+        .await?;
+    let pressed = driver.computed(&glyph, "", "color").await?;
+
+    ensure!(
+        pressed == health,
+        "the pressed DSP item's glyph turned {pressed:?} from its health colour {health:?}"
+    );
+
+    Ok(())
+}
+
+/// **A glyph on the toolbar is a press like any other.** Held at full strength
+/// so it reads on the bar, it cannot answer the pointer by brightening, so it
+/// lifts a ground instead.
+#[tracing::instrument(skip_all)]
+pub async fn a_toolbar_glyph_lifts_under_the_pointer(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    let glyph = driver.find_one_by(TOOLBAR_WINDOWS).await?;
+    glyph.hover().await?;
+
+    driver
+        .wait_until("the hovered windows glyph to lift its ground", async || {
+            Ok(driver.color_alpha(&glyph, "background-color").await? > 0.0)
+        })
+        .await?;
 
     Ok(())
 }
@@ -487,8 +635,6 @@ pub async fn the_toolbars_counters_keep_their_width_as_their_digits_change(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const WINDOWS: &str = "[data-test='toolbar-windows']";
-
     driver.wait_page("page-mix").await?;
 
     for (counter, readings) in [
@@ -504,7 +650,7 @@ pub async fn the_toolbars_counters_keep_their_width_as_their_digits_change(
             driver.set_text(&element, reading).await?;
 
             let width = element.rect().await?.width;
-            let after = driver.find_one_by(WINDOWS).await?.rect().await?.x;
+            let after = driver.find_one_by(TOOLBAR_WINDOWS).await?.rect().await?.x;
             seen.push((reading, width, after));
         }
 

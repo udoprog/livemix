@@ -51,7 +51,13 @@
 .toolbar-glyph {
     height: 1.1em;
     aspect-ratio: 1;
+    border-radius: $border-radius-md;
     opacity: 1;
+
+    &:where(:not([aria-disabled='true'])):hover,
+    &[aria-expanded='true'] {
+        background-color: $raised-color;
+    }
 
     &.labelled {
         aspect-ratio: auto;

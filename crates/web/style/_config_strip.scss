@@ -28,9 +28,13 @@ toggle.config-strip-switch {
     height: $row-press-height;
     min-height: $row-press-height;
     border-radius: $border-radius-lg;
-    background: $raised-color;
+    background-color: $raised-color;
     box-shadow: none;
     font-size: $font-size-menu;
+
+    &:where(:not(.disabled, .active)):hover {
+        background-color: $raised-high-color;
+    }
 
     &.active {
         @include soft-lit;

@@ -296,8 +296,16 @@ block-row.segmented.tracks-bar-part {
 
 }
 
+.tracks-head:hover {
+    background-color: $hover-background-color;
+}
+
 .tracks-head.coloured {
     @include port-colour;
+
+    &:hover {
+        background-color: port-wash($port-tint-keen);
+    }
 }
 
 .btn.lane-silent {

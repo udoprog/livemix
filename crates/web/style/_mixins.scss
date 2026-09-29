@@ -213,10 +213,13 @@
     }
 }
 
-@mixin pressable($offset: 1px) {
+@mixin pressable($offset: 1px, $press: true) {
     @include focus-ring($offset);
     @include control-motion;
-    @include press-response;
+
+    @if $press {
+        @include press-response;
+    }
 }
 
 @mixin reading {

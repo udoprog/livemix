@@ -520,7 +520,7 @@ toggle {
         cursor: default;
     }
 
-    @include pressable;
+    @include pressable($press: false);
 }
 
 toggle.toggle-bar {
@@ -542,7 +542,7 @@ inline-toggle {
     user-select: none;
     opacity: 0.6;
 
-    @include pressable;
+    @include pressable($press: false);
 
     icon {
         height: 70%;

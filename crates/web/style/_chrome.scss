@@ -195,12 +195,18 @@ toolbar {
 toggle.toolbar-item {
     flex: 0 0 auto;
     min-height: 0;
-    padding: 0;
-    background: none;
+    padding: 0 $padding-xs;
+    border-radius: $border-radius-md;
+    background-color: transparent;
     box-shadow: none;
+    color: $text-color;
 
-    &:not(.disabled):hover {
-        background: none;
+    &:where(:not(.disabled, .active)):hover {
+        background-color: $raised-color;
+    }
+
+    &.active {
+        background-color: theme.alpha($primary-color, 22%);
     }
 }
 

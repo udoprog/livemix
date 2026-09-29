@@ -495,6 +495,10 @@ toggle.address-custom-choice {
     box-shadow: none;
     font-size: $font-size-menu;
 
+    &:hover {
+        background-color: $raised-high-color;
+    }
+
     &:focus {
         @include ring($primary-color);
     }
