@@ -1455,6 +1455,35 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
     driver.wait_count(CONFIG_REMOVE, 0).await?;
     driver.find_one_by(CONFIG_FILE_MENU).await?.click().await?;
     driver.snapshot("config-file-menu").await?;
+
+    // A danger row's glyph waits for the hand before it turns red.
+    let glyph = driver
+        .find_one_by("[data-test='config-remove'] > icon.menu-glyph.danger")
+        .await?;
+    let ink = driver.computed(&glyph, "", "--icon-color").await?;
+    let hint = driver.computed(&glyph, "", "--hint-color").await?;
+
+    ensure!(
+        ink == hint,
+        "the remove row's glyph is not hint-coloured before it is hovered: {ink} against {hint}"
+    );
+
+    driver.find_one_by(CONFIG_REMOVE).await?.hover().await?;
+
+    driver
+        .wait_until(
+            "the remove row's glyph to turn danger under the hand",
+            async || {
+                let glyph = driver
+                    .find_one_by("[data-test='config-remove'] > icon.menu-glyph.danger")
+                    .await?;
+                let ink = driver.computed(&glyph, "", "--icon-color").await?;
+                let danger = driver.computed(&glyph, "", "--danger-color").await?;
+                Ok(ink == danger)
+            },
+        )
+        .await?;
+
     driver.find_one_by(CONFIG_REMOVE).await?.click().await?;
 
     driver.wait_count(CONFIG_REMOVE_CONFIRM, 1).await?;

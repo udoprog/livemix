@@ -269,10 +269,6 @@ menu-item {
         }
     }
 
-    &:not(:hover) > icon.danger {
-        --icon-color: #{$hint-color};
-    }
-
     &.disabled {
         opacity: 0.5;
         cursor: default;

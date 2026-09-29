@@ -24,6 +24,10 @@ icon.success {
 
 icon.danger {
     --icon-color: #{$danger-color};
+
+    menu-item:not(:hover) > & {
+        --icon-color: #{$hint-color};
+    }
 }
 
 icon.warning {
