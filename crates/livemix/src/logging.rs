@@ -54,7 +54,7 @@ static RELOAD: OnceLock<Box<dyn Fn(Targets) + Send + Sync>> = OnceLock::new();
 /// Where livemix writes its logs, or `None` where this user has no data
 /// directory to write them in.
 pub fn directory() -> Option<PathBuf> {
-    Some(crate::sandbox::project()?.data_local.join("logs"))
+    Some(crate::dirs::project()?.data_local.join("logs"))
 }
 
 /// Start logging, and say where the file went.
@@ -765,7 +765,7 @@ mod tests {
 }
 
 /// The log one application exposes to its clients. Production feeds this from
-/// tracing; a confined desk may instead own an in-memory source.
+/// tracing; a test desk may instead own an in-memory source.
 pub trait Log: Send + Sync {
     fn directory(&self) -> Option<PathBuf>;
     fn set_level(&self, level: Option<api::LogLevel>);
@@ -797,7 +797,7 @@ pub fn tracing() -> std::sync::Arc<dyn Log> {
     std::sync::Arc::new(Tracing)
 }
 
-/// An application-owned log source for a confined desk.
+/// An application-owned log source for a test desk.
 pub struct Memory {
     ring: Recent,
     level: SyncMutex<api::LogLevel>,

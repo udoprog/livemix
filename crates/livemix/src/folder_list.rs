@@ -54,7 +54,7 @@ pub(crate) fn list_folders(folder: &str) -> api::ListFoldersResponse {
 
     folders.sort_by_key(|name| name.to_lowercase());
 
-    let places = crate::sandbox::places()
+    let places = crate::dirs::places()
         .into_iter()
         .map(|(kind, path)| api::FolderPlace {
             kind,

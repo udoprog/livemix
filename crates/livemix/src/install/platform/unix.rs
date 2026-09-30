@@ -534,7 +534,7 @@ fn service_exec(arg: &str) -> String {
 
 /// The data directory, per the XDG Base Directory specification.
 fn data_home() -> Result<PathBuf> {
-    crate::sandbox::data_home()
+    crate::dirs::data_home()
 }
 
 fn write(path: &Path, body: &[u8]) -> Result<()> {

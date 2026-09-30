@@ -293,10 +293,6 @@ fn launch_restart_with(
 }
 
 fn launch_restart() -> anyhow::Result<std::process::ChildStdin> {
-    if crate::sandbox::is_confined() {
-        anyhow::bail!("A confined desk does not start another copy of the process it is in");
-    }
-
     launch_restart_with(std::env::current_exe()?, std::env::args_os().skip(1))
 }
 
@@ -964,6 +960,9 @@ impl Refused {
 pub struct Launched {
     pub bind: Option<api::Bind>,
     pub overridden: bool,
+    /// Save a stored address without moving to it; see
+    /// [`crate::Application::with_pinned_ports`].
+    pub pinned: bool,
     pub satellite: bool,
 }
 
@@ -1056,7 +1055,8 @@ pub async fn serve(
 
     let (asked, wanted) = tokio::sync::watch::channel(None);
 
-    let _wanted = (!launched.overridden).then(|| moving::watch_wanted(moved, asked));
+    let _wanted =
+        (!launched.overridden && !launched.pinned).then(|| moving::watch_wanted(moved, asked));
 
     let listener = moving::Moving::new(listener, wanted, serving);
 
@@ -3271,7 +3271,6 @@ impl ws::Handler for MyHandler {
 
                 if let Some(dir) = self.client.logging().directory()
                     && dir.is_dir()
-                    && !crate::sandbox::is_confined()
                 {
                     browser::reveal(&dir);
                 }

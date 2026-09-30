@@ -2163,16 +2163,6 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
     const AUTO: &str = "[data-test='server-port-auto']";
     const FIXED: &str = "[data-test='server-port-fixed']";
     const VALUE: &str = "[data-test='server-port-value']";
-    let attempts = livemix::sandbox::observe_bind_attempts(
-        session.port(),
-        [0, 8140, 8157]
-            .into_iter()
-            .map(|port| api::Bind {
-                port,
-                ..api::Bind::local()
-            })
-            .collect(),
-    )?;
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.choose(SETTINGS_TAB, SERVER_PAGE).await?;
@@ -2252,6 +2242,15 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
         "typed port value: {}",
         field.value().await?
     );
+    let typed = api::Bind {
+        port: 8157,
+        ..api::Bind::local()
+    };
+    driver
+        .wait_until("the typed port to be saved", async || {
+            Ok(saved_bind(session).await? == Some(typed.clone()))
+        })
+        .await?;
     driver
         .wait_count(&format!("{FIXED}[aria-pressed='true']"), 1)
         .await?;
@@ -2278,11 +2277,20 @@ pub async fn server_port_modes_are_distinct_and_keep_bind_semantics(
     driver.wait_count("[data-test='server-unset']", 1).await?;
     driver.wait_count(SERVER_APPLY, 0).await?;
     driver
-        .wait_until("the typed port to reach this listener", async || {
-            Ok(attempts.snapshot().iter().any(|bind| bind.port == 8157))
+        .wait_until("the cleared address to be saved", async || {
+            Ok(saved_bind(session).await?.is_none())
         })
         .await?;
     Ok(())
+}
+
+/// The server address the desk has saved, which a test desk never moves to.
+async fn saved_bind(session: &Session) -> Result<Option<api::Bind>> {
+    Ok(session
+        .db()
+        .server_config()
+        .await?
+        .and_then(|config| config.bind))
 }
 
 /// **A text field in a form rings while it has focus.** The form's soft field
@@ -2385,8 +2393,6 @@ pub async fn address_choices_keep_selection_separate_from_custom_input(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    let attempts =
-        livemix::sandbox::observe_bind_attempts(session.port(), vec![api::Bind::local()])?;
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
     let panel = driver.find_one_by(".window-dock-center:has([data-window='settings']), .window-dock-right:has([data-window='settings'])").await?;
@@ -2519,10 +2525,9 @@ pub async fn address_choices_keep_selection_separate_from_custom_input(
         }
         if page == SERVER_PAGE {
             driver
-                .wait_until(
-                    "the selected local address to reach the confined listener",
-                    async || Ok(attempts.snapshot().contains(&api::Bind::local())),
-                )
+                .wait_until("the selected local address to be saved", async || {
+                    Ok(saved_bind(session).await? == Some(api::Bind::local()))
+                })
                 .await?;
         }
     }

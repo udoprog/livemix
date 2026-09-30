@@ -2,7 +2,7 @@
 //! test, and [`DriverExt`] is what the livemix frontend asks of a browser
 //! beyond what [`yew_e2e`] offers every application.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, bail};
@@ -90,44 +90,6 @@ impl Fixture for Session {
             .finish()
             .with(livemix::logging::filter())
             .try_init();
-    }
-
-    /// Every desk the suite starts runs in this process, so confining the
-    /// process once confines all of them: see `livemix::sandbox`. The desks
-    /// keep their takes and their database in memory, so nothing is written
-    /// under the root at all; the one thing put there is the log folder, made
-    /// here so the Logs window offers it.
-    fn enter_sandbox(root: &Path) -> Result<()> {
-        livemix::sandbox::confine(root)?;
-
-        if let Some(logs) = livemix::logging::directory() {
-            std::fs::create_dir_all(&logs)
-                .with_context(|| format!("making the log folder at {}", logs.display()))?;
-        }
-
-        Ok(())
-    }
-
-    /// Fail the test a desk escaped its sandbox in, naming what it reached for.
-    ///
-    /// Tests run side by side at `--parallel` above one, and the escapes are
-    /// one list for the process, so one can land on the sibling of the test
-    /// that caused it. Either way the run fails and the escape is named.
-    fn check() -> Result<()> {
-        let escapes = livemix::sandbox::take_escapes();
-
-        if escapes.is_empty() {
-            return Ok(());
-        }
-
-        bail!(
-            "a desk reached outside its sandbox:\n{}",
-            escapes
-                .iter()
-                .map(|escape| format!("    {escape}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
     }
 
     async fn start(setup: Setup) -> Result<Self> {

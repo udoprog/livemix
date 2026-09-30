@@ -25,19 +25,20 @@ struct Bound {
     task: JoinHandle<()>,
 }
 
-/// Take datagrams on whatever the settings say, for as long as this runs -- in
-/// a confined process on a port the system picks rather than the one stored,
-/// and that is the port offered to links; see [`crate::sandbox`].
+/// Take datagrams on whatever the settings say, for as long as this runs --
+/// when `pinned`, on a port the system picks rather than the one stored, and
+/// that is the port offered to links.
 pub(crate) async fn take(
     shared: Shared,
     engine: Arc<Engine>,
     client: SharedClient,
     offer: watch::Sender<Option<u16>>,
+    pinned: bool,
 ) -> Result<()> {
     let mut bound = None;
 
     loop {
-        reconcile(&shared, &engine, &offer, &mut bound).await;
+        reconcile(&shared, &engine, &offer, &mut bound, pinned).await;
 
         while client.next().is_some() {}
 
@@ -51,6 +52,7 @@ async fn reconcile(
     engine: &Arc<Engine>,
     offer: &watch::Sender<Option<u16>>,
     bound: &mut Option<Bound>,
+    pinned: bool,
 ) {
     let config = shared.shared().peer_config();
     let host = config.datagram_host;
@@ -81,7 +83,7 @@ async fn reconcile(
         }
     }
 
-    let taking = match crate::sandbox::is_confined() {
+    let taking = match pinned {
         true => 0,
         false => port,
     };

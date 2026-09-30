@@ -967,15 +967,6 @@ impl Db {
     fn open_at(path: &Path, create: Create) -> Result<Db> {
         let uri = is_uri(path);
 
-        if let Some(file) = on_disk(path)
-            && !crate::sandbox::admit(file, "the configuration database")
-        {
-            anyhow::bail!(
-                "Refusing to open {}: it is outside this process's sandbox",
-                path.display()
-            );
-        }
-
         if let Some(dir) = path.parent()
             && create.is_yes()
             && !uri
@@ -1990,28 +1981,6 @@ fn record(c: &sqll::Connection, id: &str) -> Result<()> {
 /// Per-connection PRAGMA setup, run on every pooled connection.
 fn is_uri(path: &Path) -> bool {
     path.to_str().is_some_and(|path| path.starts_with("file:"))
-}
-
-/// The file a database path names on the machine, or `None` for one kept in
-/// memory.
-fn on_disk(path: &Path) -> Option<&Path> {
-    if path == Path::new(":memory:") {
-        return None;
-    }
-
-    let Some(text) = path.to_str().filter(|_| is_uri(path)) else {
-        return Some(path);
-    };
-
-    let text = text.trim_start_matches("file:");
-
-    let (file, query) = text.split_once('?').unwrap_or((text, ""));
-
-    if query.split('&').any(|pair| pair == "mode=memory") || file == ":memory:" {
-        return None;
-    }
-
-    Some(Path::new(file))
 }
 
 fn configure_connection(c: &mut sqll::Connection) -> Result<(), sqll::Error> {

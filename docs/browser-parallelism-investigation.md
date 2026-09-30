@@ -40,10 +40,9 @@ The measured summary is
 
 The Library cohort was green at every level. Its wall time improved through
 16-way execution, so this cohort provides no evidence for port, profile,
-database, device, or general scheduler collisions. The harness confines each
-desk to a per-process target sandbox and uses an in-memory database; ports,
-profiles, downloads, and MIDI/audio devices are also isolated
-(`src/sandbox.rs` and `src/run_lock.rs` in the yew-e2e crate).
+database, device, or general scheduler collisions. Each desk uses an in-memory
+database; ports, profiles, downloads, and MIDI/audio devices are also isolated
+(`src/run_lock.rs` in the yew-e2e crate).
 
 The recovered cohort failed the Logs test at every level. The attention test
 failed at 1, 8, and 16, and passed at 2 and 4. The other recovered tests
@@ -138,8 +137,8 @@ still at the pulse floor. Named candidate checks passed:
 
 ## Shared logging boundary
 
-The original e2e desks isolated their databases, ports, profiles, downloads,
-and process sandboxes, but not their logging input. Session applications run
+The original e2e desks isolated their databases, ports, profiles and downloads,
+but not their logging input. Session applications run
 in the harness process, and the tracing collector's `RECENT`/`RELOAD` state is
 process global. Every Logs viewer consequently observed the same rotating
 2,000-line ring and filter. This is a distinct shared-state boundary: it may add unrelated

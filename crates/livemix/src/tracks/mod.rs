@@ -95,7 +95,7 @@ impl Files {
 /// Where takes are written when nothing has been chosen.
 pub(crate) fn default_directory() -> Option<std::path::PathBuf> {
     Some(
-        crate::sandbox::project()?
+        crate::dirs::project()?
             .data
             .join(api::TracksConfig::DEFAULT_DIRECTORY),
     )
@@ -124,7 +124,7 @@ fn sharded(recording_id: RecordingId, ending: &str) -> String {
 }
 
 pub(crate) fn default_peaks_directory() -> Option<PathBuf> {
-    Some(crate::sandbox::project()?.data.join("peaks"))
+    Some(crate::dirs::project()?.data.join("peaks"))
 }
 
 /// **What one direction of a track was made for**: the rate and width its
@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn default_tracks_and_peaks_roots_are_app_data_siblings() {
-        let data = crate::sandbox::project()
+        let data = crate::dirs::project()
             .expect("application directories")
             .data;
         assert_eq!(default_directory(), Some(data.join("tracks")));

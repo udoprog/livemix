@@ -105,13 +105,6 @@ pub(super) async fn dial(
     peer: &Peer,
     mut taking: crate::network::Offer,
 ) -> Result<()> {
-    if !crate::sandbox::may_dial(&peer.address.host, peer.address.port) {
-        anyhow::bail!(
-            "A confined desk dials only the desks its own process serves, not {}",
-            peer.address
-        );
-    }
-
     let url = format!("ws://{}/peer", peer.address);
 
     let on_error = {

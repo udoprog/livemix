@@ -286,6 +286,7 @@ pub struct Application<F = Pending<Exit>> {
     autostart: Option<Arc<autostart::Autostart>>,
     launched: Option<api::Bind>,
     listen_override: bool,
+    pinned_ports: bool,
     satellite: bool,
     serve_dir: Option<PathBuf>,
     tracks_dir: Option<PathBuf>,
@@ -328,6 +329,7 @@ impl Application {
             autostart: None,
             launched: None,
             listen_override: false,
+            pinned_ports: false,
             satellite: false,
             serve_dir: None,
             tracks_dir: None,
@@ -580,6 +582,14 @@ where
         self
     }
 
+    /// Keep a test desk off the machine's real ports: a stored server address
+    /// is saved but never moved to, and datagrams are taken on a port the
+    /// system picks rather than the stored one.
+    pub(crate) fn with_pinned_ports(mut self) -> Self {
+        self.pinned_ports = true;
+        self
+    }
+
     /// Modify the application with a custom shutdown future.
     #[inline]
     pub fn with_shutdown<U>(self, shutdown: U) -> Application<U>
@@ -605,6 +615,7 @@ where
             autostart: self.autostart,
             launched: self.launched,
             listen_override: self.listen_override,
+            pinned_ports: self.pinned_ports,
             satellite: self.satellite,
             serve_dir: self.serve_dir,
             tracks_dir: self.tracks_dir,
@@ -623,22 +634,8 @@ where
     }
 
     pub async fn run(mut self) -> Result<Exit> {
-        let mut systray = self.systray;
-        let mut autostart = self.autostart;
-
-        if crate::sandbox::is_confined() {
-            if autostart.take().is_some() {
-                crate::sandbox::escape(
-                    "handed an autostart entry, which writes to the desktop's own autostart folder",
-                );
-            }
-
-            if systray.take().is_some() {
-                crate::sandbox::escape(
-                    "handed a tray icon, which shows on the machine's own desktop",
-                );
-            }
-        }
+        let systray = self.systray;
+        let autostart = self.autostart;
 
         let db = self.db;
 
@@ -810,6 +807,7 @@ where
             crate::web::Launched {
                 bind: self.launched,
                 overridden: self.listen_override,
+                pinned: self.pinned_ports,
                 satellite: self.satellite,
             },
             stopping.clone(),
@@ -930,9 +928,12 @@ where
             let shared = shared.clone();
             let engine = engine.clone();
             let client = shared.notify_client();
+            let pinned = self.pinned_ports;
 
             async move {
-                if let Err(error) = crate::network::take(shared, engine, client, offer).await {
+                if let Err(error) =
+                    crate::network::take(shared, engine, client, offer, pinned).await
+                {
                     tracing::warn!(?error, "Taking datagrams stopped");
                 }
             }

@@ -1,7 +1,5 @@
 //! The move of recordings into the identifier layout at startup, run against
-//! real files in a takes folder on the disk. Its own binary, and confined like
-//! `tests/sandbox.rs`, so that it can only ever touch the temporary folder it
-//! makes.
+//! real files in a takes folder on the disk.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -68,8 +66,7 @@ fn snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
 /// those moving empties removed. A second start changes nothing at all.
 #[tokio::test(flavor = "multi_thread")]
 async fn recordings_move_to_their_identifier_once() {
-    let root = tempfile::tempdir().expect("a folder to confine to");
-    livemix::sandbox::confine(root.path()).expect("confining this process");
+    let root = tempfile::tempdir().expect("a folder for the takes");
 
     let tracks: PathBuf = root.path().join("takes");
 
@@ -185,6 +182,4 @@ async fn recordings_move_to_their_identifier_once() {
     library.migrate().await;
     assert_eq!(snapshot(&tracks), after, "a second start changed the disk");
     assert_eq!(row(top).file, at(top));
-
-    assert!(livemix::sandbox::take_escapes().is_empty());
 }

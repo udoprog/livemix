@@ -17,8 +17,8 @@ pub fn peaks_path(id: api::RecordingId) -> std::path::PathBuf {
 }
 
 /// **Start a livemix for a test**, keeping its takes in memory rather than on
-/// the machine running the suite, and confining the process it runs in (see
-/// [`crate::sandbox`]) if nothing has yet.
+/// the machine running the suite, and its listener and datagrams off the
+/// machine's real ports.
 pub fn application(listener: TcpListener, db: Db) -> Application {
     seeded(listener, db, |_| {}).0
 }
@@ -51,15 +51,6 @@ pub fn seeded(
     db: Db,
     write: impl FnOnce(&dyn crate::Storage),
 ) -> (Application, Arc<Memory>) {
-    if !crate::sandbox::is_confined() {
-        let root = std::env::temp_dir().join(format!("livemix-sandbox-{}", std::process::id()));
-        _ = crate::sandbox::confine(root);
-    }
-
-    if let Ok(address) = listener.local_addr() {
-        crate::sandbox::serving(address.port());
-    }
-
     let storage = Arc::new(Memory::new());
     write(&*storage);
 
@@ -68,6 +59,7 @@ pub fn seeded(
             .with_logging(Arc::new(crate::logging::Memory::new()))
             .with_tracks_dir(TRACKS)
             .with_peaks_dir(PEAKS)
+            .with_pinned_ports()
             .without_ctrl_c(),
         storage,
     )

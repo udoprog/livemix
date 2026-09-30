@@ -249,7 +249,7 @@ async fn install(install: bool) -> Result<()> {
 async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
     let db = match &args.db {
         Some(db) => db.clone(),
-        None => livemix::sandbox::database()
+        None => livemix::dirs::database()
             .ok_or_else(|| anyhow!("Failed to determine configuration directory"))?,
     };
 
