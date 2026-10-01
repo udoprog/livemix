@@ -1,5 +1,7 @@
+[build]
+pre_build = ["trunk build --release"]
+
 [install]
 commands = [
-    "trunk build --release",
     ["cargo", "install", "--path", "crates/livemix", "--locked", "--features", "bundle"],
 ]
