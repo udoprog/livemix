@@ -1,6 +1,6 @@
 use core::mem::MaybeUninit;
 
-use zerocopy::UninitAlign;
+use zerocopy::{BytesInhabited, UninitAlign};
 
 use crate::utils::{self};
 use crate::{AsSlice, BufferUnderflow, Error, Slice, Type};
@@ -122,10 +122,16 @@ where
     fn unpad(&mut self, align: usize) -> Result<(), BufferUnderflow>;
 
     /// Read an array of words.
+    ///
+    /// ```compile_fail,E0277
+    /// use pod::Reader;
+    /// let buf = pod::Slice::new(&[2]);
+    /// let value = buf.peek::<bool>();
+    /// ```
     #[inline]
     fn peek<T>(&self) -> Result<T, Error>
     where
-        T: Copy,
+        T: BytesInhabited,
     {
         let mut out = UninitAlign::<T>::uninit();
         self.peek_words_uninit(out.as_mut_slice())?;
@@ -134,10 +140,16 @@ where
     }
 
     /// Read type `T` from the reader.
+    ///
+    /// ```compile_fail,E0277
+    /// use pod::Reader;
+    /// let mut buf = pod::Slice::new(&[2]);
+    /// let value = buf.read::<bool>();
+    /// ```
     #[inline]
     fn read<T>(&mut self) -> Result<T, BufferUnderflow>
     where
-        T: Copy,
+        T: BytesInhabited,
     {
         let mut out = UninitAlign::<T>::uninit();
         self.read_words_uninit(out.as_mut_slice())?;

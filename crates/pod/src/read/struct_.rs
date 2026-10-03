@@ -151,13 +151,6 @@ where
             buf: DynamicBuf::from_slice(self.buf.as_bytes())?,
         })
     }
-
-    #[inline]
-    fn into_slice(self) -> Struct<Slice<'de>> {
-        Struct {
-            buf: Slice::new(self.buf.as_bytes()),
-        }
-    }
 }
 
 impl<B> Struct<B>
@@ -268,7 +261,7 @@ crate::macros::encode_into_unsized!(impl [B] Struct<B> where B: AsSlice);
 impl<'de> Readable<'de> for Struct<Slice<'de>> {
     #[inline]
     fn read_from(pod: &mut impl PodStream<'de>) -> Result<Self, Error> {
-        Ok(pod.next()?.read_struct()?.into_slice())
+        pod.next()?.read_struct()
     }
 }
 

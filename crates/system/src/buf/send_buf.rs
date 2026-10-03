@@ -217,13 +217,18 @@ impl SendBuf {
         self.extend_from_words(slice::from_ref(value))
     }
 
-    /// Read `T` out of the buffer.
+    /// Read `T` out of the buffer if enough bytes are available.
+    ///
+    /// ```compile_fail,E0277
+    /// let mut buf = system::SendBuf::new();
+    /// let value = buf.read::<bool>();
+    /// ```
     #[inline]
     pub fn read<T>(&mut self) -> Option<T>
     where
-        T: Copy,
+        T: BytesInhabited,
     {
-        if self.is_empty() {
+        if self.len() < mem::size_of::<T>() {
             return None;
         }
 

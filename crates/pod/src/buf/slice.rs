@@ -48,8 +48,13 @@ impl<'de> Slice<'de> {
     /// assert_eq!(slice.len(), 4);
     /// assert_eq!(slice.as_bytes(), &[1, 2, 3, 4]);
     /// ```
+    ///
+    /// ```compile_fail,E0597
+    /// let bytes = vec![1, 2, 3];
+    /// let slice: pod::Slice<'static> = pod::Slice::new(&bytes);
+    /// ```
     #[inline]
-    pub fn new(slice: &[u8]) -> Self {
+    pub fn new(slice: &'de [u8]) -> Self {
         // SAFETY: The pointer is guaranteed to be valid since it was created
         // from a slice.
         Self {

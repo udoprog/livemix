@@ -230,15 +230,6 @@ where
             object_id: self.object_id,
         })
     }
-
-    #[inline]
-    fn into_slice(self) -> Object<Slice<'de>> {
-        Object {
-            buf: Slice::new(self.buf.as_bytes()),
-            object_type: self.object_type,
-            object_id: self.object_id,
-        }
-    }
 }
 
 impl<B> Object<B>
@@ -469,7 +460,7 @@ where
 impl<'de> Readable<'de> for Object<Slice<'de>> {
     #[inline]
     fn read_from(pod: &mut impl PodStream<'de>) -> Result<Self, Error> {
-        Ok(pod.next()?.read_object()?.into_slice())
+        pod.next()?.read_object()
     }
 }
 

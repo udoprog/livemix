@@ -63,6 +63,10 @@ impl DynamicBuf {
     /// Construct a and initialize a new dynamic buffer with the contents of the
     /// given slice.
     pub fn from_slice(data: &[u8]) -> Result<Self, AllocError> {
+        if data.is_empty() {
+            return Ok(Self::new());
+        }
+
         unsafe {
             let layout = Layout::from_size_align(data.len(), mem::align_of::<u64>())
                 .map_err(|_| AllocError)?;

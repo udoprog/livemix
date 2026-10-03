@@ -480,14 +480,14 @@ impl<const N: usize> Writer for ArrayBuf<N> {
 
         let words_len = words.len().wrapping_mul(mem::size_of::<T>());
 
-        if len < words.len() {
+        if len < words_len {
             return Err(Error::new(ErrorKind::ReservedSizeMismatch {
                 expected: len,
-                actual: words.len(),
+                actual: words_len,
             }));
         }
 
-        if !(at..=N).contains(&(at + words.len())) {
+        if at.checked_add(words_len).is_none_or(|end| end > N) {
             return Err(Error::new(ErrorKind::CapacityError(CapacityError)));
         }
 
