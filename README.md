@@ -13,13 +13,16 @@ The server and the web frontend run as two processes. In separate terminals:
 
 ```
 # Backend: use the fixed address expected by Trunk's proxy.
-cargo run -p livemix -- --bind localhost:8140
+LIVEMIX_DEV_ORIGIN=http://localhost:8080 cargo run -p livemix -- --bind localhost:8140
 
 # The frontend: serves the UI and proxies `/ws` to the backend (see Trunk.toml).
 trunk serve
 ```
 
-Then open the URL Trunk prints. The dev build does not embed the frontend, so no
+Then open `http://localhost:8080`. Set `LIVEMIX_DEV_ORIGIN` to the exact frontend
+origin if you change its hostname or port. This optional development exception
+only accepts loopback origins over loopback connections; forwarded headers are
+not trusted. The dev build does not embed the frontend, so no
 `trunk build` is needed first; edit and reload.
 
 Only one livemix runs per desktop session. A second launch opens the existing
@@ -40,6 +43,7 @@ XDG_DATA_HOME="$scratch_desk/xdg/data" \
 XDG_CONFIG_HOME="$scratch_desk/xdg/config" \
 XDG_STATE_HOME="$scratch_desk/xdg/state" \
 XDG_CACHE_HOME="$scratch_desk/xdg/cache" \
+LIVEMIX_DEV_ORIGIN=http://localhost:8081 \
 cargo run -p livemix -- --bind localhost:8141 --no-single-instance \
     --db "$scratch_desk/desk.db"
 ```

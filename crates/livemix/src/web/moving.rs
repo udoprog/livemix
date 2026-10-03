@@ -117,7 +117,12 @@ impl Listener for Moving {
                 tokio::select! {
                     biased;
 
-                    accepted = Listener::accept(inner) => return accepted,
+                    accepted = Listener::accept(inner) => {
+                        if let Err(error) = accepted.0.set_nodelay(true) {
+                            tracing::debug!(?error, "Could not turn off Nagle for a connection");
+                        }
+                        return accepted;
+                    },
                     Ok(()) = wanted.changed() => true,
                 }
             };

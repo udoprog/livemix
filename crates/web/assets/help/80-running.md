@@ -30,6 +30,12 @@ keeps its current address and reports the failure.
 address can change levels, routes and settings. Use localhost or a trusted
 network.
 
+Open the interface using localhost or the listening interface's numeric IP
+address and port. Requests from other browser origins and unrecognized host
+names are refused, including browser WebSocket connections. This protects
+against unrelated web pages; it does not authenticate browsers or peers on
+your network.
+
 ## Storage and privacy
 
 Mixer configuration is stored in a local SQLite database:

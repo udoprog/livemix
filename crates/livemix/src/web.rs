@@ -12,7 +12,6 @@ use axum::extract::ws::WebSocket;
 use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
-use axum::serve::ListenerExt;
 use bytes::Bytes;
 use futures_core::Stream;
 use musli_web::api::ChannelId;
@@ -20,7 +19,6 @@ use musli_web::axum08;
 use musli_web::ws;
 use tokio::net::TcpListener;
 use tokio::time::{self, Duration};
-use tower_http::cors::{AllowMethods, AllowOrigin, CorsLayer};
 use tracing::Instrument;
 
 use crate::shared::{self, ClientEvent};
@@ -28,6 +26,7 @@ use crate::storage::Storage;
 use crate::{Shared, SharedClient, SpectraFrame};
 
 mod moving;
+mod origin;
 
 #[cfg(test)]
 mod automatic_peaks_tests;
@@ -996,9 +995,7 @@ pub async fn serve(
     protocol_version: Option<u32>,
     protocol_probe: bool,
 ) -> Result<()> {
-    let cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::any())
-        .allow_methods(AllowMethods::any());
+    let guard = origin::Guard::from_env()?;
 
     let (serving, listening) = tokio::sync::watch::channel(moving::Serving {
         address: listener.local_addr()?.to_string(),
@@ -1049,7 +1046,7 @@ pub async fn serve(
         None => router,
     };
 
-    let router = router.layer(cors);
+    let router = router.layer(axum::middleware::from_fn_with_state(guard, origin::check));
 
     tracing::info!("Listening on http://{}", bound.bound.borrow().address);
 
@@ -1060,13 +1057,7 @@ pub async fn serve(
 
     let listener = moving::Moving::new(listener, wanted, serving);
 
-    let listener = listener.tap_io(|stream| {
-        if let Err(error) = stream.set_nodelay(true) {
-            tracing::debug!(?error, "Could not turn off Nagle for a connection");
-        }
-    });
-
-    let service = router.into_make_service_with_connect_info::<SocketAddr>();
+    let service = router.into_make_service_with_connect_info::<origin::Connection>();
     axum::serve(listener, service).await?;
     Ok(())
 }

@@ -63,7 +63,6 @@ rust-embed = { version = "8.7.2", default-features = false }
 # same content types, and it is there in every build precisely because it is
 # what a browser test and a `trunk build` are pointed at.
 mime_guess = { version = "2.0.5", default-features = false }
-tower-http = { version = "0.7.0", default-features = false, features = ["cors"] }
 # `string` so the version can be worked out when the binary is built rather
 # than written down here; see `buildinfo`.
 clap = { version = "4.5.45", features = ["derive", "string"] }
