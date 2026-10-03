@@ -44,6 +44,9 @@ Mixer configuration is stored in a local SQLite database:
 Recordings are separate files. Set their location in **Settings > Tracks**.
 On Linux, the default is `$XDG_DATA_HOME/livemix/tracks`.
 
+Each imported WAV or MIDI take can be up to 2 GiB (2,147,483,648 bytes).
+Larger files are refused; split them into smaller takes before importing.
+
 livemix requires no account or cloud service. Remote browsers receive mixer
 state, and configured peers can exchange audio, MIDI and controllers.
 See [Networking](peers).

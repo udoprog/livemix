@@ -30,6 +30,8 @@ mod origin;
 
 #[cfg(test)]
 mod automatic_peaks_tests;
+#[cfg(test)]
+mod import_tests;
 
 /// When a project is being saved, in epoch milliseconds -- zero where the clock
 /// cannot be read, which the library draws as unknown rather than as 1970.
@@ -397,9 +399,7 @@ pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
         )
         .route(
             "/tracks/import",
-            axum::routing::post(import)
-                .layer(axum::extract::DefaultBodyLimit::disable())
-                .with_state(state),
+            axum::routing::post(import).with_state(state),
         )
 }
 
@@ -476,60 +476,156 @@ fn percent_decoded(value: &str) -> Option<String> {
 async fn import(
     State(state): State<WebState>,
     uri: axum::http::Uri,
-    body: axum::body::Bytes,
+    body: axum::body::Body,
+) -> Response {
+    receive_import(state.shared, Import::parse(uri.query()), body, IMPORT_LIMIT).await
+}
+
+const IMPORT_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Only an explicit end marker completes an upload; channel closure is cancellation.
+struct Upload {
+    chunks: tokio::sync::mpsc::Receiver<Option<Bytes>>,
+    current: std::io::Cursor<Bytes>,
+    finished: bool,
+}
+
+impl Read for Upload {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            let n = self.current.read(out)?;
+            if n != 0 || self.finished {
+                return Ok(n);
+            }
+            match self.chunks.blocking_recv() {
+                Some(Some(bytes)) => self.current = std::io::Cursor::new(bytes),
+                Some(None) => self.finished = true,
+                None => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "Upload disconnected",
+                    ));
+                }
+            }
+        }
+    }
+}
+
+async fn receive_import(
+    shared: Shared,
+    import: Import,
+    body: axum::body::Body,
+    limit: u64,
 ) -> Response {
     use axum::http::StatusCode;
 
-    let import = Import::parse(uri.query());
-
-    let shared = state.shared.clone();
     let files = shared.shared().track_files();
-
     if files.is_unset() {
         return StatusCode::CONFLICT.into_response();
     }
-
-    let recording_id = api::RecordingId::random();
-    let started = crate::tracks::file::now_millis();
-
-    let written = blocking::spawn("track-import", move || {
-        crate::tracks::import::store(&files, recording_id, &body)
-    })
-    .await;
-
-    let imported = match written {
-        Ok(Ok(imported)) => imported,
-        Ok(Err(error)) => {
-            tracing::warn!(?error, "Could not import a take");
-            return StatusCode::BAD_REQUEST.into_response();
-        }
-        Err(error) => {
-            tracing::error!(?error, "Could not import a take");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
-
-    let state = shared.shared();
-    let name = import
-        .name
-        .as_deref()
-        .and_then(crate::tracks::library_files::upload_name);
-
-    let Some(track_id) = import.track else {
-        state.add_library_recording(recording_id, &imported, started);
-        crate::tracks::library_files::file_import(&state, recording_id, &import.folder, name);
-        return (StatusCode::OK, recording_id.to_string()).into_response();
-    };
-
-    if state
-        .import_recording(recording_id, track_id, import.at, &imported, started)
-        .is_none()
+    if import
+        .track
+        .is_some_and(|id| !shared.shared().tracks().lock().contains_key(&id))
     {
         return StatusCode::NOT_FOUND.into_response();
     }
 
-    crate::tracks::library_files::file_import(&state, recording_id, "", name);
-    StatusCode::NO_CONTENT.into_response()
+    let (send, chunks) = tokio::sync::mpsc::channel(2);
+    let mut written = blocking::spawn("track-import", move || -> Result<Response> {
+        let recording_id = api::RecordingId::random();
+        let started = crate::tracks::file::now_millis();
+        let pending = crate::tracks::import::prepare(
+            &files,
+            recording_id,
+            Upload {
+                chunks,
+                current: std::io::Cursor::new(Bytes::new()),
+                finished: false,
+            },
+        )?;
+        let state = shared.shared();
+        let name = import
+            .name
+            .as_deref()
+            .and_then(crate::tracks::library_files::upload_name);
+        let response = if let Some(track_id) = import.track {
+            if state
+                .import_recording(
+                    recording_id,
+                    track_id,
+                    import.at,
+                    &pending.imported,
+                    started,
+                )
+                .is_none()
+            {
+                return Ok(StatusCode::NOT_FOUND.into_response());
+            }
+            crate::tracks::library_files::file_import(&state, recording_id, "", name);
+            StatusCode::NO_CONTENT.into_response()
+        } else {
+            state.add_library_recording(recording_id, &pending.imported, started);
+            crate::tracks::library_files::file_import(&state, recording_id, &import.folder, name);
+            (StatusCode::OK, recording_id.to_string()).into_response()
+        };
+        pending.commit();
+        Ok(response)
+    });
+
+    let mut stream = body.into_data_stream();
+    let mut size = 0u64;
+    let mut refusal = None;
+    loop {
+        let chunk = tokio::select! {
+            result = &mut written => return import_response(result),
+            chunk = std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)) => chunk,
+        };
+        let Some(chunk) = chunk else { break };
+        let chunk = match chunk {
+            Ok(chunk) => chunk,
+            Err(_) => {
+                refusal = Some(StatusCode::BAD_REQUEST);
+                break;
+            }
+        };
+        size = size.saturating_add(chunk.len() as u64);
+        if size > limit {
+            refusal = Some(StatusCode::PAYLOAD_TOO_LARGE);
+            break;
+        }
+        if send.send(Some(chunk)).await.is_err() {
+            break;
+        }
+    }
+    if refusal.is_none() {
+        _ = send.send(None).await;
+    }
+    drop(send);
+    let result = written.await;
+    if let Some(status) = refusal {
+        return status.into_response();
+    }
+    import_response(result)
+}
+
+fn import_response(
+    result: std::result::Result<Result<Response>, tokio::task::JoinError>,
+) -> Response {
+    use axum::http::StatusCode;
+    match result {
+        Ok(Ok(response)) => response,
+        Ok(Err(error)) => {
+            tracing::warn!(?error, "Could not import a take");
+            StatusCode::BAD_REQUEST.into_response()
+        }
+        Err(error) => {
+            tracing::error!(?error, "Could not import a take");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 /// What an export was asked for: whole lanes, individual takes, or both.

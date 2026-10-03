@@ -465,6 +465,30 @@ pub(crate) fn open(storage: &dyn Storage, path: &Path) -> Result<Take> {
     decode(&bytes).with_context(|| anyhow::anyhow!("Reading {}", path.display()))
 }
 
+/// Validate an uploaded take without retaining its messages in memory.
+pub(crate) fn describe_from(mut source: impl std::io::Read) -> Result<(u32, u64)> {
+    let mut header = [0; HEADER];
+    source.read_exact(&mut header)?;
+    let take = decode(&header)?;
+    let mut frames = 0;
+    loop {
+        let mut record = [0; RECORD];
+        if source.read(&mut record[..1])? == 0 {
+            return Ok((take.rate, frames));
+        }
+        source.read_exact(&mut record[1..])?;
+        let len = read_u32(&record, 12).unwrap_or_default();
+        let copied = std::io::copy(
+            &mut std::io::Read::take(&mut source, u64::from(len)),
+            &mut std::io::sink(),
+        )?;
+        if copied != u64::from(len) {
+            bail!("An incomplete MIDI message");
+        }
+        frames = read_u64(&record, 0).unwrap_or_default();
+    }
+}
+
 /// Read a take out of the bytes a file holds.
 pub(crate) fn decode(bytes: &[u8]) -> Result<Take> {
     let Some(header) = bytes.get(..HEADER) else {

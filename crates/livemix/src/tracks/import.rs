@@ -1,7 +1,7 @@
 //! Taking a take livemix did not record into a lane: a WAV, or a `.lmid` of
 //! MIDI messages.
 
-use std::io::{Read, Seek};
+use std::io::{Read, Seek, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -25,39 +25,27 @@ pub(crate) struct Imported {
 /// what they are; a MIDI take begins `LMID` and everything else is offered to
 /// the WAV reader, which says for itself whether it is one.
 pub(crate) fn describe(bytes: &[u8]) -> Result<Imported> {
-    if bytes.starts_with(b"LMID") {
-        return describe_midi(bytes);
-    }
-
-    describe_wav(bytes)
+    describe_from(std::io::Cursor::new(bytes))
 }
 
-/// What a MIDI take holds. Its length is where its last message fell, which is
-/// the same answer the disk side gives a take it has just finished writing.
-fn describe_midi(bytes: &[u8]) -> Result<Imported> {
-    let take = midi::decode(bytes).context("Reading a MIDI take")?;
-    let frames = take.end();
-
-    if take.rate == 0 || frames == 0 {
-        bail!(
-            "A MIDI take with nothing in it: {} messages at {} Hz",
-            take.len(),
-            take.rate
-        );
+fn describe_from(mut source: impl Read + Seek) -> Result<Imported> {
+    let mut magic = [0; 4];
+    source.read_exact(&mut magic)?;
+    source.rewind()?;
+    if magic != *b"LMID" {
+        return describe_wav_from(source);
     }
-
+    let (rate, frames) = midi::describe_from(source)?;
+    if rate == 0 || frames == 0 {
+        bail!("A MIDI take with nothing in it");
+    }
     Ok(Imported {
-        rate: take.rate,
+        rate,
         channels: 1,
         format: api::SampleFormat::Float32,
         frames,
         signal: api::Signal::Midi,
     })
-}
-
-/// What a WAV header says it holds, or an error saying it is not one.
-fn describe_wav(bytes: &[u8]) -> Result<Imported> {
-    describe_wav_from(std::io::Cursor::new(bytes))
 }
 
 /// What the WAV `from` reads holds, from its header alone -- a file somebody
@@ -102,23 +90,65 @@ pub(crate) fn describe_wav_from(from: impl Read + Seek) -> Result<Imported> {
     })
 }
 
-/// Read the file, then write it into the tracks directory where
-/// `recording_id`'s file is kept.
-pub(crate) fn store(
+/// Files stay owned by the blocking importer until their recording row exists.
+pub(crate) struct Pending {
+    files: Files,
+    recording_id: api::RecordingId,
+    path: Option<std::path::PathBuf>,
+    pub(crate) imported: Imported,
+}
+
+impl Pending {
+    pub(crate) fn commit(mut self) -> Imported {
+        self.path = None;
+        self.imported
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if let Some(path) = &self.path {
+            if let Err(error) = self.files.storage().remove(path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(?error, ?path, "Removing an incomplete import");
+                }
+            }
+            if let Err(error) = self.files.remove_peaks(self.recording_id) {
+                tracing::warn!(?error, "Removing an incomplete import waveform");
+            }
+        }
+    }
+}
+
+pub(crate) fn prepare(
     files: &Files,
     recording_id: api::RecordingId,
-    bytes: &[u8],
-) -> Result<Imported> {
-    let imported = describe(bytes)?;
-
+    mut source: impl Read,
+) -> Result<Pending> {
+    let partial = files.directory().join(format!("{recording_id}.import"));
+    let mut pending = Pending {
+        files: files.clone(),
+        recording_id,
+        path: Some(partial.clone()),
+        imported: Imported {
+            rate: 0,
+            channels: 0,
+            format: api::SampleFormat::Float32,
+            frames: 0,
+            signal: api::Signal::Audio,
+        },
+    };
+    let mut sink = files.storage().create(&partial)?;
+    std::io::copy(&mut source, &mut sink)?;
+    sink.flush()?;
+    drop(sink);
+    let imported = describe_from(std::io::BufReader::new(files.storage().open(&partial)?))?;
     let path = files
         .directory()
         .join(super::recording_file(recording_id, imported.signal));
-
-    files
-        .storage()
-        .write(&path, bytes)
-        .with_context(|| anyhow::anyhow!("Writing {}", path.display()))?;
+    files.storage().rename(&partial, &path)?;
+    pending.path = Some(path.clone());
+    pending.imported = imported;
 
     if imported.signal == api::Signal::Audio {
         let cached = (|| -> Result<()> {
@@ -130,6 +160,7 @@ pub(crate) fn store(
             file::store_peaks(files.storage(), &summary, &peaks)
         })();
         if let Err(error) = cached {
+            _ = files.remove_peaks(recording_id);
             tracing::warn!(
                 ?error,
                 ?recording_id,
@@ -137,8 +168,16 @@ pub(crate) fn store(
             );
         }
     }
+    Ok(pending)
+}
 
-    Ok(imported)
+pub(crate) fn store(
+    files: &Files,
+    recording_id: api::RecordingId,
+    bytes: &[u8],
+) -> Result<Imported> {
+    describe(bytes)?;
+    Ok(prepare(files, recording_id, bytes)?.commit())
 }
 
 /// **Copy the file at `from` into the takes folder as `file`**, streamed
@@ -183,6 +222,120 @@ pub(crate) fn copy_in(files: &Files, from: &Path, file: &str) -> Result<()> {
 mod tests {
     use super::{Files, describe, store};
     use crate::storage::Storage;
+
+    struct FailingStorage {
+        memory: crate::storage::Memory,
+        flush: bool,
+    }
+
+    struct FailingFile {
+        inner: Box<dyn crate::storage::Handle>,
+        remaining: usize,
+        flush: bool,
+    }
+
+    impl std::io::Read for FailingFile {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            self.inner.read(out)
+        }
+    }
+    impl std::io::Seek for FailingFile {
+        fn seek(&mut self, from: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(from)
+        }
+    }
+    impl std::io::Write for FailingFile {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.remaining == 0 {
+                return Err(std::io::Error::other("disk full"));
+            }
+            let n = self
+                .inner
+                .write(&bytes[..bytes.len().min(self.remaining)])?;
+            self.remaining -= n;
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            if self.flush {
+                return Err(std::io::Error::other("flush failed"));
+            }
+            self.inner.flush()
+        }
+    }
+    impl Storage for FailingStorage {
+        fn open(&self, p: &std::path::Path) -> std::io::Result<Box<dyn crate::storage::Handle>> {
+            self.memory.open(p)
+        }
+        fn create(&self, p: &std::path::Path) -> std::io::Result<Box<dyn crate::storage::Handle>> {
+            Ok(Box::new(FailingFile {
+                inner: self.memory.create(p)?,
+                remaining: if self.flush { usize::MAX } else { 32 },
+                flush: self.flush,
+            }))
+        }
+        fn list(&self, p: &std::path::Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+            self.memory.list(p)
+        }
+        fn directories(&self, p: &std::path::Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+            self.memory.directories(p)
+        }
+        fn is_dir(&self, p: &std::path::Path) -> bool {
+            self.memory.is_dir(p)
+        }
+        fn create_dir(&self, p: &std::path::Path) -> std::io::Result<()> {
+            self.memory.create_dir(p)
+        }
+        fn remove_dir(&self, p: &std::path::Path) -> std::io::Result<()> {
+            self.memory.remove_dir(p)
+        }
+        fn rename_dir(&self, a: &std::path::Path, b: &std::path::Path) -> std::io::Result<()> {
+            self.memory.rename_dir(a, b)
+        }
+        fn remove(&self, p: &std::path::Path) -> std::io::Result<()> {
+            self.memory.remove(p)
+        }
+        fn rename(&self, a: &std::path::Path, b: &std::path::Path) -> std::io::Result<()> {
+            self.memory.rename(a, b)
+        }
+    }
+
+    #[test]
+    fn failed_import_write_removes_partial_file() {
+        failed_import_io(false);
+    }
+
+    #[test]
+    fn failed_import_flush_removes_partial_file() {
+        failed_import_io(true);
+    }
+
+    fn failed_import_io(flush: bool) {
+        let files = Files {
+            directory: "/takes".into(),
+            peaks_directory: "/peaks".into(),
+            storage: std::sync::Arc::new(FailingStorage {
+                memory: crate::storage::Memory::new(),
+                flush,
+            }),
+        };
+        let bytes = wav(
+            super::wav::WavSpec {
+                channels: 1,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: super::wav::SampleFormat::Float,
+            },
+            100,
+        );
+        assert!(super::prepare(&files, api::RecordingId::new(1), bytes.as_slice()).is_err());
+        crate::tracks::tree::walk(
+            files.storage(),
+            std::path::Path::new("/"),
+            &mut |path, _| panic!("orphan {}", path.display()),
+            &mut |_, _| {},
+        )
+        .unwrap();
+    }
 
     /// A WAV of `frames` frames.
     fn wav(spec: super::wav::WavSpec, frames: usize) -> Vec<u8> {
