@@ -841,8 +841,8 @@ impl Log for Memory {
         self.ring.since(after)
     }
     fn client_error(&self, message: &str) -> u64 {
-        self.record(api::LogLevel::Error, "web", message)
-            .expect("errors pass every log level")
+        self.ring
+            .push(now_ms(), api::LogLevel::Error, "web", message.to_owned())
     }
 }
 

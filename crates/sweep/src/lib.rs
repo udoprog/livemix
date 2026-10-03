@@ -29,3 +29,6 @@ pub use self::duplicates::{Duplicates, check_duplicates};
 pub use self::important::{Importance, check_importance};
 pub use self::l10n::{Strings, asked_for, check_l10n, keys};
 pub use self::test_ids::{TestIds, check_test_ids};
+
+mod panic_ban;
+pub use self::panic_ban::check_panics;

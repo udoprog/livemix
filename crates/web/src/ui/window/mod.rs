@@ -1363,6 +1363,8 @@ impl WindowManager {
             .borrow_mut()
             .entry(id)
             .or_insert_with(|| {
+                // A mounted WindowManager runs in a browser Document; the literal
+                // "div" is a valid HTML tag, so create_element cannot reject its name.
                 let element = web_sys::window()
                     .and_then(|window| window.document())
                     .expect("a document")
@@ -1384,6 +1386,8 @@ impl WindowManager {
             .borrow_mut()
             .entry(id)
             .or_insert_with(|| {
+                // A mounted WindowManager runs in a browser Document; the literal
+                // "div" is a valid HTML tag, so create_element cannot reject its name.
                 let element = web_sys::window()
                     .and_then(|window| window.document())
                     .expect("a document")

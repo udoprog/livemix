@@ -71,6 +71,7 @@ bumpalo = { version = "3.19.0", features = ["collections"] }
 directories-next = "2.0.0"
 
 [dev-dependencies]
+sweep = { path = "../sweep" }
 divan = "0.1.21"
 # Reading back what `tracks::export::zip_stream` wrote, the same crate
 # `crates/e2e` already reads a downloaded export with -- so a unit test can

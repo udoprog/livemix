@@ -142,11 +142,11 @@ const RESERVED_LEN: u64 = 8 + DS64_CONTENT_LEN as u64;
 pub(crate) fn parse_fmt_chunk(bytes: &[u8]) -> Result<(WavSpec, u16)> {
     ensure!(bytes.len() >= 16, "A WAV fmt chunk shorter than it must be");
 
-    let tag = u16::from_le_bytes(bytes[0..2].try_into().unwrap());
-    let channels = u16::from_le_bytes(bytes[2..4].try_into().unwrap());
-    let sample_rate = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
-    let block_align = u16::from_le_bytes(bytes[12..14].try_into().unwrap());
-    let declared_bits = u16::from_le_bytes(bytes[14..16].try_into().unwrap());
+    let tag = u16::from_le_bytes([bytes[0], bytes[1]]);
+    let channels = u16::from_le_bytes([bytes[2], bytes[3]]);
+    let sample_rate = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    let block_align = u16::from_le_bytes([bytes[12], bytes[13]]);
+    let declared_bits = u16::from_le_bytes([bytes[14], bytes[15]]);
 
     ensure!(channels > 0, "A WAV with no channels");
     ensure!(
@@ -161,8 +161,8 @@ pub(crate) fn parse_fmt_chunk(bytes: &[u8]) -> Result<(WavSpec, u16)> {
             bytes.len() >= 40,
             "A WAVEFORMATEXTENSIBLE fmt chunk shorter than it must be"
         );
-        let valid_bits = u16::from_le_bytes(bytes[18..20].try_into().unwrap());
-        let sub_tag = u16::from_le_bytes(bytes[24..26].try_into().unwrap());
+        let valid_bits = u16::from_le_bytes([bytes[18], bytes[19]]);
+        let sub_tag = u16::from_le_bytes([bytes[24], bytes[25]]);
         let format = match sub_tag {
             1 => SampleFormat::Int,
             3 => SampleFormat::Float,
@@ -583,7 +583,7 @@ fn describe_trailing<R: Read + Seek + ?Sized>(
             return Ok(items);
         }
 
-        let size = u64::from(u32::from_le_bytes(chunk[4..8].try_into().unwrap()));
+        let size = u64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]));
         let padded = 8 + size + (size & 1);
 
         if padded > end - at {
@@ -591,7 +591,7 @@ fn describe_trailing<R: Read + Seek + ?Sized>(
             return Ok(items);
         }
 
-        let id = <[u8; 4]>::try_from(&chunk[..4]).unwrap();
+        let id = [chunk[0], chunk[1], chunk[2], chunk[3]];
         items.push(LossItem::Chunk {
             id,
             kind: chunk_kind(id),
@@ -700,8 +700,8 @@ fn parse_header<R: Read + Seek>(reader: &mut R) -> Result<Header> {
         reader.seek(SeekFrom::Start(at))?;
         let mut chunk = [0u8; 8];
         reader.read_exact(&mut chunk)?;
-        let id = <[u8; 4]>::try_from(&chunk[..4]).unwrap();
-        let declared: u32 = u32::from_le_bytes(chunk[4..8].try_into().unwrap());
+        let id = [chunk[0], chunk[1], chunk[2], chunk[3]];
+        let declared: u32 = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
         at += 8;
 
         ensure!(
@@ -716,7 +716,16 @@ fn parse_header<R: Read + Seek>(reader: &mut R) -> Result<Header> {
             );
             let mut content = [0u8; DS64_CONTENT_LEN as usize];
             reader.read_exact(&mut content)?;
-            ds64_data_len = Some(u64::from_le_bytes(content[8..16].try_into().unwrap()));
+            ds64_data_len = Some(u64::from_le_bytes([
+                content[8],
+                content[9],
+                content[10],
+                content[11],
+                content[12],
+                content[13],
+                content[14],
+                content[15],
+            ]));
             at += u64::from(declared) + (declared & 1) as u64;
             continue;
         }
@@ -740,8 +749,8 @@ fn parse_header<R: Read + Seek>(reader: &mut R) -> Result<Header> {
             let (parsed, bytes) = parse_fmt_chunk(&content)?;
 
             if content.len() >= 24 {
-                let tag = u16::from_le_bytes(content[0..2].try_into().unwrap());
-                let mask = u32::from_le_bytes(content[20..24].try_into().unwrap());
+                let tag = u16::from_le_bytes([content[0], content[1]]);
+                let mask = u32::from_le_bytes([content[20], content[21], content[22], content[23]]);
                 if tag == 0xFFFE && mask != 0 {
                     loss_items.push(LossItem::ChannelMask { mask });
                 }

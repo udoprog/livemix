@@ -32,6 +32,7 @@ const MIDI_CONTROL: u32 = 2;
 type Settings = BTreeMap<ConfigKey, Value>;
 
 /// Parse descriptor keys into the map a stored plugin carries.
+// Invalid fixture keys must fail the test/benchmark instead of changing its inputs.
 fn values(settings: &[(&str, Value)]) -> Settings {
     settings
         .iter()
@@ -383,6 +384,7 @@ impl Deliveries for FakeDeliveries<'_> {
     fn next(&mut self) -> Option<Delivery<'_>> {
         Some(match self.feeds.next()? {
             Feed::Block(samples) => Delivery::Block(samples),
+            // This assertion also protects benchmark runs of the synthetic transport.
             Feed::Events(_) if !self.told => panic!(
                 "the rig was fed messages for a port the mixer never called \
                  `Deliveries::carries_events(true)` for. The real transport \
@@ -1155,6 +1157,7 @@ impl Rig {
     /// identity and its state.
     pub fn set_attached_builtin_enabled(&mut self, enabled: bool) {
         let Some((target, kind, settings, keys, ports, taps)) = self.attached.clone() else {
+            // An unattached plugin is a malformed test/benchmark fixture.
             panic!("nothing has been attached to engage or bypass");
         };
 
@@ -1167,6 +1170,7 @@ impl Rig {
     /// or not anything is routed from them, for as long as the watch stands.
     pub fn watch_attached_outputs(&mut self, watching: bool) {
         let Some((target, ..)) = self.attached.clone() else {
+            // An unattached plugin is a malformed test/benchmark fixture.
             panic!("nothing has been attached to watch");
         };
 
@@ -1447,6 +1451,7 @@ impl Rig {
     /// What one of the attached plugin's ports is reading, either side.
     pub fn plugin_port_meter(&self, side: api::Direction, index: u8) -> MeterLevels {
         let Some((target, ..)) = self.attached.as_ref() else {
+            // An unattached plugin is a malformed test/benchmark fixture.
             panic!("nothing has been attached to meter");
         };
 
@@ -2169,6 +2174,7 @@ impl Builder {
             let mut settings = BTreeMap::new();
 
             for band in 0..*bands {
+                // Both callers use valid descriptor fields, enabled and gain.
                 let key = |name: &str| {
                     format!("band[{band}].{name}")
                         .parse::<ConfigKey>()

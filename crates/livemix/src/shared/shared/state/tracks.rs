@@ -2750,6 +2750,7 @@ impl<'a> SharedState<'a> {
 
     async fn apply_single_undo(&self, step: Undo) -> Option<Undo> {
         match step {
+            // The only caller, apply_undo, returns from its Batch arm before this call.
             Undo::Batch(_) => unreachable!("batches are split by apply_undo"),
             Undo::Notes {
                 recording_id,
