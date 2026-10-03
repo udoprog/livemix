@@ -150,12 +150,42 @@ struct FailingStorage {
     fail_write: bool,
 }
 
+struct PartialWrite(Box<dyn crate::storage::Handle>);
+
+impl std::io::Read for PartialWrite {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(out)
+    }
+}
+
+impl std::io::Seek for PartialWrite {
+    fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.0.seek(position)
+    }
+}
+
+impl std::io::Write for PartialWrite {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.write_all(&bytes[..bytes.len() / 2])?;
+        Err(std::io::Error::other("injected partial write failure"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
 impl Storage for FailingStorage {
     fn open(&self, p: &Path) -> std::io::Result<Box<dyn crate::storage::Handle>> {
         self.memory.open(p)
     }
     fn create(&self, p: &Path) -> std::io::Result<Box<dyn crate::storage::Handle>> {
-        self.memory.create(p)
+        let file = self.memory.create(p)?;
+        if self.fail_write && p.extension().is_some_and(|e| e == "import") {
+            Ok(Box::new(PartialWrite(file)))
+        } else {
+            Ok(file)
+        }
     }
     fn list(&self, p: &Path) -> std::io::Result<Vec<PathBuf>> {
         self.memory.list(p)
@@ -183,13 +213,6 @@ impl Storage for FailingStorage {
             return Err(std::io::Error::other("injected original removal failure"));
         }
         self.memory.remove(p)
-    }
-    fn write(&self, p: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        if self.fail_write && p.extension().is_some_and(|e| e == "wav") {
-            self.memory.write(p, &bytes[..bytes.len() / 2])?;
-            return Err(std::io::Error::other("injected partial write failure"));
-        }
-        self.memory.write(p, bytes)
     }
 }
 
