@@ -3,26 +3,21 @@ use core::fmt;
 use core::mem::{self, MaybeUninit};
 
 use core::num::NonZeroU64;
-use std::collections::{BTreeMap, HashSet};
-use std::collections::{BTreeSet, HashMap};
 use std::vec::Vec;
 
 use anyhow::{Result, bail};
-use pod::{AsSlice, DynamicBuf, Object};
 use protocol::Properties;
-use protocol::consts::{self, Activation};
+use protocol::consts::Activation;
 use protocol::ffi;
-use protocol::flags::{self, Status};
-use protocol::id::{self, Param};
+use protocol::flags::{self};
 use protocol::prop::Prop;
 use slab::Slab;
 use system::{EventFd, Token};
 
-use crate::activation;
 use crate::memory::Region;
 use crate::ptr::{atomic, volatile};
 use crate::utils;
-use crate::{LocalId, Parameters, PeerActivation, PortId, Ports, Stats};
+use crate::{LocalId, Parameters, PeerActivation, Ports, Stats};
 
 /// The driver clock timing for a single processing cycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,19 +296,17 @@ impl ClientNode {
 
             if !self.is_async() || server_version < 1 {
                 for a in &self.peer_activations {
-                    unsafe {
-                        let signaled = a.trigger(now)?;
+                    let signaled = a.trigger(now)?;
 
-                        if signaled {
-                            stats.signal_ok += 1;
-                            if stats.track_peers {
-                                stats.signal_ok_set.insert(a.peer_id);
-                            }
-                        } else {
-                            stats.signal_error += 1;
-                            if stats.track_peers {
-                                stats.signal_error_set.insert(a.peer_id);
-                            }
+                    if signaled {
+                        stats.signal_ok += 1;
+                        if stats.track_peers {
+                            stats.signal_ok_set.insert(a.peer_id);
+                        }
+                    } else {
+                        stats.signal_error += 1;
+                        if stats.track_peers {
+                            stats.signal_error_set.insert(a.peer_id);
                         }
                     }
                 }

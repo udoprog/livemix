@@ -18,6 +18,7 @@ use protocol::flags;
 use protocol::id;
 use slab::Slab;
 use tracing::Level;
+use zerocopy::BytesInhabited;
 
 /// Mappings [`File::drop`] has released. An address cannot answer this: the
 /// moment one is unmapped another thread may map the same page, which is what
@@ -27,12 +28,11 @@ pub(crate) static UNMAPPED: core::sync::atomic::AtomicUsize =
     core::sync::atomic::AtomicUsize::new(0);
 
 #[derive(Debug)]
-#[allow(unused)]
 pub(crate) struct File {
     file: usize,
     ty: id::DataType,
-    fd: OwnedFd,
-    flags: flags::MemBlock,
+    // Keep the descriptor alive until every mapped view is released.
+    _fd: OwnedFd,
     users: u32,
     region: Option<Region<[MaybeUninit<u8>]>>,
 }
@@ -66,7 +66,7 @@ impl Drop for File {
     }
 }
 
-/// A region of memory which is mapped to a file descriptor.
+/// A non-owning view of memory, whose lifetime is managed by its caller.
 ///
 /// # Examples
 ///
@@ -75,13 +75,13 @@ impl Drop for File {
 ///
 /// let mut data = [0u8; 1024];
 ///
-/// let region = Region::from_slice(0, &mut data[..]);
+/// let region = unsafe { Region::from_slice(0, &mut data[..]) };
 ///
 /// assert_eq!(region.len(), 1024);
 /// assert_eq!(region.as_ptr(), data.as_ptr());
 /// # Ok::<_, anyhow::Error>(())
 /// ```
-#[must_use = "A region must be dropped to release the underlying file descriptor"]
+#[must_use]
 pub struct Region<T>
 where
     T: ?Sized,
@@ -95,7 +95,10 @@ where
 impl Region<[MaybeUninit<u8>]> {
     /// Add the given size aligned to the specified alignment to the region.
     pub fn offset(&self, offset: usize, align: usize) -> Result<Self> {
-        let offset = offset.next_multiple_of(align);
+        ensure!(align != 0, "Alignment must be nonzero");
+        let offset = offset
+            .checked_next_multiple_of(align)
+            .ok_or_else(|| anyhow::anyhow!("Aligned offset overflows"))?;
 
         if offset > self.size {
             bail!("Offset {offset} is larger than region size {}", self.size);
@@ -117,7 +120,17 @@ impl Region<[MaybeUninit<u8>]> {
 
 impl<T> Region<[T]> {
     /// Construct a new region from a slice.
-    pub fn from_slice(file: usize, data: &mut [T]) -> Self {
+    ///
+    /// # Safety
+    /// The storage must outlive every derived region and access. Access through
+    /// the original slice and region aliases must obey Rust aliasing rules.
+    ///
+    /// ```compile_fail
+    /// use client::memory::Region;
+    /// let mut bytes = [0u8; 8];
+    /// let region = Region::from_slice(0, &mut bytes);
+    /// ```
+    pub unsafe fn from_slice(file: usize, data: &mut [T]) -> Self {
         Self {
             file,
             size: data.len(),
@@ -128,7 +141,7 @@ impl<T> Region<[T]> {
 
     /// Slice the region to the given offset and size.
     pub fn slice(&self, offset: usize, size: usize) -> Option<Self> {
-        if offset + size > self.size {
+        if offset.checked_add(size)? > self.size {
             return None;
         }
 
@@ -146,8 +159,15 @@ impl<T> Region<[T]> {
     }
 
     /// Cast the region to a different type.
+    ///
+    /// ```compile_fail
+    /// use client::memory::Region;
+    /// fn restricted(region: Region<[u8]>) {
+    ///     let _ = region.cast::<bool>();
+    /// }
+    /// ```
     #[inline]
-    pub fn cast<U>(&self) -> Result<Region<U>> {
+    pub fn cast<U: BytesInhabited>(&self) -> Result<Region<U>> {
         const {
             assert!(mem::size_of::<U>() > 0);
         }
@@ -163,7 +183,10 @@ impl<T> Region<[T]> {
             mem::align_of::<U>()
         );
 
-        let size = self.size.wrapping_mul(mem::size_of::<T>());
+        let size = self
+            .size
+            .checked_mul(mem::size_of::<T>())
+            .ok_or_else(|| anyhow::anyhow!("Region byte size overflows"))?;
 
         ensure!(
             size == mem::size_of::<U>(),
@@ -182,8 +205,15 @@ impl<T> Region<[T]> {
     }
 
     /// Cast the region to a different type.
+    ///
+    /// ```compile_fail
+    /// use client::memory::Region;
+    /// fn restricted(region: Region<[u8]>) {
+    ///     let _ = region.cast_array::<bool>();
+    /// }
+    /// ```
     #[inline]
-    pub fn cast_array<U>(&self) -> Result<Region<[U]>> {
+    pub fn cast_array<U: BytesInhabited>(&self) -> Result<Region<[U]>> {
         const {
             assert!(
                 mem::size_of::<U>() > 0,
@@ -201,7 +231,10 @@ impl<T> Region<[T]> {
             mem::align_of::<U>()
         );
 
-        let size = self.size.wrapping_mul(mem::size_of::<T>());
+        let size = self
+            .size
+            .checked_mul(mem::size_of::<T>())
+            .ok_or_else(|| anyhow::anyhow!("Region byte size overflows"))?;
 
         ensure!(
             size.is_multiple_of(mem::size_of::<U>()),
@@ -225,7 +258,8 @@ impl<T> Region<[T]> {
     ///
     /// # Safety
     ///
-    /// The type `U` must be inhabitable by the type `T`.
+    /// The pointer must be aligned for `U`, and every element must be valid
+    /// as `U` before it is read. The backing storage must remain live.
     #[inline]
     pub unsafe fn cast_array_unchecked<U>(&self) -> Region<[U]> {
         const {
@@ -302,26 +336,48 @@ impl<T> Region<[T]> {
     }
 
     /// Coerce the memory region into a reference.
+    ///
+    /// # Safety
+    /// The storage must be live, initialized as `T`, and readable for the
+    /// returned borrow. No alias or peer may mutate it during that borrow.
+    ///
+    /// ```compile_fail
+    /// use client::memory::Region;
+    /// fn borrow(region: &Region<[u8]>) {
+    ///     let _ = region.as_slice();
+    /// }
+    /// ```
     #[inline]
-    pub fn as_slice(&self) -> &[T] {
-        // SAFETY: The region is unsafely constructed and if it has the type
-        // `[T]` it is assumed to be valid.
+    pub unsafe fn as_slice(&self) -> &[T] {
         unsafe { slice::from_raw_parts(self.as_ptr(), self.size) }
     }
 
     /// Coerce the memory region into a mutable reference.
+    ///
+    /// # Safety
+    /// The storage must be live, initialized as `T`, and writable for the
+    /// returned borrow. No alias or peer may access it during that borrow.
+    ///
+    /// ```compile_fail
+    /// use client::memory::Region;
+    /// fn borrow(region: &mut Region<[u8]>) {
+    ///     let _ = region.as_slice_mut();
+    /// }
+    /// ```
     #[inline]
-    pub fn as_slice_mut(&mut self) -> &mut [T] {
-        // SAFETY: The region is unsafely constructed and if it has the type
-        // `[T]` it is assumed to be valid.
+    pub unsafe fn as_slice_mut(&mut self) -> &mut [T] {
         unsafe { slice::from_raw_parts_mut(self.as_mut_ptr(), self.size) }
     }
 }
 
 impl<T> Region<T> {
     /// Construct a new region.
+    ///
+    /// # Safety
+    /// The pointer must remain valid and aligned for `T` throughout every
+    /// derived region access. The region does not own or extend its storage.
     #[inline]
-    pub fn new(file: usize, size: usize, ptr: NonNull<T>) -> Self {
+    pub unsafe fn new(file: usize, size: usize, ptr: NonNull<T>) -> Self {
         Self {
             file,
             size,
@@ -525,8 +581,7 @@ impl Memory {
         self.files.insert(File {
             file,
             ty,
-            fd,
-            flags,
+            _fd: fd,
             users: 1,
             region: Some(region),
         });
@@ -536,14 +591,6 @@ impl Memory {
         }
 
         Ok(file)
-    }
-
-    /// Get the data type of a memory region.
-    pub(crate) fn data_type(&self, mem_id: u32) -> Option<id::DataType> {
-        self.map
-            .get(&mem_id)
-            .and_then(|&index| self.files.get(index))
-            .map(|file| file.ty)
     }
 
     /// Remove a memory region by its identifier.
@@ -728,5 +775,35 @@ mod tests {
         memory.free(b);
 
         assert_eq!(unmapped(), before + 1, "the last view went and it stayed");
+    }
+}
+
+#[cfg(test)]
+mod region_tests {
+    use super::Region;
+    use core::mem::MaybeUninit;
+
+    #[test]
+    fn region_ranges_reject_overflow_and_preserve_end_boundary() {
+        let mut storage = [MaybeUninit::new(0u8); 8];
+        let region = unsafe { Region::from_slice(0, &mut storage) };
+        assert!(region.slice(usize::MAX, 2).is_none());
+        assert!(region.slice(1, usize::MAX).is_none());
+        assert!(region.slice(9, 0).is_none());
+        assert_eq!(region.slice(8, 0).unwrap().len(), 0);
+        assert!(region.offset(usize::MAX, 8).is_err());
+        assert!(region.offset(0, 0).is_err());
+        assert_eq!(region.offset(1, 8).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn region_casts_check_alignment_and_byte_length() {
+        let mut storage = [0u32; 2];
+        let region = unsafe { Region::from_slice(0, &mut storage) };
+        let bytes = region.cast_array::<u8>().unwrap();
+        assert_eq!(bytes.len(), 8);
+        assert!(bytes.slice(1, 4).unwrap().cast::<u32>().is_err());
+        assert!(bytes.slice(0, 3).unwrap().cast_array::<u32>().is_err());
+        assert_eq!(bytes.cast_array::<f32>().unwrap().len(), 2);
     }
 }

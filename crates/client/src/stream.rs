@@ -1,28 +1,15 @@
-use core::ffi::CStr;
-use core::fmt;
 use core::mem;
-use core::mem::MaybeUninit;
-use core::slice;
 use core::sync::atomic::AtomicBool;
 
-use core::time::Duration;
-use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::ffi::CString;
-use std::fs::File;
-use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::time::SystemTime;
 
 use alloc::borrow::ToOwned;
 use alloc::string::{String, ToString};
-use alloc::vec;
 use alloc::vec::Vec;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use pod::AsSlice;
-use pod::{ChoiceType, DynamicBuf, Fd, Object, Pod, Slice, Struct, Type};
-use protocol::Prop;
+use pod::{Fd, Object, Pod, Slice, Struct};
 use protocol::consts::{self, Activation, Direction};
 use protocol::ffi;
 use protocol::flags;
@@ -38,14 +25,13 @@ use tracing::Level;
 use crate::activation::PeerActivation;
 use crate::buffer::{self, Buffer};
 use crate::events::{self, ObjectKind, StreamEvent};
-use crate::ports::PortMixInfo;
-use crate::ports::{MixIo, PortMix, PortMixInner, PortParam};
+use crate::ports::{MixIo, PortMixInner, PortParam};
 use crate::ptr::{atomic, volatile};
 use crate::settings::{self, GraphSettings};
 use crate::utils;
 use crate::{
     Buffers, Client, ClientNode, ClientNodeId, ClientNodes, GlobalId, GraphConnection,
-    GraphLinkObjectId, GraphNode, GraphPort, LocalId, Memory, MixId, PortId, Ports, Region,
+    GraphLinkObjectId, GraphNode, GraphPort, LocalId, Memory, MixId, PortId, Ports,
 };
 
 /// The most buffers, metas and data blocks one `use_buffers` message may
@@ -57,19 +43,8 @@ const MAX_DATAS: usize = 8;
 const CREATE_CLIENT_NODE: i32 = 0x2000;
 const GET_REGISTRY_SYNC: i32 = 0x1000;
 
-macro_rules! tracing_error {
-    ($error:expr, $($tt:tt)*) => {{
-        tracing::error!(error = ?$error, $($tt)*);
-
-        for error in $error.chain().skip(1) {
-            tracing::error!(?error, "Caused by");
-        }
-    }};
-}
-
 /// The local connection state.
 pub struct Stream {
-    tick: usize,
     c: Client,
     connection_added: bool,
     connection_token: Token,
@@ -118,7 +93,7 @@ impl Stream {
         ids.set(consts::CORE_ID);
         ids.set(consts::CLIENT_ID);
 
-        let mut client = ClientState {
+        let client = ClientState {
             id: GlobalId::INVALID,
             props,
         };
@@ -127,7 +102,6 @@ impl Stream {
         let connection_token = Token::new(tokens.alloc().context("no more tokens")? as u64);
 
         Ok(Self {
-            tick: 0,
             c: Client::new(connection),
             connection_added: false,
             connection_token,
@@ -574,8 +548,6 @@ impl Stream {
         }
 
         while let Some((fd, token, interest)) = self.add_interest() {
-            /// Test with fcntl that the file descriptor *is* non-blocking when
-            /// building with debug assertions.
             if cfg!(debug_assertions) {
                 let is_non_blocking = utils::is_nonblocking(fd)?;
 
@@ -727,7 +699,7 @@ impl Stream {
                 self.c
                     .core_create_object(kind, type_name, version, new_id, props)?;
 
-                let mut ports = Ports::new();
+                let ports = Ports::new();
 
                 let write_token = Token::new(self.tokens.alloc().context("no more tokens")? as u64);
                 let read_token = Token::new(self.tokens.alloc().context("no more tokens")? as u64);
@@ -1086,7 +1058,7 @@ impl Stream {
         Ok(())
     }
 
-    fn core(&mut self, mut st: Struct<Slice<'_>>) -> Result<()> {
+    fn core(&mut self, st: Struct<Slice<'_>>) -> Result<()> {
         let op = CoreEvent::from_raw(self.header.op());
         tracing::trace!("Event: {op}");
 
@@ -1124,7 +1096,7 @@ impl Stream {
         Ok(())
     }
 
-    fn client(&mut self, mut st: Struct<Slice<'_>>) -> Result<()> {
+    fn client(&mut self, st: Struct<Slice<'_>>) -> Result<()> {
         let op = ClientEvent::from_raw(self.header.op());
 
         match op {
@@ -1425,18 +1397,15 @@ impl Stream {
 
     #[tracing::instrument(skip_all)]
     fn registry_global(&mut self, mut st: Struct<Slice<'_>>) -> Result<()> {
-        let (id, permissions, ty, version, mut props) =
-            st.read::<(GlobalId, _, _, _, Struct<_>)>()?;
+        let (id, _permissions, ty, _version, mut props) =
+            st.read::<(GlobalId, i32, String, u32, Struct<_>)>()?;
 
         let n_items = props.read::<u32>()?;
 
         let index = self.registries.vacant_key();
 
         let mut registry = RegistryEntry {
-            id,
-            permissions,
             ty,
-            version,
             props: Properties::new(),
         };
 
@@ -1835,11 +1804,11 @@ impl Stream {
         node_id: ClientNodeId,
         mut st: Struct<Slice<'_>>,
     ) -> Result<()> {
-        let node = self.client_nodes.get_mut(node_id)?;
+        let _node = self.client_nodes.get_mut(node_id)?;
 
         let obj = st.field()?.read_object()?;
 
-        let object_type = id::CommandType::from_id(obj.object_type());
+        let _object_type = id::CommandType::from_id(obj.object_type());
         let object_id = id::NodeCommand::from_id(obj.object_id());
 
         tracing::trace!(?object_id);
@@ -1899,7 +1868,7 @@ impl Stream {
     ) -> Result<()> {
         let node = self.client_nodes.get_mut(node_id)?;
 
-        let (direction, port_id, mix_id, flags, n_buffers) = st
+        let (direction, port_id, mix_id, _flags, n_buffers) = st
             .read::<(Direction, PortId, MixId, u32, u32)>()
             .context("reading header")?;
 
@@ -1985,7 +1954,6 @@ impl Stream {
                 };
 
                 datas.push(buffer::Data {
-                    ty,
                     region,
                     flags,
                     chunk,
@@ -2004,13 +1972,7 @@ impl Stream {
             "UseBuffers"
         );
 
-        let buffers = Buffers {
-            direction,
-            port_id,
-            mix_id,
-            flags,
-            buffers,
-        };
+        let buffers = Buffers { mix_id, buffers };
 
         node.ports
             .get_mut(from_protocol(direction)?, port_id)?
@@ -2276,10 +2238,7 @@ struct ClientState {
 
 #[derive(Debug)]
 struct RegistryEntry {
-    id: GlobalId,
-    permissions: i32,
     ty: String,
-    version: u32,
     props: Properties,
 }
 

@@ -1,10 +1,6 @@
-use std::collections::BTreeMap;
 use std::os::fd::{AsRawFd, RawFd};
 
-use alloc::vec::Vec;
-
 use anyhow::Result;
-use pod::{AsSlice, Object};
 use protocol::consts;
 use protocol::flags;
 use protocol::id;
@@ -13,7 +9,6 @@ use protocol::{Connection, Properties};
 use system::{ChangeInterest, Interest, RecvBuf, SendBuf};
 use tracing::Level;
 
-use crate::ports::PortParam;
 use crate::{GlobalId, LocalId, Parameters, PortId};
 
 #[derive(Debug)]
@@ -306,25 +301,6 @@ impl Client {
             &mut self.outgoing,
             consts::CLIENT_ID,
             op::Client::UPDATE_PROPERTIES,
-            pod.as_ref(),
-        )?;
-        Ok(())
-    }
-
-    /// Bind to client node.
-    pub fn client_node_get_node(&mut self, id: u32, version: u32, new_id: u32) -> Result<()> {
-        let mut pod = pod::array();
-
-        pod.as_mut().write_struct(|st| {
-            st.field().write_sized(version)?;
-            st.field().write_sized(new_id)?;
-            Ok(())
-        })?;
-
-        self.connection.request(
-            &mut self.outgoing,
-            id,
-            op::ClientNode::GET_NODE,
             pod.as_ref(),
         )?;
         Ok(())

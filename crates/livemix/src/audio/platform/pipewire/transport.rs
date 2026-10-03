@@ -501,7 +501,9 @@ impl Deliveries for PipeWireDeliveries<'_> {
 
             let (_, region) = self.current_events.insert((ib, region));
 
-            self.sequence.fill(region.as_slice());
+            // SAFETY: current_events retains the input buffer, keeping the published
+            // bytes owned for reading while the sequence borrows them.
+            self.sequence.fill(unsafe { region.as_slice() });
             return Some(Delivery::Events(&mut *self.sequence));
         }
 
@@ -514,7 +516,9 @@ impl Deliveries for PipeWireDeliveries<'_> {
         };
 
         let (_, region) = self.current.insert((ib, region));
-        Some(Delivery::Block(region.as_slice()))
+        // SAFETY: current retains the input buffer for the returned borrow;
+        // PipeWire cannot recycle its initialized samples until it is released.
+        Some(Delivery::Block(unsafe { region.as_slice() }))
     }
 }
 

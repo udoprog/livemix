@@ -3,7 +3,7 @@ use core::mem;
 
 use alloc::vec::Vec;
 
-use std::collections::btree_map::{self, BTreeMap};
+use std::collections::btree_map::BTreeMap;
 
 use anyhow::Result;
 use pod::{AsSlice, DynamicBuf};

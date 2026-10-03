@@ -10,6 +10,7 @@ alloc = ["pod/alloc", "protocol/alloc", "system/alloc"]
 test-pipewire-sys = ["dep:libspa-sys", "dep:pipewire-sys"]
 
 [dependencies]
+zerocopy = { path = "../zerocopy" }
 pod = { path = "../pod" }
 protocol = { path = "../protocol" }
 system = { path = "../system" }
@@ -21,7 +22,6 @@ libc = { version = "0.2.174", default-features = false }
 
 libspa-sys = { version = "0.10.0", optional = true }
 pipewire-sys = { version = "0.10.0", optional = true }
-bittle = "0.7.0"
 
 # Only `examples/capture_sine` wants this, and it lives here rather than beside
 # the mixer because nothing in it is livemix: it is a PipeWire client that

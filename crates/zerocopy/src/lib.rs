@@ -21,6 +21,9 @@ where
 {
 }
 
+unsafe impl<T: Copy + 'static> BytesInhabited for MaybeUninit<T> {}
+unsafe impl BytesInhabited for f32 {}
+unsafe impl BytesInhabited for f64 {}
 unsafe impl BytesInhabited for u8 {}
 unsafe impl BytesInhabited for i8 {}
 unsafe impl BytesInhabited for u16 {}

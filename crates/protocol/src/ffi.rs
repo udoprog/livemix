@@ -210,15 +210,20 @@ pub struct ArrayCString<const N: usize>([c_char; N]);
 
 impl<const N: usize> ArrayCString<N> {
     /// Get the C string as a CStr.
-    pub fn as_c_str(&self) -> &CStr {
-        unsafe { CStr::from_ptr(self.0.as_ptr()) }
+    pub fn as_c_str(&self) -> Option<&CStr> {
+        // SAFETY: c_char is one byte; this borrow stays within the fixed array.
+        let bytes = unsafe { core::slice::from_raw_parts(self.0.as_ptr().cast::<u8>(), N) };
+        CStr::from_bytes_until_nul(bytes).ok()
     }
 }
 
 impl<const N: usize> fmt::Debug for ArrayCString<N> {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.as_c_str().fmt(f)
+        match self.as_c_str() {
+            Some(name) => name.fmt(f),
+            None => self.0.fmt(f),
+        }
     }
 }
 
@@ -296,4 +301,30 @@ fn test_sizes() {
         mem::align_of::<IoClock>(),
         mem::align_of::<libspa_sys::spa_io_clock>()
     );
+}
+
+// These C layouts contain only numeric fields, unrestricted integer wrappers,
+// and arrays of those fields; every initialized bit pattern is valid.
+unsafe impl zerocopy::BytesInhabited for Chunk {}
+unsafe impl zerocopy::BytesInhabited for NodeActivation {}
+unsafe impl zerocopy::BytesInhabited for IoPosition {}
+unsafe impl zerocopy::BytesInhabited for IoClock {}
+unsafe impl zerocopy::BytesInhabited for IoBuffers {}
+unsafe impl zerocopy::BytesInhabited for IoAsyncBuffers {}
+
+#[cfg(test)]
+mod string_tests {
+    use super::ArrayCString;
+
+    #[test]
+    fn array_c_string_bounds_peer_names() {
+        let terminated = ArrayCString([b'a' as _, 0, b'b' as _]);
+        assert_eq!(terminated.as_c_str().unwrap().to_bytes(), b"a");
+        let unterminated = ArrayCString([65; 64]);
+        assert!(unterminated.as_c_str().is_none());
+        assert!(!alloc::format!("{unterminated:?}").is_empty());
+        let empty = ArrayCString::<0>([]);
+        assert!(empty.as_c_str().is_none());
+        assert_eq!(alloc::format!("{empty:?}"), "[]");
+    }
 }

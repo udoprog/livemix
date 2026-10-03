@@ -1,5 +1,3 @@
-use core::time::Duration;
-
 use anyhow::Result;
 use protocol::consts::Activation;
 use protocol::ffi;
@@ -7,8 +5,7 @@ use system::EventFd;
 use tracing::Level;
 
 use crate::memory::Region;
-use crate::ptr::{self, atomic, volatile};
-use crate::utils;
+use crate::ptr::{atomic, volatile};
 
 /// The version of the activation protocol to use.
 #[derive(Debug)]

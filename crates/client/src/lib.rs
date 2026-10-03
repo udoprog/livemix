@@ -2,8 +2,6 @@
 //! shared memory a cycle's buffers live in.
 #![cfg(unix)]
 #![no_std]
-// TODO: REMOVE THIS ONCE THE CRATE IS READY
-#![allow(unused)]
 #![allow(clippy::enum_variant_names)]
 
 #[cfg(feature = "alloc")]

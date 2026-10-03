@@ -254,7 +254,9 @@ impl ExampleApplication {
             let mut region = data.uninit_region().cast_array::<MaybeUninit<f32>>()?;
             let samples = region.len().min(duration as usize);
 
-            for d in region.as_slice_mut().iter_mut().take(samples) {
+            // SAFETY: the reserved output buffer is exclusively held until
+            // publication below, and MaybeUninit permits unwritten samples.
+            for d in unsafe { region.as_slice_mut() }.iter_mut().take(samples) {
                 d.write(accumulator.sin() * DEFAULT_VOLUME);
                 *accumulator += M_PI_M2 * TONE / format.rate as f32;
 

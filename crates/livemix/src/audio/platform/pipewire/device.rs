@@ -871,7 +871,9 @@ pub(super) fn cross_channel(
                 && let Some(region) = (unsafe { data.valid_region() })
                 && let Ok(region) = region.cast_array::<f32>()
             {
-                let samples = region.as_slice();
+                // SAFETY: ib holds the input buffer through this mix, preventing
+                // recycling while its initialized samples are read.
+                let samples = unsafe { region.as_slice() };
                 let n = (*len).min(samples.len());
 
                 if samples.is_empty() {

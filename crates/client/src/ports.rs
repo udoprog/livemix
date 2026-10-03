@@ -1,29 +1,18 @@
 use core::fmt;
-use core::marker::PhantomData;
-use core::mem::{self, ManuallyDrop};
-use core::ptr::NonNull;
+use core::mem::ManuallyDrop;
 
 use core::str::FromStr;
 use core::sync::atomic::{AtomicBool, Ordering};
-use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::slice;
 
-use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use anyhow::{Result, bail};
-use bittle::Bits;
-use bittle::BitsMut;
-use pod::{
-    AsSlice, ChoiceType, DynamicBuf, Object, PodItem, PodSink, PodStream, Readable, Type, Writable,
-};
+use pod::{AsSlice, DynamicBuf, Object, PodItem, PodSink, PodStream, Readable, Writable};
 use protocol::Properties;
-use protocol::consts;
-use protocol::flags::{ParamFlags, Status};
-use protocol::id;
-use protocol::{ffi, flags, object};
+use protocol::flags::Status;
+use protocol::{ffi, flags};
 use tracing::Level;
 
 use crate::Parameters;
@@ -205,12 +194,6 @@ impl MixId {
         Self(id)
     }
 
-    /// Convert the `MixId` into a `usize`.
-    #[inline]
-    pub(crate) fn index(self) -> usize {
-        self.0 as usize
-    }
-
     /// Convert the `MixId` into a `u32`.
     #[inline]
     pub(crate) fn into_u32(self) -> u32 {
@@ -299,7 +282,7 @@ pub struct PortBuffers {
 impl PortBuffers {
     /// Construct a new set of buffers with a pre-determined size of mixes.
     #[inline]
-    pub fn new(direction: Direction) -> Self {
+    pub fn new(_direction: Direction) -> Self {
         Self {
             buffers: Vec::new(),
         }
@@ -662,10 +645,6 @@ impl Port {
         self.params.clear();
     }
 
-    fn destroyed(direction: Direction, id: PortId) -> Self {
-        Self::inner(direction, id, true)
-    }
-
     fn new(direction: Direction, id: PortId) -> Self {
         Self::inner(direction, id, false)
     }
@@ -781,7 +760,7 @@ impl Port {
     /// Replace the current set of buffers for this port.
     #[inline]
     #[tracing::instrument(skip(self, f, buffers), fields(port_id = ?self.id, mix_id = ?buffers.mix_id), ret(level = Level::TRACE))]
-    pub(crate) fn replace_buffers(&mut self, mut buffers: Buffers, mut f: impl FnMut(Buffers)) {
+    pub(crate) fn replace_buffers(&mut self, buffers: Buffers, mut f: impl FnMut(Buffers)) {
         self.receivers_changed();
         // Fox INVALID mix id, the provided buffer applies to all mixes.
         if buffers.mix_id == MixId::INVALID {
@@ -806,8 +785,6 @@ impl Port {
 
 pub struct PortMixInfoPeer {
     pub mix_id: MixId,
-    pub peer_id: PortId,
-    pub props: Properties,
 }
 
 #[derive(Default)]
@@ -818,12 +795,8 @@ pub struct PortMixInfo {
 impl PortMixInfo {
     /// Insert a peer ID for the given mix.
     #[inline]
-    pub fn insert(&mut self, mix_id: MixId, peer_id: PortId, props: Properties) {
-        self.peers.push(PortMixInfoPeer {
-            mix_id,
-            peer_id,
-            props,
-        });
+    pub fn insert(&mut self, mix_id: MixId, _peer_id: PortId, _props: Properties) {
+        self.peers.push(PortMixInfoPeer { mix_id });
     }
 
     /// Remove a peer ID for the given mix.
@@ -977,7 +950,7 @@ impl Ports {
                 };
 
                 let id = PortId::new(id);
-                let mut port = Port::new(direction, id);
+                let port = Port::new(direction, id);
                 ports.push(port);
                 Ok(&mut ports[id.index()])
             }
@@ -1044,7 +1017,7 @@ macro_rules! port_iter {
 
             #[inline]
             fn size_hint(&self) -> (usize, Option<usize>) {
-                let (lower, upper) = self.iter.size_hint();
+                let (_, upper) = self.iter.size_hint();
                 (0, upper)
             }
         }
@@ -1152,12 +1125,12 @@ mod tests {
         }];
         for io in [
             MixIo::Sync(
-                Region::from_slice(0, &mut sync)
+                unsafe { Region::from_slice(0, &mut sync) }
                     .cast()
                     .expect("sync region"),
             ),
             MixIo::Async(
-                Region::from_slice(0, &mut asynchronous)
+                unsafe { Region::from_slice(0, &mut asynchronous) }
                     .cast()
                     .expect("async region"),
             ),

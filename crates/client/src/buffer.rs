@@ -3,16 +3,11 @@ use core::mem::MaybeUninit;
 
 use alloc::vec::Vec;
 
-use bittle::BitsMut;
-use bittle::BitsOwned;
-use protocol::consts;
-use protocol::consts::Direction;
 use protocol::ffi;
 use protocol::flags;
 use protocol::id;
 
 use crate::MixId;
-use crate::PortId;
 use crate::memory::Region;
 
 #[derive(Debug)]
@@ -25,7 +20,6 @@ pub struct Meta {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Data {
-    pub(crate) ty: id::DataType,
     pub(crate) region: Region<[MaybeUninit<u8>]>,
     pub flags: flags::DataFlag,
     pub chunk: Region<ffi::Chunk>,
@@ -36,12 +30,17 @@ impl Data {
     ///
     /// # Safety
     ///
-    /// The caller must ensure that the region is valid.
+    /// The chunk must be readable and the data storage live. The caller must
+    /// hold the PipeWire buffer for reading, with its published bytes initialized
+    /// and no concurrent writer until all derived reads finish.
     pub unsafe fn valid_region(&self) -> Option<Region<[u8]>> {
         unsafe {
-            let chunk = self.chunk.as_ref();
+            if self.region.is_empty() {
+                return None;
+            }
+            let chunk = self.chunk.read();
             let offset = chunk.offset as usize % self.region.len();
-            let size = (chunk.size as usize - offset).min(self.region.len());
+            let size = (chunk.size as usize).min(self.region.len() - offset);
             Some(self.region.slice(offset, size)?.cast_array_unchecked())
         }
     }
@@ -53,7 +52,7 @@ impl Data {
 
     /// Write a complete chunk to the data region.
     pub fn write_chunk(&self, chunk: ffi::Chunk) {
-        /// SAFETY: We assume the chunk region is valid through construction.
+        // SAFETY: We assume the chunk region is valid through construction.
         unsafe {
             self.chunk.write(chunk);
         }
@@ -81,11 +80,6 @@ impl Buffer {
             datas,
             mixes: Cell::new(0),
         }
-    }
-
-    /// Iterate over available mixes.
-    pub(crate) fn mixes(&self) -> impl Iterator<Item = MixId> + '_ {
-        self.mixes.get().into_iter_ones().map(MixId::new)
     }
 
     /// Check if the buffer is free.
@@ -124,10 +118,7 @@ impl Buffer {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Buffers {
-    pub direction: Direction,
-    pub port_id: PortId,
     pub mix_id: MixId,
-    pub flags: u32,
     pub buffers: Vec<Buffer>,
 }
 
@@ -139,5 +130,57 @@ impl Buffers {
         if let Some(buf) = self.buffers.get(buffer_id as usize) {
             buf.clear_mix(mix_id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_region_bounds_peer_chunks() {
+        let mut storage = [MaybeUninit::new(42u8); 8];
+        let mut chunks = [ffi::Chunk {
+            offset: 0,
+            size: 0,
+            stride: 1,
+            flags: flags::ChunkFlags::NONE,
+        }];
+        let region = unsafe { Region::from_slice(0, &mut storage) };
+        let chunk = unsafe { Region::from_slice(0, &mut chunks) }
+            .cast()
+            .unwrap();
+        let mut data = Data {
+            region,
+            flags: flags::DataFlag::NONE,
+            chunk,
+        };
+        for (offset, size, expected_offset, expected_size) in [
+            (0, 8, 0, 8),
+            (3, 2, 3, 2),
+            (3, 8, 3, 5),
+            (11, 2, 3, 2),
+            (7, 0, 7, 0),
+            (u32::MAX, u32::MAX, 7, 1),
+        ] {
+            data.write_chunk(ffi::Chunk {
+                offset,
+                size,
+                stride: 1,
+                flags: flags::ChunkFlags::NONE,
+            });
+            let valid = unsafe { data.valid_region() }.unwrap();
+            assert_eq!(valid.len(), expected_size);
+            assert_eq!(
+                valid.as_ptr(),
+                data.region
+                    .as_ptr()
+                    .cast::<u8>()
+                    .wrapping_add(expected_offset)
+            );
+            assert!(unsafe { valid.as_slice() }.iter().all(|&byte| byte == 42));
+        }
+        data.region = data.region.slice(0, 0).unwrap();
+        assert!(unsafe { data.valid_region() }.is_none());
     }
 }
