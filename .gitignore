@@ -3,7 +3,6 @@
 /.vscode
 *.wav
 /livemix.json
-/Cargo.lock
 /*.db*
 /.claude
 /.codex
