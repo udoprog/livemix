@@ -705,6 +705,27 @@ impl WindowKind {
                     ));
                 }
 
+                if let Some(host) = filter.chain {
+                    let (name, noun) = match host {
+                        ChainHost::Port { id } => (
+                            global.ports().borrow().get(&id).map(|p| p.name.clone()),
+                            "config-noun-port",
+                        ),
+                        ChainHost::Bus { id } => (
+                            global.buses().borrow().get(&id).map(|b| b.name.clone()),
+                            "config-noun-bus",
+                        ),
+                    };
+
+                    let Some(name) = name else {
+                        return removed(l10n, noun);
+                    };
+
+                    return AttrValue::from(
+                        l10n.msg("window-routing-chain", &args([("host", name)])),
+                    );
+                }
+
                 if let Some(bus_id) = filter.from.to_bus().or_else(|| filter.to.to_bus()) {
                     let buses = global.buses().borrow();
 
@@ -3925,18 +3946,21 @@ mod tests {
                 from: RoutingEnd::Port(PortId::new(1)),
                 to: RoutingEnd::Bus(BusId::new(3)),
                 effect: None,
+                chain: None,
                 seed: None,
             }),
             WindowKind::Routing(RoutingFilter {
                 from: RoutingEnd::Device(GlobalId::new(4)),
                 to: RoutingEnd::Port(PortId::new(2)),
                 effect: None,
+                chain: None,
                 seed: None,
             }),
             WindowKind::Routing(RoutingFilter::effect(
                 ChainHost::Bus { id: BusId::new(2) },
                 PluginId::new(21),
             )),
+            WindowKind::Routing(RoutingFilter::chain(ChainHost::Port { id: PortId::new(6) })),
             WindowKind::Plugin(ChainHost::Port { id: PortId::new(7) }, PluginId::new(7)),
             WindowKind::Plugin(ChainHost::Bus { id: BusId::new(8) }, PluginId::new(8)),
         ] {

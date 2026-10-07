@@ -661,3 +661,42 @@ pub async fn an_input_is_keyed_off_an_earlier_effect(
 
     Ok(())
 }
+
+/// **A strip's menu opens the matrix on its own chain alone.** An EQ (one in,
+/// one out) and a compressor (in and key, one out) on `input1`, a reverb (one
+/// in, three outs) on `input2`: only the first two effects' ports stand on the
+/// matrix, two outputs down the side and three inputs across the top.
+#[tracing::instrument(skip_all)]
+pub async fn a_strips_menu_opens_routing_on_its_own_chain(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const CHAIN_CHIP: &str = "[data-test='routing-filter-chain-chip']";
+    const MATRIX: &str = "[data-test='routing-matrix']";
+
+    driver.wait_page("page-mix").await?;
+
+    add_inputs(driver, 2).await?;
+
+    press_effects(driver).await?;
+    add_plugin(driver, EQ).await?;
+    driver.wait_count(slot(EQ).as_str(), 1).await?;
+    add_plugin(driver, COMPRESSOR).await?;
+    driver.wait_count(slot(COMPRESSOR).as_str(), 1).await?;
+    press_effects(driver).await?;
+
+    driver.press_nth(PORT_FX, 1).await?;
+    add_plugin(driver, REVERB).await?;
+    driver.wait_count(slot(REVERB).as_str(), 1).await?;
+    driver.press_nth(PORT_FX, 1).await?;
+
+    driver.strip_menu(STRIP_MENU, 0, "routes-chain").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver.wait_count(ROUTING_EFFECT, 2).await?;
+    driver.wait_count(EFFECT_COLUMN, 3).await?;
+    driver.wait_count(CHAIN_CHIP, 2).await?;
+
+    Ok(())
+}

@@ -107,6 +107,7 @@ pub(crate) struct RoutingFilter {
     pub(crate) from: RoutingEnd,
     pub(crate) to: RoutingEnd,
     pub(crate) effect: Option<(ChainHost, PluginId)>,
+    pub(crate) chain: Option<ChainHost>,
     pub(crate) seed: Option<RoutingKinds>,
 }
 
@@ -678,6 +679,21 @@ impl RoutingFilter {
             effect: Some((host, plugin)),
             ..Self::default()
         }
+    }
+
+    /// Every effect on one strip's chain, both sides of each: the strip-wide
+    /// view of what [`RoutingFilter::effect`] shows for one of them.
+    pub(crate) fn chain(host: ChainHost) -> Self {
+        Self {
+            chain: Some(host),
+            ..Self::default()
+        }
+    }
+
+    /// The chain whose effects alone are drawn, whether one effect or the whole
+    /// chain is what the filter names.
+    pub(crate) fn narrowed_host(self) -> Option<ChainHost> {
+        self.effect.map(|(host, _)| host).or(self.chain)
     }
 
     /// **One of a plugin's own ports, on the axis it stands on**: the strip the

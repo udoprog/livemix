@@ -169,10 +169,19 @@ impl WindowManager {
                 WindowKind::Rules(RulesFilter::Device(node)) => {
                     self.global.graph_nodes().borrow().get(&node).is_none()
                 }
-                WindowKind::Routing(filter) => [filter.from, filter.to]
-                    .into_iter()
-                    .filter_map(RoutingEnd::to_bus)
-                    .any(|bus| buses.get(&bus).is_none()),
+                WindowKind::Routing(filter) => {
+                    let chain_gone = match filter.chain {
+                        Some(ChainHost::Port { id }) => ports.get(&id).is_none(),
+                        Some(ChainHost::Bus { id }) => buses.get(&id).is_none(),
+                        None => false,
+                    };
+
+                    chain_gone
+                        || [filter.from, filter.to]
+                            .into_iter()
+                            .filter_map(RoutingEnd::to_bus)
+                            .any(|bus| buses.get(&bus).is_none())
+                }
                 WindowKind::Surface(surface) => !self.surfaces.exists(surface),
                 WindowKind::Mix(view) => !self.view.exists(view),
                 WindowKind::MixSettings(view) => !self.view.exists(view),

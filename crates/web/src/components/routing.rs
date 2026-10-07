@@ -1195,6 +1195,8 @@ pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) filter_effect: Option<(ChainHost, PluginId)>,
     #[prop_or_default]
+    pub(crate) filter_chain: Option<ChainHost>,
+    #[prop_or_default]
     pub(crate) kinds: RoutingKinds,
     #[prop_or_default]
     pub(crate) onkinds: Callback<RoutingKinds>,
@@ -1233,6 +1235,7 @@ impl Props {
             from: self.filter_from,
             to: self.filter_to,
             effect: self.filter_effect,
+            chain: self.filter_chain,
             seed: None,
         }
     }
@@ -1324,6 +1327,7 @@ impl Component for Routing {
             filter_from,
             filter_to,
             filter_effect,
+            filter_chain,
             kinds,
             onkinds: _,
             open,
@@ -1344,6 +1348,7 @@ impl Component for Routing {
             || *filter_from != old.filter_from
             || *filter_to != old.filter_to
             || *filter_effect != old.filter_effect
+            || *filter_chain != old.filter_chain
             || *kinds != old.kinds
             || *menus != old.menus
     }
@@ -1439,6 +1444,7 @@ impl Component for Routing {
             Msg::Widen(axis) => {
                 let filter = RoutingFilter {
                     effect: None,
+                    chain: None,
                     ..ctx.props().filter()
                 };
 
@@ -1540,6 +1546,8 @@ impl Component for Routing {
             foreign: &foreign,
         };
 
+        let narrowed = props.filter().narrowed_host();
+
         let effects = self
             .effects()
             .into_iter()
@@ -1547,9 +1555,10 @@ impl Component for Routing {
                 props.filter_from.allows_host(effect.host)
                     || props.filter_to.allows_host(effect.host)
             })
-            .filter(|effect| match props.filter_effect {
-                Some((host, id)) => effect.host == host && effect.id == id,
-                None => true,
+            .filter(|effect| match (props.filter_effect, props.filter_chain) {
+                (Some((host, id)), _) => effect.host == host && effect.id == id,
+                (None, Some(host)) => effect.host == host,
+                (None, None) => true,
             })
             .collect::<Vec<_>>();
 
@@ -1661,13 +1670,8 @@ impl Component for Routing {
                 </section>
                 {for effects.iter()
                     .filter(|effect| {
-                        self.showing_effects(ctx, effect.host, RoutingAxis::From, props.filter_effect)
-                            || self.showing_effects(
-                                ctx,
-                                effect.host,
-                                RoutingAxis::To,
-                                props.filter_effect,
-                            )
+                        self.showing_effects(ctx, effect.host, RoutingAxis::From, narrowed)
+                            || self.showing_effects(ctx, effect.host, RoutingAxis::To, narrowed)
                     })
                     .map(|effect| html! {
                         <PluginOutsWatch host={effect.host} plugin={effect.id} />
@@ -1694,6 +1698,7 @@ impl Routing {
         axis: RoutingAxis,
     ) -> Vec<Run> {
         let props = ctx.props();
+        let narrowed = props.filter().narrowed_host();
         let mut runs = Vec::new();
 
         let end = match props.end(axis) {
@@ -1764,8 +1769,8 @@ impl Routing {
                 lines,
                 effects,
                 axis,
-                self.showing_effects(ctx, host, axis, props.filter_effect),
-                self.showing_effects(ctx, host, axis.opposite(), props.filter_effect),
+                self.showing_effects(ctx, host, axis, narrowed),
+                self.showing_effects(ctx, host, axis.opposite(), narrowed),
             )
         };
 
@@ -1781,7 +1786,7 @@ impl Routing {
             let host = ChainHost::Bus { id: bus.id };
 
             let lines = (showing(props.kinds, axis, RoutingKind::Buses)
-                && props.filter_effect.is_none()
+                && narrowed.is_none()
                 && end.allows(RoutingEnd::Bus(bus.id)))
             .then(|| {
                 let mut lines = self.channel_lines(
@@ -1821,8 +1826,8 @@ impl Routing {
                 lines,
                 effects,
                 axis,
-                self.showing_effects(ctx, host, axis, props.filter_effect),
-                self.showing_effects(ctx, host, axis.opposite(), props.filter_effect),
+                self.showing_effects(ctx, host, axis, narrowed),
+                self.showing_effects(ctx, host, axis.opposite(), narrowed),
             ));
         }
 
@@ -2256,9 +2261,9 @@ impl Routing {
         ctx: &Context<Self>,
         host: ChainHost,
         axis: RoutingAxis,
-        only: Option<(ChainHost, PluginId)>,
+        only: Option<ChainHost>,
     ) -> bool {
-        if only.is_some_and(|(narrowed, _)| narrowed == host) {
+        if only == Some(host) {
             let props = ctx.props();
 
             let pinned = |axis: RoutingAxis| {
@@ -3284,7 +3289,17 @@ impl Routing {
             chip(name, style, Some(glyph), "routing-filter-effect-chip")
         });
 
-        let narrowed = narrowed_to.is_some() || narrowed_effect.is_some();
+        let narrowed_chain = self.chain_narrowed(ctx, axis).map(|(name, style)| {
+            chip(
+                name,
+                style,
+                Some("puzzle-piece"),
+                "routing-filter-chain-chip",
+            )
+        });
+
+        let narrowed =
+            narrowed_to.is_some() || narrowed_effect.is_some() || narrowed_chain.is_some();
 
         let clear = narrowed.then(|| {
             html! {
@@ -3338,6 +3353,7 @@ impl Routing {
                 </div>
                 {narrowed_to}
                 {narrowed_effect}
+                {narrowed_chain}
                 {clear}
             </div>
         }
@@ -3383,6 +3399,32 @@ impl Routing {
         }
     }
 
+    /// The strip whose chain this window is narrowed to, on an axis that opens
+    /// its effects, as [`Routing::effect_narrowed`] names one effect.
+    fn chain_narrowed(&self, ctx: &Context<Self>, axis: RoutingAxis) -> Option<(String, Style)> {
+        let props = ctx.props();
+        let host = props
+            .filter_chain
+            .filter(|_| props.filter_effect.is_none())?;
+
+        if !self.showing_effects(ctx, host, axis, Some(host)) {
+            return None;
+        }
+
+        match host {
+            ChainHost::Port { id } => {
+                let ports = self.global.ports().borrow();
+                let port = ports.get(&id)?;
+                Some((port.name.clone(), port.style))
+            }
+            ChainHost::Bus { id } => {
+                let buses = self.global.buses().borrow();
+                let bus = buses.get(&id)?;
+                Some((bus.name.clone(), bus.style))
+            }
+        }
+    }
+
     /// The effect this window is narrowed to, on an axis that opens its ports:
     /// what the effect is called on its own, the glyph its kind is known by, and
     /// the colour of the strip it runs on. An axis the narrowing leaves shut
@@ -3395,7 +3437,7 @@ impl Routing {
         let only = ctx.props().filter_effect?;
         let (host, plugin) = only;
 
-        if !self.showing_effects(ctx, host, axis, Some(only)) {
+        if !self.showing_effects(ctx, host, axis, Some(host)) {
             return None;
         }
 

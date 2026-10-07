@@ -503,6 +503,8 @@ strip-routes-in = Show incoming connections in Routing
 strip-routes-in-name = Links in
 strip-routes-out = Show outgoing connections in Routing
 strip-routes-out-name = Links out
+strip-routes-chain = Show this strip's effects in Routing
+strip-routes-chain-name = Effects
 # The other half of that question, on the row under it: what the port is wired to
 # now, and what it asks to be wired to. A rule outlives the device it names, so
 # the case that most wants this is the one where the patchbay has nothing to
@@ -1820,6 +1822,7 @@ midi-reattach = Assign to
 window-routing-port = Routing: { $direction } { $name }
 window-routing-bus = Routing: { $name }
 window-routing-effect = Routing: { $kind } on { $host }
+window-routing-chain = Routing: effects on { $host }
 window-settings = Settings
 window-config = Edit
 window-config-target = Edit: { $name }

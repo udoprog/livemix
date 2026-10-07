@@ -457,6 +457,7 @@ pub(crate) enum Msg {
     SetMeter(Insertion),
     OpenConfig,
     OpenRoutes(RoutingAxis),
+    OpenChainRoutes,
     ToggleWatch,
     OpenRules,
     OpenRaw,
@@ -1058,6 +1059,7 @@ struct Presses {
     config: Callback<MouseEvent>,
     routes_in: Callback<MouseEvent>,
     routes_out: Callback<MouseEvent>,
+    routes_chain: Callback<MouseEvent>,
     watch: Callback<MouseEvent>,
     rules: Callback<MouseEvent>,
     raw: Callback<MouseEvent>,
@@ -1101,6 +1103,7 @@ impl Presses {
             config: link.callback(|_: MouseEvent| Msg::OpenConfig),
             routes_in: link.callback(|_: MouseEvent| Msg::OpenRoutes(RoutingAxis::To)),
             routes_out: link.callback(|_: MouseEvent| Msg::OpenRoutes(RoutingAxis::From)),
+            routes_chain: link.callback(|_: MouseEvent| Msg::OpenChainRoutes),
             watch: link.callback(|_: MouseEvent| Msg::ToggleWatch),
             rules: link.callback(|_: MouseEvent| Msg::OpenRules),
             raw: link.callback(|_: MouseEvent| Msg::OpenRaw),
@@ -1590,6 +1593,14 @@ impl Component for Strip {
                 self.menu_open = false;
                 true
             }
+            Msg::OpenChainRoutes => {
+                if let Some(host) = target.host() {
+                    self.windows.show_routing(RoutingFilter::chain(host));
+                }
+
+                self.menu_open = false;
+                true
+            }
             Msg::OpenRules => {
                 if let Some(window) = target.rules() {
                     self.windows.show(window);
@@ -2069,6 +2080,17 @@ impl Component for Strip {
 
         let routes_in = wiring(RoutingAxis::To);
         let routes_out = wiring(RoutingAxis::From);
+
+        let routes_chain = target.host().filter(|_| hosts_chain).map(|host| {
+            MenuRow::new(
+                "routes-chain",
+                WindowKind::Routing(RoutingFilter::chain(host)).icon(),
+                self.l10n.text("strip-routes-chain"),
+                self.l10n.text("strip-routes-chain-name"),
+                presses.routes_chain.clone(),
+            )
+            .render()
+        });
 
         let watch = target.watchable(&self.global).map(|watching| {
             let watched = self.watched(watching);
@@ -3044,7 +3066,10 @@ impl Component for Strip {
             .collect::<Vec<_>>();
 
         let strip_menu = self.menu_open.then(|| {
-            let wired = routes_in.is_some() || routes_out.is_some() || rules.is_some();
+            let wired = routes_in.is_some()
+                || routes_out.is_some()
+                || routes_chain.is_some()
+                || rules.is_some();
             let mixers = receives.is_some() || sends.is_some();
 
             let meter_hint = self.l10n.text(if look.meter_effects {
@@ -3068,6 +3093,7 @@ impl Component for Strip {
                         <menu-group>
                             {for routes_in}
                             {for routes_out}
+                            {for routes_chain}
                             {for rules}
                         </menu-group>
                     }

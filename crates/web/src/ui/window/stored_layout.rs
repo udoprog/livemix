@@ -148,6 +148,40 @@ impl StoredEffect {
     }
 }
 
+/// A chain-narrowed routing window's aim, as stored: the strip the chain runs
+/// on.
+#[derive(Debug, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+enum StoredChain {
+    Port { port: String },
+    Bus { bus: String },
+}
+
+impl StoredChain {
+    fn from_host(host: ChainHost) -> Self {
+        match host {
+            ChainHost::Port { id } => Self::Port {
+                port: id.to_string(),
+            },
+            ChainHost::Bus { id } => Self::Bus {
+                bus: id.to_string(),
+            },
+        }
+    }
+
+    /// Dropped where the identifier no longer parses, as [`StoredEffect`] is.
+    fn into_host(self) -> Option<ChainHost> {
+        Some(match self {
+            Self::Port { port } => ChainHost::Port {
+                id: port.parse().ok()?,
+            },
+            Self::Bus { bus } => ChainHost::Bus {
+                id: bus.parse().ok()?,
+            },
+        })
+    }
+}
+
 #[derive(Debug, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 enum StoredWindowKind {
@@ -193,6 +227,8 @@ struct StoredFilter {
     bus: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
     effect: Option<StoredEffect>,
+    #[musli(default, skip_encoding_if = is_default)]
+    chain: Option<StoredChain>,
     #[musli(default)]
     device: Option<String>,
 }
@@ -206,6 +242,7 @@ impl StoredFilter {
             to: token(filter.to),
             bus: None,
             effect: filter.effect.map(StoredEffect::from_target),
+            chain: filter.chain.map(StoredChain::from_host),
             device: None,
         }
     }
@@ -219,6 +256,7 @@ impl StoredFilter {
             to,
             bus,
             effect,
+            chain,
             device,
         } = self;
 
@@ -240,6 +278,7 @@ impl StoredFilter {
             from: end(from),
             to: end(to),
             effect: effect.and_then(StoredEffect::into_target),
+            chain: chain.and_then(StoredChain::into_host),
             seed: None,
         }
     }

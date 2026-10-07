@@ -369,6 +369,7 @@ e2e::harness! {
         an_effects_window_reads_its_outputs_and_links,
         a_link_is_stored_and_comes_back,
         an_input_is_keyed_off_an_earlier_effect,
+        a_strips_menu_opens_routing_on_its_own_chain,
     },
     voice::{
         a_voice_is_chosen_and_renames_its_control,

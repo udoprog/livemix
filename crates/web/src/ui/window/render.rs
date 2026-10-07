@@ -188,6 +188,7 @@ impl WindowManager {
                     filter_from={filter.from}
                     filter_to={filter.to}
                     filter_effect={filter.effect}
+                    filter_chain={filter.chain}
                     kinds={ui.routing_kinds}
                     onkinds={link.callback(move |kinds| Msg::SetRoutingKinds(id, kinds))}
                     open={Rc::new(ui.routing_open.clone())}
