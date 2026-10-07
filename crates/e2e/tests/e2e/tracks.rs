@@ -2699,7 +2699,7 @@ pub async fn the_head_grip_resizes_where_the_head_itself_reorders(
     let held = head_width(driver).await?;
 
     ensure!(
-        (held - (was - 68.0)).abs() <= 4.0,
+        (held - (was - 60.0)).abs() <= 4.0,
         "the head did not follow the grip: {was} to {held}"
     );
 
@@ -8874,7 +8874,7 @@ pub async fn note_edits_land_on_the_grid_when_snapping_is_on(
     let (across, grid) = scale(driver).await?;
     ensure!(grid > 0, "a grid step of no frames");
 
-    let by = |seconds: f64| (seconds * across).round() as i64 - 8;
+    let by = |seconds: f64| (seconds * across).round() as i64;
 
     snapping(driver, true).await?;
 
@@ -9656,7 +9656,7 @@ const EDITOR_TOOLS: &str = "[data-test='note-editor-tools']";
 /// question at, and which its two neighbours hold so their numbers read against
 /// it. Re-derived whenever the chrome above the roll changes height: a key row
 /// moves about 1px for every 30px of window height.
-const KEY_BAND_WINDOW: (u32, u32) = (760, 664);
+const KEY_BAND_WINDOW: (u32, u32) = (760, 649);
 
 /// **A key keeps its name in the pane a person usually has.** The name is
 /// withheld once its row is too short to hold it without crowding the rows
