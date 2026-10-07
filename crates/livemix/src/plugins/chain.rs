@@ -420,16 +420,20 @@ fn hear<'a>(
     let id = source.source_plugin()?;
     let said = &before.iter().find(|slot| slot.id == id && slot.heard)?.said;
 
-    fold(said, source.channels, into, frames)
+    fold(said, source.channels, said.len, into, frames)
 }
 
 /// **What a feed off one declared output of an earlier plugin hears**: the
 /// block that output rendered this cycle, read where it was rendered when the
 /// fold is the natural one and folded through `into` otherwise. Nothing where
 /// the source rendered nothing, which is a source switched out.
+///
+/// A map that is set is read between the source's width and the listener's
+/// `width`, as the routing matrix draws and writes it.
 fn hear_output<'a>(
     rendered: Option<&'a Scratch>,
     source: KeySource,
+    width: usize,
     into: &'a mut Scratch,
     frames: usize,
 ) -> Option<Signal<'a>> {
@@ -447,13 +451,14 @@ fn hear_output<'a>(
         ));
     }
 
-    fold(rendered, source.channels, into, frames)
+    fold(rendered, source.channels, width, into, frames)
 }
 
-/// `said` through `channels`, summed into `into` at its own width.
+/// `said` through `channels`, summed into `into` at `width` channels.
 fn fold<'a>(
     said: &Scratch,
     channels: api::ChannelMap,
+    width: usize,
     into: &'a mut Scratch,
     frames: usize,
 ) -> Option<Signal<'a>> {
@@ -463,16 +468,17 @@ fn fold<'a>(
         return None;
     }
 
-    let delivery = channels.resolve(count, count);
+    let width = width.min(MAX_CHANNELS);
+    let delivery = channels.resolve(count, width);
 
-    into.begin(count, frames);
+    into.begin(width, frames);
 
     for from in 0..count {
         let Some(block) = said.get(from) else {
             continue;
         };
 
-        for to in 0..count {
+        for to in 0..width {
             if !delivery.get(from, to) {
                 continue;
             }
@@ -496,19 +502,20 @@ fn fold<'a>(
 
 /// What one input of a slot reads where the chain is not feeding it: a strip
 /// through the mixer's copies, what leaves an earlier plugin through `into`,
-/// or one output an earlier plugin `rendered`.
+/// or one output an earlier plugin `rendered` folded to the listener's `width`.
 fn resolve<'a>(
     source: Option<KeySource>,
     keys: &'a Keys,
     before: &[Slot],
     rendered: Option<&'a Scratch>,
+    width: usize,
     into: &'a mut Scratch,
     frames: usize,
 ) -> Option<Signal<'a>> {
     let source = source?;
 
     match (source.source_plugin(), source.output) {
-        (Some(..), Some(..)) => hear_output(rendered, source, into, frames),
+        (Some(..), Some(..)) => hear_output(rendered, source, width, into, frames),
         (Some(..), None) => hear(before, source, into, frames),
         (None, _) => keys.signal(source),
     }
@@ -865,7 +872,9 @@ impl Chain {
             let aux = if slot.ports.joined(Direction::Input, dsp::INPUT_KEY) {
                 Aux::default()
             } else {
-                match resolve(key_source, keys, before, key_heard, key_listen, ctx.frames) {
+                match resolve(
+                    key_source, keys, before, key_heard, width, key_listen, ctx.frames,
+                ) {
                     Some(signal) => Aux::keyed(signal),
                     None => Aux::silent(),
                 }
@@ -909,6 +918,7 @@ impl Chain {
                     keys,
                     before,
                     audio_heard,
+                    width,
                     audio_listen,
                     ctx.frames,
                 );
@@ -1356,6 +1366,7 @@ mod off_thread;
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
 
     use api::{ChainHost, ChainPorts, Direction, PluginId, PluginKind, PluginWidth, Value};
 
@@ -1984,5 +1995,145 @@ mod tests {
 
         let rendered = chain.chain_outputs(host).collect::<Vec<_>>();
         assert_eq!(rendered, vec![(host, a, 2)]);
+    }
+
+    /// Renders `channel + 1` on every channel of its first declared output
+    /// beyond the main one, so a listener can tell which channels reached it.
+    struct Tone;
+
+    impl crate::plugins::Plugin for Tone {
+        fn reconfigure(&mut self, _: &BTreeMap<ConfigKey, Value>, _: &Ctx) {}
+
+        fn process(
+            &mut self,
+            _: &mut Blocks<'_>,
+            _: &crate::plugins::Aux<'_>,
+            outs: &mut crate::plugins::Outs<'_>,
+            _: &Ctx,
+            _: &mut crate::plugins::Levels,
+        ) {
+            let Some(out) = outs.get_mut(1) else {
+                return;
+            };
+
+            for channel in 0..out.channels() {
+                if let Some(block) = out.get_mut(channel) {
+                    block.fill((channel + 1) as f32);
+                }
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// The first sample of each channel one of a plugin's inputs received.
+    type Heard = Arc<Mutex<Vec<f32>>>;
+
+    /// Keeps what reached its audio input and its detector.
+    struct Record {
+        audio: Heard,
+        key: Heard,
+    }
+
+    impl crate::plugins::Plugin for Record {
+        fn reconfigure(&mut self, _: &BTreeMap<ConfigKey, Value>, _: &Ctx) {}
+
+        fn process(
+            &mut self,
+            audio: &mut Blocks<'_>,
+            aux: &crate::plugins::Aux<'_>,
+            _: &mut crate::plugins::Outs<'_>,
+            _: &Ctx,
+            _: &mut crate::plugins::Levels,
+        ) {
+            let first = |block: Option<&[f32]>| block.and_then(|b| b.first().copied());
+
+            if let Ok(mut heard) = self.audio.lock() {
+                *heard = (0..audio.channels())
+                    .filter_map(|c| first(audio.get(c)))
+                    .collect();
+            }
+
+            let signal = aux.signal(dsp::INPUT_KEY).unwrap_or_default();
+
+            if let Ok(mut heard) = self.key.lock() {
+                *heard = (0..signal.channels())
+                    .filter_map(|c| first(signal.get(c)))
+                    .collect();
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// **A feed between effects of different widths renders exactly the
+    /// channels the routing matrix draws for it**: the map read between the
+    /// source's width and the listener's, on the audio input and the detector
+    /// alike, written crosspoint by crosspoint as the matrix writes it.
+    #[test]
+    fn a_feed_between_widths_renders_the_drawn_channels() {
+        let (source, listener) = (PluginId::new(1), PluginId::new(2));
+        let feed = 1u8;
+
+        let cases: &[((usize, usize), &[(usize, usize)])] = &[
+            ((1, 2), &[(0, 1)]),
+            ((1, 2), &[(0, 0)]),
+            ((1, 2), &[(0, 0), (0, 1)]),
+            ((2, 1), &[(1, 0)]),
+            ((2, 1), &[(0, 0)]),
+            ((2, 1), &[(0, 0), (1, 0)]),
+        ];
+
+        for &((from, to), ticks) in cases {
+            let map = ticks.iter().fold(api::ChannelMap::NONE, |map, &(f, t)| {
+                map.crossed(Some(f), Some(t), (from, to), true)
+            });
+
+            let drawn = map.resolve(from, to);
+
+            let expected = (0..to)
+                .map(|t| {
+                    (0..from)
+                        .filter(|&f| drawn.get(f, t))
+                        .map(|f| (f + 1) as f32)
+                        .sum::<f32>()
+                })
+                .collect::<Vec<_>>();
+
+            for input in [dsp::INPUT_AUDIO, dsp::INPUT_KEY] {
+                let mut tone = test_slot(source, Box::new(Tone), true, None);
+                tone.width = PluginWidth::fixed(from);
+
+                let (audio, key) = (Heard::default(), Heard::default());
+
+                let mut record = test_slot(
+                    listener,
+                    Box::new(Record {
+                        audio: audio.clone(),
+                        key: key.clone(),
+                    }),
+                    true,
+                    None,
+                );
+
+                record.width = PluginWidth::fixed(to);
+                record.ports = record.ports.join(Direction::Input, input, false);
+                record.keys = vec![api::PluginKey::from_output(input as u8, source, feed, map)];
+
+                run_fed_chain(vec![tone, record]);
+
+                let heard = match input {
+                    dsp::INPUT_AUDIO => audio,
+                    _ => key,
+                };
+
+                let heard = heard.lock().map(|h| h.clone()).unwrap_or_default();
+
+                assert_eq!(
+                    heard, expected,
+                    "{from} into {to}, ticks {ticks:?}, input {input}"
+                );
+            }
+        }
     }
 }
