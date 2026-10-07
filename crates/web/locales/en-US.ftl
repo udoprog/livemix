@@ -2089,6 +2089,8 @@ routing-void-tap = Routing this effect back to its host would create feedback.
 # A bus takes its sources part-way through the cycle, and only the input
 # channels have been read by then.
 routing-void-tap-bus = Only effects on input channels can feed a bus.
+routing-void-feed-back = An effect can only feed one that comes after it in the same chain.
+routing-void-feed-across = An effect can only feed effects in its own chain.
 routing-only-effect = Only this effect
 routing-line-config = Settings
 # On this desk's own port, the rules written on it. On a device, every rule that

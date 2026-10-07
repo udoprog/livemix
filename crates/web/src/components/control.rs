@@ -565,7 +565,8 @@ impl ControlAddressExt for ControlAddress {
                 route:
                     api::RouteAddress::Key { host, .. }
                     | api::RouteAddress::Tap { host, .. }
-                    | api::RouteAddress::Chain { host, .. },
+                    | api::RouteAddress::Chain { host, .. }
+                    | api::RouteAddress::Feed { host, .. },
             } => host,
             _ => return false,
         };
@@ -599,10 +600,12 @@ fn route_ports(route: api::RouteAddress) -> Vec<PortId> {
             ports.extend(target.port());
             ports
         }
-        api::RouteAddress::Chain { host, .. } => match host {
-            ChainHost::Port { id } => vec![id],
-            ChainHost::Bus { .. } => Vec::new(),
-        },
+        api::RouteAddress::Chain { host, .. } | api::RouteAddress::Feed { host, .. } => {
+            match host {
+                ChainHost::Port { id } => vec![id],
+                ChainHost::Bus { .. } => Vec::new(),
+            }
+        }
     }
 }
 
@@ -610,7 +613,9 @@ fn route_ports(route: api::RouteAddress) -> Vec<PortId> {
 fn route_buses(route: api::RouteAddress) -> Vec<BusId> {
     match route {
         api::RouteAddress::Send { bus, .. } | api::RouteAddress::Deliver { bus, .. } => vec![bus],
-        api::RouteAddress::Key { host, .. } | api::RouteAddress::Chain { host, .. } => match host {
+        api::RouteAddress::Key { host, .. }
+        | api::RouteAddress::Chain { host, .. }
+        | api::RouteAddress::Feed { host, .. } => match host {
             ChainHost::Bus { id } => vec![id],
             ChainHost::Port { .. } => Vec::new(),
         },

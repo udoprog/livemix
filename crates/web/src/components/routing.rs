@@ -74,6 +74,17 @@ pub(crate) enum Cell {
         from: Option<usize>,
         to: Option<usize>,
     },
+    /// One output of an earlier effect feeding an input of a later one in the
+    /// same chain.
+    Feed {
+        host: ChainHost,
+        source: PluginId,
+        output: u8,
+        plugin: PluginId,
+        input: u8,
+        from: Option<usize>,
+        to: Option<usize>,
+    },
     Link {
         row: Endpoints,
         port: PortId,
@@ -91,6 +102,7 @@ impl Cell {
             Cell::Key { .. } => "routing-key-cell",
             Cell::Tap { .. } => "routing-tap-cell",
             Cell::Chain { .. } => "routing-chain-cell",
+            Cell::Feed { .. } => "routing-feed-cell",
             Cell::Link { .. } => "routing-link-cell",
         }
     }
@@ -406,6 +418,23 @@ impl Crossing {
                 })
             }
             (End::Out(..), End::Bus(_)) => Self::Void("routing-void-tap-bus"),
+            // Which way round two effects stand in their chain is the chain's to
+            // say, so a backward or self feed is voided where the cell is drawn;
+            // see `Routing::tick`.
+            (End::Out(from_host, ..), End::In(to_host, ..)) if from_host != to_host => {
+                Self::Void("routing-void-feed-across")
+            }
+            (End::Out(host, source, output), End::In(_, plugin, input)) => {
+                Self::Route(Cell::Feed {
+                    host,
+                    source,
+                    output,
+                    plugin,
+                    input,
+                    from: a,
+                    to: b,
+                })
+            }
             _ => Self::Void("routing-void"),
         }
     }
@@ -646,6 +675,43 @@ fn key_delivery(effect: &Effect, input: u8, port: PortId, width: usize) -> Chann
     }
 }
 
+/// What one of an effect's inputs reads from one output of an earlier effect.
+fn feed_delivery(
+    effect: &Effect,
+    input: u8,
+    source: PluginId,
+    output: u8,
+    widths: (usize, usize),
+) -> ChannelMap {
+    match effect
+        .keys
+        .iter()
+        .find(|key| key.input == input && key.plugin == source && key.output == Some(output))
+    {
+        Some(key) => key.channels.resolve(widths.0, widths.1),
+        None => ChannelMap::NONE,
+    }
+}
+
+/// **Whether `source` may feed `plugin` in `host`'s chain**: it runs earlier on
+/// the same side of the fader and declares `output`. See [`api::feed_holds`].
+fn feed_forward(
+    global: &Global,
+    host: ChainHost,
+    source: PluginId,
+    output: u8,
+    plugin: PluginId,
+) -> bool {
+    let plugins = global.plugins().borrow();
+
+    api::feed_holds(
+        plugins.chain(host),
+        plugin,
+        api::KeySource::from_output(source, output, ChannelMap::AUTO),
+        |p| dsp::descriptor(p.kind).outputs.len(),
+    )
+}
+
 /// **A crossing, as an address that can be stored and learned.**
 impl Cell {
     pub(crate) fn address(self) -> api::RouteAddress {
@@ -725,6 +791,23 @@ impl Cell {
                 plugin,
                 side,
                 index,
+                from,
+                to,
+            },
+            Cell::Feed {
+                host,
+                source,
+                output,
+                plugin,
+                input,
+                from,
+                to,
+            } => api::RouteAddress::Feed {
+                host,
+                source,
+                output,
+                plugin,
+                input,
                 from,
                 to,
             },
@@ -867,6 +950,31 @@ fn route_delivery(
                     .channels(side, usize::from(index))
                     .resolve(widths.0, widths.1),
                 false => ChannelMap::NONE,
+            };
+
+            Some((map, widths))
+        }
+        api::RouteAddress::Feed {
+            host,
+            source,
+            output,
+            plugin,
+            input,
+            ..
+        } => {
+            let chain = chain_width(&ports, &buses, host)?;
+
+            let plugins = global.plugins().borrow();
+            let effects = plugins.chain(host);
+            let from = effects.iter().find(|p| p.id == source)?;
+            let effect = effects.iter().find(|p| p.id == plugin)?;
+            let widths = (from.width.resolve(chain), effect.width.resolve(chain));
+
+            let map = match effect.keys.iter().find(|key| {
+                key.input == input && key.plugin == source && key.output == Some(output)
+            }) {
+                Some(key) => key.channels.resolve(widths.0, widths.1),
+                None => ChannelMap::NONE,
             };
 
             Some((map, widths))
@@ -1053,6 +1161,33 @@ pub(crate) fn write_route(
 
             global.set_plugin_chain_crossing(host, plugin, side, index, joined, channels);
         }
+        api::RouteAddress::Feed {
+            host,
+            source,
+            output,
+            plugin,
+            input,
+            ..
+        } => {
+            let channels = if map != ChannelMap::NONE {
+                channels
+            } else if from.is_none() && to.is_none() {
+                ChannelMap::AUTO
+            } else {
+                ChannelMap::NONE.crossed(from, to, widths, true)
+            };
+
+            let key = if channels
+                .resolve(widths.0, widths.1)
+                .is_empty(widths.0, widths.1)
+            {
+                PluginKey::new(input, PortId::EMPTY, Insertion::PostFader, channels)
+            } else {
+                PluginKey::from_output(input, source, output, channels)
+            };
+
+            global.set_plugin_key(host, plugin, key)
+        }
         api::RouteAddress::Link { .. } => {}
     }
 
@@ -1140,6 +1275,33 @@ pub(crate) fn route_label(global: &Global, l10n: &L10n, route: api::RouteAddress
                 Direction::Input => (chain, named),
                 Direction::Output => (named, chain),
             }
+        }
+        api::RouteAddress::Feed {
+            host: h,
+            source,
+            output,
+            plugin,
+            input,
+            ..
+        } => {
+            let plugins = global.plugins().borrow();
+
+            let named = |id: PluginId, side: Direction, index: u8| {
+                plugins
+                    .chain(h)
+                    .iter()
+                    .find(|p| p.id == id)
+                    .and_then(|p| {
+                        let name = p.port_name(side, usize::from(index))?;
+                        Some(format!("{} {name}", p.tag(l10n)))
+                    })
+                    .unwrap_or_else(|| id.to_string())
+            };
+
+            (
+                named(source, Direction::Output, output),
+                named(plugin, Direction::Input, input),
+            )
         }
         api::RouteAddress::Link { row, port: p, .. } => {
             let nodes = global.graph_nodes().borrow();
@@ -2292,7 +2454,20 @@ impl Routing {
         effects: &[Effect],
         graphs: &Graphs<'_>,
     ) -> Html {
-        match Crossing::of(from, to) {
+        let crossing = match Crossing::of(from, to) {
+            Crossing::Route(Cell::Feed {
+                host,
+                source,
+                output,
+                plugin,
+                ..
+            }) if !feed_forward(&self.global, host, source, output, plugin) => {
+                Crossing::Void("routing-void-feed-back")
+            }
+            crossing => crossing,
+        };
+
+        match crossing {
             Crossing::Route(cell @ Cell::Link { row, port, channel }) => {
                 let held = self.linked(graphs, ports, row, port, channel);
 
@@ -2457,6 +2632,20 @@ impl Routing {
                 };
 
                 chain_delivery(effect, side, index, widths)
+            }
+            Cell::Feed {
+                host,
+                source,
+                output,
+                plugin,
+                input,
+                ..
+            } => {
+                let Some(effect) = effect(host, plugin) else {
+                    return false;
+                };
+
+                feed_delivery(effect, input, source, output, widths)
             }
         };
 
@@ -3824,6 +4013,36 @@ mod tests {
 
     fn port(id: u64, side: Direction) -> Line {
         line(End::Port(PortId::new(id)), Some(side))
+    }
+
+    /// **An effect's output crosses a later effect's input as a feed in its own
+    /// chain and nowhere else.** Which of the two runs first is the chain's to
+    /// say and is decided where the cell is drawn, so both ways round are a
+    /// feed here; another chain's effect is void.
+    #[test]
+    fn an_effects_output_feeds_an_input_in_its_own_chain_only() {
+        let host = ChainHost::Port { id: PortId::new(1) };
+        let other = ChainHost::Port { id: PortId::new(2) };
+        let (reverb, compressor) = (PluginId::new(10), PluginId::new(11));
+
+        let wet = line(End::Out(host, reverb, 2), None);
+        let key = line(End::In(host, compressor, 1), None);
+
+        assert!(matches!(
+            why(&wet, &key),
+            Ok(Cell::Feed {
+                source,
+                output: 2,
+                plugin,
+                input: 1,
+                ..
+            }) if source == reverb && plugin == compressor
+        ));
+
+        assert_eq!(
+            why(&wet, &line(End::In(other, compressor, 1), None)),
+            Err("routing-void-feed-across")
+        );
     }
 
     fn device() -> Line {

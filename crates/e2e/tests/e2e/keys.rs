@@ -700,3 +700,99 @@ pub async fn a_strips_menu_opens_routing_on_its_own_chain(
 
     Ok(())
 }
+
+/// **The matrix makes a feed from one effect's output into a later effect's
+/// input, and the effect's own window says so.** A reverb (one in; out, dry and
+/// wet) before a compressor (in and key; out) on `input1`: the reverb's three
+/// outputs against the compressor's two inputs are six feeds on offer, and the
+/// six crossings that would run backward or into the effect itself are inert.
+#[tracing::instrument(skip_all)]
+pub async fn the_matrix_feeds_one_effect_into_a_later_one(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const MATRIX: &str = "[data-test='routing-matrix']";
+    const FEED: &str = "[data-test='routing-feed-cell']";
+    const FEED_OFF: &str = "[data-test='routing-feed-cell'] .link-toggle.off";
+    const FEED_ON: &str = "[data-test='routing-feed-cell'] .link-toggle.on";
+    const BACKWARD: &str = "[data-test='routing-void'][data-why='routing-void-feed-back']";
+    const KEY_ROW: &str = "[data-test='plugin-port-row'][data-side='input'][data-port='1']";
+    const ROUTING_WINDOW: &str = "[data-window^='routing']";
+
+    let listen = format!("{KEY_ROW} [data-test='plugin-key-plugin']");
+
+    driver.wait_page("page-mix").await?;
+
+    add_inputs(driver, 1).await?;
+    press_effects(driver).await?;
+
+    add_plugin(driver, REVERB).await?;
+    driver.wait_count(GAP, 3).await?;
+
+    driver.press_nth(GAP, 1).await?;
+    let compressor = pick(COMPRESSOR);
+    driver.wait_count(&compressor, 1).await?;
+    driver.find_one_by(&compressor).await?.click().await?;
+    driver.wait_count(slot(COMPRESSOR).as_str(), 1).await?;
+    press_effects(driver).await?;
+
+    driver.strip_menu(STRIP_MENU, 0, "routes-chain").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver.wait_count(FEED_OFF, 6).await?;
+    driver.wait_count(BACKWARD, 6).await?;
+    driver
+        .wait_count(format!("{BACKWARD} .link-toggle").as_str(), 0)
+        .await?;
+
+    driver.snapshot("routing-chain-feeds").await?;
+
+    let wet_into_key = driver.find_all(By::Css(FEED)).await?;
+    let control = wet_into_key
+        .get(5)
+        .context("the sixth feed crossing")?
+        .attr("data-control")
+        .await?;
+
+    ensure!(
+        control.contains(":2:") && control.ends_with(":1:*:*"),
+        "the last feed crossing is not wet into key: {control}"
+    );
+
+    driver.press_nth(FEED_OFF, 5).await?;
+    driver.wait_count(FEED_ON, 1).await?;
+
+    driver.set_window_size(340, 900).await?;
+    driver.wait_count(FEED_ON, 1).await?;
+    driver.snapshot("routing-chain-feeds-narrow").await?;
+    driver.set_window_size(1600, 900).await?;
+
+    driver.close_window(ROUTING_WINDOW).await?;
+    driver.wait_count(MATRIX, 0).await?;
+
+    open_plugin(driver, COMPRESSOR).await?;
+    driver.wait_count(EDITOR, 1).await?;
+    driver.wait_count(&listen, 1).await?;
+
+    driver
+        .wait_until(
+            "the key input to read the reverb's wet output",
+            async || {
+                let text = driver
+                    .find_one_by(&listen)
+                    .await?
+                    .prop("textContent")
+                    .await?;
+
+                Ok(text.contains("wet"))
+            },
+        )
+        .await?;
+
+    driver
+        .wait_count(&format!("{KEY_ROW} {PORT_CHAIN}[aria-pressed='false']"), 1)
+        .await?;
+
+    Ok(())
+}

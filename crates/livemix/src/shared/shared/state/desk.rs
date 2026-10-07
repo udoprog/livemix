@@ -400,6 +400,32 @@ impl Ids {
                 }
             }
             ControlAddress::Route {
+                route:
+                    RouteAddress::Feed {
+                        host,
+                        source,
+                        output,
+                        plugin,
+                        input,
+                        from,
+                        to,
+                    },
+            } => {
+                let host = self.host(host, present)?;
+
+                ControlAddress::Route {
+                    route: RouteAddress::Feed {
+                        host,
+                        source: self.plugin(host, source, present)?,
+                        output,
+                        plugin: self.plugin(host, plugin, present)?,
+                        input,
+                        from,
+                        to,
+                    },
+                }
+            }
+            ControlAddress::Route {
                 route: RouteAddress::Link { row, port, channel },
             } => ControlAddress::Route {
                 route: RouteAddress::Link {

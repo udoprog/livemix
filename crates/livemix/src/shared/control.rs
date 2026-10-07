@@ -349,6 +349,25 @@ impl SharedState<'_> {
 
                 self.set_plugin_chain_crossing(host, plugin, side, index, joined, channels)
             }
+            RouteAddress::Feed {
+                host,
+                source,
+                output,
+                plugin,
+                input,
+                ..
+            } => {
+                let key = if channels
+                    .resolve(widths.0, widths.1)
+                    .is_empty(widths.0, widths.1)
+                {
+                    PluginKey::new(input, PortId::EMPTY, Insertion::PostFader, channels)
+                } else {
+                    PluginKey::from_output(input, source, output, channels)
+                };
+
+                self.set_plugin_key(host, plugin, key)
+            }
             RouteAddress::Link { .. } => {}
         }
     }
@@ -417,6 +436,31 @@ impl SharedState<'_> {
                     .iter()
                     .find(|key| key.input == input && key.port == port)
                 {
+                    Some(key) => key.channels.resolve(widths.0, widths.1),
+                    None => ChannelMap::NONE,
+                };
+
+                Some((map, widths))
+            }
+            RouteAddress::Feed {
+                host,
+                source,
+                output,
+                plugin,
+                input,
+                ..
+            } => {
+                let widths = (
+                    self.plugin_width(host, source)?,
+                    self.plugin_width(host, plugin)?,
+                );
+
+                let plugins = self.plugins().lock();
+                let plugin = plugins.get(&host)?.iter().find(|p| p.id == plugin)?;
+
+                let map = match plugin.keys.iter().find(|key| {
+                    key.input == input && key.plugin == source && key.output == Some(output)
+                }) {
                     Some(key) => key.channels.resolve(widths.0, widths.1),
                     None => ChannelMap::NONE,
                 };

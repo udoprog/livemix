@@ -370,6 +370,7 @@ e2e::harness! {
         a_link_is_stored_and_comes_back,
         an_input_is_keyed_off_an_earlier_effect,
         a_strips_menu_opens_routing_on_its_own_chain,
+        the_matrix_feeds_one_effect_into_a_later_one,
     },
     voice::{
         a_voice_is_chosen_and_renames_its_control,

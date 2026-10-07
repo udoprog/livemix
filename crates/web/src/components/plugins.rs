@@ -78,7 +78,7 @@ pub(crate) enum Msg {
     SetSamples(GlobalSamples),
     SetParam(PluginId, &'static ParamDesc, Setting),
     SetKeyTap(PluginId, Insertion),
-    SetKeyPlugin(PluginId, u8, Option<PluginId>),
+    SetKeyPlugin(PluginId, u8, Option<(PluginId, Option<u8>)>),
     SetName(PluginId, String),
     SetWidth(PluginId, api::PluginWidth),
     ToggleChainPort(PluginId, Direction, u8),
@@ -287,7 +287,10 @@ impl Component for Plugins {
                 let current = plugin.key(usize::from(input)).unwrap_or_default();
 
                 let key = match source {
-                    Some(source) => PluginKey::from_plugin(input, source, current.channels),
+                    Some((source, Some(output))) => {
+                        PluginKey::from_output(input, source, output, current.channels)
+                    }
+                    Some((source, None)) => PluginKey::from_plugin(input, source, current.channels),
                     None if current.source_plugin().is_some() => PluginKey::default(),
                     None => return false,
                 };
@@ -1140,10 +1143,11 @@ impl Plugins {
 
     /// **Which earlier effect in this chain one of the plugin's inputs listens
     /// to.** Only the effects that run before it on the same side of the fader
-    /// are offered, named as the chain names them; choosing one takes the input
-    /// off the chain, and choosing none puts it back. Offered on an audio input
-    /// only, and only where there is an earlier effect to choose or a choice
-    /// already standing.
+    /// are offered, named as the chain names them: what leaves each, and each
+    /// of its outputs by name where it declares more than one. Choosing one
+    /// takes the input off the chain, and choosing none puts it back. Offered on
+    /// an audio input only, and only where there is an earlier effect to choose
+    /// or a choice already standing.
     fn key_plugin_select(&self, ctx: &Context<Self>, plugin: &Plugin, input: u8) -> Option<Html> {
         let host = ctx.props().host;
         let id = plugin.id;
@@ -1160,13 +1164,34 @@ impl Plugins {
 
         let current = plugin
             .key(usize::from(input))
-            .and_then(|key| key.source_plugin());
+            .and_then(|key| Some((key.source_plugin()?, key.output)));
+
+        let output_label = |other: &Plugin, output: u8| {
+            let name = other
+                .port_name(Direction::Output, usize::from(output))
+                .unwrap_or_default();
+
+            AttrValue::from(format!("{} {name}", other.tag(&self.l10n)))
+        };
 
         let earlier = chain
             .iter()
             .filter(|other| api::key_standing(chain, id, other.id) == api::KeyStanding::Earlier)
-            .map(|other| {
-                Choice::new(Some(other.id), other.tag(&self.l10n)).key(other.id.to_string())
+            .flat_map(|other| {
+                let leaves = Choice::new(Some((other.id, None)), other.tag(&self.l10n))
+                    .key(other.id.to_string());
+
+                let outputs = other.outputs().len();
+
+                let named = (0..outputs)
+                    .filter(move |_| outputs > 1)
+                    .map(move |output| output as u8)
+                    .map(|output| {
+                        Choice::new(Some((other.id, Some(output))), output_label(other, output))
+                            .key(format!("{}:{output}", other.id))
+                    });
+
+                core::iter::once(leaves).chain(named)
             })
             .collect::<Vec<_>>();
 
@@ -1179,17 +1204,20 @@ impl Plugins {
                 .chain(earlier)
                 .collect::<Vec<_>>();
 
-        let current_label = current.map(|source| {
+        let current_label = current.map(|(source, output)| {
             chain.iter().find(|other| other.id == source).map_or_else(
                 || self.l10n.text("fx-key-plugin-gone"),
-                |other| other.tag(&self.l10n),
+                |other| match output {
+                    Some(output) => output_label(other, output),
+                    None => other.tag(&self.l10n),
+                },
             )
         });
 
         let link = ctx.link();
 
         Some(html! {
-            <Select<Option<PluginId>>
+            <Select<Option<(PluginId, Option<u8>)>>
                 {current}
                 {options}
                 {current_label}

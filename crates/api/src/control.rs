@@ -401,6 +401,18 @@ pub enum RouteAddress {
         from: Option<usize>,
         to: Option<usize>,
     },
+    /// One declared output of an earlier plugin feeding an input of a later
+    /// one in the same chain: `source` and `output` on the way out, `plugin`
+    /// and `input` on the way in.
+    Feed {
+        host: ChainHost,
+        source: PluginId,
+        output: u8,
+        plugin: PluginId,
+        input: u8,
+        from: Option<usize>,
+        to: Option<usize>,
+    },
     Link {
         row: Endpoints,
         port: PortId,
@@ -418,7 +430,8 @@ impl RouteAddress {
             | RouteAddress::Direct { from, to, .. }
             | RouteAddress::Key { from, to, .. }
             | RouteAddress::Tap { from, to, .. }
-            | RouteAddress::Chain { from, to, .. } => (from, to),
+            | RouteAddress::Chain { from, to, .. }
+            | RouteAddress::Feed { from, to, .. } => (from, to),
             RouteAddress::Link { channel, .. } => (None, channel.map(|c| c as usize)),
         }
     }
@@ -503,6 +516,21 @@ impl fmt::Display for RouteAddress {
                 "tap:{}:{plugin}:{output}:{}:{}:{}",
                 host_of(host),
                 target_of(target),
+                channel_of(from),
+                channel_of(to)
+            ),
+            RouteAddress::Feed {
+                host,
+                source,
+                output,
+                plugin,
+                input,
+                from,
+                to,
+            } => write!(
+                f,
+                "feed:{}:{source}:{output}:{plugin}:{input}:{}:{}",
+                host_of(host),
                 channel_of(from),
                 channel_of(to)
             ),
@@ -605,6 +633,22 @@ impl FromStr for RouteAddress {
                     plugin: PluginId::new(id(plugin).ok_or(ParseControlError)?),
                     output: output.parse().map_err(|_| ParseControlError)?,
                     target: target_from(&format!("{to_kind}:{to_id}"))?,
+                    from: channel_from(from)?,
+                    to: channel_from(to)?,
+                }
+            }
+            "feed" => {
+                let [_, kind, host, source, output, plugin, input, from, to] = parts.as_slice()
+                else {
+                    return Err(ParseControlError);
+                };
+
+                RouteAddress::Feed {
+                    host: host_from(&format!("{kind}:{host}"))?,
+                    source: PluginId::new(id(source).ok_or(ParseControlError)?),
+                    output: output.parse().map_err(|_| ParseControlError)?,
+                    plugin: PluginId::new(id(plugin).ok_or(ParseControlError)?),
+                    input: input.parse().map_err(|_| ParseControlError)?,
                     from: channel_from(from)?,
                     to: channel_from(to)?,
                 }
@@ -979,6 +1023,17 @@ mod tests {
                     target: TapTarget::Bus { id: BusId::new(5) },
                     from: None,
                     to: Some(0),
+                },
+            },
+            ControlAddress::Route {
+                route: RouteAddress::Feed {
+                    host: ChainHost::Bus { id: BusId::new(4) },
+                    source: PluginId::new(6),
+                    output: 2,
+                    plugin: PluginId::new(7),
+                    input: 1,
+                    from: Some(1),
+                    to: None,
                 },
             },
             ControlAddress::Route {
