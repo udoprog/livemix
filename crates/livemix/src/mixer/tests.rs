@@ -1559,6 +1559,75 @@ fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
     assert!(with_key > 0.0, "the programme was silenced outright");
 }
 
+/// **A strip key into an effect of another width renders exactly the channels
+/// the routing matrix draws for it**: the map read between the strip's width
+/// and the effect's, written crosspoint by crosspoint as the matrix writes it.
+/// An equalizer with no bands hands on what reaches its main input, so the
+/// strip carries what the key delivered.
+#[test]
+fn a_strip_key_between_widths_renders_the_drawn_channels() {
+    use std::collections::BTreeMap;
+
+    use api::{PluginKey, PluginKind};
+
+    let kind = |width: usize| match width {
+        1 => Kind::Mono,
+        _ => Kind::Stereo,
+    };
+
+    let cases: &[((usize, usize), &[(usize, usize)])] = &[
+        ((1, 2), &[(0, 1)]),
+        ((1, 2), &[(0, 0)]),
+        ((1, 2), &[(0, 0), (0, 1)]),
+        ((2, 1), &[(1, 0)]),
+        ((2, 1), &[(0, 0)]),
+        ((2, 1), &[(0, 0), (1, 0)]),
+    ];
+
+    for &((from, to), ticks) in cases {
+        let map = ticks.iter().fold(ChannelMap::NONE, |map, &(f, t)| {
+            map.crossed(Some(f), Some(t), (from, to), true)
+        });
+
+        let drawn = map.resolve(from, to);
+
+        let mut rig = Rig::builder()
+            .duration(64)
+            .input(kind(to))
+            .input(kind(from))
+            .output(kind(to))
+            .direct(0, 0)
+            .build();
+
+        let source = rig.input_id(1);
+        let key = PluginKey::new(dsp::INPUT_AUDIO as u8, source, Insertion::PreFader, map);
+
+        rig.attach_builtin(Target::Input(0), PluginKind::Eq, BTreeMap::new(), vec![key]);
+
+        rig.feed(0, &[0.0; 64]);
+
+        for channel in 0..from {
+            rig.feed_channel(1, channel, &[(channel + 1) as f32 * 0.1; 64]);
+        }
+
+        settle(&mut rig);
+
+        for t in 0..to {
+            let expected = (0..from)
+                .filter(|&f| drawn.get(f, t))
+                .map(|f| (f + 1) as f32 * 0.1)
+                .sum::<f32>();
+
+            let heard = rig.published(0, t).last().copied().unwrap_or_default();
+
+            assert!(
+                (heard - expected).abs() < 1e-6,
+                "{from} into {to}, ticks {ticks:?}, channel {t}: heard {heard}, drawn {expected}"
+            );
+        }
+    }
+}
+
 /// **A compressor fed a reverb's wet output on its detector ducks on it.** The
 /// reverb stands first and hands the chain back untouched, so the programme
 /// reaching the compressor is the same either way; only what its key hears

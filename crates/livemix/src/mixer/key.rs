@@ -3,7 +3,6 @@
 use api::{KeySource, MAX_CHANNELS};
 
 use crate::audio_math as math;
-use crate::plugins::Signal;
 
 use super::buffers::Scratch;
 use super::port::InputPort;
@@ -41,7 +40,8 @@ impl Keys {
         }
     }
 
-    /// Resolve every link into a copy of what it names.
+    /// Copy what every link names, channel for channel. A link's map is read
+    /// where it is heard, against the width of the plugin hearing it.
     pub(crate) fn capture(&mut self, inputs: &[InputPort], duration: usize) {
         for (index, link) in self.wanted.iter().enumerate() {
             let Some(scratch) = self.scratch.get_mut(index) else {
@@ -54,45 +54,33 @@ impl Keys {
             };
 
             let count = source.audio_channels().min(MAX_CHANNELS);
-            let delivery = link.channels.resolve(count, count);
 
             let (start, end) = source.source_ramp(link.insertion);
 
             scratch.begin(count, duration);
 
-            for from in 0..count {
-                let Some(block) = source.source_block(link.insertion, from) else {
+            for channel in 0..count {
+                let (Some(block), Some(out)) = (
+                    source.source_block(link.insertion, channel),
+                    scratch.channels.get_mut(channel),
+                ) else {
                     continue;
                 };
 
-                for to in 0..count {
-                    if !delivery.get(from, to) {
-                        continue;
-                    }
-
-                    let Some(out) = scratch.channels.get_mut(to) else {
-                        continue;
-                    };
-
-                    let len = out.len().min(block.len());
-                    math::add_ramp(&mut out[..len], &block[..len], start, end);
-                }
+                let len = out.len().min(block.len());
+                math::add_ramp(&mut out[..len], &block[..len], start, end);
             }
         }
     }
 
     /// The most recent copy of one link, for a detector to read.
     #[inline]
-    pub(crate) fn signal(&self, link: KeySource) -> Option<Signal<'_>> {
+    pub(crate) fn captured(&self, link: KeySource) -> Option<&Scratch> {
         if link.port.is_empty() {
             return None;
         }
 
         let index = self.wanted.iter().position(|l| *l == link)?;
-        let scratch = self.scratch.get(index)?;
-
-        Some(Signal::new(
-            scratch.channels[..scratch.len].iter().map(|c| c.as_slice()),
-        ))
+        self.scratch.get(index)
     }
 }

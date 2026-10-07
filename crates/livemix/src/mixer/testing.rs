@@ -1618,6 +1618,17 @@ impl Rig {
         }
     }
 
+    /// The id an input port is known by, as a key off it names it.
+    pub fn input_id(&self, index: usize) -> ApiPortId {
+        self.mixer.inputs[self.inputs[index].slot].id
+    }
+
+    /// Feed one audio channel of an input port a block of its own.
+    pub fn feed_channel(&mut self, index: usize, channel: usize, samples: &[f32]) {
+        let port = self.input_port(index, channel);
+        self.transport.feed(port, 0, samples);
+    }
+
     /// Feed one input port's first channel a run of MIDI messages.
     pub fn feed_midi(&mut self, index: usize, events: &[(u32, &[u8])]) {
         let channel = self.mixer.inputs[self.inputs[index].slot].audio_channels();

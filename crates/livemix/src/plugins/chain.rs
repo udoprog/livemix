@@ -423,14 +423,14 @@ fn hear<'a>(
     fold(said, source.channels, said.len, into, frames)
 }
 
-/// **What a feed off one declared output of an earlier plugin hears**: the
-/// block that output rendered this cycle, read where it was rendered when the
-/// fold is the natural one and folded through `into` otherwise. Nothing where
-/// the source rendered nothing, which is a source switched out.
+/// **What an input hears of a block made for it elsewhere this cycle**: one
+/// declared output of an earlier plugin, or a strip's key copy. Read where it
+/// was made when the fold is the natural one and folded through `into`
+/// otherwise. Nothing where nothing was made, which is a source switched out.
 ///
 /// A map that is set is read between the source's width and the listener's
 /// `width`, as the routing matrix draws and writes it.
-fn hear_output<'a>(
+fn hear_block<'a>(
     rendered: Option<&'a Scratch>,
     source: KeySource,
     width: usize,
@@ -501,8 +501,9 @@ fn fold<'a>(
 }
 
 /// What one input of a slot reads where the chain is not feeding it: a strip
-/// through the mixer's copies, what leaves an earlier plugin through `into`,
-/// or one output an earlier plugin `rendered` folded to the listener's `width`.
+/// through the mixer's copies or one output an earlier plugin `rendered`, each
+/// folded to the listener's `width`, or what leaves an earlier plugin through
+/// `into`.
 fn resolve<'a>(
     source: Option<KeySource>,
     keys: &'a Keys,
@@ -515,9 +516,9 @@ fn resolve<'a>(
     let source = source?;
 
     match (source.source_plugin(), source.output) {
-        (Some(..), Some(..)) => hear_output(rendered, source, width, into, frames),
+        (Some(..), Some(..)) => hear_block(rendered, source, width, into, frames),
         (Some(..), None) => hear(before, source, into, frames),
-        (None, _) => keys.signal(source),
+        (None, _) => hear_block(keys.captured(source), source, width, into, frames),
     }
 }
 
@@ -534,8 +535,9 @@ pub(crate) struct Chain {
     active: bool,
     metered: bool,
     meters: ChainMeters,
-    /// Where a key off an earlier plugin is folded for the slot reading it, one
-    /// for the detector and one for a main input taken off the chain.
+    /// Where a key off an earlier plugin, or one with a map of its own, is
+    /// folded for the slot reading it, one for the detector and one for a main
+    /// input taken off the chain.
     listen: [Scratch; 2],
 }
 
@@ -1158,7 +1160,10 @@ impl Chain {
                 slot.said.reserve_limit();
             }
 
-            listening |= slot.keys.iter().any(|key| key.source_plugin().is_some());
+            listening |= slot
+                .keys
+                .iter()
+                .any(|key| key.source_plugin().is_some() || !key.channels.is_auto());
         }
 
         if listening {
