@@ -92,6 +92,27 @@ impl Noise {
     }
 }
 
+/// `sin(phase * TAU)` for a phase in `[0, 1)`, within about -130 dB of exact.
+///
+/// The phase is folded onto a quarter turn and an odd minimax polynomial fitted
+/// over it is evaluated there, which avoids a libm call per sample.
+#[inline]
+fn sine(phase: f32) -> f32 {
+    const C: [f32; 5] = [
+        1.5707963,
+        -0.6459634,
+        0.07968848,
+        -0.004672229,
+        0.00015082095,
+    ];
+
+    let half = 0.5 - phase;
+    let quarter = 1.0 - (4.0 * half.abs() - 1.0).abs();
+    let q2 = quarter * quarter;
+    let poly = (((C[4] * q2 + C[3]) * q2 + C[2]) * q2 + C[1]) * q2 + C[0];
+    (poly * quarter).copysign(half)
+}
+
 /// The polynomial correction that band-limits a discontinuity.
 #[inline]
 fn poly_blep(mut t: f32, increment: f32) -> f32 {
@@ -140,7 +161,7 @@ impl Generator {
         let phase = self.phase;
 
         let out = match self.config.waveform {
-            param::SINE => (phase * core::f32::consts::TAU).sin(),
+            param::SINE => sine(phase),
             param::TRIANGLE => 4.0 * (phase - (phase + 0.5).floor()).abs() - 1.0,
             param::SAW => {
                 let naive = 2.0 * phase - 1.0;
@@ -426,6 +447,25 @@ mod tests {
 
         let peak = out[0].iter().fold(0.0f32, |a, b| a.max(b.abs()));
         assert!((peak - 1.0).abs() < 0.01, "unity sine peaked at {peak}");
+    }
+
+    #[test]
+    fn the_sine_stays_within_minus_120_db_of_exact_over_a_whole_turn() {
+        const STEPS: u32 = 1 << 20;
+
+        let mut worst = 0.0f64;
+
+        for step in 0..STEPS {
+            let phase = step as f32 / STEPS as f32;
+            let exact = (phase as f64 * core::f64::consts::TAU).sin();
+            worst = worst.max((super::sine(phase) as f64 - exact).abs());
+        }
+
+        assert!(
+            worst < 1e-6,
+            "the sine strayed {:.1} dB from exact",
+            20.0 * worst.log10()
+        );
     }
 
     #[test]
