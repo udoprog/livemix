@@ -59,14 +59,7 @@ impl Dsp {
     }
 
     fn stage(mut self, kind: PluginKind, settings: &[(&str, Value)], keyed: bool) -> Self {
-        let mut stored: BTreeMap<ConfigKey, Value> = dsp::descriptor(kind)
-            .params
-            .iter()
-            .filter_map(|param| Some((param.key.parse().ok()?, param.encoded_default())))
-            .collect();
-
-        stored.extend(crate::mixer::testing::values(settings));
-
+        let stored = stored(kind, settings);
         let mut plugin = instantiate(kind);
         plugin.reconfigure(&stored, &self.ctx);
         self.stages.push(Stage {
@@ -149,6 +142,44 @@ impl Dsp {
     /// The last block processed, one channel of it.
     pub fn output(&self, channel: usize) -> &[f32] {
         self.audio.get(channel).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// Every descriptor field at its default, overridden by `settings`, as a desk
+/// stores them.
+fn stored(kind: PluginKind, settings: &[(&str, Value)]) -> BTreeMap<ConfigKey, Value> {
+    let mut stored: BTreeMap<ConfigKey, Value> = dsp::descriptor(kind)
+        .params
+        .iter()
+        .filter_map(|param| Some((param.key.parse().ok()?, param.encoded_default())))
+        .collect();
+
+    stored.extend(crate::mixer::testing::values(settings));
+    stored
+}
+
+/// **A builtin as a new chain slot leaves it**: instantiated, then configured
+/// once, which is what adding a plugin costs the thread that adopts the chain
+/// and runs its next cycle. Dropping one is what removing a plugin costs it.
+pub struct Instance {
+    plugin: Box<dyn Plugin>,
+}
+
+impl Instance {
+    pub fn new(kind: PluginKind, rate: u32, frames: usize, settings: &[(&str, Value)]) -> Self {
+        let ctx = Ctx {
+            rate: rate as f32,
+            frames,
+        };
+
+        let mut plugin = instantiate(kind);
+        plugin.reconfigure(&stored(kind, settings), &ctx);
+        Self { plugin }
+    }
+
+    /// Forget all signal state, as re-enabling a bypassed slot does.
+    pub fn reset(&mut self) {
+        self.plugin.reset();
     }
 }
 

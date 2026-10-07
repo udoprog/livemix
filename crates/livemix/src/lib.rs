@@ -23,7 +23,7 @@ mod panic_ban;
 pub mod bench {
     pub use crate::mixer::testing::{Availability, Builder, Rig, Target};
     pub use crate::plugins::WARM_UNSELECTED;
-    pub use crate::plugins::bench::Dsp;
+    pub use crate::plugins::bench::{Dsp, Instance};
 }
 
 mod plugins;

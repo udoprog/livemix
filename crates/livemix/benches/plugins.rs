@@ -8,13 +8,16 @@
 //! block, so divan's throughput inverts to nanoseconds per frame-channel and
 //! periods compare directly.
 //!
+//! Adding, removing, re-enabling and reconfiguring a plugin are priced too, per builtin,
+//! since all three happen on the thread that runs the cycle.
+//!
 //! Narrow a run by module: `cargo bench -p livemix --features bench --bench
 //! plugins -- reverb`.
 
 use api::{PluginKind, Value};
 use divan::Bencher;
 use divan::counter::ItemsCount;
-use livemix::bench::Dsp;
+use livemix::bench::{Dsp, Instance};
 
 fn main() {
     divan::main();
@@ -320,24 +323,119 @@ plugin!(pitch, PluginKind::Pitch,
     "frequency" => vec![whole("mode", 2), real("shift", 110.0)],
 );
 
+/// Every builtin by name, for the arms that take one of each.
+const KINDS: [&str; 11] = [
+    "eq",
+    "compressor",
+    "expander",
+    "reverb",
+    "generator",
+    "limiter",
+    "align",
+    "delay",
+    "voice",
+    "pitch",
+    "synth",
+];
+
+/// A builtin by name, at the settings that store the most where those differ
+/// from its defaults.
+fn kind(name: &str) -> (PluginKind, Vec<(&'static str, Value)>) {
+    match name {
+        "eq" => (PluginKind::Eq, bells(16, Some(3))),
+        "compressor" => (PluginKind::Compressor, Vec::new()),
+        "expander" => (PluginKind::Expander, Vec::new()),
+        "reverb" => (PluginKind::Reverb, Vec::new()),
+        "generator" => (PluginKind::Generator, Vec::new()),
+        "limiter" => (PluginKind::Limiter, Vec::new()),
+        "align" => (PluginKind::Align, Vec::new()),
+        "delay" => (PluginKind::Delay, Vec::new()),
+        "voice" => (PluginKind::Voice, Vec::new()),
+        "pitch" => (PluginKind::Pitch, Vec::new()),
+        _ => (PluginKind::Synth, Vec::new()),
+    }
+}
+
 /// What reconfiguring each builtin costs, at the settings that store the most:
 /// one setting change on the desk is one of these on the audio thread.
 mod reconfigure {
     use super::*;
 
-    #[divan::bench(sample_count = SAMPLES, args = ["eq", "compressor", "reverb", "synth", "voice"])]
+    #[divan::bench(sample_count = SAMPLES, args = KINDS)]
     fn reconfigure(bencher: Bencher, name: &str) {
-        let (kind, settings) = match name {
-            "eq" => (PluginKind::Eq, bells(16, Some(3))),
-            "compressor" => (PluginKind::Compressor, Vec::new()),
-            "reverb" => (PluginKind::Reverb, Vec::new()),
-            "synth" => (PluginKind::Synth, Vec::new()),
-            _ => (PluginKind::Voice, Vec::new()),
-        };
-
+        let (kind, settings) = kind(name);
         let mut dsp = Dsp::new(RATE, 128, 2).plugin(kind, &settings);
 
         bencher.bench_local(|| dsp.reconfigure());
+    }
+}
+
+/// What adding each builtin to a chain costs: its instantiation, with every
+/// buffer it will ever need, and its first configuration. Pages a large buffer
+/// has not yet touched fault in later, inside the cycles that first write them,
+/// and are not counted here.
+mod instantiate {
+    use super::*;
+
+    #[divan::bench(sample_count = SAMPLES, args = KINDS)]
+    fn instantiate(bencher: Bencher, name: &str) {
+        let (kind, settings) = kind(name);
+
+        bencher.bench_local(|| Instance::new(kind, RATE, 64, &settings));
+    }
+}
+
+/// What removing each builtin from a chain costs: dropping it, buffers and all.
+/// Fresh has never written its buffers; used has written every page of them, as
+/// one that has run long enough to lap its delay lines has.
+mod drop {
+    use super::*;
+
+    #[divan::bench(sample_count = SAMPLES, args = KINDS)]
+    fn fresh(bencher: Bencher, name: &str) {
+        let (kind, settings) = kind(name);
+
+        bencher
+            .with_inputs(|| Instance::new(kind, RATE, 64, &settings))
+            .bench_local_values(core::mem::drop);
+    }
+
+    #[divan::bench(sample_count = SAMPLES, args = KINDS)]
+    fn used(bencher: Bencher, name: &str) {
+        let (kind, settings) = kind(name);
+
+        bencher
+            .with_inputs(|| {
+                let mut instance = Instance::new(kind, RATE, 64, &settings);
+                instance.reset();
+                instance
+            })
+            .bench_local_values(core::mem::drop);
+    }
+}
+
+/// What re-enabling each bypassed builtin costs: a reset, which clears every
+/// buffer it holds. Cold is its first, on an instance whose pages have never
+/// been written; warm is any after that.
+mod reset {
+    use super::*;
+
+    #[divan::bench(sample_count = SAMPLES, args = KINDS)]
+    fn cold(bencher: Bencher, name: &str) {
+        let (kind, settings) = kind(name);
+
+        bencher
+            .with_inputs(|| Instance::new(kind, RATE, 64, &settings))
+            .bench_local_refs(Instance::reset);
+    }
+
+    #[divan::bench(sample_count = SAMPLES, args = KINDS)]
+    fn warm(bencher: Bencher, name: &str) {
+        let (kind, settings) = kind(name);
+        let mut instance = Instance::new(kind, RATE, 64, &settings);
+        instance.reset();
+
+        bencher.bench_local(|| instance.reset());
     }
 }
 
