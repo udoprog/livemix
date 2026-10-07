@@ -23,6 +23,7 @@ pub(crate) fn plugin_icon(kind: PluginKind) -> &'static str {
         PluginKind::Saturation => "fire",
         PluginKind::StereoWidth => "arrows-pointing-out",
         PluginKind::Transient => "bolt",
+        PluginKind::DeEsser => "scissors",
         PluginKind::Voice => "microphone",
         PluginKind::Pitch => "arrows-up-down",
         PluginKind::Synth => "musical-note",

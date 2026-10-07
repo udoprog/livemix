@@ -264,3 +264,49 @@ pub async fn a_transient_shapers_amounts_come_back(
 
     Ok(())
 }
+
+/// **A de-esser's band, threshold and listen switch are set from its window**
+/// and are what the desk holds after a reload. It draws its curve like the
+/// other dynamics.
+#[tracing::instrument(skip_all)]
+pub async fn a_de_essers_band_and_threshold_come_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const DE_ESSER: &str = "builtin:de-esser";
+    const PLOT: &str = "[data-test='plugin-editor'] .transfer-plot";
+    const LISTEN_ON: &str =
+        ".plugin-param[data-control$='/listen'] [data-test='listen'][aria-pressed='true']";
+
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    add_effect(driver, DE_ESSER).await?;
+
+    driver.wait_count(PLOT, 1).await?;
+    driver.wait_texts(&reading("freq"), ["6.00 kHz"]).await?;
+
+    type_value(driver, "freq", "7.5 kHz", "7.50 kHz").await?;
+    type_value(driver, "threshold", "-24", "-24.0 dB").await?;
+    pick(driver, "band", "Whole signal").await?;
+
+    driver
+        .find_one_by(&format!("{} [data-test='listen']", row("listen")))
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(LISTEN_ON, 1).await?;
+
+    driver.snapshot("plugin-de-esser").await?;
+
+    reload_effect(driver, DE_ESSER).await?;
+
+    driver.wait_texts(&reading("freq"), ["7.50 kHz"]).await?;
+    driver
+        .wait_texts(&reading("threshold"), ["-24.0 dB"])
+        .await?;
+    driver.wait_texts(&choice("band"), ["Whole signal"]).await?;
+    driver.wait_count(LISTEN_ON, 1).await?;
+
+    Ok(())
+}

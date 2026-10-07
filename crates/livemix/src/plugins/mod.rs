@@ -6,6 +6,7 @@ pub(crate) mod bench;
 mod chain;
 mod chorus;
 mod compressor;
+mod de_esser;
 mod delay;
 pub(crate) mod delay_line;
 mod dynamics;
@@ -711,6 +712,7 @@ pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
         PluginKind::Saturation => Box::new(saturation::Saturation::default()),
         PluginKind::StereoWidth => Box::new(stereo_width::StereoWidth::default()),
         PluginKind::Transient => Box::new(transient::Transient::default()),
+        PluginKind::DeEsser => Box::new(de_esser::DeEsser::default()),
         PluginKind::Voice => Box::new(voice::Voice::default()),
         PluginKind::Pitch => Box::new(pitch::Pitch::default()),
         PluginKind::Synth => Box::new(synth::Synth::default()),

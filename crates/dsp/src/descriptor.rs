@@ -531,6 +531,7 @@ pub fn descriptor(kind: PluginKind) -> &'static PluginDescriptor {
         PluginKind::Saturation => &SATURATION,
         PluginKind::StereoWidth => &STEREO_WIDTH,
         PluginKind::Transient => &TRANSIENT,
+        PluginKind::DeEsser => &DE_ESSER,
         PluginKind::Voice => &VOICE,
         PluginKind::Pitch => &PITCH,
         PluginKind::Synth => &SYNTH,
@@ -1751,14 +1752,86 @@ static TRANSIENT: PluginDescriptor = PluginDescriptor {
     stereo_only: false,
 };
 
+/// Parameter indices and layout for the de-esser.
+pub mod de_esser {
+    /// What the reduction is applied to: the band the detector listens to, or
+    /// all of the signal.
+    pub static BANDS: &[&str] = &["Sibilance only", "Whole signal"];
+
+    pub const SPLIT: usize = 0;
+    pub const WIDE: usize = 1;
+
+    /// How steeply sibilance over the threshold is pulled down.
+    pub const RATIO: f32 = 4.0;
+
+    /// The most the reduction reaches.
+    pub const MAX_RANGE_DB: f32 = 24.0;
+
+    /// How fast the reduction comes in and lets go, in milliseconds.
+    pub const ATTACK_MS: f32 = 1.0;
+    pub const RELEASE_MS: f32 = 60.0;
+
+    pub const FREQ: usize = 0;
+    pub const Q: usize = 1;
+    pub const THRESHOLD: usize = 2;
+    pub const RANGE: usize = 3;
+    pub const BAND: usize = 4;
+    pub const LISTEN: usize = 5;
+
+    pub const PARAMS: usize = 6;
+
+    /// **The reduction, in decibels and never above zero**, for a detector
+    /// reading `level` decibels: [`RATIO`] above the threshold, and never
+    /// deeper than `range`.
+    #[inline]
+    pub fn reduction_db(level: f32, threshold: f32, range: f32) -> f32 {
+        let over = (level - threshold).max(0.0) * (1.0 - 1.0 / RATIO);
+        let reduction = -over.min(range.max(0.0));
+
+        if reduction.is_finite() {
+            reduction
+        } else {
+            0.0
+        }
+    }
+
+    /// Where a detector reading of `level` decibels comes out, which is the
+    /// curve the editor draws.
+    #[inline]
+    pub fn out_db(level: f32, threshold: f32, range: f32) -> f32 {
+        level + reduction_db(level, threshold, range)
+    }
+}
+
+// Sibilance sits between about 4 and 10 kHz depending on the voice, so the
+// band starts in the middle of it, about an octave wide.
+static DE_ESSER_PARAMS: &[ParamDesc] = &[
+    ParamDesc::hz("freq", 6000.0),
+    ParamDesc::q("q", 1.5),
+    ParamDesc::db("threshold", MIN_THRESHOLD_DB, 0.0, -30.0),
+    ParamDesc::db("range", 0.0, de_esser::MAX_RANGE_DB, 12.0),
+    ParamDesc::choice("band", de_esser::BANDS, de_esser::SPLIT),
+    ParamDesc::toggle("listen", false),
+];
+
+static DE_ESSER: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::DeEsser,
+    source: Source::Nothing,
+    inputs: AUDIO_AND_KEY,
+    outputs: MAIN_ONLY,
+    params: DE_ESSER_PARAMS,
+    latency: 0,
+    stereo_only: false,
+};
+
 #[cfg(test)]
 mod tests {
     use api::{MAX_INPUTS, PluginKind, Value};
 
     use super::{
         INPUT_AUDIO, INPUT_KEY, MAX_MAKEUP_DB, MIN_HZ, MIN_THRESHOLD_DB, Range, SignalRole, Source,
-        Unit, align, chorus, compressor, delay, descriptor, eq, expander, generator, limiter,
-        phaser, pitch, reverb, saturation, stereo_width, synth, transient, voice,
+        Unit, align, chorus, compressor, de_esser, delay, descriptor, eq, expander, generator,
+        limiter, phaser, pitch, reverb, saturation, stereo_width, synth, transient, voice,
     };
 
     /// **A plugin that makes audio out of notes declares an input to take them
@@ -1953,6 +2026,10 @@ mod tests {
         assert_eq!(
             descriptor(PluginKind::Transient).params.len(),
             transient::PARAMS
+        );
+        assert_eq!(
+            descriptor(PluginKind::DeEsser).params.len(),
+            de_esser::PARAMS
         );
         assert_eq!(descriptor(PluginKind::Voice).params.len(), voice::PARAMS);
         assert_eq!(descriptor(PluginKind::Pitch).params.len(), pitch::PARAMS);
@@ -2155,6 +2232,19 @@ mod tests {
         );
         assert_eq!(transient::gain_db(f32::NAN, 0.0, 1.0, 0.0), 0.0);
         assert!(descriptor(PluginKind::Transient).takes_key());
+    }
+
+    /// Nothing under the threshold is touched, what is over it is pulled down
+    /// at the ratio, and never further than the range.
+    #[test]
+    fn a_de_esser_reduces_over_its_threshold_and_within_its_range() {
+        assert_eq!(de_esser::reduction_db(-40.0, -30.0, 12.0), 0.0);
+        assert_eq!(de_esser::reduction_db(-22.0, -30.0, 12.0), -6.0);
+        assert_eq!(de_esser::reduction_db(0.0, -30.0, 12.0), -12.0);
+        assert_eq!(de_esser::reduction_db(0.0, -30.0, 0.0), 0.0);
+        assert_eq!(de_esser::reduction_db(f32::NAN, -30.0, 12.0), 0.0);
+        assert_eq!(de_esser::out_db(-22.0, -30.0, 12.0), -28.0);
+        assert!(descriptor(PluginKind::DeEsser).takes_key());
     }
 
     #[test]

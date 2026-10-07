@@ -173,3 +173,19 @@ gain** sets the level afterwards, and **Mix** blends in the original.
 Like a compressor, it can listen to another signal: route a strip to its
 key input in **Routing**, and the starts of that signal decide when to
 shape this one.
+
+## De-esser
+
+The de-esser turns down harsh "s" and "t" sounds in a voice. It listens to a
+band of high frequencies and, when that band gets louder than the
+**threshold**, turns it down by up to **range**.
+
+Set **freq** to where the harshness is, usually between 4 and 10 kHz, and
+**Q** to how narrow the band is. Switch on **listen** to hear only the band
+the de-esser is listening to, which makes it easier to find the right
+frequency; switch it off again when you are done. **Band** chooses whether
+only the harsh band is turned down, which leaves the rest of the voice alone,
+or the whole signal.
+
+The plot and the **gain** meter show how much the de-esser is turning down.
+Like a compressor, it can listen to another signal routed to its key input.

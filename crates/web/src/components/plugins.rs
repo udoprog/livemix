@@ -622,6 +622,19 @@ impl Plugins {
                     </>
                 }
             }
+            PluginKind::DeEsser => {
+                let controls = plugin
+                    .params()
+                    .iter()
+                    .map(|param| self.control(ctx, plugin, param, label_of(param.key)));
+
+                html! {
+                    <>
+                        <div class="form-wide">{ plugin_curve::transfer(plugin) }</div>
+                        { for controls }
+                    </>
+                }
+            }
             PluginKind::Reverb
             | PluginKind::Limiter
             | PluginKind::Align

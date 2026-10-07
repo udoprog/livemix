@@ -9060,6 +9060,7 @@ fn only_a_delay_line_holds_audio_worth_ringing_out() {
             | PluginKind::Phaser
             | PluginKind::StereoWidth
             | PluginKind::Transient
+            | PluginKind::DeEsser
             | PluginKind::Synth => (Default::default(), false),
         };
 

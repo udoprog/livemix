@@ -2362,6 +2362,21 @@ mod tests {
     }
 
     #[test]
+    fn a_de_esser_round_trips_through_a_desk_file() {
+        assert_plugin_round_trips(
+            PluginKind::DeEsser,
+            &[
+                ("freq", 7500.0),
+                ("q", 3.0),
+                ("threshold", -24.0),
+                ("range", 9.0),
+                ("band", 1.0),
+                ("listen", 1.0),
+            ],
+        );
+    }
+
+    #[test]
     fn an_empty_exported_section_still_clears_that_section_on_replace() {
         let source = desk(&Config::new());
         let file = source

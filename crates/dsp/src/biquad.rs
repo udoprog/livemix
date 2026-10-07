@@ -155,6 +155,16 @@ impl Coeffs {
         )
     }
 
+    /// **A band pass whose peak is at unity**, `q` wide about `freq`. What it
+    /// passes, taken away from the signal it came from, is exactly a notch at
+    /// the same frequency and width, which is what lets one band of a signal
+    /// be turned down on its own.
+    pub fn band_pass(rate: f32, freq: f32, q: f32) -> Self {
+        let (cos_w0, _, alpha) = Self::design(rate, freq, q);
+
+        Self::normalize(alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * cos_w0, 1.0 - alpha)
+    }
+
     /// One parametric band, whatever shape it has been set to.
     pub fn band(shape: BandShape, rate: f32, freq: f32, q: f32, gain_db: f32) -> Self {
         match shape {
@@ -313,6 +323,16 @@ mod tests {
     use super::{Biquad, Coeffs, Pass, cascade};
 
     const RATE: f32 = 48_000.0;
+
+    #[test]
+    fn a_band_pass_peaks_at_unity_where_it_is_tuned() {
+        let band = Coeffs::band_pass(RATE, 6000.0, 2.0);
+
+        assert!(band.magnitude_db(6000.0, RATE).abs() < 0.01);
+        assert!(band.magnitude_db(200.0, RATE) < -25.0);
+        assert!(measured_db(&band, 6000.0).abs() < 0.1);
+        assert!(measured_db(&band, 500.0) < -12.0);
+    }
 
     /// What a whole cascade does at a frequency: its sections multiply, so
     /// their decibels add. This is the same sum the browser draws the curve

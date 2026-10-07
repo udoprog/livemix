@@ -299,6 +299,11 @@ plugin!(transient, PluginKind::Transient,
     "heaviest" => vec![real("attack.amount", 100.0), real("sustain.amount", 100.0), real("mix", 50.0)],
 );
 
+plugin!(de_esser, PluginKind::DeEsser,
+    "typical" => Vec::new(),
+    "heaviest" => vec![real("threshold", -60.0), real("range", 24.0), whole("band", 1)],
+);
+
 plugin!(voice, PluginKind::Voice,
     "chipmunk" => vec![whole("voice", 0)],
     "giant" => vec![whole("voice", 1)],

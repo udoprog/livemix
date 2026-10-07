@@ -150,6 +150,7 @@ fields! {
     Mid = "mid",
     Side = "side",
     Speed = "speed",
+    Listen = "listen",
     Timings = "timings",
     History = "history",
     Meters = "meters",

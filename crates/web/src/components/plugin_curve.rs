@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use api::PluginKind;
-use dsp::descriptor::{compressor as comp, eq, expander as exp};
+use dsp::descriptor::{compressor as comp, de_esser, eq, expander as exp};
 use dsp::{BandShape, Coeffs, Pass};
 use yew::prelude::*;
 
@@ -421,6 +421,15 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                 threshold,
                 plugin.at(comp::MAKEUP),
                 Box::new(move |x| dsp::compressor_out_db(x, threshold, ratio, knee)),
+            )
+        }
+        PluginKind::DeEsser => {
+            let (threshold, range) = (plugin.at(de_esser::THRESHOLD), plugin.at(de_esser::RANGE));
+
+            (
+                threshold,
+                0.0,
+                Box::new(move |x| de_esser::out_db(x, threshold, range)),
             )
         }
         PluginKind::Eq
