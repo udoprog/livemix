@@ -128,6 +128,82 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     sum
 }
 
+/// Whether this processor has AVX2 and FMA, detected once for the process.
+fn fast_dot() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        static FAST: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+            std::arch::is_x86_feature_detected!("avx2")
+                && std::arch::is_x86_feature_detected!("fma")
+        });
+
+        *FAST
+    }
+
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
+/// [`dot`], through the AVX2 and FMA kernel where `fast` says the processor
+/// has them. `fast` is read once per search from [`fast_dot`]. The fused
+/// multiply-adds round once where [`dot`] rounds twice, so the two agree to
+/// float tolerance rather than bit for bit.
+#[inline]
+fn dot_with(fast: bool, a: &[f32], b: &[f32]) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    if fast {
+        // SAFETY: `fast` is only true when `fast_dot` detected avx2 and fma.
+        return unsafe { x86_dot::dot_avx2_fma(a, b) };
+    }
+
+    let _ = fast;
+    dot(a, b)
+}
+
+#[cfg(target_arch = "x86_64")]
+mod x86_dot {
+    use core::arch::x86_64 as simd;
+
+    /// Four eight-lane accumulators, so four independent fused chains overlap
+    /// where one would wait on its own latency.
+    ///
+    /// # Safety
+    ///
+    /// The processor must support avx2 and fma.
+    #[target_feature(enable = "avx2,fma")]
+    pub(super) unsafe fn dot_avx2_fma(a: &[f32], b: &[f32]) -> f32 {
+        debug_assert_eq!(a.len(), b.len(), "a correlation reads two equal runs");
+
+        let (left, left_rest) = a.as_chunks::<32>();
+        let (right, right_rest) = b.as_chunks::<32>();
+
+        let mut lanes = [simd::_mm256_setzero_ps(); 4];
+
+        for (a, b) in left.iter().zip(right) {
+            for (lane, at) in lanes.iter_mut().zip((0..32).step_by(8)) {
+                // SAFETY: `a` and `b` are `[f32; 32]`, so the eight floats from
+                // `at`, which is at most 24, are in bounds; `loadu` needs no
+                // alignment.
+                let (x, y) = unsafe {
+                    (
+                        simd::_mm256_loadu_ps(a.as_ptr().add(at)),
+                        simd::_mm256_loadu_ps(b.as_ptr().add(at)),
+                    )
+                };
+                *lane = simd::_mm256_fmadd_ps(x, y, *lane);
+            }
+        }
+
+        let [l0, l1, l2, l3] = lanes;
+        let sum = simd::_mm256_add_ps(simd::_mm256_add_ps(l0, l1), simd::_mm256_add_ps(l2, l3));
+        let mut floats = [0.0f32; 8];
+        // SAFETY: `floats` holds eight floats; `storeu` needs no alignment.
+        unsafe { simd::_mm256_storeu_ps(floats.as_mut_ptr(), sum) };
+
+        floats.iter().sum::<f32>() + super::dot(left_rest, right_rest)
+    }
+}
+
 /// **Whether a block has anything in it for the search to read.**
 ///
 /// The search has its own silence test in [`QUIET`], but that one reads the
@@ -265,6 +341,8 @@ impl Pitch {
             return;
         }
 
+        let fast = fast_dot();
+
         let correlate = |lag: usize| -> f32 {
             // The oldest `len - lag` samples against the newest, each read off
             // the running sum rather than walked a second time.
@@ -276,7 +354,7 @@ impl Pitch {
                 return 0.0;
             }
 
-            dot(&window[..len - lag], &window[lag..]) / norm
+            dot_with(fast, &window[..len - lag], &window[lag..]) / norm
         };
 
         // Only the lags written here are read, one either side of the range.
@@ -286,7 +364,7 @@ impl Pitch {
         }
 
         if let Some(best) = shortest_peak(scores, min_lag, max_lag) {
-            self.refine(best * DECIMATE);
+            self.refine(best * DECIMATE, fast);
         }
     }
 
@@ -296,7 +374,7 @@ impl Pitch {
     /// what the window can absorb. So the neighbourhood is walked again at the
     /// full rate, over a support that does not change with the lag, and a
     /// parabola drawn through the best three.
-    fn refine(&mut self, coarse: usize) {
+    fn refine(&mut self, coarse: usize, fast: bool) {
         let base = FULL - SUPPORT;
 
         // **Wider than one decimated step**, because the coarse search is not
@@ -365,7 +443,8 @@ impl Pitch {
                 let norm = (here * there).sqrt() as f32;
 
                 if norm > 0.0 {
-                    scores[lag - first] = dot(&recent, &behind[offset..offset + SUPPORT]) / norm;
+                    scores[lag - first] =
+                        dot_with(fast, &recent, &behind[offset..offset + SUPPORT]) / norm;
                 }
             }
 
@@ -763,7 +842,7 @@ impl Shift {
 mod tests {
     use super::{
         DECIMATE, FLOOR, FULL, HISTORY, MAX_HZ, MAX_RATE, MIN_HZ, QUIET, SEARCH_EVERY, SUPPORT,
-        Shift, history_len, shortest_peak, sounding,
+        Shift, dot, dot_with, fast_dot, history_len, shortest_peak, sounding,
     };
 
     const RATE: f32 = 48_000.0;
@@ -1004,6 +1083,39 @@ mod tests {
         feed(&mut shift, 440.0);
         shift.search(RATE, SEARCH_EVERY);
         assert!(reads(&shift, 440.0), "a long period searches every block");
+    }
+
+    /// The AVX2 and FMA dot product agrees with the baseline one to float
+    /// tolerance at every length the search reads, including the tails that
+    /// do not fill a whole chunk. Only runs where the processor has them.
+    #[test]
+    fn the_fast_dot_agrees_with_the_baseline() {
+        if !fast_dot() {
+            return;
+        }
+
+        let mut state = 0x2545_f491u32;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as f32 / u32::MAX as f32 - 0.5
+        };
+
+        let a: Vec<f32> = (0..FULL).map(|_| next()).collect();
+        let b: Vec<f32> = (0..FULL).map(|_| next()).collect();
+
+        for len in (0..=40).chain([127, 128, 255, 256, 511, SUPPORT, 1000, FULL]) {
+            let (a, b) = (&a[..len], &b[..len]);
+            let scale: f32 = a.iter().zip(b).map(|(a, b)| (a * b).abs()).sum();
+            let difference = (dot_with(true, a, b) - dot(a, b)).abs();
+
+            assert!(
+                difference <= scale * 1e-5 + 1e-7,
+                "at {len} the paths differ by {difference} of {scale}"
+            );
+            assert_eq!(dot_with(false, a, b), dot(a, b));
+        }
     }
 
     /// Silence has no note in it, and nothing is what that reads as.
