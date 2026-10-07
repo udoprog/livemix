@@ -147,6 +147,8 @@ fields! {
     Curve = "curve",
     Drive = "drive",
     Tone = "tone",
+    Mid = "mid",
+    Side = "side",
     Timings = "timings",
     History = "history",
     Meters = "meters",

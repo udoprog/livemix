@@ -193,3 +193,37 @@ pub async fn a_saturators_curve_and_drive_come_back(
 
     Ok(())
 }
+
+/// **A stereo imager's width and side low cut are set from its window** and
+/// are what the desk holds after a reload. An added input is stereo, so it is
+/// offered the imager.
+#[tracing::instrument(skip_all)]
+pub async fn a_stereo_imagers_width_comes_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const WIDTH: &str = "builtin:stereo-width";
+
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    add_effect(driver, WIDTH).await?;
+
+    driver.wait_texts(&reading("width"), ["100 %"]).await?;
+
+    type_value(driver, "width", "150", "150 %").await?;
+    type_value(driver, "side.low-cut", "150 Hz", "150 Hz").await?;
+    type_value(driver, "balance", "-20", "-20 %").await?;
+
+    driver.snapshot("plugin-stereo-width").await?;
+
+    reload_effect(driver, WIDTH).await?;
+
+    driver.wait_texts(&reading("width"), ["150 %"]).await?;
+    driver
+        .wait_texts(&reading("side.low-cut"), ["150 Hz"])
+        .await?;
+    driver.wait_texts(&reading("balance"), ["-20 %"]).await?;
+
+    Ok(())
+}

@@ -21,6 +21,7 @@ pub(crate) fn plugin_icon(kind: PluginKind) -> &'static str {
         PluginKind::Chorus => "square-2-stack",
         PluginKind::Phaser => "arrow-path",
         PluginKind::Saturation => "fire",
+        PluginKind::StereoWidth => "arrows-pointing-out",
         PluginKind::Voice => "microphone",
         PluginKind::Pitch => "arrows-up-down",
         PluginKind::Synth => "musical-note",
@@ -33,6 +34,9 @@ pub(crate) struct Props {
     pub(crate) l10n: L10n,
     pub(crate) insertion: Insertion,
     pub(crate) sources_only: bool,
+    /// Whether the strip has two channels, without which a stereo-only
+    /// effect is not offered.
+    pub(crate) stereo: bool,
     pub(crate) on_close: Callback<()>,
     pub(crate) on_pick: Callback<PluginKind>,
 }
@@ -43,6 +47,7 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
         .iter()
         .copied()
         .filter(|kind| !props.sources_only || dsp::descriptor(*kind).produces_audio(true))
+        .filter(|kind| props.stereo || !dsp::descriptor(*kind).stereo_only)
         .map(|kind| {
             let on_pick = props.on_pick.clone();
             let onclick = Callback::from(move |_: MouseEvent| on_pick.emit(kind));
@@ -74,6 +79,24 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
         >
             { for kinds }
         </ContextMenu>
+    }
+}
+
+/// **Whether `host` has two channels** for a stereo-only effect to work on.
+/// A host this browser does not know keeps every choice, as
+/// [`sources_only`] does.
+pub(super) fn takes_stereo(global: &Global, host: ChainHost) -> bool {
+    match host {
+        ChainHost::Port { id } => global
+            .ports()
+            .borrow()
+            .get(&id)
+            .is_none_or(|port| port.kind.is_stereo()),
+        ChainHost::Bus { id } => global
+            .buses()
+            .borrow()
+            .get(&id)
+            .is_none_or(|bus| bus.kind.is_stereo()),
     }
 }
 
@@ -257,6 +280,23 @@ mod tests {
             ports: ChainPorts::DEFAULT.trim(desc.inputs.len(), desc.outputs.len()),
             taps: Vec::new(),
         }
+    }
+
+    /// **A stereo-only effect is offered only to a strip with two channels.**
+    #[test]
+    fn a_stereo_only_effect_needs_a_stereo_strip() {
+        let global = desk();
+        let port = ChainHost::Port { id: PORT };
+
+        assert!(!takes_stereo(&global, HOST));
+        assert!(!takes_stereo(&global, port));
+
+        if let Some(bus) = global.buses().borrow_mut().get_mut(&BUS) {
+            bus.kind = Kind::Stereo;
+        }
+
+        assert!(takes_stereo(&global, HOST));
+        assert!(takes_stereo(&global, ChainHost::Bus { id: BusId::new(99) }));
     }
 
     #[test]

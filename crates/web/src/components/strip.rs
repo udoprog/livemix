@@ -2583,12 +2583,14 @@ impl Component for Strip {
             let picker = self.chain_add.map(|(insertion, position)| {
                 let sources_only =
                     super::plugin_picker::sources_only(&self.global, host, insertion, position);
+                let stereo = super::plugin_picker::takes_stereo(&self.global, host);
                 html! {
                     <PluginPicker
                         anchor={self.add_anchor.clone()}
                         l10n={self.l10n.clone()}
                         {insertion}
                         {sources_only}
+                        {stereo}
                         on_close={presses.close_add.clone()}
                         on_pick={presses.add.clone()}
                     />

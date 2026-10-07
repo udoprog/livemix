@@ -12,7 +12,8 @@ pub use self::biquad::{BandShape, Biquad, Coeffs, Pass, cascade};
 pub use self::descriptor::{
     INPUT_AUDIO, INPUT_KEY, InputDesc, OUTPUT_DRY, OUTPUT_MAIN, OUTPUT_WET, OutputDesc, ParamDesc,
     PluginDescriptor, Range, Setting, SignalRole, Source, Unit, align, chorus, compressor, delay,
-    descriptor, eq, expander, generator, limiter, phaser, pitch, reverb, saturation, synth, voice,
+    descriptor, eq, expander, generator, limiter, phaser, pitch, reverb, saturation, stereo_width,
+    synth, voice,
 };
 pub use self::dynamics::{
     Detector, EnvelopeFollower, KeyBand, KeyState, compressor_out_db, expander_knee,

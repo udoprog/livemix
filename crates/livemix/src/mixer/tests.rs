@@ -9058,6 +9058,7 @@ fn only_a_delay_line_holds_audio_worth_ringing_out() {
             | PluginKind::Generator
             | PluginKind::Limiter
             | PluginKind::Phaser
+            | PluginKind::StereoWidth
             | PluginKind::Synth => (Default::default(), false),
         };
 

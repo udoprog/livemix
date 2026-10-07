@@ -1789,6 +1789,8 @@ pub enum PluginKind {
     Phaser,
     #[musli(Text, name = "builtin:saturation")]
     Saturation,
+    #[musli(Text, name = "builtin:stereo-width")]
+    StereoWidth,
     #[musli(Text, name = "builtin:voice")]
     Voice,
     #[musli(Text, name = "builtin:pitch")]
@@ -1808,6 +1810,7 @@ impl PluginKind {
         PluginKind::Chorus,
         PluginKind::Phaser,
         PluginKind::Saturation,
+        PluginKind::StereoWidth,
         PluginKind::Limiter,
         PluginKind::Align,
         PluginKind::Generator,
@@ -1831,6 +1834,7 @@ impl PluginKind {
             PluginKind::Chorus => "builtin:chorus",
             PluginKind::Phaser => "builtin:phaser",
             PluginKind::Saturation => "builtin:saturation",
+            PluginKind::StereoWidth => "builtin:stereo-width",
             PluginKind::Voice => "builtin:voice",
             PluginKind::Pitch => "builtin:pitch",
             PluginKind::Synth => "builtin:synth",
@@ -1855,6 +1859,7 @@ impl PluginKind {
             PluginKind::Chorus => "fx-kind-chorus",
             PluginKind::Phaser => "fx-kind-phaser",
             PluginKind::Saturation => "fx-kind-saturation",
+            PluginKind::StereoWidth => "fx-kind-stereo-width",
             PluginKind::Voice => "fx-kind-voice",
             PluginKind::Pitch => "fx-kind-pitch",
             PluginKind::Synth => "fx-kind-synth",
@@ -1882,6 +1887,7 @@ impl PluginKind {
             PluginKind::Chorus => "fx-tag-chorus",
             PluginKind::Phaser => "fx-tag-phaser",
             PluginKind::Saturation => "fx-tag-saturation",
+            PluginKind::StereoWidth => "fx-tag-stereo-width",
             PluginKind::Voice => "fx-tag-voice",
             PluginKind::Pitch => "fx-tag-pitch",
             PluginKind::Synth => "fx-tag-synth",
@@ -1913,6 +1919,7 @@ impl FromStr for PluginKind {
             "builtin:chorus" => Ok(PluginKind::Chorus),
             "builtin:phaser" => Ok(PluginKind::Phaser),
             "builtin:saturation" => Ok(PluginKind::Saturation),
+            "builtin:stereo-width" => Ok(PluginKind::StereoWidth),
             "builtin:voice" => Ok(PluginKind::Voice),
             "builtin:pitch" => Ok(PluginKind::Pitch),
             "builtin:synth" => Ok(PluginKind::Synth),

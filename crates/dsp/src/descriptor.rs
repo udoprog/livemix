@@ -447,6 +447,9 @@ pub struct PluginDescriptor {
     /// limiter's lookahead or the alignment delay, declares none here: that
     /// delay is what it was asked for.
     pub latency: usize,
+    /// **Whether there is nothing for this plugin to do on fewer than two
+    /// channels**, so it is not offered to a strip that has fewer.
+    pub stereo_only: bool,
 }
 
 impl PluginDescriptor {
@@ -526,6 +529,7 @@ pub fn descriptor(kind: PluginKind) -> &'static PluginDescriptor {
         PluginKind::Chorus => &CHORUS,
         PluginKind::Phaser => &PHASER,
         PluginKind::Saturation => &SATURATION,
+        PluginKind::StereoWidth => &STEREO_WIDTH,
         PluginKind::Voice => &VOICE,
         PluginKind::Pitch => &PITCH,
         PluginKind::Synth => &SYNTH,
@@ -710,6 +714,7 @@ static EQ: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_ONLY,
     params: EQ_PARAMS,
     latency: 0,
+    stereo_only: false,
 };
 
 /// Parameter indices for the compressor.
@@ -747,6 +752,7 @@ static COMPRESSOR: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_ONLY,
     params: COMPRESSOR_PARAMS,
     latency: 0,
+    stereo_only: false,
 };
 
 /// Parameter indices for the expander.
@@ -829,6 +835,7 @@ static EXPANDER: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_ONLY,
     params: EXPANDER_PARAMS,
     latency: 0,
+    stereo_only: false,
 };
 
 /// Parameter indices and layout for the reverb.
@@ -878,6 +885,7 @@ static REVERB: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_DRY_AND_WET,
     params: REVERB_PARAMS,
     latency: 0,
+    stereo_only: false,
 };
 
 /// Parameter indices and layout for the signal generator.
@@ -931,6 +939,7 @@ static GENERATOR: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_ONLY,
     params: GENERATOR_PARAMS,
     latency: 0,
+    stereo_only: false,
 };
 
 /// Parameter indices and layout for the voice changer.
@@ -990,6 +999,7 @@ static VOICE: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_ONLY,
     params: VOICE_PARAMS,
     latency: 0,
+    stereo_only: false,
 };
 
 /// Parameter indices and layout for the pitch shifter.
@@ -1094,6 +1104,7 @@ static PITCH: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_ONLY,
     params: PITCH_PARAMS,
     latency: 0,
+    stereo_only: false,
 };
 
 /// Parameter indices and layout for the synthesizer.
@@ -1251,6 +1262,7 @@ static SYNTH: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_ONLY,
     params: SYNTH_PARAMS,
     latency: 0,
+    stereo_only: false,
 };
 
 /// Parameter indices and layout for the peak limiter.
@@ -1290,6 +1302,7 @@ static LIMITER: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_ONLY,
     params: LIMITER_PARAMS,
     latency: 0,
+    stereo_only: false,
 };
 
 /// Parameter indices and layout for the alignment delay.
@@ -1311,6 +1324,7 @@ static ALIGN: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_ONLY,
     params: ALIGN_PARAMS,
     latency: 0,
+    stereo_only: false,
 };
 
 /// Parameter indices and layout for the echo.
@@ -1352,6 +1366,7 @@ static DELAY: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_DRY_AND_WET,
     params: DELAY_PARAMS,
     latency: 0,
+    stereo_only: false,
 };
 
 /// Parameter indices and layout for the chorus and flanger.
@@ -1460,6 +1475,7 @@ static CHORUS: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_DRY_AND_WET,
     params: CHORUS_PARAMS,
     latency: 0,
+    stereo_only: false,
 };
 
 /// Parameter indices and layout for the phaser.
@@ -1543,6 +1559,7 @@ static PHASER: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_DRY_AND_WET,
     params: PHASER_PARAMS,
     latency: 0,
+    stereo_only: false,
 };
 
 /// Parameter indices and layout for the saturator.
@@ -1610,6 +1627,77 @@ static SATURATION: PluginDescriptor = PluginDescriptor {
     outputs: MAIN_ONLY,
     params: SATURATION_PARAMS,
     latency: crate::oversample::LATENCY,
+    stereo_only: false,
+};
+
+/// Parameter indices and layout for the stereo imager.
+pub mod stereo_width {
+    /// The widest the difference between the sides can be made, against the
+    /// hundred that leaves it as it is.
+    pub const MAX_WIDTH: f32 = 200.0;
+
+    /// How far either half can be turned up or down.
+    pub const MAX_GAIN_DB: f32 = 12.0;
+
+    pub const WIDTH: usize = 0;
+    pub const MID_GAIN: usize = 1;
+    pub const SIDE_GAIN: usize = 2;
+    pub const SIDE_LOW_CUT: usize = 3;
+    pub const BALANCE: usize = 4;
+
+    pub const PARAMS: usize = 5;
+
+    /// Whether a side low cut at `hz` cuts anything: at the bottom of its
+    /// travel it is off.
+    #[inline]
+    pub fn cuts(hz: f32) -> bool {
+        hz > super::MIN_HZ
+    }
+
+    /// What each side is multiplied by for a balance between -1, the left
+    /// alone, and 1, the right alone. The side balanced toward stays at full
+    /// level.
+    #[inline]
+    pub fn balance(balance: f32) -> (f32, f32) {
+        let balance = if balance.is_finite() {
+            balance.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+
+        ((1.0 - balance).min(1.0), (1.0 + balance).min(1.0))
+    }
+}
+
+// Width is the difference between the sides as a share of what it was, so a
+// hundred is the signal as it came, nothing is mono and two hundred is twice
+// as wide. The side low cut starts off, at the bottom of its travel.
+static STEREO_WIDTH_PARAMS: &[ParamDesc] = &[
+    ParamDesc::new("width", 0.0, stereo_width::MAX_WIDTH, 100.0, Unit::Percent),
+    ParamDesc::db(
+        "mid.gain",
+        -stereo_width::MAX_GAIN_DB,
+        stereo_width::MAX_GAIN_DB,
+        0.0,
+    ),
+    ParamDesc::db(
+        "side.gain",
+        -stereo_width::MAX_GAIN_DB,
+        stereo_width::MAX_GAIN_DB,
+        0.0,
+    ),
+    ParamDesc::hz("side.low-cut", MIN_HZ),
+    ParamDesc::new("balance", -100.0, 100.0, 0.0, Unit::Percent),
+];
+
+static STEREO_WIDTH: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::StereoWidth,
+    source: Source::Nothing,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_ONLY,
+    params: STEREO_WIDTH_PARAMS,
+    latency: 0,
+    stereo_only: true,
 };
 
 #[cfg(test)]
@@ -1617,9 +1705,9 @@ mod tests {
     use api::{MAX_INPUTS, PluginKind, Value};
 
     use super::{
-        INPUT_AUDIO, INPUT_KEY, MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Range, SignalRole, Source, Unit,
-        align, chorus, compressor, delay, descriptor, eq, expander, generator, limiter, phaser,
-        pitch, reverb, saturation, synth, voice,
+        INPUT_AUDIO, INPUT_KEY, MAX_MAKEUP_DB, MIN_HZ, MIN_THRESHOLD_DB, Range, SignalRole, Source,
+        Unit, align, chorus, compressor, delay, descriptor, eq, expander, generator, limiter,
+        phaser, pitch, reverb, saturation, stereo_width, synth, voice,
     };
 
     /// **A plugin that makes audio out of notes declares an input to take them
@@ -1807,6 +1895,10 @@ mod tests {
             descriptor(PluginKind::Saturation).params.len(),
             saturation::PARAMS
         );
+        assert_eq!(
+            descriptor(PluginKind::StereoWidth).params.len(),
+            stereo_width::PARAMS
+        );
         assert_eq!(descriptor(PluginKind::Voice).params.len(), voice::PARAMS);
         assert_eq!(descriptor(PluginKind::Pitch).params.len(), pitch::PARAMS);
         assert_eq!(descriptor(PluginKind::Synth).params.len(), synth::PARAMS);
@@ -1975,6 +2067,26 @@ mod tests {
             let sum = saturation::shape(curve, 0.8) + saturation::shape(curve, -0.8);
             assert!(sum.abs() < 1e-6, "{curve} {sum}");
         }
+    }
+
+    /// **Only the stereo imager is stereo only**: everything else has
+    /// something to do to one channel.
+    #[test]
+    fn only_the_stereo_imager_is_stereo_only() {
+        for &kind in PluginKind::ALL {
+            assert_eq!(
+                descriptor(kind).stereo_only,
+                kind == PluginKind::StereoWidth,
+                "{kind:?}"
+            );
+        }
+
+        assert_eq!(stereo_width::balance(0.0), (1.0, 1.0));
+        assert_eq!(stereo_width::balance(0.5), (0.5, 1.0));
+        assert_eq!(stereo_width::balance(-1.0), (1.0, 0.0));
+        assert_eq!(stereo_width::balance(f32::NAN), (1.0, 1.0));
+        assert!(!stereo_width::cuts(MIN_HZ));
+        assert!(stereo_width::cuts(100.0));
     }
 
     #[test]

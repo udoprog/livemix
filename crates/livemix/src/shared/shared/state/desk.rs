@@ -2334,6 +2334,20 @@ mod tests {
     }
 
     #[test]
+    fn a_stereo_imager_round_trips_through_a_desk_file() {
+        assert_plugin_round_trips(
+            PluginKind::StereoWidth,
+            &[
+                ("width", 150.0),
+                ("mid.gain", -2.5),
+                ("side.gain", 3.0),
+                ("side.low-cut", 180.0),
+                ("balance", -25.0),
+            ],
+        );
+    }
+
+    #[test]
     fn an_empty_exported_section_still_clears_that_section_on_replace() {
         let source = desk(&Config::new());
         let file = source

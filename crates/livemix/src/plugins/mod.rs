@@ -18,6 +18,7 @@ mod pitch;
 mod reverb;
 mod saturation;
 mod shift;
+mod stereo_width;
 mod synth;
 mod voice;
 
@@ -707,6 +708,7 @@ pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
         PluginKind::Chorus => Box::new(chorus::Chorus::default()),
         PluginKind::Phaser => Box::new(phaser::Phaser::default()),
         PluginKind::Saturation => Box::new(saturation::Saturation::default()),
+        PluginKind::StereoWidth => Box::new(stereo_width::StereoWidth::default()),
         PluginKind::Voice => Box::new(voice::Voice::default()),
         PluginKind::Pitch => Box::new(pitch::Pitch::default()),
         PluginKind::Synth => Box::new(synth::Synth::default()),

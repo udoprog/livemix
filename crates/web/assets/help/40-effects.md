@@ -145,3 +145,16 @@ down after driving it, and **Mix** blends in the clean signal.
 
 Saturation delays the signal by about half a millisecond, the clean part of the
 mix included, so the two stay lined up.
+
+## Stereo width
+
+Stereo width splits a stereo signal into what the two sides share, the
+middle, and what sets them apart, the sides. It is offered only on stereo
+strips.
+
+**Width** at 100% leaves the image as it is; lower narrows it, and at 0% the
+strip is mono. Above 100% the sides are pushed further apart. **Mid gain** and
+**side gain** turn either part up or down. **Side low cut** keeps low notes in
+the middle, where a bass or kick drum usually belongs, while the rest stays
+wide; at its lowest setting it is off. **Balance** turns one side down,
+leaving the other at full level.

@@ -289,6 +289,11 @@ plugin!(saturation, PluginKind::Saturation,
     ],
 );
 
+plugin!(stereo_width, PluginKind::StereoWidth,
+    "typical" => vec![real("width", 140.0)],
+    "heaviest" => vec![real("width", 180.0), real("side.low-cut", 200.0), real("balance", 20.0)],
+);
+
 plugin!(voice, PluginKind::Voice,
     "chipmunk" => vec![whole("voice", 0)],
     "giant" => vec![whole("voice", 1)],
