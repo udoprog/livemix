@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::mem;
@@ -798,16 +799,14 @@ impl<'a> SharedState<'a> {
         &self,
         samples: impl IntoIterator<Item = (&'s SampleTarget, MeterLevels)> + Clone,
     ) {
-        for client in self.inner.live_clients() {
-            client.update_samples(samples.clone());
-        }
+        self.inner
+            .each_live_client(|client| client.update_samples(samples.clone()));
     }
 
     #[inline]
     pub(crate) fn update_client_spectra(&self, source: &SpectraFrame) {
-        for client in self.inner.live_clients() {
-            client.publish_spectra(source);
-        }
+        self.inner
+            .each_live_client(|client| client.publish_spectra(source));
     }
 
     #[inline]
@@ -1574,16 +1573,31 @@ pub(super) struct Inner {
     clients: Mutex<Slab<Weak<client::Inner>>>,
 }
 
+thread_local! {
+    static LIVE_CLIENTS: Cell<Vec<Arc<client::Inner>>> = const { Cell::new(Vec::new()) };
+}
+
 impl Inner {
     pub(super) fn logging_source(&self) -> Arc<dyn crate::logging::Log> {
         self.logging.clone()
     }
 
-    /// Every client that is still alive, upgraded, **with the lock released**.
-    #[inline]
-    fn live_clients(&self) -> Vec<Arc<client::Inner>> {
-        let clients = self.clients.lock();
-        clients.iter().filter_map(|(_, c)| c.upgrade()).collect()
+    /// Call `f` with every client that is still alive, **with the lock
+    /// released**: dropping the last handle on a client notifies again.
+    ///
+    /// They are gathered into a list this thread keeps, so that telling them
+    /// allocates nothing once it has grown to the number of clients. A
+    /// notification from inside `f` or from such a drop finds it taken and
+    /// gathers into one of its own.
+    fn each_live_client(&self, mut f: impl FnMut(&client::Inner)) {
+        let mut live = LIVE_CLIENTS.try_with(Cell::take).unwrap_or_default();
+        live.extend(self.clients.lock().iter().filter_map(|(_, c)| c.upgrade()));
+
+        for inner in live.drain(..) {
+            f(&inner);
+        }
+
+        let _ = LIVE_CLIENTS.try_with(move |cell| cell.set(live));
     }
 
     /// Remove a client by id.
@@ -1676,33 +1690,27 @@ impl Inner {
     }
 
     pub(super) fn notify(&self, origin: ChannelId, event: ClientEvent) {
-        for inner in self.live_clients() {
-            inner.send(origin, event.clone());
-        }
+        self.each_live_client(|inner| inner.send(origin, event.clone()));
     }
 
     /// Report a change to every client but the audio backend; see
     /// [`SharedState::notify_observers`].
     pub(super) fn notify_observers(&self, origin: ChannelId, event: ClientEvent) {
-        for inner in self.live_clients() {
-            if inner.is_audio_backend() {
-                continue;
+        self.each_live_client(|inner| {
+            if !inner.is_audio_backend() {
+                inner.send(origin, event.clone());
             }
-
-            inner.send(origin, event.clone());
-        }
+        });
     }
 
     /// Mark control state (gain/mute/solo) dirty on observer clients (web
     /// frontends and persistence), skipping the audio backend.
     pub(super) fn mark_observers_state_dirty(&self, origin: ChannelId) {
-        for inner in self.live_clients() {
-            if inner.is_audio_backend() {
-                continue;
+        self.each_live_client(|inner| {
+            if !inner.is_audio_backend() {
+                inner.mark_state_dirty(origin);
             }
-
-            inner.mark_state_dirty(origin);
-        }
+        });
     }
 }
 

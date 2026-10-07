@@ -32,7 +32,7 @@ impl Reconcile {
         }
 
         Self {
-            attach: Vec::new(),
+            attach: core::mem::take(&mut mixer.adopting),
             dcas_dirty: false,
         }
     }
@@ -210,15 +210,16 @@ impl Reconcile {
         refresh_tracks(tracks, mixer, client, strip);
         apply_solo(mixer, &client.shared().solo_config());
 
-        if !self.attach.is_empty() {
-            let mut attach = self.attach;
+        let mut attach = self.attach;
+
+        if !attach.is_empty() {
             attach.sort_unstable();
             attach.dedup();
 
             let shared = client.shared();
             let plugins = shared.plugins().lock();
 
-            for host in attach {
+            for &host in &attach {
                 let chain = plugins.get(&host).map(Vec::as_slice).unwrap_or_default();
                 attach_plugins(mixer, host, chain, strip);
             }
@@ -228,6 +229,9 @@ impl Reconcile {
             mixer.refresh_keys();
             mixer.refresh_taps();
         }
+
+        attach.clear();
+        mixer.adopting = attach;
 
         settle(mixer, client);
     }

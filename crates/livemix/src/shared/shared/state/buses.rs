@@ -446,26 +446,19 @@ impl<'a> SharedState<'a> {
     /// provisioning ran before this publication and read the previous Carries.
     /// Keep the event transient so this does not rewrite bus configuration.
     pub(crate) fn set_bus_carries(&self, changed: &[(BusId, Carries)]) {
-        let mut moved = Vec::new();
-
-        {
-            let mut buses = self.inner.buses.lock();
-
-            for &(bus_id, carries) in changed {
-                let Some(bus) = buses.get_mut(&bus_id) else {
-                    continue;
-                };
-
-                if bus.carries == carries {
-                    continue;
+        for &(bus_id, carries) in changed {
+            let moved = match self.inner.buses.lock().get_mut(&bus_id) {
+                Some(bus) if bus.carries != carries => {
+                    bus.carries = carries;
+                    true
                 }
+                _ => false,
+            };
 
-                bus.carries = carries;
-                moved.push(bus_id);
+            if !moved {
+                continue;
             }
-        }
 
-        for bus_id in moved {
             let captures = self
                 .inner
                 .tracks

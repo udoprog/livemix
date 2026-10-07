@@ -743,27 +743,18 @@ impl<'a> SharedState<'a> {
     /// **The audio backend is not told**, for the reason
     /// [`SharedState::set_bus_carries`] gives: it is the one that said so.
     pub(crate) fn set_port_carries(&self, changed: &[(PortId, Carries)]) {
-        let mut moved = Vec::new();
-
-        {
-            let mut ports = self.inner.ports.lock();
-
-            for &(port_id, carries) in changed {
-                let Some(port) = ports.get_mut(&port_id) else {
-                    continue;
-                };
-
-                if port.carries == carries {
-                    continue;
+        for &(port_id, carries) in changed {
+            let moved = match self.inner.ports.lock().get_mut(&port_id) {
+                Some(port) if port.carries != carries => {
+                    port.carries = carries;
+                    true
                 }
+                _ => false,
+            };
 
-                port.carries = carries;
-                moved.push(port_id);
+            if moved {
+                self.notify_observers(ClientEvent::PortCarriesChanged(port_id));
             }
-        }
-
-        for port_id in moved {
-            self.notify_observers(ClientEvent::PortCarriesChanged(port_id));
         }
     }
 

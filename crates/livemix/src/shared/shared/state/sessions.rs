@@ -207,13 +207,11 @@ impl<'a> SharedState<'a> {
     pub(crate) fn session_presence(&self) -> Vec<(SessionId, u32)> {
         let mut counts = BTreeMap::new();
 
-        for inner in self.inner.live_clients() {
-            let Some(session_id) = inner.session() else {
-                continue;
-            };
-
-            *counts.entry(session_id).or_insert(0u32) += 1;
-        }
+        self.inner.each_live_client(|inner| {
+            if let Some(session_id) = inner.session() {
+                *counts.entry(session_id).or_insert(0u32) += 1;
+            }
+        });
 
         counts.into_iter().collect()
     }

@@ -23,6 +23,9 @@ use super::{
 };
 
 pub(crate) const TIMING_SAMPLES: usize = 128;
+/// How many chain hosts one reconcile pass can adopt before noting another
+/// grows [`Processor::adopting`] on the audio thread.
+const ADOPTING: usize = 256;
 const FALLBACK_CYCLE_NANOS: u64 = DEFAULT_SMOOTHING_NANOS;
 
 cfg_select! {
@@ -108,6 +111,9 @@ pub(crate) struct Processor {
     /// answer only moves when somebody presses the button; see
     /// [`Processor::watch_buses`].
     pub(crate) watched_buses: Vec<ApiBusId>,
+    /// The hosts a reconcile pass is to adopt chains for, kept between passes
+    /// so that noting one does not allocate on the audio thread.
+    pub(crate) adopting: Vec<ChainHost>,
     pub(crate) report_diag: bool,
     pub(crate) publish_timings: bool,
     pub(crate) window: Health,
@@ -348,6 +354,7 @@ impl Processor {
             midi_pending: Vec::new(),
             ears: Vec::new(),
             watched_buses: Vec::new(),
+            adopting: Vec::with_capacity(ADOPTING),
             told: Vec::new(),
             inputs: Vec::new(),
             outputs: Vec::new(),
@@ -982,66 +989,71 @@ impl Processor {
 
     /// Re-establish which ports anything is keyed off.
     pub(crate) fn refresh_keys(&mut self) {
-        let wanted = self
-            .inputs
+        let Processor {
+            inputs,
+            outputs,
+            buses,
+            keys,
+            ..
+        } = self;
+
+        let wanted = inputs
             .iter()
             .map(|d| &d.inserts)
-            .chain(self.outputs.iter().map(|d| &d.inserts))
-            .chain(self.buses.iter().map(|b| &b.inserts))
-            .flat_map(|inserts| inserts.key_sources())
-            .collect::<Vec<_>>();
+            .chain(outputs.iter().map(|d| &d.inserts))
+            .chain(buses.iter().map(|b| &b.inserts))
+            .flat_map(|inserts| inserts.key_sources());
 
-        self.keys.want(wanted);
+        keys.want(wanted);
     }
 
     /// Re-establish which plugin outputs have to be rendered, and where each of
     /// them is delivered.
     pub(crate) fn refresh_taps(&mut self) {
-        let hosts = || {
-            let inputs = self
-                .inputs
-                .iter()
-                .map(|d| (ChainHost::Port { id: d.id }, &d.inserts));
+        let Processor {
+            inputs,
+            outputs,
+            buses,
+            taps,
+            plugin_out_views,
+            ..
+        } = self;
 
-            let outputs = self
-                .outputs
-                .iter()
-                .map(|d| (ChainHost::Port { id: d.id }, &d.inserts));
+        let views = &*plugin_out_views;
 
-            let buses = self
-                .buses
-                .iter()
-                .map(|b| (ChainHost::Bus { id: b.id }, &b.inserts));
+        {
+            let hosts = || {
+                let inputs = inputs
+                    .iter()
+                    .map(|d| (ChainHost::Port { id: d.id }, &d.inserts));
 
-            inputs.chain(outputs).chain(buses)
-        };
+                let outputs = outputs
+                    .iter()
+                    .map(|d| (ChainHost::Port { id: d.id }, &d.inserts));
 
-        let rendered = hosts()
-            .flat_map(|(host, inserts)| inserts.chain_outputs(host))
-            .collect::<Vec<_>>();
+                let buses = buses
+                    .iter()
+                    .map(|b| (ChainHost::Bus { id: b.id }, &b.inserts));
 
-        let routes = hosts()
-            .flat_map(|(host, inserts)| inserts.tap_routes(host))
-            .collect::<Vec<_>>();
+                inputs.chain(outputs).chain(buses)
+            };
 
-        let views = &self.plugin_out_views;
-        let watched = hosts()
-            .flat_map(|(host, inserts)| {
+            let rendered = hosts().flat_map(|(host, inserts)| inserts.chain_outputs(host));
+            let routes = hosts().flat_map(|(host, inserts)| inserts.tap_routes(host));
+
+            let watched = hosts().flat_map(|(host, inserts)| {
                 inserts.watched_outputs(host, move |id| {
                     views.values().any(|&(h, p)| h == host && p == id)
                 })
-            })
-            .collect::<Vec<_>>();
+            });
 
-        self.taps.want(rendered.into_iter().chain(watched), routes);
+            taps.want(rendered.chain(watched), routes);
+        }
 
         // The same demand, said to the chains themselves: a plugin nobody is
         // looking at does not read its own ports.
-        let watching = self.plugin_out_views.values().copied().collect::<Vec<_>>();
-
         let looking = |host: ChainHost| {
-            let watching = &watching;
-            move |id: PluginId| watching.iter().any(|&(h, p)| h == host && p == id)
+            move |id: PluginId| views.values().any(|&(h, p)| h == host && p == id)
         };
 
         // **And the chain itself is read on the same demand.** Nothing draws a
@@ -1049,21 +1061,21 @@ impl Processor {
         // routing matrix asks for both from the one band -- so the watch a
         // plugin's ports already answer to is the watch the chain's two ends
         // answer to as well, rather than a second one saying the same thing.
-        let watched = |host: ChainHost| watching.iter().any(|&(h, _)| h == host);
+        let watched = |host: ChainHost| views.values().any(|&(h, _)| h == host);
 
-        for port in self.inputs.iter_mut() {
+        for port in inputs.iter_mut() {
             let host = ChainHost::Port { id: port.id };
             port.inserts.set_metered(looking(host));
             port.inserts.set_chain_metered(watched(host));
         }
 
-        for port in self.outputs.iter_mut() {
+        for port in outputs.iter_mut() {
             let host = ChainHost::Port { id: port.id };
             port.inserts.set_metered(looking(host));
             port.inserts.set_chain_metered(watched(host));
         }
 
-        for bus in self.buses.iter_mut() {
+        for bus in buses.iter_mut() {
             let host = ChainHost::Bus { id: bus.id };
             bus.inserts.set_metered(looking(host));
             bus.inserts.set_chain_metered(watched(host));
