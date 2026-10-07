@@ -170,6 +170,36 @@ impl Delay {
         }
     }
 
+    /// **The signal `delay` samples back, between whole samples where it falls
+    /// between them**: a four-point Hermite curve through the neighbours, so a
+    /// read swept smoothly along the line comes out smooth. One sample back is
+    /// the newest sample there is, and a whole number of samples reads exactly
+    /// the sample stored there. Bounded to what the line holds.
+    #[inline]
+    pub(crate) fn tap(&self, delay: f32) -> f32 {
+        let longest = self.buffer.len().saturating_sub(2).max(1) as f32;
+
+        let delay = if delay.is_finite() {
+            delay.clamp(1.0, longest)
+        } else {
+            1.0
+        };
+
+        let whole = delay as usize;
+        let t = delay - whole as f32;
+
+        let y0 = self.at(whole.saturating_sub(1).max(1));
+        let y1 = self.at(whole);
+        let y2 = self.at(whole + 1);
+        let y3 = self.at(whole + 2);
+
+        let c1 = 0.5 * (y2 - y0);
+        let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+        let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+
+        ((c3 * t + c2) * t + c1) * t + y1
+    }
+
     /// Push a sample and take the one the current offset points at.
     #[inline]
     pub(crate) fn step(&mut self, input: f32) -> f32 {
@@ -549,6 +579,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_tap_reads_whole_samples_exactly_and_between_them_smoothly() {
+        let mut delay = Delay::new(64);
+
+        for value in 1..=32 {
+            delay.push(value as f32);
+        }
+
+        assert_eq!(delay.tap(1.0), 32.0);
+        assert_eq!(delay.tap(4.0), 29.0);
+
+        // A ramp is a line, and the curve through four points of a line is
+        // that line.
+        assert!((delay.tap(4.5) - 28.5).abs() < 1e-4, "{}", delay.tap(4.5));
+        assert!((delay.tap(10.25) - 22.75).abs() < 1e-4);
+
+        // Past the ends is the ends, and nonsense is the newest sample.
+        assert_eq!(delay.tap(0.0), 32.0);
+        assert_eq!(delay.tap(f32::NAN), 32.0);
+        assert!(delay.tap(1e9).is_finite());
     }
 
     #[test]

@@ -6,6 +6,7 @@ mod defaults;
 mod desk_file;
 mod dsp;
 mod dynamics;
+mod effects;
 mod eq;
 mod faders;
 mod format;
@@ -375,6 +376,9 @@ e2e::harness! {
     voice::{
         a_voice_is_chosen_and_renames_its_control,
         a_chosen_voice_is_stored_and_comes_back,
+    },
+    effects::{
+        a_chorus_becomes_a_flanger_and_comes_back,
     },
     pitch::{
         a_mode_offers_the_controls_it_reads,

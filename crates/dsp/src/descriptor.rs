@@ -100,6 +100,7 @@ pub enum Unit {
     Percent,
     Cents,
     Semitones,
+    Degrees,
     Bool,
     Choice(&'static [&'static str]),
     Count,
@@ -127,6 +128,7 @@ impl Unit {
             Unit::Percent => " %",
             Unit::Cents => " cents",
             Unit::Semitones => " st",
+            Unit::Degrees => "\u{b0}",
             Unit::Q | Unit::Bool | Unit::Choice(..) | Unit::Count => "",
         }
     }
@@ -516,6 +518,7 @@ pub fn descriptor(kind: PluginKind) -> &'static PluginDescriptor {
         PluginKind::Limiter => &LIMITER,
         PluginKind::Align => &ALIGN,
         PluginKind::Delay => &DELAY,
+        PluginKind::Chorus => &CHORUS,
         PluginKind::Voice => &VOICE,
         PluginKind::Pitch => &PITCH,
         PluginKind::Synth => &SYNTH,
@@ -1333,14 +1336,121 @@ static DELAY: PluginDescriptor = PluginDescriptor {
     params: DELAY_PARAMS,
 };
 
+/// Parameter indices and layout for the chorus and flanger.
+pub mod chorus {
+    /// The two sounds one modulated delay makes: a chorus thickens with
+    /// detuned copies, a flanger sweeps a comb through the signal by feeding
+    /// its copy back.
+    pub static EFFECTS: &[&str] = &["Chorus", "Flanger"];
+
+    pub const CHORUS: usize = 0;
+    pub const FLANGER: usize = 1;
+
+    /// The slowest and fastest the sweep may be asked to move.
+    pub const MIN_RATE_HZ: f32 = 0.05;
+    pub const MAX_RATE_HZ: f32 = 10.0;
+
+    /// The shortest and longest centre delay.
+    pub const MIN_DELAY_MS: f32 = 0.5;
+    pub const MAX_DELAY_MS: f32 = 25.0;
+
+    /// How hard the flanger's loop may be driven, either polarity.
+    pub const MAX_FEEDBACK: f32 = 95.0;
+
+    /// How many copies a chorus can read off its line.
+    pub const MAX_VOICES: usize = 4;
+
+    /// How far apart the two sides' sweeps can be.
+    pub const MAX_PHASE: f32 = 180.0;
+
+    /// The share of the centre delay a full depth swings either side of it.
+    /// Short of one, so the read never reaches the sample being written.
+    pub const SWEEP: f32 = 0.9;
+
+    pub const EFFECT: usize = 0;
+    pub const RATE: usize = 1;
+    pub const DEPTH: usize = 2;
+    pub const DELAY: usize = 3;
+    pub const FEEDBACK: usize = 4;
+    pub const VOICES: usize = 5;
+    pub const SPREAD: usize = 6;
+    pub const PHASE: usize = 7;
+    pub const MIX: usize = 8;
+
+    pub const PARAMS: usize = 9;
+
+    /// Whether an effect feeds its copy back, and so reads [`FEEDBACK`].
+    #[inline]
+    pub fn feeds_back(effect: usize) -> bool {
+        effect == FLANGER
+    }
+
+    /// The delay one copy reads at, given the centre delay, the depth as a
+    /// share, and where the oscillator stands between -1 and 1.
+    #[inline]
+    pub fn swept(delay: f32, depth: f32, lfo: f32) -> f32 {
+        delay * (1.0 + SWEEP * depth.clamp(0.0, 1.0) * lfo.clamp(-1.0, 1.0))
+    }
+
+    /// The longest any copy reads at, which is what the line must hold and
+    /// what the tail is counted from.
+    #[inline]
+    pub fn longest(delay: f32, depth: f32) -> f32 {
+        swept(delay, depth, 1.0)
+    }
+
+    /// Where voice `voice` stands in the cycle relative to the first, given
+    /// the spread as a share. Counted against [`MAX_VOICES`] rather than the
+    /// voices playing, so a voice added or taken away moves no other voice.
+    #[inline]
+    pub fn voice_offset(voice: usize, spread: f32) -> f32 {
+        spread.clamp(0.0, 1.0) * voice as f32 / MAX_VOICES as f32
+    }
+}
+
+// One delay line read at copies whose length a slow oscillator sweeps. The
+// chorus reads it as it is; the flanger feeds its copy back, which is the one
+// control only it reads, so the editor offers `feedback` for a flanger alone.
+static CHORUS_PARAMS: &[ParamDesc] = &[
+    ParamDesc::choice("effect", chorus::EFFECTS, chorus::CHORUS),
+    ParamDesc::new(
+        "rate",
+        chorus::MIN_RATE_HZ,
+        chorus::MAX_RATE_HZ,
+        0.8,
+        Unit::Hz,
+    ),
+    ParamDesc::percent("depth", 40.0),
+    ParamDesc::ms("delay", chorus::MIN_DELAY_MS, chorus::MAX_DELAY_MS, 12.0),
+    ParamDesc::new(
+        "feedback",
+        -chorus::MAX_FEEDBACK,
+        chorus::MAX_FEEDBACK,
+        50.0,
+        Unit::Percent,
+    ),
+    ParamDesc::whole("voices", 1, chorus::MAX_VOICES as i64, 2, Unit::Count),
+    ParamDesc::percent("spread", 50.0),
+    ParamDesc::new("phase", 0.0, chorus::MAX_PHASE, 90.0, Unit::Degrees),
+    ParamDesc::percent("mix", 50.0),
+];
+
+static CHORUS: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Chorus,
+    source: Source::Nothing,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_DRY_AND_WET,
+    params: CHORUS_PARAMS,
+};
+
 #[cfg(test)]
 mod tests {
     use api::{MAX_INPUTS, PluginKind, Value};
 
     use super::{
         INPUT_AUDIO, INPUT_KEY, MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Range, SignalRole, Source, Unit,
-        align, compressor, delay, descriptor, eq, expander, generator, limiter, pitch, reverb,
-        synth, voice,
+        align, chorus, compressor, delay, descriptor, eq, expander, generator, limiter, pitch,
+        reverb, synth, voice,
     };
 
     /// **A plugin that makes audio out of notes declares an input to take them
@@ -1522,6 +1632,7 @@ mod tests {
         );
         assert_eq!(descriptor(PluginKind::Align).params.len(), align::PARAMS);
         assert_eq!(descriptor(PluginKind::Delay).params.len(), delay::PARAMS);
+        assert_eq!(descriptor(PluginKind::Chorus).params.len(), chorus::PARAMS);
         assert_eq!(descriptor(PluginKind::Voice).params.len(), voice::PARAMS);
         assert_eq!(descriptor(PluginKind::Pitch).params.len(), pitch::PARAMS);
         assert_eq!(descriptor(PluginKind::Synth).params.len(), synth::PARAMS);
@@ -1600,6 +1711,30 @@ mod tests {
             "feedback runs to {}, which is a gain of one",
             feedback.max_f32()
         );
+    }
+
+    /// **A swept read never reaches the sample being written**, at any depth
+    /// or centre delay the parameters allow, and never runs past the longest
+    /// the line is sized for.
+    #[test]
+    fn a_chorus_sweep_stays_inside_its_line() {
+        let d = descriptor(PluginKind::Chorus);
+        let delay = d.params[chorus::DELAY];
+
+        for centre in [delay.min_f32(), delay.max_f32()] {
+            for lfo in [-1.0, 0.0, 1.0] {
+                let swept = chorus::swept(centre, 1.0, lfo);
+                assert!(swept > 0.0, "{centre} ms swept to {swept}");
+                assert!(swept <= chorus::longest(chorus::MAX_DELAY_MS, 1.0));
+            }
+        }
+
+        assert_eq!(chorus::swept(10.0, 0.0, 1.0), 10.0);
+        assert_eq!(chorus::voice_offset(0, 1.0), 0.0);
+        assert_eq!(chorus::voice_offset(2, 1.0), 0.5);
+        assert!(chorus::feeds_back(chorus::FLANGER));
+        assert!(!chorus::feeds_back(chorus::CHORUS));
+        assert!(d.params[chorus::FEEDBACK].max_f32() < 100.0);
     }
 
     #[test]

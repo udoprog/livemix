@@ -32,6 +32,9 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
             .unwrap_or("-")
             .to_owned(),
         Unit::Hz if rounded(value, 0) >= 1000.0 => format!("{:.2} kHz", value / 1000.0),
+        Unit::Hz if rounded(value, 2) > 0.0 && rounded(value, 2) < 10.0 => {
+            format!("{:.2} Hz", rounded(value, 2))
+        }
         Unit::Hz => format!("{value:.0} Hz"),
         Unit::Ratio if rounded(value, 1) >= dsp::INFINITE_RATIO => "∞:1".to_owned(),
         Unit::Ratio => format!("{value:.1}:1"),
@@ -42,6 +45,7 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
         // Signed, because which way the shift goes is the whole of what this
         // control says and a bare 0 reads as unset rather than as unshifted.
         Unit::Cents => format!("{value:+.0} cents"),
+        Unit::Degrees => format!("{value:.0}\u{b0}"),
         Unit::Db if rounded(value, 1) <= dsp::SILENCE_DB => "-∞ dB".to_owned(),
         Unit::Db if rounded(value, 1) >= -dsp::SILENCE_DB => "∞ dB".to_owned(),
         Unit::Db => format!("{value:.1} dB"),
@@ -520,6 +524,8 @@ mod tests {
         // over in steps finer than the coarsest side prints.
         let seams = [
             (Unit::Hz, 1000.0f32, 0.01f32),
+            (Unit::Hz, 10.0, 0.0001),
+            (Unit::Hz, 0.0, 0.0001),
             (Unit::Ms, 10.0, 0.001),
             (Unit::Ratio, dsp::INFINITE_RATIO, 0.001),
             (Unit::Db, dsp::SILENCE_DB, 0.001),

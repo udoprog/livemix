@@ -263,6 +263,17 @@ plugin!(delay, PluginKind::Delay,
     ],
 );
 
+plugin!(chorus, PluginKind::Chorus,
+    "chorus" => Vec::new(),
+    "heaviest" => vec![
+        whole("voices", 4),
+        real("depth", 100.0),
+        real("delay", 25.0),
+        real("mix", 100.0),
+    ],
+    "flanger" => vec![whole("effect", 1), real("delay", 2.0), real("feedback", 70.0)],
+);
+
 plugin!(voice, PluginKind::Voice,
     "chipmunk" => vec![whole("voice", 0)],
     "giant" => vec![whole("voice", 1)],

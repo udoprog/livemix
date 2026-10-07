@@ -103,3 +103,18 @@ own meters.
 The pitch shifter's **12-TET** and **Hertz** modes shift harmonically, preserving
 the ratios between partials. **Frequency** adds the same frequency offset to
 every partial and can produce inharmonic sounds.
+
+## Chorus and flanger
+
+The chorus and flanger plays copies of the signal a few milliseconds late,
+with a slow sweep moving how late they are. Choose **Chorus** to thicken a
+sound with slightly detuned copies, or **Flanger** for the rushing sweep of a
+comb filter.
+
+**Rate** sets how fast the sweep moves and **depth** how far. **Delay** is the
+centre the copies sweep around: a few milliseconds suits a flanger, ten or more
+suits a chorus. A chorus can play up to four **voices**; **spread** sets how far
+apart their sweeps are. **Phase** offsets the right side's sweep from the
+left's, which widens a stereo strip. **Feedback** sends the flanger's copy back
+into itself for a stronger, more resonant sweep; negative values give a hollower
+sound. **Mix** balances the original against the copies.

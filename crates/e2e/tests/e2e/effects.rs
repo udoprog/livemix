@@ -1,0 +1,131 @@
+//! The builtin effects that are a list of parameters: each is added to a
+//! strip, set from its own window, and comes back as it was set.
+
+use e2e::prelude::*;
+
+const EDIT: &str = "[data-test='mix-edit']";
+const ADD_INPUT: &str = "[data-test='add-input']";
+const PORT_STRIPS: &str = "strip[data-target-type='port']";
+const PORT_FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
+const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+const EDITOR: &str = "[data-test='plugin-editor']";
+
+async fn add_input(driver: &TestDriver) -> Result<()> {
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    Ok(())
+}
+
+/// Put an effect of `kind` on `input1` and open its window.
+async fn add_effect(driver: &TestDriver, kind: &str) -> Result<()> {
+    driver.press_nth(PORT_FX, 0).await?;
+    driver.press_nth(GAP, 0).await?;
+
+    let pick = format!("[data-test='plugin-pick'][data-kind='{kind}']");
+    driver.wait_count(&pick, 1).await?;
+    driver.find_one_by(&pick).await?.click().await?;
+
+    open_effect(driver, kind).await
+}
+
+/// The window of an effect already in the chain, which is all a reloaded page
+/// has to go on.
+async fn open_effect(driver: &TestDriver, kind: &str) -> Result<()> {
+    let slot = format!("[data-test='plugin-slot'][data-kind='{kind}']");
+    driver.wait_count(&slot, 1).await?;
+    driver.find_one_by(&slot).await?.click().await?;
+    driver.wait_count(EDITOR, 1).await?;
+    Ok(())
+}
+
+/// One parameter's row, found by the key its control address ends in.
+fn row(key: &str) -> String {
+    format!(".plugin-param[data-control$='/{key}']")
+}
+
+/// What one numeric row reads.
+fn reading(key: &str) -> String {
+    format!("{} .plugin-param-value", row(key))
+}
+
+/// What one choice row reads.
+fn choice(key: &str) -> String {
+    format!("{} [data-test='{key}'] .fill", row(key))
+}
+
+/// Type `typed` into a numeric row and wait for it to read `expect`.
+async fn type_value(driver: &TestDriver, key: &str, typed: &str, expect: &str) -> Result<()> {
+    let field = format!("{} .value-field", row(key));
+
+    driver.find_one_by(&reading(key)).await?.click().await?;
+    driver.wait_count(&field, 1).await?;
+    driver.find_one_by(&field).await?.send_keys(typed).await?;
+    driver.press_key(Key::Enter).await?;
+
+    driver.wait_texts(&reading(key), [expect]).await?;
+    driver.wait_count(&field, 0).await?;
+    Ok(())
+}
+
+/// Pick `name` off a choice row.
+async fn pick(driver: &TestDriver, key: &str, name: &str) -> Result<()> {
+    driver
+        .find_one_by(&format!("{} [data-test='{key}']", row(key)))
+        .await?
+        .click()
+        .await?;
+    driver
+        .find_one_by_xpath(&format!("//*[@data-test='select-option'][.='{name}']"))
+        .await?
+        .click()
+        .await?;
+    driver.wait_texts(&choice(key), [name]).await?;
+    Ok(())
+}
+
+/// Reload the page and open the same effect's window again.
+async fn reload_effect(driver: &mut TestDriver, kind: &str) -> Result<()> {
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    open_effect(driver, kind).await
+}
+
+/// **A chorus offers feedback only once it is a flanger**, and the flanger it
+/// was turned into, with the sweep and loop it was given, is what the desk
+/// holds after a reload.
+#[tracing::instrument(skip_all)]
+pub async fn a_chorus_becomes_a_flanger_and_comes_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const CHORUS: &str = "builtin:chorus";
+
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    add_effect(driver, CHORUS).await?;
+
+    driver.wait_texts(&choice("effect"), ["Chorus"]).await?;
+    driver.wait_count(&row("rate"), 1).await?;
+    driver.wait_count(&row("feedback"), 0).await?;
+
+    pick(driver, "effect", "Flanger").await?;
+    driver.wait_count(&row("feedback"), 1).await?;
+
+    type_value(driver, "feedback", "-40", "-40 %").await?;
+    type_value(driver, "rate", "2.5 Hz", "2.50 Hz").await?;
+    type_value(driver, "phase", "180", "180\u{b0}").await?;
+
+    driver.snapshot("plugin-chorus").await?;
+
+    reload_effect(driver, CHORUS).await?;
+
+    driver.wait_texts(&choice("effect"), ["Flanger"]).await?;
+    driver.wait_texts(&reading("feedback"), ["-40 %"]).await?;
+    driver.wait_texts(&reading("rate"), ["2.50 Hz"]).await?;
+    driver.wait_texts(&reading("phase"), ["180\u{b0}"]).await?;
+
+    Ok(())
+}

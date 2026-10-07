@@ -4,6 +4,7 @@ mod align;
 #[cfg(feature = "bench")]
 pub(crate) mod bench;
 mod chain;
+mod chorus;
 mod compressor;
 mod delay;
 pub(crate) mod delay_line;
@@ -701,6 +702,7 @@ pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
         PluginKind::Limiter => Box::new(limiter::Limiter::default()),
         PluginKind::Align => Box::new(align::Align::default()),
         PluginKind::Delay => Box::new(delay::Echo::default()),
+        PluginKind::Chorus => Box::new(chorus::Chorus::default()),
         PluginKind::Voice => Box::new(voice::Voice::default()),
         PluginKind::Pitch => Box::new(pitch::Pitch::default()),
         PluginKind::Synth => Box::new(synth::Synth::default()),

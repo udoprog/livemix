@@ -5,7 +5,7 @@ use api::{
     ChainHost, Direction, Insertion, PluginId, PluginKey, PluginKind, RawTarget, SampleTarget,
     Style,
 };
-use dsp::{ParamDesc, Setting, Unit, eq, expander, generator, pitch, synth, voice};
+use dsp::{ParamDesc, Setting, Unit, chorus, eq, expander, generator, pitch, synth, voice};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Document, Element};
@@ -627,6 +627,23 @@ impl Plugins {
                     .params()
                     .iter()
                     .map(|param| self.control(ctx, plugin, param, label_of(param.key)));
+
+                html! {
+                    <>{ for controls }</>
+                }
+            }
+            PluginKind::Chorus => {
+                // Only a flanger feeds its copy back, so a chorus is offered
+                // no feedback control to turn without hearing it.
+                let feeds_back =
+                    chorus::feeds_back(plugin.count_at(chorus::EFFECT).max(0) as usize);
+
+                let controls = plugin
+                    .params()
+                    .iter()
+                    .enumerate()
+                    .filter(move |(index, _)| *index != chorus::FEEDBACK || feeds_back)
+                    .map(|(_, param)| self.control(ctx, plugin, param, label_of(param.key)));
 
                 html! {
                     <>{ for controls }</>

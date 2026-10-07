@@ -2222,6 +2222,87 @@ mod tests {
         );
     }
 
+    /// **A plugin's own settings travel in a desk file and come back as they
+    /// were set.** Each builtin names its non-default values here, so a
+    /// parameter whose key the file cannot carry, or one import drops, shows
+    /// up as that plugin's failure.
+    fn assert_plugin_round_trips(kind: PluginKind, values: &[(&str, f32)]) {
+        let descriptor = dsp::descriptor(kind);
+        let source = desk(&Config::default_desk());
+        let state = source.shared();
+        let host = ChainHost::Port {
+            id: port_named(&state, "Ch 1"),
+        };
+
+        state.add_plugin(host, kind, Insertion::PreFader, 0);
+        let plugin = state.plugins().lock()[&host][0].id;
+
+        for &(key, value) in values {
+            let index = descriptor
+                .index_of(key)
+                .unwrap_or_else(|| panic!("{kind} has no {key}"));
+            let param = &descriptor.params[index];
+            assert_ne!(param.default_f32(), value, "{key} is set to its default");
+            state.set_plugin_setting(host, plugin, key, &param.encode(value));
+        }
+
+        let text = state
+            .export_desk(SESSION, &DeskSection::ALL)
+            .to_json()
+            .unwrap();
+        crate::testing::assert_export_json(&text);
+        assert!(text.contains(kind.short()), "{text}");
+        let file = DeskFile::from_json(&text).unwrap();
+
+        let target = desk(&Config::new());
+        let state = target.shared();
+        state.import_desk(
+            SESSION,
+            &file,
+            &[
+                DeskSection::Strips,
+                DeskSection::Buses,
+                DeskSection::Plugins,
+            ],
+            DeskImportMode::Replace,
+        );
+
+        let plugins = state.plugins().lock();
+        let imported = plugins
+            .values()
+            .flatten()
+            .find(|plugin| plugin.kind == kind)
+            .unwrap_or_else(|| panic!("no {kind} came back"));
+
+        for &(key, value) in values {
+            let index = descriptor.index_of(key).unwrap();
+            let stored = imported
+                .settings()
+                .find(|(stored, _)| stored.matches(key))
+                .map(|(_, stored)| descriptor.params[index].decode(stored));
+
+            assert_eq!(stored, Some(value), "{kind} {key} did not come back");
+        }
+    }
+
+    #[test]
+    fn a_chorus_round_trips_through_a_desk_file() {
+        assert_plugin_round_trips(
+            PluginKind::Chorus,
+            &[
+                ("effect", 1.0),
+                ("rate", 2.5),
+                ("depth", 70.0),
+                ("delay", 3.0),
+                ("feedback", -60.0),
+                ("voices", 3.0),
+                ("spread", 20.0),
+                ("phase", 180.0),
+                ("mix", 35.0),
+            ],
+        );
+    }
+
     #[test]
     fn an_empty_exported_section_still_clears_that_section_on_replace() {
         let source = desk(&Config::new());

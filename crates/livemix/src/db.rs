@@ -8334,7 +8334,7 @@ mod tests {
                 .uri()
                 .open(&path)?;
             c.execute(
-                "INSERT INTO port_plugins (id, port_id, kind) VALUES (7, 10, 'builtin:chorus')",
+                "INSERT INTO port_plugins (id, port_id, kind) VALUES (7, 10, 'builtin:no-such-plugin')",
             )?;
         }
 

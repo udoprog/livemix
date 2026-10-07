@@ -9020,7 +9020,7 @@ fn a_bus_that_only_shapes_what_it_is_given_is_left_at_once() {
 /// **Which plugins hold audio, and how long for.** A tail is what keeps a bus
 /// mixed after it has stopped carrying, so a plugin that claims one it does not
 /// have is a bus walked for nothing and a plugin that hides one is a tail cut
-/// short. Only the three built on delay lines have anything to hand back, and
+/// short. Only the plugins built on delay lines have anything to hand back, and
 /// an aligner set to no offset holds nothing, which is why it is asked with one.
 ///
 /// **The shifter answers with its mode and is the only one that does.** A
@@ -9044,6 +9044,7 @@ fn only_a_delay_line_holds_audio_worth_ringing_out() {
         let (settings, holds) = match kind {
             PluginKind::Reverb => (plugin_settings(&[("decay", 1_000.0)]), true),
             PluginKind::Delay => (plugin_settings(&[("time", 500.0)]), true),
+            PluginKind::Chorus => (Default::default(), true),
             PluginKind::Align => (plugin_settings(&[("delay", 100.0)]), true),
             PluginKind::Pitch => (
                 plugin_settings(&[("mode", dsp::descriptor::pitch::TWELVE_TET as f64)]),

@@ -18,6 +18,7 @@ pub(crate) fn plugin_icon(kind: PluginKind) -> &'static str {
         PluginKind::Limiter => "shield-check",
         PluginKind::Align => "arrows-right-left",
         PluginKind::Delay => "arrow-uturn-left",
+        PluginKind::Chorus => "square-2-stack",
         PluginKind::Voice => "microphone",
         PluginKind::Pitch => "arrows-up-down",
         PluginKind::Synth => "musical-note",
