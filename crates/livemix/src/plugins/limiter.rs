@@ -95,6 +95,42 @@ impl SlidingMin {
         self.tail = 0;
         self.now = 0;
     }
+
+    /// Take on `other`'s candidates, as if it had heard the same values.
+    fn copy_from(&mut self, other: &Self) {
+        self.values.copy_from_slice(&other.values);
+        self.expiry.copy_from_slice(&other.expiry);
+        self.head = other.head;
+        self.tail = other.tail;
+        self.now = other.now;
+    }
+}
+
+/// One detector step: the gain wanted for `detected`, held over the lookahead
+/// window and released towards.
+#[inline]
+fn step(
+    config: &Config,
+    window_state: &mut SlidingMin,
+    applied: &mut f32,
+    detected: f32,
+    window: usize,
+) -> f32 {
+    let wanted = if detected > config.ceiling {
+        config.ceiling / detected
+    } else {
+        1.0
+    };
+
+    let target = window_state.push(wanted, window);
+
+    *applied = if target < *applied {
+        target
+    } else {
+        config.release * *applied + (1.0 - config.release) * target
+    };
+
+    *applied
 }
 
 pub(super) struct Limiter {
@@ -136,6 +172,18 @@ impl Limiter {
 
         self.applied = [1.0; MAX_CHANNELS];
     }
+
+    /// Hand channel 0's detector to every channel, since a linked limiter only
+    /// steps channel 0's and the others' went stale while it was linked.
+    fn unlink(&mut self) {
+        let (first, rest) = self.windows.split_at_mut(1);
+
+        for window in rest {
+            window.copy_from(&first[0]);
+        }
+
+        self.applied = [self.applied[0]; MAX_CHANNELS];
+    }
 }
 
 impl Plugin for Limiter {
@@ -149,11 +197,17 @@ impl Plugin for Limiter {
             line.retarget(lookahead, ctx.rate);
         }
 
+        let linked = get_bool(param::STEREO_LINK);
+
+        if self.config.linked && !linked {
+            self.unlink();
+        }
+
         self.config = Config {
             ceiling: dsp::from_db(get(param::CEILING)),
             lookahead,
             release: dsp::dynamics::time_coeff(get(param::RELEASE), ctx.rate),
-            linked: get_bool(param::STEREO_LINK),
+            linked,
         };
     }
 
@@ -195,39 +249,35 @@ impl Plugin for Limiter {
             }
         }
 
-        for frame in 0..frames {
-            let level = if config.linked {
+        if config.linked {
+            let window_state = &mut self.windows[0];
+            let applied = &mut self.applied[0];
+
+            for frame in 0..frames {
                 let mut loudest = 0.0f32;
 
-                for channel in 0..channels {
-                    loudest = loudest.max(self.dry[channel][frame].abs());
+                for dry in &self.dry[..channels] {
+                    loudest = loudest.max(dry[frame].abs());
                 }
 
-                Some(loudest)
-            } else {
-                None
-            };
-
-            for channel in 0..channels {
-                let detected = level.unwrap_or_else(|| self.dry[channel][frame].abs());
-
-                let wanted = if detected > config.ceiling {
-                    config.ceiling / detected
-                } else {
-                    1.0
-                };
-
-                let target = self.windows[channel].push(wanted, window);
-                let applied = &mut self.applied[channel];
-
-                *applied = if target < *applied {
-                    target
-                } else {
-                    config.release * *applied + (1.0 - config.release) * target
-                };
-
-                lowest_gain = lowest_gain.min(*applied);
-                self.gain[channel][frame] = *applied;
+                let gain = step(&config, window_state, applied, loudest, window);
+                lowest_gain = lowest_gain.min(gain);
+                self.gain[0][frame] = gain;
+            }
+        } else {
+            for frame in 0..frames {
+                for channel in 0..channels {
+                    let detected = self.dry[channel][frame].abs();
+                    let gain = step(
+                        &config,
+                        &mut self.windows[channel],
+                        &mut self.applied[channel],
+                        detected,
+                        window,
+                    );
+                    lowest_gain = lowest_gain.min(gain);
+                    self.gain[channel][frame] = gain;
+                }
             }
         }
 
@@ -236,7 +286,7 @@ impl Plugin for Limiter {
         for channel in 0..channels {
             let line = &mut self.lines[channel];
             let dry = &self.dry[channel];
-            let gain = &self.gain[channel];
+            let gain = &self.gain[if config.linked { 0 } else { channel }];
 
             let Some(block) = audio.get_mut(channel) else {
                 continue;
@@ -278,7 +328,7 @@ mod tests {
 
     const RATE: f32 = 48_000.0;
 
-    fn configured(overrides: &[(usize, f32)]) -> Limiter {
+    fn settings(overrides: &[(usize, f32)]) -> BTreeMap<ConfigKey, Value> {
         let descriptor = dsp::descriptor(PluginKind::Limiter);
         let mut settings: BTreeMap<ConfigKey, Value> = BTreeMap::new();
 
@@ -292,16 +342,22 @@ mod tests {
             settings.insert(desc.key.parse().unwrap(), desc.encode(value));
         }
 
-        let mut limiter = Limiter::default();
+        settings
+    }
 
+    fn reconfigure(limiter: &mut Limiter, overrides: &[(usize, f32)]) {
         limiter.reconfigure(
-            &settings,
+            &settings(overrides),
             &Ctx {
                 rate: RATE,
                 frames: 0,
             },
         );
+    }
 
+    fn configured(overrides: &[(usize, f32)]) -> Limiter {
+        let mut limiter = Limiter::default();
+        reconfigure(&mut limiter, overrides);
         limiter
     }
 
@@ -321,6 +377,81 @@ mod tests {
         );
 
         buffer
+    }
+
+    fn run_stereo(limiter: &mut Limiter, left: &[f32], right: &[f32]) -> [Vec<f32>; 2] {
+        let mut left = left.to_vec();
+        let mut right = right.to_vec();
+        let frames = left.len();
+        let mut blocks = Blocks::new([left.as_mut_slice(), right.as_mut_slice()].into_iter());
+
+        limiter.process(
+            &mut blocks,
+            &Aux::default(),
+            &mut Outs::default(),
+            &Ctx { rate: RATE, frames },
+            &mut Levels::default(),
+        );
+
+        [left, right]
+    }
+
+    #[test]
+    fn a_linked_pair_lands_on_one_gain() {
+        let mut limiter = configured(&[
+            (param::CEILING, -6.0),
+            (param::LOOKAHEAD, 0.0),
+            (param::STEREO_LINK, 1.0),
+        ]);
+
+        let left: Vec<f32> = (0..512).map(|i| (i as f32 * 0.3).sin() * 2.0).collect();
+        let right = vec![0.25f32; 512];
+
+        let [out_left, out_right] = run_stereo(&mut limiter, &left, &right);
+
+        for (index, ((a, b), (x, y))) in out_left
+            .iter()
+            .zip(&out_right)
+            .zip(left.iter().zip(&right))
+            .enumerate()
+        {
+            let left_gain = if *x == 0.0 { continue } else { a / x };
+            let right_gain = b / y;
+
+            assert!(
+                (left_gain - right_gain).abs() < 1e-5,
+                "frame {index}: left gain {left_gain}, right gain {right_gain}"
+            );
+        }
+    }
+
+    #[test]
+    fn unlinking_carries_the_shared_detector_to_every_channel() {
+        let linked = [
+            (param::CEILING, -6.0),
+            (param::LOOKAHEAD, 0.0),
+            (param::RELEASE, 200.0),
+            (param::STEREO_LINK, 1.0),
+        ];
+        let mut limiter = configured(&linked);
+
+        let loud = vec![2.0f32; 256];
+        run_stereo(&mut limiter, &loud, &loud);
+
+        reconfigure(
+            &mut limiter,
+            &[linked[0], linked[1], linked[2], (param::STEREO_LINK, 0.0)],
+        );
+
+        let quiet = vec![0.1f32; 256];
+        let [left, right] = run_stereo(&mut limiter, &quiet, &quiet);
+
+        assert!(
+            left[0] < 0.1,
+            "the shared detector did not carry over: {}",
+            left[0]
+        );
+        assert_eq!(left, right);
     }
 
     #[test]
