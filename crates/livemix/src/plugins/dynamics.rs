@@ -4,7 +4,7 @@ use api::MAX_CHANNELS;
 use dsp::descriptor::expander;
 use dsp::{Detector, EnvelopeFollower, KeyBand, KeyState};
 
-use super::{Aux, Blocks, Control, Ctx, Levels, Signal};
+use super::{Aux, Blocks, Control, Ctx, Levels};
 
 /// The static curve a dynamics plugin follows: what level an input level should
 /// come out as, both in decibels.
@@ -184,91 +184,43 @@ impl Shaper {
             ramped,
         } = self;
 
-        let band = config.key;
-
         let detector_channels = if config.linked { 1 } else { channels };
 
         for gain in gains.iter_mut().take(detector_channels) {
             gain.resize(ctx.frames, 1.0);
         }
 
-        let (peak_input_db, peak_output_db) = match (aux.get(dsp::INPUT_KEY), config.linked) {
-            (Control::External(signal), true) => Self::compute(
-                followers,
-                hold,
-                open,
-                gains,
-                ramped,
-                config,
-                detector_channels,
-                |_channel, index| {
-                    let mut peak = 0.0f32;
+        match aux.get(dsp::INPUT_KEY) {
+            Control::External(signal) => {
+                let last = signal.channels().saturating_sub(1);
+                let inputs = sliced(|channel| signal.get(channel.min(last)));
+                let width = signal.channels().clamp(1, MAX_CHANNELS);
+                Self::listen(
+                    config,
+                    followers,
+                    gains,
+                    detector_channels,
+                    key,
+                    &inputs,
+                    width,
+                );
+            }
+            Control::Internal => {
+                let inputs = sliced(|channel| audio.get(channel));
+                Self::listen(
+                    config,
+                    followers,
+                    gains,
+                    detector_channels,
+                    key,
+                    &inputs,
+                    channels,
+                );
+            }
+        }
 
-                    for channel in 0..MAX_CHANNELS {
-                        let sample =
-                            band.process(&mut key[channel], sample_of(&signal, channel, index));
-
-                        peak = peak.max(sample.abs());
-                    }
-
-                    peak
-                },
-            ),
-            (Control::External(signal), false) => Self::compute(
-                followers,
-                hold,
-                open,
-                gains,
-                ramped,
-                config,
-                detector_channels,
-                |channel, index| {
-                    band.process(&mut key[channel], sample_of(&signal, channel, index))
-                },
-            ),
-            (Control::Internal, true) => Self::compute(
-                followers,
-                hold,
-                open,
-                gains,
-                ramped,
-                config,
-                detector_channels,
-                |_channel, index| {
-                    let mut peak = 0.0f32;
-
-                    for channel in 0..MAX_CHANNELS {
-                        let sample = audio
-                            .get(channel)
-                            .and_then(|block| block.get(index))
-                            .copied()
-                            .unwrap_or(0.0);
-
-                        peak = peak.max(band.process(&mut key[channel], sample).abs());
-                    }
-
-                    peak
-                },
-            ),
-            (Control::Internal, false) => Self::compute(
-                followers,
-                hold,
-                open,
-                gains,
-                ramped,
-                config,
-                detector_channels,
-                |channel, index| {
-                    let sample = audio
-                        .get(channel)
-                        .and_then(|block| block.get(index))
-                        .copied()
-                        .unwrap_or(0.0);
-
-                    band.process(&mut key[channel], sample)
-                },
-            ),
-        };
+        let (peak_input_db, peak_output_db) =
+            Self::compute(hold, open, gains, ramped, config, detector_channels);
 
         levels.set_operating(peak_input_db, peak_output_db);
 
@@ -316,17 +268,61 @@ impl Shaper {
         levels.set(dsp::to_db(audio_in), dsp::to_db(audio_out));
     }
 
-    /// Fill the gain arrays from the detector, returning the operating point at
-    /// the block's loudest moment.
-    fn compute(
+    /// Fill the gain arrays with each detector's level: `inputs` through the key
+    /// band (for a linked detector the loudest of the first `width`) and the
+    /// envelope follower. Both are recurrences, so they share one loop.
+    fn listen(
+        config: &Config,
         followers: &mut [EnvelopeFollower; MAX_CHANNELS],
+        gains: &mut [Vec<f32>; MAX_CHANNELS],
+        detector_channels: usize,
+        key: &mut [KeyState; MAX_CHANNELS],
+        inputs: &[&[f32]; MAX_CHANNELS],
+        width: usize,
+    ) {
+        let band = config.key;
+        let sample =
+            |channel: usize, index: usize| inputs[channel].get(index).copied().unwrap_or(0.0);
+
+        if config.linked {
+            let [gain, ..] = gains;
+            let [follower, ..] = followers;
+
+            for (index, slot) in gain.iter_mut().enumerate() {
+                let mut peak = 0.0f32;
+
+                for (channel, state) in key.iter_mut().enumerate().take(width) {
+                    peak = peak.max(band.process(state, sample(channel, index)).abs());
+                }
+
+                *slot = follower.process(peak, config.detector, config.attack, config.release);
+            }
+        } else {
+            for (channel, ((gain, state), follower)) in gains
+                .iter_mut()
+                .zip(key.iter_mut())
+                .zip(followers.iter_mut())
+                .enumerate()
+                .take(detector_channels)
+            {
+                for (index, slot) in gain.iter_mut().enumerate() {
+                    let sample = band.process(state, sample(channel, index));
+                    *slot =
+                        follower.process(sample, config.detector, config.attack, config.release);
+                }
+            }
+        }
+    }
+
+    /// Turn the detectors' levels, left in the gain arrays by [`Self::listen`],
+    /// into gains, returning the operating point at the block's loudest moment.
+    fn compute(
         holds: &mut [u32; MAX_CHANNELS],
         opens: &mut [bool; MAX_CHANNELS],
         gains: &mut [Vec<f32>; MAX_CHANNELS],
         rampeds: &mut [f32; MAX_CHANNELS],
         config: &Config,
         detector_channels: usize,
-        mut detect: impl FnMut(usize, usize) -> f32,
     ) -> (f32, f32) {
         let mut peak = Peak::new();
         let ramp = Ramp::of(config);
@@ -334,23 +330,16 @@ impl Shaper {
         if config.hold == 0 && config.hysteresis <= 0.0 {
             let curve = PreparedCurve::new(config.curve);
 
-            for channel in 0..detector_channels {
-                let Some(gain) = gains.get_mut(channel) else {
-                    continue;
-                };
+            for (gain, ramped) in gains
+                .iter_mut()
+                .zip(rampeds.iter_mut())
+                .take(detector_channels)
+            {
+                curve.gains(gain, &mut peak);
 
-                let follower = &mut followers[channel];
-                let ramped = &mut rampeds[channel];
-
-                for (index, gain) in gain.iter_mut().enumerate() {
-                    let sample = detect(channel, index);
-                    let level =
-                        follower.process(sample, config.detector, config.attack, config.release);
-
-                    *gain = curve.gain(level, None, &mut peak);
-
-                    if let Some(ramp) = ramp {
-                        *gain = ramp.step(ramped, *gain);
+                if let Some(ramp) = ramp {
+                    for slot in gain.iter_mut() {
+                        *slot = ramp.step(ramped, *slot);
                     }
                 }
             }
@@ -372,15 +361,12 @@ impl Shaper {
                 continue;
             };
 
-            let follower = &mut followers[channel];
             let hold = &mut holds[channel];
             let open = &mut opens[channel];
             let ramped = &mut rampeds[channel];
 
-            for (index, gain) in gain.iter_mut().enumerate() {
-                let sample = detect(channel, index);
-                let level =
-                    follower.process(sample, config.detector, config.attack, config.release);
+            for gain in gain.iter_mut() {
+                let level = *gain;
                 let mut input_db = None;
 
                 *open = if *open {
@@ -444,7 +430,23 @@ impl UnityRegion {
             UnityRegion::Above(limit) => level > limit,
         }
     }
+
+    /// The region as the levels under the first bound or over the second, so a
+    /// run of levels can be tested without matching on it each time.
+    #[inline]
+    fn bounds(self) -> (f32, f32) {
+        match self {
+            UnityRegion::None => (f32::NEG_INFINITY, f32::INFINITY),
+            UnityRegion::All => (f32::INFINITY, f32::NEG_INFINITY),
+            UnityRegion::Below(limit) => (limit, f32::INFINITY),
+            UnityRegion::Above(limit) => (f32::NEG_INFINITY, limit),
+        }
+    }
 }
+
+/// How many levels [`PreparedCurve::gains`] converts at a time: enough to keep
+/// its loops wide, few enough to live on the stack.
+const CHUNK: usize = 64;
 
 /// A curve together with the conservative linear boundary of its identity
 /// region. Preparing it once per block replaces the usual log/curve/pow trio
@@ -453,6 +455,7 @@ impl UnityRegion {
 struct PreparedCurve {
     curve: Curve,
     unity: UnityRegion,
+    step: Option<f32>,
 }
 
 impl PreparedCurve {
@@ -494,7 +497,9 @@ impl PreparedCurve {
             }
         };
 
-        Self { curve, unity }
+        let step = curve.steps().then(|| curve.threshold());
+
+        Self { curve, unity, step }
     }
 
     #[inline]
@@ -513,6 +518,76 @@ impl PreparedCurve {
             1.0
         } else {
             dsp::from_db(output_db - input_db)
+        }
+    }
+
+    /// Turn a block of detector levels into gains in place, as [`Self::gain`]
+    /// does one at a time, but on the polynomial conversions (within about
+    /// 4e-6 dB of the library ones) and each stage in a loop of its own, so
+    /// that no level waits on the one before.
+    ///
+    /// A step has no slope to absorb the approximation, so a level within the
+    /// guard of a step's threshold takes the exact logarithm and lands on the
+    /// side it always did.
+    fn gains(self, levels: &mut [f32], peak: &mut Peak) {
+        let (below, above) = self.unity.bounds();
+        let unity = |level: f32| level < below || level > above;
+
+        let mut input = [0.0f32; CHUNK];
+        let mut output = [0.0f32; CHUNK];
+        let mut gain = [0.0f32; CHUNK];
+
+        for chunk in levels.chunks_mut(CHUNK) {
+            if chunk.iter().all(|level| unity(*level)) {
+                for slot in chunk {
+                    peak.observe_unity(*slot);
+                    *slot = 1.0;
+                }
+
+                continue;
+            }
+
+            let input = &mut input[..chunk.len()];
+            let output = &mut output[..chunk.len()];
+            let gain = &mut gain[..chunk.len()];
+
+            for (db, level) in input.iter_mut().zip(chunk.iter()) {
+                *db = dsp::to_db_approx(*level);
+            }
+
+            if let Some(threshold) = self.step {
+                for (db, level) in input.iter_mut().zip(chunk.iter()) {
+                    if (*db - threshold).abs() < FAST_PATH_GUARD_DB {
+                        *db = dsp::to_db(*level);
+                    }
+                }
+            }
+
+            for (out, db) in output.iter_mut().zip(input.iter()) {
+                *out = self.curve.out_db(*db);
+            }
+
+            for ((gain, out), db) in gain.iter_mut().zip(output.iter()).zip(input.iter()) {
+                *gain = dsp::from_db_approx(*out - *db);
+            }
+
+            for (((slot, gain), out), db) in chunk
+                .iter_mut()
+                .zip(gain.iter())
+                .zip(output.iter())
+                .zip(input.iter())
+            {
+                let level = *slot;
+
+                *slot = if unity(level) {
+                    peak.observe_unity(level);
+                    1.0
+                } else {
+                    peak.observe(level, *db, *out);
+
+                    if *out == *db { 1.0 } else { *gain }
+                };
+            }
         }
     }
 }
@@ -694,17 +769,11 @@ impl Peak {
     }
 }
 
-/// One sample of a control signal, falling back to its first channel when it is
-/// narrower than what it is detecting for.
+/// Every channel a detector may read, resolved once per block, with a missing
+/// one read as silence.
 #[inline]
-fn sample_of(signal: &Signal<'_>, channel: usize, index: usize) -> f32 {
-    let channel = channel.min(signal.channels().saturating_sub(1));
-
-    signal
-        .get(channel)
-        .and_then(|block| block.get(index))
-        .copied()
-        .unwrap_or(0.0)
+fn sliced<'a>(get: impl Fn(usize) -> Option<&'a [f32]>) -> [&'a [f32]; MAX_CHANNELS] {
+    std::array::from_fn(|channel| get(channel).unwrap_or(&[]))
 }
 
 /// Turn a time in milliseconds into the one-pole coefficient for it.
@@ -729,8 +798,9 @@ mod tests {
     use dsp::descriptor::expander;
     use dsp::{Detector, EnvelopeFollower, KeyBand};
 
-    use super::{Config, Curve, FAST_PATH_GUARD_DB, Peak, PreparedCurve, Shaper, Signal};
+    use super::{Config, Curve, FAST_PATH_GUARD_DB, Peak, PreparedCurve, Shaper};
     use crate::MAX_BLOCK_FRAMES;
+    use crate::plugins::Signal;
     use crate::plugins::{Aux, Blocks, Ctx, Levels};
 
     const RATE: f32 = 48_000.0;
@@ -1210,9 +1280,10 @@ mod tests {
         assert!(peak(&filtered[0]) < 0.05, "{}", peak(&filtered[0]));
     }
 
-    /// A literal copy of the pre-optimization scalar algorithm. Keeping this in
-    /// the tests makes link, detector, hold, reporting, and state transitions a
-    /// bit-exact oracle for all future hot-path changes.
+    /// A literal copy of the pre-optimization scalar algorithm, on the library
+    /// conversions. Keeping this in the tests makes link, detector, hold,
+    /// reporting, and state transitions an oracle, to within [`MATCH_DB`], for
+    /// all future hot-path changes.
     #[derive(Default)]
     struct ReferenceShaper {
         followers: [EnvelopeFollower; MAX_CHANNELS],
@@ -1312,32 +1383,40 @@ mod tests {
         }
     }
 
-    fn assert_bit_exact(
+    /// How far the hot path may stray from the reference: the polynomial
+    /// conversions, through the steepest slope the oracle configurations draw,
+    /// stay well inside a ten-thousandth of a decibel.
+    const MATCH_DB: f32 = 1e-4;
+
+    fn assert_matches(
         actual_audio: &[Vec<f32>],
         expected_audio: &[Vec<f32>],
         actual_levels: (f32, f32),
         expected_levels: (f32, f32),
         context: &str,
     ) {
+        let ratio = dsp::from_db(MATCH_DB) - 1.0;
+
         for (channel, (actual, expected)) in actual_audio.iter().zip(expected_audio).enumerate() {
             for (index, (&actual, &expected)) in actual.iter().zip(expected).enumerate() {
-                assert_eq!(
-                    actual.to_bits(),
-                    expected.to_bits(),
+                assert!(
+                    (actual - expected).abs() <= expected.abs() * ratio,
                     "{context}: channel {channel}, sample {index}: {actual} != {expected}"
                 );
             }
         }
 
-        assert_eq!(
-            actual_levels.0.to_bits(),
-            expected_levels.0.to_bits(),
-            "{context}: reported input"
+        assert!(
+            (actual_levels.0 - expected_levels.0).abs() <= MATCH_DB,
+            "{context}: reported input {} != {}",
+            actual_levels.0,
+            expected_levels.0
         );
-        assert_eq!(
-            actual_levels.1.to_bits(),
-            expected_levels.1.to_bits(),
-            "{context}: reported output"
+        assert!(
+            (actual_levels.1 - expected_levels.1).abs() <= MATCH_DB,
+            "{context}: reported output {} != {}",
+            actual_levels.1,
+            expected_levels.1
         );
     }
 
@@ -1401,6 +1480,13 @@ mod tests {
         vec![left, right]
     }
 
+    /// What the block path makes of one level.
+    fn gain_of(prepared: PreparedCurve, level: f32) -> f32 {
+        let mut levels = [level];
+        prepared.gains(&mut levels, &mut Peak::new());
+        levels[0]
+    }
+
     #[test]
     fn expander_identity_boundary_tracks_the_effective_knee_with_its_guard() {
         let threshold = -30.0;
@@ -1442,10 +1528,46 @@ mod tests {
                         let level = dsp::from_db(input);
                         let input_db = dsp::to_db(level);
                         let expected = dsp::from_db(curve.out_db(input_db) - input_db);
-                        let actual = prepared.gain(level, None, &mut Peak::new());
-                        assert_eq!(actual.to_bits(), expected.to_bits(), "{curve:?} at {input}");
+                        let actual = gain_of(prepared, level);
+
+                        if expected == 1.0 || expected == 0.0 {
+                            assert_eq!(actual, expected, "{curve:?} at {input}");
+                        } else {
+                            assert!(
+                                (actual / expected).log2().abs() * 6.0206 <= MATCH_DB,
+                                "{curve:?} at {input}: {actual} != {expected}"
+                            );
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    /// The polynomial logarithm is a few bits off the library one, which is
+    /// nothing on a slope and the whole range on a step. Levels a few bits
+    /// either side of a gate's threshold still land where the exact path puts
+    /// them.
+    #[test]
+    fn a_gate_decides_its_threshold_on_the_exact_logarithm() {
+        for step in 0..400 {
+            let threshold = -80.0 + step as f32 * 0.1999;
+            let curve = Curve::Expander {
+                threshold,
+                ratio: dsp::INFINITE_RATIO,
+                knee: 0.0,
+                range: 60.0,
+            };
+            let prepared = PreparedCurve::new(curve);
+            let at = dsp::from_db(threshold).to_bits();
+
+            for bits in at - 32..=at + 32 {
+                let level = f32::from_bits(bits);
+                let input_db = dsp::to_db(level);
+                let open = curve.out_db(input_db) == input_db;
+                let gain = gain_of(prepared, level);
+
+                assert_eq!(gain == 1.0, open, "{level} against {threshold} dB");
             }
         }
     }
@@ -1471,7 +1593,7 @@ mod tests {
                     let mut expected = source;
                     let actual_levels = process(&mut shaper, &config, &mut actual);
                     let expected_levels = reference.process(&config, &mut expected);
-                    assert_bit_exact(
+                    assert_matches(
                         &actual,
                         &expected,
                         actual_levels,
@@ -1484,7 +1606,7 @@ mod tests {
     }
 
     #[test]
-    fn optimized_process_is_bit_exact_to_the_scalar_path_across_all_modes() {
+    fn optimized_process_matches_the_scalar_path_across_all_modes() {
         let curves = [
             Curve::Compressor {
                 threshold: -18.0,
@@ -1533,7 +1655,7 @@ mod tests {
                                 "{curve:?}, {detector:?}, linked={linked}, hyst={hysteresis}, block={block}"
                             );
 
-                            assert_bit_exact(
+                            assert_matches(
                                 &actual,
                                 &expected,
                                 actual_levels,

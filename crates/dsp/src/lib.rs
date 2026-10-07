@@ -78,9 +78,122 @@ pub fn from_db(db: f32) -> f32 {
     (db * LOG2_PER_DB).exp2()
 }
 
+/// [`to_db`] by a polynomial rather than the library logarithm, within about
+/// 4e-6 dB of it: for gain computers, which take one per sample.
+#[inline]
+pub fn to_db_approx(amplitude: f32) -> f32 {
+    if amplitude <= 0.0 {
+        return SILENCE_DB;
+    }
+
+    (DB_PER_LOG2 * log2_approx(amplitude)).max(SILENCE_DB)
+}
+
+/// [`from_db`] by a polynomial rather than the library power, within about
+/// 2e-6 dB of it.
+#[inline]
+pub fn from_db_approx(db: f32) -> f32 {
+    if db <= SILENCE_DB {
+        return 0.0;
+    }
+
+    exp2_approx(db * LOG2_PER_DB)
+}
+
+/// `log2` of a positive, finite value, to within about 6e-7. Splits off the
+/// exponent so the mantissa lands in `[sqrt(1/2), sqrt(2))`, without a branch,
+/// and takes `log2(1 + t)` there as `t` times a minimax polynomial.
+#[inline]
+fn log2_approx(value: f32) -> f32 {
+    const P: [f32; 7] = [
+        1.442_696_5,
+        -0.721_363_5,
+        0.480_627_2,
+        -0.359_375_48,
+        0.295_695_63,
+        -0.269_280_94,
+        0.171_589_54,
+    ];
+
+    const SQRT_HALF_BITS: i32 = 0x3f35_04f3;
+
+    let bits = value.to_bits() as i32;
+    let exponent = (bits - SQRT_HALF_BITS) >> 23;
+    let mantissa = f32::from_bits((bits - (exponent << 23)) as u32);
+    let t = mantissa - 1.0;
+
+    let p = P[0] + t * (P[1] + t * (P[2] + t * (P[3] + t * (P[4] + t * (P[5] + t * P[6])))));
+
+    exponent as f32 + t * p
+}
+
+/// `2^x` to within a relative 2e-7, saturating at the ends of the normal
+/// range. Rounds off the whole part, which becomes the exponent, and takes the
+/// remainder in `[-1/2, 1/2]` as `1 + f` times a minimax polynomial, so that
+/// `2^0` is exactly one.
+#[inline]
+fn exp2_approx(x: f32) -> f32 {
+    const Q: [f32; 5] = [
+        0.693_147,
+        0.240_222_42,
+        0.055_507_336,
+        0.009_671_451,
+        0.001_326_452_5,
+    ];
+
+    const ROUND: f32 = 12_582_912.0;
+
+    let x = x.clamp(-126.0, 127.0);
+    let rounded = x + ROUND;
+    let f = x - (rounded - ROUND);
+    let whole = rounded.to_bits() as i32 - ROUND.to_bits() as i32;
+    let scale = f32::from_bits(((whole + 127) as u32) << 23);
+    let q = Q[0] + f * (Q[1] + f * (Q[2] + f * (Q[3] + f * Q[4])));
+
+    (1.0 + f * q) * scale
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{SILENCE_DB, from_db, to_db};
+    use super::{SILENCE_DB, from_db, from_db_approx, to_db, to_db_approx};
+
+    /// The polynomial conversions stay within a hair of the library ones over
+    /// everything a gain computer feeds them, edges included.
+    #[test]
+    fn approximate_decibels_track_the_exact_ones() {
+        let mut worst_to = 0.0f32;
+        let mut worst_from = 0.0f32;
+
+        for step in 0..200_000 {
+            let db = SILENCE_DB + 1e-3 + step as f32 * 0.00085;
+            let amplitude = from_db(db);
+
+            worst_to = worst_to.max((to_db_approx(amplitude) - to_db(amplitude)).abs());
+
+            let exact = from_db(db);
+            let approx = from_db_approx(db);
+            worst_from = worst_from.max((approx / exact).log2().abs() * 6.0206);
+        }
+
+        for bits in (0x3f00_0000u32..0x4000_0000).step_by(97) {
+            let amplitude = f32::from_bits(bits);
+            worst_to = worst_to.max((to_db_approx(amplitude) - to_db(amplitude)).abs());
+        }
+
+        assert!(worst_to < 1e-5, "to_db_approx is out by {worst_to} dB");
+        assert!(
+            worst_from < 1e-5,
+            "from_db_approx is out by {worst_from} dB"
+        );
+
+        assert_eq!(to_db_approx(0.0), SILENCE_DB);
+        assert_eq!(to_db_approx(-1.0), SILENCE_DB);
+        assert_eq!(to_db_approx(1e-30), SILENCE_DB);
+        assert_eq!(to_db_approx(1.0), 0.0);
+        assert_eq!(from_db_approx(SILENCE_DB), 0.0);
+        assert_eq!(from_db_approx(0.0), 1.0);
+        assert!(from_db_approx(1_000.0).is_finite());
+    }
 
     /// The base-2 formulation has to agree with the base-10 one it replaced.
     #[test]
