@@ -347,7 +347,21 @@ impl Delay {
 
     #[inline]
     pub(super) fn clear(&mut self) {
-        self.buffer.fill(0.0);
+        self.clear_from(None);
+    }
+
+    /// [`Delay::clear`], taking `spare`'s buffer in exchange for this one's
+    /// where it is as long, rather than writing every sample. `spare` must be
+    /// silent: what [`super::Plugin::reset_from`] is handed always is.
+    #[inline]
+    pub(super) fn clear_from(&mut self, spare: Option<&mut Delay>) {
+        match spare {
+            Some(spare) if spare.buffer.len() == self.buffer.len() => {
+                std::mem::swap(&mut self.buffer, &mut spare.buffer);
+            }
+            _ => self.buffer.fill(0.0),
+        }
+
         self.write = 0;
 
         self.previous = self.delay;
@@ -377,6 +391,38 @@ mod tests {
                 let step = pair[1] - pair[0];
                 (low.min(step), high.max(step))
             })
+    }
+
+    #[test]
+    fn clearing_from_a_spare_takes_its_buffer_rather_than_writing_its_own() {
+        let mut line = Delay::new(16);
+        line.retarget(4, RATE);
+
+        for value in 1..=8 {
+            line.push(value as f32);
+        }
+
+        let mut spare = Delay::new(16);
+        let theirs = spare.buffer.as_ptr();
+        let ours = line.buffer.as_ptr();
+
+        line.clear_from(Some(&mut spare));
+
+        assert_eq!(line.buffer.as_ptr(), theirs);
+        assert_eq!(spare.buffer.as_ptr(), ours);
+        assert_eq!(line.peek(), 0.0);
+
+        let mut short = Delay::new(8);
+        let theirs = short.buffer.as_ptr();
+        line.push(1.0);
+        line.clear_from(Some(&mut short));
+
+        assert_eq!(
+            short.buffer.as_ptr(),
+            theirs,
+            "a spare of another length is left alone"
+        );
+        assert!(line.buffer.iter().all(|sample| *sample == 0.0));
     }
 
     #[test]

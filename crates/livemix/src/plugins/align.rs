@@ -6,7 +6,7 @@ use api::{MAX_CHANNELS, PluginKind, Value};
 use dsp::descriptor::align as param;
 
 use super::delay_line::{Delay, delay_samples, memory_for};
-use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
+use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, fresh_as, setting};
 
 pub(super) struct Align {
     lines: [Delay; MAX_CHANNELS],
@@ -58,6 +58,14 @@ impl Plugin for Align {
     fn reset(&mut self) {
         for line in &mut self.lines {
             line.clear();
+        }
+    }
+
+    fn reset_from(&mut self, fresh: &mut dyn Plugin) {
+        let mut spares = fresh_as::<Self>(fresh).map(|fresh| fresh.lines.iter_mut());
+
+        for line in &mut self.lines {
+            line.clear_from(spares.as_mut().and_then(Iterator::next));
         }
     }
 

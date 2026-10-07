@@ -587,6 +587,11 @@ pub(crate) fn remove_bus(mixer: &mut Processor, bus_id: ApiBusId) {
     }
 
     mixer.midi_pending.extend(deferred);
+
+    if let Some(bus) = mixer.buses.get_mut(bus_id.index()) {
+        bus.inserts.clear();
+    }
+
     mixer.buses.swap_remove(bus_id.index());
 
     if let Some(bus) = mixer.buses.get_mut(bus_id.index()) {

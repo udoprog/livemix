@@ -11,8 +11,8 @@ use crate::audio_math as math;
 
 use super::delay_line::{Delay, MAX_RATE, memory_for};
 use super::{
-    Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, SILENT, Smoothed, approach, lerp,
-    setting, setting_i64, tail_frames,
+    Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, SILENT, Smoothed, approach, fresh_as,
+    lerp, setting, setting_i64, tail_frames,
 };
 
 /// The strongest feedback the tail may be worked out from, which keeps a
@@ -226,6 +226,16 @@ impl Plugin for Chorus {
     fn reset(&mut self) {
         for line in &mut self.lines {
             line.clear();
+        }
+
+        self.lfo.reset();
+    }
+
+    fn reset_from(&mut self, fresh: &mut dyn Plugin) {
+        let mut spares = fresh_as::<Self>(fresh).map(|fresh| fresh.lines.iter_mut());
+
+        for line in &mut self.lines {
+            line.clear_from(spares.as_mut().and_then(Iterator::next));
         }
 
         self.lfo.reset();

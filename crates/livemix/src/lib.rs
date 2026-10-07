@@ -17,13 +17,20 @@ mod mixer;
 #[cfg(test)]
 mod panic_ban;
 
+#[cfg(test)]
+mod alloc_guard;
+
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: alloc_guard::Counting = alloc_guard::Counting;
+
 /// The synthetic transport, for benchmarks that link this crate externally.
 #[cfg(feature = "bench")]
 #[doc(hidden)]
 pub mod bench {
     pub use crate::mixer::testing::{Availability, Builder, Rig, Target};
     pub use crate::plugins::WARM_UNSELECTED;
-    pub use crate::plugins::bench::{Dsp, Instance};
+    pub use crate::plugins::bench::{Adoption, Dsp, Instance};
 }
 
 mod plugins;

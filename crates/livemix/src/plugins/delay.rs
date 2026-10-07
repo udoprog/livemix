@@ -9,8 +9,8 @@ use crate::audio_math as math;
 
 use super::delay_line::{Delay, delay_samples, memory_for, pole};
 use super::{
-    Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, SILENT, Smoothed, approach, setting,
-    tail_frames,
+    Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, SILENT, Smoothed, approach, fresh_as,
+    setting, tail_frames,
 };
 
 /// The strongest feedback the repeat count may be worked out from. The
@@ -75,6 +75,18 @@ impl Default for Echo {
 }
 
 impl Echo {
+    /// Start again from silence, with `fresh`'s lines where there is one.
+    fn forget(&mut self, fresh: Option<&mut Self>) {
+        let mut spares = fresh.map(|fresh| fresh.lines.iter_mut());
+
+        for line in &mut self.lines {
+            line.clear_from(spares.as_mut().and_then(Iterator::next));
+        }
+
+        self.damped = [0.0; MAX_CHANNELS];
+        self.cut = [0.0; MAX_CHANNELS];
+    }
+
     /// One sample through one channel's loop, returning the repeat.
     #[inline]
     fn step(&mut self, config: &Config, channel: usize, input: f32) -> f32 {
@@ -202,12 +214,11 @@ impl Plugin for Echo {
     }
 
     fn reset(&mut self) {
-        for line in &mut self.lines {
-            line.clear();
-        }
+        self.forget(None);
+    }
 
-        self.damped = [0.0; MAX_CHANNELS];
-        self.cut = [0.0; MAX_CHANNELS];
+    fn reset_from(&mut self, fresh: &mut dyn Plugin) {
+        self.forget(fresh_as(fresh));
     }
 
     fn tail(&self) -> usize {

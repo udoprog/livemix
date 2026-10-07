@@ -26,7 +26,7 @@ mod voice;
 
 use std::collections::BTreeMap;
 
-pub(crate) use self::chain::Inserts;
+pub(crate) use self::chain::{Inserts, Prepared, Staged, start_retiring};
 pub(crate) use api::ConfigKey;
 
 use api::{ChannelMap, MAX_CHANNELS, PluginKind, Value};
@@ -662,7 +662,7 @@ impl Bypass {
     }
 }
 
-pub(crate) trait Plugin: Send {
+pub(crate) trait Plugin: Send + core::any::Any {
     /// Emergency note stop, independent of MIDI buffer capacity or engagement.
     /// Audio effects keep their history; only instruments have voices to stop.
     fn panic(&mut self) {}
@@ -685,6 +685,16 @@ pub(crate) trait Plugin: Send {
     /// silence.
     fn reset(&mut self);
 
+    /// **[`Plugin::reset`], taking the memory it would clear from `fresh`**: a
+    /// silent instance of the same kind, never processed, left holding this
+    /// one's old memory in exchange. What the audio thread calls on re-enabling
+    /// a slot, so that it moves buffers rather than writing every sample of
+    /// them. A plugin with nothing worth taking resets in place.
+    fn reset_from(&mut self, fresh: &mut dyn Plugin) {
+        let _ = fresh;
+        self.reset();
+    }
+
     /// How many frames this plugin can still put out after its input goes
     /// silent, at the settings it was last reconfigured with. A reverb answers
     /// its RT60, a delay line its length; everything that only shapes what it
@@ -694,6 +704,12 @@ pub(crate) trait Plugin: Send {
     fn tail(&self) -> usize {
         0
     }
+}
+
+/// The instance [`Plugin::reset_from`] was handed, as the plugin it is, where
+/// it is one.
+pub(crate) fn fresh_as<T: Plugin>(fresh: &mut dyn Plugin) -> Option<&mut T> {
+    (fresh as &mut dyn core::any::Any).downcast_mut::<T>()
 }
 
 /// Instantiate a builtin plugin.

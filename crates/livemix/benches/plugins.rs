@@ -8,8 +8,10 @@
 //! block, so divan's throughput inverts to nanoseconds per frame-channel and
 //! periods compare directly.
 //!
-//! Adding, removing, re-enabling and reconfiguring a plugin are priced too, per builtin,
-//! since all three happen on the thread that runs the cycle.
+//! Adding, removing, re-enabling and reconfiguring a plugin are priced too, per
+//! builtin: what each costs to build, drop or clear, and what the thread that
+//! runs the cycle pays for it now that the building and dropping happen
+//! elsewhere (`adopt`).
 //!
 //! Narrow a run by module: `cargo bench -p livemix --features bench --bench
 //! plugins -- reverb`.
@@ -17,7 +19,7 @@
 use api::{PluginKind, Value};
 use divan::Bencher;
 use divan::counter::ItemsCount;
-use livemix::bench::{Dsp, Instance};
+use livemix::bench::{Adoption, Dsp, Instance};
 
 fn main() {
     divan::main();
@@ -370,10 +372,10 @@ mod reconfigure {
     }
 }
 
-/// What adding each builtin to a chain costs: its instantiation, with every
-/// buffer it will ever need, and its first configuration. Pages a large buffer
-/// has not yet touched fault in later, inside the cycles that first write them,
-/// and are not counted here.
+/// What building each builtin costs: its instantiation, with every buffer it
+/// will ever need, and its first configuration. Staging a chain pays it on the
+/// control plane, with a cold reset to write every page; the thread that runs
+/// the cycle pays it only for a plugin nothing was staged for in time.
 mod instantiate {
     use super::*;
 
@@ -385,9 +387,10 @@ mod instantiate {
     }
 }
 
-/// What removing each builtin from a chain costs: dropping it, buffers and all.
-/// Fresh has never written its buffers; used has written every page of them, as
-/// one that has run long enough to lap its delay lines has.
+/// What dropping each builtin costs, buffers and all, which the retiring thread
+/// pays for every plugin removed. Fresh has never written its buffers; used has
+/// written every page of them, as one that has run long enough to lap its delay
+/// lines has.
 mod drop {
     use super::*;
 
@@ -414,9 +417,10 @@ mod drop {
     }
 }
 
-/// What re-enabling each bypassed builtin costs: a reset, which clears every
-/// buffer it holds. Cold is its first, on an instance whose pages have never
-/// been written; warm is any after that.
+/// What clearing each builtin costs: a reset, which writes every buffer it
+/// holds. Re-enabling a bypassed plugin pays it on the thread that runs the
+/// cycle only where nothing was staged in time. Cold is its first, on an
+/// instance whose pages have never been written; warm is any after that.
 mod reset {
     use super::*;
 
@@ -436,6 +440,44 @@ mod reset {
         instance.reset();
 
         bencher.bench_local(|| instance.reset());
+    }
+}
+
+/// **What adding, removing and re-enabling each builtin costs the thread that
+/// runs the cycle**: adopting the chain, with what the control plane staged for
+/// it built outside the measurement. Add moves a prepared plugin in; remove
+/// hands the slot to the retiring thread; re-enable takes a fresh instance's
+/// silent buffers in exchange for its own. The `instantiate`, `drop` and
+/// `reset` arms above are what the control plane and the retiring thread now
+/// pay instead.
+mod adopt {
+    use super::*;
+
+    #[divan::bench(sample_count = SAMPLES, args = KINDS)]
+    fn add(bencher: Bencher, name: &str) {
+        let (kind, settings) = kind(name);
+
+        bencher
+            .with_inputs(|| Adoption::adding(kind, RATE, 64, &settings))
+            .bench_local_refs(Adoption::attach);
+    }
+
+    #[divan::bench(sample_count = SAMPLES, args = KINDS)]
+    fn remove(bencher: Bencher, name: &str) {
+        let (kind, settings) = kind(name);
+
+        bencher
+            .with_inputs(|| Adoption::removing(kind, RATE, 64, &settings))
+            .bench_local_refs(Adoption::attach);
+    }
+
+    #[divan::bench(sample_count = SAMPLES, args = KINDS)]
+    fn re_enable(bencher: Bencher, name: &str) {
+        let (kind, settings) = kind(name);
+
+        bencher
+            .with_inputs(|| Adoption::re_enabling(kind, RATE, 64, &settings))
+            .bench_local_refs(Adoption::attach);
     }
 }
 

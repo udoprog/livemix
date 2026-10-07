@@ -9,8 +9,8 @@ use crate::audio_math as math;
 
 use super::delay_line::{Delay, RUN, delay_samples, memory_for, pole};
 use super::{
-    Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, Smoothed, approach, setting,
-    tail_frames,
+    Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, Smoothed, approach, fresh_as,
+    setting, tail_frames,
 };
 
 const _: () = assert!(
@@ -328,6 +328,31 @@ impl Reverb {
     }
 }
 
+impl Reverb {
+    /// Start again from silence, with `fresh`'s lines where there is one.
+    fn forget(&mut self, fresh: Option<&mut Self>) {
+        let mut spares = fresh.map(|fresh| {
+            fresh
+                .predelay
+                .iter_mut()
+                .chain(fresh.diffusers.iter_mut().flatten())
+                .chain(&mut fresh.lines)
+        });
+
+        for delay in self
+            .predelay
+            .iter_mut()
+            .chain(self.diffusers.iter_mut().flatten())
+            .chain(&mut self.lines)
+        {
+            delay.clear_from(spares.as_mut().and_then(Iterator::next));
+        }
+
+        self.damped = [0.0; LINES];
+        self.cut = [0.0; LINES];
+    }
+}
+
 impl Plugin for Reverb {
     fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, ctx: &Ctx) {
         let get = |index| setting(PluginKind::Reverb, settings, index);
@@ -480,17 +505,11 @@ impl Plugin for Reverb {
     }
 
     fn reset(&mut self) {
-        for delay in self
-            .predelay
-            .iter_mut()
-            .chain(self.diffusers.iter_mut().flatten())
-            .chain(&mut self.lines)
-        {
-            delay.clear();
-        }
+        self.forget(None);
+    }
 
-        self.damped = [0.0; LINES];
-        self.cut = [0.0; LINES];
+    fn reset_from(&mut self, fresh: &mut dyn Plugin) {
+        self.forget(fresh_as(fresh));
     }
 
     fn tail(&self) -> usize {

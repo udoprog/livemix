@@ -857,6 +857,8 @@ where
                 let (started, has_started) = oneshot::channel();
                 let (finished, has_finished) = oneshot::channel();
 
+                crate::plugins::start_retiring();
+
                 thread::Builder::new()
                     .name(AUDIO_THREAD.to_owned())
                     .spawn({

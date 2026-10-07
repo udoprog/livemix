@@ -437,7 +437,16 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(super) fn notify(&self, event: ClientEvent) {
         self.restate_arrangement(&event);
+        self.stage_for(&event);
         self.inner.notify(self.origin, event);
+    }
+
+    /// Stage what the audio thread will adopt on hearing `event`, if it is
+    /// about a chain. See [`SharedState::stage_chain`].
+    fn stage_for(&self, event: &ClientEvent) {
+        if let ClientEvent::PluginsChanged(host) | ClientEvent::PluginAdded(host, _) = *event {
+            self.stage_chain(host);
+        }
     }
 
     /// Report a change to the web frontends and to persistence, but not to the
@@ -506,6 +515,7 @@ impl<'a> SharedState<'a> {
     #[inline]
     fn notify_created(&self, event: ClientEvent) {
         self.restate_arrangement(&event);
+        self.stage_for(&event);
         self.inner.notify(ChannelId::NONE, event);
     }
 

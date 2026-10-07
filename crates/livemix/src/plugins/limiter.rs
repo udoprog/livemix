@@ -6,7 +6,7 @@ use api::{MAX_CHANNELS, PluginKind, Value};
 use dsp::descriptor::limiter as param;
 
 use super::delay_line::{Delay, delay_samples, memory_for};
-use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting, setting_bool};
+use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, fresh_as, setting, setting_bool};
 
 /// Everything decoded from the limiter's parameters.
 #[derive(Debug, Clone, Copy)]
@@ -118,6 +118,23 @@ impl Default for Limiter {
             dry: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
             gain: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
         }
+    }
+}
+
+impl Limiter {
+    /// Start again from silence, with `fresh`'s lines where there is one.
+    fn forget(&mut self, fresh: Option<&mut Self>) {
+        let mut spares = fresh.map(|fresh| fresh.lines.iter_mut());
+
+        for line in &mut self.lines {
+            line.clear_from(spares.as_mut().and_then(Iterator::next));
+        }
+
+        for window in &mut self.windows {
+            window.reset();
+        }
+
+        self.applied = [1.0; MAX_CHANNELS];
     }
 }
 
@@ -242,15 +259,11 @@ impl Plugin for Limiter {
     }
 
     fn reset(&mut self) {
-        for line in &mut self.lines {
-            line.clear();
-        }
+        self.forget(None);
+    }
 
-        for window in &mut self.windows {
-            window.reset();
-        }
-
-        self.applied = [1.0; MAX_CHANNELS];
+    fn reset_from(&mut self, fresh: &mut dyn Plugin) {
+        self.forget(fresh_as(fresh));
     }
 }
 

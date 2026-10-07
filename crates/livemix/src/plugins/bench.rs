@@ -4,7 +4,12 @@ use api::{PluginKind, Value};
 
 use crate::mixer::{Event, Events, MIDI_1_0};
 
-use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Messages, Outs, Plugin, Signal, instantiate};
+use api::{Insertion, PluginId};
+
+use super::{
+    Aux, Blocks, ConfigKey, Ctx, Inserts, Levels, Messages, Outs, Plugin, Prepared, Signal,
+    instantiate, start_retiring,
+};
 
 /// One stage of a [`Dsp`], and whether its detector reads the key signal
 /// rather than the block it works.
@@ -158,9 +163,9 @@ fn stored(kind: PluginKind, settings: &[(&str, Value)]) -> BTreeMap<ConfigKey, V
     stored
 }
 
-/// **A builtin as a new chain slot leaves it**: instantiated, then configured
-/// once, which is what adding a plugin costs the thread that adopts the chain
-/// and runs its next cycle. Dropping one is what removing a plugin costs it.
+/// **A builtin instantiated, then configured once**: what building one costs,
+/// wherever it is built. Dropping one is what the retiring thread pays for
+/// each plugin removed.
 pub struct Instance {
     plugin: Box<dyn Plugin>,
 }
@@ -180,6 +185,111 @@ impl Instance {
     /// Forget all signal state, as re-enabling a bypassed slot does.
     pub fn reset(&mut self) {
         self.plugin.reset();
+    }
+}
+
+/// **A host about to adopt its chain as the audio thread does**, with what the
+/// control plane stages for it already built: what adding, removing and
+/// re-enabling a plugin costs the thread that runs the cycle.
+pub struct Adoption {
+    inserts: Inserts,
+    chain: Vec<crate::shared::Plugin>,
+    ctx: Ctx,
+}
+
+impl Adoption {
+    /// A host with nothing on it about to adopt one builtin.
+    pub fn adding(kind: PluginKind, rate: u32, frames: usize, settings: &[(&str, Value)]) -> Self {
+        let mut this = Self::empty(rate, frames);
+        this.inserts.attach(&[]);
+        this.chain.push(this.described(kind, settings));
+        this
+    }
+
+    /// A host with one builtin on it, every page of its buffers written, about
+    /// to adopt a chain without it.
+    pub fn removing(
+        kind: PluginKind,
+        rate: u32,
+        frames: usize,
+        settings: &[(&str, Value)],
+    ) -> Self {
+        let mut this = Self::adding(kind, rate, frames, settings);
+        this.attach();
+        this.chain.clear();
+        this
+    }
+
+    /// A host with one bypassed builtin on it, ramped all the way out, about to
+    /// adopt it engaged again.
+    pub fn re_enabling(
+        kind: PluginKind,
+        rate: u32,
+        frames: usize,
+        settings: &[(&str, Value)],
+    ) -> Self {
+        let mut this = Self::adding(kind, rate, frames, settings);
+        this.attach();
+
+        for plugin in &mut this.chain {
+            plugin.enabled = false;
+        }
+
+        this.attach();
+
+        while this.inserts.pre.is_active() {
+            this.inserts.advance(&this.ctx, 1_000_000, 1.0);
+        }
+
+        for plugin in &mut this.chain {
+            plugin.enabled = true;
+            Self::stage(&this.ctx, plugin);
+        }
+
+        this
+    }
+
+    fn empty(rate: u32, frames: usize) -> Self {
+        start_retiring();
+
+        Self {
+            inserts: Inserts::default(),
+            chain: Vec::new(),
+            ctx: Ctx {
+                rate: rate as f32,
+                frames,
+            },
+        }
+    }
+
+    fn described(&self, kind: PluginKind, settings: &[(&str, Value)]) -> crate::shared::Plugin {
+        let mut plugin =
+            crate::shared::Plugin::new(PluginId::random(), kind, Insertion::PreFader, 0);
+
+        for (key, value) in &stored(kind, settings) {
+            plugin.set_setting(key, value);
+        }
+
+        Self::stage(&self.ctx, &plugin);
+        plugin
+    }
+
+    /// What staging the chain does on the control plane for one plugin.
+    fn stage(ctx: &Ctx, plugin: &crate::shared::Plugin) {
+        plugin.staged.put(Prepared::new(
+            plugin.kind,
+            plugin.settings_map().clone(),
+            plugin.keys.clone(),
+            plugin.taps.clone(),
+            ctx,
+        ));
+    }
+
+    /// Adopt the chain and run the cycle bookkeeping that follows, as the audio
+    /// thread does on hearing it changed.
+    pub fn attach(&mut self) {
+        self.inserts.attach(&self.chain);
+        self.inserts.advance(&self.ctx, 1_000_000, 1.0);
     }
 }
 

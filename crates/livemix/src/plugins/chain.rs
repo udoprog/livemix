@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use api::{
-    ChainHost, ChainPorts, Direction, Insertion, KeySource, PluginId, PluginKey, PluginKind,
-    PluginTap, PluginWidth, Value,
+    ChainHost, ChainPorts, Direction, KeySource, PluginId, PluginKey, PluginKind, PluginTap,
+    PluginWidth, Value,
 };
 
 use crate::audio_math as math;
@@ -18,6 +18,14 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 use crate::gain_smoother::GainSmoother;
 
 use super::{Aux, Blocks, Bypass, ConfigKey, Ctx, Levels, MAX_CHANNELS, Messages, Outs, Plugin};
+
+use self::retire::{Retired, retire};
+
+pub(crate) use self::retire::start as start_retiring;
+pub(crate) use self::staged::{Prepared, Staged};
+
+mod retire;
+mod staged;
 
 /// One plugin in a chain, plus everything needed to keep it current.
 struct Slot {
@@ -90,6 +98,61 @@ impl Slot {
             meters: Meters::default(),
             meter_cells,
             spectrum_cell,
+            spectrum: None,
+        }
+    }
+
+    /// A slot for `want` built here, on whichever thread adopts it.
+    fn described(want: &crate::shared::Plugin) -> Self {
+        Self::new(
+            want.id,
+            want.kind,
+            want.enabled,
+            want.keys.clone(),
+            want.ports,
+            want.width,
+            want.taps.clone(),
+            want.settings_map().clone(),
+            want.levels.clone(),
+            want.meters.clone(),
+            want.spectrum.clone(),
+        )
+    }
+
+    /// A slot for `want` around what the control plane prepared for it, which
+    /// allocates nothing.
+    fn adopt(want: &crate::shared::Plugin, prepared: Prepared) -> Self {
+        let Prepared {
+            plugin,
+            settings,
+            keys,
+            taps,
+            rate,
+            work,
+            ..
+        } = prepared;
+
+        Self {
+            id: want.id,
+            kind: want.kind,
+            enabled: want.enabled,
+            keys,
+            ports: want.ports,
+            width: want.width,
+            metered: false,
+            work,
+            taps,
+            heard: false,
+            said: Scratch::default(),
+            engaged: GainSmoother::new(if want.enabled { 1.0 } else { 0.0 }),
+            plugin,
+            settings,
+            configured: rate > 0.0,
+            rate,
+            levels: want.levels.clone(),
+            meters: Meters::default(),
+            meter_cells: want.meters.clone(),
+            spectrum_cell: want.spectrum.clone(),
             spectrum: None,
         }
     }
@@ -459,7 +522,6 @@ fn fed_output(source: Option<KeySource>) -> Option<(PluginId, u8)> {
 }
 
 /// An ordered run of plugins at one insertion point.
-#[derive(Default)]
 pub(crate) struct Chain {
     slots: Vec<Slot>,
     active: bool,
@@ -469,6 +531,22 @@ pub(crate) struct Chain {
     /// for the detector and one for a main input taken off the chain.
     listen: [Scratch; 2],
 }
+
+impl Default for Chain {
+    fn default() -> Self {
+        Self {
+            slots: Vec::with_capacity(SLOTS),
+            active: false,
+            metered: false,
+            meters: ChainMeters::default(),
+            listen: Default::default(),
+        }
+    }
+}
+
+/// How many slots a chain holds before adopting another grows it on the
+/// audio thread.
+const SLOTS: usize = 8;
 
 impl Chain {
     /// Reconfigure slots after adoption or a sample-rate change.
@@ -957,38 +1035,66 @@ impl Chain {
         slot.set_setting(key, value)
     }
 
-    /// Rebuild this chain from the control plane's description of it.
-    fn rebuild(&mut self, wanted: &[Wanted]) {
-        let mut previous = std::mem::take(&mut self.slots);
+    /// **Rebuild this chain from the control plane's description of it**,
+    /// adopting what it prepared for each new slot and for each one re-enabled,
+    /// and retiring every slot it no longer holds. Reorders in place, so it
+    /// allocates only to grow past the most slots this chain has held, and
+    /// where nothing was prepared.
+    fn rebuild<'a, I>(&mut self, wanted: I)
+    where
+        I: Iterator<Item = &'a crate::shared::Plugin> + Clone,
+    {
+        let held = |slot: &Slot, want: &crate::shared::Plugin| {
+            slot.id == want.id && slot.kind == want.kind
+        };
 
-        self.slots.reserve(wanted.len());
+        let mut index = 0;
 
-        for want in wanted {
-            let existing = previous
-                .iter()
-                .position(|s| s.id == want.id && s.kind == want.kind)
-                .map(|index| previous.remove(index));
-
-            let mut slot = match existing {
-                Some(slot) => slot,
-                None => Slot::new(
-                    want.id,
-                    want.kind,
-                    want.enabled,
-                    want.keys.clone(),
-                    want.ports,
-                    want.width,
-                    want.taps.clone(),
-                    want.settings.clone(),
-                    want.levels.clone(),
-                    want.meters.clone(),
-                    want.spectrum.clone(),
-                ),
-            };
-
-            if want.enabled && !slot.engaged() {
-                slot.plugin.reset();
+        while let Some(slot) = self.slots.get(index) {
+            if wanted.clone().any(|want| held(slot, want)) {
+                index += 1;
+            } else {
+                retire(Retired::Slot(self.slots.swap_remove(index)));
             }
+        }
+
+        self.slots.reserve(wanted.clone().count());
+
+        for (index, want) in wanted.enumerate() {
+            let existing = self
+                .slots
+                .get(index..)
+                .and_then(|rest| rest.iter().position(|slot| held(slot, want)))
+                .map(|offset| index + offset);
+
+            let staged = want.staged.take().filter(|p| p.kind == want.kind);
+
+            match (existing, staged) {
+                (Some(at), staged) => {
+                    self.slots.swap(index, at);
+
+                    let resetting = self
+                        .slots
+                        .get_mut(index)
+                        .filter(|slot| want.enabled && !slot.engaged());
+
+                    match (resetting, staged) {
+                        (Some(slot), Some(mut fresh)) => {
+                            slot.plugin.reset_from(&mut *fresh.plugin);
+                            retire(Retired::Prepared(fresh));
+                        }
+                        (Some(slot), None) => slot.plugin.reset(),
+                        (None, Some(unused)) => retire(Retired::Prepared(unused)),
+                        (None, None) => {}
+                    }
+                }
+                (None, Some(prepared)) => self.slots.insert(index, Slot::adopt(want, prepared)),
+                (None, None) => self.slots.insert(index, Slot::described(want)),
+            }
+
+            let Some(slot) = self.slots.get_mut(index) else {
+                continue;
+            };
 
             slot.enabled = want.enabled;
             slot.keys.clear();
@@ -999,8 +1105,8 @@ impl Chain {
             slot.taps.extend_from_slice(&want.taps);
             slot.engaged
                 .set_target(if want.enabled { 1.0 } else { 0.0 });
-            if slot.settings != want.settings {
-                slot.settings = want.settings.clone();
+            if slot.settings != *want.settings_map() {
+                slot.settings = want.settings_map().clone();
                 slot.configured = false;
             }
             slot.levels = want.levels.clone();
@@ -1013,8 +1119,6 @@ impl Chain {
                     tap.cell = Some(want.spectrum.clone());
                 }
             }
-
-            self.slots.push(slot);
         }
 
         self.provision_keys();
@@ -1053,21 +1157,6 @@ impl Chain {
             }
         }
     }
-}
-
-/// One plugin as the control plane describes it, for [`Chain::rebuild`].
-struct Wanted {
-    id: PluginId,
-    kind: PluginKind,
-    enabled: bool,
-    keys: Vec<PluginKey>,
-    ports: ChainPorts,
-    width: PluginWidth,
-    taps: Vec<PluginTap>,
-    settings: BTreeMap<ConfigKey, Value>,
-    levels: Arc<AtomicPluginLevels>,
-    meters: Arc<AtomicPluginMeters>,
-    spectrum: Arc<AtomicSpectrum>,
 }
 
 /// The pre-fader and post-fader chains of one host.
@@ -1212,31 +1301,14 @@ impl Inserts {
 
     /// Adopt a host's chain as the control plane currently describes it.
     pub(crate) fn attach(&mut self, plugins: &[crate::shared::Plugin]) {
-        let split = |insertion: Insertion| {
+        let side = |post: bool| {
             plugins
                 .iter()
-                .filter(|p| p.insertion.is_post_fader() == insertion.is_post_fader())
-                .map(|p| Wanted {
-                    id: p.id,
-                    kind: p.kind,
-                    enabled: p.enabled,
-                    keys: p.keys.clone(),
-                    ports: p.ports,
-                    width: p.width,
-                    meters: p.meters.clone(),
-                    taps: p.taps.clone(),
-                    settings: p
-                        .settings()
-                        .map(|(key, value)| (*key, value.clone()))
-                        .collect(),
-                    levels: p.levels.clone(),
-                    spectrum: p.spectrum.clone(),
-                })
-                .collect::<Vec<_>>()
+                .filter(move |p| p.insertion.is_post_fader() == post)
         };
 
-        self.pre.rebuild(&split(Insertion::PreFader));
-        self.post.rebuild(&split(Insertion::PostFader));
+        self.pre.rebuild(side(false));
+        self.post.rebuild(side(true));
     }
 
     /// Establish which plugins across both chains anything is watching.
@@ -1270,13 +1342,16 @@ impl Inserts {
     /// Drop every plugin, leaving both chains empty.
     #[inline]
     pub(crate) fn clear(&mut self) {
-        self.pre.rebuild(&[]);
-        self.post.rebuild(&[]);
+        self.pre.rebuild(std::iter::empty());
+        self.post.rebuild(std::iter::empty());
     }
 }
 
 #[cfg(test)]
 mod measurement;
+
+#[cfg(test)]
+mod off_thread;
 
 #[cfg(test)]
 mod tests {

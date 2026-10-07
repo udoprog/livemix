@@ -1,5 +1,7 @@
 use super::super::*;
 
+use crate::plugins::{Prepared, Staged};
+
 /// One instantiated plugin in a chain.
 #[derive(Debug, Clone)]
 pub struct Plugin {
@@ -19,6 +21,29 @@ pub struct Plugin {
     pub(crate) levels: Arc<AtomicPluginLevels>,
     pub(crate) meters: Arc<AtomicPluginMeters>,
     pub(crate) spectrum: Arc<AtomicSpectrum>,
+    /// What the control plane has built ahead of the audio thread for this
+    /// plugin. See [`SharedState::stage_chain`].
+    pub(crate) staged: Arc<Staged>,
+    /// Where this plugin stood the last time its chain was staged.
+    placed: Option<Placement>,
+}
+
+/// Where a plugin stands, as far as whether the audio thread needs a new
+/// instance of it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Placement {
+    host: ChainHost,
+    post: bool,
+    enabled: bool,
+}
+
+impl Placement {
+    /// Whether going from `self` to `now` asks the audio thread for a plugin
+    /// it does not hold: one in another chain, or a bypassed one engaged again,
+    /// which starts from silence.
+    fn wants_fresh(self, now: Placement) -> bool {
+        self.host != now.host || self.post != now.post || (!self.enabled && now.enabled)
+    }
 }
 
 /// Everything a stored plugin is apart from its identity, which is what
@@ -77,6 +102,8 @@ impl Plugin {
             levels: AtomicPluginLevels::shared(),
             meters: AtomicPluginMeters::shared(),
             spectrum: AtomicSpectrum::shared(),
+            staged: Staged::shared(),
+            placed: None,
         }
     }
 
@@ -131,6 +158,8 @@ impl Plugin {
             levels: AtomicPluginLevels::shared(),
             meters: AtomicPluginMeters::shared(),
             spectrum: AtomicSpectrum::shared(),
+            staged: Staged::shared(),
+            placed: None,
         }
     }
 
@@ -138,6 +167,12 @@ impl Plugin {
     #[inline]
     pub(crate) fn settings(&self) -> impl Iterator<Item = (&ConfigKey, &Value)> {
         self.settings.iter()
+    }
+
+    /// Every setting stored for this plugin, as stored.
+    #[inline]
+    pub(crate) fn settings_map(&self) -> &BTreeMap<ConfigKey, Value> {
+        &self.settings
     }
 
     /// One setting as it now stands, or nothing where it has never been written.
@@ -310,6 +345,68 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn plugin_out_views(&self) -> &Mutex<HashMap<(usize, u32), (ChainHost, PluginId)>> {
         &self.inner.plugin_out_views
+    }
+
+    /// **Build ahead of the audio thread whatever it is about to need for
+    /// `host`'s chain**: a plugin for each one it does not hold yet, and a
+    /// silent one to take the memory of each it is about to re-enable. Built
+    /// outside the plugins lock, which the audio thread also takes, and before
+    /// the change is notified, so that it is there when the chain is adopted.
+    /// Whatever is not ready in time the audio thread builds itself.
+    pub(crate) fn stage_chain(&self, host: ChainHost) {
+        let rate = self.graph_rate();
+
+        if rate == 0 {
+            return;
+        }
+
+        let wanted = {
+            let mut plugins = self.inner.plugins.lock();
+
+            let Some(chain) = plugins.get_mut(&host) else {
+                return;
+            };
+
+            let mut wanted = Vec::new();
+
+            for plugin in chain.iter_mut() {
+                let now = Placement {
+                    host,
+                    post: plugin.insertion.is_post_fader(),
+                    enabled: plugin.enabled,
+                };
+
+                let fresh = plugin.placed.is_none_or(|was| was.wants_fresh(now));
+                plugin.placed = Some(now);
+
+                if fresh {
+                    wanted.push((
+                        plugin.staged.clone(),
+                        plugin.kind,
+                        plugin.settings.clone(),
+                        plugin.keys.clone(),
+                        plugin.taps.clone(),
+                    ));
+                }
+            }
+
+            wanted
+        };
+
+        if wanted.is_empty() {
+            return;
+        }
+
+        crate::plugins::start_retiring();
+
+        let ctx = crate::plugins::Ctx {
+            rate: rate as f32,
+            frames: self.graph_quantum() as usize,
+        };
+
+        for (staged, kind, settings, keys, taps) in wanted {
+            staged.put(Prepared::new(kind, settings, keys, taps, &ctx));
+        }
     }
 
     /// Drop a host's plugin chain, mirroring the database's cascade.
@@ -980,4 +1077,96 @@ pub(crate) fn prune_feeds(chain: &mut [Plugin]) -> bool {
     }
 
     !stale.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use api::{ChainHost, Insertion, PluginId, PluginKind, Transfer};
+
+    use crate::config::Config;
+    use crate::shared::{Shared, SharedState};
+
+    fn desk() -> Shared {
+        Shared::from_config(
+            &Config::default_desk(),
+            Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap()
+    }
+
+    fn host(state: &SharedState<'_>) -> ChainHost {
+        ChainHost::Port {
+            id: *state.ports().lock().keys().next().unwrap(),
+        }
+    }
+
+    /// Which of `host`'s plugins have something staged, emptying each.
+    fn staged(state: &SharedState<'_>, host: ChainHost) -> Vec<(PluginId, bool)> {
+        state.plugins().lock()[&host]
+            .iter()
+            .map(|plugin| (plugin.id, plugin.staged.take().is_some()))
+            .collect()
+    }
+
+    #[test]
+    fn staging_builds_what_the_audio_thread_is_about_to_need() {
+        let shared = desk();
+        let state = shared.shared();
+        state.set_graph_rate(48_000);
+        let host = host(&state);
+
+        state.add_plugin(host, PluginKind::Delay, Insertion::PreFader, 0);
+        let delay = state.plugins().lock()[&host][0].id;
+        assert_eq!(staged(&state, host), [(delay, true)], "a new plugin");
+
+        state.add_plugin(host, PluginKind::Eq, Insertion::PreFader, 1);
+        let eq = state.plugins().lock()[&host][1].id;
+        assert_eq!(
+            staged(&state, host),
+            [(delay, false), (eq, true)],
+            "only the new one of two"
+        );
+
+        state.set_plugin_enabled(host, delay, false);
+        assert_eq!(
+            staged(&state, host),
+            [(delay, false), (eq, false)],
+            "bypassing"
+        );
+
+        state.set_plugin_enabled(host, delay, true);
+        assert_eq!(
+            staged(&state, host),
+            [(delay, true), (eq, false)],
+            "re-enabling"
+        );
+
+        state.place_plugin(host, eq, host, Insertion::PreFader, 0, Transfer::Move);
+        assert_eq!(
+            staged(&state, host),
+            [(eq, false), (delay, false)],
+            "reordering"
+        );
+
+        state.place_plugin(host, delay, host, Insertion::PostFader, 0, Transfer::Move);
+        let moved = state.plugins().lock()[&host]
+            .iter()
+            .map(|plugin| (plugin.id, plugin.staged.take().is_some()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(moved[&delay], true, "across the fader");
+        assert_eq!(moved[&eq], false, "left where it was");
+    }
+
+    #[test]
+    fn nothing_is_staged_before_the_graph_has_a_rate() {
+        let shared = desk();
+        let state = shared.shared();
+        let host = host(&state);
+
+        state.add_plugin(host, PluginKind::Delay, Insertion::PreFader, 0);
+        let delay = state.plugins().lock()[&host][0].id;
+        assert_eq!(staged(&state, host), [(delay, false)]);
+    }
 }
