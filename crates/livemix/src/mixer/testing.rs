@@ -33,7 +33,7 @@ type Settings = BTreeMap<ConfigKey, Value>;
 
 /// Parse descriptor keys into the map a stored plugin carries.
 // Invalid fixture keys must fail the test/benchmark instead of changing its inputs.
-fn values(settings: &[(&str, Value)]) -> Settings {
+pub(crate) fn values(settings: &[(&str, Value)]) -> Settings {
     settings
         .iter()
         .map(|(key, value)| {

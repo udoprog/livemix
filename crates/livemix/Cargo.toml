@@ -87,6 +87,11 @@ name = "idle"
 harness = false
 required-features = ["bench"]
 
+[[bench]]
+name = "plugins"
+harness = false
+required-features = ["bench"]
+
 # The PipeWire stack. Only the PipeWire audio backend speaks any of it, and it is
 # the one backend that cannot be built for a target with no PipeWire to speak to:
 # `system` is epoll, eventfd and unix sockets all the way down. Same shape, and

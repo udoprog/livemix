@@ -1,0 +1,341 @@
+//! **What each builtin plugin, and a representative chain, costs alone.** Every
+//! arm runs the DSP over blocks of its own through `livemix::bench::Dsp`, with
+//! no mixer around it, so the whole-cycle benches in `cycle.rs` are what to
+//! read for routing and chain overhead.
+//!
+//! Each plugin is priced at typical settings and at the settings that cost it
+//! most, mono and stereo, at four periods. The counter is frame-channels per
+//! block, so divan's throughput inverts to nanoseconds per frame-channel and
+//! periods compare directly.
+//!
+//! Narrow a run by module: `cargo bench -p livemix --features bench --bench
+//! plugins -- reverb`.
+
+use api::{PluginKind, Value};
+use divan::Bencher;
+use divan::counter::ItemsCount;
+use livemix::bench::Dsp;
+
+fn main() {
+    divan::main();
+}
+
+const RATE: u32 = 48_000;
+
+const PERIODS: [usize; 4] = [64, 128, 256, 1024];
+
+/// Samples per arm. A block is microseconds, so divan times one per sample,
+/// and its default of a hundred leaves the median noisy.
+const SAMPLES: u32 = 1000;
+
+/// Seconds of signal to run before measuring, so smoothed parameters, envelopes
+/// and the pitch search have settled.
+const WARM_SECONDS: usize = 1;
+
+/// Which settings an arm runs at, and how many channels wide.
+#[derive(Clone, Copy)]
+struct Case {
+    name: &'static str,
+    channels: usize,
+}
+
+impl Case {
+    const fn mono(name: &'static str) -> Self {
+        Self { name, channels: 1 }
+    }
+
+    const fn stereo(name: &'static str) -> Self {
+        Self { name, channels: 2 }
+    }
+}
+
+impl core::fmt::Display for Case {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let width = if self.channels == 1 { "mono" } else { "stereo" };
+        write!(f, "{}/{width}", self.name)
+    }
+}
+
+/// A second of something voice-like: a 220 Hz fundamental with its first eight
+/// harmonics, swelling between about -14 and -4 dBFS three times a second, so
+/// dynamics cross their thresholds and the pitch search has a period to find.
+fn singing() -> Vec<f32> {
+    (0..RATE as usize)
+        .map(|i| {
+            let t = i as f32 / RATE as f32;
+            let tone: f32 = (1..=8)
+                .map(|k| (core::f32::consts::TAU * 220.0 * k as f32 * t).sin() / k as f32)
+                .sum();
+            let swell = 0.35 + 0.25 * (core::f32::consts::TAU * 3.0 * t).sin();
+            tone * swell * 0.5
+        })
+        .collect()
+}
+
+/// A key a ducker would hear: a 100 Hz tone pulsing on and off twice a second.
+fn pulse() -> Vec<f32> {
+    (0..RATE as usize)
+        .map(|i| {
+            let t = i as f32 / RATE as f32;
+            let on = if (t * 2.0).fract() < 0.5 { 0.7 } else { 0.0 };
+            (core::f32::consts::TAU * 100.0 * t).sin() * on
+        })
+        .collect()
+}
+
+fn real(key: &'static str, value: f64) -> (&'static str, Value) {
+    (key, Value::f64(value))
+}
+
+fn whole(key: &'static str, value: i64) -> (&'static str, Value) {
+    (key, Value::i64(value))
+}
+
+fn toggle(key: &'static str, value: bool) -> (&'static str, Value) {
+    (key, Value::bool(value))
+}
+
+/// Settle `dsp` and measure one block at a time on the same instance, so state
+/// carries across iterations as it does on the audio thread.
+fn run(bencher: Bencher, frames: usize, channels: usize, mut dsp: Dsp) {
+    for _ in 0..(WARM_SECONDS * RATE as usize).div_ceil(frames) {
+        dsp.process();
+    }
+
+    bencher
+        .counter(ItemsCount::new(frames * channels))
+        .bench_local(|| {
+            dsp.process();
+            divan::black_box(dsp.output(0).first().copied());
+        });
+}
+
+fn fed(frames: usize, channels: usize) -> Dsp {
+    let mut dsp = Dsp::new(RATE, frames, channels);
+    dsp.feed(&singing());
+    dsp
+}
+
+/// An equalizer with `bands` bells engaged, alternating cut and boost, and the
+/// high and low passes at `slope` where given.
+fn bells(bands: usize, slope: Option<i64>) -> Vec<(&'static str, Value)> {
+    const BANDS: [(&str, &str); 16] = [
+        ("band[0].enabled", "band[0].gain"),
+        ("band[1].enabled", "band[1].gain"),
+        ("band[2].enabled", "band[2].gain"),
+        ("band[3].enabled", "band[3].gain"),
+        ("band[4].enabled", "band[4].gain"),
+        ("band[5].enabled", "band[5].gain"),
+        ("band[6].enabled", "band[6].gain"),
+        ("band[7].enabled", "band[7].gain"),
+        ("band[8].enabled", "band[8].gain"),
+        ("band[9].enabled", "band[9].gain"),
+        ("band[10].enabled", "band[10].gain"),
+        ("band[11].enabled", "band[11].gain"),
+        ("band[12].enabled", "band[12].gain"),
+        ("band[13].enabled", "band[13].gain"),
+        ("band[14].enabled", "band[14].gain"),
+        ("band[15].enabled", "band[15].gain"),
+    ];
+
+    let mut settings = vec![whole("bands", bands as i64)];
+
+    for (index, (enabled, gain)) in BANDS.iter().take(bands).enumerate() {
+        settings.push(toggle(enabled, true));
+        settings.push(real(gain, if index % 2 == 0 { -4.0 } else { 3.0 }));
+    }
+
+    settings.push(toggle("highpass.enabled", true));
+
+    if let Some(slope) = slope {
+        settings.push(whole("highpass.slope", slope));
+        settings.push(toggle("lowpass.enabled", true));
+        settings.push(whole("lowpass.slope", slope));
+    }
+
+    settings
+}
+
+/// The harness alone, restoring the fed signal with no plugin after it: the
+/// floor every other arm sits on.
+mod floor {
+    use super::*;
+
+    #[divan::bench(consts = PERIODS, sample_count = SAMPLES, args = [
+        Case::mono("none"),
+        Case::stereo("none"),
+    ])]
+    fn floor<const FRAMES: usize>(bencher: Bencher, case: Case) {
+        run(bencher, FRAMES, case.channels, fed(FRAMES, case.channels));
+    }
+}
+
+/// One arm per case: `$settings` picks the settings for a case's name.
+macro_rules! plugin {
+    ($module:ident, $kind:expr, $($name:literal => $settings:expr),+ $(,)?) => {
+        mod $module {
+            use super::*;
+
+            #[divan::bench(consts = PERIODS, sample_count = SAMPLES, args = [$(Case::mono($name), Case::stereo($name)),+])]
+            fn $module<const FRAMES: usize>(bencher: Bencher, case: Case) {
+                let settings: Vec<(&str, Value)> = match case.name {
+                    $($name => $settings,)+
+                    _ => Vec::new(),
+                };
+
+                run(
+                    bencher,
+                    FRAMES,
+                    case.channels,
+                    fed(FRAMES, case.channels).plugin($kind, &settings),
+                );
+            }
+        }
+    };
+}
+
+plugin!(eq, PluginKind::Eq,
+    "typical" => bells(4, None),
+    "heaviest" => bells(16, Some(3)),
+);
+
+plugin!(compressor, PluginKind::Compressor,
+    "typical" => Vec::new(),
+    "heaviest" => vec![
+        whole("detector", 1),
+        real("knee", 24.0),
+        real("attack", 0.1),
+        real("release", 5.0),
+        toggle("stereo-link", false),
+    ],
+);
+
+plugin!(expander, PluginKind::Expander,
+    "typical" => Vec::new(),
+    "heaviest" => vec![
+        whole("detector", 1),
+        real("threshold", -12.0),
+        real("hysteresis", 6.0),
+        real("key-low-cut", 200.0),
+        real("key-high-cut", 6000.0),
+        toggle("stereo-link", false),
+        toggle("gate", true),
+    ],
+);
+
+plugin!(reverb, PluginKind::Reverb,
+    "typical" => Vec::new(),
+    "heaviest" => vec![
+        real("predelay", 10_000.0),
+        real("size", 100.0),
+        real("decay", 10_000.0),
+        real("diffusion", 100.0),
+        real("mix", 100.0),
+    ],
+);
+
+plugin!(generator, PluginKind::Generator,
+    "sine" => Vec::new(),
+    "pink-stereo" => vec![whole("waveform", 5), whole("stereo", 1)],
+);
+
+plugin!(limiter, PluginKind::Limiter,
+    "typical" => Vec::new(),
+    "heaviest" => vec![
+        real("threshold", -12.0),
+        real("lookahead", 10.0),
+        real("release", 5.0),
+        toggle("stereo-link", false),
+    ],
+);
+
+plugin!(align, PluginKind::Align,
+    "typical" => vec![real("delay", 5.0)],
+    "heaviest" => vec![real("delay", 100_000.0)],
+);
+
+plugin!(delay, PluginKind::Delay,
+    "typical" => Vec::new(),
+    "heaviest" => vec![
+        real("time", 100_000.0),
+        real("feedback", 100.0),
+        real("mix", 100.0),
+    ],
+);
+
+plugin!(voice, PluginKind::Voice,
+    "chipmunk" => vec![whole("voice", 0)],
+    "giant" => vec![whole("voice", 1)],
+    "demon" => vec![whole("voice", 2)],
+    "robot" => vec![whole("voice", 3)],
+    "radio" => vec![whole("voice", 4)],
+    "underwater" => vec![whole("voice", 5)],
+    "alien" => vec![whole("voice", 6)],
+);
+
+plugin!(pitch, PluginKind::Pitch,
+    "notes" => vec![whole("mode", 0), whole("notes", 3)],
+    "hertz" => vec![whole("mode", 1), real("shift", 110.0)],
+    "frequency" => vec![whole("mode", 2), real("shift", 110.0)],
+);
+
+/// The synthesizer, priced by how many voices are sounding: a held chord on
+/// the default pool, and every voice of the largest pool held through a
+/// resonant filter.
+mod synth {
+    use super::*;
+
+    #[divan::bench(consts = PERIODS, sample_count = SAMPLES, args = [
+        Case::mono("typical"),
+        Case::stereo("typical"),
+        Case::mono("heaviest"),
+        Case::stereo("heaviest"),
+    ])]
+    fn synth<const FRAMES: usize>(bencher: Bencher, case: Case) {
+        let (settings, held) = match case.name {
+            "heaviest" => (
+                vec![
+                    whole("voices", 32),
+                    real("cutoff", 800.0),
+                    real("resonance", 8.0),
+                ],
+                32,
+            ),
+            _ => (Vec::new(), 4),
+        };
+
+        let ons: Vec<[u8; 3]> = (0..held).map(|n| [0x90, 48 + n as u8, 100]).collect();
+        let messages: Vec<(u32, &[u8])> = ons.iter().map(|on| (0, on.as_slice())).collect();
+
+        let mut dsp = Dsp::new(RATE, FRAMES, case.channels).plugin(PluginKind::Synth, &settings);
+        dsp.notes(&messages);
+
+        run(bencher, FRAMES, case.channels, dsp);
+    }
+}
+
+/// A channel strip, equalizer into compressor into limiter, and the same strip
+/// with the compressor ducking off a key.
+mod chain {
+    use super::*;
+
+    #[divan::bench(consts = PERIODS, sample_count = SAMPLES, args = [
+        Case::mono("strip"),
+        Case::stereo("strip"),
+        Case::mono("keyed"),
+        Case::stereo("keyed"),
+    ])]
+    fn chain<const FRAMES: usize>(bencher: Bencher, case: Case) {
+        let dsp = fed(FRAMES, case.channels).plugin(PluginKind::Eq, &bells(4, None));
+
+        let mut dsp = match case.name {
+            "keyed" => dsp.keyed(PluginKind::Compressor, &[real("threshold", -30.0)]),
+            _ => dsp.plugin(PluginKind::Compressor, &[]),
+        }
+        .plugin(PluginKind::Limiter, &[]);
+
+        dsp.key(&pulse());
+
+        run(bencher, FRAMES, case.channels, dsp);
+    }
+}

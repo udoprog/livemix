@@ -1,6 +1,8 @@
 //! The builtin plugins and the chains they run in.
 
 mod align;
+#[cfg(feature = "bench")]
+pub(crate) mod bench;
 mod chain;
 mod compressor;
 mod delay;
