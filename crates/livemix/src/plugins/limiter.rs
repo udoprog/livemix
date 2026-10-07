@@ -225,12 +225,13 @@ impl Plugin for Limiter {
                 continue;
             };
 
-            for frame in 0..frames {
-                let held = line.step(dry[frame]);
-                let out = held * gain[frame];
+            let block = &mut block[..frames];
+            block.copy_from_slice(dry);
+            line.process_block(block);
 
-                block[frame] = out;
-                output_peak = output_peak.max(out.abs());
+            for (sample, gain) in block.iter_mut().zip(gain) {
+                *sample *= *gain;
+                output_peak = output_peak.max(sample.abs());
             }
         }
 

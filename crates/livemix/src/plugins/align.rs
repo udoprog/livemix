@@ -51,11 +51,7 @@ impl Plugin for Align {
                 continue;
             };
 
-            let line = &mut self.lines[channel];
-
-            for sample in block.iter_mut() {
-                *sample = line.step(*sample);
-            }
+            self.lines[channel].process_block(block);
         }
     }
 

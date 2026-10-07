@@ -295,10 +295,7 @@ impl OutputDelay {
 
         let samples = delay_line::delay_samples(total_ms, rate, line.longest());
         line.retarget(samples, rate);
-
-        for sample in block {
-            *sample = line.step(*sample);
-        }
+        line.process_block(block);
     }
 }
 
