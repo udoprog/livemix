@@ -9056,6 +9056,7 @@ fn only_a_delay_line_holds_audio_worth_ringing_out() {
             | PluginKind::Expander
             | PluginKind::Generator
             | PluginKind::Limiter
+            | PluginKind::Phaser
             | PluginKind::Synth => (Default::default(), false),
         };
 

@@ -13,6 +13,7 @@ mod eq;
 mod expander;
 mod generator;
 mod limiter;
+mod phaser;
 mod pitch;
 mod reverb;
 mod shift;
@@ -703,6 +704,7 @@ pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
         PluginKind::Align => Box::new(align::Align::default()),
         PluginKind::Delay => Box::new(delay::Echo::default()),
         PluginKind::Chorus => Box::new(chorus::Chorus::default()),
+        PluginKind::Phaser => Box::new(phaser::Phaser::default()),
         PluginKind::Voice => Box::new(voice::Voice::default()),
         PluginKind::Pitch => Box::new(pitch::Pitch::default()),
         PluginKind::Synth => Box::new(synth::Synth::default()),

@@ -2304,6 +2304,22 @@ mod tests {
     }
 
     #[test]
+    fn a_phaser_round_trips_through_a_desk_file() {
+        assert_plugin_round_trips(
+            PluginKind::Phaser,
+            &[
+                ("stages", 4.0),
+                ("rate", 3.25),
+                ("depth", 20.0),
+                ("center", 2500.0),
+                ("feedback", -70.0),
+                ("phase", 45.0),
+                ("mix", 80.0),
+            ],
+        );
+    }
+
+    #[test]
     fn an_empty_exported_section_still_clears_that_section_on_replace() {
         let source = desk(&Config::new());
         let file = source

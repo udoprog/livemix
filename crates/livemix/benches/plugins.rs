@@ -274,6 +274,11 @@ plugin!(chorus, PluginKind::Chorus,
     "flanger" => vec![whole("effect", 1), real("delay", 2.0), real("feedback", 70.0)],
 );
 
+plugin!(phaser, PluginKind::Phaser,
+    "typical" => Vec::new(),
+    "heaviest" => vec![whole("stages", 5), real("feedback", 90.0), real("mix", 100.0)],
+);
+
 plugin!(voice, PluginKind::Voice,
     "chipmunk" => vec![whole("voice", 0)],
     "giant" => vec![whole("voice", 1)],

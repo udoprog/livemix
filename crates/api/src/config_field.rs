@@ -142,6 +142,8 @@ fields! {
     Depth = "depth",
     Spread = "spread",
     Phase = "phase",
+    Stages = "stages",
+    Center = "center",
     Timings = "timings",
     History = "history",
     Meters = "meters",

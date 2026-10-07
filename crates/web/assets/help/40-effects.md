@@ -118,3 +118,16 @@ apart their sweeps are. **Phase** offsets the right side's sweep from the
 left's, which widens a stereo strip. **Feedback** sends the flanger's copy back
 into itself for a stronger, more resonant sweep; negative values give a hollower
 sound. **Mix** balances the original against the copies.
+
+## Phaser
+
+The phaser mixes the signal with a copy whose phase is shifted, cutting
+moving notches into the sound. More **stages** give more notches and a
+stronger effect.
+
+**Center** sets the frequency the sweep moves around, **rate** how fast it
+moves and **depth** how far, up to two octaves either side. **Feedback**
+deepens the notches and adds resonance; negative values move the resonance.
+**Phase** offsets the right side's sweep from the left's, which widens a
+stereo strip. **Mix** balances the original against the shifted copy; the
+notches are deepest at 50%.

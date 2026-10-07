@@ -519,6 +519,7 @@ pub fn descriptor(kind: PluginKind) -> &'static PluginDescriptor {
         PluginKind::Align => &ALIGN,
         PluginKind::Delay => &DELAY,
         PluginKind::Chorus => &CHORUS,
+        PluginKind::Phaser => &PHASER,
         PluginKind::Voice => &VOICE,
         PluginKind::Pitch => &PITCH,
         PluginKind::Synth => &SYNTH,
@@ -1443,14 +1444,96 @@ static CHORUS: PluginDescriptor = PluginDescriptor {
     params: CHORUS_PARAMS,
 };
 
+/// Parameter indices and layout for the phaser.
+pub mod phaser {
+    /// How many allpass sections the chain can be. Each pair is one notch,
+    /// so the choice is offered in pairs.
+    pub static STAGES_CHOICES: &[&str] = &["2", "4", "6", "8", "10", "12"];
+
+    /// Where a new phaser starts in [`STAGES_CHOICES`]: four sections, two
+    /// notches.
+    pub const DEFAULT_STAGES: usize = 1;
+
+    /// The most sections there are.
+    pub const MAX_STAGES: usize = 12;
+
+    /// The slowest and fastest the sweep may be asked to move.
+    pub const MIN_RATE_HZ: f32 = 0.05;
+    pub const MAX_RATE_HZ: f32 = 10.0;
+
+    /// How hard the loop may be driven, either polarity.
+    pub const MAX_FEEDBACK: f32 = 95.0;
+
+    /// How far apart the two sides' sweeps can be.
+    pub const MAX_PHASE: f32 = 180.0;
+
+    /// How many octaves either side of the centre a full depth sweeps.
+    pub const OCTAVES: f32 = 2.0;
+
+    pub const STAGES: usize = 0;
+    pub const RATE: usize = 1;
+    pub const DEPTH: usize = 2;
+    pub const CENTER: usize = 3;
+    pub const FEEDBACK: usize = 4;
+    pub const PHASE: usize = 5;
+    pub const MIX: usize = 6;
+
+    pub const PARAMS: usize = 7;
+
+    /// How many sections a stored [`STAGES`] means.
+    #[inline]
+    pub fn stages(choice: i64) -> usize {
+        (choice.clamp(0, STAGES_CHOICES.len() as i64 - 1) as usize + 1) * 2
+    }
+
+    /// The frequency the sections are tuned to, given the centre, the depth as
+    /// a share, and where the oscillator stands between -1 and 1. Swept in
+    /// octaves, so the sweep sounds as wide above the centre as below it.
+    #[inline]
+    pub fn swept(center: f32, depth: f32, lfo: f32) -> f32 {
+        let octaves = OCTAVES * depth.clamp(0.0, 1.0) * lfo.clamp(-1.0, 1.0);
+        (center * octaves.exp2()).clamp(super::MIN_HZ, super::MAX_HZ)
+    }
+}
+
+static PHASER_PARAMS: &[ParamDesc] = &[
+    ParamDesc::choice("stages", phaser::STAGES_CHOICES, phaser::DEFAULT_STAGES),
+    ParamDesc::new(
+        "rate",
+        phaser::MIN_RATE_HZ,
+        phaser::MAX_RATE_HZ,
+        0.5,
+        Unit::Hz,
+    ),
+    ParamDesc::percent("depth", 70.0),
+    ParamDesc::hz("center", 800.0),
+    ParamDesc::new(
+        "feedback",
+        -phaser::MAX_FEEDBACK,
+        phaser::MAX_FEEDBACK,
+        30.0,
+        Unit::Percent,
+    ),
+    ParamDesc::new("phase", 0.0, phaser::MAX_PHASE, 90.0, Unit::Degrees),
+    ParamDesc::percent("mix", 50.0),
+];
+
+static PHASER: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Phaser,
+    source: Source::Nothing,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_DRY_AND_WET,
+    params: PHASER_PARAMS,
+};
+
 #[cfg(test)]
 mod tests {
     use api::{MAX_INPUTS, PluginKind, Value};
 
     use super::{
         INPUT_AUDIO, INPUT_KEY, MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Range, SignalRole, Source, Unit,
-        align, chorus, compressor, delay, descriptor, eq, expander, generator, limiter, pitch,
-        reverb, synth, voice,
+        align, chorus, compressor, delay, descriptor, eq, expander, generator, limiter, phaser,
+        pitch, reverb, synth, voice,
     };
 
     /// **A plugin that makes audio out of notes declares an input to take them
@@ -1633,6 +1716,7 @@ mod tests {
         assert_eq!(descriptor(PluginKind::Align).params.len(), align::PARAMS);
         assert_eq!(descriptor(PluginKind::Delay).params.len(), delay::PARAMS);
         assert_eq!(descriptor(PluginKind::Chorus).params.len(), chorus::PARAMS);
+        assert_eq!(descriptor(PluginKind::Phaser).params.len(), phaser::PARAMS);
         assert_eq!(descriptor(PluginKind::Voice).params.len(), voice::PARAMS);
         assert_eq!(descriptor(PluginKind::Pitch).params.len(), pitch::PARAMS);
         assert_eq!(descriptor(PluginKind::Synth).params.len(), synth::PARAMS);
@@ -1735,6 +1819,23 @@ mod tests {
         assert!(chorus::feeds_back(chorus::FLANGER));
         assert!(!chorus::feeds_back(chorus::CHORUS));
         assert!(d.params[chorus::FEEDBACK].max_f32() < 100.0);
+    }
+
+    /// **Every choice of stages is a pair of sections the chain has room
+    /// for**, and a stored value from outside the list is the nearest end.
+    #[test]
+    fn a_phaser_stage_choice_is_a_pair_of_sections() {
+        for (index, name) in phaser::STAGES_CHOICES.iter().enumerate() {
+            assert_eq!(phaser::stages(index as i64).to_string(), *name);
+        }
+
+        assert_eq!(phaser::stages(-3), 2);
+        assert_eq!(phaser::stages(100), phaser::MAX_STAGES);
+
+        assert_eq!(phaser::swept(1000.0, 0.0, 1.0), 1000.0);
+        assert!((phaser::swept(1000.0, 1.0, 1.0) - 4000.0).abs() < 0.5);
+        assert!((phaser::swept(1000.0, 1.0, -1.0) - 250.0).abs() < 0.5);
+        assert_eq!(phaser::swept(20_000.0, 1.0, 1.0), super::MAX_HZ);
     }
 
     #[test]

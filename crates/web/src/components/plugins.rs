@@ -622,7 +622,11 @@ impl Plugins {
                     </>
                 }
             }
-            PluginKind::Reverb | PluginKind::Limiter | PluginKind::Align | PluginKind::Delay => {
+            PluginKind::Reverb
+            | PluginKind::Limiter
+            | PluginKind::Align
+            | PluginKind::Delay
+            | PluginKind::Phaser => {
                 let controls = plugin
                     .params()
                     .iter()

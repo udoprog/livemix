@@ -129,3 +129,35 @@ pub async fn a_chorus_becomes_a_flanger_and_comes_back(
 
     Ok(())
 }
+
+/// **A phaser's stages and centre are set from its window** and are what the
+/// desk holds after a reload.
+#[tracing::instrument(skip_all)]
+pub async fn a_phasers_stages_and_centre_come_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PHASER: &str = "builtin:phaser";
+
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    add_effect(driver, PHASER).await?;
+
+    driver.wait_texts(&choice("stages"), ["4"]).await?;
+    driver.wait_texts(&reading("center"), ["800 Hz"]).await?;
+
+    pick(driver, "stages", "8").await?;
+    type_value(driver, "center", "2.5 kHz", "2.50 kHz").await?;
+    type_value(driver, "feedback", "-60", "-60 %").await?;
+
+    driver.snapshot("plugin-phaser").await?;
+
+    reload_effect(driver, PHASER).await?;
+
+    driver.wait_texts(&choice("stages"), ["8"]).await?;
+    driver.wait_texts(&reading("center"), ["2.50 kHz"]).await?;
+    driver.wait_texts(&reading("feedback"), ["-60 %"]).await?;
+
+    Ok(())
+}
