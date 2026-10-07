@@ -321,6 +321,7 @@ e2e::harness! {
         solo_explains_whether_it_can_be_heard_as_monitors_change,
         an_output_keeps_its_delay_and_latency_override,
         the_latency_page_lists_every_strip_with_its_delay_and_override,
+        a_strips_effect_delay_is_shown_with_its_latency(internal_audio),
         highest_latency_can_be_toggled_and_survives_restart,
         a_latency_device_is_enabled_from_its_row_and_survives_restart,
         automatic_output_delay_is_live_and_survives_restart,

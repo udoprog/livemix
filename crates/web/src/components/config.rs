@@ -73,6 +73,9 @@ impl ConfigTarget {
 
 pub(crate) enum Msg {
     Changed,
+    /// A chain changed, which redraws the window only for its own strip's
+    /// effect delay.
+    PluginsChanged(Change<api::ChainHost>),
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
     SetMixView(MixView),
@@ -150,6 +153,7 @@ pub(crate) struct Config {
     _tracks: Listener<Change<TrackId>>,
     _clock: Listener<()>,
     _player_feed: Listener<()>,
+    _plugins: Listener<Change<api::ChainHost>>,
     l10n: L10n,
     _l10n_handle: Option<ContextHandle<L10n>>,
     open_windows: OpenWindows,
@@ -185,6 +189,7 @@ impl Component for Config {
         let _tracks = global.on_tracks(ctx.link().callback(|_| Msg::Changed));
         let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
         let _player_feed = global.on_player_feed(ctx.link().callback(|()| Msg::Changed));
+        let _plugins = global.on_plugins(ctx.link().callback(Msg::PluginsChanged));
 
         let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
@@ -210,6 +215,7 @@ impl Component for Config {
             _tracks,
             _clock,
             _player_feed,
+            _plugins,
             l10n,
             _l10n_handle,
             open_windows,
@@ -267,6 +273,13 @@ impl Component for Config {
                 false
             }
             Msg::Changed => true,
+            Msg::PluginsChanged(change) => match (change, ctx.props().target) {
+                (Change::All, ConfigTarget::Port(_)) => true,
+                (Change::One(api::ChainHost::Port { id }), ConfigTarget::Port(port_id)) => {
+                    id == port_id
+                }
+                _ => false,
+            },
             Msg::SetMeter(meter) => {
                 match ctx.props().target {
                     ConfigTarget::Port(port_id) => self.global.set_port_meter(port_id, meter),
@@ -2407,6 +2420,16 @@ impl Config {
             )
         });
 
+        let effects = latency::effects_text(&self.global, &self.l10n, port_id).map(|effects| {
+            form::reading(
+                &self.l10n,
+                "config-latency-effects",
+                html! {
+                    <span class="form-value" data-test="config-latency-effects">{effects}</span>
+                },
+            )
+        });
+
         Some(html! {
             <>
                 {device}
@@ -2417,6 +2440,7 @@ impl Config {
                         <span class="form-value" data-test="config-latency-told">{told}</span>
                     },
                 )}
+                {effects}
             </>
         })
     }

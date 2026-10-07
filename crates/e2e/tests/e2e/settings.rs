@@ -417,6 +417,52 @@ pub async fn the_latency_page_lists_every_strip_with_its_delay_and_override(
     Ok(())
 }
 
+/// **A strip's effect delay is shown where its latency is**: a limiter
+/// looking ahead by its default 1 ms reads on the latency page's input row and
+/// in the strip's own settings.
+#[tracing::instrument(skip_all)]
+pub async fn a_strips_effect_delay_is_shown_with_its_latency(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const FX: &str = "strip[data-target-type='port'] [data-test='plugins']";
+    const GAP: &str = ".chain.adding [data-test='plugin-drop-zone']";
+    const LIMITER: &str = "[data-test='plugin-pick'][data-kind='builtin:limiter']";
+    const SLOT: &str = "[data-test='plugin-slot'][data-kind='builtin:limiter']";
+    const EFFECTS: &str = "[data-test='latency-inputs'] [data-test='latency-effects']";
+
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+
+    driver.press_nth(FX, 0).await?;
+    driver.press_nth(GAP, 0).await?;
+    driver.wait_count(LIMITER, 1).await?;
+    driver.find_one_by(LIMITER).await?.click().await?;
+    driver.wait_count(SLOT, 1).await?;
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
+    driver.press_nth(MAXIMIZE, 0).await?;
+    driver.wait_texts(EFFECTS, ["effects add 1 ms"]).await?;
+    driver.snapshot("latency-effects-wide").await?;
+    driver.press_nth(MAXIMIZE, 0).await?;
+
+    driver
+        .press_nth(
+            "[data-test='latency-inputs'] [data-test='latency-settings']",
+            0,
+        )
+        .await?;
+    driver
+        .wait_texts("[data-test='config-latency-effects']", ["1 ms"])
+        .await?;
+    driver.snapshot("latency-effects-settings").await?;
+    Ok(())
+}
+
 pub async fn highest_latency_can_be_toggled_and_survives_restart(
     driver: &mut TestDriver,
     session: &mut Session,

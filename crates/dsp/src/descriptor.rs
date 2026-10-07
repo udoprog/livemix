@@ -453,6 +453,28 @@ pub struct PluginDescriptor {
 }
 
 impl PluginDescriptor {
+    /// **How many samples late this plugin passes everything at `rate`**, with
+    /// `value` giving a parameter's value by its index: what it declares, plus
+    /// the limiter's lookahead. The alignment delay is left out, since holding
+    /// the sound back is what it was asked to do.
+    pub fn delay_frames(&self, value: impl Fn(usize) -> f32, rate: f32) -> usize {
+        let set = match self.kind {
+            PluginKind::Limiter => {
+                let ms = value(limiter::LOOKAHEAD).clamp(0.0, limiter::MAX_LOOKAHEAD_MS);
+                let frames = (ms * 0.001 * rate).round();
+
+                if frames.is_finite() && frames > 0.0 {
+                    frames as usize
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        };
+
+        self.latency + set
+    }
+
     /// The descriptor index a stored key refers to.
     #[inline]
     pub fn index_of(&self, key: &str) -> Option<usize> {
@@ -1833,6 +1855,33 @@ mod tests {
         Unit, align, chorus, compressor, de_esser, delay, descriptor, eq, expander, generator,
         limiter, phaser, pitch, reverb, saturation, stereo_width, synth, transient, voice,
     };
+
+    #[test]
+    fn a_plugin_delays_by_what_it_declares_and_the_limiter_by_its_lookahead() {
+        let lookahead =
+            |ms: f32| move |index: usize| if index == limiter::LOOKAHEAD { ms } else { 0.0 };
+
+        assert_eq!(
+            descriptor(PluginKind::Saturation).delay_frames(|_| 0.0, 48_000.0),
+            crate::oversample::LATENCY
+        );
+        assert_eq!(
+            descriptor(PluginKind::Eq).delay_frames(|_| 0.0, 48_000.0),
+            0
+        );
+        assert_eq!(
+            descriptor(PluginKind::Limiter).delay_frames(lookahead(1.0), 48_000.0),
+            48
+        );
+        assert_eq!(
+            descriptor(PluginKind::Limiter).delay_frames(lookahead(50.0), 48_000.0),
+            480
+        );
+        assert_eq!(
+            descriptor(PluginKind::Align).delay_frames(|_| 5.0, 48_000.0),
+            0
+        );
+    }
 
     /// **A plugin that makes audio out of notes declares an input to take them
     /// on.** The synthesizer's declaration said `Source::Notes` and listed one

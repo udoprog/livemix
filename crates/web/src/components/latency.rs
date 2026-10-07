@@ -77,6 +77,30 @@ pub(crate) fn told_text(global: &Global, l10n: &L10n, port: &Strip) -> String {
     }
 }
 
+/// How far a strip's own engaged effects hold its sound back, in words, or
+/// `None` where they hold nothing back or the graph's rate is not known yet.
+pub(crate) fn effects_text(global: &Global, l10n: &L10n, port: PortId) -> Option<String> {
+    let rate = global.clock().borrow().rate.filter(|&rate| rate != 0)?;
+    let plugins = global.plugins().borrow();
+
+    let frames = plugins
+        .chain(api::ChainHost::Port { id: port })
+        .iter()
+        .filter(|plugin| plugin.enabled)
+        .map(|plugin| {
+            dsp::descriptor(plugin.kind).delay_frames(|index| plugin.at(index), rate as f32)
+        })
+        .sum::<usize>();
+
+    if frames == 0 {
+        return None;
+    }
+
+    let ms = format!("{:.2}", frames as f64 * 1000.0 / f64::from(rate));
+    let ms = ms.trim_end_matches('0').trim_end_matches('.');
+    Some(l10n.msg("clock-latency", &args([("ms", ms)])))
+}
+
 /// The key an output's latency override reads as.
 fn policy_key(report: Option<bool>, compensates: bool) -> &'static str {
     match (report, compensates) {
@@ -129,6 +153,7 @@ pub(crate) struct LatencyList {
     _ports: Listener<Change<PortId>>,
     _clock: Listener<()>,
     _config: Listener<Change<api::ConfigKey>>,
+    _plugins: Listener<Change<api::ChainHost>>,
     /// The output whose override menu is open.
     policy: Option<PortId>,
     /// Each output's override press, bound from the row's first drawing so a
@@ -152,6 +177,7 @@ impl Component for LatencyList {
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
         let _clock = global.on_clock(link.callback(|()| Msg::Changed));
         let _config = global.on_config(link.callback(|_| Msg::Changed));
+        let _plugins = global.on_plugins(link.callback(|_| Msg::Changed));
 
         Self {
             global,
@@ -163,6 +189,7 @@ impl Component for LatencyList {
             _ports,
             _clock,
             _config,
+            _plugins,
             policy: None,
             anchors: RefCell::default(),
         }
@@ -342,6 +369,7 @@ impl LatencyList {
             .text(policy_key(port.report_latency, ctx.props().compensates));
         let device = self.device(id);
         let told = self.told(port);
+        let effects = self.effects(id);
         let auto = port.auto_output_delay;
         let reading = self.global.port_latency(id);
         let available = reading
@@ -368,6 +396,16 @@ impl LatencyList {
         } else {
             "latency-auto-delay-unavailable"
         });
+        let facts_title = [
+            Some(device.clone()),
+            auto.then(|| added.clone()),
+            Some(told.clone()),
+            effects.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ");
 
         html! {
             <div
@@ -378,7 +416,7 @@ impl LatencyList {
             >
                 <span class="joined-cell coloured latency-cell">
                     <span class="joined-name latency-name" data-test="latency-name">{port.name.clone()}</span>
-                    <span class="joined-facts latency-facts" title={if auto { format!("{device} \u{b7} {added} \u{b7} {told}") } else { format!("{device} \u{b7} {told}") }}>
+                    <span class="joined-facts latency-facts" title={facts_title}>
                         <span class="joined-fact latency-device" data-test="latency-device">
                             {device}
                         </span>
@@ -392,6 +430,7 @@ impl LatencyList {
                             <span class="latency-reading-full">{told.clone()}</span>
                             <span class="latency-reading-short">{compact_told}</span>
                         </span>
+                        {Self::effects_fact(effects)}
                     </span>
                 </span>
                 <span class="joined-cell latency-delay" title={self.l10n.text("config-output-delay")}>
@@ -434,6 +473,13 @@ impl LatencyList {
     }
 
     fn input_row(&self, port: &Strip) -> Html {
+        let told = self.told(port);
+        let effects = self.effects(port.id);
+        let facts_title = match &effects {
+            Some(effects) => format!("{told} \u{b7} {effects}"),
+            None => told.clone(),
+        };
+
         html! {
             <div
                 class="entity-row joined-row"
@@ -443,10 +489,11 @@ impl LatencyList {
             >
                 <span class="joined-cell coloured latency-cell">
                     <span class="joined-name latency-name" data-test="latency-name">{port.name.clone()}</span>
-                    <span class="joined-facts latency-facts">
+                    <span class="joined-facts latency-facts" title={facts_title}>
                         <span class="joined-fact joined-fact-long" data-test="latency-told">
-                            {self.told(port)}
+                            {told}
                         </span>
+                        {Self::effects_fact(effects)}
                     </span>
                 </span>
                 {self.settings_press(port.id)}
@@ -483,6 +530,22 @@ impl LatencyList {
             "latency-told",
             &args([("time", told_text(&self.global, &self.l10n, port))]),
         )
+    }
+
+    /// What a strip's effects hold its sound back by, as a row's fact.
+    fn effects(&self, id: PortId) -> Option<String> {
+        let time = effects_text(&self.global, &self.l10n, id)?;
+        Some(self.l10n.msg("latency-effects", &args([("time", time)])))
+    }
+
+    fn effects_fact(effects: Option<String>) -> Html {
+        let Some(effects) = effects else {
+            return Html::default();
+        };
+
+        html! {
+            <span class="joined-fact latency-effects" data-test="latency-effects">{effects}</span>
+        }
     }
 
     fn settings_press(&self, id: PortId) -> Html {
