@@ -7707,7 +7707,7 @@ pub async fn the_brush_draws_one_note_from_the_press_to_the_release(
     let by = (over.width / 3.0) as i64;
 
     let press = over.x + over.width / 2.0 + from as f64;
-    let release = press + (by + NUDGE_BY) as f64;
+    let release = press + by as f64;
 
     roll.drag_from_by(from, -(over.height * 0.3) as i64, by, 0)
         .await?;
@@ -7870,11 +7870,6 @@ async fn abandon_painted_note(
         .await?;
     Ok(())
 }
-
-/// **How far a drag carries the pointer beyond what it was asked for.** Every
-/// drag the harness makes nudges the pointer first, so that the page sees a
-/// move at all before the one that matters.
-const NUDGE_BY: i64 = 8;
 
 /// Which of the notes the pane is drawing were not there before the gesture.
 fn new_notes(notes: Vec<(u64, u64)>, was: &[(u64, u64)]) -> Vec<(u64, u64)> {

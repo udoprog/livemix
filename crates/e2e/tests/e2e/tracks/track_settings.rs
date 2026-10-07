@@ -732,21 +732,20 @@ pub async fn compact_lane_controls_fit_across_height_boundaries(
     Ok(())
 }
 
-/// Drag the lane's grip until the lane is `height` pixels tall. A drag starts
-/// with an 8px step, so the lane is taken past every height tested first and
-/// then brought down to the one asked for.
+/// Drag the lane's grip until the lane is `height` pixels tall, by way of a
+/// height past every one tested so each drag starts from a known one.
 async fn set_lane_height(driver: &TestDriver, height: i64) -> Result<()> {
     let current = lane_height(driver).await? as i64;
     driver
         .find_one_by(LANE_GRIP)
         .await?
-        .drag_by(0, 300 - current - 8)
+        .drag_by(0, 300 - current)
         .await?;
     driver.drop_held().await?;
     driver
         .find_one_by(LANE_GRIP)
         .await?
-        .drag_by(0, height - 300 + 8)
+        .drag_by(0, height - 300)
         .await?;
     driver.drop_held().await?;
     driver
