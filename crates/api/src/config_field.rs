@@ -149,6 +149,7 @@ fields! {
     Tone = "tone",
     Mid = "mid",
     Side = "side",
+    Speed = "speed",
     Timings = "timings",
     History = "history",
     Meters = "meters",

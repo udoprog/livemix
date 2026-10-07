@@ -628,7 +628,8 @@ impl Plugins {
             | PluginKind::Delay
             | PluginKind::Phaser
             | PluginKind::Saturation
-            | PluginKind::StereoWidth => {
+            | PluginKind::StereoWidth
+            | PluginKind::Transient => {
                 let controls = plugin
                     .params()
                     .iter()

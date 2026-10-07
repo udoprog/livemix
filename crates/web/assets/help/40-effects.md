@@ -158,3 +158,18 @@ strip is mono. Above 100% the sides are pushed further apart. **Mid gain** and
 the middle, where a bass or kick drum usually belongs, while the rest stays
 wide; at its lowest setting it is off. **Balance** turns one side down,
 leaving the other at full level.
+
+## Transient shaper
+
+The transient shaper changes how sounds start and how they carry on, however
+loud they are. It suits drums and plucked instruments.
+
+**Attack amount** above zero makes the start of each sound punchier; below
+zero softens it. **Sustain amount** above zero brings up what rings on after
+the start, such as the room around a drum; below zero makes sounds shorter and
+drier. **Speed** sets how long the start of a sound is judged over. **Output
+gain** sets the level afterwards, and **Mix** blends in the original.
+
+Like a compressor, it can listen to another signal: route a strip to its
+key input in **Routing**, and the starts of that signal decide when to
+shape this one.

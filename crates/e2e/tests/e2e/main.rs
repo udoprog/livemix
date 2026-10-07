@@ -382,6 +382,7 @@ e2e::harness! {
         a_phasers_stages_and_centre_come_back,
         a_saturators_curve_and_drive_come_back,
         a_stereo_imagers_width_comes_back,
+        a_transient_shapers_amounts_come_back,
     },
     pitch::{
         a_mode_offers_the_controls_it_reads,

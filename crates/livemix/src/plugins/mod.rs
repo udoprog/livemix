@@ -20,6 +20,7 @@ mod saturation;
 mod shift;
 mod stereo_width;
 mod synth;
+mod transient;
 mod voice;
 
 use std::collections::BTreeMap;
@@ -709,6 +710,7 @@ pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
         PluginKind::Phaser => Box::new(phaser::Phaser::default()),
         PluginKind::Saturation => Box::new(saturation::Saturation::default()),
         PluginKind::StereoWidth => Box::new(stereo_width::StereoWidth::default()),
+        PluginKind::Transient => Box::new(transient::Transient::default()),
         PluginKind::Voice => Box::new(voice::Voice::default()),
         PluginKind::Pitch => Box::new(pitch::Pitch::default()),
         PluginKind::Synth => Box::new(synth::Synth::default()),

@@ -227,3 +227,40 @@ pub async fn a_stereo_imagers_width_comes_back(
 
     Ok(())
 }
+
+/// **A transient shaper's amounts and speed are set from its window** and are
+/// what the desk holds after a reload.
+#[tracing::instrument(skip_all)]
+pub async fn a_transient_shapers_amounts_come_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const TRANSIENT: &str = "builtin:transient";
+
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    add_effect(driver, TRANSIENT).await?;
+
+    driver
+        .wait_texts(&reading("attack.amount"), ["0 %"])
+        .await?;
+
+    type_value(driver, "attack.amount", "60", "60 %").await?;
+    type_value(driver, "sustain.amount", "-35 %", "-35 %").await?;
+    type_value(driver, "speed", "45", "45 ms").await?;
+
+    driver.snapshot("plugin-transient").await?;
+
+    reload_effect(driver, TRANSIENT).await?;
+
+    driver
+        .wait_texts(&reading("attack.amount"), ["60 %"])
+        .await?;
+    driver
+        .wait_texts(&reading("sustain.amount"), ["-35 %"])
+        .await?;
+    driver.wait_texts(&reading("speed"), ["45 ms"]).await?;
+
+    Ok(())
+}

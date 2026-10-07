@@ -294,6 +294,11 @@ plugin!(stereo_width, PluginKind::StereoWidth,
     "heaviest" => vec![real("width", 180.0), real("side.low-cut", 200.0), real("balance", 20.0)],
 );
 
+plugin!(transient, PluginKind::Transient,
+    "typical" => vec![real("attack.amount", 40.0), real("sustain.amount", -20.0)],
+    "heaviest" => vec![real("attack.amount", 100.0), real("sustain.amount", 100.0), real("mix", 50.0)],
+);
+
 plugin!(voice, PluginKind::Voice,
     "chipmunk" => vec![whole("voice", 0)],
     "giant" => vec![whole("voice", 1)],

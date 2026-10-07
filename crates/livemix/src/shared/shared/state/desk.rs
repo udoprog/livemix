@@ -2348,6 +2348,20 @@ mod tests {
     }
 
     #[test]
+    fn a_transient_shaper_round_trips_through_a_desk_file() {
+        assert_plugin_round_trips(
+            PluginKind::Transient,
+            &[
+                ("attack.amount", 60.0),
+                ("sustain.amount", -40.0),
+                ("speed", 45.0),
+                ("output.gain", -3.0),
+                ("mix", 70.0),
+            ],
+        );
+    }
+
+    #[test]
     fn an_empty_exported_section_still_clears_that_section_on_replace() {
         let source = desk(&Config::new());
         let file = source

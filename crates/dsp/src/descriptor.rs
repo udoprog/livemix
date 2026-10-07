@@ -530,6 +530,7 @@ pub fn descriptor(kind: PluginKind) -> &'static PluginDescriptor {
         PluginKind::Phaser => &PHASER,
         PluginKind::Saturation => &SATURATION,
         PluginKind::StereoWidth => &STEREO_WIDTH,
+        PluginKind::Transient => &TRANSIENT,
         PluginKind::Voice => &VOICE,
         PluginKind::Pitch => &PITCH,
         PluginKind::Synth => &SYNTH,
@@ -1700,6 +1701,56 @@ static STEREO_WIDTH: PluginDescriptor = PluginDescriptor {
     stereo_only: true,
 };
 
+/// Parameter indices and layout for the transient shaper.
+pub mod transient {
+    /// The most a start or a tail is turned up or down, in decibels.
+    pub const MAX_GAIN_DB: f32 = 24.0;
+
+    pub const ATTACK: usize = 0;
+    pub const SUSTAIN: usize = 1;
+    pub const SPEED: usize = 2;
+    pub const OUTPUT_GAIN: usize = 3;
+    pub const MIX: usize = 4;
+
+    pub const PARAMS: usize = 5;
+
+    /// **The change in level, in decibels**, for a sound starting by `attack`
+    /// decibels and dying away by `sustain`, with the two amounts as shares
+    /// between -1 and 1. At a full share a start is lifted by as much again as
+    /// it stands out, and at minus a full share flattened to what follows it.
+    #[inline]
+    pub fn gain_db(attack: f32, sustain: f32, attack_share: f32, sustain_share: f32) -> f32 {
+        let change = attack * attack_share + sustain * sustain_share;
+
+        if change.is_finite() {
+            change.clamp(-MAX_GAIN_DB, MAX_GAIN_DB)
+        } else {
+            0.0
+        }
+    }
+}
+
+// The amounts are shares either way of what the detector reads, so nothing is
+// the signal as it came. Speed is how long a start is judged over, which is
+// also how quickly a tail is told from the sound it follows.
+static TRANSIENT_PARAMS: &[ParamDesc] = &[
+    ParamDesc::new("attack.amount", -100.0, 100.0, 0.0, Unit::Percent),
+    ParamDesc::new("sustain.amount", -100.0, 100.0, 0.0, Unit::Percent),
+    ParamDesc::ms("speed", 5.0, 200.0, 20.0),
+    ParamDesc::db("output.gain", -24.0, 24.0, 0.0),
+    ParamDesc::percent("mix", 100.0),
+];
+
+static TRANSIENT: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Transient,
+    source: Source::Nothing,
+    inputs: AUDIO_AND_KEY,
+    outputs: MAIN_ONLY,
+    params: TRANSIENT_PARAMS,
+    latency: 0,
+    stereo_only: false,
+};
+
 #[cfg(test)]
 mod tests {
     use api::{MAX_INPUTS, PluginKind, Value};
@@ -1707,7 +1758,7 @@ mod tests {
     use super::{
         INPUT_AUDIO, INPUT_KEY, MAX_MAKEUP_DB, MIN_HZ, MIN_THRESHOLD_DB, Range, SignalRole, Source,
         Unit, align, chorus, compressor, delay, descriptor, eq, expander, generator, limiter,
-        phaser, pitch, reverb, saturation, stereo_width, synth, voice,
+        phaser, pitch, reverb, saturation, stereo_width, synth, transient, voice,
     };
 
     /// **A plugin that makes audio out of notes declares an input to take them
@@ -1899,6 +1950,10 @@ mod tests {
             descriptor(PluginKind::StereoWidth).params.len(),
             stereo_width::PARAMS
         );
+        assert_eq!(
+            descriptor(PluginKind::Transient).params.len(),
+            transient::PARAMS
+        );
         assert_eq!(descriptor(PluginKind::Voice).params.len(), voice::PARAMS);
         assert_eq!(descriptor(PluginKind::Pitch).params.len(), pitch::PARAMS);
         assert_eq!(descriptor(PluginKind::Synth).params.len(), synth::PARAMS);
@@ -2087,6 +2142,19 @@ mod tests {
         assert_eq!(stereo_width::balance(f32::NAN), (1.0, 1.0));
         assert!(!stereo_width::cuts(MIN_HZ));
         assert!(stereo_width::cuts(100.0));
+    }
+
+    #[test]
+    fn a_transient_change_is_bounded_and_nothing_at_no_amount() {
+        assert_eq!(transient::gain_db(30.0, 20.0, 0.0, 0.0), 0.0);
+        assert_eq!(transient::gain_db(6.0, 0.0, 1.0, 1.0), 6.0);
+        assert_eq!(transient::gain_db(6.0, 3.0, -1.0, 0.5), -4.5);
+        assert_eq!(
+            transient::gain_db(100.0, 0.0, 1.0, 0.0),
+            transient::MAX_GAIN_DB
+        );
+        assert_eq!(transient::gain_db(f32::NAN, 0.0, 1.0, 0.0), 0.0);
+        assert!(descriptor(PluginKind::Transient).takes_key());
     }
 
     #[test]
