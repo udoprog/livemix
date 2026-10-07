@@ -190,7 +190,7 @@ impl Plugin for Pitch {
             return;
         }
 
-        // The search is the expensive part, so it runs once a block rather than
+        // The search is the expensive part, so it runs at most once a block, not
         // once a sample, and only where a path that reads it is running or about
         // to be. Which path that is has to be read *per sample*, though: a swap
         // takes up the other one part-way through a block, and a path latched
@@ -208,7 +208,9 @@ impl Plugin for Pitch {
         let carrying = audio.get(0).is_some_and(sounding);
 
         if searching && carrying {
-            self.shift.search(rate);
+            self.shift.search(rate, frames);
+        } else {
+            self.shift.skip(frames);
         }
 
         // Also once a block, and asked before `warm` is applied so the count it

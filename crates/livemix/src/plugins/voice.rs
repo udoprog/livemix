@@ -547,7 +547,7 @@ impl Plugin for Voice {
             return;
         }
 
-        // The search is the expensive part, so it runs once a block rather than
+        // The search is the expensive part, so it runs at most once a block, not
         // once a sample, and only for a voice that reads it, and only on a
         // block with something in it: the channel the search is fed is the
         // first, and one under the noise floor there can only tell it what the
@@ -561,7 +561,9 @@ impl Plugin for Voice {
         let carrying = audio.get(0).is_some_and(sounding);
 
         if shifting && carrying {
-            self.shift.search(rate);
+            self.shift.search(rate, frames);
+        } else {
+            self.shift.skip(frames);
         }
 
         let window = self.shift.window(rate);

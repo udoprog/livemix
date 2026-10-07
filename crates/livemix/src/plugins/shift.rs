@@ -61,6 +61,11 @@ const FULL: usize = 4096;
 /// through the answer -- which is the whole point of the refinement.
 const SUPPORT: usize = 512;
 
+/// The fewest frames between two searches, about 5 ms at 48 kHz. A period this
+/// long or longer searches every block; a shorter one searches every few, so
+/// the lock moves no less often than it does at this period.
+const SEARCH_EVERY: usize = 256;
+
 /// Keep the existing search span at ordinary rates, and enough periods at the
 /// higher rates the delay lines already support. Capacity is fixed off-thread.
 fn history_len(rate: f32) -> usize {
@@ -161,6 +166,11 @@ struct Pitch {
     countdown: usize,
     /// The period in samples at the full rate, or zero until one is found.
     period: f32,
+    /// Scratch the search writes before it reads, held here so a search pays
+    /// for the prefix it uses rather than for zeroing all of it.
+    window: [f32; HISTORY],
+    squares: [f64; HISTORY + 1],
+    scores: [f32; HISTORY],
 }
 
 impl Pitch {
@@ -173,6 +183,9 @@ impl Pitch {
             low: 0.0,
             countdown: 0,
             period: 0.0,
+            window: [0.0; HISTORY],
+            squares: [0.0; HISTORY + 1],
+            scores: [0.0; HISTORY],
         }
     }
 
@@ -214,9 +227,8 @@ impl Pitch {
         }
 
         // Oldest first, so that a lag is a plain offset.
-        let mut window = [0.0f32; HISTORY];
         let len = history_len(rate);
-        let window = &mut window[..len];
+        let window = &mut self.window[..len];
 
         for (index, slot) in window.iter_mut().enumerate() {
             *slot = self.history[(self.write + HISTORY - len + index) % HISTORY];
@@ -228,13 +240,14 @@ impl Pitch {
         // sample where it had three. Carried at double width because `there` is
         // a difference of two sums, and a lag whose half of the window has
         // almost nothing in it divides by it.
-        let mut squares = [0.0f64; HISTORY + 1];
+        let squares = &mut self.squares[..=len];
+        squares[0] = 0.0;
 
         for (index, sample) in window.iter().enumerate() {
             squares[index + 1] = squares[index] + (sample * sample) as f64;
         }
 
-        let squares = &squares[..=len];
+        let (window, squares) = (&*window, &*squares);
 
         if (squares[len] as f32) < QUIET {
             return;
@@ -266,12 +279,13 @@ impl Pitch {
             dot(&window[..len - lag], &window[lag..]) / norm
         };
 
-        let mut scores = [0.0f32; HISTORY];
+        // Only the lags written here are read, one either side of the range.
+        let scores = &mut self.scores;
         for lag in min_lag - 1..=max_lag + 1 {
             scores[lag] = correlate(lag);
         }
 
-        if let Some(best) = shortest_peak(&scores, min_lag, max_lag) {
+        if let Some(best) = shortest_peak(scores, min_lag, max_lag) {
             self.refine(best * DECIMATE);
         }
     }
@@ -559,6 +573,9 @@ pub(crate) struct Shift {
     /// Whether the lines have been zeroed for the quiet stretch they are in, so
     /// that stopping costs one pass over them rather than one a block.
     hushed: bool,
+    /// Frames since the last search, saturating, counting blocks that did not
+    /// ask for one. Starts due, so the first block that asks searches.
+    unsearched: usize,
 }
 
 impl Default for Shift {
@@ -568,6 +585,7 @@ impl Default for Shift {
             channels: std::array::from_fn(|_| Shifter::new()),
             quiet_for: 0,
             hushed: false,
+            unsearched: SEARCH_EVERY,
         }
     }
 }
@@ -580,6 +598,7 @@ impl Shift {
         self.pitch.clear();
         self.quiet_for = 0;
         self.hushed = false;
+        self.unsearched = SEARCH_EVERY;
 
         for channel in &mut self.channels {
             channel.clear();
@@ -625,13 +644,29 @@ impl Shift {
         self.pitch.feed(sample);
     }
 
-    /// **Look for the period.** Run once a block, before the frames are walked:
-    /// this is the expensive part, and a signal does not change pitch inside one
-    /// buffer. A plugin whose shifter cannot run this block may skip it, and
-    /// [`Shift::window`] then answers from whatever was last found.
+    /// **Look for the period**, at most once every [`SEARCH_EVERY`] frames.
+    /// Called once a block, before its `frames` are walked: this is the
+    /// expensive part, and a signal does not change pitch inside one buffer. A
+    /// plugin whose shifter cannot run this block calls [`Shift::skip`]
+    /// instead, and [`Shift::window`] then answers from whatever was last
+    /// found.
     #[inline]
-    pub(crate) fn search(&mut self, rate: f32) {
+    pub(crate) fn search(&mut self, rate: f32, frames: usize) {
+        self.unsearched = self.unsearched.saturating_add(frames);
+
+        if self.unsearched < SEARCH_EVERY {
+            return;
+        }
+
+        self.unsearched = 0;
         self.pitch.search(rate);
+    }
+
+    /// Count a block that does not search, so the next one that asks is not
+    /// held back by a search long past.
+    #[inline]
+    pub(crate) fn skip(&mut self, frames: usize) {
+        self.unsearched = self.unsearched.saturating_add(frames);
     }
 
     /// **What is going through, in hertz**, or nothing where nothing periodic
@@ -727,8 +762,8 @@ impl Shift {
 #[cfg(test)]
 mod tests {
     use super::{
-        DECIMATE, FLOOR, FULL, HISTORY, MAX_HZ, MAX_RATE, MIN_HZ, QUIET, SUPPORT, Shift,
-        history_len, shortest_peak, sounding,
+        DECIMATE, FLOOR, FULL, HISTORY, MAX_HZ, MAX_RATE, MIN_HZ, QUIET, SEARCH_EVERY, SUPPORT,
+        Shift, history_len, shortest_peak, sounding,
     };
 
     const RATE: f32 = 48_000.0;
@@ -817,7 +852,7 @@ mod tests {
                         };
                         shift.feed((at.sin() + upper) * 0.3);
                     }
-                    shift.search(rate);
+                    shift.search(rate, SEARCH_EVERY);
                     let found = shift.fundamental(rate).expect("a tone has a period");
                     assert!(
                         (found / hz - 1.0).abs() < 0.02,
@@ -896,7 +931,7 @@ mod tests {
                 shift.feed(at.sin() * amplitude);
             }
 
-            shift.search(RATE);
+            shift.search(RATE, SEARCH_EVERY);
 
             if shift.fundamental(RATE).is_some() {
                 assert!(
@@ -920,16 +955,55 @@ mod tests {
             shift.feed(at.sin() * 0.3);
         }
 
-        shift.search(RATE);
+        shift.search(RATE, SEARCH_EVERY);
         let locked = shift.fundamental(RATE).expect("a tone has a period");
 
         for _ in 0..(RATE as usize / 4) {
             shift.feed(0.0);
         }
 
-        shift.search(RATE);
+        shift.search(RATE, SEARCH_EVERY);
 
         assert_eq!(shift.fundamental(RATE), Some(locked));
+    }
+
+    /// Small periods search every few blocks rather than every one, counting
+    /// blocks that skipped the search toward the next.
+    #[test]
+    fn small_periods_search_once_every_search_every_frames() {
+        let feed = |shift: &mut Shift, hz: f32| {
+            for index in 0..(RATE as usize / 4) {
+                let at = index as f32 * core::f32::consts::TAU * hz / RATE;
+                shift.feed(at.sin() * 0.3);
+            }
+        };
+        let reads = |shift: &Shift, hz: f32| {
+            let found = shift.fundamental(RATE).expect("a tone has a period");
+            (found / hz - 1.0).abs() < 0.02
+        };
+
+        let block = 64;
+        let mut shift = Shift::default();
+        feed(&mut shift, 220.0);
+        shift.search(RATE, block);
+        assert!(reads(&shift, 220.0), "the first block that asks searches");
+
+        feed(&mut shift, 440.0);
+        for _ in 1..SEARCH_EVERY / block {
+            shift.search(RATE, block);
+            assert!(reads(&shift, 220.0), "searched before it was due");
+        }
+        shift.search(RATE, block);
+        assert!(reads(&shift, 440.0), "did not search once due");
+
+        feed(&mut shift, 220.0);
+        shift.skip(SEARCH_EVERY - block);
+        shift.search(RATE, block);
+        assert!(reads(&shift, 220.0), "skipped blocks did not count");
+
+        feed(&mut shift, 440.0);
+        shift.search(RATE, SEARCH_EVERY);
+        assert!(reads(&shift, 440.0), "a long period searches every block");
     }
 
     /// Silence has no note in it, and nothing is what that reads as.
