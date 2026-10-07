@@ -44,6 +44,11 @@ const PHASER_MAX_HZ: f32 = 1200.0;
 /// How much of the phaser's own output goes back into it.
 const PHASER_FEEDBACK: f32 = 0.6;
 
+/// How many frames apart the phaser's coefficient is designed exactly; frames
+/// between glide linearly. The sweep turns at most three times a second, so
+/// a straight line across this many frames is inaudible against the curve.
+const PHASER_EVERY: usize = 16;
+
 /// Feedback decay to [`SILENT`], including the input's first lap. Alien uses
 /// the longest flanger delay; underwater uses the slowest group delay of
 /// [`PHASER_STAGES`] all-passes: `1 / (pi * PHASER_MIN_HZ)` per stage. Seconds
@@ -200,6 +205,60 @@ fn allpass_coeff(freq: f32, rate: f32) -> f32 {
     (tan - 1.0) / (tan + 1.0)
 }
 
+/// The phaser's coefficient at a sweep phase, which is where the time in the
+/// underwater voice goes: a cosine and a tangent.
+#[inline]
+fn phaser_coeff(phase: f32, rate: f32) -> f32 {
+    let sweep = 0.5 - 0.5 * (core::f32::consts::TAU * phase).cos();
+    allpass_coeff(lerp(PHASER_MIN_HZ, PHASER_MAX_HZ, sweep), rate)
+}
+
+/// **The phaser's coefficient, designed every [`PHASER_EVERY`] frames** and
+/// walked in a straight line between, carried across blocks.
+#[derive(Default, Clone, Copy)]
+struct Phaser {
+    value: f32,
+    target: f32,
+    step: f32,
+    left: usize,
+    /// Whether `target` is where the sweep is now, so the next segment can
+    /// start from it. Cleared whenever the voice changes, since only the
+    /// underwater voice walks it.
+    primed: bool,
+}
+
+impl Phaser {
+    /// This frame's coefficient. `phase` is this frame's sweep phase and
+    /// `step` how far it moves per frame.
+    #[inline]
+    fn next(&mut self, phase: f32, step: f32, rate: f32) -> f32 {
+        if self.left == 0 {
+            let from = if self.primed {
+                self.target
+            } else {
+                phaser_coeff(phase, rate)
+            };
+
+            let ahead = (phase + step * PHASER_EVERY as f32).fract();
+            self.target = phaser_coeff(ahead, rate);
+            self.step = (self.target - from) / PHASER_EVERY as f32;
+            self.value = from;
+            self.left = PHASER_EVERY;
+            self.primed = true;
+        }
+
+        let value = self.value;
+        self.value += self.step;
+        self.left -= 1;
+        value
+    }
+
+    fn unprime(&mut self) {
+        self.left = 0;
+        self.primed = false;
+    }
+}
+
 /// Everything one channel carries, since a voice is a filter state and two
 /// channels cannot share one.
 struct Channel {
@@ -274,6 +333,7 @@ pub(crate) struct Voice {
     channels: [Channel; MAX_CHANNELS],
     carrier: f32,
     sweep: f32,
+    phaser: Phaser,
     /// The radio's band, high pass then low pass, designed once a block.
     radio: [Coeffs; 2],
     applied_dry: f32,
@@ -301,6 +361,7 @@ impl Default for Voice {
             channels: std::array::from_fn(|_| Channel::new()),
             carrier: 0.0,
             sweep: 0.0,
+            phaser: Phaser::default(),
             radio: [Coeffs::BYPASS; 2],
             applied_dry: 0.0,
             applied_wet: 0.0,
@@ -627,6 +688,7 @@ impl Plugin for Voice {
                     if self.fade <= 0.0 {
                         self.fade = 0.0;
                         self.playing = voice;
+                        self.phaser.unprime();
                         self.swap = Swap::Rising;
 
                         for channel in &mut self.channels {
@@ -645,22 +707,22 @@ impl Plugin for Voice {
             }
 
             // Each oscillator reading is taken only where something this frame
-            // reads it: the carrier by the robot, the sweep by the two voices
-            // that sweep and by a flanger kept warm.
+            // reads it: the carrier by the robot, the sweep by the alien and by
+            // a flanger kept warm, and the phaser by the underwater voice.
             let carrier = if self.playing == param::ROBOT {
                 (core::f32::consts::TAU * self.carrier).sin()
             } else {
                 0.0
             };
 
-            let sweep = if flanging || matches!(self.playing, param::UNDERWATER | param::ALIEN) {
+            let sweep = if flanging || self.playing == param::ALIEN {
                 0.5 - 0.5 * (core::f32::consts::TAU * self.sweep).cos()
             } else {
                 0.0
             };
 
             let phaser = if self.playing == param::UNDERWATER {
-                allpass_coeff(lerp(PHASER_MIN_HZ, PHASER_MAX_HZ, sweep), rate)
+                self.phaser.next(self.sweep, sweep_step, rate)
             } else {
                 0.0
             };
@@ -720,6 +782,7 @@ impl Plugin for Voice {
 
         self.carrier = 0.0;
         self.sweep = 0.0;
+        self.phaser.unprime();
         self.fade = 1.0;
         self.swap = Swap::Settled;
         self.playing = self.config.voice;
@@ -2096,6 +2159,27 @@ mod tests {
                 .iter()
                 .any(|sample| sample.abs() > 0.1)
         );
+    }
+
+    /// The glided coefficient stays on the exact curve, at the fastest sweep
+    /// and across the rates.
+    #[test]
+    fn the_phaser_glide_follows_the_exact_coefficient() {
+        for rate in [8_000.0f32, 44_100.0, RATE, 192_000.0] {
+            let step = super::sweep_hz(param::UNDERWATER, 1.0) / rate;
+            let mut phaser = super::Phaser::default();
+            let mut phase = 0.0f32;
+            let mut worst = 0.0f32;
+
+            for _ in 0..rate as usize {
+                phase = (phase + step).fract();
+                let glided = phaser.next(phase, step, rate);
+                let exact = super::phaser_coeff(phase, rate);
+                worst = worst.max((glided - exact).abs());
+            }
+
+            assert!(worst < 1e-4, "at {rate} Hz the glide strays {worst}");
+        }
     }
 
     #[test]
