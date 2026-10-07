@@ -2320,6 +2320,20 @@ mod tests {
     }
 
     #[test]
+    fn a_saturator_round_trips_through_a_desk_file() {
+        assert_plugin_round_trips(
+            PluginKind::Saturation,
+            &[
+                ("curve", 2.0),
+                ("drive", 18.5),
+                ("tone", -4.0),
+                ("output.gain", -6.0),
+                ("mix", 75.0),
+            ],
+        );
+    }
+
+    #[test]
     fn an_empty_exported_section_still_clears_that_section_on_replace() {
         let source = desk(&Config::new());
         let file = source

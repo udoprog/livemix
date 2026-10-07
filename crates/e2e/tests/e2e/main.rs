@@ -380,6 +380,7 @@ e2e::harness! {
     effects::{
         a_chorus_becomes_a_flanger_and_comes_back,
         a_phasers_stages_and_centre_come_back,
+        a_saturators_curve_and_drive_come_back,
     },
     pitch::{
         a_mode_offers_the_controls_it_reads,

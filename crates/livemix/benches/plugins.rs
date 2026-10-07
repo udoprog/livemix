@@ -279,6 +279,16 @@ plugin!(phaser, PluginKind::Phaser,
     "heaviest" => vec![whole("stages", 5), real("feedback", 90.0), real("mix", 100.0)],
 );
 
+plugin!(saturation, PluginKind::Saturation,
+    "typical" => Vec::new(),
+    "heaviest" => vec![
+        whole("curve", 1),
+        real("drive", 36.0),
+        real("tone", 6.0),
+        real("mix", 50.0),
+    ],
+);
+
 plugin!(voice, PluginKind::Voice,
     "chipmunk" => vec![whole("voice", 0)],
     "giant" => vec![whole("voice", 1)],

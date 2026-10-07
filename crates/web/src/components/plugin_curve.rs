@@ -431,6 +431,7 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
         | PluginKind::Delay
         | PluginKind::Chorus
         | PluginKind::Phaser
+        | PluginKind::Saturation
         | PluginKind::Voice
         | PluginKind::Pitch
         | PluginKind::Synth => return html! {},

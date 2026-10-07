@@ -442,6 +442,11 @@ pub struct PluginDescriptor {
     pub inputs: &'static [InputDesc],
     pub outputs: &'static [OutputDesc],
     pub params: &'static [ParamDesc],
+    /// **How many samples late everything this plugin passes comes out**,
+    /// whatever it is set to. A plugin whose delay is a setting, such as the
+    /// limiter's lookahead or the alignment delay, declares none here: that
+    /// delay is what it was asked for.
+    pub latency: usize,
 }
 
 impl PluginDescriptor {
@@ -520,6 +525,7 @@ pub fn descriptor(kind: PluginKind) -> &'static PluginDescriptor {
         PluginKind::Delay => &DELAY,
         PluginKind::Chorus => &CHORUS,
         PluginKind::Phaser => &PHASER,
+        PluginKind::Saturation => &SATURATION,
         PluginKind::Voice => &VOICE,
         PluginKind::Pitch => &PITCH,
         PluginKind::Synth => &SYNTH,
@@ -703,6 +709,7 @@ static EQ: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: EQ_PARAMS,
+    latency: 0,
 };
 
 /// Parameter indices for the compressor.
@@ -739,6 +746,7 @@ static COMPRESSOR: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_AND_KEY,
     outputs: MAIN_ONLY,
     params: COMPRESSOR_PARAMS,
+    latency: 0,
 };
 
 /// Parameter indices for the expander.
@@ -820,6 +828,7 @@ static EXPANDER: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_AND_KEY,
     outputs: MAIN_ONLY,
     params: EXPANDER_PARAMS,
+    latency: 0,
 };
 
 /// Parameter indices and layout for the reverb.
@@ -868,6 +877,7 @@ static REVERB: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_ONLY,
     outputs: MAIN_DRY_AND_WET,
     params: REVERB_PARAMS,
+    latency: 0,
 };
 
 /// Parameter indices and layout for the signal generator.
@@ -920,6 +930,7 @@ static GENERATOR: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: GENERATOR_PARAMS,
+    latency: 0,
 };
 
 /// Parameter indices and layout for the voice changer.
@@ -978,6 +989,7 @@ static VOICE: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: VOICE_PARAMS,
+    latency: 0,
 };
 
 /// Parameter indices and layout for the pitch shifter.
@@ -1081,6 +1093,7 @@ static PITCH: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: PITCH_PARAMS,
+    latency: 0,
 };
 
 /// Parameter indices and layout for the synthesizer.
@@ -1237,6 +1250,7 @@ static SYNTH: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_AND_NOTES,
     outputs: MAIN_ONLY,
     params: SYNTH_PARAMS,
+    latency: 0,
 };
 
 /// Parameter indices and layout for the peak limiter.
@@ -1275,6 +1289,7 @@ static LIMITER: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: LIMITER_PARAMS,
+    latency: 0,
 };
 
 /// Parameter indices and layout for the alignment delay.
@@ -1295,6 +1310,7 @@ static ALIGN: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_ONLY,
     outputs: MAIN_ONLY,
     params: ALIGN_PARAMS,
+    latency: 0,
 };
 
 /// Parameter indices and layout for the echo.
@@ -1335,6 +1351,7 @@ static DELAY: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_ONLY,
     outputs: MAIN_DRY_AND_WET,
     params: DELAY_PARAMS,
+    latency: 0,
 };
 
 /// Parameter indices and layout for the chorus and flanger.
@@ -1442,6 +1459,7 @@ static CHORUS: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_ONLY,
     outputs: MAIN_DRY_AND_WET,
     params: CHORUS_PARAMS,
+    latency: 0,
 };
 
 /// Parameter indices and layout for the phaser.
@@ -1524,6 +1542,74 @@ static PHASER: PluginDescriptor = PluginDescriptor {
     inputs: AUDIO_ONLY,
     outputs: MAIN_DRY_AND_WET,
     params: PHASER_PARAMS,
+    latency: 0,
+};
+
+/// Parameter indices and layout for the saturator.
+pub mod saturation {
+    /// The shapes a driven signal can be bent through.
+    pub static CURVES: &[&str] = &["Soft clip", "Tape", "Hard clip"];
+
+    pub const SOFT: usize = 0;
+    pub const TAPE: usize = 1;
+    pub const HARD: usize = 2;
+
+    /// The most a signal can be driven into the curve.
+    pub const MAX_DRIVE_DB: f32 = 36.0;
+
+    /// How far the tone tilts the spectrum either way about [`TILT_HZ`].
+    pub const MAX_TILT_DB: f32 = 12.0;
+
+    /// The frequency the tone tilts about.
+    pub const TILT_HZ: f32 = 1000.0;
+
+    /// **How much sooner the tape curve's lower half bends than its upper**,
+    /// which is what gives it the even harmonics a symmetric curve cannot make.
+    const TAPE_SKEW: f32 = 1.25;
+
+    pub const CURVE: usize = 0;
+    pub const DRIVE: usize = 1;
+    pub const TONE: usize = 2;
+    pub const OUTPUT_GAIN: usize = 3;
+    pub const MIX: usize = 4;
+
+    pub const PARAMS: usize = 5;
+
+    /// **A sample bent through `curve`.** Each passes a quiet signal at the
+    /// level it arrived at and never puts out more than full scale, so drive is
+    /// the only thing that decides how hard the curve is worked. The tape curve
+    /// bends its two halves differently and so leaves an offset behind, which
+    /// whatever runs it takes away.
+    #[inline]
+    pub fn shape(curve: usize, x: f32) -> f32 {
+        match curve {
+            HARD => x.clamp(-1.0, 1.0),
+            TAPE if x < 0.0 => (x * TAPE_SKEW).tanh() / TAPE_SKEW,
+            _ => x.tanh(),
+        }
+    }
+}
+
+static SATURATION_PARAMS: &[ParamDesc] = &[
+    ParamDesc::choice("curve", saturation::CURVES, saturation::SOFT),
+    ParamDesc::db("drive", 0.0, saturation::MAX_DRIVE_DB, 6.0),
+    ParamDesc::db(
+        "tone",
+        -saturation::MAX_TILT_DB,
+        saturation::MAX_TILT_DB,
+        0.0,
+    ),
+    ParamDesc::db("output.gain", -24.0, 24.0, 0.0),
+    ParamDesc::percent("mix", 100.0),
+];
+
+static SATURATION: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Saturation,
+    source: Source::Nothing,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_ONLY,
+    params: SATURATION_PARAMS,
+    latency: crate::oversample::LATENCY,
 };
 
 #[cfg(test)]
@@ -1533,7 +1619,7 @@ mod tests {
     use super::{
         INPUT_AUDIO, INPUT_KEY, MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Range, SignalRole, Source, Unit,
         align, chorus, compressor, delay, descriptor, eq, expander, generator, limiter, phaser,
-        pitch, reverb, synth, voice,
+        pitch, reverb, saturation, synth, voice,
     };
 
     /// **A plugin that makes audio out of notes declares an input to take them
@@ -1717,6 +1803,10 @@ mod tests {
         assert_eq!(descriptor(PluginKind::Delay).params.len(), delay::PARAMS);
         assert_eq!(descriptor(PluginKind::Chorus).params.len(), chorus::PARAMS);
         assert_eq!(descriptor(PluginKind::Phaser).params.len(), phaser::PARAMS);
+        assert_eq!(
+            descriptor(PluginKind::Saturation).params.len(),
+            saturation::PARAMS
+        );
         assert_eq!(descriptor(PluginKind::Voice).params.len(), voice::PARAMS);
         assert_eq!(descriptor(PluginKind::Pitch).params.len(), pitch::PARAMS);
         assert_eq!(descriptor(PluginKind::Synth).params.len(), synth::PARAMS);
@@ -1836,6 +1926,55 @@ mod tests {
         assert!((phaser::swept(1000.0, 1.0, 1.0) - 4000.0).abs() < 0.5);
         assert!((phaser::swept(1000.0, 1.0, -1.0) - 250.0).abs() < 0.5);
         assert_eq!(phaser::swept(20_000.0, 1.0, 1.0), super::MAX_HZ);
+    }
+
+    /// **Only the saturator declares a latency**, which is its oversampling
+    /// filter's: everything else either delays nothing or delays by a setting.
+    #[test]
+    fn only_the_saturator_declares_a_latency() {
+        for &kind in PluginKind::ALL {
+            assert_eq!(
+                descriptor(kind).latency > 0,
+                kind == PluginKind::Saturation,
+                "{kind:?} disagrees about its latency"
+            );
+        }
+
+        assert_eq!(
+            descriptor(PluginKind::Saturation).latency,
+            crate::oversample::LATENCY
+        );
+    }
+
+    /// Every curve passes a quiet signal at the level it arrived at, bends a
+    /// loud one, and never goes past full scale however hard it is driven.
+    #[test]
+    fn every_saturation_curve_is_unity_when_quiet_and_bounded_when_loud() {
+        for curve in 0..saturation::CURVES.len() {
+            let quiet = saturation::shape(curve, 0.001);
+            assert!((quiet - 0.001).abs() < 1e-4, "{curve} passed {quiet}");
+            assert!(
+                saturation::shape(curve, 0.0).abs() < 1e-6,
+                "{curve} at zero"
+            );
+
+            for x in [2.0f32, -2.0, 100.0, -100.0, 1e9, -1e9] {
+                let y = saturation::shape(curve, x);
+                assert!(y.abs() <= 1.0 + 1e-6, "{curve} at {x} gave {y}");
+                assert!(y.abs() < x.abs(), "{curve} did not bend {x}");
+            }
+        }
+
+        // The tape curve bends the two halves of a wave differently; the
+        // others bend them alike.
+        let tape =
+            saturation::shape(saturation::TAPE, 0.8) + saturation::shape(saturation::TAPE, -0.8);
+        assert!(tape.abs() > 0.01, "{tape}");
+
+        for curve in [saturation::SOFT, saturation::HARD] {
+            let sum = saturation::shape(curve, 0.8) + saturation::shape(curve, -0.8);
+            assert!(sum.abs() < 1e-6, "{curve} {sum}");
+        }
     }
 
     #[test]

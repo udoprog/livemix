@@ -131,3 +131,17 @@ deepens the notches and adds resonance; negative values move the resonance.
 **Phase** offsets the right side's sweep from the left's, which widens a
 stereo strip. **Mix** balances the original against the shifted copy; the
 notches are deepest at 50%.
+
+## Saturation
+
+Saturation drives the signal into a curve that rounds off its peaks, adding
+warmth, edge or distortion. **Soft clip** rounds the peaks gently, **Tape**
+rounds the two halves of the wave differently for a fuller, warmer sound, and
+**Hard clip** cuts the peaks off flat for an aggressive edge.
+
+**Drive** sets how hard the signal is pushed into the curve. **Tone** tilts the
+result darker or brighter around 1 kHz. **Output gain** brings the level back
+down after driving it, and **Mix** blends in the clean signal.
+
+Saturation delays the signal by about half a millisecond, the clean part of the
+mix included, so the two stay lined up.

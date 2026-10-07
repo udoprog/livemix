@@ -161,3 +161,35 @@ pub async fn a_phasers_stages_and_centre_come_back(
 
     Ok(())
 }
+
+/// **A saturator's curve and drive are set from its window** and are what the
+/// desk holds after a reload.
+#[tracing::instrument(skip_all)]
+pub async fn a_saturators_curve_and_drive_come_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SATURATION: &str = "builtin:saturation";
+
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    add_effect(driver, SATURATION).await?;
+
+    driver.wait_texts(&choice("curve"), ["Soft clip"]).await?;
+    driver.wait_texts(&reading("drive"), ["6.0 dB"]).await?;
+
+    pick(driver, "curve", "Tape").await?;
+    type_value(driver, "drive", "18", "18.0 dB").await?;
+    type_value(driver, "tone", "-3 dB", "-3.0 dB").await?;
+
+    driver.snapshot("plugin-saturation").await?;
+
+    reload_effect(driver, SATURATION).await?;
+
+    driver.wait_texts(&choice("curve"), ["Tape"]).await?;
+    driver.wait_texts(&reading("drive"), ["18.0 dB"]).await?;
+    driver.wait_texts(&reading("tone"), ["-3.0 dB"]).await?;
+
+    Ok(())
+}

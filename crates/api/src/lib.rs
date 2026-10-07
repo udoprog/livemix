@@ -1787,6 +1787,8 @@ pub enum PluginKind {
     Chorus,
     #[musli(Text, name = "builtin:phaser")]
     Phaser,
+    #[musli(Text, name = "builtin:saturation")]
+    Saturation,
     #[musli(Text, name = "builtin:voice")]
     Voice,
     #[musli(Text, name = "builtin:pitch")]
@@ -1805,6 +1807,7 @@ impl PluginKind {
         PluginKind::Delay,
         PluginKind::Chorus,
         PluginKind::Phaser,
+        PluginKind::Saturation,
         PluginKind::Limiter,
         PluginKind::Align,
         PluginKind::Generator,
@@ -1827,6 +1830,7 @@ impl PluginKind {
             PluginKind::Delay => "builtin:delay",
             PluginKind::Chorus => "builtin:chorus",
             PluginKind::Phaser => "builtin:phaser",
+            PluginKind::Saturation => "builtin:saturation",
             PluginKind::Voice => "builtin:voice",
             PluginKind::Pitch => "builtin:pitch",
             PluginKind::Synth => "builtin:synth",
@@ -1850,6 +1854,7 @@ impl PluginKind {
             PluginKind::Delay => "fx-kind-delay",
             PluginKind::Chorus => "fx-kind-chorus",
             PluginKind::Phaser => "fx-kind-phaser",
+            PluginKind::Saturation => "fx-kind-saturation",
             PluginKind::Voice => "fx-kind-voice",
             PluginKind::Pitch => "fx-kind-pitch",
             PluginKind::Synth => "fx-kind-synth",
@@ -1876,6 +1881,7 @@ impl PluginKind {
             PluginKind::Delay => "fx-tag-delay",
             PluginKind::Chorus => "fx-tag-chorus",
             PluginKind::Phaser => "fx-tag-phaser",
+            PluginKind::Saturation => "fx-tag-saturation",
             PluginKind::Voice => "fx-tag-voice",
             PluginKind::Pitch => "fx-tag-pitch",
             PluginKind::Synth => "fx-tag-synth",
@@ -1906,6 +1912,7 @@ impl FromStr for PluginKind {
             "builtin:delay" => Ok(PluginKind::Delay),
             "builtin:chorus" => Ok(PluginKind::Chorus),
             "builtin:phaser" => Ok(PluginKind::Phaser),
+            "builtin:saturation" => Ok(PluginKind::Saturation),
             "builtin:voice" => Ok(PluginKind::Voice),
             "builtin:pitch" => Ok(PluginKind::Pitch),
             "builtin:synth" => Ok(PluginKind::Synth),

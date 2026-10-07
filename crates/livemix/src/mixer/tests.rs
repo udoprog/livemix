@@ -9045,6 +9045,7 @@ fn only_a_delay_line_holds_audio_worth_ringing_out() {
             PluginKind::Reverb => (plugin_settings(&[("decay", 1_000.0)]), true),
             PluginKind::Delay => (plugin_settings(&[("time", 500.0)]), true),
             PluginKind::Chorus => (Default::default(), true),
+            PluginKind::Saturation => (Default::default(), true),
             PluginKind::Align => (plugin_settings(&[("delay", 100.0)]), true),
             PluginKind::Pitch => (
                 plugin_settings(&[("mode", dsp::descriptor::pitch::TWELVE_TET as f64)]),
