@@ -357,13 +357,50 @@ fn hear<'a>(
     let id = source.source_plugin()?;
     let said = &before.iter().find(|slot| slot.id == id && slot.heard)?.said;
 
+    fold(said, source.channels, into, frames)
+}
+
+/// **What a feed off one declared output of an earlier plugin hears**: the
+/// block that output rendered this cycle, read where it was rendered when the
+/// fold is the natural one and folded through `into` otherwise. Nothing where
+/// the source rendered nothing, which is a source switched out.
+fn hear_output<'a>(
+    rendered: Option<&'a Scratch>,
+    source: KeySource,
+    into: &'a mut Scratch,
+    frames: usize,
+) -> Option<Signal<'a>> {
+    let rendered = rendered?;
+
+    if rendered.len == 0 {
+        return None;
+    }
+
+    if source.channels.is_auto() {
+        return Some(Signal::new(
+            rendered.channels[..rendered.len]
+                .iter()
+                .map(|c| c.as_slice()),
+        ));
+    }
+
+    fold(rendered, source.channels, into, frames)
+}
+
+/// `said` through `channels`, summed into `into` at its own width.
+fn fold<'a>(
+    said: &Scratch,
+    channels: api::ChannelMap,
+    into: &'a mut Scratch,
+    frames: usize,
+) -> Option<Signal<'a>> {
     let count = said.len;
 
     if count == 0 {
         return None;
     }
 
-    let delivery = source.channels.resolve(count, count);
+    let delivery = channels.resolve(count, count);
 
     into.begin(count, frames);
 
@@ -395,20 +432,30 @@ fn hear<'a>(
 }
 
 /// What one input of a slot reads where the chain is not feeding it: a strip
-/// through the mixer's copies, or an earlier plugin through `into`.
+/// through the mixer's copies, what leaves an earlier plugin through `into`,
+/// or one output an earlier plugin `rendered`.
 fn resolve<'a>(
     source: Option<KeySource>,
     keys: &'a Keys,
     before: &[Slot],
+    rendered: Option<&'a Scratch>,
     into: &'a mut Scratch,
     frames: usize,
 ) -> Option<Signal<'a>> {
     let source = source?;
 
-    match source.source_plugin() {
-        Some(..) => hear(before, source, into, frames),
-        None => keys.signal(source),
+    match (source.source_plugin(), source.output) {
+        (Some(..), Some(..)) => hear_output(rendered, source, into, frames),
+        (Some(..), None) => hear(before, source, into, frames),
+        (None, _) => keys.signal(source),
     }
+}
+
+/// The earlier plugin and declared output one input hears through the taps,
+/// where it names one.
+fn fed_output(source: Option<KeySource>) -> Option<(PluginId, u8)> {
+    let source = source?;
+    Some((source.source_plugin()?, source.output?))
 }
 
 /// An ordered run of plugins at one insertion point.
@@ -566,18 +613,27 @@ impl Chain {
 
     /// Every output of this chain's plugins that has to be rendered for the
     /// chain's own sake, which is every one joined to it beyond the main
-    /// output: the main output is the block the plugin works in place, where a
-    /// joined output beyond it is only ever read back out of a scratch.
+    /// output -- the main output is the block the plugin works in place, where a
+    /// joined output beyond it is only ever read back out of a scratch -- and
+    /// every one a later plugin is fed from, the main output included.
     #[inline]
     pub(crate) fn chain_outputs(
         &self,
         host: ChainHost,
     ) -> impl Iterator<Item = (ChainHost, PluginId, u8)> + '_ {
-        self.slots.iter().flat_map(move |slot| {
+        let joined = self.slots.iter().flat_map(move |slot| {
             (dsp::OUTPUT_MAIN + 1..dsp::MAX_OUTPUTS)
                 .filter(move |output| slot.ports.joined(Direction::Output, *output))
                 .map(move |output| (host, slot.id, output as u8))
-        })
+        });
+
+        let fed = self
+            .slots
+            .iter()
+            .flat_map(|slot| &slot.keys)
+            .filter_map(move |key| Some((host, key.source_plugin()?, key.output?)));
+
+        joined.chain(fed)
     }
 
     /// Every output of this chain's plugins that has to be rendered because a
@@ -697,10 +753,23 @@ impl Chain {
                 bypass.capture(audio);
             }
 
-            let mut outs = if taps.is_empty() {
-                Outs::default()
+            let key_source = match slot.ports.joined(Direction::Input, dsp::INPUT_KEY) {
+                true => None,
+                false => slot.key(dsp::INPUT_KEY),
+            };
+
+            let audio_source = slot.key(dsp::INPUT_AUDIO);
+
+            let (mut outs, [key_heard, audio_heard]) = if taps.is_empty() {
+                (Outs::default(), [None, None])
             } else {
-                taps.outs(host, slot.id, width, ctx.frames)
+                taps.outs_hearing(
+                    host,
+                    slot.id,
+                    width,
+                    ctx.frames,
+                    [fed_output(key_source), fed_output(audio_source)],
+                )
             };
 
             let descriptor = dsp::descriptor(slot.kind);
@@ -718,13 +787,7 @@ impl Chain {
             let aux = if slot.ports.joined(Direction::Input, dsp::INPUT_KEY) {
                 Aux::default()
             } else {
-                match resolve(
-                    slot.key(dsp::INPUT_KEY),
-                    keys,
-                    before,
-                    key_listen,
-                    ctx.frames,
-                ) {
+                match resolve(key_source, keys, before, key_heard, key_listen, ctx.frames) {
                     Some(signal) => Aux::keyed(signal),
                     None => Aux::silent(),
                 }
@@ -764,9 +827,10 @@ impl Chain {
                 );
             } else {
                 let key = resolve(
-                    slot.key(dsp::INPUT_AUDIO),
+                    audio_source,
                     keys,
                     before,
+                    audio_heard,
                     audio_listen,
                     ctx.frames,
                 );
@@ -971,7 +1035,7 @@ impl Chain {
             let heard = self.slots[index + 1..]
                 .iter()
                 .flat_map(|slot| &slot.keys)
-                .any(|key| key.source_plugin() == Some(id));
+                .any(|key| key.source_plugin() == Some(id) && key.output.is_none());
 
             let slot = &mut self.slots[index];
             slot.heard = heard;
@@ -1657,5 +1721,193 @@ mod tests {
         assert_eq!(heard, vec![true, false, false]);
         assert!(chain.slots[1].said.channels[0].capacity() == 0);
         assert!(chain.slots[0].said.channels[0].capacity() >= crate::MAX_BLOCK_FRAMES);
+    }
+
+    /// Hands on half of what it is given and renders two more outputs of its
+    /// own: a quarter of it on the first and its inverse on the second, so a
+    /// listener can tell which one it was fed.
+    struct Split;
+
+    impl crate::plugins::Plugin for Split {
+        fn reconfigure(&mut self, _: &BTreeMap<ConfigKey, Value>, _: &Ctx) {}
+
+        fn process(
+            &mut self,
+            audio: &mut Blocks<'_>,
+            _: &crate::plugins::Aux<'_>,
+            outs: &mut crate::plugins::Outs<'_>,
+            _: &Ctx,
+            _: &mut crate::plugins::Levels,
+        ) {
+            for (output, gain) in [(1, 0.25), (2, -1.0)] {
+                let Some(out) = outs.get_mut(output) else {
+                    continue;
+                };
+
+                for channel in 0..audio.channels() {
+                    let (Some(from), Some(to)) = (audio.get(channel), out.get_mut(channel)) else {
+                        continue;
+                    };
+
+                    for (to, from) in to.iter_mut().zip(from) {
+                        *to = from * gain;
+                    }
+                }
+            }
+
+            for channel in 0..audio.channels() {
+                if let Some(block) = audio.get_mut(channel) {
+                    block.iter_mut().for_each(|sample| *sample *= 0.5);
+                }
+            }
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    /// A slot whose detector is fed from one declared `output` of `source`.
+    fn fed_slot(
+        id: PluginId,
+        plugin: Box<dyn crate::plugins::Plugin>,
+        source: PluginId,
+        output: u8,
+    ) -> Slot {
+        let mut slot = test_slot(id, plugin, true, None);
+        slot.keys = vec![api::PluginKey::from_output(
+            dsp::INPUT_KEY as u8,
+            source,
+            output,
+            api::ChannelMap::AUTO,
+        )];
+        slot
+    }
+
+    /// The same as [`run_chain`], with the taps asked for every output the
+    /// chain's own feeds read, as the mixer asks for them.
+    fn run_fed_chain(slots: Vec<Slot>) -> ([Vec<f32>; 2], [Vec<f32>; 2]) {
+        let host = ChainHost::Port {
+            id: api::PortId::new(1),
+        };
+
+        let mut chain = Chain {
+            slots,
+            active: true,
+            ..Chain::default()
+        };
+
+        chain.provision_keys();
+
+        let mut taps = Taps::default();
+        let rendered = chain.chain_outputs(host).collect::<Vec<_>>();
+        taps.want(rendered, Vec::new());
+
+        let input: [Vec<f32>; 2] = [
+            (0..16).map(|n| n as f32 * 0.01).collect(),
+            (0..16).map(|n| -(n as f32) * 0.02).collect(),
+        ];
+
+        let mut channels = input.clone();
+        let (first, second) = channels.split_at_mut(1);
+
+        let mut audio =
+            Blocks::new([first[0].as_mut_slice(), second[0].as_mut_slice()].into_iter());
+
+        let ctx = Ctx {
+            rate: 48_000.0,
+            frames: 16,
+        };
+
+        let mut bypass = Bypass::default();
+        bypass.reserve_limit();
+
+        let mut engine = crate::spectrum::SpectrumEngine::new();
+        let spectrum = engine.config(48_000);
+
+        chain.process(
+            host,
+            &mut audio,
+            Messages::default(),
+            &Keys::default(),
+            &mut taps,
+            &ctx,
+            &mut bypass,
+            &spectrum,
+        );
+
+        (channels, input)
+    }
+
+    /// **A later plugin fed one declared output of an earlier one hears that
+    /// output, sample for sample, and not another.**
+    #[test]
+    fn a_feed_off_an_earlier_plugins_output_hears_that_output() {
+        let (source, listener) = (PluginId::new(1), PluginId::new(2));
+
+        for (output, gain) in [(1u8, 0.25f32), (2, -1.0), (0, 0.5)] {
+            let (out, input) = run_fed_chain(vec![
+                test_slot(source, Box::new(Split), true, None),
+                fed_slot(listener, Box::new(Listen), source, output),
+            ]);
+
+            for channel in 0..2 {
+                let expected = input[channel].iter().map(|s| s * gain).collect::<Vec<_>>();
+                assert_eq!(out[channel], expected, "output {output}, channel {channel}");
+            }
+        }
+    }
+
+    /// **A feed off a bypassed plugin's output hears nothing**: an output is
+    /// what the plugin makes, and a plugin switched out makes nothing.
+    #[test]
+    fn a_feed_off_a_bypassed_plugins_output_hears_nothing() {
+        let (source, listener) = (PluginId::new(1), PluginId::new(2));
+
+        let (out, _) = run_fed_chain(vec![
+            test_slot(source, Box::new(Split), false, None),
+            fed_slot(listener, Box::new(Listen), source, 2),
+        ]);
+
+        assert!(out.iter().flatten().all(|sample| *sample == 0.0));
+    }
+
+    /// **A feed off a later plugin's output hears nothing**, never last cycle's
+    /// block.
+    #[test]
+    fn a_feed_off_a_later_plugins_output_hears_nothing() {
+        let (source, listener) = (PluginId::new(1), PluginId::new(2));
+
+        let (out, _) = run_fed_chain(vec![
+            fed_slot(listener, Box::new(Listen), source, 2),
+            test_slot(source, Box::new(Split), true, None),
+        ]);
+
+        assert!(out.iter().flatten().all(|sample| *sample == 0.0));
+    }
+
+    /// **A feed off a declared output keeps no copy of its own**: the output is
+    /// read where the source rendered it, so its source is not marked heard.
+    #[test]
+    fn a_feed_off_a_declared_output_keeps_no_copy() {
+        let (a, b) = (PluginId::new(1), PluginId::new(2));
+
+        let mut chain = Chain {
+            slots: vec![
+                test_slot(a, Box::new(Split), true, None),
+                fed_slot(b, Box::new(Listen), a, 2),
+            ],
+            ..Chain::default()
+        };
+
+        chain.provision_keys();
+
+        assert!(!chain.slots[0].heard);
+        assert!(chain.slots[0].said.channels[0].capacity() == 0);
+
+        let host = ChainHost::Port {
+            id: api::PortId::new(1),
+        };
+
+        let rendered = chain.chain_outputs(host).collect::<Vec<_>>();
+        assert_eq!(rendered, vec![(host, a, 2)]);
     }
 }

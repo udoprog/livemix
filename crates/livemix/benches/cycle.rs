@@ -1,7 +1,9 @@
 //! Whole-cycle benchmarks: `Processor::process` driven over the synthetic
 //! transport, with no PipeWire graph involved.
 
-use api::{Insertion, Kind, PluginKind};
+use std::collections::BTreeMap;
+
+use api::{ChainPorts, ChannelMap, Direction, Insertion, Kind, PluginId, PluginKey, PluginKind};
 use livemix::bench::{Rig, Target};
 
 fn main() {
@@ -259,6 +261,78 @@ fn builtin(bencher: divan::Bencher, kind: PluginKind) {
             let block: Vec<f32> = (0..128).map(|i| (i as f32 / 128.0) - 0.5).collect();
 
             for input in 0..8 {
+                rig.feed(input, &block);
+            }
+
+            warm(rig)
+        })
+        .bench_local_refs(|rig| rig.cycle().expect("cycle"));
+}
+
+/// **A compressor keyed off the reverb before it**, on every one of eight
+/// inputs: unkeyed as the floor, off what leaves the reverb, and fed its main
+/// or its wet output.
+#[divan::bench(args = ["unkeyed", "leaves", "out", "wet"])]
+fn keyed_chain(bencher: divan::Bencher, source: &str) {
+    let key = match source {
+        "leaves" => Some(PluginKey::from_plugin(
+            dsp::INPUT_KEY as u8,
+            PluginId::new(9_000),
+            ChannelMap::AUTO,
+        )),
+        "out" => Some(PluginKey::from_output(
+            dsp::INPUT_KEY as u8,
+            PluginId::new(9_000),
+            dsp::OUTPUT_MAIN as u8,
+            ChannelMap::AUTO,
+        )),
+        "wet" => Some(PluginKey::from_output(
+            dsp::INPUT_KEY as u8,
+            PluginId::new(9_000),
+            dsp::OUTPUT_WET as u8,
+            ChannelMap::AUTO,
+        )),
+        _ => None,
+    };
+
+    bencher
+        .with_inputs(|| {
+            let mut builder = Rig::builder().duration(128);
+
+            for input in 0..8 {
+                builder = builder.input(Kind::Stereo).output(Kind::Stereo);
+                builder = builder.direct(input, input);
+            }
+
+            let mut rig = builder.build();
+            let block: Vec<f32> = (0..128).map(|i| (i as f32 / 128.0) - 0.5).collect();
+
+            for input in 0..8 {
+                let keyed = match key {
+                    Some(..) => ChainPorts::DEFAULT.join(Direction::Input, dsp::INPUT_KEY, false),
+                    None => ChainPorts::DEFAULT,
+                };
+
+                rig.attach_chain(
+                    Target::Input(input),
+                    vec![
+                        (
+                            PluginKind::Reverb,
+                            BTreeMap::new(),
+                            Vec::new(),
+                            ChainPorts::DEFAULT,
+                            true,
+                        ),
+                        (
+                            PluginKind::Compressor,
+                            BTreeMap::new(),
+                            key.into_iter().collect(),
+                            keyed,
+                            true,
+                        ),
+                    ],
+                );
+
                 rig.feed(input, &block);
             }
 

@@ -117,8 +117,10 @@ struct Read {
     select_port_plugins: TypedStatement<(), (PluginId, PortId, String)>,
     #[sql = "SELECT plugin_id, input, source_port, insertion, channels FROM port_plugin_keys"]
     select_port_plugin_keys: TypedStatement<(), (PluginId, i64, PortId, Insertion, ChannelMap)>,
-    #[sql = "SELECT plugin_id, input, source_plugin, channels FROM port_plugin_chain_keys"]
-    select_port_plugin_chain_keys: TypedStatement<(), (PluginId, i64, PluginId, ChannelMap)>,
+    #[sql = "SELECT plugin_id, input, source_plugin, channels, source_output"]
+    #[sql = "FROM port_plugin_chain_keys"]
+    select_port_plugin_chain_keys:
+        TypedStatement<(), (PluginId, i64, PluginId, ChannelMap, Option<i64>)>,
     #[sql = "SELECT plugin_id, output, to_port, channels FROM port_plugin_taps"]
     select_port_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
     #[sql = "SELECT plugin_id, output, to_bus, channels FROM port_plugin_bus_taps"]
@@ -130,8 +132,10 @@ struct Read {
     select_bus_plugins: TypedStatement<(), (PluginId, BusId, String)>,
     #[sql = "SELECT plugin_id, input, source_port, insertion, channels FROM bus_plugin_keys"]
     select_bus_plugin_keys: TypedStatement<(), (PluginId, i64, PortId, Insertion, ChannelMap)>,
-    #[sql = "SELECT plugin_id, input, source_plugin, channels FROM bus_plugin_chain_keys"]
-    select_bus_plugin_chain_keys: TypedStatement<(), (PluginId, i64, PluginId, ChannelMap)>,
+    #[sql = "SELECT plugin_id, input, source_plugin, channels, source_output"]
+    #[sql = "FROM bus_plugin_chain_keys"]
+    select_bus_plugin_chain_keys:
+        TypedStatement<(), (PluginId, i64, PluginId, ChannelMap, Option<i64>)>,
     #[sql = "SELECT plugin_id, output, to_port, channels FROM bus_plugin_taps"]
     select_bus_plugin_taps: TypedStatement<(), (PluginId, i64, PortId, ChannelMap)>,
     #[sql = "SELECT plugin_id, key, value FROM bus_plugin_config"]
@@ -336,11 +340,13 @@ struct Write {
     upsert_port_plugin_key: TypedStatement<(PluginId, i64, PortId, Insertion, ChannelMap), ()>,
     #[sql = "DELETE FROM port_plugin_keys WHERE plugin_id = ?"]
     delete_port_plugin_keys: TypedStatement<(PluginId,), ()>,
-    #[sql = "INSERT INTO port_plugin_chain_keys (plugin_id, input, source_plugin, channels)"]
-    #[sql = "VALUES (?, ?, ?, ?)"]
+    #[sql = "INSERT INTO port_plugin_chain_keys"]
+    #[sql = "(plugin_id, input, source_plugin, channels, source_output)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, input) DO UPDATE SET source_plugin = excluded.source_plugin,"]
-    #[sql = "channels = excluded.channels"]
-    upsert_port_plugin_chain_key: TypedStatement<(PluginId, i64, PluginId, ChannelMap), ()>,
+    #[sql = "channels = excluded.channels, source_output = excluded.source_output"]
+    upsert_port_plugin_chain_key:
+        TypedStatement<(PluginId, i64, PluginId, ChannelMap, Option<i64>), ()>,
     #[sql = "DELETE FROM port_plugin_chain_keys WHERE plugin_id = ?"]
     delete_port_plugin_chain_keys: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO port_plugin_config (plugin_id, key, value) VALUES (?, ?, ?)"]
@@ -365,11 +371,13 @@ struct Write {
     upsert_bus_plugin_key: TypedStatement<(PluginId, i64, PortId, Insertion, ChannelMap), ()>,
     #[sql = "DELETE FROM bus_plugin_keys WHERE plugin_id = ?"]
     delete_bus_plugin_keys: TypedStatement<(PluginId,), ()>,
-    #[sql = "INSERT INTO bus_plugin_chain_keys (plugin_id, input, source_plugin, channels)"]
-    #[sql = "VALUES (?, ?, ?, ?)"]
+    #[sql = "INSERT INTO bus_plugin_chain_keys"]
+    #[sql = "(plugin_id, input, source_plugin, channels, source_output)"]
+    #[sql = "VALUES (?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, input) DO UPDATE SET source_plugin = excluded.source_plugin,"]
-    #[sql = "channels = excluded.channels"]
-    upsert_bus_plugin_chain_key: TypedStatement<(PluginId, i64, PluginId, ChannelMap), ()>,
+    #[sql = "channels = excluded.channels, source_output = excluded.source_output"]
+    upsert_bus_plugin_chain_key:
+        TypedStatement<(PluginId, i64, PluginId, ChannelMap, Option<i64>), ()>,
     #[sql = "DELETE FROM bus_plugin_chain_keys WHERE plugin_id = ?"]
     delete_bus_plugin_chain_keys: TypedStatement<(PluginId,), ()>,
     #[sql = "INSERT INTO bus_plugin_config (plugin_id, key, value) VALUES (?, ?, ?)"]
@@ -2212,6 +2220,7 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                                 i64::from(key.input),
                                 source,
                                 key.channels,
+                                key.output.map(i64::from),
                             ))?;
                             continue;
                         }
@@ -2236,6 +2245,7 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                                 i64::from(key.input),
                                 source,
                                 key.channels,
+                                key.output.map(i64::from),
                             ))?;
                             continue;
                         }
@@ -3279,8 +3289,8 @@ fn load_all(r: &mut Read) -> Result<Config> {
         chain.sort_by_key(|p| (p.order, p.id));
     }
 
-    for (host, chain) in &plugins {
-        check_chain_keys(*host, chain);
+    for (host, chain) in &mut plugins {
+        prune_chain_keys(*host, chain);
     }
 
     let mut tracks = BTreeMap::new();
@@ -3811,13 +3821,22 @@ fn load_keys(
 /// Add a chain-key table to the keys standing on each plugin. A strip key on
 /// the same input wins, which only a hand-edited database can have.
 fn load_chain_keys(
-    mut q: sqll::BoundStatement<'_, (), (PluginId, i64, PluginId, ChannelMap)>,
+    mut q: sqll::BoundStatement<'_, (), (PluginId, i64, PluginId, ChannelMap, Option<i64>)>,
     links: &mut BTreeMap<PluginId, Vec<PluginKey>>,
 ) -> Result<()> {
-    while let Some((plugin_id, input, source, channels)) = q.next()? {
+    while let Some((plugin_id, input, source, channels, output)) = q.next()? {
         let Ok(input) = u8::try_from(input) else {
             tracing::warn!(?plugin_id, input, "Skipping key on an impossible input");
             continue;
+        };
+
+        let output = match output.map(u8::try_from) {
+            None => None,
+            Some(Ok(output)) => Some(output),
+            Some(Err(..)) => {
+                tracing::warn!(?plugin_id, input, "Skipping key off an impossible output");
+                continue;
+            }
         };
 
         let keys = links.entry(plugin_id).or_default();
@@ -3827,35 +3846,50 @@ fn load_chain_keys(
             continue;
         }
 
-        keys.push(PluginKey::from_plugin(input, source, channels));
+        keys.push(match output {
+            Some(output) => PluginKey::from_output(input, source, output, channels),
+            None => PluginKey::from_plugin(input, source, channels),
+        });
     }
 
     Ok(())
 }
 
-/// **Say which keys off another plugin will hear nothing.** A key whose source
-/// is gone, or no longer runs before the plugin listening, is kept as written
-/// -- the plugin's panel says why it is silent -- but it is worth a line in the
-/// log when a desk comes up that way.
-fn check_chain_keys(host: ChainHost, chain: &[Plugin]) {
-    for plugin in chain {
-        for key in &plugin.keys {
-            let Some(source) = key.source_plugin() else {
-                continue;
-            };
+/// **Drop the keys off another plugin that would hear nothing**: a source
+/// gone, no longer before the plugin listening, or lacking the output named.
+/// The desk refuses and drops such keys as they arise, so one found here is
+/// worth a line in the log; the input goes back to the chain.
+fn prune_chain_keys(host: ChainHost, chain: &mut [Plugin]) {
+    let outputs = |plugin: &Plugin| dsp::descriptor(plugin.kind).outputs.len();
 
-            let standing = api::key_standing(chain, plugin.id, source);
+    let stale = chain
+        .iter()
+        .flat_map(|plugin| {
+            plugin
+                .keys
+                .iter()
+                .filter(|key| !api::feed_holds(chain, plugin.id, key.source(), outputs))
+                .map(move |key| (plugin.id, *key))
+        })
+        .collect::<Vec<_>>();
 
-            if standing != api::KeyStanding::Earlier {
-                tracing::warn!(
-                    ?host,
-                    plugin = ?plugin.id,
-                    ?source,
-                    ?standing,
-                    "Plugin key off a plugin that does not run before it hears nothing"
-                );
-            }
-        }
+    for (id, key) in stale {
+        tracing::warn!(
+            ?host,
+            plugin = ?id,
+            source = ?key.plugin,
+            output = ?key.output,
+            "Dropping a plugin key off a plugin that does not run before it"
+        );
+
+        let Some(plugin) = chain.iter_mut().find(|plugin| plugin.id == id) else {
+            continue;
+        };
+
+        plugin.keys.retain(|k| k.input != key.input);
+        plugin.ports = plugin
+            .ports
+            .join(Direction::Input, usize::from(key.input), true);
     }
 }
 
@@ -8046,9 +8080,10 @@ mod tests {
     }
 
     /// **A key off an earlier plugin survives a round trip on both kinds of
-    /// host**, next to a strip key on another plugin, and moving a key back
-    /// onto a strip takes the plugin one away rather than leaving both. A key
-    /// whose source is gone still loads: it hears nothing and says why.
+    /// host**, what leaves it and one of its declared outputs alike, next to a
+    /// strip key on another plugin, and moving a key back onto a strip takes
+    /// the plugin one away rather than leaving both. A key whose source is gone
+    /// or lacks the output named is dropped as the desk loads.
     #[tokio::test]
     async fn plugin_chain_keys_roundtrip() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
@@ -8078,6 +8113,8 @@ mod tests {
         let strip = PluginKey::new(1, PortId::new(20), Insertion::PreFader, ChannelMap::AUTO);
         let gone = PluginKey::from_plugin(1, PluginId::new(999), ChannelMap::AUTO);
         let bus_heard = PluginKey::from_plugin(1, PluginId::new(300), ChannelMap::AUTO);
+        let fed = PluginKey::from_output(1, PluginId::new(100), 0, ChannelMap::from_bits(0b1));
+        let lacking = PluginKey::from_output(1, PluginId::new(100), 2, ChannelMap::AUTO);
 
         {
             let mut w = db.pool.clone().exclusive().await?;
@@ -8086,6 +8123,8 @@ mod tests {
             ops.extend(plugin(port_host, 101, 1, vec![heard]));
             ops.extend(plugin(port_host, 102, 2, vec![strip]));
             ops.extend(plugin(port_host, 103, 3, vec![gone]));
+            ops.extend(plugin(port_host, 104, 4, vec![fed]));
+            ops.extend(plugin(port_host, 105, 5, vec![lacking]));
             ops.extend(plugin(bus_host, 300, 0, Vec::new()));
             ops.extend(plugin(bus_host, 301, 1, vec![bus_heard]));
             apply_ops(&mut w, ops)?;
@@ -8096,7 +8135,15 @@ mod tests {
 
         assert_eq!(chain[1].keys, vec![heard]);
         assert_eq!(chain[2].keys, vec![strip]);
-        assert_eq!(chain[3].keys, vec![gone]);
+        assert!(
+            chain[3].keys.is_empty(),
+            "a key off a removed plugin is dropped"
+        );
+        assert_eq!(chain[4].keys, vec![fed]);
+        assert!(
+            chain[5].keys.is_empty(),
+            "a key off a missing output is dropped"
+        );
         assert_eq!(config.plugins[&bus_host][1].keys, vec![bus_heard]);
 
         {

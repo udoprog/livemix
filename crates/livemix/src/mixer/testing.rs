@@ -1239,6 +1239,51 @@ impl Rig {
         self.mixer.refresh_feeds();
     }
 
+    /// **Attach a whole chain at once**, each plugin as its kind, settings,
+    /// keys, ports and whether it is engaged, in the order they run. The
+    /// plugins are numbered from 9 000 in that order, which is what a key off
+    /// one of them names.
+    pub fn attach_chain(
+        &mut self,
+        target: Target,
+        plugins: Vec<(
+            PluginKind,
+            BTreeMap<ConfigKey, Value>,
+            Vec<PluginKey>,
+            ChainPorts,
+            bool,
+        )>,
+    ) {
+        let chain = plugins
+            .into_iter()
+            .enumerate()
+            .map(|(index, (kind, settings, keys, ports, enabled))| {
+                Plugin::from_state(
+                    PluginId::new(9_000 + index as u64),
+                    kind,
+                    StoredPlugin {
+                        enabled,
+                        settings,
+                        keys,
+                        ports,
+                        ..StoredPlugin::new(Insertion::PreFader, index as u32)
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+
+        let inserts = match target {
+            Target::Input(i) => &mut self.mixer.inputs[self.inputs[i].slot].inserts,
+            Target::Bus(i) => &mut self.mixer.buses[i].inserts,
+            Target::Output(i) => &mut self.mixer.outputs[self.outputs[i].slot].inserts,
+        };
+
+        inserts.attach(&chain);
+        self.mixer.refresh_keys();
+        self.mixer.refresh_taps();
+        self.mixer.refresh_feeds();
+    }
+
     /// Ask for this target to be analysed at `insertion`, as a rendered view
     /// does when it names a point of its own.
     pub fn request_tap(&mut self, target: Target, insertion: Insertion) {

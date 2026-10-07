@@ -1559,6 +1559,100 @@ fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
     assert!(with_key > 0.0, "the programme was silenced outright");
 }
 
+/// **A compressor fed a reverb's wet output on its detector ducks on it.** The
+/// reverb stands first and hands the chain back untouched, so the programme
+/// reaching the compressor is the same either way; only what its key hears
+/// differs, and with the reverb switched out the wet output is never rendered
+/// and the key hears nothing.
+#[test]
+fn a_compressor_fed_a_reverbs_wet_output_ducks_on_it() {
+    use std::collections::BTreeMap;
+
+    use api::{ChainPorts, PluginId, PluginKey, PluginKind, Value};
+
+    use crate::plugins::ConfigKey;
+
+    let settings = |pairs: &[(&str, f64)]| {
+        pairs
+            .iter()
+            .map(|(key, value)| {
+                (
+                    key.parse::<ConfigKey>().expect("descriptor key"),
+                    Value::f64(*value),
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+
+    let programme = (0..64)
+        .map(|n| 0.5 * (n as f32 * std::f32::consts::TAU / 32.0).sin())
+        .collect::<Vec<_>>();
+
+    let run = |reverb_on: bool| {
+        let mut rig = Rig::builder()
+            .duration(64)
+            .input(Kind::Mono)
+            .output(Kind::Mono)
+            .direct(0, 0)
+            .build();
+
+        let untouched = ChainPorts {
+            outputs: 0,
+            ..ChainPorts::DEFAULT
+        };
+
+        let wet = PluginKey::from_output(
+            dsp::INPUT_KEY as u8,
+            PluginId::new(9_000),
+            dsp::OUTPUT_WET as u8,
+            ChannelMap::AUTO,
+        );
+
+        rig.attach_chain(
+            Target::Input(0),
+            vec![
+                (
+                    PluginKind::Reverb,
+                    settings(&[("predelay", 0.0)]),
+                    Vec::new(),
+                    untouched,
+                    reverb_on,
+                ),
+                (
+                    PluginKind::Compressor,
+                    settings(&[
+                        ("threshold", -40.0),
+                        ("ratio", 20.0),
+                        ("attack", 0.1),
+                        ("release", 5.0),
+                        ("knee", 0.0),
+                    ]),
+                    vec![wet],
+                    ChainPorts::DEFAULT.join(Direction::Input, dsp::INPUT_KEY, false),
+                    true,
+                ),
+            ],
+        );
+
+        rig.feed(0, &programme);
+        settle(&mut rig);
+
+        rig.published(0, 0)
+            .iter()
+            .fold(0.0f32, |a, b| a.max(b.abs()))
+    };
+
+    let ducked = run(true);
+    let open = run(false);
+
+    assert!(
+        ducked < open * 0.5,
+        "the wet feed did not duck the programme: {ducked} against {open}"
+    );
+
+    assert!(ducked > 0.0, "the programme was silenced outright");
+}
+
 /// Silent blocks, inactive deliveries and an unvisited key all remain silence
 /// rather than falling back to the plugin's own input.
 #[test]

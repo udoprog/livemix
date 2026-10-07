@@ -121,31 +121,52 @@ impl Taps {
         self.routes.iter().any(|route| route.to.bus() == Some(bus))
     }
 
-    /// The blocks one plugin's outputs render into this cycle.
-    pub(crate) fn outs(
+    /// **The blocks one plugin's outputs render into, and what earlier plugins
+    /// in its chain rendered this cycle for it to hear.** One borrow for both,
+    /// so a feed off another plugin's output is read where it was rendered
+    /// rather than copied out first. A heard output is `None` where its source
+    /// has not rendered it this cycle, which is a source that is switched out.
+    pub(crate) fn outs_hearing<const N: usize>(
         &mut self,
         host: ChainHost,
         plugin: PluginId,
         channels: usize,
         duration: usize,
-    ) -> Outs<'_> {
+        hearing: [Option<(PluginId, u8)>; N],
+    ) -> (Outs<'_>, [Option<&Scratch>; N]) {
         let mut outs = Outs::default();
+        let mut heard = [None; N];
 
         let wanted = self.wanted.iter();
         let scratch = self.scratch.iter_mut();
         let filled = self.filled.iter_mut();
 
         for ((key, scratch), filled) in wanted.zip(scratch).zip(filled) {
-            if key.host != host || key.plugin != plugin {
+            if key.host != host {
                 continue;
             }
 
-            scratch.begin(channels, duration);
-            *filled = true;
-            outs.set(key.output as usize, scratch.blocks());
+            if key.plugin == plugin {
+                scratch.begin(channels, duration);
+                *filled = true;
+                outs.set(key.output as usize, scratch.blocks());
+                continue;
+            }
+
+            if !*filled {
+                continue;
+            }
+
+            let scratch = &*scratch;
+
+            for (want, heard) in hearing.iter().zip(heard.iter_mut()) {
+                if *want == Some((key.plugin, key.output)) {
+                    *heard = Some(scratch);
+                }
+            }
         }
 
-        outs
+        (outs, heard)
     }
 
     /// **Sum everything aimed at one bus into the block its sources are summing

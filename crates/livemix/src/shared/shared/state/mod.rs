@@ -9,7 +9,9 @@ mod tracks;
 
 pub(crate) use self::buses::{Bus, BusInput, BusOutput};
 pub(crate) use self::dcas::Dca;
-pub(crate) use self::plugins::{AtomicPluginLevels, AtomicPluginMeters, Plugin, StoredPlugin};
+pub(crate) use self::plugins::{
+    AtomicPluginLevels, AtomicPluginMeters, Plugin, StoredPlugin, prune_feeds,
+};
 pub(crate) use self::ports::{AtomicPolarity, Port, PortOutput};
 pub(crate) use self::sessions::Session;
 #[cfg(test)]

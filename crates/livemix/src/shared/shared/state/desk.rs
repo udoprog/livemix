@@ -1680,6 +1680,7 @@ impl SharedState<'_> {
 
                 chain.sort_by_key(|plugin| plugin.order);
                 api::renumber_chain(chain);
+                prune_feeds(chain);
                 hosts.insert(host);
             }
 
@@ -2135,6 +2136,64 @@ mod tests {
                 "{chosen:?} did not survive a replace"
             );
         }
+    }
+
+    /// **A feed off one of a plugin's declared outputs goes out and comes back**:
+    /// the file names the output, and an import that mints fresh plugins
+    /// points the feed at the fresh source.
+    #[test]
+    fn a_feed_off_a_plugin_output_round_trips() {
+        let shared = desk(&Config::default_desk());
+        let state = shared.shared();
+
+        let ch1 = port_named(&state, "Ch 1");
+        let host = ChainHost::Port { id: ch1 };
+
+        state.add_plugin(host, PluginKind::Reverb, Insertion::PreFader, 0);
+        state.add_plugin(host, PluginKind::Compressor, Insertion::PreFader, 1);
+
+        let ids = |state: &SharedState<'_>| {
+            state.plugins().lock()[&host]
+                .iter()
+                .map(|plugin| (plugin.id, plugin.keys.clone()))
+                .collect::<Vec<_>>()
+        };
+
+        let [(reverb, _), (compressor, _)] = ids(&state).try_into().unwrap();
+
+        let wet = PluginKey::from_output(
+            dsp::INPUT_KEY as u8,
+            reverb,
+            dsp::OUTPUT_WET as u8,
+            ChannelMap::AUTO,
+        );
+
+        state.set_plugin_key(host, compressor, wet);
+
+        let file = state.export_desk(SESSION, &[DeskSection::Plugins]);
+        let text = file.to_json().unwrap();
+        crate::testing::assert_export_json(&text);
+        assert!(text.contains("\"output\""), "{text}");
+
+        let file = DeskFile::from_json(&text).unwrap();
+        state.import_desk(SESSION, &file, &[DeskSection::Plugins], DeskImportMode::Add);
+
+        let chain = ids(&state);
+        assert_eq!(chain.len(), 4);
+
+        let (fresh_reverb, _) = chain[2];
+        let (_, fresh_keys) = &chain[3];
+
+        assert_ne!(fresh_reverb, reverb);
+        assert_eq!(
+            fresh_keys,
+            &vec![PluginKey::from_output(
+                dsp::INPUT_KEY as u8,
+                fresh_reverb,
+                dsp::OUTPUT_WET as u8,
+                ChannelMap::AUTO,
+            )]
+        );
     }
 
     #[test]

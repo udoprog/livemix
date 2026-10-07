@@ -371,6 +371,7 @@ impl<'a> SharedState<'a> {
 
             chain.remove(position);
             api::renumber_chain(chain);
+            prune_feeds(chain);
         }
 
         self.notify(ClientEvent::PluginRemoved(host, plugin_id));
@@ -409,7 +410,8 @@ impl<'a> SharedState<'a> {
                         return;
                     };
 
-                    api::place_plugin(chain, plugin_id, insertion, position)
+                    let placed = api::place_plugin(chain, plugin_id, insertion, position);
+                    placed | prune_feeds(chain)
                 };
 
                 if changed {
@@ -427,6 +429,8 @@ impl<'a> SharedState<'a> {
                     let Some(mut plugin) = api::detach_plugin(source, plugin_id) else {
                         return;
                     };
+
+                    prune_feeds(source);
 
                     plugin.keys.retain(|key| carried(from, to, *key));
                     plugin.taps.retain(|tap| tappable(to, *tap, landing));
@@ -458,8 +462,9 @@ impl<'a> SharedState<'a> {
 
                     let destination = plugins.entry(to).or_default();
                     let order = api::attach_plugin(destination, copy, insertion, position);
+                    let pruned = prune_feeds(destination);
 
-                    (order as usize) + 1 < destination.len()
+                    (order as usize) + 1 < destination.len() || pruned
                 };
 
                 self.notify_created(ClientEvent::PluginAdded(to, copy_id));
@@ -500,7 +505,8 @@ impl<'a> SharedState<'a> {
     ///
     /// **A key off another plugin is taken only from one earlier in the same
     /// chain**, which is the one that has run by the time this one does; any
-    /// other is a feedback path or a block from a cycle ago, and is refused.
+    /// other is a feedback path or a block from a cycle ago, and is refused, as
+    /// is an output the source does not declare. See [`feed_holds`].
     pub(crate) fn set_plugin_key(&self, host: ChainHost, plugin_id: PluginId, key: PluginKey) {
         let key = PluginKey::with_source(key.input, keyable(host, key.source()));
 
@@ -512,13 +518,14 @@ impl<'a> SharedState<'a> {
             };
 
             if let Some(source) = key.source_plugin()
-                && api::key_standing(chain, plugin_id, source) != api::KeyStanding::Earlier
+                && !feed_holds(chain, plugin_id, key)
             {
                 tracing::warn!(
                     ?host,
                     ?plugin_id,
                     ?source,
-                    "Refusing a key off a plugin that does not run before it"
+                    output = ?key.output,
+                    "Refusing a key off a plugin that does not run before it or lacks that output"
                 );
                 return;
             }
@@ -933,4 +940,44 @@ fn carried(from: ChainHost, to: ChainHost, key: PluginKey) -> bool {
         Some(..) => from == to,
         None => keyable(to, key.source()).is_keyed(),
     }
+}
+
+/// Whether a key off another plugin can be heard where it stands. See
+/// [`api::feed_holds`].
+pub(crate) fn feed_holds(chain: &[Plugin], listener: PluginId, key: PluginKey) -> bool {
+    api::feed_holds(chain, listener, key.source(), |plugin| {
+        dsp::descriptor(plugin.kind).outputs.len()
+    })
+}
+
+/// **Drop every key in `chain` that no longer holds** after a reorder, a
+/// removal or a move, handing the input it read back to the chain the way
+/// unkeying it does. The caller's `PluginsChanged` is the route event. Whether
+/// anything was dropped.
+pub(crate) fn prune_feeds(chain: &mut [Plugin]) -> bool {
+    let stale = chain
+        .iter()
+        .flat_map(|plugin| {
+            plugin
+                .keys
+                .iter()
+                .filter(|key| !feed_holds(chain, plugin.id, **key))
+                .map(move |key| (plugin.id, key.input))
+        })
+        .collect::<Vec<_>>();
+
+    for &(id, input) in &stale {
+        let Some(plugin) = chain.iter_mut().find(|plugin| plugin.id == id) else {
+            continue;
+        };
+
+        tracing::info!(plugin = ?id, input, "Dropping a key off a plugin that no longer runs before it");
+
+        plugin.keys.retain(|key| key.input != input);
+        plugin.ports = plugin
+            .ports
+            .join(Direction::Input, usize::from(input), true);
+    }
+
+    !stale.is_empty()
 }

@@ -2145,13 +2145,16 @@ pub enum Insertion {
 /// an earlier plugin in its own chain.
 ///
 /// A source is one or the other: `plugin` names a plugin in the same chain,
-/// and then `port` is empty and `insertion` means nothing.
+/// and then `port` is empty and `insertion` means nothing. `output` picks one
+/// of that plugin's declared outputs; absent, it is what leaves the plugin.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub struct KeySource {
     pub port: PortId,
     pub insertion: Insertion,
     pub channels: ChannelMap,
     pub plugin: PluginId,
+    #[musli(default, skip_encoding_if = Option::is_none)]
+    pub output: Option<u8>,
 }
 
 impl KeySource {
@@ -2161,6 +2164,7 @@ impl KeySource {
         insertion: Insertion::PostFader,
         channels: ChannelMap::AUTO,
         plugin: PluginId::EMPTY,
+        output: None,
     };
 
     /// A key from `port`, tapped at `insertion`, folded by `channels`.
@@ -2171,6 +2175,7 @@ impl KeySource {
             insertion,
             channels,
             plugin: PluginId::EMPTY,
+            output: None,
         }
     }
 
@@ -2183,6 +2188,20 @@ impl KeySource {
             insertion: Insertion::PostFader,
             channels,
             plugin,
+            output: None,
+        }
+    }
+
+    /// A key from one declared `output` of `plugin`, an earlier plugin in the
+    /// same chain, folded by `channels`.
+    #[inline]
+    pub const fn from_output(plugin: PluginId, output: u8, channels: ChannelMap) -> Self {
+        Self {
+            port: PortId::EMPTY,
+            insertion: Insertion::PostFader,
+            channels,
+            plugin,
+            output: Some(output),
         }
     }
 
@@ -2214,6 +2233,10 @@ pub struct PluginKey {
     /// The earlier plugin in the same chain this input reads, or empty where
     /// it reads a strip.
     pub plugin: PluginId,
+    /// Which of that plugin's declared outputs, where one is named rather than
+    /// what leaves the plugin.
+    #[musli(default, skip_encoding_if = Option::is_none)]
+    pub output: Option<u8>,
 }
 
 impl PluginKey {
@@ -2226,6 +2249,7 @@ impl PluginKey {
             insertion,
             channels,
             plugin: PluginId::EMPTY,
+            output: None,
         }
     }
 
@@ -2238,15 +2262,38 @@ impl PluginKey {
             insertion: Insertion::PostFader,
             channels,
             plugin,
+            output: None,
+        }
+    }
+
+    /// A key on `input` reading one declared `output` of `plugin`, folded by
+    /// `channels`.
+    #[inline]
+    pub const fn from_output(
+        input: u8,
+        plugin: PluginId,
+        output: u8,
+        channels: ChannelMap,
+    ) -> Self {
+        Self {
+            input,
+            port: PortId::EMPTY,
+            insertion: Insertion::PostFader,
+            channels,
+            plugin,
+            output: Some(output),
         }
     }
 
     /// A key on `input` reading `source`.
     #[inline]
     pub const fn with_source(input: u8, source: KeySource) -> Self {
-        match source.source_plugin() {
-            Some(plugin) => Self::from_plugin(input, plugin, source.channels),
-            None => Self::new(input, source.port, source.insertion, source.channels),
+        match (source.source_plugin(), source.output) {
+            (Some(plugin), Some(output)) => {
+                Self::from_output(input, plugin, output, source.channels)
+            }
+            (Some(plugin), None) => Self::from_plugin(input, plugin, source.channels),
+            (None, _) => Self::new(input, source.port, source.insertion, source.channels),
         }
     }
 
@@ -2266,9 +2313,10 @@ impl PluginKey {
     /// inputs read it.
     #[inline]
     pub const fn source(self) -> KeySource {
-        match self.plugin.is_empty() {
-            true => KeySource::new(self.port, self.insertion, self.channels),
-            false => KeySource::from_plugin(self.plugin, self.channels),
+        match (self.plugin.is_empty(), self.output) {
+            (true, _) => KeySource::new(self.port, self.insertion, self.channels),
+            (false, Some(output)) => KeySource::from_output(self.plugin, output, self.channels),
+            (false, None) => KeySource::from_plugin(self.plugin, self.channels),
         }
     }
 }
@@ -2827,6 +2875,36 @@ where
     match from < to && side(from) == side(to) {
         true => KeyStanding::Earlier,
         false => KeyStanding::NotBefore,
+    }
+}
+
+/// **Whether a key off another plugin can be heard by `listener` in `chain`**:
+/// its source runs earlier on the same side of the fader, and the output it
+/// names, where it names one, is below the count `outputs` gives for the
+/// source. A key off a strip holds here whatever it names.
+pub fn feed_holds<P>(
+    chain: &[P],
+    listener: PluginId,
+    source: KeySource,
+    outputs: impl Fn(&P) -> usize,
+) -> bool
+where
+    P: ChainPlugin,
+{
+    let Some(plugin) = source.source_plugin() else {
+        return true;
+    };
+
+    if key_standing(chain, listener, plugin) != KeyStanding::Earlier {
+        return false;
+    }
+
+    match source.output {
+        None => true,
+        Some(output) => chain
+            .iter()
+            .find(|p| p.plugin_id() == plugin)
+            .is_some_and(|p| usize::from(output) < outputs(p)),
     }
 }
 

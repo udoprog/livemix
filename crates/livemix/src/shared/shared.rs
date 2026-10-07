@@ -3290,13 +3290,111 @@ mod tests {
         state.set_plugin_key(host, b, key(a));
         assert_eq!(keys(b), vec![key(a)]);
 
-        state.place_plugin(host, a, host, Insertion::PreFader, 2, api::Transfer::Move);
-        assert_eq!(keys(b), vec![key(a)], "a reorder leaves the key written");
-
         state.place_plugin(host, b, other, Insertion::PreFader, 0, api::Transfer::Copy);
 
         let copied = state.inner.plugins.lock()[&other][0].keys.clone();
         assert!(copied.is_empty(), "a key off a plugin stays in its chain");
+
+        state.place_plugin(host, a, host, Insertion::PreFader, 2, api::Transfer::Move);
+        assert!(
+            keys(b).is_empty(),
+            "a reorder drops a key off a plugin now after it"
+        );
+    }
+
+    /// **A feed off one of a plugin's declared outputs is taken only forward
+    /// and only off an output the source has**, and a reorder or a removal that
+    /// leaves it unheard drops it and gives the input back to the chain.
+    #[test]
+    fn a_feed_off_a_plugin_output_holds_only_forward() {
+        let mut config = crate::config::Config::new();
+        let bus_id = *config.buses.keys().next().unwrap();
+        let host = ChainHost::Bus { id: bus_id };
+
+        let [reverb, x, y] = [PluginId::new(1), PluginId::new(2), PluginId::new(3)];
+
+        let stored = |id, kind, order| crate::config::Plugin {
+            id,
+            kind,
+            name: String::new(),
+            insertion: Insertion::PreFader,
+            order,
+            enabled: true,
+            width: api::PluginWidth::FOLLOW,
+            settings: std::collections::BTreeMap::new(),
+            keys: Vec::new(),
+            ports: api::ChainPorts::DEFAULT,
+            taps: Vec::new(),
+        };
+
+        config.plugins.insert(
+            host,
+            vec![
+                stored(reverb, PluginKind::Reverb, 0),
+                stored(x, PluginKind::Compressor, 1),
+                stored(y, PluginKind::Compressor, 2),
+            ],
+        );
+
+        let shared =
+            super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
+        let state = shared.shared();
+
+        let plugin = |id: PluginId| {
+            state.inner.plugins.lock()[&host]
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| (p.keys.clone(), p.ports))
+        };
+
+        let keys = |id: PluginId| plugin(id).map(|(keys, _)| keys).unwrap_or_default();
+
+        let key_joined = |id: PluginId| {
+            plugin(id).is_some_and(|(_, ports)| ports.joined(api::Direction::Input, dsp::INPUT_KEY))
+        };
+
+        let feed = |source, output| {
+            api::PluginKey::from_output(dsp::INPUT_KEY as u8, source, output, ChannelMap::AUTO)
+        };
+
+        let wet = feed(reverb, dsp::OUTPUT_WET as u8);
+
+        state.set_plugin_key(host, x, wet);
+        assert_eq!(keys(x), vec![wet], "a later plugin is fed forward");
+        assert!(!key_joined(x), "the fed input leaves the chain");
+
+        state.set_plugin_key(host, y, feed(x, 1));
+        assert!(keys(y).is_empty(), "an output the source lacks is refused");
+
+        state.set_plugin_key(host, x, feed(x, 0));
+        assert_eq!(keys(x), vec![wet], "a plugin is never fed by itself");
+
+        state.set_plugin_key(host, x, feed(y, 0));
+        assert_eq!(
+            keys(x),
+            vec![wet],
+            "a later plugin never feeds an earlier one"
+        );
+
+        state.set_plugin_key(host, y, feed(x, 0));
+        assert_eq!(keys(y), vec![feed(x, 0)]);
+
+        state.place_plugin(
+            host,
+            reverb,
+            host,
+            Insertion::PreFader,
+            2,
+            api::Transfer::Move,
+        );
+        assert!(keys(x).is_empty(), "a reorder drops a feed now backward");
+        assert!(key_joined(x), "the dropped input goes back to the chain");
+        assert_eq!(keys(y), vec![feed(x, 0)], "a feed still forward stays");
+
+        state.remove_plugin(host, x);
+        assert!(keys(y).is_empty(), "removing the source drops the feed");
+        assert!(key_joined(y));
     }
 
     #[test]

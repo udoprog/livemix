@@ -299,14 +299,16 @@ CREATE INDEX bus_plugin_keys_source ON bus_plugin_keys (source_port);
 --
 -- Beside the strip keys rather than in them, since a strip key's source is a
 -- port and a foreign key to it. The source plugin is named by its identifier
--- and deliberately without a foreign key: a key whose source was removed stays
--- written, hears nothing, and says why, until somebody keys it again. The
--- loader checks that the source still runs before the plugin listening.
+-- and deliberately without a foreign key: the desk drops a key whose source
+-- was removed, moved after the plugin listening or lacks the output named, and
+-- the loader drops one it finds that way. `source_output` names one of the
+-- source's declared outputs; NULL is what leaves the plugin.
 CREATE TABLE port_plugin_chain_keys (
     plugin_id INTEGER NOT NULL REFERENCES port_plugins (id) ON DELETE CASCADE,
     input INTEGER NOT NULL,
     source_plugin INTEGER NOT NULL,
     channels INTEGER NOT NULL DEFAULT 0,
+    source_output INTEGER,
     PRIMARY KEY (plugin_id, input)
 ) STRICT;
 
@@ -315,6 +317,7 @@ CREATE TABLE bus_plugin_chain_keys (
     input INTEGER NOT NULL,
     source_plugin INTEGER NOT NULL,
     channels INTEGER NOT NULL DEFAULT 0,
+    source_output INTEGER,
     PRIMARY KEY (plugin_id, input)
 ) STRICT;
 
