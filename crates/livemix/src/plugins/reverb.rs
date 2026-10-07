@@ -7,7 +7,7 @@ use dsp::descriptor::reverb as param;
 
 use crate::audio_math as math;
 
-use super::delay_line::{Delay, delay_samples, memory_for, pole};
+use super::delay_line::{Delay, RUN, delay_samples, memory_for, pole};
 use super::{
     Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, Smoothed, approach, setting,
     tail_frames,
@@ -143,31 +143,56 @@ impl Default for Reverb {
 
 impl Reverb {
     /// Run the network over one sample pair, returning the reverberation of it.
-    #[inline]
+    #[cfg(test)]
     fn step(&mut self, config: &Config, left: f32, right: f32) -> (f32, f32) {
-        let Self {
-            predelay,
-            diffusers,
-            lines,
-            damped,
-            cut,
-            ..
-        } = self;
-
-        let mut fed = [predelay[0].step(left), predelay[1].step(right)];
+        let mut fed = [self.predelay[0].step(left), self.predelay[1].step(right)];
 
         for (channel, signal) in fed.iter_mut().enumerate() {
-            for diffuser in diffusers[channel].iter_mut() {
+            for diffuser in self.diffusers[channel].iter_mut() {
                 *signal = diffuser.allpass(*signal, config.diffusion);
             }
         }
 
+        Self::step_lines(
+            config,
+            &mut self.lines,
+            &mut self.damped,
+            &mut self.cut,
+            fed,
+        )
+    }
+
+    /// Run the recirculating lines over one diffused sample pair, returning
+    /// the taps.
+    #[inline]
+    fn step_lines(
+        config: &Config,
+        lines: &mut [Delay; LINES],
+        damped: &mut [f32; LINES],
+        cut: &mut [f32; LINES],
+        fed: [f32; MAX_CHANNELS],
+    ) -> (f32, f32) {
         let mut read = [0.0f32; LINES];
 
         for (index, line) in lines.iter().enumerate() {
             read[index] = line.peek();
         }
 
+        let (wet_left, wet_right) = Self::taps(&read);
+        let feedback = Self::feed_back(config, damped, cut, read);
+        let reflected = feedback.iter().sum::<f32>() * HOUSEHOLDER;
+
+        for (index, line) in lines.iter_mut().enumerate() {
+            let injected = if index % 2 == 0 { fed[0] } else { fed[1] };
+            line.push(feedback[index] - reflected + injected * config.inject);
+        }
+
+        (wet_left * TAP_SCALE, wet_right * TAP_SCALE)
+    }
+
+    /// The even lines summed for the left tap and the odd for the right.
+    #[inline(always)]
+    fn taps(read: &[f32; LINES]) -> (f32, f32) {
         let mut wet_left = 0.0;
         let mut wet_right = 0.0;
 
@@ -179,6 +204,18 @@ impl Reverb {
             }
         }
 
+        (wet_left, wet_right)
+    }
+
+    /// What each line hands back to the mix after its gain, damping and low
+    /// cut.
+    #[inline(always)]
+    fn feed_back(
+        config: &Config,
+        damped: &mut [f32; LINES],
+        cut: &mut [f32; LINES],
+        read: [f32; LINES],
+    ) -> [f32; LINES] {
         let mut feedback = read;
 
         for (index, sample) in feedback.iter_mut().enumerate() {
@@ -191,14 +228,87 @@ impl Reverb {
             *sample = value - cut[index];
         }
 
-        let reflected = feedback.iter().sum::<f32>() * HOUSEHOLDER;
+        feedback
+    }
 
-        for (index, line) in lines.iter_mut().enumerate() {
-            let injected = if index % 2 == 0 { fed[0] } else { fed[1] };
-            line.push(feedback[index] - reflected + injected * config.inject);
+    /// Run the whole network over a block, replacing the input pair with the
+    /// taps, exactly as stepping it frame by frame would.
+    ///
+    /// The predelays and each diffuser stage only feed forward into the next,
+    /// so each runs over the whole block in turn. The lines feed back into one
+    /// another, but no line reads back anything written within its own delay,
+    /// so they run in sub-blocks no longer than the shortest of them: every
+    /// line's run is read out, the eight lines are recursed side by side, and
+    /// the runs are written back.
+    fn process_network(&mut self, config: &Config, left: &mut [f32], right: &mut [f32]) {
+        for (channel, signal) in [&mut *left, &mut *right].into_iter().enumerate() {
+            self.predelay[channel].process_block(signal);
+
+            for diffuser in self.diffusers[channel].iter_mut() {
+                diffuser.allpass_block(signal, config.diffusion);
+            }
         }
 
-        (wet_left * TAP_SCALE, wet_right * TAP_SCALE)
+        let Self {
+            lines, damped, cut, ..
+        } = self;
+
+        let mut delays = [0; LINES];
+        let mut shortest = RUN;
+
+        for (delay, line) in delays.iter_mut().zip(lines.iter()) {
+            *delay = line.settled().unwrap_or(0);
+            shortest = shortest.min(*delay);
+        }
+
+        if shortest == 0 {
+            for (left, right) in left.iter_mut().zip(right.iter_mut()) {
+                (*left, *right) = Self::step_lines(config, lines, damped, cut, [*left, *right]);
+            }
+
+            return;
+        }
+
+        let mut column = [0.0f32; RUN];
+        let mut frames = [[0.0f32; LINES]; RUN];
+
+        for (left, right) in left.chunks_mut(shortest).zip(right.chunks_mut(shortest)) {
+            let len = left.len();
+
+            for (index, line) in lines.iter().enumerate() {
+                line.read_run(delays[index], &mut column[..len]);
+
+                for (frame, sample) in frames.iter_mut().zip(&column[..len]) {
+                    frame[index] = *sample;
+                }
+            }
+
+            for ((frame, left), right) in
+                frames.iter_mut().zip(left.iter_mut()).zip(right.iter_mut())
+            {
+                let read = *frame;
+
+                let (wet_left, wet_right) = Self::taps(&read);
+                let feedback = Self::feed_back(config, damped, cut, read);
+                let reflected = feedback.iter().sum::<f32>() * HOUSEHOLDER;
+
+                for (index, slot) in frame.iter_mut().enumerate() {
+                    let injected = if index % 2 == 0 { *left } else { *right };
+                    *slot = feedback[index] - reflected + injected * config.inject;
+                }
+
+                *left = wet_left * TAP_SCALE;
+                *right = wet_right * TAP_SCALE;
+            }
+
+            for (index, line) in lines.iter_mut().enumerate() {
+                for (sample, frame) in column[..len].iter_mut().zip(frames.iter()) {
+                    *sample = frame[index];
+                }
+
+                line.write_run(&column[..len]);
+            }
+        }
     }
 
     /// Render one of the halves of the mix into whatever is listening to it.
@@ -317,11 +427,18 @@ impl Plugin for Reverb {
         let width = was.width;
         let width_step = (config.width - was.width) / frames as f32;
 
-        for frame in 0..frames {
-            let left = self.dry[0][frame];
-            let right = if stereo { self.dry[1][frame] } else { left };
+        let mut wet = std::mem::take(&mut self.wet);
+        let [wet_left, wet_right] = &mut wet;
 
-            let (wet_left, wet_right) = self.step(&config, left, right);
+        wet_left.copy_from_slice(&self.dry[0]);
+        wet_right.copy_from_slice(&self.dry[usize::from(stereo)]);
+
+        self.process_network(&config, wet_left, wet_right);
+        self.wet = wet;
+
+        for frame in 0..frames {
+            let wet_left = self.wet[0][frame];
+            let wet_right = self.wet[1][frame];
 
             let mid = (wet_left + wet_right) * 0.5;
 
@@ -468,6 +585,77 @@ mod tests {
     fn rms(block: &[f32]) -> f32 {
         let sum: f32 = block.iter().map(|s| s * s).sum();
         (sum / block.len().max(1) as f32).sqrt()
+    }
+
+    #[test]
+    fn the_block_network_is_bit_identical_to_stepping_each_frame() {
+        let signal = |at: usize, frames: usize, phase: f32| -> Vec<f32> {
+            (at..at + frames)
+                .map(|i| ((i as f32) * 0.173 + phase).sin() * if i % 997 < 40 { 1.0 } else { 0.2 })
+                .collect()
+        };
+
+        for rate in [8_000.0, RATE, 192_000.0] {
+            for overrides in [
+                vec![
+                    (param::SIZE, 0.0),
+                    (param::DIFFUSION, 100.0),
+                    (param::PREDELAY, 0.0),
+                ],
+                vec![(param::SIZE, 50.0), (param::DECAY, 4000.0)],
+                vec![
+                    (param::SIZE, 100.0),
+                    (param::DAMPING, 2000.0),
+                    (param::LOW_CUT, 300.0),
+                ],
+            ] {
+                for frames in [1, 7, 64, 333, 1024, 2048] {
+                    let ctx = Ctx { rate, frames: 0 };
+
+                    let mut stepped = Reverb::default();
+                    let mut blocked = Reverb::default();
+                    stepped.reconfigure(&settings(&overrides), &ctx);
+                    blocked.reconfigure(&settings(&overrides), &ctx);
+
+                    let config = stepped.config.applied();
+                    let mut at = 0;
+
+                    for round in 0..8 {
+                        if round == 4 {
+                            let moved = settings(&[(param::SIZE, 80.0), (param::PREDELAY, 7.0)]);
+                            stepped.reconfigure(&moved, &ctx);
+                            blocked.reconfigure(&moved, &ctx);
+                        }
+
+                        let mut left = signal(at, frames, 0.0);
+                        let mut right = signal(at, frames, 1.3);
+                        at += frames;
+
+                        let expected: Vec<(u32, u32)> = left
+                            .iter()
+                            .zip(&right)
+                            .map(|(l, r)| {
+                                let (l, r) = stepped.step(&config, *l, *r);
+                                (l.to_bits(), r.to_bits())
+                            })
+                            .collect();
+
+                        blocked.process_network(&config, &mut left, &mut right);
+
+                        let actual: Vec<(u32, u32)> = left
+                            .iter()
+                            .zip(&right)
+                            .map(|(l, r)| (l.to_bits(), r.to_bits()))
+                            .collect();
+
+                        assert!(
+                            actual == expected,
+                            "rate {rate}, {overrides:?}, {frames} frames, round {round}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

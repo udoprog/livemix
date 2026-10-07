@@ -56,6 +56,9 @@ fn fade_step(rate: f32) -> f32 {
     1.0 / samples
 }
 
+/// The longest run the block paths hold on the stack at once.
+pub(super) const RUN: usize = 256;
+
 /// A fixed-capacity delay line.
 pub(crate) struct Delay {
     pub(super) buffer: Vec<f32>,
@@ -183,52 +186,112 @@ impl Delay {
         out
     }
 
+    /// The settled offset, while no crossfade is running and it reads at least
+    /// one sample back.
+    ///
+    /// A run no longer than this reads nothing back that the same run writes,
+    /// so it can be read out whole with [`Delay::read_run`] and then written in
+    /// whole with [`Delay::write_run`], exactly as stepping it would.
+    #[inline]
+    pub(super) fn settled(&self) -> Option<usize> {
+        if self.fade < 1.0 || self.delay == 0 {
+            return None;
+        }
+
+        Some(self.delay.min(self.buffer.len()))
+    }
+
+    /// The next `out.len()` samples `delay` back, which must be the settled
+    /// offset and no shorter than `out`.
+    #[inline]
+    pub(super) fn read_run(&self, delay: usize, out: &mut [f32]) {
+        let len = self.buffer.len();
+
+        let read = if self.write >= delay {
+            self.write - delay
+        } else {
+            self.write + len - delay
+        };
+
+        let (tail, head) = out.split_at_mut((len - read).min(out.len()));
+        tail.copy_from_slice(&self.buffer[read..read + tail.len()]);
+        head.copy_from_slice(&self.buffer[..head.len()]);
+    }
+
+    /// Push a run no longer than the line while no crossfade is running.
+    #[inline]
+    pub(super) fn write_run(&mut self, run: &[f32]) {
+        let len = self.buffer.len();
+
+        let (tail, head) = run.split_at((len - self.write).min(run.len()));
+        self.buffer[self.write..self.write + tail.len()].copy_from_slice(tail);
+        self.buffer[..head.len()].copy_from_slice(head);
+
+        self.write += run.len();
+
+        if self.write >= len {
+            self.write -= len;
+        }
+
+        self.primed = true;
+    }
+
     /// Run a block through the line in place, exactly as `step` would sample by
     /// sample.
-    ///
-    /// A settled offset of at least one sample copies runs of the ring rather
-    /// than stepping: no sample of a run shorter than the offset can be read
-    /// back within that run, so each run reads out whole before it writes in.
     pub(crate) fn process_block(&mut self, block: &mut [f32]) {
-        if self.fade < 1.0 || self.delay == 0 {
-            for sample in block {
-                *sample = self.step(*sample);
+        if self.fade >= 1.0 && self.delay == 0 {
+            for run in block.chunks(self.buffer.len()) {
+                self.write_run(run);
             }
 
             return;
         }
 
-        const RUN: usize = 256;
+        let Some(delay) = self.settled() else {
+            for sample in block {
+                *sample = self.step(*sample);
+            }
 
-        let len = self.buffer.len();
-        let delay = self.delay.min(len);
+            return;
+        };
+
         let mut held = [0.0f32; RUN];
 
         for run in block.chunks_mut(delay.min(RUN)) {
             let held = &mut held[..run.len()];
 
-            let read = if self.write >= delay {
-                self.write - delay
-            } else {
-                self.write + len - delay
-            };
+            self.read_run(delay, held);
+            self.write_run(run);
+            run.copy_from_slice(held);
+        }
+    }
 
-            let (tail, head) = held.split_at_mut((len - read).min(run.len()));
-            tail.copy_from_slice(&self.buffer[read..read + tail.len()]);
-            head.copy_from_slice(&self.buffer[..head.len()]);
-
-            let (tail, head) = run.split_at((len - self.write).min(run.len()));
-            self.buffer[self.write..self.write + tail.len()].copy_from_slice(tail);
-            self.buffer[..head.len()].copy_from_slice(head);
-
-            self.write += run.len();
-
-            if self.write >= len {
-                self.write -= len;
+    /// Run a block through one stage of allpass diffusion in place, exactly as
+    /// `allpass` would sample by sample.
+    pub(super) fn allpass_block(&mut self, block: &mut [f32], g: f32) {
+        let Some(delay) = self.settled() else {
+            for sample in block {
+                *sample = self.allpass(*sample, g);
             }
 
-            run.copy_from_slice(held);
-            self.primed = true;
+            return;
+        };
+
+        let mut delayed = [0.0f32; RUN];
+        let mut stored = [0.0f32; RUN];
+
+        for run in block.chunks_mut(delay.min(RUN)) {
+            let delayed = &mut delayed[..run.len()];
+            let stored = &mut stored[..run.len()];
+
+            self.read_run(delay, delayed);
+
+            for ((sample, delayed), stored) in run.iter_mut().zip(&*delayed).zip(&mut *stored) {
+                *stored = *sample + g * *delayed;
+                *sample = *delayed - g * *stored;
+            }
+
+            self.write_run(stored);
         }
     }
 
@@ -436,6 +499,47 @@ mod tests {
 
                     let mut output = input.clone();
                     blocked.process_block(&mut output);
+                    let output: Vec<u32> = output.iter().map(|s| s.to_bits()).collect();
+
+                    assert_eq!(
+                        output, expected,
+                        "delay {delay}, {frames} frames, round {round}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_allpass_block_is_bit_identical_to_stepping_each_sample() {
+        let len = 61;
+
+        for delay in [1, 2, 9, 60, 61, 300] {
+            for frames in [1, 5, 60, 61, 62, 257, 1024] {
+                let mut stepped = Delay::new(len);
+                let mut blocked = Delay::new(len);
+
+                stepped.retarget(delay, quick());
+                blocked.retarget(delay, quick());
+
+                let mut at = 0;
+
+                for round in 0..6 {
+                    if round == 3 {
+                        stepped.retarget(delay / 3 + 1, quick());
+                        blocked.retarget(delay / 3 + 1, quick());
+                    }
+
+                    let input = ramp(at, frames);
+                    at += frames;
+
+                    let expected: Vec<u32> = input
+                        .iter()
+                        .map(|s| stepped.allpass(*s, 0.6).to_bits())
+                        .collect();
+
+                    let mut output = input.clone();
+                    blocked.allpass_block(&mut output, 0.6);
                     let output: Vec<u32> = output.iter().map(|s| s.to_bits()).collect();
 
                     assert_eq!(
