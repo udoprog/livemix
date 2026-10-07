@@ -240,6 +240,70 @@ fn poly_blamp(t: f32, increment: f32) -> f32 {
     d * d * d * (1.0 / 3.0)
 }
 
+/// How far one sample moves a phase at `hz`, bent by the wheel.
+#[inline(always)]
+fn increment(hz: f32, bend: f32, rate: f32) -> f32 {
+    if rate > 0.0 { hz * bend / rate } else { 0.0 }
+}
+
+/// A phase moved on by one sample.
+///
+/// One subtraction wraps an increment below one and nothing above it.
+/// `transpose` reaches +49 semitones, which puts the top of a keyboard over the
+/// sample rate, and an unbounded phase makes `poly_blep`'s `(t - 1) /
+/// increment` unbounded with it.
+///
+/// `fract` is `x - x.trunc()`, and `trunc` is a library call on the baseline
+/// target that the phase recurrence would wait on every sample. Below two the
+/// answer is `x` or the exact `x - 1.0`, so that is taken without the call.
+#[inline(always)]
+fn advance(phase: f32, increment: f32) -> f32 {
+    let next = phase + increment;
+
+    if next > 0.0 && next < 1.0 {
+        next
+    } else if (1.0..2.0).contains(&next) {
+        next - 1.0
+    } else {
+        next.fract()
+    }
+}
+
+/// **The trough is at the wrap and the peak half a cycle from it**, and the two
+/// corners bend opposite ways: the correction is added at one and taken off at
+/// the other, which is why a triangle picks up no offset from being
+/// band-limited.
+///
+/// Four increments is the slope the corner turns through, read per sample: the
+/// naive triangle runs at four units of amplitude per unit of phase and
+/// reverses, so eight over two.
+#[inline(always)]
+fn triangle(phase: f32, increment: f32) -> f32 {
+    let naive = 4.0 * (phase - (phase + 0.5).floor()).abs() - 1.0;
+    let corner = 4.0 * increment;
+    let half = half_phase(phase);
+
+    naive + corner * (poly_blamp(phase, increment) - poly_blamp(half, increment))
+}
+
+#[inline(always)]
+fn saw(phase: f32, increment: f32) -> f32 {
+    (2.0 * phase - 1.0) - poly_blep(phase, increment)
+}
+
+#[inline(always)]
+fn square(phase: f32, increment: f32) -> f32 {
+    let naive = if phase < 0.5 { 1.0 } else { -1.0 };
+    let half = half_phase(phase);
+
+    naive + poly_blep(phase, increment) - poly_blep(half, increment)
+}
+
+#[inline(always)]
+fn sine(phase: f32, _: f32) -> f32 {
+    (phase * core::f32::consts::TAU).sin()
+}
+
 /// **One voice of the pool: a key somebody is holding, or the tail of one they
 /// let go of.** There are always [`param::MAX_VOICES`] of these and never more,
 /// which is the whole of how a chord is played without the audio thread
@@ -380,6 +444,46 @@ impl Voice {
     #[inline]
     fn amplitude(&self, config: &Config) -> f32 {
         self.velocity + config.pressure * self.pressure * (1.0 - self.velocity)
+    }
+
+    /// One frame of this voice, answering what it adds to the sum, exactly as
+    /// [`Synth::render_frames`] steps it. `settled` is the increment and whether
+    /// the rate carries it, worked out once for a voice with no glide in flight.
+    #[inline(always)]
+    fn tone(
+        &mut self,
+        config: &Config,
+        bend: f32,
+        rate: f32,
+        amplitude: f32,
+        settled: Option<(f32, bool)>,
+        shape: impl Fn(f32, f32) -> f32,
+    ) -> Option<f32> {
+        if !self.sounding() {
+            return None;
+        }
+
+        let (increment, carried) = match settled {
+            Some(settled) => settled,
+            None => {
+                self.hz += (self.target - self.hz) * config.glide;
+                (
+                    increment(self.hz, bend, rate),
+                    config.carries(self.hz * bend),
+                )
+            }
+        };
+
+        let gain = self.envelope(config) * amplitude;
+        let gain = if carried { gain } else { 0.0 };
+
+        if gain <= 0.0 {
+            return None;
+        }
+
+        let out = shape(self.phase, increment) * gain;
+        self.phase = advance(self.phase, increment);
+        Some(out)
     }
 
     /// Let go of this voice, whatever was holding it. This is what a panic asks
@@ -667,52 +771,98 @@ impl Synth {
             return 0.0;
         };
 
-        let increment = if rate > 0.0 {
-            voice.hz * bend / rate
-        } else {
-            0.0
-        };
-        let phase = voice.phase;
+        let increment = increment(voice.hz, bend, rate);
 
         let out = match waveform {
-            // **The trough is at the wrap and the peak half a cycle from it**,
-            // and the two corners bend opposite ways: the correction is added
-            // at one and taken off at the other, which is why a triangle picks
-            // up no offset from being band-limited.
-            //
-            // Four increments is the slope the corner turns through, read per
-            // sample: the naive triangle runs at four units of amplitude per
-            // unit of phase and reverses, so eight over two.
-            wave::TRIANGLE => {
-                let naive = 4.0 * (phase - (phase + 0.5).floor()).abs() - 1.0;
-                let corner = 4.0 * increment;
-                let half = half_phase(phase);
-
-                naive + corner * (poly_blamp(phase, increment) - poly_blamp(half, increment))
-            }
-            wave::SAW => (2.0 * phase - 1.0) - poly_blep(phase, increment),
-            wave::SQUARE => {
-                let naive = if phase < 0.5 { 1.0 } else { -1.0 };
-                let half = half_phase(phase);
-
-                naive + poly_blep(phase, increment) - poly_blep(half, increment)
-            }
-            _ => (phase * core::f32::consts::TAU).sin(),
+            wave::TRIANGLE => triangle(voice.phase, increment),
+            wave::SAW => saw(voice.phase, increment),
+            wave::SQUARE => square(voice.phase, increment),
+            _ => sine(voice.phase, increment),
         };
 
-        // One subtraction wraps an increment below one and nothing above it.
-        // `transpose` reaches +49 semitones, which puts the top of a keyboard
-        // over the sample rate, and an unbounded phase makes `poly_blep`'s
-        // `(t - 1) / increment` unbounded with it.
-        voice.phase = (voice.phase + increment).fract();
-
+        voice.phase = advance(voice.phase, increment);
         out
     }
 
     /// Render `frames` samples from `at` into the wet block, which is the whole
     /// of the audio pass: every voice summed once, filtered once, and left for
     /// the strip to take.
+    ///
+    /// It stays frame by frame, voices summed in pool order: each voice's phase
+    /// is a serial recurrence, and rendering a voice at a time leaves nothing
+    /// to overlap it with.
     fn render(&mut self, at: usize, frames: usize, rate: f32) {
+        let end = at.saturating_add(frames);
+        let config = self.config;
+
+        if !wave::is_tonal(config.waveform) {
+            self.render_frames(at, frames, rate);
+            return;
+        }
+
+        match config.waveform {
+            wave::TRIANGLE => self.render_tones(at, end, rate, triangle),
+            wave::SAW => self.render_tones(at, end, rate, saw),
+            wave::SQUARE => self.render_tones(at, end, rate, square),
+            _ => self.render_tones(at, end, rate, sine),
+        }
+    }
+
+    /// [`Synth::render`] for a tonal waveform, with the waveform chosen once and
+    /// each voice not gliding worked out once rather than every frame.
+    #[inline(always)]
+    fn render_tones(&mut self, at: usize, end: usize, rate: f32, shape: impl Fn(f32, f32) -> f32) {
+        let config = self.config;
+        let bend = self.bend;
+
+        let voices = self
+            .voices
+            .iter()
+            .rposition(Voice::sounding)
+            .map_or(0, |at| at + 1);
+
+        let mut amplitude = [0.0f32; param::MAX_VOICES];
+        let mut settled = [None; param::MAX_VOICES];
+
+        for ((voice, amplitude), settled) in
+            self.voices.iter().zip(&mut amplitude).zip(&mut settled)
+        {
+            *amplitude = voice.amplitude(&config);
+
+            // A pitch that has arrived stays put: the glide adds nothing to it.
+            if voice.hz == voice.target && voice.hz.is_finite() {
+                *settled = Some((
+                    increment(voice.hz, bend, rate),
+                    config.carries(voice.hz * bend),
+                ));
+            }
+        }
+
+        for frame in at..end {
+            let mut sum = 0.0;
+
+            for ((voice, amplitude), settled) in self
+                .voices
+                .iter_mut()
+                .zip(&amplitude)
+                .zip(&settled)
+                .take(voices)
+            {
+                if let Some(out) = voice.tone(&config, bend, rate, *amplitude, *settled, &shape) {
+                    sum += out;
+                }
+            }
+
+            let out = self.filter.process(&config.cutoff, sum);
+
+            if let Some(slot) = self.wet.get_mut(frame) {
+                *slot = out;
+            }
+        }
+    }
+
+    /// [`Synth::render`] a frame at a time, every voice summed per frame.
+    fn render_frames(&mut self, at: usize, frames: usize, rate: f32) {
         let voices = self
             .voices
             .iter()
@@ -1050,6 +1200,146 @@ mod tests {
         left.iter()
             .zip(right)
             .fold(0.0f32, |worst, (a, b)| worst.max((a - b).abs()))
+    }
+
+    #[test]
+    fn advancing_a_phase_wraps_exactly_as_fract_does() {
+        let mut values = vec![
+            0.0,
+            -0.0,
+            f32::MIN_POSITIVE,
+            1e-45,
+            0.5,
+            1.0 - f32::EPSILON / 2.0,
+            1.0,
+            1.0 + f32::EPSILON,
+            1.5,
+            2.0 - f32::EPSILON,
+            2.0,
+            2.5,
+            -0.25,
+            -1.5,
+            1e9,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+        ];
+
+        values.extend((0..10_000).map(|i| i as f32 * 2.1e-4));
+
+        for phase in [0.0, 0.3, 0.999_999_9] {
+            for increment in &values {
+                let expected = (phase + increment).fract();
+                let actual = super::advance(phase, *increment);
+
+                assert!(
+                    actual.to_bits() == expected.to_bits(),
+                    "{phase} + {increment}: {actual} against {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_hoisted_render_is_bit_identical_to_stepping_every_voice_each_frame() {
+        let script: [(usize, &[(usize, &[u8])]); 6] = [
+            (
+                512,
+                &[
+                    (0, &[0x90, 60, 100]),
+                    (7, &[0x90, 64, 90]),
+                    (7, &[0x90, 67, 80]),
+                ],
+            ),
+            (
+                333,
+                &[
+                    (40, &[0xE0, 0x00, 0x50]),
+                    (41, &[0xD0, 90]),
+                    (200, &[0xA0, 64, 30]),
+                ],
+            ),
+            (
+                64,
+                &[
+                    (3, &[0x90, 72, 127]),
+                    (5, &[0xB0, 64, 127]),
+                    (6, &[0x80, 60, 0]),
+                ],
+            ),
+            (
+                1024,
+                &[
+                    (500, &[0x90, 48, 70]),
+                    (900, &[0xB0, 64, 0]),
+                    (901, &[0x80, 64, 0]),
+                ],
+            ),
+            (7, &[(0, &[0xE0, 0x7f, 0x7f]), (6, &[0x90, 127, 127])]),
+            (2048, &[(1000, &[0xB0, 123, 0])]),
+        ];
+
+        for waveform in [wave::SINE, wave::TRIANGLE, wave::SAW, wave::SQUARE] {
+            for rate in [8_000.0, RATE] {
+                for overrides in [
+                    vec![(param::GLIDE, 0.0)],
+                    vec![
+                        (param::GLIDE, 80.0),
+                        (param::ATTACK, 0.0),
+                        (param::RELEASE, 5.0),
+                    ],
+                    vec![
+                        (param::SUSTAIN, 0.0),
+                        (param::DECAY, 20.0),
+                        (param::OCTAVE, 3.0),
+                        (param::BEND_RANGE, 24.0),
+                        (param::PRESSURE, 70.0),
+                        (param::VOICES, 2.0),
+                    ],
+                ] {
+                    let mut overrides = overrides.clone();
+                    overrides.push((param::WAVEFORM, waveform as f32));
+
+                    let (mut voices, _) = synth_at(rate, &overrides);
+                    let (mut frames, _) = synth_at(rate, &overrides);
+
+                    for (round, (len, events)) in script.iter().enumerate() {
+                        for synth in [&mut voices, &mut frames] {
+                            synth.wet.clear();
+                            synth.wet.resize(*len, 0.0);
+                        }
+
+                        let mut cursor = 0;
+
+                        for &(at, data) in events.iter() {
+                            voices.render(cursor, at - cursor, rate);
+                            frames.render_frames(cursor, at - cursor, rate);
+                            cursor = at;
+
+                            voices.observe(data);
+                            frames.observe(data);
+                        }
+
+                        voices.render(cursor, len - cursor, rate);
+                        frames.render_frames(cursor, len - cursor, rate);
+
+                        let bits = |synth: &Synth| -> Vec<u32> {
+                            synth.wet.iter().map(|s| s.to_bits()).collect()
+                        };
+
+                        assert!(
+                            bits(&voices) == bits(&frames),
+                            "waveform {waveform}, rate {rate}, {overrides:?}, round {round}"
+                        );
+                    }
+
+                    assert!(
+                        voices.wet.iter().any(|s| *s != 0.0) || sounding(&frames) == 0,
+                        "waveform {waveform}, {overrides:?} rendered nothing"
+                    );
+                }
+            }
+        }
     }
 
     /// How many voices of the pool are making anything.
