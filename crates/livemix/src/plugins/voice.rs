@@ -12,7 +12,7 @@ use api::{MAX_CHANNELS, PluginKind, Value};
 use dsp::biquad::{Biquad, Coeffs, Pass};
 use dsp::descriptor::voice as param;
 
-use super::delay_line::memory_for;
+use super::delay_line::{memory_for, wrap};
 use super::shift::{Shift, sounding};
 use super::{
     Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, SILENT, lerp, setting, setting_i64,
@@ -126,18 +126,22 @@ impl Flange {
             at += span;
         }
 
-        let index = at.floor() as usize % len;
+        let index = wrap(at.floor() as usize, len);
         let fraction = at - at.floor();
 
         let first = self.buffer.get(index).copied().unwrap_or(0.0);
-        let second = self.buffer.get((index + 1) % len).copied().unwrap_or(0.0);
+        let second = self
+            .buffer
+            .get(wrap(index + 1, len))
+            .copied()
+            .unwrap_or(0.0);
         let delayed = first + fraction * (second - first);
 
         if let Some(slot) = self.buffer.get_mut(self.write) {
             *slot = input + delayed * feedback;
         }
 
-        self.write = (self.write + 1) % len;
+        self.write = wrap(self.write + 1, len);
         delayed
     }
 }
@@ -270,6 +274,8 @@ pub(crate) struct Voice {
     channels: [Channel; MAX_CHANNELS],
     carrier: f32,
     sweep: f32,
+    /// The radio's band, high pass then low pass, designed once a block.
+    radio: [Coeffs; 2],
     applied_dry: f32,
     applied_wet: f32,
     tail: usize,
@@ -295,6 +301,7 @@ impl Default for Voice {
             channels: std::array::from_fn(|_| Channel::new()),
             carrier: 0.0,
             sweep: 0.0,
+            radio: [Coeffs::BYPASS; 2],
             applied_dry: 0.0,
             applied_wet: 0.0,
             tail: 0,
@@ -397,6 +404,7 @@ impl Voice {
             window,
             carrier,
             sweep,
+            phaser,
             holding,
             flanging,
         } = at;
@@ -446,23 +454,16 @@ impl Voice {
             param::ROBOT => dry * carrier,
             param::RADIO => {
                 let drive = lerp(1.0, 12.0, amount);
-                let band = state.low.process(
-                    &Coeffs::pass(Pass::Low, rate, 3000.0, 0.707),
-                    state
-                        .high
-                        .process(&Coeffs::pass(Pass::High, rate, 300.0, 0.707), dry),
-                );
+                let [high, low] = &self.radio;
+                let band = state.low.process(low, state.high.process(high, dry));
 
                 saturate(band * drive)
             }
             param::UNDERWATER => {
-                let freq = lerp(PHASER_MIN_HZ, PHASER_MAX_HZ, sweep);
-                let coeff = allpass_coeff(freq, rate);
-
                 let mut out = dry + state.feedback * PHASER_FEEDBACK;
 
                 for stage in &mut state.stages {
-                    out = stage.process(out, coeff);
+                    out = stage.process(out, phaser);
                 }
 
                 state.feedback = out;
@@ -490,6 +491,9 @@ struct At {
     window: f32,
     carrier: f32,
     sweep: f32,
+    /// The phaser's all-pass coefficient at this frame's sweep, where the
+    /// underwater voice is playing.
+    phaser: f32,
     /// Whether the shifter's delay line is kept current behind a voice that is
     /// not reading it. `plugins::warm_unselected`, and a signal whose history
     /// is worth holding; see [`Shift::holding`].
@@ -590,6 +594,11 @@ impl Plugin for Voice {
         let carrier_step = lerp(40.0, 160.0, self.config.amount) / rate;
         let sweep_step = sweep_hz(self.playing, self.config.amount) / rate;
 
+        self.radio = [
+            Coeffs::pass(Pass::High, rate, 300.0, 0.707),
+            Coeffs::pass(Pass::Low, rate, 3000.0, 0.707),
+        ];
+
         for frame in 0..frames {
             let position = frame as f32 / frames as f32;
             let dry_gain = lerp(dry_start, dry_end, position);
@@ -633,8 +642,26 @@ impl Plugin for Voice {
                 }
             }
 
-            let carrier = (core::f32::consts::TAU * self.carrier).sin();
-            let sweep = 0.5 - 0.5 * (core::f32::consts::TAU * self.sweep).cos();
+            // Each oscillator reading is taken only where something this frame
+            // reads it: the carrier by the robot, the sweep by the two voices
+            // that sweep and by a flanger kept warm.
+            let carrier = if self.playing == param::ROBOT {
+                (core::f32::consts::TAU * self.carrier).sin()
+            } else {
+                0.0
+            };
+
+            let sweep = if flanging || matches!(self.playing, param::UNDERWATER | param::ALIEN) {
+                0.5 - 0.5 * (core::f32::consts::TAU * self.sweep).cos()
+            } else {
+                0.0
+            };
+
+            let phaser = if self.playing == param::UNDERWATER {
+                allpass_coeff(lerp(PHASER_MIN_HZ, PHASER_MAX_HZ, sweep), rate)
+            } else {
+                0.0
+            };
 
             for channel in 0..channels {
                 let dry = match audio.get(channel).and_then(|block| block.get(frame)) {
@@ -655,6 +682,7 @@ impl Plugin for Voice {
                     window,
                     carrier,
                     sweep,
+                    phaser,
                     holding,
                     flanging,
                 });

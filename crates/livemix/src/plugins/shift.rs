@@ -4,7 +4,7 @@
 
 use api::MAX_CHANNELS;
 
-use super::delay_line::{MAX_RATE, memory_for};
+use super::delay_line::{MAX_RATE, memory_for, wrap};
 
 /// The window a pitch shifter aims for. Long enough that a voice keeps its
 /// body, short enough that the doubling it makes reads as character rather than
@@ -445,7 +445,7 @@ impl Shifter {
             *slot = input;
         }
 
-        self.write = (self.write + 1) % len;
+        self.write = wrap(self.write + 1, len);
     }
 
     /// One sample in, one out, at `ratio` times the pitch. `wanted` is the
@@ -491,7 +491,7 @@ impl Shifter {
         let out = self.read(first) * envelope(first, window)
             + self.read(second) * envelope(second, window);
 
-        self.write = (self.write + 1) % len;
+        self.write = wrap(self.write + 1, len);
         out
     }
 
@@ -519,7 +519,11 @@ impl Shifter {
         let fraction = at - index as f32;
 
         let first = self.buffer.get(index).copied().unwrap_or(0.0);
-        let second = self.buffer.get((index + 1) % len).copied().unwrap_or(0.0);
+        let second = self
+            .buffer
+            .get(wrap(index + 1, len))
+            .copied()
+            .unwrap_or(0.0);
 
         first + fraction * (second - first)
     }

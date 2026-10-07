@@ -34,10 +34,11 @@ fn stored<'a>(
 ) -> Option<(&'static dsp::ParamDesc, Option<&'a Value>)> {
     let param = dsp::descriptor(kind).param(index)?;
 
-    let value = settings
-        .iter()
-        .find(|(key, _)| key.matches(param.key))
-        .map(|(_, value)| value);
+    let value = param
+        .key
+        .parse::<ConfigKey>()
+        .ok()
+        .and_then(|key| settings.get(&key));
 
     Some((param, value))
 }

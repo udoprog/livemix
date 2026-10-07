@@ -1,14 +1,17 @@
+use std::collections::BTreeMap;
+
 use api::{PluginKind, Value};
 
 use crate::mixer::{Event, Events, MIDI_1_0};
 
-use super::{Aux, Blocks, Ctx, Levels, Messages, Outs, Plugin, Signal, instantiate};
+use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Messages, Outs, Plugin, Signal, instantiate};
 
 /// One stage of a [`Dsp`], and whether its detector reads the key signal
 /// rather than the block it works.
 struct Stage {
     plugin: Box<dyn Plugin>,
     keyed: bool,
+    settings: BTreeMap<ConfigKey, Value>,
 }
 
 /// **Builtins run in series over blocks of their own, with no mixer around
@@ -56,10 +59,31 @@ impl Dsp {
     }
 
     fn stage(mut self, kind: PluginKind, settings: &[(&str, Value)], keyed: bool) -> Self {
+        let mut stored: BTreeMap<ConfigKey, Value> = dsp::descriptor(kind)
+            .params
+            .iter()
+            .filter_map(|param| Some((param.key.parse().ok()?, param.encoded_default())))
+            .collect();
+
+        stored.extend(crate::mixer::testing::values(settings));
+
         let mut plugin = instantiate(kind);
-        plugin.reconfigure(&crate::mixer::testing::values(settings), &self.ctx);
-        self.stages.push(Stage { plugin, keyed });
+        plugin.reconfigure(&stored, &self.ctx);
+        self.stages.push(Stage {
+            plugin,
+            keyed,
+            settings: stored,
+        });
         self
+    }
+
+    /// Reconfigure every stage from its settings, every descriptor field stored
+    /// as a desk stores them: what one setting change costs a slot on the
+    /// audio thread.
+    pub fn reconfigure(&mut self) {
+        for stage in &mut self.stages {
+            stage.plugin.reconfigure(&stage.settings, &self.ctx);
+        }
     }
 
     /// The signal fed to every channel, read on from block to block and

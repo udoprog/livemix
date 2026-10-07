@@ -139,18 +139,6 @@ impl Pitch {
             Swap::Falling(_) => {}
         }
     }
-
-    /// **The ratio the delay line is handed**, which the two harmonic modes
-    /// spell differently and resolve to the same number. `playing` rather than
-    /// the configured mode, because a swap takes the other one up part-way
-    /// through a block.
-    #[inline]
-    fn ratio(&self, fundamental: Option<f32>) -> f32 {
-        match self.playing {
-            param::HERTZ => param::ratio_from_hz(self.config.shift, fundamental),
-            _ => param::ratio_of(self.config.notes, self.config.cents),
-        }
-    }
 }
 
 impl Plugin for Pitch {
@@ -243,6 +231,11 @@ impl Plugin for Pitch {
         let step = self.config.shift / rate;
         let swap = swap_step(rate);
 
+        // Both ratios are fixed for the block; which one applies is read per
+        // frame, because a swap may change the playing mode part-way through.
+        let hertz_ratio = param::ratio_from_hz(self.config.shift, fundamental);
+        let notes_ratio = param::ratio_of(self.config.notes, self.config.cents);
+
         let dry_start = self.applied_dry;
         let dry_end = 1.0 - self.config.mix;
         let wet_start = self.applied_wet;
@@ -288,13 +281,21 @@ impl Plugin for Pitch {
                 }
             }
 
-            let angle = core::f32::consts::TAU * self.phase;
-            let (sin, cos) = (angle.sin(), angle.cos());
-
             // Read here rather than above the loop, because the swap above may
             // have taken up the other mode on this very frame.
             let harmonic = param::is_harmonic(self.playing);
-            let ratio = self.ratio(fundamental);
+
+            let ratio = match self.playing {
+                param::HERTZ => hertz_ratio,
+                _ => notes_ratio,
+            };
+
+            let (sin, cos) = if harmonic {
+                (0.0, 0.0)
+            } else {
+                let angle = core::f32::consts::TAU * self.phase;
+                (angle.sin(), angle.cos())
+            };
 
             for channel in 0..channels {
                 let dry = match audio.get(channel).and_then(|block| block.get(frame)) {

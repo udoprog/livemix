@@ -279,6 +279,27 @@ plugin!(pitch, PluginKind::Pitch,
     "frequency" => vec![whole("mode", 2), real("shift", 110.0)],
 );
 
+/// What reconfiguring each builtin costs, at the settings that store the most:
+/// one setting change on the desk is one of these on the audio thread.
+mod reconfigure {
+    use super::*;
+
+    #[divan::bench(sample_count = SAMPLES, args = ["eq", "compressor", "reverb", "synth", "voice"])]
+    fn reconfigure(bencher: Bencher, name: &str) {
+        let (kind, settings) = match name {
+            "eq" => (PluginKind::Eq, bells(16, Some(3))),
+            "compressor" => (PluginKind::Compressor, Vec::new()),
+            "reverb" => (PluginKind::Reverb, Vec::new()),
+            "synth" => (PluginKind::Synth, Vec::new()),
+            _ => (PluginKind::Voice, Vec::new()),
+        };
+
+        let mut dsp = Dsp::new(RATE, 128, 2).plugin(kind, &settings);
+
+        bencher.bench_local(|| dsp.reconfigure());
+    }
+}
+
 /// The synthesizer, priced by how many voices are sounding: a held chord on
 /// the default pool, and every voice of the largest pool held through a
 /// resonant filter.

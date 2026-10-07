@@ -22,6 +22,14 @@ pub(crate) fn delay_samples(ms: f32, rate: f32, longest: usize) -> usize {
     (samples as usize).min(longest)
 }
 
+/// `index % len`, for an index that is almost always under `len` already:
+/// a modulus by a length only known at run time is a divide, and these run per
+/// sample.
+#[inline]
+pub(super) fn wrap(index: usize, len: usize) -> usize {
+    if index < len { index } else { index % len }
+}
+
 /// The coefficient of a one-pole filter turning over at `hz`.
 pub(super) fn pole(hz: f32, rate: f32) -> f32 {
     if rate <= 0.0 {

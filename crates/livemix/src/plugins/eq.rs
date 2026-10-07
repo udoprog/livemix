@@ -20,6 +20,11 @@ const LOWPASS: usize = HIGHPASS + eq::MAX_STAGES;
 /// Where the bands begin.
 const BANDS: usize = LOWPASS + eq::MAX_STAGES;
 
+/// How many frames each section runs before handing on to the next. Each
+/// section is a serial recurrence, so running one over a whole block leaves the
+/// sections after it idle; short runs let them overlap.
+const CHUNK: usize = 16;
+
 /// Both pass filters at their steepest, and one section per band the equalizer
 /// could be given.
 const SECTIONS: usize = BANDS + eq::MAX_BANDS;
@@ -128,13 +133,15 @@ impl Plugin for Eq {
         if channels == 2
             && let Some((left, right)) = audio.pair_mut()
         {
-            for &section in &self.active_sections[..self.active_len] {
-                Biquad::process_block_pair(
-                    &mut self.filters[section],
-                    &self.coeffs[section],
-                    left,
-                    right,
-                );
+            for (left, right) in left.chunks_mut(CHUNK).zip(right.chunks_mut(CHUNK)) {
+                for &section in &self.active_sections[..self.active_len] {
+                    Biquad::process_block_pair(
+                        &mut self.filters[section],
+                        &self.coeffs[section],
+                        left,
+                        right,
+                    );
+                }
             }
 
             if output_gain != 1.0 {
@@ -152,8 +159,10 @@ impl Plugin for Eq {
                 continue;
             };
 
-            for &section in &self.active_sections[..self.active_len] {
-                self.filters[section][channel].process_block(&self.coeffs[section], block);
+            for chunk in block.chunks_mut(CHUNK) {
+                for &section in &self.active_sections[..self.active_len] {
+                    self.filters[section][channel].process_block(&self.coeffs[section], chunk);
+                }
             }
 
             if output_gain != 1.0 {
