@@ -50,7 +50,7 @@ impl Transport {
     fn update(&self, change: impl Fn(u64) -> u64) {
         let _ = self
             .flags
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |bits| {
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |bits| {
                 Some(change(bits))
             });
     }
