@@ -224,8 +224,7 @@ CREATE INDEX dca_targets_dca ON dca_targets (dca_id);
 -- is JSON rather than a scalar. Its `target` says what the rule names: whole
 -- devices spread over the strip by a layout (`{"type":"node","layout":...}`),
 -- or ports onto one strip channel (`{"type":"port","channel":1}`). A row of
--- another version is refused whole; a row without one, from before targets,
--- is read once as the port rule it was.
+-- another version, or without one, is refused whole.
 
 -- A plugin row is which chain it is in and what it is. Where it stands —
 -- `insertion`, `ord`, `enabled`, `output` — is keyed beside it
