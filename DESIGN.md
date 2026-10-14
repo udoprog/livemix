@@ -148,6 +148,13 @@ suggestions, search matches) takes the `popover-surface` mixin. Style what a
 menu holds by its own class, not by a `menu …` chain: a compact rotary is
 `Rotary`'s `compact`, a press beside a menu identity is `identity-press`.
 
+A thing named away from where it lives opens its own menu of places to go,
+never of changes: a controller's name opens `ControllerMenu`, a strip's name
+(`StripName`) opens `StripMenu`. A strip's own menu draws the same places
+(`Places`) beside its edit presses. A name that opens one stays text, or a
+token where it was one, and answers the pointer: a token lifts its ground, a
+name in running text is underlined.
+
 A row that switches a state on and off is `MenuRow::toggle`, which draws a
 check box at its end. Rows that are alternatives to each other are
 `MenuRow::choice`, which draws a radio mark. Style both by `.active`, not by

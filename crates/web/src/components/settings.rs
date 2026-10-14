@@ -26,8 +26,8 @@ use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Banner, BarHost,
     Choice, Confirm, EntityTable, ExportDesk, Face, FolderPicker, ImportDesk, LatencyList,
     LayoutEditor, Note, Number, PageMenu, RelatedItem, RelatedToolbar, Select, Shortcuts,
-    StripLayout, StripTemplate, Switch, TapSelect, TemplateView, TextInput, Toggle, form,
-    include_current,
+    StripLayout, StripName, StripTarget, StripTemplate, Switch, TapSelect, TemplateView, TextInput,
+    Toggle, form, include_current,
 };
 
 use crate::l10n::{L10n, args};
@@ -2433,9 +2433,12 @@ impl Settings {
             })
             .map(|p| {
                 html! {
-                    <span class="member-token port-token" style={p.style.port_style()}>
-                        {p.name.clone()}
-                    </span>
+                    <StripName
+                        target={StripTarget::Port(Direction::Output, p.id)}
+                        class="member-token port-token"
+                        style={AttrValue::from(p.style.port_style().to_string())}
+                        test="solo-monitor"
+                        name={AttrValue::from(p.name.clone())} />
                 }
             })
             .collect::<Vec<_>>();

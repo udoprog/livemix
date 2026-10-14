@@ -614,6 +614,12 @@ strip-watch-midi-off = Stop watching
 strip-rules = Edit this channel's connection rules
 strip-rules-name = Rules
 strip-raw = Inspect this strip's stored settings
+# The menu a strip opens wherever it is named outside the mixer: the solo
+# monitors, the latency list, the mappings. Every row is somewhere to go.
+strip-ref-open = Show where to find this
+strip-ref-config = Settings
+strip-ref-traffic = In Traffic
+strip-ref-raw = Stored settings
 strip-remove = Remove
 strip-remove-prompt = Remove?
 strip-remove-hint = Remove { $name } from the desk

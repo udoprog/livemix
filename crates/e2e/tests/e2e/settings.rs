@@ -117,6 +117,9 @@ const PORT_STRIP: &str = "strip[data-target-type='port']";
 
 /// The note shown while this fixture has no output port marked Monitor.
 const NO_MONITORS: &str = "[data-test='solo-no-monitors']";
+
+/// The menu a strip's name opens wherever it is named off the mixer.
+const STRIP_REF_MENU: &str = "[data-test='strip-ref-menu']";
 const NO_MONITORS_MARK: &str = "[data-test='solo-no-monitors'] .form-help";
 
 #[tracing::instrument(skip_all)]
@@ -251,6 +254,131 @@ pub async fn solo_explains_whether_it_can_be_heard_as_monitors_change(
     driver.wait_count(NO_MONITORS, 1).await?;
     driver.wait_count(LISTENING, 0).await?;
     solo_controls(driver).await?;
+    Ok(())
+}
+
+/// **An output named among the solo monitors goes where its strip goes**: a
+/// click opens the strip's menu, and its rows land in that output's settings
+/// and in Routing.
+#[tracing::instrument(skip_all)]
+pub async fn a_monitor_named_in_solo_opens_its_strip_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+    const MONITOR: &str = "[data-test='config-monitor']";
+    const NAMED: &str = "[data-test='solo-monitors'] [data-test='solo-monitor']";
+    const CONFIG_NAME: &str = "[data-test='config-name']";
+
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.find_one_by(MONITOR).await?.click().await?;
+    close_output_settings(driver).await?;
+
+    open_solo(driver).await?;
+    driver.wait_texts(NAMED, ["output1"]).await?;
+    driver.wait_count(STRIP_REF_MENU, 0).await?;
+
+    driver.find_one_by(NAMED).await?.click().await?;
+    driver.wait_count(STRIP_REF_MENU, 1).await?;
+
+    for row in [
+        "config",
+        "raw",
+        "routes-in",
+        "routes-out",
+        "routes-chain",
+        "rules",
+    ] {
+        driver
+            .wait_count(&format!("{STRIP_REF_MENU} [data-test='{row}']"), 1)
+            .await?;
+    }
+
+    for absent in ["traffic", "strip-shown", "strip-remove", "watch-midi"] {
+        driver
+            .wait_count(&format!("{STRIP_REF_MENU} [data-test='{absent}']"), 0)
+            .await?;
+    }
+
+    driver.snapshot("solo-monitor-strip-menu").await?;
+
+    driver
+        .find_one_by(format!("{STRIP_REF_MENU} [data-test='config']").as_str())
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(STRIP_REF_MENU, 0).await?;
+    driver.wait_count(MONITOR, 1).await?;
+    ensure!(
+        driver.find_one_by(MONITOR).await?.pressed().await?,
+        "the settings opened are not the monitor's"
+    );
+    ensure!(
+        driver.find_one_by(CONFIG_NAME).await?.prop("value").await? == "output1",
+        "the settings opened are not output1's"
+    );
+    close_output_settings(driver).await?;
+
+    open_solo(driver).await?;
+    driver.find_one_by(NAMED).await?.context_click().await?;
+    driver.wait_count(STRIP_REF_MENU, 1).await?;
+    driver
+        .find_one_by(format!("{STRIP_REF_MENU} [data-test='routes-in']").as_str())
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(STRIP_REF_MENU, 0).await?;
+    driver.wait_count("[data-window^='routing']", 1).await?;
+    driver
+        .wait_texts("[data-test='routing-filter-chip']", ["output1"])
+        .await?;
+    Ok(())
+}
+
+/// **A strip named on the latency page goes where its strip goes**, and an
+/// input's menu offers the rules its strip's own menu does.
+#[tracing::instrument(skip_all)]
+pub async fn a_strip_named_on_the_latency_page_opens_its_strip_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const NAMED: &str = "[data-test='latency-inputs'] [data-test='latency-name'] .strip-ref";
+
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-input']", 0).await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(MIX_EDIT).await?.click().await?;
+
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.choose(SETTINGS_TAB, LATENCY_PAGE).await?;
+    driver.wait_texts(NAMED, ["input1"]).await?;
+
+    driver.find_one_by(NAMED).await?.click().await?;
+    driver.wait_count(STRIP_REF_MENU, 1).await?;
+    ensure!(
+        driver
+            .find_one_by(NAMED)
+            .await?
+            .attr("aria-expanded")
+            .await?
+            == "true",
+        "the name does not say its menu is open"
+    );
+
+    driver
+        .find_one_by(format!("{STRIP_REF_MENU} [data-test='rules']").as_str())
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(STRIP_REF_MENU, 0).await?;
+    driver.wait_count("[data-window^='rules:port:']", 1).await?;
     Ok(())
 }
 

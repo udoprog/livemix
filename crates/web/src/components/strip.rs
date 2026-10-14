@@ -11,10 +11,10 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Fader, Feeding, InlineToggle, Landing,
-    Meter, MidiReadout, MixView, MixViewId, PeakReadout, PluginPicker, Readout, Rotary,
-    SampleSource, Scale, StripControl, StripKey, StripLayout, StripLayoutConfig, StripTemplates,
-    StripWidget, TapSelect, TemplateView, ValueField, block_row, block_row_of, channel_name,
-    col_with, menu_row, menu_row_middle,
+    Meter, MidiReadout, MixView, MixViewId, PeakReadout, Place, Places, PluginPicker, Readout,
+    Rotary, SampleSource, Scale, StripControl, StripKey, StripLayout, StripLayoutConfig,
+    StripTemplates, StripWidget, TapSelect, TemplateView, ValueField, block_row, block_row_of,
+    channel_name, col_with, menu_row, menu_row_middle,
 };
 use crate::ctx::link_ctx;
 use crate::gain;
@@ -123,7 +123,7 @@ impl StripTarget {
     /// What the cog opens: what this strip *is*, as opposed to where its fader
     /// happens to be.
     #[inline]
-    fn config(self) -> ConfigTarget {
+    pub(crate) fn config(self) -> ConfigTarget {
         match self {
             StripTarget::Port(_, id) => ConfigTarget::Port(id),
             StripTarget::Send(bus, port) => ConfigTarget::BusInput(bus, port),
@@ -202,7 +202,7 @@ impl StripTarget {
     /// A port answers out of its own flag. It diverges nowhere, because its
     /// mask is the negotiated format and no MIDI channel is negotiated with the
     /// flag off. See [`Carries`].
-    fn watchable(self, global: &Global) -> Option<api::MidiWatchTarget> {
+    pub(crate) fn watchable(self, global: &Global) -> Option<api::MidiWatchTarget> {
         if let StripTarget::Bus(id) = self {
             let buses = global.buses().borrow();
 
@@ -249,7 +249,7 @@ impl StripTarget {
 
     /// The rules behind this strip's links, for the strips that have any.
     #[inline]
-    fn rules(self) -> Option<WindowKind> {
+    pub(crate) fn rules(self) -> Option<WindowKind> {
         let port = match self {
             StripTarget::Port(_, id) => id,
             StripTarget::Send(_, port) => port,
@@ -264,7 +264,7 @@ impl StripTarget {
 
     /// What this strip has actually got stored, key by key.
     #[inline]
-    fn raw(self) -> api::RawTarget {
+    pub(crate) fn raw(self) -> api::RawTarget {
         match self {
             StripTarget::Port(_, id) => api::RawTarget::Port { id },
             StripTarget::Send(bus, port) => api::RawTarget::Send { bus, port },
@@ -298,7 +298,7 @@ impl StripTarget {
     /// The picture of what this strip is. A menu belonging to one thing wears
     /// that thing rather than an ellipsis, which says only that a menu exists.
     #[inline]
-    fn icon(self) -> &'static str {
+    pub(crate) fn icon(self) -> &'static str {
         match self {
             StripTarget::Port(Direction::Input, _) | StripTarget::Send(..) => {
                 "arrow-right-end-on-rectangle"
@@ -456,11 +456,8 @@ pub(crate) enum Msg {
     ResizeRelease,
     SetMeter(Insertion),
     OpenConfig,
-    OpenRoutes(RoutingAxis),
-    OpenChainRoutes,
     ToggleWatch,
-    OpenRules,
-    OpenRaw,
+    Go(Place),
     ShowRoutes(Flow),
     ToggleShown,
     ToggleLinked,
@@ -1057,12 +1054,7 @@ struct Presses {
     dismiss_remove: Callback<()>,
     confirm_remove: Callback<()>,
     config: Callback<MouseEvent>,
-    routes_in: Callback<MouseEvent>,
-    routes_out: Callback<MouseEvent>,
-    routes_chain: Callback<MouseEvent>,
     watch: Callback<MouseEvent>,
-    rules: Callback<MouseEvent>,
-    raw: Callback<MouseEvent>,
     receives: Callback<MouseEvent>,
     sends: Callback<MouseEvent>,
     plugins: Callback<MouseEvent>,
@@ -1101,12 +1093,7 @@ impl Presses {
             dismiss_remove: link.callback(|()| Msg::ArmRemove(false)),
             confirm_remove: link.callback(|()| Msg::ConfirmRemove),
             config: link.callback(|_: MouseEvent| Msg::OpenConfig),
-            routes_in: link.callback(|_: MouseEvent| Msg::OpenRoutes(RoutingAxis::To)),
-            routes_out: link.callback(|_: MouseEvent| Msg::OpenRoutes(RoutingAxis::From)),
-            routes_chain: link.callback(|_: MouseEvent| Msg::OpenChainRoutes),
             watch: link.callback(|_: MouseEvent| Msg::ToggleWatch),
-            rules: link.callback(|_: MouseEvent| Msg::OpenRules),
-            raw: link.callback(|_: MouseEvent| Msg::OpenRaw),
             receives: link.callback(|_: MouseEvent| Msg::ShowRoutes(Flow::Receives)),
             sends: link.callback(|_: MouseEvent| Msg::ShowRoutes(Flow::Sends)),
             plugins: link.callback(|_: MouseEvent| Msg::TogglePlugins(None)),
@@ -1190,31 +1177,6 @@ impl Strip {
             .get(&api::MidiWatch::key(target))
             .and_then(api::MidiWatch::decode)
             .is_some()
-    }
-
-    /// **The matrix one of this strip's two routing presses opens**, or `None`
-    /// where the strip has no wiring of its own. See [`Wired::matrix`].
-    fn wiring(&self, target: StripTarget, axis: RoutingAxis) -> Option<WindowKind> {
-        let wired = target.wired()?;
-
-        let signal = match wired {
-            Wired::Port(_, id) => self
-                .global
-                .ports()
-                .borrow()
-                .get(&id)
-                .map(|port| port.capabilities()),
-            Wired::Bus(id) => self
-                .global
-                .buses()
-                .borrow()
-                .get(&id)
-                .map(|bus| bus.capabilities()),
-        };
-
-        Some(WindowKind::Routing(
-            wired.matrix(axis, signal.unwrap_or_default()),
-        ))
     }
 
     /// Read what this strip draws again, reporting whether anything came out
@@ -1585,32 +1547,8 @@ impl Component for Strip {
                 self.menu_open = false;
                 true
             }
-            Msg::OpenRoutes(axis) => {
-                if let Some(window) = self.wiring(target, axis) {
-                    self.windows.show(window);
-                }
-
-                self.menu_open = false;
-                true
-            }
-            Msg::OpenChainRoutes => {
-                if let Some(host) = target.host() {
-                    self.windows.show_routing(RoutingFilter::chain(host));
-                }
-
-                self.menu_open = false;
-                true
-            }
-            Msg::OpenRules => {
-                if let Some(window) = target.rules() {
-                    self.windows.show(window);
-                }
-
-                self.menu_open = false;
-                true
-            }
-            Msg::OpenRaw => {
-                self.windows.show(WindowKind::Raw(target.raw()));
+            Msg::Go(place) => {
+                place.go(&self.windows);
                 self.menu_open = false;
                 true
             }
@@ -2036,61 +1974,28 @@ impl Component for Strip {
             danger: true,
         });
 
+        let places = Places::of(&self.global, target);
+
+        let go = |place: Place| link.callback(move |_: MouseEvent| Msg::Go(place));
+
         let config_press = StripPress {
             purpose: "strip-press",
-            test: "config",
+            test: places.settings.test(),
             on_strip: "strip-edit-config",
-            icon: "cog-6-tooth",
-            hint: self.l10n.text("strip-config"),
+            icon: places.settings.icon(),
+            hint: self.l10n.text(places.settings.hint()),
             onclick: presses.config.clone(),
             active: false,
             danger: false,
         };
 
-        let wiring = |axis: RoutingAxis| {
-            let (test, icon, hint, name) = match axis {
-                RoutingAxis::To => (
-                    "routes-in",
-                    "arrow-right-end-on-rectangle",
-                    "strip-routes-in",
-                    "strip-routes-in-name",
-                ),
-                RoutingAxis::From => (
-                    "routes-out",
-                    "arrow-right-start-on-rectangle",
-                    "strip-routes-out",
-                    "strip-routes-out-name",
-                ),
-            };
+        let wiring =
+            |place: Option<Place>| place.map(|place| place.row(&self.l10n, go(place)).render());
 
-            self.wiring(target, axis).map(|_| {
-                MenuRow::new(
-                    test,
-                    icon,
-                    self.l10n.text(hint),
-                    self.l10n.text(name),
-                    match axis {
-                        RoutingAxis::To => presses.routes_in.clone(),
-                        RoutingAxis::From => presses.routes_out.clone(),
-                    },
-                )
-                .render()
-            })
-        };
-
-        let routes_in = wiring(RoutingAxis::To);
-        let routes_out = wiring(RoutingAxis::From);
-
-        let routes_chain = target.host().filter(|_| hosts_chain).map(|host| {
-            MenuRow::new(
-                "routes-chain",
-                WindowKind::Routing(RoutingFilter::chain(host)).icon(),
-                self.l10n.text("strip-routes-chain"),
-                self.l10n.text("strip-routes-chain-name"),
-                presses.routes_chain.clone(),
-            )
-            .render()
-        });
+        let routes_in = wiring(places.links_in);
+        let routes_out = wiring(places.links_out);
+        let routes_chain = wiring(places.effects.filter(|_| hosts_chain));
+        let rules = wiring(places.rules);
 
         let watch = target.watchable(&self.global).map(|watching| {
             let watched = self.watched(watching);
@@ -2109,28 +2014,7 @@ impl Component for Strip {
             .render()
         });
 
-        let rules = target.rules().map(|window| {
-            MenuRow::new(
-                "rules",
-                window.icon(),
-                self.l10n.text("strip-rules"),
-                self.l10n.text("strip-rules-name"),
-                presses.rules.clone(),
-            )
-            .render()
-        });
-
-        let raw = {
-            let window = WindowKind::Raw(target.raw());
-
-            MenuRow::glyph(
-                "raw",
-                window.icon(),
-                self.l10n.text("strip-raw"),
-                presses.raw.clone(),
-            )
-            .render()
-        };
+        let raw = places.stored.glyph(&self.l10n, go(places.stored)).render();
 
         let strip_presses = look.editing.then(|| {
             let mut blocks = Vec::new();

@@ -319,6 +319,8 @@ e2e::harness! {
     settings::{
         solo_listening_settings_persist_without_retired_modes,
         solo_explains_whether_it_can_be_heard_as_monitors_change,
+        a_monitor_named_in_solo_opens_its_strip_menu,
+        a_strip_named_on_the_latency_page_opens_its_strip_menu,
         an_output_keeps_its_delay_and_latency_override,
         the_latency_page_lists_every_strip_with_its_delay_and_override,
         a_strips_effect_delay_is_shown_with_its_latency(internal_audio),

@@ -10,7 +10,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::clock::span_ms;
 use crate::components::{
-    ConfigTarget, EntityTable, InlineToggle, Number, NumberField, Switch, form,
+    ConfigTarget, EntityTable, InlineToggle, Number, NumberField, StripName, StripTarget, Switch,
+    form,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -415,7 +416,12 @@ impl LatencyList {
                 key={id.to_string()}
             >
                 <span class="joined-cell coloured latency-cell">
-                    <span class="joined-name latency-name" data-test="latency-name">{port.name.clone()}</span>
+                    <span class="joined-name latency-name" data-test="latency-name">
+                        <StripName
+                            target={StripTarget::Port(port.direction, port.id)}
+                            class="strip-ref-text"
+                            name={AttrValue::from(port.name.clone())} />
+                    </span>
                     <span class="joined-facts latency-facts" title={facts_title}>
                         <span class="joined-fact latency-device" data-test="latency-device">
                             {device}
@@ -488,7 +494,12 @@ impl LatencyList {
                 key={port.id.to_string()}
             >
                 <span class="joined-cell coloured latency-cell">
-                    <span class="joined-name latency-name" data-test="latency-name">{port.name.clone()}</span>
+                    <span class="joined-name latency-name" data-test="latency-name">
+                        <StripName
+                            target={StripTarget::Port(port.direction, port.id)}
+                            class="strip-ref-text"
+                            name={AttrValue::from(port.name.clone())} />
+                    </span>
                     <span class="joined-facts latency-facts" title={facts_title}>
                         <span class="joined-fact joined-fact-long" data-test="latency-told">
                             {told}

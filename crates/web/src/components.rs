@@ -3,6 +3,8 @@ pub(crate) use self::toolbar::Toolbar;
 
 mod strip;
 pub(crate) use self::strip::{Flow, Strip, StripTarget, Wired, dca_carries};
+mod strip_menu;
+pub(crate) use self::strip_menu::{Place, Places, StripName, control_strip};
 
 mod rotary;
 pub(crate) use self::rotary::{Readout, Rotary};

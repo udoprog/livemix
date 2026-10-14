@@ -6,7 +6,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, EntityTable, FilterBar,
-    LineMeter, Note, Select, Switch, address_field, controllers, mcu, midi_mapping_config,
+    LineMeter, Note, Select, StripName, Switch, address_field, control_strip, controllers, mcu,
+    midi_mapping_config,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{FluentValue, L10n, args};
@@ -435,7 +436,13 @@ impl Component for MidiMappings {
                 >
                     <span class="joined-cell midi-cell">
                         <span class="midi-subject">
-                            <span class={classes!("joined-name", (!enabled).then_some("off"))} data-test="midi-control">{control}</span>
+                            <span class={classes!("joined-name", (!enabled).then_some("off"))} data-test="midi-control">
+                                if let Some(target) = control_strip(address) {
+                                    <StripName {target} class="strip-ref-text" name={control.clone()} />
+                                } else {
+                                    {control}
+                                }
+                            </span>
                             <span class="joined-facts">
                                 <span
                                     class="joined-fact joined-fact-long"
