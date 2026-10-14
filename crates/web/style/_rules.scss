@@ -41,6 +41,43 @@
     align-self: center;
 }
 
+.rules-heading-kind {
+    color: $hint-color;
+    font-size: $font-size-detail;
+}
+
+.value-select.rules-layout {
+    flex: none;
+    width: auto;
+    max-width: 40%;
+    font-size: $font-size-menu;
+}
+
+.rules-wire {
+    min-width: 0;
+    font-size: $font-size-detail;
+}
+
+.rules-wire-device {
+    flex: none;
+}
+
+.rules-wire-text {
+    min-width: 0;
+    overflow: hidden;
+    color: $hint-color;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.btn.quiet.rules-remap {
+    flex: none;
+    height: $row-press-height;
+    min-height: $row-press-height;
+    padding: 0 $padding-sm;
+    font-size: $font-size-detail;
+}
+
 .rules-port {
     flex: none;
 

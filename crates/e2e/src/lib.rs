@@ -66,6 +66,9 @@ pub struct Setup {
     pub tutorial: bool,
     pub timings: bool,
     pub graph: bool,
+    /// A stereo audio interface and a mono microphone out in the graph; see
+    /// [`Session::audio_graph`].
+    pub audio_graph: bool,
     pub controllers: bool,
     pub midi: bool,
     pub mcu: bool,
@@ -226,10 +229,16 @@ impl Session {
     ) {
         let (tx, rx) = oneshot::channel::<()>();
 
-        let (nodes, ports) = match setup.graph {
+        let (mut nodes, mut ports) = match setup.graph {
             true => Self::graph(),
             false => (Vec::new(), Vec::new()),
         };
+
+        if setup.audio_graph {
+            let (audio_nodes, audio_ports) = Self::audio_graph();
+            nodes.extend(audio_nodes);
+            ports.extend(audio_ports);
+        }
 
         let (midi_tx, midi_rx) = tokio::sync::mpsc::channel(16);
 
@@ -384,6 +393,62 @@ impl Session {
     /// A device on a node of its own, publishing one endpoint: the run with
     /// nothing to open. See [`Session::graph`].
     pub const SYNTH: &'static str = "Pro-800";
+
+    /// The audio devices in [`Session::audio_graph`], by `node.name`, and the
+    /// global ids a test addresses their matrix lines by.
+    pub const INTERFACE: &'static str = "e2e-interface";
+    pub const INTERFACE_NODE: u32 = 81;
+    pub const INTERFACE_LEFT: u32 = 82;
+    pub const INTERFACE_RIGHT: u32 = 83;
+    pub const MIC: &'static str = "e2e-mic";
+    pub const MIC_NODE: u32 = 84;
+
+    /// A stereo capture interface and a mono microphone, each publishing its
+    /// audio the way a sound card does: one port per channel, carrying its
+    /// speaker position.
+    fn audio_graph() -> (Vec<api::GraphNode>, Vec<api::GraphPort>) {
+        let node = |id: u32, name: &str| api::GraphNode {
+            id: api::GlobalId::new(id),
+            props: [("node.name", name), ("media.class", "Audio/Source")]
+                .into_iter()
+                .collect(),
+        };
+
+        let port = |id: u32, node: u32, name: &str, position: &str| api::GraphPort {
+            id: api::GlobalId::new(id),
+            node: api::GlobalId::new(node),
+            direction: api::Direction::Output,
+            props: [
+                ("port.name", name),
+                ("audio.channel", position),
+                ("format.dsp", "32 bit float mono audio"),
+            ]
+            .into_iter()
+            .collect(),
+        };
+
+        (
+            vec![
+                node(Self::INTERFACE_NODE, Self::INTERFACE),
+                node(Self::MIC_NODE, Self::MIC),
+            ],
+            vec![
+                port(
+                    Self::INTERFACE_RIGHT,
+                    Self::INTERFACE_NODE,
+                    "capture_FR",
+                    "FR",
+                ),
+                port(
+                    Self::INTERFACE_LEFT,
+                    Self::INTERFACE_NODE,
+                    "capture_FL",
+                    "FL",
+                ),
+                port(85, Self::MIC_NODE, "capture_MONO", "MONO"),
+            ],
+        )
+    }
 
     /// A graph with a MIDI keyboard in it, as `pw-dump` reports one.
     fn graph() -> (Vec<api::GraphNode>, Vec<api::GraphPort>) {

@@ -7,13 +7,23 @@ Connection rules restore routes when devices reconnect or applications restart.
 They match published properties, such as a device or port name, rather than
 temporary object identifiers.
 
+There are two kinds of rule:
+
+- A **device rule** connects a whole device to a strip. It matches the device
+  by its own properties, such as its name, and spreads the device's channels
+  over the strip for you.
+- A **port rule** connects the ports it matches to one channel of a strip. Use
+  port rules when a device should be connected some other way, such as with
+  left and right swapped.
+
 ## Connect a device
 
-Open **Routing** and click where a device and a livemix port meet. livemix
-creates the matching rules for that connection.
+Open **Routing** and click where a device and a livemix port meet. With both
+the device and the strip collapsed, livemix saves one device rule for the
+whole device.
 
-Expand a device or strip to route individual channels. A collapsed stereo
-connection pairs left with left and right with right.
+Expand a device or strip to route individual channels. Clicking a single
+channel saves port rules for just that channel.
 
 Try the matrix below. These examples do not change your running mix.
 
@@ -27,10 +37,49 @@ routing
 | Connected by livemix | Click to remove the connection's rule. |
 | Question mark | An external connection. Click to save it as a livemix rule. |
 | Connected by a broader rule | Click to open Rules and edit the shared rule. |
+| One channel of a device rule | Click to change just that channel. The device rule becomes port rules first. |
 
 External connections carry signal, but livemix will not restore them unless
 you save a rule. A broader rule can connect several ports; changing one cell
 must not silently remove its other connections.
+
+## How a device is spread over a strip
+
+A device rule has a layout. **Auto** fits the device to the strip:
+
+| Device | Strip | Connects |
+| --- | --- | --- |
+| Stereo | Stereo | Left to left, right to right. |
+| Mono | Stereo | The one channel to both sides. |
+| Stereo or wider | Mono | Every channel, mixed together. |
+| Wider than stereo | Stereo | The first two channels. |
+
+**From channel** starts at a channel of your choice instead. A mono strip
+takes that one channel. A stereo strip takes it and the next one, or the same
+channel on both sides when it is the device's last.
+
+For example, an interface with a microphone on input 1 and a guitar on input
+2 can feed two mono strips: give one strip a device rule from channel 1 and
+the other a device rule from channel 2.
+
+Channels are counted in speaker order (front left, front right, and so on),
+then by port name, with numbers counted as numbers: `capture_2` comes before
+`capture_10`.
+
+## When port rules take over
+
+When a port rule on one of a strip's audio channels connects a device, that
+strip's device rules leave the device alone. The port rules then decide
+everything about how that device reaches that strip. Other strips are not
+affected.
+
+To change one channel of a device that a device rule connects, click that
+channel in **Routing**, or open the rule in **Rules** and use **Set channels
+by hand**. The device's connections become port rules you can change one at
+a time.
+
+Device rules connect audio only. MIDI devices are always connected with port
+rules.
 
 ## Inspect properties
 
@@ -55,13 +104,19 @@ vary between systems.
 
 ## Write or edit a rule
 
-Right-click a strip's name and choose **Rules**. Each audio channel and MIDI
-endpoint has its own rules.
+Right-click a strip's name and choose **Rules**. Each strip starts with its
+**Devices**, the device rules that connect whole devices to it. After them,
+each audio channel and MIDI endpoint has its own port rules.
 
-1. Use **+** to add a rule.
+1. Use **Add a device rule** or **Add a port rule**.
 2. Enter a matching expression.
-3. Check **Matches now** for the ports it selects.
-4. Use **+** beside a matched property to narrow the expression.
+3. Open the count beside it to see what it connects now.
+4. For a port rule, use **+** beside a matched property to narrow the
+   expression.
+
+A device rule matches a device's own properties, such as `node.name`. Port
+properties, such as `port.name`, never match a device rule. Choose its layout
+beside the expression.
 
 Errors appear beneath the expression. A valid rule with no current matches can
 still connect a device when it returns.
@@ -167,6 +222,9 @@ change, and unnecessary parentheses are removed.
 ## Examples
 
 ```text
+# A whole device, written as a device rule.
+node.name = "alsa_input.usb-Focusrite_Scarlett_2i2_USB-00.analog-stereo"
+
 # Both channels of one device.
 node.name = "alsa_output.pci-0000_00_1f.3.analog-stereo"
 

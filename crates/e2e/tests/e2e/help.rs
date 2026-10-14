@@ -620,6 +620,66 @@ pub async fn a_rule_can_be_written_in_the_manual(
     Ok(())
 }
 
+/// **A device rule can be written in the manual**, and it says how the
+/// device it names lands on a mono strip: both of its channels, mixed.
+#[tracing::instrument(skip_all)]
+pub async fn a_device_rule_is_written_in_the_manual(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    turn_to(driver, "port-matching").await?;
+    driver.wait_texts(TITLE, ["Port matching"]).await?;
+
+    let devices = format!("{RULES_DEMO} [data-test='rules-devices']");
+    let field = format!("{devices} [data-test='rule-input']");
+
+    driver.wait_count(&field, 0).await?;
+    driver
+        .press_nth(&format!("{RULES_DEMO} [data-test='rules-add-device']"), 0)
+        .await?;
+    driver.wait_count(&field, 1).await?;
+
+    let input = driver.find_one_by(&field).await?;
+    input.click().await?;
+    input.clear().await?;
+    input.send_keys("node.name = \"Firefox\"").await?;
+    driver.press_key(Key::Enter).await?;
+
+    driver
+        .wait_until("the device rule to be stored", async || {
+            Ok(driver.find_one_by(&field).await?.prop("value").await? == "node.name = \"Firefox\"")
+        })
+        .await?;
+
+    driver
+        .press_nth(&format!("{devices} [data-test='rule-detail']"), 0)
+        .await?;
+    driver
+        .wait_texts(
+            &format!("{devices} [data-test='rule-wire-text']"),
+            ["output_FL -> M, output_FR -> M"],
+        )
+        .await?;
+
+    driver
+        .find_one_by(RULES_DEMO)
+        .await?
+        .scroll_into_view()
+        .await?;
+    driver.snapshot("help-device-rule").await?;
+
+    Ok(())
+}
+
 /// **The inspector is narrowed by a rule, not by a search over its text.**
 #[tracing::instrument(skip_all)]
 pub async fn the_inspector_is_narrowed_by_a_rule(

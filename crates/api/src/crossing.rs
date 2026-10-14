@@ -229,7 +229,7 @@ pub fn ports_by_node(ports: &BTreeMap<GlobalId, GraphPort>) -> BTreeMap<GlobalId
 
 /// Whether an enabled port rule on one of a strip's audio channels reaches
 /// this device, which takes it away from that strip's device rules.
-fn taken_over(
+pub fn taken_over(
     links: &[Link<'_>],
     strip: PortId,
     width: usize,
@@ -436,9 +436,10 @@ pub fn action(
     let first = endpoints.first()?;
     let node = first.node;
     let audio = !first.port.is_midi();
-    let whole = folded && channel.is_none();
 
     let node_ports = node_ports(graph_ports, node.id);
+    let single = device_channels(&node_ports, first.port.direction.opposite()).len() == 1;
+    let whole = (folded || single) && channel.is_none();
     let devices = || {
         if audio {
             device_wires(links, port, channels, node, &node_ports)
@@ -1131,6 +1132,30 @@ mod tests {
 
         let (_, action) = cell(&graph, &[], row, Some(0), 2);
         assert!(matches!(action, Some(Action::Add(writes)) if writes.len() == 2));
+
+        let mic = Endpoints::Port {
+            id: graph.port("capture_MONO"),
+        };
+        let (_, action) = cell(&graph, &[], mic, None, 2);
+        assert_eq!(
+            action,
+            Some(Action::AddNode(Rule::equals("node.name", "mic"))),
+            "a device of one channel is whole on its one line"
+        );
+
+        let (_, action) = cell(
+            &graph,
+            &[],
+            Endpoints::Port {
+                id: graph.port("capture_FL"),
+            },
+            None,
+            2,
+        );
+        assert!(
+            matches!(action, Some(Action::Add(_))),
+            "one port of a wider device"
+        );
     }
 
     #[test]

@@ -2072,7 +2072,7 @@ impl Routing {
 
             let node = &graphs.nodes[&id];
 
-            node_ports.sort_by_key(|port| port.label());
+            node_ports.sort_by(|a, b| api::crossing::device_order(a, b));
 
             let published = node.name().unwrap_or_default();
             let name = nodes::label(&self.global, published, &node.label());

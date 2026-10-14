@@ -1,18 +1,22 @@
-//! The window where a link is written: the rule that says what one channel of
-//! one livemix port connects to, and the ports it currently reaches.
+//! The window where a link is written: a device rule saying which whole
+//! devices one livemix port connects to, or a port rule saying what one channel
+//! of it connects to, and what each currently reaches.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use api::{Direction, GlobalId, GraphLinkId, ParseRuleError, PortId, Rule, Span, Style};
+use api::{
+    Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, Layout, LinkTarget, ParseRuleError,
+    PortId, Rule, Span, Style, crossing,
+};
 
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    BarHost, Channel, FilterBar, Inspector, RelatedItem, RelatedToolbar, SampleSource, Toggle,
-    chip, midi_devices, nodes,
+    BarHost, Channel, Choice, FilterBar, Inspector, RelatedItem, RelatedToolbar, SampleSource,
+    Select, Toggle, channel_side, chip, midi_devices, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -28,7 +32,18 @@ pub(crate) enum RuleId {
 /// What one *section* of this window is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuleTarget {
+    /// The device rules on a strip.
+    Strip(PortId),
+    /// The port rules on one channel of a strip.
     Channel(PortId, u32),
+}
+
+impl RuleTarget {
+    fn port(self) -> PortId {
+        match self {
+            RuleTarget::Strip(port) | RuleTarget::Channel(port, _) => port,
+        }
+    }
 }
 
 pub(crate) enum Msg {
@@ -42,6 +57,8 @@ pub(crate) enum Msg {
     Commit(RuleId),
     Revert(RuleId),
     SetEnabled(GraphLinkId, bool),
+    SetLayout(GraphLinkId, Layout),
+    Remap(GraphLinkId, GlobalId),
     Reapply(GraphLinkId),
     Remove(RuleId),
     Add(RuleTarget),
@@ -119,11 +136,8 @@ impl Component for Rules {
                 false
             }
             Msg::Filter(target) => {
-                let filter = match target {
-                    RuleTarget::Channel(port, _) => RulesFilter::port(port),
-                };
-
-                self.open_windows.show(WindowKind::Rules(filter));
+                self.open_windows
+                    .show(WindowKind::Rules(RulesFilter::port(target.port())));
 
                 false
             }
@@ -179,6 +193,14 @@ impl Component for Rules {
                 self.global.set_graph_link_enabled(id, enabled);
                 true
             }
+            Msg::SetLayout(id, layout) => {
+                self.global.set_graph_link_layout(id, layout);
+                true
+            }
+            Msg::Remap(id, node) => {
+                self.global.remap_graph_link(id, node, Vec::new());
+                false
+            }
             Msg::Reapply(id) => {
                 self.global.reapply_graph_link(id);
                 false
@@ -218,6 +240,15 @@ impl Component for Rules {
             }
             Msg::Add(target) => {
                 match target {
+                    RuleTarget::Strip(port) => {
+                        self.global.add_graph_link_target(
+                            port,
+                            LinkTarget::Node {
+                                layout: Layout::Auto,
+                            },
+                            Rule::never(),
+                        );
+                    }
                     RuleTarget::Channel(port, channel) => {
                         self.global.add_graph_link(port, channel, Rule::never());
                     }
@@ -246,62 +277,71 @@ impl Component for Rules {
         let on = only.as_ref().map(|only| {
             only.iter()
                 .filter_map(|id| graph_links.get(id))
-                .filter_map(|gl| Some((gl.port, gl.channel()?)))
+                .map(|gl| (gl.port, gl.channel()))
                 .collect::<BTreeSet<_>>()
         });
 
-        let sections = ports
-            .values()
-            .filter(|p| match filter {
-                RulesFilter::All => true,
-                RulesFilter::Port(port) => p.id == port,
-                RulesFilter::Link(_) | RulesFilter::Device(_) => on
+        let shown = |port: PortId| match filter {
+            RulesFilter::All => true,
+            RulesFilter::Port(only) => port == only,
+            RulesFilter::Link(_) | RulesFilter::Device(_) => on
+                .as_ref()
+                .is_some_and(|on| on.iter().any(|&(at, _)| at == port)),
+        };
+
+        let mut sections = Vec::new();
+
+        for p in ports.values().filter(|p| shown(p.id)) {
+            let devices = graph_links
+                .values()
+                .any(|gl| gl.port == p.id && gl.target.is_node());
+
+            let wanted = match &on {
+                Some(on) => on.contains(&(p.id, None)),
+                None => devices || p.kind.channels() > 0,
+            };
+
+            if wanted {
+                sections.push(self.devices(ctx, p, &graph_links, only.as_ref()));
+            }
+
+            let present = p.endpoint_count();
+
+            let named = graph_links
+                .values()
+                .filter(|gl| gl.port == p.id)
+                .filter_map(|gl| Some(gl.channel()? as usize + 1))
+                .max()
+                .unwrap_or(0);
+
+            for channel in 0..present.max(named) {
+                let channel = channel as u32;
+
+                if on
                     .as_ref()
-                    .is_some_and(|on| on.iter().any(|&(port, _)| port == p.id)),
-            })
-            .flat_map(|p| {
-                let present = p.endpoint_count();
+                    .is_some_and(|on| !on.contains(&(p.id, Some(channel))))
+                {
+                    continue;
+                }
 
-                let named = graph_links
-                    .values()
-                    .filter(|gl| gl.port == p.id)
-                    .filter_map(|gl| Some(gl.channel()? as usize + 1))
-                    .max()
-                    .unwrap_or(0);
+                let label = if (channel as usize) < present {
+                    p.channel_label(channel as usize)
+                } else {
+                    p.absent_channel_label(channel as usize)
+                };
 
-                (0..present.max(named)).map(move |channel| {
-                    let label = if channel < present {
-                        p.channel_label(channel)
-                    } else {
-                        p.absent_channel_label(channel)
-                    };
-
-                    (
-                        p.id,
-                        channel as u32,
-                        label,
-                        p.direction,
-                        p.style,
-                        channel < present,
-                    )
-                })
-            })
-            .filter(|&(port, channel, ..)| {
-                on.as_ref().is_none_or(|on| on.contains(&(port, channel)))
-            })
-            .map(|(port, channel, label, direction, style, present)| {
-                self.section(
+                sections.push(self.section(
                     ctx,
-                    RuleTarget::Channel(port, channel),
+                    RuleTarget::Channel(p.id, channel),
                     &label,
-                    direction,
-                    style,
-                    present,
+                    p.direction,
+                    p.style,
+                    (channel as usize) < present,
                     &graph_links,
                     only.as_ref(),
-                )
-            })
-            .collect::<Vec<_>>();
+                ));
+            }
+        }
 
         let nothing = match only.is_some() {
             true => "rules-narrowed-none",
@@ -326,7 +366,391 @@ impl Component for Rules {
     }
 }
 
+/// **What a device rule's line reads off its strip and the graph**: how wide
+/// the strip's audio is, which devices there are, and every link, so what the
+/// line says a rule wires is what the desk wires.
+struct Device<'a> {
+    port: PortId,
+    width: usize,
+    direction: Direction,
+    nodes: &'a BTreeMap<GlobalId, GraphNode>,
+    by_node: BTreeMap<GlobalId, Vec<&'a GraphPort>>,
+    links: Vec<crossing::Link<'a>>,
+}
+
+impl Device<'_> {
+    fn ports(&self, node: GlobalId) -> &[&GraphPort] {
+        self.by_node.get(&node).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// One device's audio channels facing the strip, in the order a layout
+    /// counts them.
+    fn channels(&self, node: GlobalId) -> Vec<&GraphPort> {
+        crossing::device_channels(self.ports(node), self.direction)
+    }
+
+    /// The devices a rule names that have audio facing the strip.
+    fn reached(&self, rule: &Rule) -> BTreeSet<GlobalId> {
+        self.nodes
+            .values()
+            .filter(|node| rule.is_match(&node.props))
+            .filter(|node| !self.channels(node.id).is_empty())
+            .map(|node| node.id)
+            .collect()
+    }
+
+    /// What one device rule wires to one device, as `(strip channel, device
+    /// port)`.
+    fn wired(&self, link: GraphLinkId, node: &GraphNode) -> Vec<(u32, GlobalId)> {
+        crossing::device_wires(
+            &self.links,
+            self.port,
+            self.width,
+            node,
+            self.ports(node.id),
+        )
+        .into_iter()
+        .filter(|wire| wire.link == link)
+        .map(|wire| (wire.channel, wire.ext))
+        .collect()
+    }
+
+    /// Whether a port rule on this strip has taken a device over.
+    fn taken(&self, node: &GraphNode) -> bool {
+        crossing::taken_over(
+            &self.links,
+            self.port,
+            self.width,
+            node,
+            self.ports(node.id),
+        )
+    }
+}
+
 impl Rules {
+    /// **The device rules on one strip**, headed by the strip, and the press
+    /// that adds another.
+    fn devices(
+        &self,
+        ctx: &Context<Self>,
+        p: &crate::state::Port,
+        graph_links: &BTreeMap<GraphLinkId, GraphLink>,
+        only: Option<&BTreeSet<GraphLinkId>>,
+    ) -> Html {
+        let nodes = self.global.graph_nodes().borrow();
+        let graph_ports = self.global.graph_ports().borrow();
+
+        let device = Device {
+            port: p.id,
+            width: p.kind.channels(),
+            direction: p.direction,
+            nodes: &nodes,
+            by_node: crossing::ports_by_node(&graph_ports),
+            links: graph_links
+                .iter()
+                .map(|(&id, gl)| gl.crossing(id))
+                .collect(),
+        };
+
+        let mut rules = graph_links
+            .iter()
+            .filter(|(_, gl)| gl.port == p.id && gl.target.is_node())
+            .filter(|&(&id, _)| only.is_none_or(|only| only.contains(&id)))
+            .collect::<Vec<_>>();
+
+        rules.sort_by_key(|(_, gl)| gl.seen);
+
+        let rows = rules
+            .into_iter()
+            .map(|(&id, gl)| self.rule_row(ctx, id, gl, Some(&device)))
+            .collect::<Vec<_>>();
+
+        let target = RuleTarget::Strip(p.id);
+        let onadd = ctx.link().callback(move |_: MouseEvent| Msg::Add(target));
+        let onfilter = ctx.link().callback(move |()| Msg::Filter(target));
+
+        let title = self.l10n.text(match p.direction {
+            Direction::Input => "rules-filter-input",
+            Direction::Output => "rules-filter-output",
+        });
+
+        html! {
+            <column class="rules-section" data-test="rules-devices">
+                <row class="rules-heading center">
+                    <Channel
+                        class="rules-port"
+                        style={p.style}
+                        source={SampleSource::Port(p.id)}
+                        {title}
+                        data_test="rules-device-filter"
+                        onclick={onfilter}
+                    >
+                        <icon name={direction_icon(p.direction)} class="channel-glyph" />
+                        <span>{p.name.clone()}</span>
+                    </Channel>
+                    <span class="rules-heading-kind">{self.l10n.text("rules-devices-heading")}</span>
+                </row>
+                {for rows}
+                if only.is_none() && p.kind.channels() > 0 {
+                    <button
+                        type="button"
+                        class="rules-ghost"
+                        title={self.l10n.text("rules-add-device-hint")}
+                        data-test="rules-add-device"
+                        onclick={onadd}
+                    >
+                        <icon name="plus" aria-hidden="true" />
+                        <span>{self.l10n.text("rules-add-device")}</span>
+                    </button>
+                }
+            </column>
+        }
+    }
+
+    /// **The one choice a device rule's line carries**: how it lays a device
+    /// over the strip.
+    fn layout(&self, ctx: &Context<Self>, link: GraphLinkId, device: &Device<'_>) -> Html {
+        let (current, rule) = {
+            let links = self.global.graph_links().borrow();
+
+            let Some(gl) = links.get(&link) else {
+                return Html::default();
+            };
+
+            (gl.target.layout().unwrap_or_default(), gl.rule.clone())
+        };
+
+        let reached = device.reached(&rule);
+        let first = reached.iter().next().map(|&node| device.channels(node));
+
+        let widest = reached
+            .iter()
+            .map(|&node| device.channels(node).len())
+            .max()
+            .unwrap_or(0);
+
+        let last = match current {
+            Layout::From { channel } => widest.max(channel as usize + 1),
+            Layout::Auto => widest,
+        };
+
+        let mut options = vec![
+            Choice::new(Layout::Auto, self.l10n.text("rules-layout-auto"))
+                .key("auto")
+                .hint(self.l10n.text("rules-layout-auto-hint")),
+        ];
+
+        for at in 0..last {
+            let name = first
+                .as_ref()
+                .and_then(|channels| channels.get(at))
+                .and_then(|port| port.audio_channel());
+
+            let label = match name {
+                Some(name) => self.l10n.msg(
+                    "rules-layout-from-named",
+                    &args([("channel", (at + 1).to_string()), ("name", name.to_owned())]),
+                ),
+                None => self.l10n.msg(
+                    "rules-layout-from",
+                    &args([("channel", (at + 1).to_string())]),
+                ),
+            };
+
+            options.push(
+                Choice::new(Layout::From { channel: at as u32 }, label)
+                    .key(format!("from-{}", at + 1)),
+            );
+        }
+
+        let onchange = ctx
+            .link()
+            .callback(move |layout: Layout| Msg::SetLayout(link, layout));
+
+        html! {
+            <Select<Layout>
+                class="rules-layout"
+                {current}
+                {options}
+                prompt={self.l10n.text("rules-layout")}
+                help={self.l10n.text("rules-layout-hint")}
+                test="rule-layout"
+                {onchange}
+            />
+        }
+    }
+
+    /// What is worth saying about a device rule as it stands: that its strip
+    /// has no audio, that port rules have taken a device it names over, or
+    /// that it leaves some of a wider device unconnected.
+    fn device_notices(&self, link: GraphLinkId, device: &Device<'_>) -> Html {
+        let notice = |test: &'static str, text: AttrValue| {
+            html! {
+                <span class="rules-notice" data-test={test}>
+                    <icon name="exclamation-triangle" class="rules-notice-icon warning" aria-hidden="true" />
+                    {text}
+                </span>
+            }
+        };
+
+        if device.width == 0 {
+            return notice("rule-dormant", self.l10n.text("rules-dormant"));
+        }
+
+        let Some(rule) = self
+            .global
+            .graph_links()
+            .borrow()
+            .get(&link)
+            .map(|gl| gl.rule.clone())
+        else {
+            return Html::default();
+        };
+
+        let mut out = Vec::new();
+        let reached = device.reached(&rule);
+
+        let taken = reached
+            .iter()
+            .filter_map(|id| device.nodes.get(id))
+            .find(|node| device.taken(node));
+
+        if let Some(node) = taken {
+            let name = nodes::label(&self.global, node.name().unwrap_or_default(), &node.label());
+            out.push(notice(
+                "rule-overridden",
+                self.l10n
+                    .msg("rules-overridden", &args([("device", name)]))
+                    .into(),
+            ));
+        }
+
+        let partial = reached
+            .iter()
+            .filter_map(|id| device.nodes.get(id))
+            .find_map(|node| {
+                let of = device.channels(node.id).len();
+                let mut used = device
+                    .wired(link, node)
+                    .into_iter()
+                    .map(|(_, ext)| ext)
+                    .collect::<Vec<_>>();
+                used.sort();
+                used.dedup();
+
+                (!used.is_empty() && used.len() < of).then_some((node, used.len(), of))
+            });
+
+        if let Some((node, used, of)) = partial {
+            let name = nodes::label(&self.global, node.name().unwrap_or_default(), &node.label());
+            out.push(notice(
+                "rule-partial",
+                self.l10n
+                    .msg(
+                        "rules-partial",
+                        &args([
+                            ("device", name),
+                            ("used", used.to_string()),
+                            ("of", of.to_string()),
+                        ]),
+                    )
+                    .into(),
+            ));
+        }
+
+        html! { <>{for out}</> }
+    }
+
+    /// The opened detail of one device rule: each device it names, what it
+    /// wires of it, and the press that writes those wires out as port rules.
+    fn wires(
+        &self,
+        ctx: &Context<Self>,
+        link: GraphLinkId,
+        device: &Device<'_>,
+        found: BTreeSet<GlobalId>,
+    ) -> Html {
+        let count = found.len();
+
+        let rows = found
+            .into_iter()
+            .filter_map(|id| device.nodes.get(&id))
+            .map(|node| {
+                let name =
+                    nodes::label(&self.global, node.name().unwrap_or_default(), &node.label());
+
+                let wired = device.wired(link, node);
+
+                let text = if wired.is_empty() {
+                    self.l10n
+                        .text(if device.taken(node) {
+                            "rules-detail-taken"
+                        } else {
+                            "rules-detail-unwired"
+                        })
+                        .to_string()
+                } else {
+                    wired
+                        .iter()
+                        .map(|&(channel, ext)| {
+                            let from = device
+                                .ports(node.id)
+                                .iter()
+                                .find(|port| port.id == ext)
+                                .map(|port| port.label())
+                                .unwrap_or_default();
+                            let to = channel_side(channel as usize, device.width);
+
+                            self.l10n
+                                .msg("rules-detail-wire", &args([("from", from), ("to", to.to_owned())]))
+                                .to_string()
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+
+                let node_id = node.id;
+                let onremap = ctx
+                    .link()
+                    .callback(move |_: MouseEvent| Msg::Remap(link, node_id));
+
+                html! {
+                    <row class="rules-wire center gap-sm" data-test="rule-wires" key={node.id.to_string()}>
+                        <span class="rules-wire-device">{name}</span>
+                        <span class="rules-wire-text fill" data-test="rule-wire-text">{text}</span>
+                        if !wired.is_empty() {
+                            <button
+                                type="button"
+                                class="btn quiet rules-remap"
+                                title={self.l10n.text("rules-remap-hint")}
+                                data-test="rule-remap"
+                                onclick={onremap}
+                            >
+                                {self.l10n.text("rules-remap")}
+                            </button>
+                        }
+                    </row>
+                }
+            })
+            .collect::<Vec<_>>();
+
+        html! {
+            <column class="rules-matches" data-test="rule-matches">
+                <span class="rules-matches-heading">
+                    {self.l10n.msg("rules-device-matches", &args([("count", count)]))}
+                    <Help text={self.l10n.text("rules-device-matches-hint")} />
+                </span>
+                if count == 0 {
+                    <span class="empty-note" data-test="rule-no-matches">
+                        {self.l10n.text("rules-device-matches-none")}
+                    </span>
+                } else {
+                    {for rows}
+                }
+            </column>
+        }
+    }
+
     /// **What the window is narrowed to, and the one press that gives it back**,
     /// in the bar the routing window and the mixer narrow behind.
     fn filter_bar(&self, ctx: &Context<Self>) -> Option<Html> {
@@ -447,7 +871,10 @@ impl Rules {
 
         graph_links
             .iter()
-            .filter(|(_, gl)| published.iter().any(|port| gl.rule.is_match(port)))
+            .filter(|(_, gl)| match gl.target {
+                LinkTarget::Node { .. } => gl.rule.is_match(&node.props),
+                LinkTarget::Port { .. } => published.iter().any(|port| gl.rule.is_match(port)),
+            })
             .map(|(&id, _)| id)
             .collect()
     }
@@ -472,7 +899,10 @@ impl Rules {
         graph_links: &BTreeMap<GraphLinkId, GraphLink>,
         only: Option<&BTreeSet<GraphLinkId>>,
     ) -> Html {
-        let RuleTarget::Channel(port, channel) = target;
+        let (port, channel) = match target {
+            RuleTarget::Channel(port, channel) => (port, channel),
+            RuleTarget::Strip(port) => (port, 0),
+        };
         let midi = self
             .global
             .ports()
@@ -490,16 +920,7 @@ impl Rules {
 
         let rows = on_channel
             .into_iter()
-            .map(|(&id, gl)| {
-                self.rule_row(
-                    ctx,
-                    RuleId::Link(id),
-                    &gl.rule,
-                    gl.enabled,
-                    gl.failed,
-                    direction,
-                )
-            })
+            .map(|(&id, gl)| self.rule_row(ctx, id, gl, None))
             .collect::<Vec<_>>();
 
         let onadd = ctx.link().callback(move |_: MouseEvent| Msg::Add(target));
@@ -577,13 +998,15 @@ impl Rules {
     fn rule_row(
         &self,
         ctx: &Context<Self>,
-        id: RuleId,
-        rule: &Rule,
-        enabled: bool,
-        failed: bool,
-        direction: Direction,
+        link: GraphLinkId,
+        gl: &GraphLink,
+        device: Option<&Device<'_>>,
     ) -> Html {
-        let stored = rule.to_string();
+        let id = RuleId::Link(link);
+        let enabled = gl.enabled;
+        let failed = gl.failed;
+        let direction = gl.direction;
+        let stored = gl.rule.to_string();
         let text = self.drafts.get(&id).cloned().unwrap_or(stored);
 
         let parsed = Rule::parse(&text);
@@ -603,13 +1026,12 @@ impl Rules {
             }
         });
 
-        let RuleId::Link(link) = id;
         let on = enabled;
 
-        let found = parsed
-            .as_ref()
-            .ok()
-            .map(|rule| self.reached(rule, direction));
+        let found = parsed.as_ref().ok().map(|rule| match device {
+            Some(device) => device.reached(rule),
+            None => self.reached(rule, direction),
+        });
         let open = found.is_some() && self.open.contains(&id);
 
         let detail = {
@@ -628,6 +1050,17 @@ impl Rules {
                     &args([("count", count)]),
                 )),
                 None => self.l10n.text("rules-detail-invalid"),
+            };
+            let title = match (device, count) {
+                (Some(_), Some(count)) => AttrValue::from(self.l10n.msg(
+                    if open {
+                        "rules-device-detail-close"
+                    } else {
+                        "rules-device-detail-open"
+                    },
+                    &args([("count", count)]),
+                )),
+                _ => title,
             };
 
             html! {
@@ -716,12 +1149,19 @@ impl Rules {
                         {oninput}
                         {onblur}
                         {onkeydown} />
+                    if let Some(device) = device {
+                        {self.layout(ctx, link, device)}
+                    }
                     {detail}
                     {switch}
                     {reapply}
                     {remove}
                 </row>
                 {self.problem(&text, parsed.as_ref().err())}
+
+                if let Some(device) = device.filter(|_| enabled) {
+                    {self.device_notices(link, device)}
+                }
 
                 if enabled && failed {
                     <span class="rules-notice" data-test="rule-failed">
@@ -731,7 +1171,11 @@ impl Rules {
                 }
 
                 if let Some(found) = found.filter(|_| open) {
-                    {self.matches(ctx, id, found)}
+                    if let Some(device) = device {
+                        {self.wires(ctx, link, device, found)}
+                    } else {
+                        {self.matches(ctx, id, found)}
+                    }
                 }
             </column>
         }

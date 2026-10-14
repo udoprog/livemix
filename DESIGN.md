@@ -123,7 +123,11 @@ stays visible. What an expression reaches is folded under its line and
 opened per line by the count press (`aria-expanded`, `soft-lit` while open).
 This is the one place a row expands: the reach is read while writing the
 expression, beside it. Notices about the line (a parse error, a refused
-link) stay unfolded, one short line each.
+link) stay unfolded, one short line each. A line may carry one compact
+choice between its field and its count press, such as how a device rule lays
+a device over its strip. A list grouped by owner opens each owner with its
+owner-wide group: a strip's device rules stand before its per-channel port
+rules.
 
 A list narrowed to one thing says so in a `FilterBar`. In a form it is a
 full-width primary band like the selection bar, with its clear press quiet at

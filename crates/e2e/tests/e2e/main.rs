@@ -232,6 +232,8 @@ e2e::harness! {
         each_filter_narrows_its_own_axis_and_stands_the_way_back(graph),
         each_kind_survives_the_others_being_on(graph),
         the_instrument_livemix_supplies_is_told_from_the_hardware(graph),
+        a_stereo_device_is_wired_by_one_device_rule(audio_graph),
+        pressing_one_channel_turns_a_device_rule_into_port_rules(audio_graph),
         every_combination_of_the_row_switches(graph),
     },
     routing::{
@@ -290,6 +292,8 @@ e2e::harness! {
         filtering_narrows_the_list_to_one_port(graph),
         a_device_narrows_the_window_and_stays_narrowed(graph),
         a_rules_matches_stay_folded_until_it_is_opened(graph),
+        a_device_rule_is_added_and_survives_a_reload(audio_graph),
+        a_port_rule_takes_a_device_over_from_its_device_rule(audio_graph),
     },
     rta::{
         the_analyzer_gives_its_height_to_its_plot,
@@ -700,6 +704,7 @@ e2e::harness! {
         a_demo_in_the_manual_is_the_real_control(tutorial),
         the_presses_that_open_a_run_stand_in_a_column_of_their_own(tutorial),
         a_rule_can_be_written_in_the_manual(tutorial),
+        a_device_rule_is_written_in_the_manual(tutorial),
         the_inspector_is_narrowed_by_a_rule(tutorial),
         a_rule_tried_in_the_inspector_is_given_to_a_channel(tutorial),
         the_matrix_reaches_the_inspector_by_a_rule(tutorial),

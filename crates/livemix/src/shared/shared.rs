@@ -1354,7 +1354,9 @@ impl<'a> SharedState<'a> {
     /// The port rules take the device over on this strip; the device rule is
     /// removed where it named this device and nothing else, and otherwise
     /// stays for the devices it still reaches. Refused where the device is not
-    /// there, or where a wider rule would be left with nothing written.
+    /// there, or where a wider rule would be left with nothing written. Every
+    /// change is reported as the desk's: the browser that asked could not
+    /// have drawn any of it ahead of time.
     pub(crate) fn remap_graph_link(
         &self,
         id: GraphLinkId,
@@ -1486,7 +1488,7 @@ impl<'a> SharedState<'a> {
         }
 
         if removed {
-            self.notify(ClientEvent::GraphLinkRemoved(port, id));
+            self.notify_created(ClientEvent::GraphLinkRemoved(port, id));
         }
     }
 
@@ -3049,6 +3051,40 @@ mod tests {
 
         state.remap_graph_link(id, api::GlobalId::new(999), &[]);
         assert_eq!(state.graph_links().lock().len(), before, "an absent device");
+    }
+
+    #[test]
+    fn pressing_one_channel_of_a_pressed_device_leaves_port_rules() {
+        let (shared, port) = device_desk();
+        let state = shared.shared();
+        let route = |row| api::ControlAddress::Route {
+            route: api::RouteAddress::Link {
+                row,
+                port,
+                channel: None,
+            },
+        };
+
+        state.apply_control(
+            route(api::Endpoints::Node {
+                id: api::GlobalId::new(100),
+            }),
+            1,
+        );
+        assert_eq!(state.graph_links().lock().len(), 1);
+        assert!(port_rules(&state).is_empty());
+
+        state.apply_control(
+            route(api::Endpoints::Port {
+                id: api::GlobalId::new(102),
+            }),
+            0,
+        );
+
+        let links = state.graph_links().lock();
+        assert!(links.values().all(|gl| !gl.target.is_node()), "{links:?}");
+        drop(links);
+        assert_eq!(port_rules(&state).len(), 1);
     }
 
     #[test]

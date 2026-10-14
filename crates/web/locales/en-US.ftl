@@ -2189,8 +2189,30 @@ graph-inspect = Inspect device properties
 
 ## Link rules (rules.rs)
 
-rules-add = Add a rule
-rules-add-hint = Add an empty connection rule.
+rules-add = Add a port rule
+rules-add-hint = Add an empty port rule. It connects the ports it names to this one channel.
+rules-add-device = Add a device rule
+rules-add-device-hint = Add an empty device rule. It connects whole devices to this strip, spreading their channels over it.
+rules-devices-heading = Devices
+rules-layout = Layout
+rules-layout-hint = How a device's channels are spread over this strip.
+rules-layout-auto = Auto
+rules-layout-auto-hint = Pair channels in order. A mono device feeds both sides of a stereo strip, and a mono strip hears every channel.
+rules-layout-from = From channel { $channel }
+rules-layout-from-named = From channel { $channel } ({ $name })
+rules-device-detail-open = Show the devices this rule connects now ({ $count })
+rules-device-detail-close = Hide the devices this rule connects
+rules-device-matches = Devices now ({ $count })
+rules-device-matches-hint = Devices this rule names now, and where each of their channels goes. Set channels by hand to turn one device into port rules you can change one channel at a time.
+rules-device-matches-none = No devices with audio match this rule.
+rules-detail-wire = { $from } -> { $to }
+rules-detail-taken = Port rules on this strip connect this device instead.
+rules-detail-unwired = Nothing is connected with this layout.
+rules-remap = Set channels by hand
+rules-remap-hint = Replace this device's connections with port rules, one per channel, which can then be changed one at a time.
+rules-overridden = Port rules on this strip connect { $device } instead.
+rules-partial = Connects { $used } of the { $of } channels of { $device }.
+rules-dormant = This strip has no audio, so this rule connects nothing until it has.
 rules-channel-absent = Channel unavailable. Its rules are kept until it returns.
 rules-no-port = Port removed. Choose another port in Routing.
 rules-narrowed-none = No rules match this. Clear the filter above to see them all.

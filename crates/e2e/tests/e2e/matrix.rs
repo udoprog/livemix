@@ -590,3 +590,131 @@ pub async fn each_filter_narrows_its_own_axis_and_stands_the_way_back(
 
     Ok(())
 }
+
+/// The crossing of one line of the machine with the one input strip, by the
+/// line's own address: `gn` for a whole device, `gp` for one of its ports.
+fn crossing(end: &str, id: u32) -> String {
+    format!("[data-test='routing-link-cell'][data-control*='link:{end}:{id}:'] .link-toggle")
+}
+
+fn crossing_on(end: &str, id: u32) -> String {
+    format!("{}.on", crossing(end, id))
+}
+
+/// Every rule written, every device rule among them, and what the first one
+/// says.
+const RULE_INPUT: &str = "[data-test='rule-input']";
+const DEVICE_RULE_INPUT: &str = "[data-test='rules-devices'] [data-test='rule-input']";
+
+/// One stereo input on the desk and the matrix open on it.
+async fn interface_against_one_input(driver: &TestDriver) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver
+        .wait_count(&crossing("gn", Session::INTERFACE_NODE), 1)
+        .await?;
+    Ok(())
+}
+
+/// **A press where a whole stereo device meets a whole strip writes one device
+/// rule**, which wires left to left and right to right, and a second press on
+/// the same crossing takes it away again.
+#[tracing::instrument(skip_all)]
+pub async fn a_stereo_device_is_wired_by_one_device_rule(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    interface_against_one_input(driver).await?;
+
+    let whole = crossing("gn", Session::INTERFACE_NODE);
+    driver.press_nth(&whole, 0).await?;
+    driver
+        .wait_count(&crossing_on("gn", Session::INTERFACE_NODE), 1)
+        .await?;
+
+    driver.press_nth(FROM_OPEN, 0).await?;
+    driver
+        .wait_count(&crossing_on("gp", Session::INTERFACE_LEFT), 1)
+        .await?;
+    driver
+        .wait_count(&crossing_on("gp", Session::INTERFACE_RIGHT), 1)
+        .await?;
+    driver.press_nth(FROM_OPEN, 0).await?;
+    driver
+        .wait_count(&crossing_on("gn", Session::INTERFACE_NODE), 1)
+        .await?;
+
+    driver.open_window("toolbar-rules").await?;
+    driver.wait_count(DEVICE_RULE_INPUT, 1).await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+    ensure!(
+        driver
+            .find_one_by(DEVICE_RULE_INPUT)
+            .await?
+            .prop("value")
+            .await?
+            == format!("node.name = \"{}\"", Session::INTERFACE),
+        "the press did not write one rule naming the device"
+    );
+
+    driver.open_window("toolbar-routing").await?;
+    driver.press_nth(&whole, 0).await?;
+    driver
+        .wait_count(&crossing_on("gn", Session::INTERFACE_NODE), 0)
+        .await?;
+
+    driver.open_window("toolbar-rules").await?;
+    driver.wait_count(RULE_INPUT, 0).await?;
+    Ok(())
+}
+
+/// **Pressing one channel a device rule wired turns the rule into port rules
+/// and switches that channel off**, in one press, leaving the other channel
+/// wired as it was.
+#[tracing::instrument(skip_all)]
+pub async fn pressing_one_channel_turns_a_device_rule_into_port_rules(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    interface_against_one_input(driver).await?;
+
+    driver
+        .press_nth(&crossing("gn", Session::INTERFACE_NODE), 0)
+        .await?;
+    driver
+        .wait_count(&crossing_on("gn", Session::INTERFACE_NODE), 1)
+        .await?;
+
+    driver.press_nth(FROM_OPEN, 0).await?;
+    driver
+        .wait_count(&crossing_on("gp", Session::INTERFACE_RIGHT), 1)
+        .await?;
+
+    driver
+        .press_nth(&crossing("gp", Session::INTERFACE_RIGHT), 0)
+        .await?;
+    driver
+        .wait_count(&crossing_on("gp", Session::INTERFACE_RIGHT), 0)
+        .await?;
+    driver
+        .wait_count(&crossing_on("gp", Session::INTERFACE_LEFT), 1)
+        .await?;
+
+    driver.open_window("toolbar-rules").await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+    driver.wait_count(DEVICE_RULE_INPUT, 0).await?;
+    ensure!(
+        driver.find_one_by(RULE_INPUT).await?.prop("value").await?
+            == format!(
+                "node.name = \"{}\" and port.name = \"capture_FL\"",
+                Session::INTERFACE
+            ),
+        "the left channel was not kept as a port rule"
+    );
+    Ok(())
+}

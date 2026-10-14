@@ -497,7 +497,8 @@ pub async fn a_rules_matches_stay_folded_until_it_is_opened(
         let input = driver.find_nth(RULE_INPUT, index).await?;
         input.click().await?;
         input.clear().await?;
-        input.send_keys(&format!("{text}\n")).await?;
+        input.send_keys(text).await?;
+        driver.press_key(Key::Enter).await?;
     }
 
     for (index, text) in [
@@ -592,5 +593,132 @@ pub async fn a_rules_matches_stay_folded_until_it_is_opened(
     driver.set_style(&window, "width", "auto").await?;
     driver.snapshot("rules-wide-narrowed").await?;
 
+    Ok(())
+}
+
+/// A strip's device rules, and what each line of one carries beyond a port
+/// rule's: the press that adds one, its layout, the wires its opened detail
+/// lists, and what it says when port rules have taken its device over.
+const DEVICES: &str = "[data-test='rules-devices']";
+const DEVICE_ADD: &str = "[data-test='rules-add-device']";
+const DEVICE_INPUT: &str = "[data-test='rules-devices'] [data-test='rule-input']";
+const DEVICE_DETAIL: &str = "[data-test='rules-devices'] [data-test='rule-detail']";
+const DEVICE_WIRES: &str = "[data-test='rules-devices'] [data-test='rule-wire-text']";
+const OVERRIDDEN: &str = "[data-test='rules-devices'] [data-test='rule-overridden']";
+const RULE_ENABLED: &str = "[data-test='rule-enabled']";
+
+/// Write a rule into a field and commit it, waiting for what was stored.
+async fn write_rule(driver: &TestDriver, field: &str, index: usize, text: &str) -> Result<()> {
+    let input = driver
+        .find_all(By::Css(field))
+        .await?
+        .into_iter()
+        .nth(index)
+        .context("no such rule field")?;
+    input.click().await?;
+    input.clear().await?;
+    input.send_keys(text).await?;
+    driver.press_key(Key::Enter).await?;
+
+    driver
+        .wait_until("the rule to be stored", async || {
+            let fields = driver.find_all(By::Css(field)).await?;
+            let Some(field) = fields.get(index) else {
+                return Ok(false);
+            };
+            Ok(field.prop("value").await? == text)
+        })
+        .await
+}
+
+/// **A device rule connects a whole device, and is still there after a
+/// reload, layout and all.** The stereo interface lands left on left and
+/// right on right; laid out from its second channel, that channel feeds both
+/// sides.
+#[tracing::instrument(skip_all)]
+pub async fn a_device_rule_is_added_and_survives_a_reload(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_rules(driver).await?;
+
+    driver.wait_count(DEVICES, 1).await?;
+    driver.wait_count(RULE_INPUT, 0).await?;
+    driver.press_nth(DEVICE_ADD, 0).await?;
+    driver.wait_count(DEVICE_INPUT, 1).await?;
+
+    let rule = format!("node.name = \"{}\"", Session::INTERFACE);
+    write_rule(driver, DEVICE_INPUT, 0, &rule).await?;
+
+    driver.press_nth(DEVICE_DETAIL, 0).await?;
+    driver
+        .wait_texts(DEVICE_WIRES, ["capture_FL -> L, capture_FR -> R"])
+        .await?;
+    driver.snapshot("rules-device-rule").await?;
+
+    driver.choose("rule-layout", "from-2").await?;
+    driver
+        .wait_texts(DEVICE_WIRES, ["capture_FR -> L, capture_FR -> R"])
+        .await?;
+
+    driver.reload().await?;
+    driver.wait_count(RULES_WINDOW, 1).await?;
+    driver.wait_count(DEVICE_INPUT, 1).await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+    ensure!(
+        driver
+            .find_one_by(DEVICE_INPUT)
+            .await?
+            .prop("value")
+            .await?
+            == rule,
+        "the device rule's expression did not survive"
+    );
+
+    driver.press_nth(DEVICE_DETAIL, 0).await?;
+    driver
+        .wait_texts(DEVICE_WIRES, ["capture_FR -> L, capture_FR -> R"])
+        .await?;
+    Ok(())
+}
+
+/// **A port rule on the strip takes the device over from its device rule**,
+/// and gives it back when it is switched off.
+#[tracing::instrument(skip_all)]
+pub async fn a_port_rule_takes_a_device_over_from_its_device_rule(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    open_rules(driver).await?;
+
+    driver.press_nth(DEVICE_ADD, 0).await?;
+    driver.wait_count(DEVICE_INPUT, 1).await?;
+    write_rule(
+        driver,
+        DEVICE_INPUT,
+        0,
+        &format!("node.name = \"{}\"", Session::INTERFACE),
+    )
+    .await?;
+    driver.wait_count(OVERRIDDEN, 0).await?;
+
+    driver.press_nth(RULE_ADD, 0).await?;
+    driver.wait_count(RULE_INPUT, 2).await?;
+    write_rule(driver, RULE_INPUT, 1, "port.name = \"capture_FR\"").await?;
+
+    driver.wait_count(OVERRIDDEN, 1).await?;
+    driver.press_nth(DEVICE_DETAIL, 0).await?;
+    driver
+        .wait_texts(
+            DEVICE_WIRES,
+            ["Port rules on this strip connect this device instead."],
+        )
+        .await?;
+
+    driver.press_nth(RULE_ENABLED, 1).await?;
+    driver.wait_count(OVERRIDDEN, 0).await?;
+    driver
+        .wait_texts(DEVICE_WIRES, ["capture_FL -> L, capture_FR -> R"])
+        .await?;
     Ok(())
 }
