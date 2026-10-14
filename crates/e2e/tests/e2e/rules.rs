@@ -461,6 +461,10 @@ pub async fn a_narrowing_outlives_the_port_it_was_aimed_at(
 /// Drawn wide and at docked width with a realistic set: a rule that reaches
 /// ports, one that reaches none, a disabled one, and the window narrowed to one
 /// port.
+///
+/// Each rule is typed and the next added straight after it, without waiting.
+/// Rules were drawn in the order of their random ids, so a new rule could land
+/// above the one just typed and take the next typing in its place.
 #[tracing::instrument(skip_all)]
 pub async fn a_rules_matches_stay_folded_until_it_is_opened(
     driver: &mut TestDriver,
@@ -481,9 +485,19 @@ pub async fn a_rules_matches_stay_folded_until_it_is_opened(
     driver.wait_count(RULES_WINDOW_ALL, 1).await?;
     driver.wait_count(RULE_ADD, 4).await?;
 
-    for (section, count) in [(0, 1), (0, 2), (1, 3), (2, 4)] {
+    for (section, index, text) in [
+        (0, 0, "true"),
+        (0, 1, "node.name = \"Nothing\""),
+        (1, 2, "port.name ~ \"^capture_\""),
+        (2, 3, "true"),
+    ] {
         driver.press_nth(RULE_ADD, section).await?;
-        driver.wait_count(RULE_INPUT, count).await?;
+        driver.wait_count(RULE_INPUT, index + 1).await?;
+
+        let input = driver.find_nth(RULE_INPUT, index).await?;
+        input.click().await?;
+        input.clear().await?;
+        input.send_keys(&format!("{text}\n")).await?;
     }
 
     for (index, text) in [
@@ -492,13 +506,8 @@ pub async fn a_rules_matches_stay_folded_until_it_is_opened(
         (2, "port.name ~ \"^capture_\""),
         (3, "true"),
     ] {
-        let input = driver.find_nth(RULE_INPUT, index).await?;
-        input.click().await?;
-        input.clear().await?;
-        input.send_keys(&format!("{text}\n")).await?;
-
         driver
-            .wait_until("the rule to be stored", async || {
+            .wait_until("each rule to keep what was typed into it", async || {
                 let input = driver.find_nth(RULE_INPUT, index).await?;
                 Ok(input.prop("value").await? == text)
             })

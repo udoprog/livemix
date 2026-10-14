@@ -3931,6 +3931,7 @@ mod tests {
                 rule: Rule::equals("node.name", "Minilab3"),
                 enabled: true,
                 failed: false,
+                seen: 0,
             },
         )]);
 

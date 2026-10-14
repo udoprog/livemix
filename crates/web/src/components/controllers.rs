@@ -1282,6 +1282,7 @@ mod tests {
                 rule,
                 enabled,
                 failed,
+                seen: 0,
             },
         );
     }

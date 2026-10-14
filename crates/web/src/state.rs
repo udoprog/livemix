@@ -1244,6 +1244,11 @@ pub(crate) struct GraphLink {
     pub(crate) enabled: bool,
     /// Whether the daemon is currently refusing the link this rule asks for.
     pub(crate) failed: bool,
+    /// When this page first heard of the link, counting up. Ids are random, so
+    /// this is what keeps a channel's rules in the order they were added: a
+    /// new rule lands last, beside the press that added it. Kept across
+    /// updates by [`Global::put_graph_link`].
+    pub(crate) seen: u64,
 }
 
 /// One target's latest magnitudes, holding every analyzed channel end to end.
@@ -1826,6 +1831,7 @@ struct GlobalState {
     autostart: RefCell<GlobalAutostart>,
     server: RefCell<GlobalServer>,
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
+    graph_links_seen: Cell<u64>,
     graph_nodes: RefCell<BTreeMap<GlobalId, api::GraphNode>>,
     graph_ports: RefCell<BTreeMap<GlobalId, api::GraphPort>>,
     foreign_links: RefCell<HashMap<(PortId, u32, GlobalId), GlobalId>>,
@@ -2023,6 +2029,7 @@ impl GlobalState {
             autostart: RefCell::new(GlobalAutostart::default()),
             server: RefCell::new(GlobalServer::default()),
             graph_links: RefCell::new(BTreeMap::new()),
+            graph_links_seen: Cell::new(0),
             graph_nodes: RefCell::new(BTreeMap::new()),
             graph_ports: RefCell::new(BTreeMap::new()),
             foreign_links: RefCell::new(HashMap::new()),
@@ -2778,7 +2785,7 @@ impl Global {
     /// Link one of livemix's ports to whatever a rule names out in the graph.
     pub(crate) fn add_graph_link(&self, port: PortId, channel: u32, rule: Rule) {
         if let Some(id) = self.name_one() {
-            self.graph_links().borrow_mut().insert(
+            self.put_graph_link(
                 GraphLinkId::new(id),
                 GraphLink {
                     port,
@@ -2786,6 +2793,7 @@ impl Global {
                     rule,
                     enabled: true,
                     failed: false,
+                    seen: 0,
                 },
             );
 
@@ -2804,6 +2812,23 @@ impl Global {
                 },
             );
         });
+    }
+
+    /// Store what is known of one link, keeping when it was first heard of
+    /// and drawing the next count for one never heard of before.
+    pub(crate) fn put_graph_link(&self, id: GraphLinkId, mut link: GraphLink) {
+        let mut links = self.graph_links().borrow_mut();
+
+        link.seen = match links.get(&id) {
+            Some(known) => known.seen,
+            None => {
+                let next = self.state.graph_links_seen.get();
+                self.state.graph_links_seen.set(next + 1);
+                next
+            }
+        };
+
+        links.insert(id, link);
     }
 
     /// Change what an existing link is looking for.
@@ -8482,6 +8507,35 @@ mod tests {
 
     fn global() -> Global {
         Global::new(ErrorSink::new(yew::Callback::noop()))
+    }
+
+    /// **A link keeps the place it was first heard of in, whatever its id.**
+    /// Ids are random, so a rule added after another can carry the smaller
+    /// one; drawn by id it would jump above the rule typed a moment before.
+    #[test]
+    fn a_link_keeps_the_order_it_was_first_heard_of_in() {
+        use api::{GraphLinkId, Rule};
+
+        let global = global();
+
+        let link = |rule: Rule| super::GraphLink {
+            port: PortId::new(1),
+            channel: 0,
+            rule,
+            enabled: true,
+            failed: false,
+            seen: 0,
+        };
+
+        global.put_graph_link(GraphLinkId::new(9), link(Rule::never()));
+        global.put_graph_link(GraphLinkId::new(2), link(Rule::never()));
+        global.put_graph_link(GraphLinkId::new(9), link(Rule::always()));
+
+        let links = global.graph_links().borrow();
+        let seen = |id| links.get(&GraphLinkId::new(id)).map(|gl| gl.seen);
+
+        assert_eq!(seen(9), Some(0), "the first link heard of, updated since");
+        assert_eq!(seen(2), Some(1), "the link heard of second");
     }
 
     #[test]

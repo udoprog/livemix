@@ -480,10 +480,16 @@ impl Rules {
             .get(&port)
             .is_some_and(|port| port.midi_enabled && channel as usize == port.kind.channels());
 
-        let rows = graph_links
+        let mut on_channel = graph_links
             .iter()
             .filter(|(_, gl)| gl.port == port && gl.channel == channel)
             .filter(|&(&id, _)| only.is_none_or(|only| only.contains(&id)))
+            .collect::<Vec<_>>();
+
+        on_channel.sort_by_key(|(_, gl)| gl.seen);
+
+        let rows = on_channel
+            .into_iter()
             .map(|(&id, gl)| {
                 self.rule_row(
                     ctx,

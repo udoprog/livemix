@@ -1788,7 +1788,7 @@ impl Component for App {
                         enabled,
                         failed,
                     }) => {
-                        self.global.graph_links().borrow_mut().insert(
+                        self.global.put_graph_link(
                             id,
                             crate::state::GraphLink {
                                 port,
@@ -1796,6 +1796,7 @@ impl Component for App {
                                 rule,
                                 enabled,
                                 failed,
+                                seen: 0,
                             },
                         );
                     }
