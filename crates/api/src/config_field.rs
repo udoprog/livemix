@@ -14,6 +14,23 @@ macro_rules! fields {
         }
 
         impl ConfigField {
+    /// The one side of the graph a port setting applies to, where it is not
+    /// both: a trim and a polarity act on what arrives, the output gain and
+    /// delay, the latency report and the monitor on what leaves for a device.
+    /// A port on the other side has no such setting, and its setter does
+    /// nothing there.
+    pub fn port_side(self) -> Option<crate::Direction> {
+        match self {
+            Self::Trim | Self::Polarity => Some(crate::Direction::Input),
+            Self::OutputGain
+            | Self::OutputDelay
+            | Self::AutoOutputDelay
+            | Self::ReportLatency
+            | Self::Monitor => Some(crate::Direction::Output),
+            _ => None,
+        }
+    }
+
             /// Every field there is, in declaration order.
             pub const ALL: &'static [ConfigField] = &[$(ConfigField::$variant),*];
 

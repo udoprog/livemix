@@ -1394,18 +1394,14 @@ async fn handler(
                         }
                     }
                 }
-                // Nothing to tell a browser. The only field a port knows how
-                // to forget is the one the virtual instrument's migration
-                // reads, and no browser has ever drawn it; see
-                // `Port::remove_config` for what may be in here at all.
-                ClientEvent::PortConfigRemoved(..) => {}
-                ClientEvent::PortConfigChanged(port_id, key) => {
+                ClientEvent::PortConfigChanged(port_id, key)
+                | ClientEvent::PortConfigRemoved(port_id, key) => {
                     let ports = shared.shared_ports();
 
-                    let Some(value) = ports
-                        .get(port_id)
-                        .and_then(|p| api::ConfigField::from_key(&key).and_then(|f| p.config(f)))
-                    else {
+                    let Some(value) = ports.get(port_id).and_then(|p| {
+                        let field = api::ConfigField::from_key(&key)?;
+                        p.config(field).or_else(|| cleared(field))
+                    }) else {
                         continue;
                     };
 
@@ -1417,13 +1413,14 @@ async fn handler(
                         },
                     ))?;
                 }
-                ClientEvent::BusConfigChanged(bus_id, key) => {
+                ClientEvent::BusConfigChanged(bus_id, key)
+                | ClientEvent::BusConfigRemoved(bus_id, key) => {
                     let buses = shared.shared_buses();
 
-                    let Some(value) = buses
-                        .get(&bus_id)
-                        .and_then(|b| api::ConfigField::from_key(&key).and_then(|f| b.config(f)))
-                    else {
+                    let Some(value) = buses.get(&bus_id).and_then(|b| {
+                        let field = api::ConfigField::from_key(&key)?;
+                        b.config(field).or_else(|| cleared(field))
+                    }) else {
                         continue;
                     };
 
@@ -1517,13 +1514,14 @@ async fn handler(
                         }
                     }
                 }
-                ClientEvent::DcaConfigChanged(dca_id, key) => {
+                ClientEvent::DcaConfigChanged(dca_id, key)
+                | ClientEvent::DcaConfigRemoved(dca_id, key) => {
                     let dcas = shared.dcas().lock();
 
-                    let Some(value) = dcas
-                        .get(&dca_id)
-                        .and_then(|d| api::ConfigField::from_key(&key).and_then(|f| d.config(f)))
-                    else {
+                    let Some(value) = dcas.get(&dca_id).and_then(|d| {
+                        let field = api::ConfigField::from_key(&key)?;
+                        d.config(field).or_else(|| cleared(field))
+                    }) else {
                         continue;
                     };
 
@@ -1564,7 +1562,8 @@ async fn handler(
                         }
                     }
                 }
-                ClientEvent::TrackConfigChanged(track_id, key) => {
+                ClientEvent::TrackConfigChanged(track_id, key)
+                | ClientEvent::TrackConfigRemoved(track_id, key) => {
                     let tracks = shared.tracks().lock();
 
                     let Some(track) = tracks.get(&track_id) else {
@@ -1584,7 +1583,7 @@ async fn handler(
                         continue;
                     }
 
-                    if let Some(value) = track.config(field) {
+                    if let Some(value) = track.config(field).or_else(|| cleared(field)) {
                         server.broadcast(track_config_event(track_id, field, value))?;
                     }
                 }
@@ -1920,6 +1919,19 @@ async fn handler(
             key: field.key(),
             value,
         })
+    }
+
+    /// What a browser is told a setting now holds where nothing is stored for
+    /// it: the settings a strip may simply not have, whose absence has to be
+    /// said rather than left unsaid, or a browser goes on drawing the old one.
+    fn cleared(field: api::ConfigField) -> Option<api::Value> {
+        match field {
+            api::ConfigField::Color | api::ConfigField::TextColor => {
+                Some(api::Value::from(api::Color::EMPTY.to_string()))
+            }
+            api::ConfigField::StripLayout => Some(api::Value::empty()),
+            _ => None,
+        }
     }
 
     /// One application-level setting, whichever set it belongs to.
@@ -3127,6 +3139,17 @@ impl ws::Handler for MyHandler {
                     present: entries.is_some(),
                     entries: entries.unwrap_or_default(),
                 });
+            }
+            api::Request::RemoveRaw => {
+                let Some(request) = incoming.read::<api::RemoveRawRequest>() else {
+                    return Ok(());
+                };
+
+                if !crate::raw::remove(&shared, request.target, request.key) {
+                    tracing::debug!(target = ?request.target, key = %request.key, "Refused a raw delete");
+                }
+
+                outgoing.write(api::Empty);
             }
             api::Request::ExportDesk => {
                 let Some(request) = incoming.read::<api::ExportDeskRequest>() else {

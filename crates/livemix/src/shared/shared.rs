@@ -2183,6 +2183,16 @@ fn set_flag(current: &mut bool, value: &Value) -> bool {
     }
 }
 
+/// Forget a colour or a strip layout, the settings a strip may simply not
+/// have, reporting whether there was anything to forget.
+fn forget_style(style: &mut Style, layout: &mut Option<Value>, field: ConfigField) -> bool {
+    match field {
+        ConfigField::Color | ConfigField::TextColor => style.forget(field),
+        ConfigField::StripLayout => layout.take().is_some(),
+        _ => false,
+    }
+}
+
 /// How such a flag is stored: a boolean, present either way.
 fn flag_config(flag: bool) -> Option<Value> {
     Some(Value::from(flag))

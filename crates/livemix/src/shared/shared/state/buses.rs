@@ -162,6 +162,12 @@ impl Bus {
         }
     }
 
+    /// Forget one stored value, as [`Port::remove_config`] does.
+    pub(crate) fn remove_config(&mut self, key: ConfigKey) -> bool {
+        ConfigField::from_key(&key)
+            .is_some_and(|field| forget_style(&mut self.style, &mut self.layout, field))
+    }
+
     /// This bus's configuration, as it would be stored.
     pub(crate) fn config(&self, field: ConfigField) -> Option<Value> {
         let value = match field {
@@ -606,6 +612,24 @@ impl<'a> SharedState<'a> {
         if ConfigField::from_key(&key) == Some(ConfigField::MidiEnabled) {
             self.notify(ClientEvent::BusUpdated(bus_id));
         }
+    }
+
+    /// Take one of a bus's configuration values off the desk and off disk. See
+    /// [`SharedState::remove_port_config`].
+    pub(crate) fn remove_bus_config(&self, bus_id: BusId, key: ConfigKey) {
+        {
+            let mut buses = self.inner.buses.lock();
+
+            let Some(bus) = buses.get_mut(&bus_id) else {
+                return;
+            };
+
+            if !bus.remove_config(key) {
+                return;
+            }
+        }
+
+        self.notify(ClientEvent::BusConfigRemoved(bus_id, key));
     }
 
     /// Set a bus's channel layout: how wide the mix is.

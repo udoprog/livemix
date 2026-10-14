@@ -779,6 +779,17 @@ impl Track {
         }
     }
 
+    /// Forget one stored colour, as [`Port::remove_config`] does. A lane has
+    /// no strip layout.
+    ///
+    /// [`Port::remove_config`]: super::Port::remove_config
+    pub(crate) fn remove_config(&mut self, key: ConfigKey) -> bool {
+        match ConfigField::from_key(&key) {
+            Some(field @ (ConfigField::Color | ConfigField::TextColor)) => self.style.forget(field),
+            _ => false,
+        }
+    }
+
     /// This track's configuration, as it would be stored. Answers for every
     /// field [`Track::set_config`] takes, which a test in `state` holds.
     pub(crate) fn config(&self, field: ConfigField) -> Option<Value> {
@@ -1386,6 +1397,24 @@ impl<'a> SharedState<'a> {
 
         self.answering(resolved)
             .notify(ClientEvent::TrackConfigChanged(track_id, key));
+    }
+
+    /// Take one of a track's configuration values off the desk and off disk.
+    /// See [`SharedState::remove_port_config`].
+    pub(crate) fn remove_track_config(&self, track_id: TrackId, key: ConfigKey) {
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks.get_mut(&track_id) else {
+                return;
+            };
+
+            if !track.remove_config(key) {
+                return;
+            }
+        }
+
+        self.notify(ClientEvent::TrackConfigRemoved(track_id, key));
     }
 
     /// Point a track at a different strip, or a different point on one.

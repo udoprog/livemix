@@ -442,8 +442,8 @@ impl Bridge {
                     }
                 }
                 ClientEvent::PortConfigChanged(..) | ClientEvent::PortConfigRemoved(..) => {}
-                ClientEvent::BusConfigChanged(..) => {}
-                ClientEvent::DcaConfigChanged(..) => {}
+                ClientEvent::BusConfigChanged(..) | ClientEvent::BusConfigRemoved(..) => {}
+                ClientEvent::DcaConfigChanged(..) | ClientEvent::DcaConfigRemoved(..) => {}
                 ClientEvent::DcasReordered => {}
                 ClientEvent::SessionUpdated(..)
                 | ClientEvent::SessionConfigChanged(..)
@@ -516,6 +516,7 @@ impl Bridge {
                 | ClientEvent::RecordingUpdated(_)
                 | ClientEvent::RecordingRemoved(_)
                 | ClientEvent::TrackConfigChanged(..)
+                | ClientEvent::TrackConfigRemoved(..)
                 | ClientEvent::TracksReordered => {}
                 ClientEvent::TransportChanged => {}
                 _ => {}

@@ -72,6 +72,14 @@ impl Dca {
         }
     }
 
+    /// Forget one stored value, as [`Port::remove_config`] does.
+    ///
+    /// [`Port::remove_config`]: super::Port::remove_config
+    pub(crate) fn remove_config(&mut self, key: ConfigKey) -> bool {
+        ConfigField::from_key(&key)
+            .is_some_and(|field| forget_style(&mut self.style, &mut self.layout, field))
+    }
+
     /// This DCA's configuration, as it would be stored.
     pub(crate) fn config(&self, field: ConfigField) -> Option<Value> {
         let value = match field {
@@ -149,6 +157,24 @@ impl<'a> SharedState<'a> {
         }
 
         self.notify(ClientEvent::DcaConfigChanged(dca_id, key));
+    }
+
+    /// Take one of a DCA's configuration values off the desk and off disk. See
+    /// [`SharedState::remove_port_config`].
+    pub(crate) fn remove_dca_config(&self, dca_id: DcaId, key: ConfigKey) {
+        {
+            let mut dcas = self.inner.dcas.lock();
+
+            let Some(dca) = dcas.get_mut(&dca_id) else {
+                return;
+            };
+
+            if !dca.remove_config(key) {
+                return;
+            }
+        }
+
+        self.notify(ClientEvent::DcaConfigRemoved(dca_id, key));
     }
 
     /// Remove the given DCA.

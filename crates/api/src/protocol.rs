@@ -1695,6 +1695,14 @@ pub struct RawConfigRequest {
     pub target: RawTarget,
 }
 
+/// Delete one row of a raw view: forget an optional setting, or put one that
+/// always has a value back to its default. See [`RawTarget::removal`].
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveRawRequest {
+    pub target: RawTarget,
+    pub key: ConfigKey,
+}
+
 /// One stored setting: the key it is keyed by, and the payload kept against it.
 #[derive(Debug, Encode, Decode)]
 #[musli(global)]

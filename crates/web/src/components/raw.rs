@@ -10,7 +10,7 @@ use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{BarHost, EntityTable, Note, RelatedItem, RelatedToolbar};
+use crate::components::{BarHost, Confirm, EntityTable, Note, RelatedItem, RelatedToolbar};
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -43,6 +43,7 @@ pub(crate) enum Msg {
     Revert(ConfigKey),
     Override(ConfigKey),
     Expand(ConfigKey),
+    ArmRemove(Option<ConfigKey>),
     Remove(ConfigKey),
 }
 
@@ -82,6 +83,10 @@ pub(crate) struct Raw {
     owed: bool,
     drafts: BTreeMap<ConfigKey, Draft>,
     expanded: BTreeSet<ConfigKey>,
+    /// The row whose delete is waiting to be confirmed, and the press it was
+    /// asked from.
+    armed: Option<ConfigKey>,
+    remove_anchor: NodeRef,
 }
 
 impl Component for Raw {
@@ -122,6 +127,8 @@ impl Component for Raw {
             owed: false,
             drafts: BTreeMap::new(),
             expanded: BTreeSet::new(),
+            armed: None,
+            remove_anchor: NodeRef::default(),
         };
 
         this.ask(ctx);
@@ -135,6 +142,7 @@ impl Component for Raw {
 
         self.drafts.clear();
         self.expanded.clear();
+        self.armed = None;
         self.entries.clear();
         self.asked = false;
         self.ask(ctx);
@@ -224,15 +232,12 @@ impl Component for Raw {
 
                 true
             }
+            Msg::ArmRemove(armed) => self.arm(ctx.props().target, armed),
             Msg::Remove(key) => {
-                let Some(scope) = ctx.props().target.scope() else {
-                    return false;
-                };
+                if self.confirmed(ctx.props().target, key) {
+                    self.ask(ctx);
+                }
 
-                self.drafts.remove(&key);
-                self.expanded.remove(&key);
-                self.global.remove_config(key, scope);
-                self.ask(ctx);
                 true
             }
         }
@@ -355,7 +360,8 @@ impl Raw {
         });
 
         let rows = area_rows(&value).to_string();
-        let removable = target.scope().is_some();
+        let removal = self.removal(target, key);
+        let armed = removal.is_some() && self.armed == Some(key);
 
         html! {
             <div class="raw-row" data-test="raw-row" key={key.to_string()}>
@@ -441,20 +447,107 @@ impl Raw {
                         </button>
                     }
 
-                    if removable {
+                    if let Some(removal) = removal {
                         <button
+                            ref={if armed { self.remove_anchor.clone() } else { NodeRef::default() }}
                             type="button"
-                            class="btn joined-press joined-press-danger raw-press"
+                            class={classes!("btn", "joined-press", "joined-press-danger", "raw-press", armed.then_some("active"))}
+                            aria-pressed={armed.to_string()}
                             data-test="raw-remove"
-                            title={self.l10n.msg("raw-remove-hint", &args([("key", key.to_string())]))}
-                            onclick={link.callback(move |_: MouseEvent| Msg::Remove(key))}
+                            title={self.l10n.msg(removal_hint(removal), &args([("key", key.to_string())]))}
+                            onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(key)))}
                         >
                             <icon name="trash" class="danger" />
                         </button>
                     }
                 </div>
+
+                if let (true, Some(removal)) = (armed, removal) {
+                    {self.confirm(ctx, key, removal)}
+                }
             </div>
         }
+    }
+
+    /// The question a delete press arms, saying which setting goes and whether
+    /// it is forgotten or put back to its default.
+    fn confirm(&self, ctx: &Context<Self>, key: ConfigKey, removal: api::RawRemoval) -> Html {
+        let link = ctx.link();
+        let named = args([("key", key.to_string())]);
+
+        html! {
+            <Confirm
+                prompt={self.l10n.msg("raw-remove-prompt", &named)}
+                cost={self.l10n.msg(removal_cost(removal), &named)}
+                action={self.l10n.text("raw-remove")}
+                anchor={self.remove_anchor.clone()}
+                onconfirm={link.callback(move |()| Msg::Remove(key))}
+                oncancel={link.callback(|()| Msg::ArmRemove(None))}
+                test="raw-remove-confirm"
+                restore_focus=true
+            />
+        }
+    }
+
+    /// What deleting one row would do, or `None` where this window offers no
+    /// delete for it: the row says what the thing is, or it is a port setting
+    /// that only applies on the other side of the graph from this port.
+    fn removal(&self, target: api::RawTarget, key: ConfigKey) -> Option<api::RawRemoval> {
+        let api::RawTarget::Port { id } = target else {
+            return target.removal(&key);
+        };
+
+        let direction = self.global.ports().borrow().get(&id)?.direction;
+        target.port_removal(&key, direction)
+    }
+
+    /// Ask before deleting one row, or stop asking with `None`. Nothing is
+    /// sent until the question is answered; see [`Raw::confirmed`].
+    fn arm(&mut self, target: api::RawTarget, armed: Option<ConfigKey>) -> bool {
+        let armed = armed.filter(|&key| self.removal(target, key).is_some());
+        let changed = self.armed != armed;
+        self.armed = armed;
+        changed
+    }
+
+    /// The question about one row was answered yes: delete it, reporting
+    /// whether anything was sent.
+    fn confirmed(&mut self, target: api::RawTarget, key: ConfigKey) -> bool {
+        if self.armed.take() != Some(key) || !self.remove(target, key) {
+            return false;
+        }
+
+        self.drafts.remove(&key);
+        self.expanded.remove(&key);
+        true
+    }
+
+    /// Send one confirmed delete to whatever owns the row, reporting whether
+    /// there was anything that could take it.
+    fn remove(&self, target: api::RawTarget, key: ConfigKey) -> bool {
+        if self.removal(target, key).is_none() {
+            return false;
+        }
+
+        match target {
+            api::RawTarget::Global | api::RawTarget::Session => {
+                let Some(scope) = target.scope() else {
+                    return false;
+                };
+
+                self.global.remove_config(key, scope);
+            }
+            api::RawTarget::Controller { id } => {
+                if key != api::Controller::key(id) {
+                    return false;
+                }
+
+                self.global.remove_config(key, api::Controller::SCOPE);
+            }
+            _ => self.global.remove_raw(target, key),
+        }
+
+        true
     }
 
     /// Whether this window has a door onto one setting.
@@ -1155,6 +1248,23 @@ fn map_of(value: api::Value) -> Option<ChannelMap> {
     Some(ChannelMap::from_bits(u16::try_from(value.as_i64()?).ok()?))
 }
 
+/// What hovering a delete press says it does.
+fn removal_hint(removal: api::RawRemoval) -> &'static str {
+    match removal {
+        api::RawRemoval::Remove => "raw-remove-hint",
+        api::RawRemoval::Reset => "raw-reset-hint",
+    }
+}
+
+/// What confirming a delete costs, which is the one thing the two kinds differ
+/// in.
+fn removal_cost(removal: api::RawRemoval) -> &'static str {
+    match removal {
+        api::RawRemoval::Remove => "raw-remove-cost",
+        api::RawRemoval::Reset => "raw-reset-cost",
+    }
+}
+
 /// What the window says about the rows it is showing.
 fn hint_of(target: api::RawTarget) -> &'static str {
     match target {
@@ -1190,7 +1300,169 @@ mod tests {
             owed: false,
             drafts: BTreeMap::new(),
             expanded: BTreeSet::new(),
+            armed: None,
+            remove_anchor: NodeRef::default(),
         }
+    }
+
+    #[test]
+    fn rows_that_say_what_a_thing_is_offer_no_delete() {
+        let mut raw = raw();
+        let port = api::RawTarget::Port {
+            id: api::PortId::new(1),
+        };
+
+        for field in [
+            ConfigField::Kind,
+            ConfigField::Ord,
+            ConfigField::Channel,
+            ConfigField::Device,
+            ConfigField::Controller,
+            ConfigField::ControllerManaged,
+        ] {
+            assert_eq!(port.removal(&field.key()), None, "{field:?}");
+            assert!(!raw.arm(port, Some(field.key())), "{field:?} armed");
+            assert_eq!(raw.armed, None);
+        }
+
+        for (target, fields) in [
+            (
+                api::RawTarget::BusOutput {
+                    bus: api::BusId::new(1),
+                    port: api::PortId::new(1),
+                },
+                ConfigField::BUS_OUTPUT_ROW.as_slice(),
+            ),
+            (
+                api::RawTarget::DirectOut {
+                    from: api::PortId::new(1),
+                    to: api::PortId::new(2),
+                },
+                ConfigField::DIRECT_OUT_ROW.as_slice(),
+            ),
+            (
+                api::RawTarget::Recording {
+                    id: api::RecordingId::new(1),
+                },
+                ConfigField::RECORDING_ROW.as_slice(),
+            ),
+        ] {
+            for field in fields {
+                assert_eq!(target.removal(&field.key()), None, "{target:?} {field:?}");
+            }
+        }
+
+        assert_eq!(
+            port.removal(&ConfigField::Color.key()),
+            Some(api::RawRemoval::Remove)
+        );
+        assert_eq!(
+            port.removal(&ConfigField::Gain.key()),
+            Some(api::RawRemoval::Reset)
+        );
+    }
+
+    #[test]
+    fn a_port_offers_no_delete_for_the_other_sides_settings() {
+        let mut raw = raw();
+        let input = api::PortId::new(1);
+        let output = api::PortId::new(2);
+
+        for (id, direction) in [(input, Direction::Input), (output, Direction::Output)] {
+            let mut ports = raw.global.ports().borrow_mut();
+            let crate::state::Entry::Vacant(entry) = ports.entry(id) else {
+                unreachable!()
+            };
+
+            entry.insert(crate::state::Port {
+                direction,
+                id,
+                order: 0,
+                name: String::new(),
+                channel: api::Channel::default(),
+                kind: Kind::Stereo,
+                midi_enabled: false,
+                carries: api::Carries::configured(Kind::Stereo, false),
+                style: api::Style::default(),
+                controllers: Vec::new(),
+                analyze: false,
+                meter: Insertion::PostFaderEffects,
+                trim: 1.0,
+                output_gain: 1.0,
+                output_delay: 0,
+                report_latency: None,
+                auto_output_delay: false,
+                polarity: Polarity::FLAT,
+                balance: 0.0,
+                monitor: false,
+                record: false,
+                fader: crate::state::Fader {
+                    gain: 1.0,
+                    mute: false,
+                    solo: false,
+                },
+                desktop: false,
+                device: false,
+                width: api::STRIP_UNITS,
+                layout: None,
+                outputs: Default::default(),
+            });
+        }
+
+        let input = api::RawTarget::Port { id: input };
+        let output = api::RawTarget::Port { id: output };
+
+        for field in [
+            ConfigField::OutputGain,
+            ConfigField::OutputDelay,
+            ConfigField::AutoOutputDelay,
+            ConfigField::ReportLatency,
+            ConfigField::Monitor,
+        ] {
+            assert_eq!(raw.removal(input, field.key()), None, "input {field:?}");
+            assert!(!raw.arm(input, Some(field.key())), "input {field:?} armed");
+            assert!(
+                raw.removal(output, field.key()).is_some(),
+                "output {field:?}"
+            );
+        }
+
+        for field in [ConfigField::Trim, ConfigField::Polarity] {
+            assert_eq!(raw.removal(output, field.key()), None, "output {field:?}");
+            assert!(raw.removal(input, field.key()).is_some(), "input {field:?}");
+        }
+
+        for field in [ConfigField::Gain, ConfigField::Color, ConfigField::Balance] {
+            assert!(raw.removal(input, field.key()).is_some(), "input {field:?}");
+            assert!(
+                raw.removal(output, field.key()).is_some(),
+                "output {field:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_delete_asks_before_it_sends() {
+        let mut raw = raw();
+        let target = api::RawTarget::Global;
+        let key = ConfigField::Layout.key();
+        raw.global
+            .configs()
+            .borrow_mut()
+            .insert(key, api::Value::from(true));
+        let stored = |raw: &Raw| raw.global.configs().borrow().contains_key(&key);
+
+        assert!(raw.arm(target, Some(key)));
+        assert!(stored(&raw), "arming sent the delete");
+
+        assert!(raw.arm(target, None));
+        assert!(!raw.confirmed(target, key), "a cancelled delete was sent");
+        assert!(stored(&raw));
+
+        assert!(raw.arm(target, Some(key)));
+        assert!(raw.confirmed(target, key));
+        assert!(!stored(&raw), "the confirmed delete was not sent");
+        assert_eq!(raw.armed, None);
     }
 
     #[test]

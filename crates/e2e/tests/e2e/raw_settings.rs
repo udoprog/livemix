@@ -13,6 +13,7 @@ const SHOW_RAW: &str = "[data-test='session-related-raw']";
 const RAW_TABLE: &str = "[data-test='raw-table']";
 const RAW_KEY: &str = "[data-test='raw-key']";
 const RAW_REMOVE: &str = "[data-test='raw-remove']";
+const RAW_REMOVE_CONFIRM: &str = "[data-test='raw-remove-confirm']";
 const INVALID: &str = ".raw-field.invalid";
 
 /// The value of the row keyed `layout`, which is written the moment anything is
@@ -457,6 +458,12 @@ pub async fn a_stored_setting_can_be_forgotten(
         .await?;
 
     driver
+        .find_one_by(RAW_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+
+    driver
         .wait_until("the row to go from the table that removed it", async || {
             let keys = driver.find_all_texts(RAW_KEY).await?;
             Ok(!keys.iter().any(|key| key == "layout"))
@@ -500,6 +507,82 @@ pub async fn a_strips_stored_settings_are_reached_from_its_menu(
             Ok(field.value().await? == "0.25")
         })
         .await?;
+
+    Ok(())
+}
+
+/// The coloured band of the first port strip and of the second. What is read
+/// off each is the `style` attribute, where `--port-color` is written.
+const FIRST_BAND: &str = "(//strip[@data-target-type='port']//channel)[1]";
+const SECOND_BAND: &str = "(//strip[@data-target-type='port']//channel)[2]";
+
+/// Whether the band at `band` is drawn in a colour of its own.
+async fn coloured(driver: &TestDriver, band: &str) -> Result<bool> {
+    let style = driver.find_one_by_xpath(band).await?.attr("style").await?;
+    Ok(style.contains("--port-color"))
+}
+
+/// **A strip's colour is deleted from its stored rows, after asking.** The
+/// question can be turned down and nothing goes; once it is answered the row
+/// goes, the strip is drawn without a colour of its own, and a reload finds it
+/// still without one.
+#[tracing::instrument(skip_all)]
+pub async fn a_strips_colour_is_deleted_from_its_stored_rows_after_asking(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const COLOR: &str = "color";
+
+    driver.wait_page("page-mix").await?;
+    open_strip_row(driver, PORT_STRIP_MENU, 0, PORT_WINDOW, COLOR).await?;
+    ensure!(
+        coloured(driver, FIRST_BAND).await?,
+        "the strip starts coloured"
+    );
+
+    let remove = raw_row(PORT_WINDOW, COLOR, "raw-remove");
+
+    driver.find_one_by_xpath(&remove).await?.click().await?;
+    driver.wait_count(RAW_REMOVE_CONFIRM, 1).await?;
+    driver.snapshot("raw-remove-confirm").await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(RAW_REMOVE_CONFIRM, 0).await?;
+
+    driver
+        .wait_count(By::XPath(&raw_row(PORT_WINDOW, COLOR, "raw-value")), 1)
+        .await?;
+    ensure!(
+        coloured(driver, FIRST_BAND).await?,
+        "turning the question down took the colour anyway"
+    );
+
+    driver.find_one_by_xpath(&remove).await?.click().await?;
+    driver
+        .find_one_by(RAW_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count(By::XPath(&raw_row(PORT_WINDOW, COLOR, "raw-value")), 0)
+        .await?;
+    driver
+        .wait_until("the strip to lose its colour", async || {
+            Ok(!coloured(driver, FIRST_BAND).await?)
+        })
+        .await?;
+
+    driver.reload().await?;
+    driver.wait_page("page-mix").await?;
+    driver
+        .wait_until("the desk's colours to arrive again", async || {
+            Ok(coloured(driver, SECOND_BAND).await?)
+        })
+        .await?;
+    ensure!(
+        !coloured(driver, FIRST_BAND).await?,
+        "the colour came back after a reload"
+    );
 
     Ok(())
 }

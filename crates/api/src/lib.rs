@@ -151,7 +151,7 @@ pub use self::peer::Peer;
 /// representation. This is deliberately independent from musli-web's envelope
 /// version: that version protects the envelope, while this one protects the
 /// livemix API carried inside it.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// The first message a livemix server sends after websocket negotiation.
 ///
@@ -536,6 +536,12 @@ api::define! {
     impl Endpoint for RawConfig {
         impl Request for RawConfigRequest;
         type Response<'de> = RawConfigResponse;
+    }
+
+    pub type RemoveRaw;
+    impl Endpoint for RemoveRaw {
+        impl Request for RemoveRawRequest;
+        type Response<'de> = Empty;
     }
 
     pub type ExportDesk;
@@ -1501,8 +1507,8 @@ pub enum RawTarget {
 }
 
 impl RawTarget {
-    /// Whether this is one of the two application-level scopes, which are the
-    /// only rows anything *removes*.
+    /// Whether this is one of the two application-level scopes, whose rows are
+    /// removed by [`RemoveConfigRequest`] rather than [`RemoveRawRequest`].
     #[inline]
     pub fn scope(self) -> Option<ConfigScope> {
         match self {
@@ -1511,6 +1517,129 @@ impl RawTarget {
             _ => None,
         }
     }
+
+    /// What deleting `key` from this target's raw view does, or `None` where
+    /// the row says what the thing is (its kind, channel, device, place or
+    /// endpoints) and must not be deleted. Both the browser and the desk ask
+    /// this, so the button and the request agree.
+    pub fn removal(self, key: &ConfigKey) -> Option<RawRemoval> {
+        use ConfigField as F;
+
+        if let Self::Global | Self::Session | Self::Controller { .. } = self {
+            return Some(RawRemoval::Remove);
+        }
+
+        if let Self::Port { .. } = self
+            && graph_link_of(key).is_some()
+        {
+            return Some(RawRemoval::Remove);
+        }
+
+        let field = ConfigField::from_key(key);
+
+        if let Self::Plugin { .. } = self {
+            return match field.filter(|f| ConfigField::PLUGIN_ROW.contains(f)) {
+                None => Some(RawRemoval::Reset),
+                Some(F::Name | F::Enabled) => Some(RawRemoval::Reset),
+                Some(_) => None,
+            };
+        }
+
+        let field = field?;
+
+        let optional = match self {
+            Self::Port { .. } => matches!(
+                field,
+                F::Color | F::TextColor | F::StripLayout | F::ReportLatency
+            ),
+            Self::Bus { .. } | Self::Dca { .. } | Self::Track { .. } => {
+                matches!(field, F::Color | F::TextColor | F::StripLayout)
+            }
+            _ => false,
+        };
+
+        if optional {
+            return Some(RawRemoval::Remove);
+        }
+
+        let reset = match self {
+            Self::Port { .. } => matches!(
+                field,
+                F::Name
+                    | F::Desktop
+                    | F::MidiEnabled
+                    | F::Width
+                    | F::Trim
+                    | F::OutputGain
+                    | F::Polarity
+                    | F::Gain
+                    | F::Mute
+                    | F::Solo
+                    | F::Balance
+                    | F::Analyze
+                    | F::Meter
+                    | F::Monitor
+                    | F::OutputDelay
+                    | F::AutoOutputDelay
+            ),
+            Self::Bus { .. } => matches!(
+                field,
+                F::Name
+                    | F::Desktop
+                    | F::MidiEnabled
+                    | F::Width
+                    | F::Gain
+                    | F::Mute
+                    | F::Solo
+                    | F::Balance
+                    | F::Analyze
+                    | F::Meter
+            ),
+            Self::Dca { .. } => matches!(
+                field,
+                F::Name | F::Desktop | F::Width | F::Gain | F::Mute | F::Solo
+            ),
+            Self::Send { .. } => matches!(
+                field,
+                F::Gain | F::Mute | F::Solo | F::Balance | F::Analyze | F::Meter
+            ),
+            Self::Track { .. } => matches!(
+                field,
+                F::Name | F::Height | F::Fold | F::Capture | F::Armed | F::Gain | F::Mute | F::Solo
+            ),
+            Self::Snippet { .. } => matches!(field, F::Name | F::Mute),
+            _ => false,
+        };
+
+        reset.then_some(RawRemoval::Reset)
+    }
+}
+
+impl RawTarget {
+    /// [`RawTarget::removal`] for a port on `direction`'s side of the graph,
+    /// which leaves out the settings that only apply on the other side: a
+    /// delete there would change nothing. See [`ConfigField::port_side`].
+    pub fn port_removal(self, key: &ConfigKey, direction: Direction) -> Option<RawRemoval> {
+        let removal = self.removal(key)?;
+
+        let side = ConfigField::from_key(key).and_then(ConfigField::port_side);
+
+        if side.is_some_and(|side| side != direction) {
+            return None;
+        }
+
+        Some(removal)
+    }
+}
+
+/// What deleting one row of a raw view does to the thing it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RawRemoval {
+    /// The row is taken off disk and the thing has no value for it any more.
+    Remove,
+    /// The setting always has a value, so it goes back to its default and the
+    /// row is written again holding that.
+    Reset,
 }
 
 /// One thing somebody *made* inside a session: a mixer, a control surface.
@@ -4584,7 +4713,9 @@ impl Style {
     /// What a name is written in on a band the desk chose.
     pub const INK: Color = Color::new(0x10, 0x14, 0x18, 0xff);
 
-    /// One half of the pair in the form it is stored in.
+    /// One half of the pair in the form it is stored in, or `None` where that
+    /// half was never chosen: a missing row is what loads as
+    /// [`Color::EMPTY`].
     pub fn config(&self, field: ConfigField) -> Option<String> {
         let color = match field {
             ConfigField::Color => self.color,
@@ -4592,7 +4723,22 @@ impl Style {
             _ => return None,
         };
 
+        if color == Color::EMPTY {
+            return None;
+        }
+
         Some(color.to_string())
+    }
+
+    /// Forget one half of the pair, reporting whether it had been chosen.
+    pub fn forget(&mut self, field: ConfigField) -> bool {
+        let target = match field {
+            ConfigField::Color => &mut self.color,
+            ConfigField::TextColor => &mut self.text_color,
+            _ => return false,
+        };
+
+        mem::replace(target, Color::EMPTY) != Color::EMPTY
     }
 }
 

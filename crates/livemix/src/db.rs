@@ -270,6 +270,9 @@ struct Write {
     #[sql = "INSERT INTO bus_config (bus_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(bus_id, key) DO UPDATE SET value = excluded.value"]
     upsert_bus_config: TypedStatement<(BusId, ConfigKey, String), ()>,
+
+    #[sql = "DELETE FROM bus_config WHERE bus_id = ? AND key = ?"]
+    delete_bus_config: TypedStatement<(BusId, ConfigKey), ()>,
     #[sql = "DELETE FROM buses WHERE id = ?"]
     delete_bus: TypedStatement<(BusId,), ()>,
     #[sql = "DELETE FROM bus_input_links WHERE bus_id = ?"]
@@ -303,6 +306,9 @@ struct Write {
     #[sql = "INSERT INTO dca_config (dca_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(dca_id, key) DO UPDATE SET value = excluded.value"]
     upsert_dca_config: TypedStatement<(DcaId, ConfigKey, String), ()>,
+
+    #[sql = "DELETE FROM dca_config WHERE dca_id = ? AND key = ?"]
+    delete_dca_config: TypedStatement<(DcaId, ConfigKey), ()>,
     #[sql = "DELETE FROM dcas WHERE id = ?"]
     delete_dca: TypedStatement<(DcaId,), ()>,
 
@@ -405,6 +411,9 @@ struct Write {
     #[sql = "INSERT INTO track_config (track_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(track_id, key) DO UPDATE SET value = excluded.value"]
     upsert_track_config: TypedStatement<(TrackId, ConfigKey, String), ()>,
+
+    #[sql = "DELETE FROM track_config WHERE track_id = ? AND key = ?"]
+    delete_track_config: TypedStatement<(TrackId, ConfigKey), ()>,
     #[sql = "DELETE FROM tracks WHERE id = ?"]
     delete_track: TypedStatement<(TrackId,), ()>,
 
@@ -599,6 +608,18 @@ enum Op {
         id: PortId,
         key: ConfigKey,
     },
+    RemoveBusConfig {
+        id: BusId,
+        key: ConfigKey,
+    },
+    RemoveDcaConfig {
+        id: DcaId,
+        key: ConfigKey,
+    },
+    RemoveTrackConfig {
+        id: TrackId,
+        key: ConfigKey,
+    },
     UpsertPlugin {
         host: ChainHost,
         id: PluginId,
@@ -774,10 +795,12 @@ impl Pending {
                 ClientEvent::BusUpdated(id) => (Key::Bus(id), Tense::Present),
                 ClientEvent::BusRemoved(id) => (Key::Bus(id), Tense::Removed),
                 ClientEvent::BusConfigChanged(id, key) => (Key::BusConfig(id, key), Tense::Present),
+                ClientEvent::BusConfigRemoved(id, key) => (Key::BusConfig(id, key), Tense::Removed),
                 ClientEvent::BusesReordered => (Key::BusOrder, Tense::Present),
                 ClientEvent::DcaUpdated(id) => (Key::Dca(id), Tense::Present),
                 ClientEvent::DcaRemoved(id) => (Key::Dca(id), Tense::Removed),
                 ClientEvent::DcaConfigChanged(id, key) => (Key::DcaConfig(id, key), Tense::Present),
+                ClientEvent::DcaConfigRemoved(id, key) => (Key::DcaConfig(id, key), Tense::Removed),
                 ClientEvent::DcasReordered => (Key::DcaOrder, Tense::Present),
                 ClientEvent::DcaAssigned(dca_id, target, assigned) => (
                     Key::DcaTarget(dca_id, target),
@@ -816,6 +839,9 @@ impl Pending {
                 ClientEvent::TrackRemoved(id) => (Key::Track(id), Tense::Removed),
                 ClientEvent::TrackConfigChanged(id, key) => {
                     (Key::TrackConfig(id, key), Tense::Present)
+                }
+                ClientEvent::TrackConfigRemoved(id, key) => {
+                    (Key::TrackConfig(id, key), Tense::Removed)
                 }
                 ClientEvent::TracksReordered => (Key::TrackOrder, Tense::Present),
                 ClientEvent::SnippetUpdated(id) => (Key::Snippet(id), Tense::Present),
@@ -1807,19 +1833,19 @@ fn removed_ops(key: Key, ops: &mut Vec<Op>) {
         Key::Recording(id) => ops.push(Op::RemoveRecording(id)),
         Key::Project(id) => ops.push(Op::RemoveProject(id)),
         Key::PortConfig(id, key) => ops.push(Op::RemovePortConfig { id, key }),
+        Key::BusConfig(id, key) => ops.push(Op::RemoveBusConfig { id, key }),
+        Key::DcaConfig(id, key) => ops.push(Op::RemoveDcaConfig { id, key }),
+        Key::TrackConfig(id, key) => ops.push(Op::RemoveTrackConfig { id, key }),
         Key::SessionConfig(..)
         | Key::ProjectFolders
         | Key::LibraryFolders
         | Key::PortOrder
-        | Key::BusConfig(..)
         | Key::BusOrder
-        | Key::DcaConfig(..)
         | Key::DcaOrder
         | Key::BusInput(..)
         | Key::BusOutput(..)
         | Key::PortOutput(..)
         | Key::Chain(..)
-        | Key::TrackConfig(..)
         | Key::TrackOrder
         | Key::PluginSetting(..) => {}
     }
@@ -2154,6 +2180,15 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
             Op::RemovePortConfig { id, key } => {
                 w.delete_port_config.execute((id, key))?;
             }
+            Op::RemoveBusConfig { id, key } => {
+                w.delete_bus_config.execute((id, key))?;
+            }
+            Op::RemoveDcaConfig { id, key } => {
+                w.delete_dca_config.execute((id, key))?;
+            }
+            Op::RemoveTrackConfig { id, key } => {
+                w.delete_track_config.execute((id, key))?;
+            }
             Op::UpsertPlugin { host, id, kind } => match host {
                 ChainHost::Port { id: port_id } => {
                     w.upsert_port_plugin.execute((id, port_id, kind))?;
@@ -2457,6 +2492,9 @@ fn op_name(op: &Op) -> &'static str {
         Op::RemoveDca(..) => "RemoveDca",
         Op::AssignDcaTarget { .. } => "AssignDcaTarget",
         Op::RemovePortConfig { .. } => "RemovePortConfig",
+        Op::RemoveBusConfig { .. } => "RemoveBusConfig",
+        Op::RemoveDcaConfig { .. } => "RemoveDcaConfig",
+        Op::RemoveTrackConfig { .. } => "RemoveTrackConfig",
         Op::ReplacePluginKeys { .. } => "ReplacePluginKeys",
         Op::ReplacePluginTaps { .. } => "ReplacePluginTaps",
         Op::UpsertPlugin { .. } => "UpsertPlugin",
@@ -5201,6 +5239,343 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// The keys a raw view lists for `target`, as JSON so they compare by
+    /// meaning.
+    fn raw_rows(state: &SharedState<'_>, target: api::RawTarget) -> Vec<(ConfigKey, String)> {
+        crate::raw::entries(state, None, target)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|entry| {
+                (
+                    entry.key,
+                    api::ValueExt::to_json(&entry.value).unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+
+    /// What one raw row holds, if it is listed.
+    fn raw_row(
+        state: &SharedState<'_>,
+        target: api::RawTarget,
+        field: ConfigField,
+    ) -> Option<String> {
+        raw_rows(state, target)
+            .into_iter()
+            .find(|(key, _)| *key == field.key())
+            .map(|(_, value)| value)
+    }
+
+    #[tokio::test]
+    async fn deleting_an_optional_raw_row_forgets_it_across_a_reload() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let shared = Shared::from_config(
+            &db.load().await?,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
+        let client = shared.notify_client();
+        let state = client.shared();
+        let port = state.add_port(Direction::Input, Kind::Stereo, false);
+        state.set_port_config(
+            port,
+            ConfigField::StripLayout.key(),
+            api::value_from_json("{\"note\":1}").unwrap(),
+        );
+        state.add_bus(Kind::Stereo, false);
+        let bus = *state.buses().lock().keys().next().unwrap();
+        state.add_dca();
+        let dca = *state.dcas().lock().keys().next().unwrap();
+        let track = state.add_track(None, api::Insertion::Unknown).unwrap();
+        state.set_track_config(
+            track,
+            ConfigField::Color.key(),
+            Value::from(api::Style::seeded(3).color.to_string()),
+        );
+
+        let rows = [
+            (api::RawTarget::Port { id: port }, ConfigField::Color),
+            (api::RawTarget::Port { id: port }, ConfigField::StripLayout),
+            (api::RawTarget::Bus { id: bus }, ConfigField::TextColor),
+            (api::RawTarget::Dca { id: dca }, ConfigField::Color),
+            (api::RawTarget::Track { id: track }, ConfigField::Color),
+        ];
+
+        assert!(db.drain(&client));
+        db.flush(&client).await?;
+
+        for (target, field) in rows {
+            assert!(
+                raw_row(&state, target, field).is_some(),
+                "{target:?} has no {field:?} to delete"
+            );
+            assert_eq!(target.removal(&field.key()), Some(api::RawRemoval::Remove));
+            assert!(crate::raw::remove(&state, target, field.key()));
+            assert_eq!(raw_row(&state, target, field), None, "{target:?} {field:?}");
+        }
+
+        assert_eq!(state.ports().lock()[&port].style.color, api::Color::EMPTY);
+        assert!(db.drain(&client), "the deletes were not owed to disk");
+        db.flush(&client).await?;
+
+        let reloaded = Shared::from_config(
+            &db.load().await?,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
+        let client = reloaded.notify_client();
+        let state = client.shared();
+
+        for (target, field) in rows {
+            assert_eq!(
+                raw_row(&state, target, field),
+                None,
+                "{target:?} {field:?} came back after a reload"
+            );
+        }
+
+        assert_eq!(state.ports().lock()[&port].style.color, api::Color::EMPTY);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn deleting_an_always_valued_raw_row_resets_it_across_a_reload() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let shared = Shared::from_config(
+            &db.load().await?,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
+        let client = shared.notify_client();
+        let observer = shared.notify_client();
+        let state = client.shared();
+        let port = state.add_port(Direction::Input, Kind::Stereo, false);
+        state.add_bus(Kind::Stereo, false);
+        let bus = *state.buses().lock().keys().next().unwrap();
+        let track = state.add_track(None, api::Insertion::Unknown).unwrap();
+
+        let control = api::ControlTarget::Port { id: port };
+        state.update_state(control, |s| {
+            s.gain = 0.25;
+            s.mute = true;
+        });
+        state.set_port_trim(port, 0.5);
+        state.set_bus_balance(bus, 0.5);
+        state.set_track_arm(track, true);
+        while observer.next().is_some() {}
+        observer.take_state_dirty();
+
+        let port_target = api::RawTarget::Port { id: port };
+        let bus_target = api::RawTarget::Bus { id: bus };
+        let track_target = api::RawTarget::Track { id: track };
+
+        for (target, field) in [
+            (port_target, ConfigField::Gain),
+            (port_target, ConfigField::Trim),
+            (bus_target, ConfigField::Balance),
+            (track_target, ConfigField::Armed),
+        ] {
+            assert_eq!(target.removal(&field.key()), Some(api::RawRemoval::Reset));
+            assert!(crate::raw::remove(&state, target, field.key()));
+        }
+
+        {
+            let ports = state.ports().lock();
+            assert_eq!(ports[&port].state.gain, 1.0);
+            assert!(ports[&port].state.mute, "only the deleted value goes back");
+            assert_eq!(ports[&port].trim, 1.0);
+        }
+        assert_eq!(state.buses().lock()[&bus].balance, 0.0);
+        assert!(!state.tracks().lock()[&track].state.armed);
+        assert!(
+            observer.take_state_dirty().is_some(),
+            "nobody else heard the knobs go back"
+        );
+        assert!(
+            std::iter::from_fn(|| observer.next()).any(|(_, event)| matches!(
+                event,
+                ClientEvent::TrackUpdated(id) if id == track
+            )),
+            "nobody else heard the lane disarm"
+        );
+
+        db.drain(&client);
+        db.flush(&client).await?;
+
+        let reloaded = Shared::from_config(
+            &db.load().await?,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
+        let client = reloaded.notify_client();
+        let state = client.shared();
+
+        assert_eq!(
+            raw_row(&state, port_target, ConfigField::Gain).as_deref(),
+            Some("1.0")
+        );
+        assert_eq!(
+            raw_row(&state, port_target, ConfigField::Mute).as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            raw_row(&state, port_target, ConfigField::Trim).as_deref(),
+            Some("1.0")
+        );
+        assert_eq!(
+            raw_row(&state, bus_target, ConfigField::Balance).as_deref(),
+            Some("0.0")
+        );
+        assert_eq!(
+            raw_row(&state, track_target, ConfigField::Armed).as_deref(),
+            Some("false")
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn deleting_a_raw_row_that_says_what_a_thing_is_is_refused() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let shared = Shared::from_config(
+            &db.load().await?,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
+        let client = shared.notify_client();
+        let state = client.shared();
+        let port = state.add_port(Direction::Input, Kind::Stereo, false);
+        state.add_bus(Kind::Stereo, false);
+        let bus = *state.buses().lock().keys().next().unwrap();
+        state.add_dca();
+        let dca = *state.dcas().lock().keys().next().unwrap();
+        let track = state.add_track(None, api::Insertion::Unknown).unwrap();
+        let host = ChainHost::Port { id: port };
+        state.add_plugin(host, PluginKind::Eq, api::Insertion::PreFader, 0);
+        let plugin = state.plugins().lock()[&host][0].id;
+
+        let port_target = api::RawTarget::Port { id: port };
+        let refused = [
+            (port_target, ConfigField::Kind),
+            (port_target, ConfigField::Ord),
+            (port_target, ConfigField::Channel),
+            (port_target, ConfigField::Device),
+            (port_target, ConfigField::Controller),
+            (api::RawTarget::Bus { id: bus }, ConfigField::Kind),
+            (api::RawTarget::Bus { id: bus }, ConfigField::Ord),
+            (api::RawTarget::Dca { id: dca }, ConfigField::Ord),
+            (api::RawTarget::Track { id: track }, ConfigField::Ord),
+            (
+                api::RawTarget::Track { id: track },
+                ConfigField::AudioLayout,
+            ),
+            (
+                api::RawTarget::Plugin { host, id: plugin },
+                ConfigField::Insertion,
+            ),
+            (
+                api::RawTarget::Plugin { host, id: plugin },
+                ConfigField::PluginWidth,
+            ),
+        ];
+
+        for (target, field) in refused {
+            let before = raw_rows(&state, target);
+            assert_eq!(target.removal(&field.key()), None, "{target:?} {field:?}");
+            assert!(
+                !crate::raw::remove(&state, target, field.key()),
+                "{target:?} {field:?} was deleted"
+            );
+            assert_eq!(raw_rows(&state, target), before, "{target:?} {field:?}");
+        }
+
+        let output = state.add_port(Direction::Output, Kind::Stereo, false);
+        let output_target = api::RawTarget::Port { id: output };
+        state.set_port_output_gain(output, 0.5);
+        state.set_port_trim(port, 0.5);
+
+        let other_side = [
+            (port_target, Direction::Input, ConfigField::OutputGain),
+            (port_target, Direction::Input, ConfigField::OutputDelay),
+            (port_target, Direction::Input, ConfigField::AutoOutputDelay),
+            (port_target, Direction::Input, ConfigField::ReportLatency),
+            (port_target, Direction::Input, ConfigField::Monitor),
+            (output_target, Direction::Output, ConfigField::Trim),
+            (output_target, Direction::Output, ConfigField::Polarity),
+        ];
+
+        for (target, direction, field) in other_side {
+            let before = raw_rows(&state, target);
+            assert_eq!(
+                target.port_removal(&field.key(), direction),
+                None,
+                "{direction:?} {field:?}"
+            );
+            assert!(
+                !crate::raw::remove(&state, target, field.key()),
+                "{direction:?} {field:?} offered a delete that changes nothing"
+            );
+            assert_eq!(raw_rows(&state, target), before, "{direction:?} {field:?}");
+        }
+
+        for (target, id, field) in [
+            (output_target, output, ConfigField::OutputGain),
+            (port_target, port, ConfigField::Trim),
+        ] {
+            assert!(crate::raw::remove(&state, target, field.key()), "{field:?}");
+            let ports = state.ports().lock();
+            let value = match field {
+                ConfigField::OutputGain => ports[&id].output_gain,
+                _ => ports[&id].trim,
+            };
+            assert_ne!(value, 0.5, "{field:?} on its own side did not reset");
+        }
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn deleting_a_plugin_parameter_puts_back_its_descriptor_default() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let shared = Shared::from_config(
+            &db.load().await?,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
+        let client = shared.notify_client();
+        let state = client.shared();
+        let port = state.add_port(Direction::Input, Kind::Stereo, false);
+        let host = ChainHost::Port { id: port };
+        state.add_plugin(host, PluginKind::Eq, api::Insertion::PreFader, 0);
+        let plugin = state.plugins().lock()[&host][0].id;
+
+        let param = &dsp::descriptor(PluginKind::Eq).params[0];
+        let default = api::ValueExt::to_json(&param.encoded_default());
+        let moved = [-1.0e6f32, 1.0e6]
+            .into_iter()
+            .map(|v| param.encode(v))
+            .find(|v| api::ValueExt::to_json(v) != default)
+            .expect("a parameter with somewhere to move to");
+        state.set_plugin_setting(host, plugin, param.key, &moved);
+
+        let key = param.key.parse::<ConfigKey>()?;
+        let stored = |state: &SharedState<'_>| {
+            state.plugins().lock()[&host][0]
+                .setting(&key)
+                .and_then(api::ValueExt::to_json)
+        };
+        assert_ne!(stored(&state), default);
+
+        let target = api::RawTarget::Plugin { host, id: plugin };
+        assert_eq!(target.removal(&key), Some(api::RawRemoval::Reset));
+        assert!(crate::raw::remove(&state, target, key));
+        assert_eq!(stored(&state), default);
+
+        db.drain(&client);
+        db.flush(&client).await?;
+
+        let reloaded = Shared::from_config(
+            &db.load().await?,
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )?;
+        let client = reloaded.notify_client();
+        assert_eq!(stored(&client.shared()), default);
         Ok(())
     }
 

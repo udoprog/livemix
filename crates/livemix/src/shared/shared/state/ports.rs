@@ -262,7 +262,7 @@ impl Port {
                 self.virtual_instrument = false;
                 true
             }
-            _ => false,
+            field => forget_style(&mut self.style, &mut self.layout, field),
         }
     }
 

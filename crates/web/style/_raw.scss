@@ -57,3 +57,11 @@
     width: $soft-control-height - 2 * $padding-xs;
     height: $soft-control-height;
 }
+
+.btn.joined-press.joined-press-danger.raw-press {
+    margin-inline-start: auto;
+
+    &.active {
+        @include danger-lit;
+    }
+}

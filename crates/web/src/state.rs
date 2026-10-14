@@ -5740,6 +5740,16 @@ impl Global {
         );
     }
 
+    /// Delete one row of a raw view that is not an application-level setting:
+    /// the desk forgets it or puts it back to its default, and says so to every
+    /// browser. See [`api::RawTarget::removal`].
+    pub(crate) fn remove_raw(&self, target: api::RawTarget, key: ConfigKey) {
+        self.send(
+            Message::UpdatingConfig,
+            api::RemoveRawRequest { target, key },
+        );
+    }
+
     /// Write the graph's forced quantum and rate now, or release either with
     /// `None`.
     #[inline]
