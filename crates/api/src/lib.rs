@@ -1978,9 +1978,8 @@ pub trait ValueExt {
     /// how it was written rather than what it denotes.
     fn as_f64(&self) -> Option<f64>;
 
-    /// The value as a boolean, which is how a toggle is stored. A number reads
-    /// as one too — `0` is off and anything else is on — because that is what a
-    /// flag written before there was anywhere better to put it looks like.
+    /// The value as a boolean, which is how a toggle is stored. A number is
+    /// not one.
     fn as_bool(&self) -> Option<bool>;
 
     /// The value as text, if it is text.
@@ -2015,11 +2014,7 @@ impl ValueExt for Value {
 
     #[inline]
     fn as_bool(&self) -> Option<bool> {
-        if let Some(value) = self.decode::<bool>() {
-            return Some(value);
-        }
-
-        Some(self.as_i64()? != 0)
+        self.decode::<bool>()
     }
 
     #[inline]

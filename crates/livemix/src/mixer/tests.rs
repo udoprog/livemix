@@ -1444,10 +1444,7 @@ fn an_expander_bus_keeps_the_scalar_threshold_when_gate_mode_ignores_its_knee() 
                 )
             })
             .collect::<BTreeMap<_, _>>();
-            settings.insert(
-                "gate".parse().expect("gate key"),
-                Value::i64(i64::from(gate)),
-            );
+            settings.insert("gate".parse().expect("gate key"), Value::from(gate));
             rig.attach_builtin(Target::Bus(0), PluginKind::Expander, settings, Vec::new());
 
             for db in [-36.0, -30.01, -29.99, -24.0, -29.99, -36.0] {

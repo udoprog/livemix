@@ -1991,9 +1991,9 @@ fn set_flag(current: &mut bool, value: &Value) -> bool {
     }
 }
 
-/// How such a flag is stored: an integer, present either way.
+/// How such a flag is stored: a boolean, present either way.
 fn flag_config(flag: bool) -> Option<Value> {
-    Some(Value::i64(i64::from(flag)))
+    Some(Value::from(flag))
 }
 
 /// A strip's width, which is only ever a count of units and is clamped to a
@@ -2436,7 +2436,7 @@ mod tests {
                 .and_then(|b| b.config(api::ConfigField::Desktop))
         };
 
-        assert_eq!(stored(), Some(api::Value::i64(1)));
+        assert_eq!(stored(), Some(api::Value::from(true)));
 
         let offered = || {
             state
@@ -2448,17 +2448,20 @@ mod tests {
 
         assert_eq!(offered(), vec![api::DesktopTarget::Bus { id: bus_id }]);
 
-        state.set_bus_config(bus_id, key, api::Value::i64(0));
+        state.set_bus_config(bus_id, key, api::Value::from(false));
 
         assert_eq!(offered(), Vec::new());
         assert_eq!(
             stored(),
-            Some(api::Value::i64(0)),
-            "off is written down; a missing row would leave the stored 1 standing"
+            Some(api::Value::from(false)),
+            "off is written down; a missing row would leave the stored true standing"
         );
 
         state.set_bus_config(bus_id, key, api::Value::from(String::from("yes")));
         assert_eq!(offered(), Vec::new());
+
+        state.set_bus_config(bus_id, key, api::Value::i64(1));
+        assert_eq!(offered(), Vec::new(), "a number is not a switch");
     }
 
     /// **A port of notes is never in the desktop's panel, however its row got
@@ -2490,8 +2493,8 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        state.set_port_config(audio, key, Value::i64(1));
-        state.set_port_config(notes, key, Value::i64(1));
+        state.set_port_config(audio, key, Value::from(true));
+        state.set_port_config(notes, key, Value::from(true));
 
         let stored = |id| {
             state

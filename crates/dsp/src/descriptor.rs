@@ -367,9 +367,14 @@ impl ParamDesc {
         }
     }
 
-    /// A stored value as the switch it sets.
+    /// A stored value as the switch it sets. A counted parameter is on when it
+    /// is not zero.
     pub fn decode_bool(&self, value: &Value) -> bool {
-        value.as_bool().unwrap_or(self.default_bool())
+        match self.range {
+            Range::Bool { default } => value.as_bool().unwrap_or(default),
+            Range::Int { .. } => self.decode_i64(value) != 0,
+            Range::Real { .. } => self.decode(value) != 0.0,
+        }
     }
 
     /// A number as the value to store for it.

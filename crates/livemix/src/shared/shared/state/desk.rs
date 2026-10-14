@@ -2154,6 +2154,8 @@ mod tests {
         crate::testing::assert_export_json(&text);
         assert!(text.contains("\"input-channels\""), "{text}");
         assert!(text.contains("\"output-channels\""), "{text}");
+        assert!(text.contains("\"mute\": false"), "{text}");
+        assert!(!text.contains("\"mute\": 0"), "{text}");
         let file = DeskFile::from_json(&text).unwrap();
 
         for chosen in DeskSection::ALL {

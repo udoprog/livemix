@@ -1103,11 +1103,8 @@ mod tests {
         assert!(!ports[&id].midi_enabled);
         assert_eq!(ports[&id].kind, Kind::Stereo);
         assert_eq!(
-            ports[&id]
-                .config(ConfigField::MidiEnabled)
-                .unwrap()
-                .as_i64(),
-            Some(0)
+            ports[&id].config(ConfigField::MidiEnabled),
+            Some(Value::from(false))
         );
     }
 

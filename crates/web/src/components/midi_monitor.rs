@@ -473,11 +473,8 @@ impl Component for MidiMonitor {
                 let key = api::ConfigKey::field(api::ConfigField::MidiLog);
                 let logging = self.logging();
 
-                self.global.set_config(
-                    key,
-                    api::Value::i64(i64::from(!logging)),
-                    api::ConfigScope::Global,
-                );
+                self.global
+                    .set_config(key, api::Value::from(!logging), api::ConfigScope::Global);
 
                 false
             }

@@ -94,7 +94,7 @@ CREATE TABLE buses (
 -- part of how it is mixed. `api::ConfigField::PORT_ROW` is the closed set of
 -- keys.
 --
--- JSON, like every `*_config` table here: a gain is `0.5`, a mute is `1`, a name
+-- JSON, like every `*_config` table here: a gain is `0.5`, a mute is `true`, a name
 -- is `"main"`. A key this build has no name for, or a value it cannot read, is
 -- skipped at load.
 CREATE TABLE port_config (

@@ -460,15 +460,11 @@ impl Component for Config {
                 false
             }
             Msg::SetDesktop(desktop) => {
-                self.set_config_value(
-                    ctx,
-                    ConfigField::Desktop,
-                    api::Value::i64(i64::from(desktop)),
-                );
+                self.set_config_value(ctx, ConfigField::Desktop, api::Value::from(desktop));
                 false
             }
             Msg::SetDevice(device) => {
-                self.set_config_value(ctx, ConfigField::Device, api::Value::i64(i64::from(device)));
+                self.set_config_value(ctx, ConfigField::Device, api::Value::from(device));
                 false
             }
             Msg::SetWidth(width) => {

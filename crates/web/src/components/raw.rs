@@ -1268,7 +1268,7 @@ mod tests {
             |field: ConfigField, value| assert!(raw.dispatch(target, field.key(), Some(value)));
         write(ConfigField::Name, api::value_of(&"Raw EQ").unwrap());
         write(ConfigField::PluginWidth, api::Value::i64(1));
-        write(ConfigField::Enabled, api::Value::i64(0));
+        write(ConfigField::Enabled, api::Value::from(false));
         for field in [
             ConfigField::ChainIn,
             ConfigField::ChainOut,

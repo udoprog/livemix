@@ -2483,20 +2483,20 @@ fn json_value(value: &Value) -> String {
 pub(crate) fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(p.order)),
-        ConfigField::ControllerManaged => Value::i64(i64::from(p.controller_managed)),
+        ConfigField::ControllerManaged => Value::from(p.controller_managed),
         ConfigField::Kind => Value::i64(p.kind.to_stored()),
         ConfigField::Trim => Value::f64(f64::from(p.trim)),
         ConfigField::OutputGain => Value::f64(f64::from(p.output_gain)),
         ConfigField::Polarity => Value::i64(i64::from(p.polarity.to_bits())),
         ConfigField::Gain => Value::f64(f64::from(p.state.gain)),
-        ConfigField::Mute => Value::i64(i64::from(p.state.mute)),
-        ConfigField::Solo => Value::i64(i64::from(p.state.solo)),
+        ConfigField::Mute => Value::from(p.state.mute),
+        ConfigField::Solo => Value::from(p.state.solo),
         ConfigField::Balance => Value::f64(f64::from(p.balance)),
-        ConfigField::Analyze => Value::i64(i64::from(p.analyze)),
+        ConfigField::Analyze => Value::from(p.analyze),
         ConfigField::Meter => Value::i64(p.meter_insertion.to_stored()),
-        ConfigField::Monitor => Value::i64(i64::from(p.monitor)),
+        ConfigField::Monitor => Value::from(p.monitor),
         ConfigField::OutputDelay => Value::i64(i64::from(p.output_delay)),
-        ConfigField::ReportLatency => Value::i64(i64::from(p.report_latency?)),
+        ConfigField::ReportLatency => Value::from(p.report_latency?),
         field => p.config(field)?,
     })
 }
@@ -2508,10 +2508,10 @@ pub(crate) fn bus_value(b: &crate::shared::Bus, field: ConfigField) -> Option<Va
         ConfigField::Ord => Value::i64(i64::from(b.order)),
         ConfigField::Kind => Value::i64(b.kind.to_stored()),
         ConfigField::Gain => Value::f64(f64::from(b.state.gain)),
-        ConfigField::Mute => Value::i64(i64::from(b.state.mute)),
-        ConfigField::Solo => Value::i64(i64::from(b.state.solo)),
+        ConfigField::Mute => Value::from(b.state.mute),
+        ConfigField::Solo => Value::from(b.state.solo),
         ConfigField::Balance => Value::f64(f64::from(b.balance)),
-        ConfigField::Analyze => Value::i64(i64::from(b.analyze)),
+        ConfigField::Analyze => Value::from(b.analyze),
         ConfigField::Meter => Value::i64(b.meter_insertion.to_stored()),
         field => b.config(field)?,
     })
@@ -2522,8 +2522,8 @@ pub(crate) fn dca_value(d: &crate::shared::Dca, field: ConfigField) -> Option<Va
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(d.order)),
         ConfigField::Gain => Value::f64(f64::from(d.state.gain)),
-        ConfigField::Mute => Value::i64(i64::from(d.state.mute)),
-        ConfigField::Solo => Value::i64(i64::from(d.state.solo)),
+        ConfigField::Mute => Value::from(d.state.mute),
+        ConfigField::Solo => Value::from(d.state.solo),
         field => d.config(field)?,
     })
 }
@@ -2600,10 +2600,10 @@ pub(crate) fn track_value(t: &crate::shared::Track, field: ConfigField) -> Optio
         ConfigField::FeedInsertion => Value::i64(t.feed?.insertion.to_stored()),
         ConfigField::Fold => Value::i64(t.fold.to_stored()),
         ConfigField::Capture => Value::i64(t.capture.to_stored()),
-        ConfigField::Armed => Value::i64(i64::from(t.state.armed)),
+        ConfigField::Armed => Value::from(t.state.armed),
         ConfigField::Gain => Value::f64(f64::from(t.state.gain)),
-        ConfigField::Mute => Value::i64(i64::from(t.state.muted)),
-        ConfigField::Solo => Value::i64(i64::from(t.state.soloed)),
+        ConfigField::Mute => Value::from(t.state.muted),
+        ConfigField::Solo => Value::from(t.state.soloed),
         field => t.config(field)?,
     })
 }
@@ -2638,7 +2638,7 @@ pub(crate) fn snippet_value(s: &crate::shared::Snippet, field: ConfigField) -> O
         ConfigField::At => Value::i64(s.at as i64),
         ConfigField::Parts => api::parts::encode(&s.parts)?,
         ConfigField::Ord => Value::i64(i64::from(s.ord)),
-        ConfigField::Mute => Value::i64(i64::from(s.muted)),
+        ConfigField::Mute => Value::from(s.muted),
         ConfigField::Name => Value::from(s.name.clone()),
         _ => return None,
     })
@@ -2738,7 +2738,7 @@ pub(crate) fn recording_value(r: &crate::shared::Recording, field: ConfigField) 
         ConfigField::Started => Value::i64(r.started as i64),
         ConfigField::Name => Value::from(r.name.clone()),
         ConfigField::Folder => Value::from(r.folder.clone()),
-        ConfigField::Removed => Value::i64(i64::from(r.removed)),
+        ConfigField::Removed => Value::from(r.removed),
         _ => return None,
     })
 }
@@ -2792,12 +2792,12 @@ fn recording_ops(r: &crate::shared::Recording, ops: &mut Vec<Op>) {
 /// fader is not a client-settable configuration value.
 pub(crate) fn send_value(bi: &crate::shared::BusInput, field: ConfigField) -> Option<Value> {
     Some(match field {
-        ConfigField::Enabled => Value::i64(i64::from(bi.enabled)),
+        ConfigField::Enabled => Value::from(bi.enabled),
         ConfigField::Gain => Value::f64(f64::from(bi.state.gain)),
-        ConfigField::Mute => Value::i64(i64::from(bi.state.mute)),
-        ConfigField::Solo => Value::i64(i64::from(bi.state.solo)),
+        ConfigField::Mute => Value::from(bi.state.mute),
+        ConfigField::Solo => Value::from(bi.state.solo),
         ConfigField::Balance => Value::f64(f64::from(bi.balance)),
-        ConfigField::Analyze => Value::i64(i64::from(bi.analyze)),
+        ConfigField::Analyze => Value::from(bi.analyze),
         ConfigField::Meter => Value::i64(bi.meter_insertion.to_stored()),
         ConfigField::Insertion => Value::i64(bi.insertion.to_stored()),
         ConfigField::Channels => Value::i64(i64::from(bi.channels.to_bits())),
@@ -2861,7 +2861,7 @@ pub(crate) fn plugin_value(p: &crate::shared::Plugin, field: ConfigField) -> Opt
     Some(match field {
         ConfigField::Insertion => Value::i64(p.insertion.to_stored()),
         ConfigField::Ord => Value::i64(i64::from(p.order)),
-        ConfigField::Enabled => Value::i64(i64::from(p.enabled)),
+        ConfigField::Enabled => Value::from(p.enabled),
         ConfigField::Name => Value::from(p.name.clone()),
         ConfigField::PluginWidth => Value::i64(p.width.to_stored()),
         ConfigField::ChainIn => Value::i64(i64::from(p.ports.inputs)),
@@ -3749,6 +3749,14 @@ fn plugin_from(
             continue;
         }
 
+        if field == ConfigField::Enabled {
+            if let Some(enabled) = value.as_bool() {
+                plugin.enabled = enabled;
+            }
+
+            continue;
+        }
+
         let Some(value) = value.as_i64() else {
             continue;
         };
@@ -3756,7 +3764,6 @@ fn plugin_from(
         match field {
             ConfigField::Insertion => plugin.insertion = Insertion::from_stored(value),
             ConfigField::Ord => plugin.order = value as u32,
-            ConfigField::Enabled => plugin.enabled = value != 0,
             ConfigField::PluginWidth => plugin.width = api::PluginWidth::from_stored(value),
             ConfigField::ChainIn => plugin.ports.inputs = value.try_into().unwrap_or(0),
             ConfigField::ChainOut => plugin.ports.outputs = value.try_into().unwrap_or(0),
@@ -5087,7 +5094,7 @@ mod tests {
                         direction: Direction::Output,
                     },
                     port_config(10, ConfigField::Kind, Value::i64(Kind::Stereo.to_stored())),
-                    port_config(10, ConfigField::ReportLatency, Value::i64(0)),
+                    port_config(10, ConfigField::ReportLatency, Value::from(false)),
                 ],
             )?;
         }
@@ -7259,6 +7266,111 @@ mod tests {
         Ok(())
     }
 
+    /// **Switches stored as numbers load the same after the upgrade, and are
+    /// rewritten as booleans.** A number is no longer read as a switch, so a
+    /// row the migration missed would load as its default instead.
+    #[tokio::test]
+    async fn numeric_switches_become_booleans() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.db");
+        drop(Db::open(&path)?);
+
+        {
+            let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+            c.execute(
+                r#"
+                DELETE FROM migrations WHERE id = '2026-10-14-00-boolean-switches.sql';
+                INSERT INTO ports (id, direction) VALUES (1, 0);
+                INSERT INTO port_config (port_id, key, value) VALUES
+                    (1, 'midi-enabled', '1'), (1, 'mute', '1'), (1, 'solo', '0'),
+                    (1, 'analyze', '1.0'), (1, 'gain', '1');
+                INSERT INTO buses (id) VALUES (2);
+                INSERT INTO bus_config (bus_id, key, value) VALUES
+                    (2, 'desktop', '1'), (2, 'mute', '0'), (2, 'solo', 'true');
+                INSERT INTO dcas (id) VALUES (3);
+                INSERT INTO dca_config (dca_id, key, value) VALUES (3, 'mute', '1');
+                INSERT INTO port_plugins (id, port_id, kind) VALUES (7, 1, 'builtin:eq');
+                INSERT INTO port_plugin_config (plugin_id, key, value) VALUES
+                    (7, 'enabled', '0'), (7, 'highpass.enabled', '1'),
+                    (7, 'band[1].enabled', '1'), (7, 'ord', '1');
+                INSERT INTO config (key, value) VALUES ('midi-log', '0');
+            "#,
+            )?;
+        }
+
+        let db = Db::open(&path)?.without_default_desk();
+        let config = db.load().await?;
+
+        let port = config
+            .ports
+            .iter()
+            .find(|p| p.id == PortId::new(1))
+            .unwrap();
+        assert!(port.midi_enabled && port.mute && !port.solo && port.analyze);
+
+        let bus = &config.buses[&BusId::new(2)];
+        assert!(bus.desktop && !bus.mute && bus.solo);
+        assert!(config.dcas[&DcaId::new(3)].mute);
+
+        let plugin = &config.plugins[&ChainHost::Port { id: PortId::new(1) }][0];
+        assert!(!plugin.enabled);
+        for key in ["highpass.enabled", "band[1].enabled"] {
+            let value = &plugin.settings[&key.parse::<ConfigKey>()?];
+            assert_eq!(value.as_bool(), Some(true), "{key}");
+        }
+
+        drop(db);
+        let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
+
+        let rows = |sql: &str| -> Result<Vec<(String, String)>> {
+            let mut q = c.prepare(sql)?;
+            let mut rows = Vec::new();
+            while let Some(row) = q.next::<(String, String)>()? {
+                rows.push(row);
+            }
+            Ok(rows)
+        };
+        let row = |key: &str, value: &str| (key.to_owned(), value.to_owned());
+
+        assert_eq!(
+            rows("SELECT key, value FROM port_config WHERE port_id = 1 ORDER BY key")?,
+            [
+                row("analyze", "true"),
+                row("gain", "1"),
+                row("midi-enabled", "true"),
+                row("mute", "true"),
+                row("solo", "false"),
+            ]
+        );
+        assert_eq!(
+            rows("SELECT key, value FROM bus_config WHERE bus_id = 2 ORDER BY key")?,
+            [
+                row("desktop", "true"),
+                row("mute", "false"),
+                row("solo", "true")
+            ]
+        );
+        assert_eq!(
+            rows("SELECT key, value FROM dca_config WHERE dca_id = 3")?,
+            [row("mute", "true")]
+        );
+        assert_eq!(
+            rows("SELECT key, value FROM port_plugin_config WHERE plugin_id = 7 ORDER BY key")?,
+            [
+                row("band[1].enabled", "true"),
+                row("enabled", "false"),
+                row("highpass.enabled", "true"),
+                row("ord", "1"),
+            ]
+        );
+        assert_eq!(
+            rows("SELECT key, value FROM config WHERE key = 'midi-log'")?,
+            [row("midi-log", "false")]
+        );
+
+        Ok(())
+    }
+
     #[tokio::test]
     async fn removing_solo_safe_drops_obsolete_settings_and_control_setups() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -7808,8 +7920,8 @@ mod tests {
                         Value::i64(i64::from(Polarity::FLAT.with(1, true).to_bits())),
                     ),
                     port_config(42, ConfigField::Balance, Value::f64(-0.5)),
-                    port_config(42, ConfigField::Mute, Value::i64(1)),
-                    port_config(42, ConfigField::Analyze, Value::i64(1)),
+                    port_config(42, ConfigField::Mute, Value::from(true)),
+                    port_config(42, ConfigField::Analyze, Value::from(true)),
                     port_config(
                         42,
                         ConfigField::Meter,
@@ -7908,8 +8020,8 @@ mod tests {
                     },
                     port_config(7, ConfigField::Kind, Value::i64(Kind::Stereo.to_stored())),
                     port_config(7, ConfigField::OutputDelay, Value::i64(180)),
-                    port_config(7, ConfigField::AutoOutputDelay, Value::i64(1)),
-                    port_config(7, ConfigField::ReportLatency, Value::i64(0)),
+                    port_config(7, ConfigField::AutoOutputDelay, Value::from(true)),
+                    port_config(7, ConfigField::ReportLatency, Value::from(false)),
                     Op::UpsertPort {
                         id: PortId::new(8),
                         direction: Direction::Output,
@@ -7943,7 +8055,7 @@ mod tests {
         assert_eq!(port(8).report_latency, None);
 
         let stored = |id| port_value(&port(id).to_shared(), ConfigField::ReportLatency);
-        assert_eq!(stored(7).and_then(|v| v.as_i64()), Some(0));
+        assert_eq!(stored(7).and_then(|v| v.as_bool()), Some(false));
         assert!(stored(8).is_none(), "following the desk wrote a row");
 
         Ok(())
@@ -8023,7 +8135,7 @@ mod tests {
                         Value::i64(Insertion::PreFader.to_stored()),
                     ),
                     plugin_setting(port_host, 100, "highpass.freq", Value::f64(120.0)),
-                    plugin_setting(port_host, 100, "highpass.enabled", Value::i64(1)),
+                    plugin_setting(port_host, 100, "highpass.enabled", Value::from(true)),
                     Op::UpsertPlugin {
                         host: bus_host,
                         id: PluginId::new(200),
@@ -8036,7 +8148,7 @@ mod tests {
                         Value::i64(Insertion::PostFader.to_stored()),
                     ),
                     plugin_setting(bus_host, 200, "ord", Value::i64(3)),
-                    plugin_setting(bus_host, 200, "enabled", Value::i64(0)),
+                    plugin_setting(bus_host, 200, "enabled", Value::from(false)),
                 ],
             )?;
         }
@@ -8355,13 +8467,13 @@ mod tests {
                 vec![
                     test_bus(1),
                     bus_config(1, ConfigField::Gain, Value::f64(0.25)),
-                    bus_config(1, ConfigField::Mute, Value::i64(1)),
+                    bus_config(1, ConfigField::Mute, Value::from(true)),
                     bus_config(
                         1,
                         ConfigField::Meter,
                         Value::i64(Insertion::PreFader.to_stored()),
                     ),
-                    bus_config(1, ConfigField::Analyze, Value::i64(1)),
+                    bus_config(1, ConfigField::Analyze, Value::from(true)),
                 ],
             )?;
         }

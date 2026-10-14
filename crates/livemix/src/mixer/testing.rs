@@ -2237,7 +2237,7 @@ impl Builder {
                         .expect("descriptor key")
                 };
 
-                settings.insert(key("enabled"), Value::i64(1));
+                settings.insert(key("enabled"), Value::from(true));
                 settings.insert(key("gain"), Value::f64(3.0));
             }
 

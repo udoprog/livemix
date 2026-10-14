@@ -108,7 +108,7 @@ pub async fn a_plugins_structural_rows_offer_save_and_survive_reload(
         ("name", "\"Raw EQ\"".to_owned()),
         ("plugin-width", "1".to_owned()),
         ("insertion", "3".to_owned()),
-        ("enabled", "0".to_owned()),
+        ("enabled", "false".to_owned()),
         ("chain-in", "0".to_owned()),
         ("chain-out", "0".to_owned()),
     ];
@@ -576,7 +576,7 @@ async fn store_midi_flag(
         .await?;
 
     ensure!(
-        field.value().await? == "0",
+        field.value().await? == "false",
         "the flag starts off, so what reads back proves the write"
     );
 
@@ -632,10 +632,10 @@ pub async fn the_midi_flag_is_stored_from_a_port_row_and_from_a_bus_row(
     driver.wait_count(PORT_MIDI_METER, 0).await?;
     driver.wait_count(BUS_MIDI_METER, 0).await?;
 
-    store_midi_flag(driver, PORT_STRIP_MENU, PORT_WINDOW, "1").await?;
+    store_midi_flag(driver, PORT_STRIP_MENU, PORT_WINDOW, "true").await?;
     driver.wait_count(PORT_MIDI_METER, 1).await?;
 
-    store_midi_flag(driver, BUS_STRIP_MENU, BUS_WINDOW, "1").await?;
+    store_midi_flag(driver, BUS_STRIP_MENU, BUS_WINDOW, "true").await?;
     driver.wait_count(BUS_MIDI_METER, 1).await?;
 
     driver.reload().await?;
@@ -644,8 +644,8 @@ pub async fn the_midi_flag_is_stored_from_a_port_row_and_from_a_bus_row(
     driver.wait_count(PORT_MIDI_METER, 1).await?;
     driver.wait_count(BUS_MIDI_METER, 1).await?;
 
-    ensure!(read_midi_flag(driver, PORT_STRIP_MENU, PORT_WINDOW).await? == "1");
-    ensure!(read_midi_flag(driver, BUS_STRIP_MENU, BUS_WINDOW).await? == "1");
+    ensure!(read_midi_flag(driver, PORT_STRIP_MENU, PORT_WINDOW).await? == "true");
+    ensure!(read_midi_flag(driver, BUS_STRIP_MENU, BUS_WINDOW).await? == "true");
 
     Ok(())
 }
