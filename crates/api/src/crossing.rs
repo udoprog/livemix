@@ -543,6 +543,101 @@ pub fn action(
     }
 }
 
+/// How a rule that lands on a crossing stands there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Standing {
+    /// It makes the connection.
+    Makes,
+    /// A device rule a port rule on the same strip has taken the device over
+    /// from, so it steps aside.
+    TakenOver,
+    /// It is switched off.
+    Disabled,
+}
+
+/// **Every rule that makes or could make one crossing**: each port rule on the
+/// strip's channels the cell covers that names one of its endpoints, and each
+/// device rule whose layout lays one of its endpoints on one of those
+/// channels, whether it is switched on or has stepped aside or not. Read over
+/// everything the cell covers, so a folded cell names exactly the rules its
+/// opened cells name between them. `channels` is the strip's audio width.
+pub fn rules_at(
+    links: &[Link<'_>],
+    graph_ports: &BTreeMap<GlobalId, GraphPort>,
+    endpoints: &[Endpoint<'_>],
+    port: PortId,
+    channel: Option<u32>,
+    channels: usize,
+) -> Vec<(GraphLinkId, Standing)> {
+    let mut out = BTreeMap::<GraphLinkId, Standing>::new();
+
+    let mut note = |id, standing| {
+        out.entry(id)
+            .and_modify(|at: &mut Standing| *at = (*at).min(standing))
+            .or_insert(standing);
+    };
+
+    for endpoint in endpoints {
+        let props = endpoint.port.matched(endpoint.node);
+        let node_ports = node_ports(graph_ports, endpoint.node.id);
+        let audio = !endpoint.port.is_midi();
+        let taken = audio && taken_over(links, port, channels, endpoint.node, &node_ports);
+
+        for at in span(channel, channels) {
+            for link in links {
+                if link.port != port {
+                    continue;
+                }
+
+                match link.target {
+                    LinkTarget::Port { channel } => {
+                        if channel != at || !link.rule.is_match(&props) {
+                            continue;
+                        }
+
+                        note(
+                            link.id,
+                            match link.enabled {
+                                true => Standing::Makes,
+                                false => Standing::Disabled,
+                            },
+                        );
+                    }
+                    LinkTarget::Node { .. } => {
+                        if !audio
+                            || at as usize >= channels
+                            || !link.rule.is_match(&endpoint.node.props)
+                        {
+                            continue;
+                        }
+
+                        let lands = spread(link, channels, endpoint.node, &node_ports)
+                            .iter()
+                            .any(|wire| wire.channel == at && wire.ext == endpoint.port.id);
+
+                        if !lands {
+                            continue;
+                        }
+
+                        note(
+                            link.id,
+                            if !link.enabled {
+                                Standing::Disabled
+                            } else if taken {
+                                Standing::TakenOver
+                            } else {
+                                Standing::Makes
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    out.into_iter().collect()
+}
+
 /// One node's ports, in any order and either direction.
 pub fn node_ports(graph_ports: &BTreeMap<GlobalId, GraphPort>, node: GlobalId) -> Vec<&GraphPort> {
     graph_ports
@@ -1207,6 +1302,123 @@ mod tests {
                 node,
                 toggle: vec![(0, graph.port("capture_FR"))],
             })
+        );
+    }
+
+    /// The rules one cell names, as `(link, standing)`.
+    fn named(
+        graph: &Graph,
+        links: &[Link<'_>],
+        row: Endpoints,
+        channel: Option<u32>,
+    ) -> Vec<(u64, Standing)> {
+        let mut endpoints = endpoints(&graph.ports, &graph.nodes, row, Direction::Input);
+        let (channel, channels) = scope(&mut endpoints, Kind::Stereo, false, channel).unwrap();
+
+        rules_at(links, &graph.ports, &endpoints, STRIP, channel, channels)
+            .into_iter()
+            .map(|(id, standing)| (id.get(), standing))
+            .collect()
+    }
+
+    #[test]
+    fn a_crossing_names_the_rules_landing_on_it_and_none_from_another_strip() {
+        let graph = stereo();
+        let interface = Rule::equals("node.name", "interface");
+        let mic = Rule::all([
+            Rule::equals("node.name", "mic"),
+            Rule::equals("port.name", "capture_MONO"),
+        ]);
+        let left = Rule::equals("port.name", "capture_FL");
+        let everything = Rule::always();
+
+        let mut off = port_rule(3, &left, 1);
+        off.enabled = false;
+        let mut elsewhere = device(4, &everything, Layout::Auto);
+        elsewhere.port = PortId::new(2);
+        let mut elsewhere_port = port_rule(5, &everything, 0);
+        elsewhere_port.port = PortId::new(2);
+
+        let links = [
+            device(1, &interface, Layout::Auto),
+            port_rule(2, &mic, 0),
+            off,
+            elsewhere,
+            elsewhere_port,
+        ];
+
+        let node = Endpoints::Node {
+            id: graph.node("interface"),
+        };
+        let fl = Endpoints::Port {
+            id: graph.port("capture_FL"),
+        };
+        let fr = Endpoints::Port {
+            id: graph.port("capture_FR"),
+        };
+
+        assert_eq!(
+            named(&graph, &links, node, None),
+            vec![(1, Standing::Makes), (3, Standing::Disabled)]
+        );
+        assert_eq!(
+            named(&graph, &links, fl, Some(0)),
+            vec![(1, Standing::Makes)]
+        );
+        assert_eq!(
+            named(&graph, &links, fl, Some(1)),
+            vec![(3, Standing::Disabled)]
+        );
+        assert_eq!(
+            named(&graph, &links, fr, Some(1)),
+            vec![(1, Standing::Makes)]
+        );
+        assert_eq!(named(&graph, &links, fr, Some(0)), vec![]);
+
+        let mut opened = [fl, fr]
+            .into_iter()
+            .flat_map(|row| [Some(0), Some(1)].map(|channel| (row, channel)))
+            .flat_map(|(row, channel)| named(&graph, &links, row, channel))
+            .collect::<Vec<_>>();
+        opened.sort();
+        opened.dedup();
+        assert_eq!(
+            opened,
+            named(&graph, &links, node, None),
+            "a folded cell names what its opened cells name"
+        );
+
+        let mic_row = Endpoints::Port {
+            id: graph.port("capture_MONO"),
+        };
+        assert_eq!(
+            named(&graph, &links, mic_row, None),
+            vec![(2, Standing::Makes)]
+        );
+        assert_eq!(named(&graph, &links, mic_row, Some(1)), vec![]);
+    }
+
+    #[test]
+    fn a_crossing_marks_a_device_rule_a_port_rule_took_over() {
+        let graph = stereo();
+        let interface = Rule::equals("node.name", "interface");
+        let left = Rule::equals("port.name", "capture_FL");
+        let node = Endpoints::Node {
+            id: graph.node("interface"),
+        };
+
+        let links = [device(1, &interface, Layout::Auto), port_rule(2, &left, 1)];
+        assert_eq!(
+            named(&graph, &links, node, None),
+            vec![(1, Standing::TakenOver), (2, Standing::Makes)]
+        );
+
+        let mut off = device(1, &interface, Layout::Auto);
+        off.enabled = false;
+        let links = [off, port_rule(2, &left, 1)];
+        assert_eq!(
+            named(&graph, &links, node, None),
+            vec![(1, Standing::Disabled), (2, Standing::Makes)]
         );
     }
 

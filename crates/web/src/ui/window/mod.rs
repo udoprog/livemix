@@ -68,7 +68,7 @@ pub(crate) enum WindowKind {
 mod routing;
 pub(crate) use routing::{
     Opened, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingKinds, RoutingOrigin,
-    RoutingSignal, RulesFilter, direction_icon,
+    RoutingSignal, RulesFilter, direction_icon, graph_end_name,
 };
 use routing::{raw_subject, raw_token};
 
@@ -510,6 +510,10 @@ impl WindowKind {
             WindowKind::Rules(RulesFilter::Device(node)) => {
                 AttrValue::from(format!("rules:device:{node}"))
             }
+            WindowKind::Rules(RulesFilter::Crossing { port, channel, end }) => {
+                let channel = channel.map_or_else(|| "all".to_owned(), |c| c.to_string());
+                AttrValue::from(format!("rules:crossing:{port}:{channel}:{end}"))
+            }
             WindowKind::Inspector => AttrValue::Static("inspector"),
             WindowKind::Logs => AttrValue::Static("logs"),
             WindowKind::Keyboard => AttrValue::Static("keyboard"),
@@ -668,6 +672,20 @@ impl WindowKind {
                         };
 
                         ("window-rules-link", gl.port)
+                    }
+                    RulesFilter::Crossing { port, end, .. } => {
+                        let ports = global.ports().borrow();
+
+                        let (Some(port), Some(device)) =
+                            (ports.get(&port), graph_end_name(global, end))
+                        else {
+                            return l10n.text("window-rules");
+                        };
+
+                        return AttrValue::from(l10n.msg(
+                            "window-rules-crossing",
+                            &args([("device", device), ("name", port.name.clone())]),
+                        ));
                     }
                 };
 
@@ -3942,6 +3960,20 @@ mod tests {
             WindowKind::Rules(RulesFilter::Port(PortId::new(3))),
             WindowKind::Rules(RulesFilter::Link(GraphLinkId::new(5))),
             WindowKind::Rules(RulesFilter::Device(GlobalId::new(7))),
+            WindowKind::Rules(RulesFilter::Crossing {
+                port: PortId::new(3),
+                channel: None,
+                end: api::crossing::Endpoints::Node {
+                    id: GlobalId::new(7),
+                },
+            }),
+            WindowKind::Rules(RulesFilter::Crossing {
+                port: PortId::new(3),
+                channel: Some(1),
+                end: api::crossing::Endpoints::Port {
+                    id: GlobalId::new(8),
+                },
+            }),
             WindowKind::Routing(RoutingFilter {
                 from: RoutingEnd::Port(PortId::new(1)),
                 to: RoutingEnd::Bus(BusId::new(3)),

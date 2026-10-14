@@ -309,6 +309,10 @@ pub(super) struct StoredWindow {
     #[musli(default, skip_encoding_if = is_default)]
     node: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
+    end: Option<String>,
+    #[musli(default, skip_encoding_if = is_default)]
+    channel: Option<u32>,
+    #[musli(default, skip_encoding_if = is_default)]
     raw: Option<api::RawTarget>,
     #[musli(default, skip_encoding_if = is_default)]
     open: bool,
@@ -417,6 +421,8 @@ impl StoredWindow {
         let mut port = None;
         let mut link = None;
         let mut node = None;
+        let mut end = None;
+        let mut channel = None;
         let mut plugin = None;
         let mut raw = None;
 
@@ -472,6 +478,16 @@ impl StoredWindow {
                         link = Some(id.to_string());
                         StoredWindowKind::Rules
                     }
+                    RulesFilter::Crossing {
+                        port: id,
+                        channel: at,
+                        end: to,
+                    } => {
+                        port = Some(id.to_string());
+                        end = Some(to.to_string());
+                        channel = at;
+                        StoredWindowKind::Rules
+                    }
                 };
 
                 (kind, None)
@@ -500,6 +516,8 @@ impl StoredWindow {
             port,
             link,
             node,
+            end,
+            channel,
             raw,
             open,
             floating: ui.floating,
@@ -589,6 +607,8 @@ impl StoredWindow {
             StoredWindowKind::Rules => WindowKind::Rules(rules_filter(
                 self.link.and_then(|id| id.parse::<GraphLinkId>().ok()),
                 self.node.and_then(|id| id.parse::<GlobalId>().ok()),
+                self.end.and_then(|end| end.parse().ok()),
+                self.channel,
                 self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
             )),
             StoredWindowKind::GraphInputs => WindowKind::Routing(RoutingFilter::port(
@@ -668,16 +688,24 @@ impl StoredWindow {
     }
 }
 
-/// Which links a stored rules window was showing, read back from the three ways
-/// it can be narrowed. An identifier that no longer parses leaves the window
+/// Which links a stored rules window was showing, read back from the ways it
+/// can be narrowed. An identifier that no longer parses leaves the window
 /// showing everything rather than failing the load.
 fn rules_filter(
     link: Option<GraphLinkId>,
     node: Option<GlobalId>,
+    end: Option<api::crossing::Endpoints>,
+    channel: Option<u32>,
     port: api::PortId,
 ) -> RulesFilter {
     if let Some(link) = link {
         return RulesFilter::Link(link);
+    }
+
+    if let Some(end) = end
+        && !port.is_empty()
+    {
+        return RulesFilter::Crossing { port, channel, end };
     }
 
     if let Some(node) = node {

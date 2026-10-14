@@ -52,6 +52,38 @@ pub(crate) fn action(
     )
 }
 
+/// **Every rule that makes or could make one crossing**, and how each stands
+/// there; see [`crossing::rules_at`]. A crossing that no longer meets, or
+/// whose ends are gone, names none.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rules_at(
+    graph_ports: &BTreeMap<GlobalId, GraphPort>,
+    graph_nodes: &BTreeMap<GlobalId, GraphNode>,
+    graph_links: &BTreeMap<GraphLinkId, GraphLink>,
+    row: Endpoints,
+    direction: Direction,
+    port: PortId,
+    channel: Option<u32>,
+    kind: Kind,
+    midi_enabled: bool,
+) -> Vec<(GraphLinkId, crossing::Standing)> {
+    let mut endpoints = endpoints(graph_ports, graph_nodes, row, direction);
+
+    let Some((channel, channels)) = crossing::scope(&mut endpoints, kind, midi_enabled, channel)
+    else {
+        return Vec::new();
+    };
+
+    crossing::rules_at(
+        &links(graph_links),
+        graph_ports,
+        &endpoints,
+        port,
+        channel,
+        channels,
+    )
+}
+
 /// The graph ports one row covers, in the order the matrix draws them.
 pub(crate) fn endpoints<'a>(
     graph_ports: &'a BTreeMap<GlobalId, GraphPort>,

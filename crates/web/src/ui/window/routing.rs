@@ -731,6 +731,13 @@ pub(crate) enum RulesFilter {
     Port(PortId),
     Link(GraphLinkId),
     Device(GlobalId),
+    /// The rules that make or could make one crossing of the matrix between a
+    /// strip, or one channel of it, and a device or one of its ports.
+    Crossing {
+        port: PortId,
+        channel: Option<u32>,
+        end: api::crossing::Endpoints,
+    },
 }
 
 impl RulesFilter {
@@ -742,6 +749,30 @@ impl RulesFilter {
             Self::Port(port)
         }
     }
+}
+
+/// **What one end out in the graph is called**: the device, and the one port
+/// of it after the device where the end is a single port.
+pub(crate) fn graph_end_name(global: &Global, end: api::crossing::Endpoints) -> Option<String> {
+    let nodes = global.graph_nodes().borrow();
+    let ports = global.graph_ports().borrow();
+
+    let (node, port) = match end {
+        api::crossing::Endpoints::Node { id } => (id, None),
+        api::crossing::Endpoints::Port { id } => {
+            let port = ports.get(&id)?;
+            (port.node, Some(port.label()))
+        }
+    };
+
+    let node = nodes.get(&node)?;
+    let device =
+        crate::components::nodes::label(global, node.name().unwrap_or_default(), &node.label());
+
+    Some(match port {
+        Some(port) => format!("{device}: {port}"),
+        None => device,
+    })
 }
 
 /// What one keyed row is called, for the raw window's title.

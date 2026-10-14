@@ -23,7 +23,8 @@ use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
 use crate::ui::{
     ContextMenu, MenuItem, OpenWindows, Opened, RoutingAxis, RoutingEnd, RoutingFilter,
-    RoutingKind, RoutingKinds, RoutingOrigin, RoutingSignal, RulesFilter, WindowKind, press,
+    RoutingKind, RoutingKinds, RoutingOrigin, RoutingSignal, RulesFilter, WindowKind,
+    graph_end_name, press,
 };
 
 /// One tick of the matrix: the two ends it joins, and which channel of each, or
@@ -1358,6 +1359,7 @@ pub(crate) enum Msg {
     ToggleSignal(RoutingAxis, RoutingSignal),
     ToggleOrigin(RoutingAxis, RoutingOrigin),
     LineMenu(Option<(f64, f64, End)>),
+    CellMenu(Option<(f64, f64, RulesFilter)>),
     RemoveEnd(End),
     ArmRemove(bool),
     Inspect(Rc<str>),
@@ -1453,6 +1455,7 @@ pub(crate) struct Routing {
     presses: RefCell<HashMap<Cell, Callback<()>>>,
     open: BTreeSet<Opened>,
     line_at: Option<(f64, f64, End)>,
+    cell_at: Option<(f64, f64, RulesFilter)>,
     add_at: Option<(f64, f64, RoutingAxis)>,
     remove_anchor: NodeRef,
     arm_remove: bool,
@@ -1490,6 +1493,7 @@ impl Component for Routing {
             open_windows,
             _open_windows_handle,
             line_at: None,
+            cell_at: None,
             remove_anchor: NodeRef::default(),
             arm_remove: false,
             add_at: None,
@@ -1551,6 +1555,10 @@ impl Component for Routing {
             Msg::LineMenu(at) => {
                 self.line_at = at;
                 self.arm_remove = false;
+                true
+            }
+            Msg::CellMenu(at) => {
+                self.cell_at = at;
                 true
             }
             Msg::Inspect(rule) => {
@@ -1861,6 +1869,7 @@ impl Component for Routing {
                     })}
 
                 {self.line_menu(ctx)}
+                {self.cell_menu(ctx)}
                 {self.add_menu(ctx)}
             </column>
         }
@@ -2501,6 +2510,7 @@ impl Routing {
                         class="matrix-cell route"
                         data-test={cell.test()}
                         data-control={address(cell)}
+                        oncontextmenu={self.cell_press(ctx, row, port, channel)}
                     >
                         <LinkToggle
                             {checked}
@@ -3024,6 +3034,81 @@ impl Routing {
                 end,
             )))
         })
+    }
+
+    /// **The right button on a crossing with the machine**, which opens the
+    /// crossing's own menu the way a line's name opens the line's.
+    fn cell_press(
+        &self,
+        ctx: &Context<Self>,
+        end: Endpoints,
+        port: PortId,
+        channel: Option<u32>,
+    ) -> Callback<MouseEvent> {
+        ctx.link().callback(move |e: MouseEvent| {
+            e.prevent_default();
+            e.stop_propagation();
+
+            Msg::CellMenu(Some((
+                f64::from(e.client_x()),
+                f64::from(e.client_y()),
+                RulesFilter::Crossing { port, channel, end },
+            )))
+        })
+    }
+
+    /// The menu of one crossing with the machine: the rules that make or could
+    /// make it.
+    fn cell_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some((x, y, filter)) = self.cell_at else {
+            return Html::default();
+        };
+
+        let RulesFilter::Crossing { port, end, .. } = filter else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+        let window = WindowKind::Rules(filter);
+
+        let prompt = match (
+            self.global
+                .ports()
+                .borrow()
+                .get(&port)
+                .map(|p| p.name.clone()),
+            graph_end_name(&self.global, end),
+        ) {
+            (Some(name), Some(device)) => self
+                .l10n
+                .msg(
+                    "routing-cell-prompt",
+                    &args([("device", device), ("name", name)]),
+                )
+                .to_string(),
+            _ => String::new(),
+        };
+
+        let open_windows = self.open_windows.clone();
+
+        let onclick = link.batch_callback(move |_: MouseEvent| {
+            open_windows.show(window);
+            vec![Msg::CellMenu(None)]
+        });
+
+        html! {
+            <ContextMenu
+                icon={window.icon()}
+                {prompt}
+                at={(x, y)}
+                on_close={link.callback(|()| Msg::CellMenu(None))}
+            >
+                <MenuItem test="routing-cell-rules" {onclick}>
+                    <icon name={window.icon()} class="menu-glyph" aria-hidden="true" />
+                    <span>{self.l10n.text("routing-cell-rules")}</span>
+                </MenuItem>
+            </ContextMenu>
+        }
     }
 
     /// Whether the desk is already listening on this port.

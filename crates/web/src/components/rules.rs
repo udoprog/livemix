@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use api::{
     Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, Layout, LinkTarget, ParseRuleError,
-    PortId, Rule, Span, Style, crossing,
+    PortId, Rule, Span, Style, crossing, crossing::Standing,
 };
 
 use web_sys::HtmlInputElement;
@@ -16,12 +16,12 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     BarHost, Channel, Choice, FilterBar, Inspector, RelatedItem, RelatedToolbar, SampleSource,
-    Select, Toggle, channel_side, chip, midi_devices, nodes,
+    Select, Toggle, channel_side, chip, graph, midi_devices, nodes,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
-use crate::ui::{Help, OpenWindows, RulesFilter, WindowKind, direction_icon};
+use crate::ui::{Help, OpenWindows, RulesFilter, WindowKind, direction_icon, graph_end_name};
 
 /// What one rule in this window *is*.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -265,12 +265,18 @@ impl Component for Rules {
         let ports = self.global.ports().borrow();
         let graph_links = self.global.graph_links().borrow();
 
+        let standings = match filter {
+            RulesFilter::Crossing { port, channel, end } => self.crossing(port, channel, end),
+            _ => BTreeMap::new(),
+        };
+
         let only = match filter {
             RulesFilter::Link(id) => match graph_links.get(&id) {
                 Some(_) => Some(BTreeSet::from([id])),
                 None => Some(BTreeSet::new()),
             },
             RulesFilter::Device(node) => Some(self.catching(node, &graph_links)),
+            RulesFilter::Crossing { .. } => Some(standings.keys().copied().collect()),
             RulesFilter::All | RulesFilter::Port(_) => None,
         };
 
@@ -284,7 +290,7 @@ impl Component for Rules {
         let shown = |port: PortId| match filter {
             RulesFilter::All => true,
             RulesFilter::Port(only) => port == only,
-            RulesFilter::Link(_) | RulesFilter::Device(_) => on
+            RulesFilter::Link(_) | RulesFilter::Device(_) | RulesFilter::Crossing { .. } => on
                 .as_ref()
                 .is_some_and(|on| on.iter().any(|&(at, _)| at == port)),
         };
@@ -302,7 +308,7 @@ impl Component for Rules {
             };
 
             if wanted {
-                sections.push(self.devices(ctx, p, &graph_links, only.as_ref()));
+                sections.push(self.devices(ctx, p, &graph_links, only.as_ref(), &standings));
             }
 
             let present = p.endpoint_count();
@@ -339,13 +345,15 @@ impl Component for Rules {
                     (channel as usize) < present,
                     &graph_links,
                     only.as_ref(),
+                    &standings,
                 ));
             }
         }
 
-        let nothing = match only.is_some() {
-            true => "rules-narrowed-none",
-            false => "rules-no-port",
+        let nothing = match (filter, only.is_some()) {
+            (RulesFilter::Crossing { .. }, _) => "rules-crossing-none",
+            (_, true) => "rules-narrowed-none",
+            (_, false) => "rules-no-port",
         };
 
         html! {
@@ -357,7 +365,7 @@ impl Component for Rules {
                 />
                 {self.filter_bar(ctx)}
                 if sections.is_empty() {
-                    <p class="empty-page">{self.l10n.text(nothing)}</p>
+                    <p class="empty-page" data-test="rules-none">{self.l10n.text(nothing)}</p>
                 } else {
                     {for sections}
                 }
@@ -436,6 +444,7 @@ impl Rules {
         p: &crate::state::Port,
         graph_links: &BTreeMap<GraphLinkId, GraphLink>,
         only: Option<&BTreeSet<GraphLinkId>>,
+        standings: &BTreeMap<GraphLinkId, Standing>,
     ) -> Html {
         let nodes = self.global.graph_nodes().borrow();
         let graph_ports = self.global.graph_ports().borrow();
@@ -462,7 +471,7 @@ impl Rules {
 
         let rows = rules
             .into_iter()
-            .map(|(&id, gl)| self.rule_row(ctx, id, gl, Some(&device)))
+            .map(|(&id, gl)| self.rule_row(ctx, id, gl, Some(&device), standings.get(&id).copied()))
             .collect::<Vec<_>>();
 
         let target = RuleTarget::Strip(p.id);
@@ -813,6 +822,22 @@ impl Rules {
                     None => gone(),
                 })
             }
+            RulesFilter::Crossing { port, end, .. } => {
+                let ports = self.global.ports().borrow();
+
+                let (Some(port), Some(device)) =
+                    (ports.get(&port), graph_end_name(&self.global, end))
+                else {
+                    return Some(gone());
+                };
+
+                let name = self.l10n.msg(
+                    "rules-showing-crossing-name",
+                    &args([("device", device), ("name", port.name.clone())]),
+                );
+
+                Some(("rules-showing-crossing", name.to_string(), port.style))
+            }
             RulesFilter::Device(id) => {
                 let nodes = self.global.graph_nodes().borrow();
 
@@ -848,6 +873,35 @@ impl Rules {
                 .get(&id)
                 .map(|gl| gl.rule.clone()),
         }
+    }
+
+    /// **Every rule that makes or could make one crossing of the matrix**, and
+    /// how each stands there.
+    fn crossing(
+        &self,
+        port: PortId,
+        channel: Option<u32>,
+        end: crossing::Endpoints,
+    ) -> BTreeMap<GraphLinkId, Standing> {
+        let ports = self.global.ports().borrow();
+
+        let Some(strip) = ports.get(&port) else {
+            return BTreeMap::new();
+        };
+
+        graph::rules_at(
+            &self.global.graph_ports().borrow(),
+            &self.global.graph_nodes().borrow(),
+            &self.global.graph_links().borrow(),
+            end,
+            strip.direction,
+            port,
+            channel,
+            strip.kind,
+            strip.midi_enabled,
+        )
+        .into_iter()
+        .collect()
     }
 
     /// **Every rule that catches one device as the graph stands.**
@@ -898,6 +952,7 @@ impl Rules {
         present: bool,
         graph_links: &BTreeMap<GraphLinkId, GraphLink>,
         only: Option<&BTreeSet<GraphLinkId>>,
+        standings: &BTreeMap<GraphLinkId, Standing>,
     ) -> Html {
         let (port, channel) = match target {
             RuleTarget::Channel(port, channel) => (port, channel),
@@ -920,7 +975,7 @@ impl Rules {
 
         let rows = on_channel
             .into_iter()
-            .map(|(&id, gl)| self.rule_row(ctx, id, gl, None))
+            .map(|(&id, gl)| self.rule_row(ctx, id, gl, None, standings.get(&id).copied()))
             .collect::<Vec<_>>();
 
         let onadd = ctx.link().callback(move |_: MouseEvent| Msg::Add(target));
@@ -1001,6 +1056,7 @@ impl Rules {
         link: GraphLinkId,
         gl: &GraphLink,
         device: Option<&Device<'_>>,
+        standing: Option<Standing>,
     ) -> Html {
         let id = RuleId::Link(link);
         let enabled = gl.enabled;
@@ -1163,6 +1219,8 @@ impl Rules {
                     {self.device_notices(link, device)}
                 }
 
+                {self.standing(standing)}
+
                 if enabled && failed {
                     <span class="rules-notice" data-test="rule-failed">
                         <icon name="exclamation-triangle" class="rules-notice-icon danger" aria-hidden="true" />
@@ -1178,6 +1236,22 @@ impl Rules {
                     }
                 }
             </column>
+        }
+    }
+
+    /// **Why a rule shown for one crossing is not making it**, where it is not.
+    fn standing(&self, standing: Option<Standing>) -> Html {
+        let (test, key) = match standing {
+            Some(Standing::Disabled) => ("rule-crossing-off", "rules-crossing-off"),
+            Some(Standing::TakenOver) => ("rule-crossing-taken", "rules-crossing-taken"),
+            Some(Standing::Makes) | None => return Html::default(),
+        };
+
+        html! {
+            <span class="rules-notice" data-test={test}>
+                <icon name="bolt-slash" class="rules-notice-icon" aria-hidden="true" />
+                {self.l10n.text(key)}
+            </span>
         }
     }
 

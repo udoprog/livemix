@@ -234,6 +234,11 @@ e2e::harness! {
         the_instrument_livemix_supplies_is_told_from_the_hardware(graph),
         a_stereo_device_is_wired_by_one_device_rule(audio_graph),
         pressing_one_channel_turns_a_device_rule_into_port_rules(audio_graph),
+        a_crossing_a_device_rule_made_shows_that_rule(audio_graph),
+        a_crossing_a_port_rule_made_shows_that_port_rule(audio_graph),
+        an_unlit_crossing_opens_an_empty_narrowed_view(audio_graph),
+        pressing_a_crossing_a_broader_rule_holds_opens_it(audio_graph),
+        the_head_menus_show_the_rules_of_their_line(audio_graph),
         every_combination_of_the_row_switches(graph),
     },
     routing::{

@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use api::ChainHost;
+use api::crossing::Endpoints;
 
 use crate::error::{Error, Message};
 
@@ -168,6 +169,17 @@ impl WindowManager {
                 }
                 WindowKind::Rules(RulesFilter::Device(node)) => {
                     self.global.graph_nodes().borrow().get(&node).is_none()
+                }
+                WindowKind::Rules(RulesFilter::Crossing { port, end, .. }) => {
+                    ports.get(&port).is_none()
+                        || match end {
+                            Endpoints::Node { id } => {
+                                self.global.graph_nodes().borrow().get(&id).is_none()
+                            }
+                            Endpoints::Port { id } => {
+                                self.global.graph_ports().borrow().get(&id).is_none()
+                            }
+                        }
                 }
                 WindowKind::Routing(filter) => {
                     let chain_gone = match filter.chain {

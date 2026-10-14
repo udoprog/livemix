@@ -43,6 +43,10 @@ External connections carry signal, but livemix will not restore them unless
 you save a rule. A broader rule can connect several ports; changing one cell
 must not silently remove its other connections.
 
+Right-click a crossing and choose **Show rules** to see every rule that makes
+that connection, or would make it if it were enabled or not set aside by port
+rules. Each rule that does not make it now says why.
+
 ## How a device is spread over a strip
 
 A device rule has a layout. **Auto** fits the device to the strip:

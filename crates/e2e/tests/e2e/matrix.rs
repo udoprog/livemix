@@ -718,3 +718,205 @@ pub async fn pressing_one_channel_turns_a_device_rule_into_port_rules(
     );
     Ok(())
 }
+
+/// A crossing's own menu and the one row it carries, the rules window that row
+/// opens, and what that window says when no rule lands on the crossing.
+const CELL_RULES: &str = "[data-test='routing-cell-rules']";
+const RULES_CROSSING: &str = "[data-window^='rules:crossing:']";
+const RULES_LINK: &str = "[data-window^='rules:link:']";
+const RULES_PORT: &str = "[data-window^='rules:port:']";
+const RULES_DEVICE: &str = "[data-window^='rules:device:']";
+const RULES_SHOWING: &str = "[data-test='rules-showing-bar']";
+const RULES_NONE: &str = "[data-test='rules-none']";
+const RULE_ADD: &str = "[data-test='rule-add']";
+const RULE_ENABLED: &str = "[data-test='rule-enabled']";
+const CROSSING_OFF: &str = "[data-test='rule-crossing-off']";
+
+/// The microphone's one port, the line a device of one channel is drawn on.
+const MIC_PORT: u32 = 85;
+
+/// The menu of the one input strip's line on the destination axis, and the row
+/// on it or on a device's that opens Rules.
+const PORT_LINE_MENU: &str = "[data-test='routing-line'][data-axis='to'][data-kind='port'] \
+     [data-test='routing-line-menu']";
+const LINE_RULES: &str = "[data-test='routing-line-rules']";
+
+/// Open the rules a crossing names from its own menu.
+async fn crossing_rules(driver: &TestDriver, end: &str, id: u32) -> Result<()> {
+    driver.context_press_nth(&crossing(end, id), 0).await?;
+    driver.press_nth(CELL_RULES, 0).await?;
+    driver.wait_count(RULES_CROSSING, 1).await?;
+    driver.wait_count(RULES_SHOWING, 1).await?;
+    Ok(())
+}
+
+/// Every rule text in the open rules window, in order.
+async fn rule_texts(driver: &TestDriver, field: &str) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+
+    for input in driver.find_all(By::Css(field)).await? {
+        out.push(input.prop("value").await?);
+    }
+
+    Ok(out)
+}
+
+/// **The menu on a lit crossing a device rule made shows that rule**, and only
+/// it: a device rule on the microphone stands beside it and is left out. Once
+/// switched off the rule is still shown, marked as no longer making it.
+#[tracing::instrument(skip_all)]
+pub async fn a_crossing_a_device_rule_made_shows_that_rule(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    interface_against_one_input(driver).await?;
+
+    driver
+        .press_nth(&crossing("gn", Session::INTERFACE_NODE), 0)
+        .await?;
+    driver
+        .wait_count(&crossing_on("gn", Session::INTERFACE_NODE), 1)
+        .await?;
+    driver.press_nth(&crossing("gp", MIC_PORT), 0).await?;
+    driver.wait_count(&crossing_on("gp", MIC_PORT), 1).await?;
+
+    crossing_rules(driver, "gn", Session::INTERFACE_NODE).await?;
+    driver.wait_count(DEVICE_RULE_INPUT, 1).await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+    ensure!(
+        rule_texts(driver, DEVICE_RULE_INPUT).await?
+            == [format!("node.name = \"{}\"", Session::INTERFACE)],
+        "the crossing did not show the device rule that made it"
+    );
+    driver.wait_count(CROSSING_OFF, 0).await?;
+    driver.snapshot("rules-window-crossing").await?;
+
+    driver.press_nth(RULE_ENABLED, 0).await?;
+    driver.wait_count(CROSSING_OFF, 1).await?;
+    driver.wait_count(DEVICE_RULE_INPUT, 1).await?;
+    Ok(())
+}
+
+/// **The menu on a crossing a port rule made shows that port rule**, and not
+/// the port rules the other channel of the same device carries.
+#[tracing::instrument(skip_all)]
+pub async fn a_crossing_a_port_rule_made_shows_that_port_rule(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    interface_against_one_input(driver).await?;
+
+    driver.press_nth(FROM_OPEN, 0).await?;
+    let left = crossing("gp", Session::INTERFACE_LEFT);
+    let right = crossing("gp", Session::INTERFACE_RIGHT);
+    driver.wait_count(&left, 1).await?;
+
+    driver.press_nth(&left, 0).await?;
+    driver
+        .wait_count(&crossing_on("gp", Session::INTERFACE_LEFT), 1)
+        .await?;
+    driver.press_nth(&right, 0).await?;
+    driver
+        .wait_count(&crossing_on("gp", Session::INTERFACE_RIGHT), 1)
+        .await?;
+
+    crossing_rules(driver, "gp", Session::INTERFACE_LEFT).await?;
+    driver.wait_count(DEVICE_RULE_INPUT, 0).await?;
+    driver
+        .wait_until("only the left port's rules", async || {
+            let texts = rule_texts(driver, RULE_INPUT).await?;
+            Ok(!texts.is_empty()
+                && texts.iter().all(|text| {
+                    *text
+                        == format!(
+                            "node.name = \"{}\" and port.name = \"capture_FL\"",
+                            Session::INTERFACE
+                        )
+                }))
+        })
+        .await?;
+    Ok(())
+}
+
+/// **An unlit crossing still has its menu, and opens an empty narrowed view**
+/// rather than every rule there is, though the desk has one.
+#[tracing::instrument(skip_all)]
+pub async fn an_unlit_crossing_opens_an_empty_narrowed_view(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    interface_against_one_input(driver).await?;
+
+    driver
+        .press_nth(&crossing("gn", Session::INTERFACE_NODE), 0)
+        .await?;
+    driver
+        .wait_count(&crossing_on("gn", Session::INTERFACE_NODE), 1)
+        .await?;
+
+    crossing_rules(driver, "gp", MIC_PORT).await?;
+    driver.wait_count(RULES_NONE, 1).await?;
+    driver.wait_count(RULE_INPUT, 0).await?;
+    Ok(())
+}
+
+/// **A press on a crossing a broader rule holds opens that rule in Rules**,
+/// since taking the crossing away would take every other connection the rule
+/// makes with it.
+#[tracing::instrument(skip_all)]
+pub async fn pressing_a_crossing_a_broader_rule_holds_opens_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    interface_against_one_input(driver).await?;
+
+    driver.open_window("toolbar-rules").await?;
+    driver.press_nth(RULE_ADD, 0).await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
+
+    let input = driver.find_one_by(RULE_INPUT).await?;
+    let text = format!("node.name = \"{}\"", Session::INTERFACE);
+    input.click().await?;
+    input.clear().await?;
+    input.send_keys(&text).await?;
+    driver.press_key(Key::Enter).await?;
+    driver
+        .wait_until("the rule to be stored", async || {
+            Ok(driver.find_one_by(RULE_INPUT).await?.prop("value").await? == text)
+        })
+        .await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver
+        .wait_count(
+            &format!("{}.by-rule", crossing("gn", Session::INTERFACE_NODE)),
+            1,
+        )
+        .await?;
+    driver.wait_count(RULES_LINK, 0).await?;
+    driver
+        .press_nth(&crossing("gn", Session::INTERFACE_NODE), 0)
+        .await?;
+    driver.wait_count(RULES_LINK, 1).await?;
+    Ok(())
+}
+
+/// **The head menus open the rules of their own line**: a strip's narrows
+/// Rules to that strip, a device's to the rules reaching that device.
+#[tracing::instrument(skip_all)]
+pub async fn the_head_menus_show_the_rules_of_their_line(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    interface_against_one_input(driver).await?;
+
+    driver.context_press_nth(PORT_LINE_MENU, 0).await?;
+    driver.press_nth(LINE_RULES, 0).await?;
+    driver.wait_count(RULES_PORT, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.context_press_nth(DEVICE_LINE_MENU, 0).await?;
+    driver.press_nth(LINE_RULES, 0).await?;
+    driver.wait_count(RULES_DEVICE, 1).await?;
+    Ok(())
+}
