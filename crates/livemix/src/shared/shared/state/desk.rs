@@ -924,12 +924,16 @@ impl SharedState<'_> {
     /// place so nothing outside the section that hangs off it is lost. Either
     /// way a route or reference naming something neither the file nor the desk
     /// has is dropped.
+    ///
+    /// Replacing from a file of exactly one mixer with `into` given puts that
+    /// mixer in place of `into` and leaves the other mixers as they are.
     pub(crate) fn import_desk(
         &self,
         session: Option<SessionId>,
         file: &DeskFile,
         sections: &[DeskSection],
         mode: DeskImportMode,
+        into: Option<MixId>,
     ) {
         let desk = self.as_desk();
         let chosen = |section| sections.contains(&section) && file.holds(section);
@@ -987,7 +991,7 @@ impl SharedState<'_> {
         if chosen(DeskSection::Mixers)
             && let Some(mixers) = &file.mixers
         {
-            desk.import_mixers(session, mixers, mode, &ids);
+            desk.import_mixers(session, mixers, mode, into, &ids);
         }
 
         if chosen(DeskSection::Settings)
@@ -1815,11 +1819,22 @@ impl SharedState<'_> {
         session: Option<SessionId>,
         file: &DeskMixers,
         mode: DeskImportMode,
+        into: Option<MixId>,
         ids: &Ids,
     ) {
         let Some(session) = session else {
             return;
         };
+
+        if mode == DeskImportMode::Replace
+            && let Some(into) = into
+            && file.mixers.len() == 1
+            && let Some(value) = file.mixers.values().next()
+        {
+            let value = ids.mixer(value, &self.present());
+            self.set_session_setting(session, api::mix_key(into), value);
+            return;
+        }
 
         let held = self
             .inner
@@ -2152,7 +2167,7 @@ mod tests {
                 chosen,
             ];
 
-            state.import_desk(SESSION, &file, &sections, DeskImportMode::Replace);
+            state.import_desk(SESSION, &file, &sections, DeskImportMode::Replace, None);
 
             let back = state.export_desk(SESSION, &DeskSection::ALL);
 
@@ -2202,7 +2217,13 @@ mod tests {
         assert!(text.contains("\"output\""), "{text}");
 
         let file = DeskFile::from_json(&text).unwrap();
-        state.import_desk(SESSION, &file, &[DeskSection::Plugins], DeskImportMode::Add);
+        state.import_desk(
+            SESSION,
+            &file,
+            &[DeskSection::Plugins],
+            DeskImportMode::Add,
+            None,
+        );
 
         let chain = ids(&state);
         assert_eq!(chain.len(), 4);
@@ -2265,6 +2286,7 @@ mod tests {
                 DeskSection::Plugins,
             ],
             DeskImportMode::Replace,
+            None,
         );
 
         let plugins = state.plugins().lock();
@@ -2394,6 +2416,7 @@ mod tests {
             &file,
             &[DeskSection::Plugins],
             DeskImportMode::Replace,
+            None,
         );
         assert!(state.plugins().lock().is_empty());
         assert_eq!(state.ports().lock().len(), ports);
@@ -2413,6 +2436,7 @@ mod tests {
             &file,
             &[DeskSection::Settings],
             DeskImportMode::Replace,
+            None,
         );
 
         let after = state.export_desk(SESSION, &DeskSection::ALL);
@@ -2464,7 +2488,13 @@ mod tests {
             stored_mixer("Later", Vec::new(), None),
         );
 
-        state.import_desk(SESSION, &file, &DeskSection::ALL, DeskImportMode::Replace);
+        state.import_desk(
+            SESSION,
+            &file,
+            &DeskSection::ALL,
+            DeskImportMode::Replace,
+            None,
+        );
 
         let held = mixers_of(&state);
         assert_eq!(
@@ -2474,6 +2504,71 @@ mod tests {
         assert_eq!(held[&BAND].name, "Band");
         let ch1 = port_named(&state, "Ch 1");
         assert_eq!(held[&BAND].hidden, vec![format!("in:{}", ch1.get())]);
+    }
+
+    /// **Replacing into a mixer from a file of one mixer** puts the file's
+    /// mixer in that one's place, whichever mixer the file was saved from, and
+    /// leaves every other mixer as it was.
+    #[test]
+    fn replacing_into_a_mixer_from_a_file_of_one_takes_only_that_mixer() {
+        let shared = furnished();
+        let state = shared.shared();
+
+        let file = state.export_desk_with(SESSION, &[DeskSection::Mixers], Some(&[BAND]));
+        let file = DeskFile::from_json(&file.to_json().unwrap()).unwrap();
+        let sends = |held: &BTreeMap<MixId, StoredMix>| {
+            let sends = &held[&SENDS];
+            (
+                sends.name.clone(),
+                sends.hidden.clone(),
+                sends.feeding.clone(),
+            )
+        };
+        let before = sends(&mixers_of(&state));
+
+        let later = MixId::new(0x5c);
+        state.set_session_setting(
+            SessionId::DEFAULT,
+            api::mix_key(BAND),
+            stored_mixer("Changed", Vec::new(), None),
+        );
+        state.set_session_setting(
+            SessionId::DEFAULT,
+            api::mix_key(later),
+            stored_mixer("Later", Vec::new(), None),
+        );
+
+        state.import_desk(
+            SESSION,
+            &file,
+            &[DeskSection::Mixers],
+            DeskImportMode::Replace,
+            Some(later),
+        );
+
+        let held = mixers_of(&state);
+        assert_eq!(
+            held.keys().copied().collect::<Vec<_>>(),
+            vec![BAND, SENDS, later]
+        );
+        assert_eq!(held[&later].name, "Band");
+        assert_eq!(held[&BAND].name, "Changed");
+        assert_eq!(sends(&held), before);
+
+        state.import_desk(
+            SESSION,
+            &file,
+            &[DeskSection::Mixers],
+            DeskImportMode::Replace,
+            Some(BAND),
+        );
+
+        let held = mixers_of(&state);
+        assert_eq!(held[&BAND].name, "Band");
+        let ch1 = port_named(&state, "Ch 1");
+        assert_eq!(held[&BAND].hidden, vec![format!("in:{}", ch1.get())]);
+        assert_eq!(sends(&held), before);
+        assert_eq!(held[&later].name, "Band");
     }
 
     /// **A file of every mixer leaves the session exactly those.**
@@ -2498,6 +2593,7 @@ mod tests {
             &file,
             &[DeskSection::Mixers],
             DeskImportMode::Replace,
+            None,
         );
 
         assert_eq!(
@@ -2515,7 +2611,7 @@ mod tests {
         let state = shared.shared();
 
         let file = state.export_desk(SESSION, &DeskSection::ALL);
-        state.import_desk(SESSION, &file, &DeskSection::ALL, DeskImportMode::Add);
+        state.import_desk(SESSION, &file, &DeskSection::ALL, DeskImportMode::Add, None);
 
         let new_ch1 = port_named(&state, "Ch 1 2");
         let held = mixers_of(&state);
@@ -2579,6 +2675,7 @@ mod tests {
                 DeskSection::Controllers,
             ],
             DeskImportMode::Add,
+            None,
         );
 
         let old_ch1 = port_named(&state, "Ch 1");
@@ -2750,7 +2847,7 @@ mod tests {
         );
 
         let file = state.export_desk(SESSION, &DeskSection::ALL);
-        state.import_desk(SESSION, &file, &DeskSection::ALL, DeskImportMode::Add);
+        state.import_desk(SESSION, &file, &DeskSection::ALL, DeskImportMode::Add, None);
 
         let new_ch1 = port_named(&state, "Ch 1 2");
         let new_ch2 = port_named(&state, "Ch 2 2");
@@ -2840,6 +2937,7 @@ mod tests {
             &file,
             &[DeskSection::Buses],
             DeskImportMode::Replace,
+            None,
         );
 
         let buses = state.buses().lock();
@@ -2868,9 +2966,15 @@ mod tests {
             };
 
             let before = state.export_desk(SESSION, &DeskSection::ALL);
-            state.import_desk(SESSION, &file, &DeskSection::ALL, mode);
+            state.import_desk(SESSION, &file, &DeskSection::ALL, mode, None);
             let during = state.export_desk(SESSION, &DeskSection::ALL);
-            state.import_desk(SESSION, &before, &DeskSection::ALL, DeskImportMode::Replace);
+            state.import_desk(
+                SESSION,
+                &before,
+                &DeskSection::ALL,
+                DeskImportMode::Replace,
+                None,
+            );
             let after = state.export_desk(SESSION, &DeskSection::ALL);
 
             assert_ne!(
@@ -2903,7 +3007,7 @@ mod tests {
         let client = shared.notify_client();
         let state = client.shared();
 
-        state.import_desk(SESSION, &file, &DeskSection::ALL, DeskImportMode::Add);
+        state.import_desk(SESSION, &file, &DeskSection::ALL, DeskImportMode::Add, None);
         let before = state.export_desk(SESSION, &DeskSection::ALL);
 
         assert!(db.drain(&client));

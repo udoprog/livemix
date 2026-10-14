@@ -1,15 +1,16 @@
 use api::{Direction, Kind, PortId, Signal};
 use musli_web::web03::prelude::*;
 
+use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
 use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
-    BarHost, Choice, ChoiceBar, ConfigStrip, ExportDesk, Feeding, FilterBar, Flow, Group, Landing,
-    MixConfig, MixView, MixViewId, RelatedItem, RelatedToolbar, Strip, StripKey, StripTarget,
-    Toggle, chip, col_with, controllers,
+    BarHost, Choice, ChoiceBar, ConfigStrip, ExportDesk, Feeding, FilterBar, Flow, Group,
+    ImportDesk, Landing, MixConfig, MixView, MixViewId, RelatedItem, RelatedToolbar, Strip,
+    StripKey, StripTarget, Toggle, chip, col_with, controllers,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -54,6 +55,10 @@ pub(crate) enum Msg {
     ViewMenu(bool),
     FileMenu(bool),
     Export(bool),
+    ChooseImport,
+    ImportPicked,
+    ImportRead(Option<String>),
+    CloseImport,
     DragOverPage(Group, usize),
     DragLeavePage(Group, usize),
     DropOnPage(Group, usize),
@@ -94,6 +99,13 @@ pub(crate) struct Mix {
     file_menu: bool,
     file_ref: NodeRef,
     exporting: bool,
+    import_input: NodeRef,
+    /// The text of the file chosen to import, while its dialog is open; the
+    /// inner `None` where it could not be read.
+    importing: Option<Option<AttrValue>>,
+    /// Files read so far, keying the import dialog so another file starts it
+    /// afresh.
+    import_reads: u32,
     showing: Option<crate::e2e::Showing>,
 }
 
@@ -131,6 +143,9 @@ impl Component for Mix {
             file_menu: false,
             file_ref: NodeRef::default(),
             exporting: false,
+            import_input: NodeRef::default(),
+            importing: None,
+            import_reads: 0,
             view,
             _view_handle,
             l10n,
@@ -202,6 +217,36 @@ impl Component for Mix {
             }
             Msg::Export(open) => {
                 self.exporting = open;
+                true
+            }
+            Msg::ChooseImport => {
+                if let Some(input) = self.import_input.cast::<HtmlInputElement>() {
+                    input.set_value("");
+                    input.click();
+                }
+
+                false
+            }
+            Msg::ImportPicked => {
+                let Some(file) = self
+                    .import_input
+                    .cast::<HtmlInputElement>()
+                    .and_then(|input| input.files())
+                    .and_then(|files| files.get(0))
+                else {
+                    return false;
+                };
+
+                crate::file_io::read_text(&file, ctx.link().callback(Msg::ImportRead));
+                false
+            }
+            Msg::ImportRead(text) => {
+                self.import_reads = self.import_reads.wrapping_add(1);
+                self.importing = Some(text.map(AttrValue::from));
+                true
+            }
+            Msg::CloseImport => {
+                self.importing = None;
                 true
             }
             Msg::AddDca => {
@@ -457,7 +502,7 @@ impl Component for Mix {
                     <row class="groups">{inner}</row>
                     {self.view_menu(ctx, &config)}
                     {self.file_menu(ctx)}
-                    {self.export_dialog(ctx)}
+                    {self.file_dialogs(ctx)}
                 </column>
             };
         }
@@ -532,7 +577,7 @@ impl Component for Mix {
 
                 {self.view_menu(ctx, &config)}
                 {self.file_menu(ctx)}
-                {self.export_dialog(ctx)}
+                {self.file_dialogs(ctx)}
                 {self.add_menu(ctx)}
             </column>
         }
@@ -540,7 +585,7 @@ impl Component for Mix {
 }
 
 impl Mix {
-    /// What this mixer can be written out as.
+    /// This mixer written out to a file, or read back from one.
     fn file_menu(&self, ctx: &Context<Self>) -> Html {
         if !self.file_menu {
             return Html::default();
@@ -565,22 +610,58 @@ impl Mix {
                             vec![Msg::FileMenu(false), Msg::Export(true)]
                         }),
                     ).render()}
+                    {MenuRow::new(
+                        "mix-import",
+                        "arrow-down-tray",
+                        self.l10n.text("mix-import-hint"),
+                        self.l10n.text("mix-import"),
+                        link.batch_callback(|_: MouseEvent| {
+                            vec![Msg::FileMenu(false), Msg::ChooseImport]
+                        }),
+                    ).render()}
                 </menu-group>
             </ContextMenu>
         }
     }
 
-    /// The desk export, opened with this mixer as the only one chosen.
-    fn export_dialog(&self, ctx: &Context<Self>) -> Html {
-        if !self.exporting {
-            return Html::default();
-        }
+    /// The desk export, opened with this mixer as the only one chosen, and
+    /// the desk import, opened on this mixer, with the file chooser it starts
+    /// from.
+    fn file_dialogs(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        let mixer = Some(ctx.props().view);
+
+        let export = self.exporting.then(|| {
+            html! {
+                <ExportDesk {mixer} on_close={link.callback(|()| Msg::Export(false))} />
+            }
+        });
+
+        let import = self.importing.as_ref().map(|text| {
+            html! {
+                <ImportDesk
+                    key={self.import_reads}
+                    text={text.clone()}
+                    {mixer}
+                    on_again={link.callback(|()| Msg::ChooseImport)}
+                    on_close={link.callback(|()| Msg::CloseImport)}
+                />
+            }
+        });
 
         html! {
-            <ExportDesk
-                mixer={Some(ctx.props().view)}
-                on_close={ctx.link().callback(|()| Msg::Export(false))}
-            />
+            <>
+                {export}
+                {import}
+                <input
+                    ref={self.import_input.clone()}
+                    type="file"
+                    class="offscreen"
+                    accept=".json,application/json"
+                    data-test="mix-import-file"
+                    onchange={link.callback(|_: Event| Msg::ImportPicked)}
+                />
+            </>
         }
     }
 

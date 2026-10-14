@@ -3157,7 +3157,13 @@ impl ws::Handler for MyHandler {
                             .to_json()
                             .unwrap_or_default();
 
-                        shared.import_desk(session, &file, &request.sections, request.mode);
+                        shared.import_desk(
+                            session,
+                            &file,
+                            &request.sections,
+                            request.mode,
+                            request.into,
+                        );
                         (None, undo)
                     }
                     Err(error) => {

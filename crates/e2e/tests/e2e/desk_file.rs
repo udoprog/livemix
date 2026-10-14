@@ -390,3 +390,102 @@ pub async fn a_mixer_exports_itself_from_its_file_menu(
 
     Ok(())
 }
+
+const MIX_IMPORT: &str = "[data-test='mix-import']";
+const MIX_IMPORT_FILE: &str = "[data-test='mix-import-file']";
+
+/// Replace standing last in the import footer as its main press.
+const IMPORT_REPLACE_MAIN: &str =
+    ".desk-file-footer > [data-test='desk-import-replace'].desk-file-go:last-child";
+
+/// **A mixer's File menu imports a saved mixer in place of that one.**
+///
+/// Exporting a mixer, renaming it, then importing the file from its own File
+/// menu offers Replace as the main press; replacing puts the saved name back on
+/// the same window and leaves the other mixer as it was.
+#[tracing::instrument(skip_all)]
+pub async fn a_mixer_imports_itself_back_from_its_file_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(MIX_WINDOW, 1).await?;
+    driver.close_window(MIX_WINDOW).await?;
+    driver.wait_count(MIX_WINDOW, 0).await?;
+    driver.add_mixer().await?;
+    driver.wait_count(MIX_WINDOW, 1).await?;
+
+    let window = driver
+        .find_all_attrs(MIX_WINDOW, "data-window")
+        .await?
+        .pop()
+        .context("the mixer's window")?;
+
+    driver.press_nth(MIX_SETTINGS, 0).await?;
+    driver
+        .find_one_by(MIX_NAME)
+        .await?
+        .send_keys("Band")
+        .await?;
+    driver.wait_texts(MIX_TITLE, ["Band"]).await?;
+
+    driver.press_nth(MIX_FILE, 0).await?;
+    driver.press_nth(MIX_EXPORT, 0).await?;
+    driver.wait_count(EXPORT_DIALOG, 1).await?;
+    driver.find_one_by(EXPORT_SAVE).await?.click().await?;
+    driver.wait_count(EXPORT_DIALOG, 0).await?;
+
+    let saved = driver.downloads().join("desk.json");
+    driver
+        .wait_until("the desk file to be saved", async || {
+            Ok(saved.is_file() && std::fs::metadata(&saved)?.len() > 0)
+        })
+        .await?;
+
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("band.json");
+    std::fs::copy(&saved, &file)?;
+
+    let name = driver.find_one_by(MIX_NAME).await?;
+    name.clear().await?;
+    name.send_keys("Changed").await?;
+    driver.wait_texts(MIX_TITLE, ["Changed"]).await?;
+    driver
+        .wait_until("the rename to be stored", async || {
+            Ok(mixer_names(driver).await? == ["Changed", "Mixer"])
+        })
+        .await?;
+
+    driver.press_nth(MIX_FILE, 0).await?;
+    driver.press_nth(MIX_IMPORT, 0).await?;
+    driver.wait_count(MIX_IMPORT, 0).await?;
+    driver
+        .find_one_by(MIX_IMPORT_FILE)
+        .await?
+        .send_keys(&file.display().to_string())
+        .await?;
+    driver.wait_count(IMPORT_DIALOG, 1).await?;
+    driver.wait_count(IMPORT_MIXERS, 1).await?;
+    driver.wait_count(IMPORT_ADD, 1).await?;
+    driver.wait_count(IMPORT_REPLACE_MAIN, 1).await?;
+
+    driver.find_one_by(IMPORT_REPLACE).await?.click().await?;
+    driver.wait_count(IMPORT_UNDO, 1).await?;
+    driver.find_one_by(IMPORT_FINISH).await?.click().await?;
+    driver.wait_count(IMPORT_DIALOG, 0).await?;
+
+    driver.wait_texts(MIX_TITLE, ["Band"]).await?;
+    ensure!(
+        driver.find_all_attrs(MIX_WINDOW, "data-window").await? == [window.clone()],
+        "the import stood in another window than {window}"
+    );
+    driver
+        .wait_until("Band back and the other mixer as it was", async || {
+            Ok(mixer_names(driver).await? == ["Band", "Mixer"])
+        })
+        .await?;
+
+    ensure!(driver.error_seen().await?.is_none());
+
+    Ok(())
+}

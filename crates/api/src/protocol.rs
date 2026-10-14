@@ -1734,6 +1734,9 @@ pub struct ImportDeskRequest {
     pub json: String,
     pub sections: Vec<DeskSection>,
     pub mode: DeskImportMode,
+    /// The mixer the import was opened from. Replacing with a file that
+    /// holds exactly one mixer puts that mixer here, leaving every other one.
+    pub into: Option<MixId>,
 }
 
 /// Whether [`ImportDeskRequest`] was taken; nothing of a refused file is.

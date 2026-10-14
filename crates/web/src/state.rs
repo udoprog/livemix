@@ -6848,12 +6848,14 @@ impl Global {
 
     /// Ask the desk to bring the chosen sections of a desk file in, answering
     /// with the desk file that puts back the desk as it was before, or with why
-    /// it refused the file.
+    /// it refused the file. `into` is the mixer it was opened from, which a
+    /// file of one mixer replaces.
     pub(crate) fn import_desk(
         &self,
         json: String,
         sections: Vec<api::DeskSection>,
         mode: api::DeskImportMode,
+        into: Option<api::MixId>,
         on_imported: Callback<Result<String, api::DeskImportRefusal>>,
     ) {
         self.when_open(move |state| {
@@ -6870,6 +6872,7 @@ impl Global {
                     json,
                     sections,
                     mode,
+                    into,
                 })
                 .on_raw_packet(Callback::from(
                     move |result: Result<ws::RawPacket, ws::Error>| {

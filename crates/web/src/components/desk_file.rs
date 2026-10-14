@@ -325,6 +325,7 @@ fn undo_body(
                 undo.to_string(),
                 DeskSection::ALL.to_vec(),
                 DeskImportMode::Replace,
+                None,
                 Callback::from(
                     move |result: Result<String, DeskImportRefusal>| match result {
                         Ok(_) => on_close.emit(()),
@@ -379,6 +380,9 @@ fn undo_body(
 pub(crate) struct ImportProps {
     /// What the chosen file holds, or `None` where it could not be read.
     pub(crate) text: Option<AttrValue>,
+    /// The mixer this was opened from, which a file of one mixer replaces.
+    #[prop_or_default]
+    pub(crate) mixer: Option<MixId>,
     /// Choose another file instead.
     pub(crate) on_again: Callback<()>,
     pub(crate) on_close: Callback<()>,
@@ -405,6 +409,9 @@ enum Imported {
 /// add them beside what the desk has or replace the desk's with them. A file
 /// that is not a desk this livemix can read is an error card instead. Once
 /// taken, Undo puts back the whole desk as it stood just before.
+///
+/// Opened from a mixer, replacing is the main press, and a file of one mixer
+/// replaces that mixer rather than the one it was saved from.
 #[function_component]
 pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
     let l10n = use_ctx::<L10n>();
@@ -458,6 +465,7 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
             let global = global.clone();
             let text = props.text.clone().unwrap_or_default();
             let imported = imported.clone();
+            let into = props.mixer;
 
             Callback::from(move |_: MouseEvent| {
                 let sections = DeskSection::ALL
@@ -479,6 +487,7 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
                     text.to_string(),
                     sections,
                     mode,
+                    into,
                     Callback::from(move |result: Result<String, DeskImportRefusal>| {
                         waiting.set(false);
 
@@ -492,6 +501,53 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
         };
 
         let disabled = *waiting || chosen.is_empty();
+        let from_mixer = props.mixer.is_some();
+
+        let replace = html! {
+            <button
+                type="button"
+                class={classes!(
+                    "btn",
+                    if from_mixer { "desk-file-go" } else { "desk-file-replace" },
+                    disabled.then_some("disabled"),
+                )}
+                data-test="desk-import-replace"
+                title={l10n.text(if from_mixer {
+                    "mix-import-replace-hint"
+                } else {
+                    "desk-import-replace-hint"
+                })}
+                {disabled}
+                onclick={import(DeskImportMode::Replace)}
+            >
+                <icon name="arrow-path" aria-hidden="true" />
+                <span>{l10n.text("desk-import-replace")}</span>
+            </button>
+        };
+
+        let add = html! {
+            <button
+                type="button"
+                class={classes!(
+                    "btn",
+                    if from_mixer { "desk-file-add" } else { "desk-file-go" },
+                    disabled.then_some("disabled"),
+                )}
+                data-test="desk-import-add"
+                title={l10n.text("desk-import-add-hint")}
+                {disabled}
+                onclick={import(DeskImportMode::Add)}
+            >
+                <icon name="plus" aria-hidden="true" />
+                <span>{l10n.text("desk-import-add")}</span>
+            </button>
+        };
+
+        let (first, last) = if from_mixer {
+            (add, replace)
+        } else {
+            (replace, add)
+        };
 
         html! {
             <>
@@ -500,28 +556,8 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
                     {switches(&l10n, "desk-import", &held, &chosen)}
                 </div>
                 <footer class="desk-file-footer">
-                    <button
-                        type="button"
-                        class={classes!("btn", "desk-file-replace", disabled.then_some("disabled"))}
-                        data-test="desk-import-replace"
-                        title={l10n.text("desk-import-replace-hint")}
-                        {disabled}
-                        onclick={import(DeskImportMode::Replace)}
-                    >
-                        <icon name="arrow-path" aria-hidden="true" />
-                        <span>{l10n.text("desk-import-replace")}</span>
-                    </button>
-                    <button
-                        type="button"
-                        class={classes!("btn", "desk-file-go", disabled.then_some("disabled"))}
-                        data-test="desk-import-add"
-                        title={l10n.text("desk-import-add-hint")}
-                        {disabled}
-                        onclick={import(DeskImportMode::Add)}
-                    >
-                        <icon name="plus" aria-hidden="true" />
-                        <span>{l10n.text("desk-import-add")}</span>
-                    </button>
+                    {first}
+                    {last}
                 </footer>
             </>
         }
