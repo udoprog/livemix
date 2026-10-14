@@ -2,30 +2,43 @@
 @use 'mixins' as *;
 
 .rules-page {
-    padding-block: $padding-lg;
+    padding-block: $padding;
 }
 
 .rules-section {
-    padding-bottom: $padding-lg;
+    gap: $padding-sm;
+    padding-block: $padding-lg;
 
     & + & {
         border-top: $ring-width solid $border-color;
-        padding-top: $padding-lg;
     }
 
-    &.absent {
-        .rules-port,
-        .rules-direction {
-            opacity: 0.5;
-        }
+    &.absent .rules-port {
+        opacity: 0.5;
     }
 }
 
-.rules-absent {
-    flex: 0 1 auto;
+.rules-heading {
+    min-width: 0;
+    padding-bottom: $padding-xs;
+}
+
+.rules-absent,
+.rules-notice,
+.rules-hint {
+    display: inline-flex;
+    align-items: baseline;
+    gap: $text-gap;
     min-width: 0;
     color: $hint-color;
     font-size: $font-size-detail;
+
+}
+
+.rules-notice-icon {
+    flex: none;
+    height: 1em;
+    align-self: center;
 }
 
 .rules-port {
@@ -36,22 +49,63 @@
     }
 }
 
-.rules-direction {
-    font-size: $font-size-detail;
-    color: $hint-color;
-}
-
 .add-device,
 .rules-ghost {
     @include ghost-add;
 
-    padding: $padding-sm $padding-lg;
-    border-radius: $border-radius-sm;
+    gap: $text-gap;
+    min-height: $soft-control-height;
+    padding: 0 $padding-lg;
+    border-radius: $border-radius-lg;
+    font-size: $font-size-menu;
 }
 
 .rules-rule {
-    gap: $padding-sm;
-    padding: $padding 0;
+    gap: $padding-xs;
+}
+
+.input-text.input-rule.off {
+    color: $hint-color;
+}
+
+.btn.quiet.rules-detail {
+    gap: $padding-xs;
+    height: $row-press-height;
+    min-height: $row-press-height;
+    min-width: $row-press-height;
+    padding: 0 $padding-sm;
+    font-size: $font-size-detail;
+    font-variant-numeric: tabular-nums;
+
+    &.none {
+        opacity: 0.6;
+    }
+
+    &[aria-expanded='true'] {
+        @include soft-lit;
+    }
+}
+
+.rules-detail-icon {
+    height: 12px;
+}
+
+.rules-rule-line {
+    min-width: 0;
+
+    &:hover,
+    &:focus-within {
+        --rules-action-opacity: 1;
+    }
+}
+
+.rules-action {
+    opacity: var(--rules-action-opacity, 0);
+
+    &.wanted,
+    &.off {
+        opacity: 1;
+    }
 }
 
 .rules-marker {
@@ -71,7 +125,8 @@
 }
 
 .rules-matches {
-    gap: $padding;
+    gap: $padding-sm;
+    margin-block: $padding-xs $padding;
     padding-block: $padding-sm;
     padding-inline-start: $padding-lg;
     border-left: $ring-width solid $border-color;
@@ -79,8 +134,7 @@
 
 .rules-matches-heading {
     font-size: $font-size-detail;
-    color: $heading-color;
+    color: $hint-color;
 
     @include helped;
 }
-

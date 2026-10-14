@@ -584,6 +584,10 @@ pub async fn a_rule_can_be_written_in_the_manual(
     driver.wait_count(&field, 1).await?;
 
     driver
+        .press_nth(&format!("{RULES_DEMO} [data-test='rule-detail']"), 0)
+        .await?;
+
+    driver
         .wait_count(&format!("{RULES_DEMO} [data-test='rule-no-matches']"), 1)
         .await?;
 

@@ -112,6 +112,19 @@ rows merge into one tinted block, and actions on them stand in the
 are `.quiet.row-press`. Delete, rename and move are on the row's
 context menu, not on per-row buttons.
 
+**Expression lists** hold things written as text, such as connection
+rules. Each is one line: the expression field fills it, then a count press
+saying how much the expression reaches, then the row's presses. The presses
+stay transparent until the line is hovered or holds focus: the line lends
+them their opacity through a custom property (`--rules-action-opacity`)
+rather than a descendant rule. A press stays shown while it says something on
+its own: a switched-off rule keeps its switch, and a press a notice asks for
+stays visible. What an expression reaches is folded under its line and
+opened per line by the count press (`aria-expanded`, `soft-lit` while open).
+This is the one place a row expands: the reach is read while writing the
+expression, beside it. Notices about the line (a parse error, a refused
+link) stay unfolded, one short line each.
+
 A list narrowed to one thing says so in a `FilterBar`. In a form it is a
 full-width primary band like the selection bar, with its clear press quiet at
 the end.

@@ -45,6 +45,7 @@ pub(crate) enum Msg {
     Reapply(GraphLinkId),
     Remove(RuleId),
     Add(RuleTarget),
+    ToggleDetail(RuleId),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -74,6 +75,8 @@ pub(crate) struct Rules {
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     drafts: BTreeMap<RuleId, String>,
+    /// The rules whose detail is opened under them.
+    open: BTreeSet<RuleId>,
 }
 
 impl Component for Rules {
@@ -101,6 +104,7 @@ impl Component for Rules {
             open_windows,
             _open_windows_handle,
             drafts: BTreeMap::new(),
+            open: BTreeSet::new(),
         }
     }
 
@@ -179,8 +183,16 @@ impl Component for Rules {
                 self.global.reapply_graph_link(id);
                 false
             }
+            Msg::ToggleDetail(id) => {
+                if !self.open.remove(&id) {
+                    self.open.insert(id);
+                }
+
+                true
+            }
             Msg::Remove(id) => {
                 self.drafts.remove(&id);
+                self.open.remove(&id);
 
                 match id {
                     RuleId::Link(id) => {
@@ -498,39 +510,35 @@ impl Rules {
 
         let arrow = direction_icon(direction);
 
+        let title = self.l10n.text(match direction {
+            Direction::Input => "rules-filter-input",
+            Direction::Output => "rules-filter-output",
+        });
+
         html! {
             <column class={classes!("rules-section", (!present).then_some("absent"))}>
-                <row class="center">
+                <row class="rules-heading center">
                     <Channel
                         class="rules-port"
                         {style}
                         source={SampleSource::Port(port)}
                         channel={channel as usize}
                         {midi}
-                        title={self.l10n.text("rules-filter-port")}
+                        {title}
                         data_test="rules-filter"
                         onclick={onfilter}
                     >
                         <icon name={arrow} class="channel-glyph" />
                         <span>{label.to_owned()}</span>
                     </Channel>
-                    <span class="rules-direction fill">
-                        {self.l10n.text(match direction {
-                            Direction::Input => "rules-direction-input",
-                            Direction::Output => "rules-direction-output",
-                        })}
-                    </span>
                     if !present {
                         <span class="rules-absent" data-test="rules-absent">
+                            <icon name="exclamation-triangle" class="rules-notice-icon warning" aria-hidden="true" />
                             {self.l10n.text("rules-channel-absent")}
                         </span>
                     }
                 </row>
-                if rows.is_empty() && present {
-                    <span class="empty-note">{self.l10n.text("rules-none")}</span>
-                } else {
-                    {for rows}
-                }
+                {for rows}
                 if only.is_none() && present {
                     <row class="gap-sm">
                         <button
@@ -540,7 +548,8 @@ impl Rules {
                             data-test="rule-add"
                             onclick={onadd}
                         >
-                            <icon name="plus" />
+                            <icon name="plus" aria-hidden="true" />
+                            <span>{self.l10n.text("rules-add")}</span>
                         </button>
                         if midi {
                             <midi_devices::AddDevice
@@ -556,8 +565,9 @@ impl Rules {
         }
     }
 
-    /// One rule: the text of it, what is wrong with it if anything, and what it
-    /// reaches right now.
+    /// One rule: one line holding its text, how much it reaches and its
+    /// presses, then what is wrong with it if anything. What it reaches stays
+    /// folded under the line until it is opened.
     fn rule_row(
         &self,
         ctx: &Context<Self>,
@@ -590,6 +600,53 @@ impl Rules {
         let RuleId::Link(link) = id;
         let on = enabled;
 
+        let found = parsed
+            .as_ref()
+            .ok()
+            .map(|rule| self.reached(rule, direction));
+        let open = found.is_some() && self.open.contains(&id);
+
+        let detail = {
+            let ontoggle = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::ToggleDetail(id));
+            let count = found.as_ref().map(BTreeSet::len);
+
+            let title = match count {
+                Some(count) => AttrValue::from(self.l10n.msg(
+                    if open {
+                        "rules-detail-close"
+                    } else {
+                        "rules-detail-open"
+                    },
+                    &args([("count", count)]),
+                )),
+                None => self.l10n.text("rules-detail-invalid"),
+            };
+
+            html! {
+                <button
+                    type="button"
+                    class={classes!("btn", "quiet", "rules-detail", (count == Some(0)).then_some("none"))}
+                    aria-expanded={open.to_string()}
+                    disabled={count.is_none()}
+                    {title}
+                    data-test="rule-detail"
+                    data-count={count.map(|count| count.to_string())}
+                    onclick={ontoggle}
+                >
+                    if let Some(count) = count {
+                        <span>{count}</span>
+                    }
+                    <icon
+                        name={if open { "chevron-down" } else { "chevron-right" }}
+                        class="rules-detail-icon"
+                        aria-hidden="true"
+                    />
+                </button>
+            }
+        };
+
         let switch = {
             let onenabled = ctx
                 .link()
@@ -597,21 +654,22 @@ impl Rules {
 
             html! {
                 <Toggle
-                    class="btn quiet"
-                    title={self.l10n.text("rules-enabled-hint")}
+                    class={classes!("btn", "quiet", "row-press", "rules-action", (!on).then_some("off"))}
+                    title={self.l10n.text(if on { "rules-enabled-hint" } else { "rules-disabled-hint" })}
                     test="rule-enabled"
                     active={on}
                     pressed={on}
                     onclick={onenabled}
                 >
-                    <icon name="bolt" class="toggle-glyph" aria-hidden="true" />
+                    <icon name={if on { "bolt" } else { "bolt-slash" }} class="toggle-glyph" aria-hidden="true" />
                 </Toggle>
             }
         };
 
         let reapply = html! {
             <button
-                class="btn quiet"
+                type="button"
+                class={classes!("btn", "quiet", "row-press", "rules-action", (enabled && failed).then_some("wanted"))}
                 title={self.l10n.text("rules-reapply-hint")}
                 data-test="rule-reapply"
                 onclick={ctx.link().callback(move |_: MouseEvent| Msg::Reapply(link))}
@@ -620,11 +678,29 @@ impl Rules {
             </button>
         };
 
+        let remove = html! {
+            <button
+                type="button"
+                class="btn btn-danger quiet row-press rules-action"
+                title={self.l10n.text("rules-remove-hint")}
+                data-test="rule-remove"
+                onclick={ctx.link().callback(move |_: MouseEvent| Msg::Remove(id))}
+            >
+                <icon name="trash" />
+            </button>
+        };
+
         html! {
-            <column class="rules-rule" key={link.to_string()}>
-                <row class="center">
+            <column class={classes!("rules-rule", (!enabled).then_some("off"))} key={link.to_string()}>
+                <row class="rules-rule-line center gap-sm">
                     <input
-                        class={classes!("input-text", "input-rule", "soft-field", parsed.is_err().then_some("invalid"))}
+                        class={classes!(
+                            "input-text",
+                            "input-rule",
+                            "soft-field",
+                            parsed.is_err().then_some("invalid"),
+                            (!enabled).then_some("off"),
+                        )}
                         type="text"
                         spellcheck="false"
                         autocapitalize="off"
@@ -634,30 +710,22 @@ impl Rules {
                         {oninput}
                         {onblur}
                         {onkeydown} />
+                    {detail}
                     {switch}
-
                     {reapply}
-
-                    <button
-                        class="btn btn-danger quiet"
-                        title={self.l10n.text("rules-remove-hint")}
-                        data-test="rule-remove"
-                        onclick={ctx.link().callback(move |_: MouseEvent| Msg::Remove(id))}
-                    >
-                        <icon name="trash" />
-                    </button>
+                    {remove}
                 </row>
                 {self.problem(&text, parsed.as_ref().err())}
-                {self.matches(ctx, id, parsed.as_ref().ok(), direction)}
 
                 if enabled && failed {
-                    <span class="form-mistake" data-test="rule-failed">
+                    <span class="rules-notice" data-test="rule-failed">
+                        <icon name="exclamation-triangle" class="rules-notice-icon danger" aria-hidden="true" />
                         {self.l10n.text("rules-link-failed")}
                     </span>
                 }
 
-                if !enabled {
-                    <span class="form-hint">{self.l10n.text("rules-disabled")}</span>
+                if let Some(found) = found.filter(|_| open) {
+                    {self.matches(ctx, id, found)}
                 }
             </column>
         }
@@ -671,7 +739,7 @@ impl Rules {
 
         if text.trim().is_empty() {
             return html! {
-                <span class="form-hint">{self.l10n.text("rules-empty")}</span>
+                <span class="rules-hint">{self.l10n.text("rules-empty")}</span>
             };
         }
 
@@ -683,38 +751,27 @@ impl Rules {
         }
     }
 
-    /// What the rule reaches in the graph as it stands.
-    fn matches(
-        &self,
-        ctx: &Context<Self>,
-        id: RuleId,
-        rule: Option<&Rule>,
-        direction: Direction,
-    ) -> Html {
-        let Some(rule) = rule else {
-            return Html::default();
-        };
-
+    /// The machine's ports a rule reaches as the graph stands.
+    fn reached(&self, rule: &Rule, direction: Direction) -> BTreeSet<GlobalId> {
         let nodes = self.global.graph_nodes().borrow();
         let ports = self.global.graph_ports().borrow();
         let wanted = direction.opposite();
 
-        let mut found = BTreeSet::new();
+        ports
+            .values()
+            .filter(|port| port.direction == wanted)
+            .filter(|port| {
+                nodes
+                    .get(&port.node)
+                    .is_some_and(|node| rule.is_match(&port.matched(node)))
+            })
+            .map(|port| port.id)
+            .collect()
+    }
 
-        for port in ports.values() {
-            if port.direction != wanted {
-                continue;
-            }
-
-            let Some(node) = nodes.get(&port.node) else {
-                continue;
-            };
-
-            if rule.is_match(&port.matched(node)) {
-                found.insert(port.id);
-            }
-        }
-
+    /// The opened detail of one rule: the ports it reaches, each a press to
+    /// narrow the rule by.
+    fn matches(&self, ctx: &Context<Self>, id: RuleId, found: BTreeSet<GlobalId>) -> Html {
         let count = found.len();
 
         let inspector = (count > 0).then(|| {
@@ -728,7 +785,7 @@ impl Rules {
         });
 
         html! {
-            <column class="rules-matches">
+            <column class="rules-matches" data-test="rule-matches">
                 <span class="rules-matches-heading">
                     {self.l10n.msg("rules-matches", &args([("count", count)]))}
                     <Help text={self.l10n.text("rules-matches-hint")} />

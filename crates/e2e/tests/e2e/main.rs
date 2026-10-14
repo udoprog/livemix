@@ -289,6 +289,7 @@ e2e::harness! {
         a_dormant_midi_rule_keeps_its_name_when_the_audio_width_changes,
         filtering_narrows_the_list_to_one_port(graph),
         a_device_narrows_the_window_and_stays_narrowed(graph),
+        a_rules_matches_stay_folded_until_it_is_opened(graph),
     },
     rta::{
         the_analyzer_gives_its_height_to_its_plot,

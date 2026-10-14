@@ -2189,22 +2189,24 @@ graph-inspect = Inspect device properties
 
 ## Link rules (rules.rs)
 
+rules-add = Add a rule
 rules-add-hint = Add an empty connection rule.
-rules-none = No connection rules.
 rules-channel-absent = Channel unavailable. Its rules are kept until it returns.
 rules-no-port = Port removed. Choose another port in Routing.
 rules-narrowed-none = No rules match this. Clear the filter above to see them all.
 rules-empty = Write a rule, for example: node.name = "Scarlett 2i2" and port.name ~ "^capture_"
 rules-enabled-hint = Connect matching ports. Disable to keep the rule without its connections.
-rules-disabled = Disabled. No connections are made.
+rules-disabled-hint = Disabled, so no connections are made. Enable to connect matching ports.
+rules-detail-open = Show the ports this rule matches now ({ $count })
+rules-detail-close = Hide the ports this rule matches
+rules-detail-invalid = Fix the rule to see what it matches
 rules-reapply-hint = Recreate this rule's connections
 rules-remove-hint = Remove this rule, and every link it made
 rules-matches = Matches now ({ $count })
 rules-matches-hint = Currently matching ports. Use + beside a property to narrow the rule. Unplugged devices can still have saved rules.
 rules-matches-none = No ports match this rule.
-rules-direction-input = Input: wired from graph outputs
-rules-direction-output = Output: wired to graph inputs
-rules-filter-port = Show only this port's rules
+rules-filter-input = Input, connected from the outputs of devices. Show only this port's rules.
+rules-filter-output = Output, connected to the inputs of devices. Show only this port's rules.
 rules-showing-port = Rules on
 rules-showing-device = Rules reaching
 rules-showing-link = One rule on

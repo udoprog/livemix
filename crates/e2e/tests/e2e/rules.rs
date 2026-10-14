@@ -28,6 +28,11 @@ const RULE_REAPPLY: &str = "[data-test='rule-reapply']";
 const RULE_REMOVE: &str = "[data-test='rule-remove']";
 const RULE_NO_MATCHES: &str = "[data-test='rule-no-matches']";
 
+/// The press on a rule's line that opens what the rule reaches under it, and
+/// that opened detail.
+const RULE_DETAIL: &str = "[data-test='rule-detail']";
+const RULE_MATCHES: &str = "[data-test='rule-matches']";
+
 /// One device in the tree of what a rule reaches, and the press that folds it
 /// open. The tree stands inside a window that is mostly rules, so it arrives
 /// folded and says so on the press.
@@ -128,6 +133,8 @@ pub async fn pressing_enter_on_inspector_whole_opens_it_same_as_a_click(
     driver.wait_count(RULE_ADD, 2).await?;
     driver.press_nth(RULE_ADD, 0).await?;
     driver.wait_count(RULE_INPUT, 1).await?;
+    driver.press_nth(RULE_DETAIL, 0).await?;
+    driver.wait_count(RULE_NO_MATCHES, 1).await?;
 
     let input = driver.find_one_by(RULE_INPUT).await?;
     input.click().await?;
@@ -298,6 +305,8 @@ pub async fn filtering_narrows_the_list_to_one_port(
     driver.press_nth(RULE_ADD, 0).await?;
     driver.wait_count(RULE_INPUT, 1).await?;
     driver.snapshot("rules-window-filtered").await?;
+    driver.press_nth(RULE_DETAIL, 0).await?;
+    driver.wait_count(RULE_NO_MATCHES, 1).await?;
 
     let input = driver.find_one_by(RULE_INPUT).await?;
     input.click().await?;
@@ -439,6 +448,140 @@ pub async fn a_narrowing_outlives_the_port_it_was_aimed_at(
 
     driver.wait_count(RULES_WINDOW_ALL, 1).await?;
     driver.wait_count(RULES_SHOWING_BAR, 0).await?;
+
+    Ok(())
+}
+
+/// **What a rule reaches stays folded under it until that rule is opened.**
+/// A window of rules used to stand every rule's whole tree of matches open at
+/// once, so a handful of rules ran to pages. Now each line says how many ports
+/// its rule reaches, and its press opens that one rule's list and nothing
+/// else; pressing it again folds it away.
+///
+/// Drawn wide and at docked width with a realistic set: a rule that reaches
+/// ports, one that reaches none, a disabled one, and the window narrowed to one
+/// port.
+#[tracing::instrument(skip_all)]
+pub async fn a_rules_matches_stay_folded_until_it_is_opened(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const ENABLED: &str = "[data-test='rule-enabled']";
+    const RULES_ANY: &str = "[data-window^='rules']";
+
+    driver.wait_page("page-mix").await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth(ADD_INPUT, 0).await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.press_nth(ADD_OUTPUT, 0).await?;
+    driver.wait_count(PORT_STRIPS, 2).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.open_window("toolbar-rules").await?;
+    driver.wait_count(RULES_WINDOW_ALL, 1).await?;
+    driver.wait_count(RULE_ADD, 4).await?;
+
+    for (section, count) in [(0, 1), (0, 2), (1, 3), (2, 4)] {
+        driver.press_nth(RULE_ADD, section).await?;
+        driver.wait_count(RULE_INPUT, count).await?;
+    }
+
+    for (index, text) in [
+        (0, "true"),
+        (1, "node.name = \"Nothing\""),
+        (2, "port.name ~ \"^capture_\""),
+        (3, "true"),
+    ] {
+        let input = driver.find_nth(RULE_INPUT, index).await?;
+        input.click().await?;
+        input.clear().await?;
+        input.send_keys(&format!("{text}\n")).await?;
+
+        driver
+            .wait_until("the rule to be stored", async || {
+                let input = driver.find_nth(RULE_INPUT, index).await?;
+                Ok(input.prop("value").await? == text)
+            })
+            .await?;
+    }
+
+    driver.press_nth(ENABLED, 2).await?;
+    driver
+        .wait_count(&format!("{ENABLED}[aria-pressed='false']"), 1)
+        .await?;
+
+    driver.wait_count(RULE_DETAIL, 4).await?;
+    driver
+        .wait_count(&format!("{RULE_DETAIL}[aria-expanded='false']"), 4)
+        .await?;
+    driver.wait_count(RULE_MATCHES, 0).await?;
+    driver.wait_count(RULE_NO_MATCHES, 0).await?;
+    driver.wait_count(INSPECTOR_ROW, 0).await?;
+
+    let reached = driver
+        .wait_until(
+            "the rule that matches everything to reach ports",
+            async || {
+                let reached = driver
+                    .find_nth(RULE_DETAIL, 0)
+                    .await?
+                    .attr("data-count")
+                    .await?;
+                Ok(!reached.is_empty() && reached != "0")
+            },
+        )
+        .await;
+
+    if let Err(error) = reached {
+        let mut texts = Vec::new();
+
+        for input in driver.find_all(By::Css(RULE_INPUT)).await? {
+            texts.push(input.prop("value").await?);
+        }
+
+        bail!("{error}: the rules read {texts:?}");
+    }
+    driver
+        .wait_count(&format!("{RULE_DETAIL}[data-count='0']"), 2)
+        .await?;
+
+    driver.snapshot("rules-wide").await?;
+
+    driver.press_nth(RULE_DETAIL, 0).await?;
+    driver.wait_count(RULE_MATCHES, 1).await?;
+    driver
+        .wait_count(&format!("{RULE_DETAIL}[aria-expanded='true']"), 1)
+        .await?;
+    ensure!(
+        !driver.find_all(By::Css(INSPECTOR_ROW)).await?.is_empty(),
+        "the opened rule shows nothing it reaches"
+    );
+    driver.wait_count(RULE_NO_MATCHES, 0).await?;
+
+    driver.press_nth(RULE_DETAIL, 1).await?;
+    driver.wait_count(RULE_MATCHES, 2).await?;
+    driver.wait_count(RULE_NO_MATCHES, 1).await?;
+    driver.find_nth(RULE_INPUT, 0).await?.hover().await?;
+    driver.snapshot("rules-wide-open").await?;
+
+    let window = driver.find_one_by(RULES_ANY).await?;
+    driver.set_style(&window, "width", "320px").await?;
+    driver.snapshot("rules-docked-open").await?;
+
+    driver.press_nth(RULE_DETAIL, 1).await?;
+    driver.press_nth(RULE_DETAIL, 0).await?;
+    driver.wait_count(RULE_MATCHES, 0).await?;
+    driver.wait_count(INSPECTOR_ROW, 0).await?;
+    driver.snapshot("rules-docked").await?;
+
+    driver.press_nth(RULES_FILTER, 0).await?;
+    driver.wait_count(RULES_SHOWING_BAR, 1).await?;
+    driver.wait_count(RULE_MATCHES, 0).await?;
+    let window = driver.find_one_by(RULES_ANY).await?;
+    driver.set_style(&window, "width", "320px").await?;
+    driver.snapshot("rules-docked-narrowed").await?;
+    driver.set_style(&window, "width", "auto").await?;
+    driver.snapshot("rules-wide-narrowed").await?;
 
     Ok(())
 }
