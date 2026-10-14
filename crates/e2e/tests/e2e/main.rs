@@ -491,6 +491,7 @@ e2e::harness! {
         a_waveform_canvas_matches_its_box_and_device_pixel_ratio,
         a_waveform_canvas_covered_at_mount_still_matches_its_box,
         zooming_and_panning_redraw_the_waveform_for_the_view_they_moved_to,
+        a_quiet_takes_waveform_line_stays_visible_at_every_zoom,
         a_takes_reading_follows_what_it_reads,
         panning_the_timeline_moves_it_by_what_the_wheel_gave,
         the_tracks_view_survives_reload_and_is_shared_on_tab_open,

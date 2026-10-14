@@ -934,3 +934,123 @@ pub async fn a_waveform_canvas_covered_at_mount_still_matches_its_box(
     ensure!(driver.error_seen().await?.is_none());
     Ok(())
 }
+
+/// How loud the all-but-silent take is, out of 16-bit full scale: a few
+/// hundredths of a pixel of envelope at any lane height.
+const QUIET_LEVEL: i16 = 8;
+
+/// The zoom stops walked, from five seconds out to fifteen minutes. Between
+/// them the drawing switches between its stepped and smooth paths.
+const QUIET_STOPS: usize = 5;
+
+/// **The weakest column of a waveform canvas, as its strongest pixel's
+/// alpha.** Samples `columns` evenly spaced device columns and, in each, takes
+/// the most opaque pixel; answers the least of those, or `None` when the
+/// canvas is not drawing real peaks yet. A column that is there but faint
+/// reads low here where `TestDriver::canvas_columns` counts any alpha at all.
+async fn weakest_column_alpha(driver: &TestDriver, columns: usize) -> Result<Option<u64>> {
+    let script = "const canvas = document.querySelector('.tracks-wave[data-peak-count]'); \
+         if (!canvas || canvas.width < 4 || canvas.height === 0) return null; \
+         const w = canvas.width, h = canvas.height, n = arguments[0]; \
+         const data = canvas.getContext('2d').getImageData(0, 0, w, h).data; \
+         let weakest = 255; \
+         for (let i = 0; i < n; i++) { \
+             const x = Math.min(w - 3, Math.floor((i + 0.5) * (w - 2) / n)); \
+             let strongest = 0; \
+             for (let y = 0; y < h; y++) { \
+                 strongest = Math.max(strongest, data[(y * w + x) * 4 + 3]); \
+             } \
+             weakest = Math.min(weakest, strongest); \
+         } \
+         return weakest;";
+
+    let value = driver
+        .webdriver()
+        .execute(script, vec![serde_json::json!(columns)])
+        .await?;
+
+    Ok(value.json().as_u64())
+}
+
+/// What `data-column-frames` says of the waveform canvas, for a failure
+/// report.
+async fn drawn_column_frames(driver: &TestDriver) -> Option<String> {
+    let canvas = driver.find_one_by(".tracks-wave").await.ok()?;
+    canvas.attr("data-column-frames").await.ok()
+}
+
+/// **An all-but-silent take still draws a solid line at every zoom.** Where
+/// a column's high and low meet, the smooth drawing used to fill a polygon
+/// with no thickness, which anti-aliased away to nothing, while the stepped
+/// drawing kept a pixel -- so the line came and went as the zoom moved the
+/// drawing between the two. Checked at a wide and a phone-narrow layout.
+#[tracing::instrument(skip_all)]
+pub async fn a_quiet_takes_waveform_line_stays_visible_at_every_zoom(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.set_window_size(1600, 1000).await?;
+
+    one_lane(driver).await?;
+
+    let path = session.write_wav("quiet.wav", LONG_RECORDING_RATE, 0)?;
+    std::fs::write(
+        &path,
+        constant_wav(LONG_RECORDING_RATE, LONG_RECORDING_RATE * 60, QUIET_LEVEL),
+    )?;
+
+    let head = driver.find_one_by(LANE_HEAD).await?;
+    open_lane_settings(driver, &head).await?;
+    press_track_import(driver).await?;
+    driver
+        .find_one_by(IMPORT_FILE)
+        .await?
+        .send_keys(&path.display().to_string())
+        .await?;
+    driver.wait_count(TAKE, 1).await?;
+    close_import_config(driver).await?;
+
+    let mut faint = Vec::new();
+
+    for (width, height, layout) in [(1600, 1000, "wide"), (320, 700, "narrow")] {
+        driver.set_window_size(width, height).await?;
+
+        for stop in 0..QUIET_STOPS {
+            zoom_to_stop(driver, stop).await?;
+
+            let mut last = None;
+
+            let drawn = driver
+                .wait_until(
+                    format!("the quiet take's line to show at zoom stop {stop}, {layout}"),
+                    async || {
+                        last = weakest_column_alpha(driver, 64).await?;
+                        Ok(last.is_some_and(|alpha| alpha >= 160))
+                    },
+                )
+                .await;
+
+            driver
+                .snapshot(&format!("waveform-quiet-{layout}-stop-{stop}"))
+                .await?;
+
+            if drawn.is_err() {
+                let column_frames = drawn_column_frames(driver).await;
+                faint.push(format!(
+                    "stop {stop} {layout}: weakest column alpha {last:?}, \
+                     {column_frames:?} frames a column"
+                ));
+            }
+        }
+    }
+
+    ensure!(
+        faint.is_empty(),
+        "the quiet take's line was missing or faint (alpha under 160 of 255) at: {}",
+        faint.join("; ")
+    );
+
+    ensure!(driver.error_seen().await?.is_none());
+    Ok(())
+}

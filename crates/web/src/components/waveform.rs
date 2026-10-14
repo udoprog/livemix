@@ -432,38 +432,98 @@ impl Waveform {
             let reach = band * 0.5;
             let y_of = |level: f32| middle - f64::from(level.clamp(-1.0, 1.0)) * reach;
 
-            if stepped {
-                for &(frame, low, high) in &points {
-                    let x0 = x_of(frame);
-                    let x1 = x_of(frame.saturating_add(frames_per_column));
-                    let y_high = y_of(high);
-                    let y_low = y_of(low);
-                    context.fill_rect(x0, y_high, (x1 - x0).max(1.0), (y_low - y_high).max(1.0));
+            match shape(&points, stepped, frames_per_column, x_of, y_of, dpr) {
+                Shape::Steps(steps) => {
+                    for [x, y, width, height] in steps {
+                        context.fill_rect(x, y, width, height);
+                    }
                 }
-                continue;
-            }
+                Shape::Outline(outline) => {
+                    context.begin_path();
 
-            context.begin_path();
+                    for (index, &(x, y)) in outline.iter().enumerate() {
+                        if index == 0 {
+                            context.move_to(x, y);
+                        } else {
+                            context.line_to(x, y);
+                        }
+                    }
 
-            for (index, &(frame, _, high)) in points.iter().enumerate() {
-                let x = x_of(frame);
-                let y = y_of(high);
-
-                if index == 0 {
-                    context.move_to(x, y);
-                } else {
-                    context.line_to(x, y);
+                    context.close_path();
+                    context.fill();
                 }
             }
-
-            for &(frame, low, _) in points.iter().rev() {
-                context.line_to(x_of(frame), y_of(low));
-            }
-
-            context.close_path();
-            context.fill();
         }
     }
+}
+
+/// One channel of a take's waveform, in CSS pixels: flat steps, each
+/// `[x, y, width, height]`, or one outline running forward along the highs and
+/// back along the lows.
+#[derive(Debug, PartialEq)]
+enum Shape {
+    Steps(Vec<[f64; 4]>),
+    Outline(Vec<(f64, f64)>),
+}
+
+/// **Lay out one channel's drawn columns**, stepped or smooth as
+/// [`sample_level`] decided. Every column keeps at least one device pixel of
+/// thickness (see [`envelope`]), so a quiet or silent stretch draws a solid
+/// line in both paths rather than an outline with nothing inside it. Steps
+/// start and end on whole device pixels, so neighbours abut without an
+/// anti-aliased seam between them.
+fn shape(
+    points: &[(u64, f32, f32)],
+    stepped: bool,
+    frames_per_column: u64,
+    x_of: impl Fn(u64) -> f64,
+    y_of: impl Fn(f32) -> f64,
+    dpr: f64,
+) -> Shape {
+    if stepped {
+        let dpr = if dpr > 0.0 { dpr } else { 1.0 };
+        let snap = |x: f64| (x * dpr).round() / dpr;
+
+        let steps = points
+            .iter()
+            .map(|&(frame, low, high)| {
+                let x0 = snap(x_of(frame));
+                let x1 = snap(x_of(frame.saturating_add(frames_per_column)));
+                let (top, bottom) = envelope(y_of(high), y_of(low), dpr);
+                [x0, top, (x1 - x0).max(1.0 / dpr), bottom - top]
+            })
+            .collect();
+
+        return Shape::Steps(steps);
+    }
+
+    let columns = points
+        .iter()
+        .map(|&(frame, low, high)| (x_of(frame), envelope(y_of(high), y_of(low), dpr)))
+        .collect::<Vec<_>>();
+
+    let highs = columns.iter().map(|&(x, (top, _))| (x, top));
+    let lows = columns.iter().rev().map(|&(x, (_, bottom))| (x, bottom));
+    Shape::Outline(highs.chain(lows).collect())
+}
+
+/// **A column's top and bottom, at least one device pixel apart.** Where its
+/// high and low come closer than that -- silence, a quiet passage, or a fold
+/// of a few near-identical buckets -- the column is widened to exactly one
+/// device pixel about its own middle, snapped onto the device-pixel grid so it
+/// paints one solid row instead of anti-aliasing into two faint ones or into
+/// nothing. A column already thicker than that is left exactly as it is.
+fn envelope(y_high: f64, y_low: f64, dpr: f64) -> (f64, f64) {
+    let dpr = if dpr > 0.0 { dpr } else { 1.0 };
+    let least = 1.0 / dpr;
+
+    if y_low - y_high >= least {
+        return (y_high, y_low);
+    }
+
+    let middle = (y_high + y_low) * 0.5;
+    let top = ((middle - least * 0.5) * dpr).round() / dpr;
+    (top, top + least)
 }
 
 /// The colour a take's waveform is painted, as decided by its stylesheet.
@@ -896,6 +956,137 @@ mod tests {
         // Degenerate inputs never divide by zero or panic.
         assert!(!sample_level(64, 0, 1000.0));
         assert!(!sample_level(64, 480_000, 0.0));
+    }
+
+    /// A silent run's drawn columns, as [`Waveform::draw`] would lay them
+    /// out across a 64px-tall single-channel canvas 400px wide.
+    fn silent_shape(stepped: bool, dpr: f64) -> (Shape, usize) {
+        let mut data = peaks(4096, 0);
+        for value in data.min.iter_mut().chain(data.max.iter_mut()) {
+            *value = 0.0;
+        }
+        let visible = 0..data.len() as u64 * 512;
+        let grid = Grid::new(&data, 0, visible.end, &visible, visible.end, 400);
+        let points = grid.channel(&data, 0);
+        let x_of = |frame: u64| frame as f64 / visible.end as f64 * 400.0;
+        let y_of = |level: f32| 32.0 - f64::from(level) * 32.0;
+        let shape = shape(&points, stepped, grid.frames, x_of, y_of, dpr);
+        (shape, points.len())
+    }
+
+    /// The thinnest any column of `shape` is drawn, in CSS pixels.
+    fn thinnest(shape: &Shape) -> f64 {
+        match shape {
+            Shape::Steps(steps) => steps
+                .iter()
+                .map(|step| step[3])
+                .fold(f64::INFINITY, f64::min),
+            Shape::Outline(outline) => {
+                let n = outline.len() / 2;
+                (0..n)
+                    .map(|at| outline[2 * n - 1 - at].1 - outline[at].1)
+                    .fold(f64::INFINITY, f64::min)
+            }
+        }
+    }
+
+    /// **A silent run draws at least one device pixel thick, in both
+    /// paths.** The smooth outline used to run along the highs and back along
+    /// identical lows, enclosing nothing, so a quiet take vanished at any zoom
+    /// that drew it smoothly; the steps kept one CSS pixel, but off the device
+    /// grid, as two half-faint rows.
+    #[test]
+    fn a_silent_run_is_at_least_one_device_pixel_thick_in_both_paths() {
+        for stepped in [true, false] {
+            for dpr in [1.0, 2.0] {
+                let (shape, columns) = silent_shape(stepped, dpr);
+                assert!(columns > 1);
+
+                match (&shape, stepped) {
+                    (Shape::Steps(steps), true) => assert_eq!(steps.len(), columns),
+                    (Shape::Outline(outline), false) => assert_eq!(outline.len(), columns * 2),
+                    _ => panic!("stepped {stepped} drew the other path: {shape:?}"),
+                }
+
+                let least = thinnest(&shape) * dpr;
+                assert!(
+                    (least - 1.0).abs() < 1e-9,
+                    "stepped {stepped} at dpr {dpr} drew a silent run {least} device pixels thick"
+                );
+            }
+        }
+    }
+
+    /// **Neighbouring steps abut on whole device pixels**, so a flat line
+    /// drawn in steps is one solid run rather than dashed by the
+    /// anti-aliased seam two fractional edges leave between them.
+    #[test]
+    fn steps_abut_on_the_device_grid() {
+        for dpr in [1.0, 1.25, 2.0] {
+            let (shape, _) = silent_shape(true, dpr);
+            let Shape::Steps(steps) = shape else {
+                panic!("stepped drew an outline");
+            };
+
+            for step in &steps {
+                assert!((step[0] * dpr - (step[0] * dpr).round()).abs() < 1e-9);
+            }
+
+            for pair in steps.windows(2) {
+                assert!(
+                    (pair[0][0] + pair[0][2] - pair[1][0]).abs() < 1e-9,
+                    "steps at dpr {dpr} left a seam: {pair:?}"
+                );
+            }
+        }
+    }
+
+    /// **A column whose high and low meet sits on whole device pixels**, so
+    /// it paints one solid row rather than two anti-aliased halves.
+    #[test]
+    fn a_flat_column_is_one_device_pixel_on_the_device_grid() {
+        for dpr in [1.0, 1.25, 2.0, 3.0] {
+            for at in [32.0, 31.7, 10.25, 0.0] {
+                let (top, bottom) = envelope(at, at, dpr);
+                assert!(((bottom - top) * dpr - 1.0).abs() < 1e-9);
+                assert!(((top * dpr) - (top * dpr).round()).abs() < 1e-9);
+                assert!(
+                    (top - at).abs() <= 1.0 / dpr,
+                    "moved {at} to {top} at dpr {dpr}"
+                );
+            }
+        }
+
+        // A sliver thinner than a device pixel is widened the same way.
+        let (top, bottom) = envelope(31.99, 32.01, 2.0);
+        assert_eq!((top, bottom), (32.0, 32.5));
+
+        // A degenerate ratio still draws a pixel rather than dividing by zero.
+        let (top, bottom) = envelope(5.0, 5.0, 0.0);
+        assert_eq!(bottom - top, 1.0);
+    }
+
+    /// **A loud column is drawn exactly as loud as it is**: the least
+    /// thickness only ever widens a column thinner than a device pixel.
+    #[test]
+    fn a_loud_column_is_not_thickened() {
+        for dpr in [1.0, 2.0] {
+            assert_eq!(envelope(16.0, 48.0, dpr), (16.0, 48.0));
+            assert_eq!(envelope(31.5, 32.5, 1.0), (31.5, 32.5));
+        }
+
+        let points = [(0, -0.5, 0.5), (512, -0.25, 0.75)];
+        let x_of = |frame: u64| frame as f64 / 10.0;
+        let y_of = |level: f32| 32.0 - f64::from(level) * 32.0;
+
+        assert_eq!(
+            shape(&points, true, 512, x_of, y_of, 2.0),
+            Shape::Steps(vec![[0.0, 16.0, 51.0, 32.0], [51.0, 8.0, 51.5, 32.0]])
+        );
+        assert_eq!(
+            shape(&points, false, 512, x_of, y_of, 2.0),
+            Shape::Outline(vec![(0.0, 16.0), (51.2, 8.0), (51.2, 40.0), (0.0, 48.0)])
+        );
     }
 
     fn props(offset: u64, len: u64, visible: Range<u64>) -> WaveformProps {
