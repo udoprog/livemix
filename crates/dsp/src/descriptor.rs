@@ -559,6 +559,7 @@ pub fn descriptor(kind: PluginKind) -> &'static PluginDescriptor {
         PluginKind::StereoWidth => &STEREO_WIDTH,
         PluginKind::Transient => &TRANSIENT,
         PluginKind::DeEsser => &DE_ESSER,
+        PluginKind::Amplifier => &AMPLIFIER,
         PluginKind::Voice => &VOICE,
         PluginKind::Pitch => &PITCH,
         PluginKind::Synth => &SYNTH,
@@ -1851,14 +1852,45 @@ static DE_ESSER: PluginDescriptor = PluginDescriptor {
     stereo_only: false,
 };
 
+/// Parameter indices and layout for the amplifier.
+pub mod amplifier {
+    /// The furthest down the amplifier turns a signal, in decibels. Silence
+    /// is the strip's mute, not a setting here.
+    pub const MIN_GAIN_DB: f32 = -60.0;
+    /// The furthest up it turns one, in decibels.
+    pub const MAX_GAIN_DB: f32 = 24.0;
+
+    pub const GAIN: usize = 0;
+
+    pub const PARAMS: usize = 1;
+}
+
+static AMPLIFIER_PARAMS: &[ParamDesc] = &[ParamDesc::db(
+    "gain",
+    amplifier::MIN_GAIN_DB,
+    amplifier::MAX_GAIN_DB,
+    0.0,
+)];
+
+static AMPLIFIER: PluginDescriptor = PluginDescriptor {
+    kind: PluginKind::Amplifier,
+    source: Source::Nothing,
+    inputs: AUDIO_ONLY,
+    outputs: MAIN_ONLY,
+    params: AMPLIFIER_PARAMS,
+    latency: 0,
+    stereo_only: false,
+};
+
 #[cfg(test)]
 mod tests {
     use api::{MAX_INPUTS, PluginKind, Value};
 
     use super::{
         INPUT_AUDIO, INPUT_KEY, MAX_MAKEUP_DB, MIN_HZ, MIN_THRESHOLD_DB, Range, SignalRole, Source,
-        Unit, align, chorus, compressor, de_esser, delay, descriptor, eq, expander, generator,
-        limiter, phaser, pitch, reverb, saturation, stereo_width, synth, transient, voice,
+        Unit, align, amplifier, chorus, compressor, de_esser, delay, descriptor, eq, expander,
+        generator, limiter, phaser, pitch, reverb, saturation, stereo_width, synth, transient,
+        voice,
     };
 
     #[test]
@@ -2085,6 +2117,10 @@ mod tests {
             descriptor(PluginKind::DeEsser).params.len(),
             de_esser::PARAMS
         );
+        assert_eq!(
+            descriptor(PluginKind::Amplifier).params.len(),
+            amplifier::PARAMS
+        );
         assert_eq!(descriptor(PluginKind::Voice).params.len(), voice::PARAMS);
         assert_eq!(descriptor(PluginKind::Pitch).params.len(), pitch::PARAMS);
         assert_eq!(descriptor(PluginKind::Synth).params.len(), synth::PARAMS);
@@ -2273,6 +2309,24 @@ mod tests {
         assert_eq!(stereo_width::balance(f32::NAN), (1.0, 1.0));
         assert!(!stereo_width::cuts(MIN_HZ));
         assert!(stereo_width::cuts(100.0));
+    }
+
+    /// **The amplifier's one setting clamps to its range** and starts where
+    /// it changes nothing.
+    #[test]
+    fn the_amplifier_gain_clamps_to_its_range() {
+        let amplifier = descriptor(PluginKind::Amplifier);
+        let gain = amplifier.params[amplifier::GAIN];
+
+        assert_eq!(gain.key, "gain");
+        assert_eq!(gain.unit, Unit::Db);
+        assert_eq!(gain.default_f32(), 0.0);
+        assert_eq!(gain.decode(&gain.encode(-12.0)), -12.0);
+        assert_eq!(gain.encode(-200.0), Value::f64(-60.0));
+        assert_eq!(gain.decode(&Value::f64(-200.0)), amplifier::MIN_GAIN_DB);
+        assert_eq!(gain.decode(&Value::f64(100.0)), amplifier::MAX_GAIN_DB);
+        assert!(!amplifier.takes_key());
+        assert_eq!(amplifier.latency, 0);
     }
 
     #[test]

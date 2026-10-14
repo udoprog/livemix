@@ -310,3 +310,30 @@ pub async fn a_de_essers_band_and_threshold_come_back(
 
     Ok(())
 }
+
+/// **An amplifier's gain is set below zero from its window** and is what the
+/// desk holds after a reload.
+#[tracing::instrument(skip_all)]
+pub async fn an_amplifiers_negative_gain_comes_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const AMPLIFIER: &str = "builtin:amplifier";
+
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    add_effect(driver, AMPLIFIER).await?;
+
+    driver.wait_texts(&reading("gain"), ["0.0 dB"]).await?;
+
+    type_value(driver, "gain", "-18", "-18.0 dB").await?;
+
+    driver.snapshot("plugin-amplifier").await?;
+
+    reload_effect(driver, AMPLIFIER).await?;
+
+    driver.wait_texts(&reading("gain"), ["-18.0 dB"]).await?;
+
+    Ok(())
+}

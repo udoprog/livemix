@@ -304,6 +304,11 @@ plugin!(transient, PluginKind::Transient,
     "heaviest" => vec![real("attack.amount", 100.0), real("sustain.amount", 100.0), real("mix", 50.0)],
 );
 
+plugin!(amplifier, PluginKind::Amplifier,
+    "typical" => vec![real("gain", -6.0)],
+    "heaviest" => vec![real("gain", 24.0)],
+);
+
 plugin!(de_esser, PluginKind::DeEsser,
     "typical" => Vec::new(),
     "heaviest" => vec![real("threshold", -60.0), real("range", 24.0), whole("band", 1)],

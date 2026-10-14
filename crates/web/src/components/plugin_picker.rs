@@ -28,6 +28,7 @@ pub(crate) fn plugin_icon(kind: PluginKind) -> &'static str {
         PluginKind::StereoWidth => "arrows-pointing-out",
         PluginKind::Transient => "bolt",
         PluginKind::DeEsser => "scissors",
+        PluginKind::Amplifier => "speaker-wave",
         PluginKind::Voice => "microphone",
         PluginKind::Pitch => "arrows-up-down",
         PluginKind::Synth => "musical-note",
@@ -83,7 +84,8 @@ pub(crate) fn category(kind: PluginKind) -> Category {
         | PluginKind::Expander
         | PluginKind::Limiter
         | PluginKind::Transient
-        | PluginKind::DeEsser => Category::Dynamics,
+        | PluginKind::DeEsser
+        | PluginKind::Amplifier => Category::Dynamics,
         PluginKind::Eq | PluginKind::Saturation | PluginKind::Voice | PluginKind::Pitch => {
             Category::Tone
         }
@@ -109,6 +111,7 @@ fn keywords(kind: PluginKind) -> Option<&'static str> {
         PluginKind::StereoWidth => Some("fx-kind-stereo-width-words"),
         PluginKind::Transient => Some("fx-kind-transient-words"),
         PluginKind::DeEsser => Some("fx-kind-de-esser-words"),
+        PluginKind::Amplifier => Some("fx-kind-amplifier-words"),
         PluginKind::Voice => Some("fx-kind-voice-words"),
         PluginKind::Pitch => Some("fx-kind-pitch-words"),
         PluginKind::Synth => Some("fx-kind-synth-words"),
@@ -607,6 +610,7 @@ mod tests {
         assert_eq!(find("gate"), [PluginKind::Expander]);
         assert_eq!(find("stereo w"), [PluginKind::StereoWidth]);
         assert_eq!(find("flanger"), [PluginKind::Chorus]);
+        assert_eq!(find("trim"), [PluginKind::Amplifier]);
         assert_eq!(find("stereo echo"), []);
         assert!(finds("De-ESS", "De-esser"));
         assert!(!finds("x", ""));

@@ -1810,6 +1810,8 @@ pub enum PluginKind {
     Transient,
     #[musli(Text, name = "builtin:de-esser")]
     DeEsser,
+    #[musli(Text, name = "builtin:amplifier")]
+    Amplifier,
     #[musli(Text, name = "builtin:voice")]
     Voice,
     #[musli(Text, name = "builtin:pitch")]
@@ -1832,6 +1834,7 @@ impl PluginKind {
         PluginKind::StereoWidth,
         PluginKind::Transient,
         PluginKind::DeEsser,
+        PluginKind::Amplifier,
         PluginKind::Limiter,
         PluginKind::Align,
         PluginKind::Generator,
@@ -1858,6 +1861,7 @@ impl PluginKind {
             PluginKind::StereoWidth => "builtin:stereo-width",
             PluginKind::Transient => "builtin:transient",
             PluginKind::DeEsser => "builtin:de-esser",
+            PluginKind::Amplifier => "builtin:amplifier",
             PluginKind::Voice => "builtin:voice",
             PluginKind::Pitch => "builtin:pitch",
             PluginKind::Synth => "builtin:synth",
@@ -1885,6 +1889,7 @@ impl PluginKind {
             PluginKind::StereoWidth => "fx-kind-stereo-width",
             PluginKind::Transient => "fx-kind-transient",
             PluginKind::DeEsser => "fx-kind-de-esser",
+            PluginKind::Amplifier => "fx-kind-amplifier",
             PluginKind::Voice => "fx-kind-voice",
             PluginKind::Pitch => "fx-kind-pitch",
             PluginKind::Synth => "fx-kind-synth",
@@ -1915,6 +1920,7 @@ impl PluginKind {
             PluginKind::StereoWidth => "fx-tag-stereo-width",
             PluginKind::Transient => "fx-tag-transient",
             PluginKind::DeEsser => "fx-tag-de-esser",
+            PluginKind::Amplifier => "fx-tag-amplifier",
             PluginKind::Voice => "fx-tag-voice",
             PluginKind::Pitch => "fx-tag-pitch",
             PluginKind::Synth => "fx-tag-synth",
@@ -1949,6 +1955,7 @@ impl FromStr for PluginKind {
             "builtin:stereo-width" => Ok(PluginKind::StereoWidth),
             "builtin:transient" => Ok(PluginKind::Transient),
             "builtin:de-esser" => Ok(PluginKind::DeEsser),
+            "builtin:amplifier" => Ok(PluginKind::Amplifier),
             "builtin:voice" => Ok(PluginKind::Voice),
             "builtin:pitch" => Ok(PluginKind::Pitch),
             "builtin:synth" => Ok(PluginKind::Synth),

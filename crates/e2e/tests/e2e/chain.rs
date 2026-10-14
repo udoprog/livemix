@@ -305,7 +305,7 @@ pub async fn a_kind_of_effect_narrows_the_effect_picker(
     driver.press_key(Key::Escape).await?;
     driver.wait_count(PICKS, all).await?;
     driver.press_nth(&family("dynamics"), 0).await?;
-    driver.wait_count(PICKS, 5).await?;
+    driver.wait_count(PICKS, 6).await?;
     driver
         .press_nth(&format!("{PICKS}[data-kind='builtin:limiter']"), 0)
         .await?;

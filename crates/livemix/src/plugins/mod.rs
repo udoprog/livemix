@@ -1,6 +1,7 @@
 //! The builtin plugins and the chains they run in.
 
 mod align;
+mod amplifier;
 #[cfg(feature = "bench")]
 pub(crate) mod bench;
 mod chain;
@@ -728,6 +729,7 @@ pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
         PluginKind::Saturation => Box::new(saturation::Saturation::default()),
         PluginKind::StereoWidth => Box::new(stereo_width::StereoWidth::default()),
         PluginKind::Transient => Box::new(transient::Transient::default()),
+        PluginKind::Amplifier => Box::new(amplifier::Amplifier::default()),
         PluginKind::DeEsser => Box::new(de_esser::DeEsser::default()),
         PluginKind::Voice => Box::new(voice::Voice::default()),
         PluginKind::Pitch => Box::new(pitch::Pitch::default()),

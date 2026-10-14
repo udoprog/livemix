@@ -2425,6 +2425,11 @@ mod tests {
     }
 
     #[test]
+    fn an_amplifier_round_trips_through_a_desk_file() {
+        assert_plugin_round_trips(PluginKind::Amplifier, &[("gain", -18.5)]);
+    }
+
+    #[test]
     fn a_transient_shaper_round_trips_through_a_desk_file() {
         assert_plugin_round_trips(
             PluginKind::Transient,

@@ -194,3 +194,14 @@ or the whole signal.
 
 The plot and the **gain** meter show how much the de-esser is turning down.
 Like a compressor, it can listen to another signal routed to its key input.
+
+## Amplifier
+
+The amplifier turns a signal up or down by a fixed amount and does nothing
+else. Use it to bring a quiet source up to a useful level before the rest of
+the chain, or to turn one down after an effect that made it louder.
+
+**Gain** sets how much, in dB: above zero turns the signal up, by as much as
+24 dB, and below zero turns it down, by as much as 60 dB. At zero it changes
+nothing. Moving it changes the level smoothly, so it never clicks. To silence
+a strip, use its mute.

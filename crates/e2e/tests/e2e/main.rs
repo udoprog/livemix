@@ -393,6 +393,7 @@ e2e::harness! {
         a_stereo_imagers_width_comes_back,
         a_transient_shapers_amounts_come_back,
         a_de_essers_band_and_threshold_come_back,
+        an_amplifiers_negative_gain_comes_back,
     },
     pitch::{
         a_mode_offers_the_controls_it_reads,
