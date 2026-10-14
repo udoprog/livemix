@@ -2526,8 +2526,26 @@ pub struct PluginLevels {
 #[derive(Debug, Encode, Decode)]
 pub struct AddGraphLinkRequest {
     pub port: PortId,
-    pub channel: u32,
+    pub target: LinkTarget,
     pub rule: Rule,
+}
+
+/// Change how a device rule lays its devices over its strip. Refused on a
+/// port rule.
+#[derive(Debug, Encode, Decode)]
+pub struct SetGraphLinkLayoutRequest {
+    pub id: GraphLinkId,
+    pub layout: Layout,
+}
+
+/// Turn what a device rule wires for one device into port rules, toggling
+/// the `(strip channel, device port)` wires named on the way. An empty toggle
+/// writes the device rule's wires as they are.
+#[derive(Debug, Encode, Decode)]
+pub struct RemapGraphLinkRequest {
+    pub id: GraphLinkId,
+    pub node: GlobalId,
+    pub toggle: Vec<(u32, GlobalId)>,
 }
 
 /// Change what an existing graph link is looking for.
@@ -2561,7 +2579,7 @@ pub struct SetGraphLinkEnabledRequest {
 pub struct GraphLinkUpdatedEvent {
     pub id: GraphLinkId,
     pub port: PortId,
-    pub channel: u32,
+    pub target: LinkTarget,
     pub direction: Direction,
     pub rule: Rule,
     pub enabled: bool,

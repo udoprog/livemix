@@ -5,7 +5,6 @@ use std::mem;
 
 use api::{Direction, GlobalId, GraphNode, GraphPort, PortId as ApiPortId};
 
-use crate::audio::control;
 use crate::mixer::PortIndex;
 use crate::network::{Feed, Stream, Tap};
 use crate::shared::SharedClient;
@@ -41,6 +40,11 @@ impl Bridge {
             }
             mapping.index(channel as usize)
         };
+        let width = |port: ApiPortId| {
+            self.to_port
+                .get(&port)
+                .map_or(0, |mapping| mapping.audio_channels)
+        };
 
         let (struck, mut feeding, mut tapping) = {
             let nodes = shared.graph_nodes().lock();
@@ -54,7 +58,14 @@ impl Bridge {
                     .collect::<Vec<_>>()
             };
 
-            let mut feeding = wanted_wires(&nodes, &ports, desired(), wire_index, Direction::Input);
+            let mut feeding = wanted_wires(
+                &nodes,
+                &ports,
+                desired(),
+                wire_index,
+                width,
+                Direction::Input,
+            );
 
             let struck = take_instrument_wire(&mut feeding);
 
@@ -66,6 +77,7 @@ impl Bridge {
                     &ports,
                     desired(),
                     wire_index,
+                    width,
                     Direction::Output,
                 )),
             )
@@ -204,37 +216,47 @@ pub(super) fn take_instrument_wire(wanted: &mut Vec<(GlobalId, PortIndex)>) -> V
 }
 
 /// Which of the desk's ports a link's streams are wired to, one way round.
+/// `width` gives the audio channels of a strip, which device rules spread
+/// over.
 pub(super) fn wanted_wires<'a>(
     nodes: &BTreeMap<GlobalId, GraphNode>,
     ports: &BTreeMap<GlobalId, GraphPort>,
     desired: impl Iterator<Item = &'a DesiredLink>,
     index: impl Fn(ApiPortId, u32, bool) -> Option<PortIndex>,
+    width: impl Fn(ApiPortId) -> usize,
     direction: Direction,
 ) -> Vec<(GlobalId, PortIndex)> {
+    let links = desired
+        .filter(|want| want.direction == direction)
+        .enumerate()
+        .map(|(n, want)| api::crossing::Link {
+            id: api::GraphLinkId::new(n as u64),
+            port: want.port,
+            target: want.target,
+            direction: want.direction,
+            rule: &want.rule,
+            enabled: want.enabled,
+        })
+        .collect::<Vec<_>>();
+
     let mut wanted = Vec::new();
 
-    for want in desired {
-        if !want.enabled || want.direction != direction {
+    for wire in api::crossing::wires(&links, &width, nodes, ports) {
+        if !crate::network::is_remote(wire.ext) && !api::is_synthetic(wire.ext) {
             continue;
         }
 
-        for (_, id) in control::matching_ports(nodes, ports, &want.rule, want.direction) {
-            if !crate::network::is_remote(id) && !api::is_synthetic(id) {
-                continue;
-            }
+        let Some(port) = ports
+            .get(&wire.ext)
+            .and_then(|peer| index(wire.port, wire.channel, peer.is_midi()))
+        else {
+            continue;
+        };
 
-            let Some(port) = ports
-                .get(&id)
-                .and_then(|peer| index(want.port, want.channel, peer.is_midi()))
-            else {
-                continue;
-            };
+        let pair = (wire.ext, port);
 
-            let pair = (id, port);
-
-            if !wanted.contains(&pair) {
-                wanted.push(pair);
-            }
+        if !wanted.contains(&pair) {
+            wanted.push(pair);
         }
     }
 
@@ -354,7 +376,7 @@ mod tests {
                         id,
                         DesiredLink {
                             port: link.port,
-                            channel: link.channel,
+                            target: link.target,
                             direction: link.direction,
                             rule: link.rule.clone(),
                             enabled: link.enabled,
@@ -593,7 +615,7 @@ mod tests {
             api::GraphLinkId::new(1),
             DesiredLink {
                 port,
-                channel: 2,
+                target: api::LinkTarget::Port { channel: 2 },
                 direction: Direction::Input,
                 rule: Rule::parse(&format!("node.name == {:?}", api::VIRTUAL_INSTRUMENT_NAME))
                     .expect("rule"),
@@ -681,7 +703,7 @@ mod tests {
     fn want(rule: &str, port: u32) -> DesiredLink {
         DesiredLink {
             port: ApiPortId::new(port as u64),
-            channel: 0,
+            target: api::LinkTarget::Port { channel: 0 },
             direction: Direction::Input,
             rule: Rule::parse(rule).expect("a rule"),
             enabled: true,
@@ -692,6 +714,12 @@ mod tests {
     /// table: a desk with one port on it, at a number nothing else uses.
     fn index(port: ApiPortId, channel: u32, _: bool) -> Option<PortIndex> {
         (channel == 0).then(|| PortIndex::new(port.get() as u32 + 100))
+    }
+
+    /// The audio width of every strip a test names: none, so only port rules
+    /// wire anything unless a test says otherwise.
+    fn width(_: ApiPortId) -> usize {
+        0
     }
 
     /// **A rule naming a peer's port is a feed.** The whole of the seam from the
@@ -706,7 +734,14 @@ mod tests {
         let desired = [want("node.name ~ \"^peer\\\\.\"", 3)];
 
         assert_eq!(
-            wanted_wires(&nodes, &ports, desired.iter(), index, Direction::Input),
+            wanted_wires(
+                &nodes,
+                &ports,
+                desired.iter(),
+                index,
+                width,
+                Direction::Input
+            ),
             [(
                 crate::network::port_of(whose, peer::StreamId::new(1)).expect("an identifier"),
                 PortIndex::new(103)
@@ -741,7 +776,17 @@ mod tests {
 
         let desired = [want("node.name ~ \"^peer\\\\.\"", 3)];
 
-        assert!(wanted_wires(&nodes, &ports, desired.iter(), index, Direction::Input).is_empty());
+        assert!(
+            wanted_wires(
+                &nodes,
+                &ports,
+                desired.iter(),
+                index,
+                width,
+                Direction::Input
+            )
+            .is_empty()
+        );
     }
 
     /// **A rule pointing the other way is a tap, not a feed.** It names
@@ -762,13 +807,21 @@ mod tests {
                 &ports,
                 [out.clone()].iter(),
                 index,
+                width,
                 Direction::Input
             )
             .is_empty()
         );
 
         assert_eq!(
-            wanted_wires(&nodes, &ports, [out].iter(), index, Direction::Output),
+            wanted_wires(
+                &nodes,
+                &ports,
+                [out].iter(),
+                index,
+                width,
+                Direction::Output
+            ),
             [(
                 crate::network::port_of(whose, peer::StreamId::new(1)).expect("an identifier"),
                 PortIndex::new(103)
@@ -786,7 +839,9 @@ mod tests {
         let mut off = want("node.name ~ \"^peer\\\\.\"", 3);
         off.enabled = false;
 
-        assert!(wanted_wires(&nodes, &ports, [off].iter(), index, Direction::Input).is_empty());
+        assert!(
+            wanted_wires(&nodes, &ports, [off].iter(), index, width, Direction::Input).is_empty()
+        );
     }
 
     /// **A rule fans out, and one port takes one feed.** A rule matching a whole
@@ -799,7 +854,14 @@ mod tests {
         let (nodes, ports) = peer(whose, &[sends(1, "keys"), sends(2, "pads")]);
 
         let desired = [want("node.name ~ \"^peer\\\\.\"", 3)];
-        let wanted = wanted_wires(&nodes, &ports, desired.iter(), index, Direction::Input);
+        let wanted = wanted_wires(
+            &nodes,
+            &ports,
+            desired.iter(),
+            index,
+            width,
+            Direction::Input,
+        );
 
         assert_eq!(wanted.len(), 2);
         assert_ne!(wanted[0].0, wanted[1].0);
@@ -819,7 +881,14 @@ mod tests {
         let desired = [want(&rule, 3)];
 
         assert_eq!(
-            wanted_wires(&nodes, &ports, desired.iter(), index, Direction::Input),
+            wanted_wires(
+                &nodes,
+                &ports,
+                desired.iter(),
+                index,
+                width,
+                Direction::Input
+            ),
             [(api::VIRTUAL_INSTRUMENT_PORT, PortIndex::new(103))]
         );
     }
@@ -839,7 +908,14 @@ mod tests {
         ports.insert(port.id, port);
 
         let desired = [want("node.name ~ \".\"", 3)];
-        let mut wanted = wanted_wires(&nodes, &ports, desired.iter(), index, Direction::Input);
+        let mut wanted = wanted_wires(
+            &nodes,
+            &ports,
+            desired.iter(),
+            index,
+            width,
+            Direction::Input,
+        );
 
         assert_eq!(wanted.len(), 2);
 
@@ -883,6 +959,44 @@ mod tests {
         assert_eq!(wanted, [(peer_port, PortIndex::new(103))]);
     }
 
+    #[test]
+    fn a_device_rule_on_a_peer_wires_its_audio() {
+        let whose = crate::network::Whose::of(None, LinkId::next());
+        let audio = |stream, name: &str| Shown {
+            midi: false,
+            ..sends(stream, name)
+        };
+        let (nodes, ports) = peer(
+            whose,
+            &[audio(2, "right"), audio(1, "left"), sends(3, "keys")],
+        );
+
+        let mut device = want("node.name ~ \"^peer\\\\.\"", 3);
+        device.target = api::LinkTarget::Node {
+            layout: api::Layout::Auto,
+        };
+
+        let index = |port: ApiPortId, channel: u32, midi: bool| {
+            (!midi && channel < 2).then(|| PortIndex::new(port.get() as u32 * 10 + channel))
+        };
+        let stream = |n| crate::network::port_of(whose, peer::StreamId::new(n)).expect("an id");
+
+        assert_eq!(
+            wanted_wires(
+                &nodes,
+                &ports,
+                [device].iter(),
+                index,
+                |_| 2,
+                Direction::Input
+            ),
+            [
+                (stream(1), PortIndex::new(30)),
+                (stream(2), PortIndex::new(31))
+            ]
+        );
+    }
+
     /// A rule whose own end is a channel the port does not have resolves to
     /// nothing, the same settled answer the graph reconciler reads it as.
     #[test]
@@ -891,8 +1005,18 @@ mod tests {
         let (nodes, ports) = peer(whose, &[sends(1, "keys")]);
 
         let mut second = want("node.name ~ \"^peer\\\\.\"", 3);
-        second.channel = 1;
+        second.target = api::LinkTarget::Port { channel: 1 };
 
-        assert!(wanted_wires(&nodes, &ports, [second].iter(), index, Direction::Input).is_empty());
+        assert!(
+            wanted_wires(
+                &nodes,
+                &ports,
+                [second].iter(),
+                index,
+                width,
+                Direction::Input
+            )
+            .is_empty()
+        );
     }
 }

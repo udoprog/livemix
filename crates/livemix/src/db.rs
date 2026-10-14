@@ -1664,12 +1664,13 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             }
 
             if let Some(value) = graph_links.get(&id).and_then(|gl| {
-                api::value_of(&api::GraphLinkConfig {
-                    channel: gl.channel,
+                api::GraphLinkConfig {
+                    target: gl.target,
                     direction: gl.direction,
                     rule: gl.rule.clone(),
                     enabled: gl.enabled,
-                })
+                }
+                .encode()
             }) {
                 ops.push(Op::UpsertPortConfig {
                     id: port,
@@ -2915,6 +2916,37 @@ fn push_plugin_ops(ops: &mut Vec<Op>, host: ChainHost, p: &crate::shared::Plugin
 }
 
 /// Load the full configuration from the read connection.
+/// A graph-link row from before rules were versioned, which held one strip
+/// channel: read once as the port rule it always was, and written back in the
+/// current shape the next time the link is saved.
+fn unversioned_graph_link(value: &api::Value) -> Option<api::GraphLinkConfig> {
+    #[derive(musli::Decode)]
+    #[musli(Text, name_all = "kebab-case")]
+    struct Unversioned {
+        #[musli(default)]
+        version: Option<u32>,
+        channel: u32,
+        direction: Direction,
+        rule: api::Rule,
+        enabled: bool,
+    }
+
+    let row: Unversioned = api::ValueExt::decode(value)?;
+
+    if row.version.is_some() {
+        return None;
+    }
+
+    Some(api::GraphLinkConfig {
+        target: api::LinkTarget::Port {
+            channel: row.channel,
+        },
+        direction: row.direction,
+        rule: row.rule,
+        enabled: row.enabled,
+    })
+}
+
 fn load_all(r: &mut Read) -> Result<Config> {
     let mut app_config = BTreeMap::new();
     let mut q = r.select_config.query()?;
@@ -3020,7 +3052,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
         }
 
         if let Some(link) = api::graph_link_of(&key) {
-            let Some(config) = value.decode::<api::GraphLinkConfig>() else {
+            let Some(config) =
+                api::GraphLinkConfig::decode(&value).or_else(|| unversioned_graph_link(&value))
+            else {
                 tracing::warn!(?id, ?link, "Skipping unreadable graph link");
                 continue;
             };
@@ -3028,7 +3062,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             graph_links.push(GraphLink {
                 id: link,
                 port: id,
-                channel: config.channel,
+                target: config.target,
                 direction: config.direction,
                 rule: config.rule,
                 enabled: config.enabled,
@@ -5298,7 +5332,8 @@ mod tests {
             .find(|link| link.port == midi_id)
             .unwrap();
         assert_eq!(
-            link.channel, 0,
+            link.target.channel(),
+            Some(0),
             "the moved MIDI endpoint survives a restart"
         );
 
@@ -8490,6 +8525,84 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_graph_link_row_round_trips() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let config = api::GraphLinkConfig {
+            target: api::LinkTarget::Node {
+                layout: api::Layout::From { channel: 2 },
+            },
+            direction: Direction::Input,
+            rule: Rule::equals("node.name", "interface"),
+            enabled: false,
+        };
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![
+                    test_port(10),
+                    Op::UpsertPortConfig {
+                        id: PortId::new(10),
+                        key: api::graph_link_key(GraphLinkId::new(1)),
+                        value: config.encode().expect("a link encodes"),
+                    },
+                ],
+            )?;
+        }
+
+        let loaded = db.load().await?;
+        let [link] = loaded.graph_links.as_slice() else {
+            panic!("one link: {:?}", loaded.graph_links);
+        };
+        assert_eq!(link.target, config.target);
+        assert_eq!(link.rule, config.rule);
+        assert!(!link.enabled);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_unversioned_graph_link_row_becomes_a_port_rule() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let rule = Rule::equals("node.name", "interface");
+        let row = format!(
+            r#"{{"channel":1,"direction":"in","rule":{},"enabled":true}}"#,
+            rule.to_json().expect("a rule writes")
+        );
+        let newer = r#"{"version":2,"channel":1,"direction":"in","rule":{"type":"all","rules":[]},"enabled":true}"#;
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![
+                    test_port(10),
+                    Op::UpsertPortConfig {
+                        id: PortId::new(10),
+                        key: api::graph_link_key(GraphLinkId::new(1)),
+                        value: api::value_from_json(&row).expect("json"),
+                    },
+                    Op::UpsertPortConfig {
+                        id: PortId::new(10),
+                        key: api::graph_link_key(GraphLinkId::new(2)),
+                        value: api::value_from_json(newer).expect("json"),
+                    },
+                ],
+            )?;
+        }
+
+        let loaded = db.load().await?;
+        let [link] = loaded.graph_links.as_slice() else {
+            panic!("only the unversioned row: {:?}", loaded.graph_links);
+        };
+        assert_eq!(link.id, GraphLinkId::new(1));
+        assert_eq!(link.target, api::LinkTarget::Port { channel: 1 });
+        assert_eq!(link.direction, Direction::Input);
+        assert_eq!(link.rule, rule);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn deleting_a_port_cascades_to_dependents() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
 
@@ -8520,12 +8633,13 @@ mod tests {
                     Op::UpsertPortConfig {
                         id: PortId::new(10),
                         key: api::graph_link_key(GraphLinkId::new(1)),
-                        value: api::value_of(&api::GraphLinkConfig {
-                            channel: 0,
+                        value: api::GraphLinkConfig {
+                            target: api::LinkTarget::Port { channel: 0 },
                             direction: Direction::Input,
                             rule: Rule::equals("node.name", "node"),
                             enabled: true,
-                        })
+                        }
+                        .encode()
                         .expect("a link encodes"),
                     },
                     Op::UpsertPortOutput {

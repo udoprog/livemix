@@ -1239,7 +1239,8 @@ impl Plugins {
 #[derive(Debug, Clone)]
 pub(crate) struct GraphLink {
     pub(crate) port: PortId,
-    pub(crate) channel: u32,
+    pub(crate) target: api::LinkTarget,
+    pub(crate) direction: Direction,
     pub(crate) rule: Rule,
     pub(crate) enabled: bool,
     /// Whether the daemon is currently refusing the link this rule asks for.
@@ -1249,6 +1250,26 @@ pub(crate) struct GraphLink {
     /// new rule lands last, beside the press that added it. Kept across
     /// updates by [`Global::put_graph_link`].
     pub(crate) seen: u64,
+}
+
+impl GraphLink {
+    /// The strip channel a port rule is wired to; a device rule has none.
+    #[inline]
+    pub(crate) fn channel(&self) -> Option<u32> {
+        self.target.channel()
+    }
+
+    /// This link, as the matrix and the resolver read it.
+    pub(crate) fn crossing(&self, id: GraphLinkId) -> api::crossing::Link<'_> {
+        api::crossing::Link {
+            id,
+            port: self.port,
+            target: self.target,
+            direction: self.direction,
+            rule: &self.rule,
+            enabled: self.enabled,
+        }
+    }
 }
 
 /// One target's latest magnitudes, holding every analyzed channel end to end.
@@ -2782,14 +2803,26 @@ impl Global {
         );
     }
 
-    /// Link one of livemix's ports to whatever a rule names out in the graph.
+    /// Link one channel of one of livemix's ports to whatever a rule names out
+    /// in the graph: a port rule.
     pub(crate) fn add_graph_link(&self, port: PortId, channel: u32, rule: Rule) {
+        self.add_graph_link_target(port, api::LinkTarget::Port { channel }, rule);
+    }
+
+    /// Link one of livemix's ports to whatever a rule names out in the graph,
+    /// as a port rule or a device rule.
+    pub(crate) fn add_graph_link_target(&self, port: PortId, target: api::LinkTarget, rule: Rule) {
         if let Some(id) = self.name_one() {
+            let Some(direction) = self.ports().borrow().get(&port).map(|p| p.direction) else {
+                return;
+            };
+
             self.put_graph_link(
                 GraphLinkId::new(id),
                 GraphLink {
                     port,
-                    channel,
+                    target,
+                    direction,
                     rule,
                     enabled: true,
                     failed: false,
@@ -2807,11 +2840,151 @@ impl Global {
                 Message::UpdatingGraphLinks,
                 api::AddGraphLinkRequest {
                     port,
-                    channel,
+                    target,
                     rule: rule.clone(),
                 },
             );
         });
+    }
+
+    /// Change how a device rule spreads its devices over its strip.
+    pub(crate) fn set_graph_link_layout(&self, id: GraphLinkId, layout: api::Layout) {
+        if let Some(gl) = self.graph_links().borrow_mut().get_mut(&id)
+            && let api::LinkTarget::Node { layout: current } = &mut gl.target
+        {
+            *current = layout;
+        }
+
+        self.graph_changed();
+
+        self.send(
+            Message::UpdatingGraphLinks,
+            api::SetGraphLinkLayoutRequest { id, layout },
+        );
+    }
+
+    /// Turn what a device rule wires for one device into port rules, toggling
+    /// the `(strip channel, device port)` wires named. The desk does this in
+    /// one request, since requests are not answered in the order they are
+    /// sent; a model naming its own does it here.
+    pub(crate) fn remap_graph_link(
+        &self,
+        id: GraphLinkId,
+        node: GlobalId,
+        toggle: Vec<(u32, GlobalId)>,
+    ) {
+        if self.state.naming.get().is_some() {
+            self.remap_graph_link_here(id, node, &toggle);
+            return;
+        }
+
+        self.send(
+            Message::UpdatingGraphLinks,
+            api::RemapGraphLinkRequest { id, node, toggle },
+        );
+    }
+
+    /// [`Global::remap_graph_link`], on a model with no desk behind it.
+    fn remap_graph_link_here(&self, id: GraphLinkId, node: GlobalId, toggle: &[(u32, GlobalId)]) {
+        let (port, direction, exact, mut wired, names) = {
+            let links = self.graph_links().borrow();
+            let nodes = self.graph_nodes().borrow();
+            let graph_ports = self.graph_ports().borrow();
+
+            let Some(gl) = links.get(&id) else {
+                return;
+            };
+
+            let Some(graph_node) = nodes.get(&node) else {
+                return;
+            };
+
+            let Some(width) = self
+                .ports()
+                .borrow()
+                .get(&gl.port)
+                .map(|p| p.kind.channels())
+            else {
+                return;
+            };
+
+            let node_ports = api::crossing::node_ports(&graph_ports, node);
+            let crossing = links
+                .iter()
+                .map(|(&id, gl)| gl.crossing(id))
+                .collect::<Vec<_>>();
+
+            let wired =
+                api::crossing::device_wires(&crossing, gl.port, width, graph_node, &node_ports)
+                    .into_iter()
+                    .filter(|wire| wire.link == id)
+                    .map(|wire| (wire.channel, wire.ext))
+                    .collect::<Vec<_>>();
+
+            let names = api::crossing::device_channels(&node_ports, gl.direction)
+                .into_iter()
+                .filter_map(|p| Some((p.id, p.name()?.to_owned())))
+                .collect::<Vec<_>>();
+
+            let exact = api::crossing::node_exact(graph_node);
+
+            (
+                gl.port,
+                gl.direction,
+                exact.filter(|exact| *exact == gl.rule),
+                wired,
+                names,
+            )
+        };
+
+        for &(channel, ext) in toggle {
+            if let Some(at) = wired.iter().position(|w| *w == (channel, ext)) {
+                wired.remove(at);
+            } else if names.iter().any(|(id, _)| *id == ext) {
+                wired.push((channel, ext));
+            }
+        }
+
+        if wired.is_empty() && exact.is_none() {
+            return;
+        }
+
+        let node_rule = self
+            .graph_nodes()
+            .borrow()
+            .get(&node)
+            .and_then(api::crossing::node_exact);
+
+        for (channel, ext) in wired {
+            let (Some((_, name)), Some(node_rule)) =
+                (names.iter().find(|(id, _)| *id == ext), node_rule.clone())
+            else {
+                continue;
+            };
+
+            let Some(at) = self.name_one() else {
+                return;
+            };
+
+            self.put_graph_link(
+                GraphLinkId::new(at),
+                GraphLink {
+                    port,
+                    target: api::LinkTarget::Port { channel },
+                    direction,
+                    rule: Rule::all([node_rule, Rule::equals("port.name", name.as_str())]),
+                    enabled: true,
+                    failed: false,
+                    seen: 0,
+                },
+            );
+        }
+
+        if exact.is_some() {
+            self.graph_links().borrow_mut().remove(&id);
+        }
+
+        self.graph_changed();
     }
 
     /// Store what is known of one link, keeping when it was first heard of
@@ -8520,7 +8693,8 @@ mod tests {
 
         let link = |rule: Rule| super::GraphLink {
             port: PortId::new(1),
-            channel: 0,
+            target: api::LinkTarget::Port { channel: 0 },
+            direction: api::Direction::Input,
             rule,
             enabled: true,
             failed: false,

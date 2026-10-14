@@ -1782,8 +1782,8 @@ impl Component for App {
                     api::StateEvent::GraphLinkUpdated(api::GraphLinkUpdatedEvent {
                         id,
                         port,
-                        channel,
-                        direction: _,
+                        target,
+                        direction,
                         rule,
                         enabled,
                         failed,
@@ -1792,7 +1792,8 @@ impl Component for App {
                             id,
                             crate::state::GraphLink {
                                 port,
-                                channel,
+                                target,
+                                direction,
                                 rule,
                                 enabled,
                                 failed,

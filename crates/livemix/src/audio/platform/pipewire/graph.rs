@@ -8,7 +8,6 @@ use client::{ClientNodeId, Direction, GlobalId, GraphLinkObjectId, Stream};
 use protocol::Properties;
 
 use crate::SharedClient;
-use crate::audio::control;
 
 use super::Bridge;
 
@@ -16,7 +15,7 @@ use super::Bridge;
 #[derive(Clone)]
 pub(super) struct DesiredLink {
     pub(super) port: ApiPortId,
-    pub(super) channel: u32,
+    pub(super) target: api::LinkTarget,
     pub(super) direction: api::Direction,
     pub(super) rule: api::Rule,
     pub(super) enabled: bool,
@@ -27,6 +26,18 @@ pub(super) enum Endpoint {
     At(GlobalId, GlobalId),
     Absent,
     Pending,
+}
+
+/// One wire of a rule: the strip channel, and the port out in the graph.
+pub(super) type WireKey = (u32, GlobalId);
+
+/// One wire a rule wants made: the strip channel, and the node and port out in
+/// the graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct WantedWire {
+    pub(super) channel: u32,
+    pub(super) node: GlobalId,
+    pub(super) port: GlobalId,
 }
 
 /// A graph link this backend has created (or is waiting to bind).
@@ -41,8 +52,8 @@ pub(super) struct LiveLink {
 #[derive(Default)]
 pub(super) struct GraphLinkReconciler {
     pub(super) desired: HashMap<GraphLinkId, DesiredLink>,
-    pub(super) created: HashMap<GraphLinkId, HashMap<GlobalId, LiveLink>>,
-    pub(super) by_object: HashMap<GraphLinkObjectId, (GraphLinkId, GlobalId)>,
+    pub(super) created: HashMap<GraphLinkId, HashMap<WireKey, LiveLink>>,
+    pub(super) by_object: HashMap<GraphLinkObjectId, (GraphLinkId, WireKey)>,
     pub(super) nodes_seen: BTreeMap<api::GlobalId, api::GraphNode>,
     pub(super) ports_seen: BTreeMap<api::GlobalId, api::GraphPort>,
     pub(super) dirty: bool,
@@ -59,12 +70,12 @@ impl Bridge {
         object: GraphLinkObjectId,
         id: GlobalId,
     ) {
-        if let Some(&(glid, ext_port)) = self.graph.by_object.get(&object)
+        if let Some(&(glid, key)) = self.graph.by_object.get(&object)
             && let Some(live) = self
                 .graph
                 .created
                 .get_mut(&glid)
-                .and_then(|m| m.get_mut(&ext_port))
+                .and_then(|m| m.get_mut(&key))
         {
             live.global = Some(id);
             self.graph.dirty = true;
@@ -75,9 +86,9 @@ impl Bridge {
     /// Record that a link we created has gone, so it is made again as soon as
     /// both of its ends are there to name.
     pub(super) fn note_graph_link_removed(&mut self, object: GraphLinkObjectId) {
-        if let Some((glid, ext_port)) = self.graph.by_object.remove(&object) {
+        if let Some((glid, key)) = self.graph.by_object.remove(&object) {
             if let Some(m) = self.graph.created.get_mut(&glid) {
-                m.remove(&ext_port);
+                m.remove(&key);
             }
 
             self.graph.dirty = true;
@@ -116,12 +127,12 @@ impl Bridge {
         object: GraphLinkObjectId,
         error: &str,
     ) {
-        let Some((glid, ext_port)) = self.graph.by_object.remove(&object) else {
+        let Some((glid, key)) = self.graph.by_object.remove(&object) else {
             return;
         };
 
         if let Some(m) = self.graph.created.get_mut(&glid) {
-            m.remove(&ext_port);
+            m.remove(&key);
         }
 
         if self.graph.created.get(&glid).is_some_and(HashMap::is_empty) {
@@ -131,7 +142,7 @@ impl Bridge {
         if client.shared().set_graph_link_failed(glid, true) {
             tracing::warn!(
                 ?glid,
-                ?ext_port,
+                ?key,
                 error,
                 "The daemon refused a link a rule asked for; it will be asked for \
                  again when the graph next moves"
@@ -170,21 +181,49 @@ impl Bridge {
         Ok(())
     }
 
-    /// Every graph port a rule currently matches, as `(node, port)` globals.
-    pub(super) fn matching_ports(
-        &self,
-        rule: &api::Rule,
-        direction: api::Direction,
-    ) -> Vec<(GlobalId, GlobalId)> {
-        control::matching_ports(
+    /// **Every wire each rule wants**, resolved over the graph as last seen:
+    /// port rules onto their channel, device rules spread over their strip's
+    /// audio, a device a port rule has taken over left to it, and a wire two
+    /// rules name made once, by the first.
+    pub(super) fn wanted_wires(&self) -> HashMap<GraphLinkId, Vec<WantedWire>> {
+        let mut desired = self
+            .graph
+            .desired
+            .iter()
+            .map(|(&id, want)| api::crossing::Link {
+                id,
+                port: want.port,
+                target: want.target,
+                direction: want.direction,
+                rule: &want.rule,
+                enabled: want.enabled,
+            })
+            .collect::<Vec<_>>();
+
+        desired.sort_by_key(|link| link.id);
+
+        let width = |port: ApiPortId| {
+            self.to_port
+                .get(&port)
+                .map_or(0, |mapping| mapping.audio_channels)
+        };
+
+        let mut out = HashMap::<GraphLinkId, Vec<WantedWire>>::new();
+
+        for wire in api::crossing::wires(
+            &desired,
+            &width,
             &self.graph.nodes_seen,
             &self.graph.ports_seen,
-            rule,
-            direction,
-        )
-        .into_iter()
-        .map(|(node, port)| (GlobalId::new(node.get()), GlobalId::new(port.get())))
-        .collect()
+        ) {
+            out.entry(wire.link).or_default().push(WantedWire {
+                channel: wire.channel,
+                node: GlobalId::new(wire.node.get()),
+                port: GlobalId::new(wire.ext.get()),
+            });
+        }
+
+        out
     }
 
     /// Every strip channel that has a port out in the graph, by the global id of
@@ -317,36 +356,29 @@ impl Bridge {
         node_id: ClientNodeId,
         stream: &mut Stream,
     ) -> Result<()> {
+        let mut wanted = self.wanted_wires();
         let wants = self
             .graph
             .desired
             .iter()
-            .map(|(&id, want)| (id, want.clone()))
+            .map(|(&id, want)| (id, want.port, want.direction))
             .collect::<Vec<_>>();
 
         let mut pending = false;
 
-        for (glid, want) in wants {
-            let own = match want.enabled {
-                true => self.strip_endpoint(want.port, want.channel as usize, node_id, stream),
-                false => Endpoint::Absent,
-            };
+        'links: for (glid, port, direction) in wants {
+            let mut targets = Vec::new();
 
-            if let Endpoint::Pending = own {
-                pending = true;
-                continue;
+            for wire in wanted.remove(&glid).unwrap_or_default() {
+                match self.strip_endpoint(port, wire.channel as usize, node_id, stream) {
+                    Endpoint::At(node, own) => targets.push((wire, node, own)),
+                    Endpoint::Absent => {}
+                    Endpoint::Pending => {
+                        pending = true;
+                        continue 'links;
+                    }
+                }
             }
-
-            let own = match own {
-                Endpoint::At(node, port) => Some((node, port)),
-                _ => None,
-            };
-
-            let matches = if own.is_some() {
-                self.matching_ports(&want.rule, want.direction)
-            } else {
-                Vec::new()
-            };
 
             let existing = self
                 .graph
@@ -355,62 +387,59 @@ impl Bridge {
                 .map(|m| m.keys().copied().collect::<Vec<_>>())
                 .unwrap_or_default();
 
-            for ext_port in existing {
-                if matches.iter().any(|(_, port)| *port == ext_port) {
+            for key in existing {
+                if targets
+                    .iter()
+                    .any(|(wire, _, _)| (wire.channel, wire.port) == key)
+                {
                     continue;
                 }
 
                 if let Some(m) = self.graph.created.get_mut(&glid)
-                    && let Some(live) = m.remove(&ext_port)
+                    && let Some(live) = m.remove(&key)
                 {
                     self.graph.by_object.remove(&live.object);
                     stream.destroy_graph_link(live.object)?;
                 }
             }
 
-            if let Some((our_node_global, own_port_global)) = own {
-                for (ext_node_global, ext_port_global) in matches {
-                    for id in self.foreign_links_joining(stream, own_port_global, ext_port_global) {
-                        tracing::debug!(?glid, ?id, "Taking down a foreign link a rule now covers");
+            for (wire, our_node_global, own_port_global) in targets {
+                for id in self.foreign_links_joining(stream, own_port_global, wire.port) {
+                    tracing::debug!(?glid, ?id, "Taking down a foreign link a rule now covers");
 
-                        stream.destroy_graph_connection(id)?;
-                    }
-
-                    let already = self
-                        .graph
-                        .created
-                        .get(&glid)
-                        .is_some_and(|m| m.contains_key(&ext_port_global));
-
-                    if already {
-                        continue;
-                    }
-
-                    let (out_node, out_port, in_node, in_port) = match want.direction {
-                        api::Direction::Output => (
-                            our_node_global,
-                            own_port_global,
-                            ext_node_global,
-                            ext_port_global,
-                        ),
-                        api::Direction::Input => (
-                            ext_node_global,
-                            ext_port_global,
-                            our_node_global,
-                            own_port_global,
-                        ),
-                    };
-
-                    let object = stream.create_graph_link(out_node, out_port, in_node, in_port)?;
-                    self.graph.created.entry(glid).or_default().insert(
-                        ext_port_global,
-                        LiveLink {
-                            object,
-                            global: None,
-                        },
-                    );
-                    self.graph.by_object.insert(object, (glid, ext_port_global));
+                    stream.destroy_graph_connection(id)?;
                 }
+
+                let key = (wire.channel, wire.port);
+
+                let already = self
+                    .graph
+                    .created
+                    .get(&glid)
+                    .is_some_and(|m| m.contains_key(&key));
+
+                if already {
+                    continue;
+                }
+
+                let (out_node, out_port, in_node, in_port) = match direction {
+                    api::Direction::Output => {
+                        (our_node_global, own_port_global, wire.node, wire.port)
+                    }
+                    api::Direction::Input => {
+                        (wire.node, wire.port, our_node_global, own_port_global)
+                    }
+                };
+
+                let object = stream.create_graph_link(out_node, out_port, in_node, in_port)?;
+                self.graph.created.entry(glid).or_default().insert(
+                    key,
+                    LiveLink {
+                        object,
+                        global: None,
+                    },
+                );
+                self.graph.by_object.insert(object, (glid, key));
             }
 
             if self.graph.created.get(&glid).is_some_and(HashMap::is_empty) {
@@ -561,7 +590,7 @@ mod tests {
             id,
             crate::shared::GraphLink {
                 port,
-                channel: 0,
+                target: api::LinkTarget::Port { channel: 0 },
                 direction: api::Direction::Input,
                 rule: api::Rule::always(),
                 enabled: true,
@@ -570,6 +599,159 @@ mod tests {
         );
 
         shared.notify_client()
+    }
+
+    const STRIP: ApiPortId = ApiPortId::new(5);
+
+    /// A bridge seeing one stereo interface (`FL`, `FR`) and one mono mic, with
+    /// one input strip of `width` audio channels.
+    fn seeing(width: usize) -> Bridge {
+        let mut bridge = bridge();
+
+        let devices: [(&str, &[(&str, &str)]); 2] = [
+            ("interface", &[("capture_FR", "FR"), ("capture_FL", "FL")]),
+            ("mic", &[("capture_MONO", "MONO")]),
+        ];
+        let mut next = 1;
+
+        for (name, ports) in devices {
+            let node = api::GlobalId::new(next);
+            next += 1;
+            bridge.graph.nodes_seen.insert(
+                node,
+                api::GraphNode {
+                    id: node,
+                    props: [("node.name", name)].into_iter().collect(),
+                },
+            );
+
+            for (port, position) in ports {
+                let id = api::GlobalId::new(next);
+                next += 1;
+                bridge.graph.ports_seen.insert(
+                    id,
+                    api::GraphPort {
+                        id,
+                        node,
+                        direction: api::Direction::Output,
+                        props: [
+                            ("port.name", *port),
+                            ("audio.channel", *position),
+                            ("format.dsp", "32 bit float mono audio"),
+                        ]
+                        .into_iter()
+                        .collect(),
+                    },
+                );
+            }
+        }
+
+        widen(&mut bridge, width);
+        bridge
+    }
+
+    fn widen(bridge: &mut Bridge, width: usize) {
+        bridge.to_port.insert(
+            STRIP,
+            super::super::bridge::PortMapping {
+                direction: Direction::Input,
+                channels: (0..width as u32).map(client::PortId::new).collect(),
+                audio_channels: width,
+                device: None,
+                slot: 0,
+            },
+        );
+    }
+
+    fn desire(bridge: &mut Bridge, id: u64, target: api::LinkTarget, rule: &str) {
+        bridge.graph.desired.insert(
+            GraphLinkId::new(id),
+            DesiredLink {
+                port: STRIP,
+                target,
+                direction: api::Direction::Input,
+                rule: api::Rule::parse(rule).expect("a rule"),
+                enabled: true,
+            },
+        );
+    }
+
+    const AUTO: api::LinkTarget = api::LinkTarget::Node {
+        layout: api::Layout::Auto,
+    };
+
+    /// `(strip channel, port name)` for every wire one rule wants.
+    fn wired(bridge: &Bridge, id: u64) -> Vec<(u32, String)> {
+        let mut out = bridge
+            .wanted_wires()
+            .remove(&GraphLinkId::new(id))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|wire| {
+                let port = &bridge.graph.ports_seen[&api::GlobalId::new(wire.port.get())];
+                (wire.channel, port.label())
+            })
+            .collect::<Vec<_>>();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_device_rule_links_each_channel_once() {
+        let mut bridge = seeing(2);
+        desire(&mut bridge, 1, AUTO, "node.name = \"interface\"");
+        desire(&mut bridge, 2, AUTO, "node.name ~ \"inter\"");
+
+        assert_eq!(
+            wired(&bridge, 1),
+            [(0, "capture_FL".to_owned()), (1, "capture_FR".to_owned())]
+        );
+        assert!(wired(&bridge, 2).is_empty(), "the same wires, made once");
+    }
+
+    #[test]
+    fn a_mono_device_is_linked_to_both_strip_channels() {
+        let mut bridge = seeing(2);
+        desire(&mut bridge, 1, AUTO, "node.name = \"mic\"");
+
+        assert_eq!(
+            wired(&bridge, 1),
+            [
+                (0, "capture_MONO".to_owned()),
+                (1, "capture_MONO".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_width_change_rewires_a_device_rule() {
+        let mut bridge = seeing(2);
+        desire(&mut bridge, 1, AUTO, "node.name = \"interface\"");
+        assert_eq!(wired(&bridge, 1).len(), 2);
+
+        widen(&mut bridge, 1);
+        assert_eq!(
+            wired(&bridge, 1),
+            [(0, "capture_FL".to_owned()), (0, "capture_FR".to_owned())]
+        );
+
+        widen(&mut bridge, 0);
+        assert!(wired(&bridge, 1).is_empty());
+    }
+
+    #[test]
+    fn a_port_rule_takes_down_the_device_rules_links() {
+        let mut bridge = seeing(2);
+        desire(&mut bridge, 1, AUTO, "node.name = \"interface\"");
+        desire(
+            &mut bridge,
+            2,
+            api::LinkTarget::Port { channel: 0 },
+            "port.name = \"capture_FR\"",
+        );
+
+        assert!(wired(&bridge, 1).is_empty());
+        assert_eq!(wired(&bridge, 2), [(0, "capture_FR".to_owned())]);
     }
 
     /// **A link livemix made is livemix's to keep.**
@@ -582,20 +764,20 @@ mod tests {
         let object = GraphLinkObjectId::new(1);
 
         bridge.graph.created.entry(rule).or_default().insert(
-            ext,
+            (0, ext),
             LiveLink {
                 object,
                 global: Some(GlobalId::new(64)),
             },
         );
 
-        bridge.graph.by_object.insert(object, (rule, ext));
+        bridge.graph.by_object.insert(object, (rule, (0, ext)));
 
         bridge.note_graph_link_removed(object);
 
         assert!(
             !bridge.graph.created.contains_key(&rule)
-                || !bridge.graph.created[&rule].contains_key(&ext),
+                || !bridge.graph.created[&rule].contains_key(&(0, ext)),
             "a rule's link is forgotten so it can be asked for again"
         );
 
@@ -658,14 +840,14 @@ mod tests {
         let client = shared_client_with_link(rule, port);
 
         bridge.graph.created.entry(rule).or_default().insert(
-            ext,
+            (0, ext),
             LiveLink {
                 object,
                 global: None,
             },
         );
 
-        bridge.graph.by_object.insert(object, (rule, ext));
+        bridge.graph.by_object.insert(object, (rule, (0, ext)));
 
         bridge.note_graph_link_failed(&client, object, "unknown resource");
 
@@ -706,14 +888,14 @@ mod tests {
         client.shared().set_graph_link_failed(rule, true);
 
         bridge.graph.created.entry(rule).or_default().insert(
-            ext,
+            (0, ext),
             LiveLink {
                 object,
                 global: None,
             },
         );
 
-        bridge.graph.by_object.insert(object, (rule, ext));
+        bridge.graph.by_object.insert(object, (rule, (0, ext)));
 
         bridge.note_graph_link_created(&client, object, GlobalId::new(64));
 

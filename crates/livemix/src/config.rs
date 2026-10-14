@@ -1259,7 +1259,7 @@ impl Snippet {
 pub(crate) struct GraphLink {
     pub(crate) id: GraphLinkId,
     pub(crate) port: PortId,
-    pub(crate) channel: u32,
+    pub(crate) target: api::LinkTarget,
     pub(crate) direction: Direction,
     pub(crate) rule: Rule,
     pub(crate) enabled: bool,
@@ -1270,7 +1270,7 @@ impl GraphLink {
     pub(crate) fn to_shared(&self) -> shared::GraphLink {
         shared::GraphLink {
             port: self.port,
-            channel: self.channel,
+            target: self.target,
             direction: self.direction,
             rule: self.rule.clone(),
             enabled: self.enabled,

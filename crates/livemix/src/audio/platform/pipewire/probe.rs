@@ -191,7 +191,7 @@ fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
         api::GraphLinkId::random(),
         crate::shared::GraphLink {
             port: device,
-            channel: 0,
+            target: api::LinkTarget::Port { channel: 0 },
             direction: api::Direction::Input,
             rule: api::Rule::parse(
                 "node.name = \"Midi-Bridge\" and port.alias = \"Midi Through:Midi Through Port-0\"",

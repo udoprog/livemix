@@ -1261,8 +1261,21 @@ impl<'a> SharedState<'a> {
         out
     }
 
-    /// Add a persistent link between a livemix port and an external port.
+    /// Add a port rule wiring one channel of a livemix port to whatever the
+    /// rule names out in the graph.
     pub(crate) fn add_graph_link(&self, port: PortId, channel: u32, rule: Rule) {
+        self.add_graph_link_target(port, api::LinkTarget::Port { channel }, rule);
+    }
+
+    /// Add a persistent link between a livemix port and what a rule names out
+    /// in the graph: a port rule on one channel, or a device rule over the
+    /// strip's audio.
+    pub(crate) fn add_graph_link_target(
+        &self,
+        port: PortId,
+        target: api::LinkTarget,
+        rule: Rule,
+    ) -> Option<GraphLinkId> {
         let id = GraphLinkId::random();
         {
             let ports = self.inner.ports.lock();
@@ -1272,23 +1285,33 @@ impl<'a> SharedState<'a> {
                     ?port,
                     "Asked for a persistent link on a port that does not exist"
                 );
-                return;
+                return None;
             };
 
-            if channel as usize >= p.kind.channels() + usize::from(p.midi_enabled) {
-                tracing::warn!(
-                    ?port,
-                    channel,
-                    "Asked for a persistent link on a channel the port does not have"
-                );
-                return;
+            match target {
+                api::LinkTarget::Port { channel } => {
+                    if channel as usize >= p.kind.channels() + usize::from(p.midi_enabled) {
+                        tracing::warn!(
+                            ?port,
+                            channel,
+                            "Asked for a persistent link on a channel the port does not have"
+                        );
+                        return None;
+                    }
+                }
+                api::LinkTarget::Node { .. } => {
+                    if p.kind.channels() == 0 {
+                        tracing::warn!(?port, "Asked for a device rule on a strip without audio");
+                        return None;
+                    }
+                }
             }
 
             self.inner.graph_links.lock().insert(
                 id,
                 GraphLink {
                     port,
-                    channel,
+                    target,
                     direction: p.direction,
                     rule,
                     enabled: true,
@@ -1298,6 +1321,173 @@ impl<'a> SharedState<'a> {
         }
 
         self.notify_created(ClientEvent::GraphLinkUpdated(port, id));
+        Some(id)
+    }
+
+    /// Change how a device rule spreads its devices over its strip.
+    pub(crate) fn set_graph_link_layout(&self, id: GraphLinkId, layout: api::Layout) {
+        let moved = {
+            let mut graph_links = self.inner.graph_links.lock();
+
+            let Some(gl) = graph_links.get_mut(&id) else {
+                return;
+            };
+
+            let api::LinkTarget::Node { layout: current } = &mut gl.target else {
+                tracing::warn!(?id, "Asked to lay out a port rule");
+                return;
+            };
+
+            (*current != layout).then(|| {
+                *current = layout;
+                gl.port
+            })
+        };
+
+        if let Some(port) = moved {
+            self.notify(ClientEvent::GraphLinkUpdated(port, id));
+        }
+    }
+
+    /// **Turn what a device rule wires for one device into port rules**,
+    /// toggling the `(strip channel, device port)` wires named on the way.
+    /// The port rules take the device over on this strip; the device rule is
+    /// removed where it named this device and nothing else, and otherwise
+    /// stays for the devices it still reaches. Refused where the device is not
+    /// there, or where a wider rule would be left with nothing written.
+    pub(crate) fn remap_graph_link(
+        &self,
+        id: GraphLinkId,
+        node: GlobalId,
+        toggle: &[(u32, GlobalId)],
+    ) {
+        let (graph_node, node_ports) = {
+            let graph_ports = self.inner.graph_ports.lock();
+            let graph_nodes = self.inner.graph_nodes.lock();
+
+            let Some(graph_node) = graph_nodes.get(&node).cloned() else {
+                tracing::warn!(
+                    ?id,
+                    ?node,
+                    "Asked to remap a rule onto a device that is not there"
+                );
+                return;
+            };
+
+            let node_ports = graph_ports
+                .values()
+                .filter(|p| p.node == node)
+                .cloned()
+                .collect::<Vec<_>>();
+
+            (graph_node, node_ports)
+        };
+
+        let Some(node_name) = graph_node.name().map(str::to_owned) else {
+            return;
+        };
+
+        let node_ports = node_ports.iter().collect::<Vec<_>>();
+
+        let (port, written, removed) = {
+            let ports = self.inner.ports.lock();
+            let mut graph_links = self.inner.graph_links.lock();
+
+            let Some(gl) = graph_links.get(&id) else {
+                return;
+            };
+
+            let api::LinkTarget::Node { .. } = gl.target else {
+                tracing::warn!(?id, "Asked to remap a port rule");
+                return;
+            };
+
+            let port = gl.port;
+            let direction = gl.direction;
+            let exact = gl.rule == Rule::equals("node.name", node_name.as_str());
+
+            let Some(width) = ports.get(&port).map(|p| p.kind.channels()) else {
+                return;
+            };
+
+            let mut ordered = graph_links.iter().collect::<Vec<_>>();
+            ordered.sort_by_key(|(id, _)| **id);
+            let links = ordered
+                .iter()
+                .map(|(id, gl)| gl.crossing(**id))
+                .collect::<Vec<_>>();
+
+            let mut wired =
+                api::crossing::device_wires(&links, port, width, &graph_node, &node_ports)
+                    .into_iter()
+                    .filter(|wire| wire.link == id)
+                    .map(|wire| (wire.channel, wire.ext))
+                    .collect::<Vec<_>>();
+
+            let facing = api::crossing::device_channels(&node_ports, direction);
+
+            for &(channel, ext) in toggle {
+                if channel as usize >= width || !facing.iter().any(|p| p.id == ext) {
+                    continue;
+                }
+
+                if let Some(at) = wired.iter().position(|w| *w == (channel, ext)) {
+                    wired.remove(at);
+                } else {
+                    wired.push((channel, ext));
+                }
+            }
+
+            if wired.is_empty() && !exact {
+                tracing::warn!(
+                    ?id,
+                    ?node,
+                    "Refused a remap that would leave nothing written"
+                );
+                return;
+            }
+
+            let mut written = Vec::new();
+
+            for (channel, ext) in wired {
+                let Some(name) = facing.iter().find(|p| p.id == ext).and_then(|p| p.name()) else {
+                    continue;
+                };
+
+                let new = GraphLinkId::random();
+                graph_links.insert(
+                    new,
+                    GraphLink {
+                        port,
+                        target: api::LinkTarget::Port { channel },
+                        direction,
+                        rule: Rule::all([
+                            Rule::equals("node.name", node_name.as_str()),
+                            Rule::equals("port.name", name),
+                        ]),
+                        enabled: true,
+                        failed: false,
+                    },
+                );
+                written.push(new);
+            }
+
+            let removed = exact && graph_links.remove(&id).is_some();
+
+            if removed {
+                self.discard_unrouted_virtual_inject(&ports, &graph_links);
+            }
+
+            (port, written, removed)
+        };
+
+        for new in written {
+            self.notify_created(ClientEvent::GraphLinkUpdated(port, new));
+        }
+
+        if removed {
+            self.notify(ClientEvent::GraphLinkRemoved(port, id));
+        }
     }
 
     /// Remove a persistent graph link.
@@ -2034,7 +2224,7 @@ fn set_layout(current: &mut Option<Value>, value: &Value) -> bool {
 #[derive(Debug, Clone)]
 pub(crate) struct GraphLink {
     pub(crate) port: PortId,
-    pub(crate) channel: u32,
+    pub(crate) target: api::LinkTarget,
     pub(crate) direction: Direction,
     pub(crate) rule: Rule,
     pub(crate) enabled: bool,
@@ -2042,6 +2232,26 @@ pub(crate) struct GraphLink {
     /// Cleared once the link binds; retried automatically whenever the graph
     /// moves.
     pub(crate) failed: bool,
+}
+
+impl GraphLink {
+    /// This link, as the matrix and the resolver read it.
+    pub(crate) fn crossing(&self, id: GraphLinkId) -> api::crossing::Link<'_> {
+        api::crossing::Link {
+            id,
+            port: self.port,
+            target: self.target,
+            direction: self.direction,
+            rule: &self.rule,
+            enabled: self.enabled,
+        }
+    }
+
+    /// The strip channel a port rule is wired to; a device rule has none.
+    #[inline]
+    pub(crate) fn channel(&self) -> Option<u32> {
+        self.target.channel()
+    }
 }
 
 /// What the driver says about its clock, as the backend last reported it.
@@ -2702,7 +2912,7 @@ mod tests {
             let mut channels = links
                 .values()
                 .filter(|gl| gl.port == port_id)
-                .map(|gl| gl.channel)
+                .filter_map(|gl| gl.channel())
                 .collect::<Vec<_>>();
             channels.sort_unstable();
             channels
@@ -2723,6 +2933,136 @@ mod tests {
             [0],
             "a removed rule is not restored by widening"
         );
+    }
+
+    /// A desk with one stereo input strip, seeing a stereo interface and a
+    /// mono mic out in the graph.
+    fn device_desk() -> (super::Shared, PortId) {
+        let config = crate::config::Config::new();
+        let shared =
+            super::Shared::from_config(&config, std::sync::Arc::new(crate::storage::Memory::new()))
+                .unwrap();
+        let state = shared.shared();
+        let port = state.add_port(api::Direction::Input, api::Kind::Stereo, false);
+
+        let mut next = 100;
+
+        for (name, ports) in [
+            (
+                "interface",
+                &[("capture_FL", "FL"), ("capture_FR", "FR")][..],
+            ),
+            ("mic", &[("capture_MONO", "MONO")][..]),
+        ] {
+            let node = api::GlobalId::new(next);
+            next += 1;
+            state.upsert_graph_node(api::GraphNode {
+                id: node,
+                props: [("node.name", name)].into_iter().collect(),
+            });
+
+            for (port, position) in ports {
+                let id = api::GlobalId::new(next);
+                next += 1;
+                state.upsert_graph_port(api::GraphPort {
+                    id,
+                    node,
+                    direction: api::Direction::Output,
+                    props: [
+                        ("port.name", *port),
+                        ("audio.channel", *position),
+                        ("format.dsp", "32 bit float mono audio"),
+                    ]
+                    .into_iter()
+                    .collect(),
+                });
+            }
+        }
+
+        (shared, port)
+    }
+
+    const AUTO: api::LinkTarget = api::LinkTarget::Node {
+        layout: api::Layout::Auto,
+    };
+
+    /// Every port rule on the desk, as `(channel, rule)` in channel order.
+    fn port_rules(state: &super::SharedState) -> Vec<(u32, String)> {
+        let mut out = state
+            .graph_links()
+            .lock()
+            .values()
+            .filter_map(|gl| Some((gl.channel()?, gl.rule.to_string())))
+            .collect::<Vec<_>>();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn remap_replaces_an_exact_device_rule_with_its_port_rules() {
+        let (shared, port) = device_desk();
+        let state = shared.shared();
+        let id = state
+            .add_graph_link_target(port, AUTO, api::Rule::equals("node.name", "interface"))
+            .unwrap();
+
+        state.remap_graph_link(id, api::GlobalId::new(100), &[(1, api::GlobalId::new(102))]);
+
+        assert!(!state.graph_links().lock().contains_key(&id));
+        assert_eq!(
+            port_rules(&state),
+            [(
+                0,
+                api::Rule::all([
+                    api::Rule::equals("node.name", "interface"),
+                    api::Rule::equals("port.name", "capture_FL"),
+                ])
+                .to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn remap_keeps_a_broad_device_rule_for_other_devices() {
+        let (shared, port) = device_desk();
+        let state = shared.shared();
+        let id = state
+            .add_graph_link_target(port, AUTO, api::Rule::set("node.name"))
+            .unwrap();
+
+        state.remap_graph_link(id, api::GlobalId::new(100), &[]);
+
+        assert!(state.graph_links().lock().contains_key(&id));
+        assert_eq!(port_rules(&state).len(), 2);
+
+        let before = state.graph_links().lock().len();
+        state.remap_graph_link(
+            id,
+            api::GlobalId::new(103),
+            &[(0, api::GlobalId::new(104)), (1, api::GlobalId::new(104))],
+        );
+        assert_eq!(
+            state.graph_links().lock().len(),
+            before,
+            "nothing left written under a broad rule is refused"
+        );
+
+        state.remap_graph_link(id, api::GlobalId::new(999), &[]);
+        assert_eq!(state.graph_links().lock().len(), before, "an absent device");
+    }
+
+    #[test]
+    fn a_device_rule_needs_an_audio_channel() {
+        let (shared, _) = device_desk();
+        let state = shared.shared();
+        let none = state.add_port(api::Direction::Input, api::Kind::None, true);
+
+        assert!(
+            state
+                .add_graph_link_target(none, AUTO, api::Rule::always())
+                .is_none()
+        );
+        assert!(state.graph_links().lock().is_empty());
     }
 
     /// **A strip going away detaches its lanes rather than taking them with

@@ -57,12 +57,14 @@ pub(crate) fn entries(
                     continue;
                 }
 
-                if let Some(value) = api::value_of(&api::GraphLinkConfig {
-                    channel: link.channel,
+                if let Some(value) = (api::GraphLinkConfig {
+                    target: link.target,
                     direction: link.direction,
                     rule: link.rule.clone(),
                     enabled: link.enabled,
-                }) {
+                })
+                .encode()
+                {
                     push(&mut out, api::graph_link_key(link_id), value);
                 }
             }

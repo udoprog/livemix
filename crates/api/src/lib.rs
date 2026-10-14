@@ -88,6 +88,9 @@ pub mod fader;
 pub mod crossing;
 pub use self::crossing::Endpoints;
 
+mod graph_link;
+pub use self::graph_link::{GraphLinkConfig, Layout, LinkTarget};
+
 mod control;
 pub use self::control::{
     ControlAddress, ControlStrip, GlobalControl, ParseControlError, PluginControl, RouteAddress,
@@ -148,7 +151,7 @@ pub use self::peer::Peer;
 /// representation. This is deliberately independent from musli-web's envelope
 /// version: that version protects the envelope, while this one protects the
 /// livemix API carried inside it.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// The first message a livemix server sends after websocket negotiation.
 ///
@@ -412,6 +415,18 @@ api::define! {
     pub type SetGraphLinkEnabled;
     impl Endpoint for SetGraphLinkEnabled {
         impl Request for SetGraphLinkEnabledRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SetGraphLinkLayout;
+    impl Endpoint for SetGraphLinkLayout {
+        impl Request for SetGraphLinkLayoutRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type RemapGraphLink;
+    impl Endpoint for RemapGraphLink {
+        impl Request for RemapGraphLinkRequest;
         type Response<'de> = Empty;
     }
 
@@ -2031,16 +2046,6 @@ impl ValueExt for Value {
     fn to_pretty_json(&self) -> Option<String> {
         musli::json::to_string_pretty(self).ok()
     }
-}
-
-/// One graph link, as the keyed row on its port holds it.
-#[derive(Debug, Clone, PartialEq, Encode, Decode)]
-#[musli(Text, name_all = "kebab-case")]
-pub struct GraphLinkConfig {
-    pub channel: u32,
-    pub direction: Direction,
-    pub rule: Rule,
-    pub enabled: bool,
 }
 
 /// Write something down as a [`Value`], so a keyed row can hold it.
@@ -4967,12 +4972,12 @@ mod tests {
         ActionRefusal, AddGraphLinkRequest, AddPortRequest, BusId, Carries, Channel, ChannelMap,
         Color, ConfigField, DEFAULT_SPECTRUM_BANDS, DcaId, Direction, FileIssue, FileOutcome,
         GraphLinkId, GraphLinkUpdatedEvent, HealthEvent, Insertion, JoinSessionResponse, Kind,
-        MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage, MixId, PEAK_BUCKET, PEAK_LEVELS,
-        PROTOCOL_VERSION, ParseRawIdError, PluginId, PortId, PortUpdatedEvent, Protocol,
-        ProtocolVersion, RawId, Realtime, RecordingHistoryAction, RecordingHistoryDetail,
-        RecordingHistoryEntry, RecordingHistoryOutcome, RecordingHistoryResponse,
-        RemoveRetiredTake, RemoveRetiredTakes, RemoveSessionResponse, RestoreRetiredTake,
-        RetiredTakeResponse, RevealRefusal, RevealResponse, Rule, SampleTarget,
+        Layout, LinkTarget, MAX_CHANNELS, MeterMessage, MidiControlKind, MidiMessage, MixId,
+        PEAK_BUCKET, PEAK_LEVELS, PROTOCOL_VERSION, ParseRawIdError, PluginId, PortId,
+        PortUpdatedEvent, Protocol, ProtocolVersion, RawId, Realtime, RecordingHistoryAction,
+        RecordingHistoryDetail, RecordingHistoryEntry, RecordingHistoryOutcome,
+        RecordingHistoryResponse, RemoveRetiredTake, RemoveRetiredTakes, RemoveSessionResponse,
+        RestoreRetiredTake, RetiredTakeResponse, RevealRefusal, RevealResponse, Rule, SampleTarget,
         SendToSessionResponse, SessionId, SessionItem, SessionRefusal, SetAutostartResponse,
         SetSessionConfigResponse, Signal, StateEvent, Style, SurfaceId, TrackActionRefusal,
         TrackActionResponse, TrackBatchResponse, TrackCapture, TrackTarget, ValueExt,
@@ -5560,7 +5565,7 @@ mod tests {
         ] {
             let request = AddGraphLinkRequest {
                 port: PortId::new(1),
-                channel: 0,
+                target: LinkTarget::Port { channel: 0 },
                 rule: rule.clone(),
             };
 
@@ -5574,7 +5579,9 @@ mod tests {
             let event = StateEvent::GraphLinkUpdated(GraphLinkUpdatedEvent {
                 id: GraphLinkId::new(1),
                 port: PortId::new(1),
-                channel: 0,
+                target: LinkTarget::Node {
+                    layout: Layout::From { channel: 1 },
+                },
                 direction: Direction::Input,
                 rule: rule.clone(),
                 enabled: true,

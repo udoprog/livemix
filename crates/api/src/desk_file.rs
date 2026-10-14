@@ -14,9 +14,9 @@ use musli::{Decode, Encode};
 
 use crate::{
     BusId, ChainHost, ChainPorts, Channel, ChannelMap, Color, ConfigKey, ControlAddress,
-    ControllerId, DcaId, DcaTarget, Direction, Insertion, Kind, MidiBindingId, MidiMode,
-    MidiProtocol, MidiRange, MixId, PluginId, PluginKey, PluginKind, PluginTap, PluginWidth,
-    Polarity, PortId, Rule, StripTemplateId, SurfaceId, Takeover, Trigger, Value,
+    ControllerId, DcaId, DcaTarget, Direction, Insertion, Kind, LinkTarget, MidiBindingId,
+    MidiMode, MidiProtocol, MidiRange, MixId, PluginId, PluginKey, PluginKind, PluginTap,
+    PluginWidth, Polarity, PortId, Rule, StripTemplateId, SurfaceId, Takeover, Trigger, Value,
 };
 
 /// What every desk file says it is, so a file of something else is refused
@@ -25,7 +25,7 @@ pub const DESK_FILE_FORMAT: &str = "livemix-desk";
 
 /// Bumped when the shape changes incompatibly. A file of a later version is
 /// refused whole rather than read in part.
-pub const DESK_FILE_VERSION: u32 = 1;
+pub const DESK_FILE_VERSION: u32 = 2;
 
 /// One part of the desk a file can hold, chosen on its own when exporting and
 /// importing.
@@ -348,14 +348,14 @@ pub struct DeskBusOutput {
     pub channels: ChannelMap,
 }
 
-/// A standing link between one channel of a strip and ports out in the graph,
-/// found by a rule.
+/// A standing link between a strip and what a rule finds out in the graph:
+/// whole devices over the strip, or ports onto one channel of it.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 #[musli(global)]
 pub struct DeskLink {
     pub port: PortId,
-    pub channel: u32,
+    pub target: LinkTarget,
     #[musli(Text, with = export_rule)]
     pub rule: Rule,
     pub enabled: bool,
@@ -626,7 +626,7 @@ mod tests {
         ] {
             let link = DeskLink {
                 port: PortId::new(1),
-                channel: 0,
+                target: LinkTarget::Port { channel: 0 },
                 rule,
                 enabled: false,
             };
@@ -636,6 +636,35 @@ mod tests {
             assert!(json.contains("\"enabled\":false"), "{json}");
             assert_eq!(musli::json::from_str::<DeskLink>(&json).unwrap(), link);
         }
+    }
+
+    #[test]
+    fn exported_links_name_their_target_in_kebab_case() {
+        let device = DeskLink {
+            port: PortId::new(1),
+            target: LinkTarget::Node {
+                layout: crate::Layout::From { channel: 2 },
+            },
+            rule: Rule::equals("node.name", "mic"),
+            enabled: true,
+        };
+        let json = musli::json::to_string(&device).unwrap();
+        assert!(
+            json.contains(r#""target":{"type":"node","layout":{"type":"from","channel":2}}"#),
+            "{json}"
+        );
+        assert_eq!(musli::json::from_str::<DeskLink>(&json).unwrap(), device);
+
+        let port = DeskLink {
+            target: LinkTarget::Port { channel: 1 },
+            ..device
+        };
+        let json = musli::json::to_string(&port).unwrap();
+        assert!(
+            json.contains(r#""target":{"type":"port","channel":1}"#),
+            "{json}"
+        );
+        assert_eq!(musli::json::from_str::<DeskLink>(&json).unwrap(), port);
     }
 
     #[test]
@@ -658,6 +687,8 @@ mod tests {
             r#"{"format": "livemix-project", "version": 1}"#,
             r#"{"format": "livemix-desk", "version": 0}"#,
             r#"{"format": "livemix-desk", "version": 1, "strips": {"ports": 3}}"#,
+            r#"{"format": "livemix-desk", "version": 1, "buses": {"buses": [], "dcas": []}}"#,
+            r#"{"format": "livemix-desk", "version": 2, "strips": {"ports": 3}}"#,
         ] {
             assert_eq!(
                 DeskFile::from_json(text),
@@ -739,7 +770,7 @@ mod tests {
     #[test]
     fn an_empty_section_is_still_held() {
         let text =
-            r#"{"format": "livemix-desk", "version": 1, "buses": {"buses": [], "dcas": []}}"#;
+            r#"{"format": "livemix-desk", "version": 2, "buses": {"buses": [], "dcas": []}}"#;
         let file = DeskFile::from_json(text).expect("reads");
 
         assert_eq!(file.sections(), vec![DeskSection::Buses]);

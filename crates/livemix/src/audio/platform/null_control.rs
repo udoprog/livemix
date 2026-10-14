@@ -183,14 +183,17 @@ impl Control {
                 let Some(mapping) = self.ports.get(&link.port) else {
                     continue;
                 };
+                let Some(channel) = link.channel() else {
+                    continue;
+                };
                 if !link.enabled
                     || link.direction != Direction::Input
                     || mapping.direction != Direction::Input
-                    || link.channel as usize != mapping.audio_channels
+                    || channel as usize != mapping.audio_channels
                 {
                     continue;
                 }
-                let Some(Some(index)) = mapping.channels.get(link.channel as usize) else {
+                let Some(Some(index)) = mapping.channels.get(channel as usize) else {
                     continue;
                 };
                 if control::matching_ports(&nodes, &ports, &link.rule, link.direction)

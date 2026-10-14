@@ -246,7 +246,7 @@ impl Component for Rules {
         let on = only.as_ref().map(|only| {
             only.iter()
                 .filter_map(|id| graph_links.get(id))
-                .map(|gl| (gl.port, gl.channel))
+                .filter_map(|gl| Some((gl.port, gl.channel()?)))
                 .collect::<BTreeSet<_>>()
         });
 
@@ -265,7 +265,7 @@ impl Component for Rules {
                 let named = graph_links
                     .values()
                     .filter(|gl| gl.port == p.id)
-                    .map(|gl| gl.channel as usize + 1)
+                    .filter_map(|gl| Some(gl.channel()? as usize + 1))
                     .max()
                     .unwrap_or(0);
 
@@ -482,7 +482,7 @@ impl Rules {
 
         let mut on_channel = graph_links
             .iter()
-            .filter(|(_, gl)| gl.port == port && gl.channel == channel)
+            .filter(|(_, gl)| gl.port == port && gl.channel() == Some(channel))
             .filter(|&(&id, _)| only.is_none_or(|only| only.contains(&id)))
             .collect::<Vec<_>>();
 
@@ -509,7 +509,7 @@ impl Rules {
         let claimed = Rc::new(
             graph_links
                 .values()
-                .filter(|gl| gl.port == port && gl.channel == channel)
+                .filter(|gl| gl.port == port && gl.channel() == Some(channel))
                 .map(|gl| gl.rule.clone())
                 .collect::<Vec<_>>(),
         );

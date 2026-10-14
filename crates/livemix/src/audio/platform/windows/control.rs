@@ -200,50 +200,55 @@ impl Control {
             }
         }
 
-        for want in links.values() {
+        let mut ordered = links.iter().collect::<Vec<_>>();
+        ordered.sort_by_key(|(id, _)| **id);
+        let wanted = ordered
+            .iter()
+            .map(|(id, gl)| gl.crossing(**id))
+            .collect::<Vec<_>>();
+
+        let width = |port: api::PortId| self.to_port.get(&port).map_or(0, |m| m.audio_channels);
+
+        for wire in api::crossing::wires(&wanted, &width, nodes, ports) {
             if self
                 .to_port
-                .get(&want.port)
-                .is_some_and(|m| (want.channel as usize) >= m.audio_channels)
+                .get(&wire.port)
+                .is_some_and(|m| (wire.channel as usize) >= m.audio_channels)
             {
                 continue;
             }
-            if !want.enabled {
-                tracing::trace!(port = ?want.port, channel = want.channel, "Rule is disabled");
-                continue;
-            }
 
-            let matched = control::matching_ports(nodes, ports, &want.rule, want.direction);
+            let Some(want) = links.get(&wire.link) else {
+                continue;
+            };
+
+            let Some(node) = nodes.get(&wire.node) else {
+                continue;
+            };
+
+            let Some(endpoint) = node.name() else {
+                continue;
+            };
+
+            let Some(channel) = ports.get(&wire.ext).and_then(channel_of) else {
+                continue;
+            };
 
             tracing::trace!(
-                port = ?want.port,
-                channel = want.channel,
+                port = ?wire.port,
+                channel = wire.channel,
                 direction = ?want.direction,
-                matched = matched.len(),
+                endpoint,
                 "Rule applied"
             );
 
-            for (node, port) in matched {
-                let Some(node) = nodes.get(&node) else {
-                    continue;
-                };
-
-                let Some(endpoint) = node.name() else {
-                    continue;
-                };
-
-                let Some(channel) = ports.get(&port).and_then(channel_of) else {
-                    continue;
-                };
-
-                bindings.push(Binding {
-                    endpoint: endpoint.to_owned(),
-                    endpoint_channel: channel,
-                    port: want.port,
-                    port_channel: want.channel as usize,
-                    direction: want.direction,
-                });
-            }
+            bindings.push(Binding {
+                endpoint: endpoint.to_owned(),
+                endpoint_channel: channel,
+                port: wire.port,
+                port_channel: wire.channel as usize,
+                direction: want.direction,
+            });
         }
 
         bindings.sort_by(|a, b| {
@@ -411,7 +416,7 @@ pub(super) mod binding_tests {
             config.graph_links.push(GraphLink {
                 id,
                 port,
-                channel,
+                target: api::LinkTarget::Port { channel },
                 direction,
                 rule: Rule::parse(rule).expect("a rule"),
                 enabled,
@@ -692,7 +697,7 @@ mod initialize_tests {
         config.graph_links.push(GraphLink {
             id: GraphLinkId::new(1),
             port,
-            channel: 0,
+            target: api::LinkTarget::Port { channel: 0 },
             direction: Direction::Input,
             rule: Rule::parse("audio.channel = \"FL\"").expect("a rule"),
             enabled: true,

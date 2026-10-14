@@ -580,6 +580,7 @@ impl SharedState<'_> {
                     .iter()
                     .any(|f| f.port == port && f.channel == channel && f.peer == id)
             },
+            &graph_ports,
             &endpoints,
             port,
             channel,
@@ -620,9 +621,11 @@ impl SharedState<'_> {
                         .iter()
                         .any(|f| f.port == port && f.channel == channel && f.peer == id)
                 },
+                &graph_ports,
                 port,
                 channel,
                 channels,
+                matches!(row, api::Endpoints::Node { .. }),
             )
         };
 
@@ -636,6 +639,18 @@ impl SharedState<'_> {
                 for (rule, channel) in writes {
                     self.add_graph_link(port, channel, rule);
                 }
+            }
+            Some(crossing::Action::AddNode(rule)) => {
+                self.add_graph_link_target(
+                    port,
+                    api::LinkTarget::Node {
+                        layout: api::Layout::Auto,
+                    },
+                    rule,
+                );
+            }
+            Some(crossing::Action::Remap { link, node, toggle }) => {
+                self.remap_graph_link(link, node, &toggle);
             }
             Some(crossing::Action::Show(_)) | None => {}
         }
@@ -823,12 +838,7 @@ fn ordered_links(
 ) -> Vec<crossing::Link<'_>> {
     let mut out = links
         .iter()
-        .map(|(&id, gl)| crossing::Link {
-            id,
-            port: gl.port,
-            channel: gl.channel,
-            rule: &gl.rule,
-        })
+        .map(|(&id, gl)| gl.crossing(id))
         .collect::<Vec<_>>();
 
     out.sort_by_key(|link| link.id);
@@ -1672,8 +1682,8 @@ mod tests {
             let links = state.graph_links().lock();
             assert_eq!(links.len(), 1);
             assert_eq!(
-                links.values().next().unwrap().channel,
-                kind.channels() as u32
+                links.values().next().unwrap().channel(),
+                Some(kind.channels() as u32)
             );
             drop(links);
 

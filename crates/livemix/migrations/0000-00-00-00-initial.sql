@@ -211,8 +211,8 @@ CREATE TABLE dca_targets (
 
 CREATE INDEX dca_targets_dca ON dca_targets (dca_id);
 
--- What one channel of one livemix port is wired to out in the graph is a keyed
--- row on that port: `graph-link[0x1f]` in `port_config`, holding a whole
+-- What one livemix port is wired to out in the graph is a keyed row on that
+-- port: `graph-link[0x1f]` in `port_config`, holding a whole versioned
 -- `api::GraphLinkConfig`. It had a table of its own, which was five columns and
 -- an index for something that belongs to exactly one port and is only ever
 -- asked for by it; the cascade that took a port's links with it is the one
@@ -221,7 +221,11 @@ CREATE INDEX dca_targets_dca ON dca_targets (dca_id);
 -- The far end is a *rule* over the properties a PipeWire port and its node
 -- publish, not a pair of names: a device that comes back under a different node
 -- is the ordinary case. The rule is a tree and stays one, because a keyed value
--- is JSON rather than a scalar.
+-- is JSON rather than a scalar. Its `target` says what the rule names: whole
+-- devices spread over the strip by a layout (`{"type":"node","layout":...}`),
+-- or ports onto one strip channel (`{"type":"port","channel":1}`). A row of
+-- another version is refused whole; a row without one, from before targets,
+-- is read once as the port rule it was.
 
 -- A plugin row is which chain it is in and what it is. Where it stands —
 -- `insertion`, `ord`, `enabled`, `output` — is keyed beside it

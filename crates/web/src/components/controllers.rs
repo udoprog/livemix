@@ -137,7 +137,7 @@ pub(crate) fn device_link_failed(global: &Global, port: PortId) -> bool {
         .graph_links()
         .borrow()
         .values()
-        .any(|gl| gl.port == port && gl.channel == channel && gl.enabled && gl.failed)
+        .any(|gl| gl.port == port && gl.channel() == Some(channel) && gl.enabled && gl.failed)
 }
 
 /// Whether an enabled link naming a controller's device currently reaches
@@ -160,7 +160,7 @@ pub(crate) fn device_link_absent(global: &Global, port: PortId) -> bool {
 
     let Some(gl) = graph_links
         .values()
-        .find(|gl| gl.port == port && gl.channel == channel && gl.enabled)
+        .find(|gl| gl.port == port && gl.channel() == Some(channel) && gl.enabled)
     else {
         return false;
     };
@@ -1278,7 +1278,8 @@ mod tests {
             GraphLinkId::new(1),
             GraphLink {
                 port,
-                channel: 0,
+                target: api::LinkTarget::Port { channel: 0 },
+                direction: api::Direction::Input,
                 rule,
                 enabled,
                 failed,

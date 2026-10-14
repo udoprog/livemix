@@ -111,7 +111,7 @@ pub async fn the_desk_round_trips_through_a_json_file(
 
     let exported: serde_json::Value = serde_json::from_slice(&std::fs::read(&saved)?)?;
     ensure!(
-        exported["format"] == "livemix-desk" && exported["version"] == 1,
+        exported["format"] == "livemix-desk" && exported["version"] == api::DESK_FILE_VERSION,
         "the file does not say what it is: {exported}"
     );
     ensure!(

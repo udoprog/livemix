@@ -476,12 +476,16 @@ impl Raw {
                 return true;
             };
 
-            let Some(config) = value.decode::<api::GraphLinkConfig>() else {
+            let Some(config) = api::GraphLinkConfig::decode(&value) else {
                 return false;
             };
 
             self.global.set_graph_link_rule(id, config.rule);
             self.global.set_graph_link_enabled(id, config.enabled);
+
+            if let Some(layout) = config.target.layout() {
+                self.global.set_graph_link_layout(id, layout);
+            }
             return true;
         }
 

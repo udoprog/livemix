@@ -16,12 +16,7 @@ use crate::state::GraphLink;
 fn links(graph_links: &BTreeMap<GraphLinkId, GraphLink>) -> Vec<crossing::Link<'_>> {
     graph_links
         .iter()
-        .map(|(&id, gl)| crossing::Link {
-            id,
-            port: gl.port,
-            channel: gl.channel,
-            rule: &gl.rule,
-        })
+        .map(|(&id, gl)| gl.crossing(id))
         .collect()
 }
 
@@ -49,9 +44,11 @@ pub(crate) fn action(
         &endpoints,
         &links(graph_links),
         &|port, channel, id| foreign.contains_key(&(port, channel, id)),
+        graph_ports,
         port,
         channel,
         channels,
+        matches!(row, Endpoints::Node { .. }),
     )
 }
 
@@ -67,8 +64,9 @@ pub(crate) fn endpoints<'a>(
 
 /// What one cell says over everything it covers: every port of the row against
 /// every channel of the column, either of which may be a whole thing that has
-/// not been opened out.
+/// not been opened out. `channels` is the strip's audio width.
 pub(crate) fn cell_over(
+    graph_ports: &BTreeMap<GlobalId, GraphPort>,
     graph_links: &BTreeMap<GraphLinkId, GraphLink>,
     foreign: &HashMap<(PortId, u32, GlobalId), GlobalId>,
     endpoints: &[Endpoint<'_>],
@@ -79,6 +77,7 @@ pub(crate) fn cell_over(
     crossing::cell_over(
         &links(graph_links),
         &|port, channel, id| foreign.contains_key(&(port, channel, id)),
+        graph_ports,
         endpoints,
         port,
         channel,

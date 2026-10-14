@@ -463,7 +463,7 @@ impl Bridge {
                             id,
                             DesiredLink {
                                 port: gl.port,
-                                channel: gl.channel,
+                                target: gl.target,
                                 direction: gl.direction,
                                 rule: gl.rule.clone(),
                                 enabled: gl.enabled,

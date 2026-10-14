@@ -553,6 +553,7 @@ fn heard_on<'a>(
         let endpoints = graph::endpoints(graphs.ports, graphs.nodes, row, port.direction);
 
         graph::cell_over(
+            graphs.ports,
             graphs.links,
             graphs.foreign,
             &endpoints,
@@ -1015,7 +1016,15 @@ pub(crate) fn route_on(global: &Global, route: api::RouteAddress) -> Option<bool
         let (channel, channels) =
             api::crossing::scope(&mut endpoints, kind, midi_enabled, channel)?;
 
-        let held = graph::cell_over(&graph_links, &foreign, &endpoints, port, channel, channels);
+        let held = graph::cell_over(
+            &graph_ports,
+            &graph_links,
+            &foreign,
+            &endpoints,
+            port,
+            channel,
+            channels,
+        );
         return Some(held.is_on());
     }
 
@@ -1072,6 +1081,18 @@ pub(crate) fn write_route(
                 for (rule, channel) in writes {
                     global.add_graph_link(port, channel, rule);
                 }
+            }
+            Action::AddNode(rule) => {
+                global.add_graph_link_target(
+                    port,
+                    api::LinkTarget::Node {
+                        layout: api::Layout::Auto,
+                    },
+                    rule,
+                );
+            }
+            Action::Remap { link, node, toggle } => {
+                global.remap_graph_link(link, node, toggle);
             }
             Action::Show(link) => return Some(link),
         }
@@ -2471,7 +2492,7 @@ impl Routing {
             Crossing::Route(cell @ Cell::Link { row, port, channel }) => {
                 let held = self.linked(graphs, ports, row, port, channel);
 
-                let checked = matches!(held, Linked::Exact(_) | Linked::ByRule(_));
+                let checked = held.is_on();
                 let by_rule = matches!(held, Linked::ByRule(_));
                 let unadopted = matches!(held, Linked::Foreign);
 
@@ -2538,6 +2559,7 @@ impl Routing {
         };
 
         graph::cell_over(
+            graphs.ports,
             graphs.links,
             graphs.foreign,
             &endpoints,
@@ -3927,7 +3949,8 @@ mod tests {
             GraphLinkId::new(1),
             GraphLink {
                 port: midi_in,
-                channel: 0,
+                target: api::LinkTarget::Port { channel: 0 },
+                direction: api::Direction::Input,
                 rule: Rule::equals("node.name", "Minilab3"),
                 enabled: true,
                 failed: false,

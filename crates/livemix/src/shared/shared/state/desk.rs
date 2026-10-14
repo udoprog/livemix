@@ -4,8 +4,8 @@ use api::{
     ControlAddress, ControlStrip, Controller, ControllerId, DeskBus, DeskBusOutput, DeskBuses,
     DeskChain, DeskController, DeskControllers, DeskDca, DeskDirectOut, DeskFile, DeskImportMode,
     DeskLayouts, DeskLink, DeskMapping, DeskMixers, DeskPlugin, DeskPort, DeskSection, DeskSend,
-    DeskSettings, DeskStrips, LAYOUT_VERSION, MIX_VERSION, MidiBindingId, MidiMapping, MixId,
-    RouteAddress, SURFACE_VERSION, StoredLayout, StoredMix, StoredSurface, StripTemplateId,
+    DeskSettings, DeskStrips, LAYOUT_VERSION, LinkTarget, MIX_VERSION, MidiBindingId, MidiMapping,
+    MixId, RouteAddress, SURFACE_VERSION, StoredLayout, StoredMix, StoredSurface, StripTemplateId,
     SurfaceId, TracksConfig,
 };
 
@@ -739,7 +739,7 @@ impl SharedState<'_> {
 
             strips.links.push(DeskLink {
                 port: link.port,
-                channel: link.channel,
+                target: link.target,
                 rule: link.rule.clone(),
                 enabled: link.enabled,
             });
@@ -751,7 +751,15 @@ impl SharedState<'_> {
         strips.direct_outs.sort_by_key(|out| (out.from, out.to));
         strips.sends.sort_by_key(|send| (send.port, send.bus));
         strips.bus_outputs.sort_by_key(|out| (out.bus, out.port));
-        strips.links.sort_by_key(|a| (a.port, a.channel));
+        strips.links.sort_by_cached_key(|a| {
+            (
+                a.port,
+                a.target
+                    .channel()
+                    .map_or(0, |channel| u64::from(channel) + 1),
+                a.rule.to_string(),
+            )
+        });
         strips
     }
 
@@ -1576,7 +1584,14 @@ impl SharedState<'_> {
                     continue;
                 };
 
-                if link.channel as usize >= port.kind.channels() + usize::from(port.midi_enabled) {
+                let fits = match link.target {
+                    LinkTarget::Port { channel } => {
+                        (channel as usize) < port.kind.channels() + usize::from(port.midi_enabled)
+                    }
+                    LinkTarget::Node { .. } => port.kind.channels() > 0,
+                };
+
+                if !fits {
                     continue;
                 }
 
@@ -1586,7 +1601,7 @@ impl SharedState<'_> {
                     id,
                     GraphLink {
                         port: port.id,
-                        channel: link.channel,
+                        target: link.target,
                         direction: port.direction,
                         rule: link.rule.clone(),
                         enabled: link.enabled,
@@ -2177,6 +2192,46 @@ mod tests {
                 "{chosen:?} did not survive a replace"
             );
         }
+    }
+
+    #[test]
+    fn an_exported_device_rule_imports_as_one() {
+        let source = desk(&Config::new());
+        let state = source.shared();
+        let port = state.add_port(Direction::Input, Kind::Stereo, false);
+        let target = api::LinkTarget::Node {
+            layout: api::Layout::From { channel: 1 },
+        };
+        state
+            .add_graph_link_target(port, target, api::Rule::equals("node.name", "interface"))
+            .unwrap();
+
+        let text = state
+            .export_desk(SESSION, &[DeskSection::Strips])
+            .to_json()
+            .unwrap();
+        assert!(
+            text.contains(r#""type": "node""#) && text.contains(r#""type": "from""#),
+            "{text}"
+        );
+
+        let file = DeskFile::from_json(&text).unwrap();
+        let target_desk = desk(&Config::new());
+        let back = target_desk.shared();
+        back.import_desk(
+            SESSION,
+            &file,
+            &[DeskSection::Strips],
+            DeskImportMode::Replace,
+            None,
+        );
+
+        let links = back.graph_links().lock();
+        let [link] = links.values().collect::<Vec<_>>()[..] else {
+            panic!("one link");
+        };
+        assert_eq!(link.target, target);
+        assert_eq!(link.rule, api::Rule::equals("node.name", "interface"));
     }
 
     /// **A feed off one of a plugin's declared outputs goes out and comes back**:

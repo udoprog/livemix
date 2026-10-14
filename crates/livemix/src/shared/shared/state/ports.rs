@@ -622,13 +622,17 @@ impl<'a> SharedState<'a> {
                     return true;
                 }
 
-                if link.channel as usize == old_width {
-                    link.channel = width as u32;
+                let api::LinkTarget::Port { channel } = &mut link.target else {
+                    return true;
+                };
+
+                if *channel as usize == old_width {
+                    *channel = width as u32;
                     moved.push(id);
                     return true;
                 }
 
-                if link.channel as usize >= width {
+                if *channel as usize >= width {
                     removed.push(id);
                     return false;
                 }
@@ -1123,7 +1127,7 @@ mod tests {
             .graph_links()
             .lock()
             .iter()
-            .find(|(_, link)| link.channel == 2)
+            .find(|(_, link)| link.channel() == Some(2))
             .unwrap()
             .0;
 
@@ -1134,14 +1138,36 @@ mod tests {
             1,
             "the removed audio channel cannot become MIDI"
         );
-        assert_eq!(state.graph_links().lock()[&midi].channel, 1);
+        assert_eq!(state.graph_links().lock()[&midi].channel(), Some(1));
 
         state.set_port_kind(id, Kind::None);
-        assert_eq!(state.graph_links().lock()[&midi].channel, 0);
+        assert_eq!(state.graph_links().lock()[&midi].channel(), Some(0));
         state.set_port_config(id, ConfigField::MidiEnabled.key(), Value::from(true));
         state.set_port_kind(id, Kind::Stereo);
-        assert_eq!(state.graph_links().lock()[&midi].channel, 2);
+        assert_eq!(state.graph_links().lock()[&midi].channel(), Some(2));
         assert!(state.ports().lock()[&id].midi_enabled);
+    }
+
+    #[test]
+    fn a_width_change_leaves_device_rules_in_place() {
+        let shared = Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let state = shared.shared();
+        let id = state.add_port(Direction::Input, Kind::Stereo, false);
+        let target = api::LinkTarget::Node {
+            layout: api::Layout::From { channel: 1 },
+        };
+        let link = state
+            .add_graph_link_target(id, target, api::Rule::equals("node.name", "mic"))
+            .unwrap();
+
+        for kind in [Kind::Mono, Kind::None, Kind::Stereo] {
+            state.set_port_kind(id, kind);
+            assert_eq!(state.graph_links().lock()[&link].target, target, "{kind:?}");
+        }
     }
 
     #[test]

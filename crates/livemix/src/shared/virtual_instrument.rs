@@ -173,7 +173,7 @@ fn has_destination(
             && ports.get(&link.port).is_some_and(|port| {
                 port.direction == Direction::Input
                     && port.midi_enabled
-                    && link.channel as usize == port.kind.channels()
+                    && link.channel() == Some(port.kind.channels() as u32)
             })
             && link.rule.is_match(&matched)
     })

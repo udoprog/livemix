@@ -1678,7 +1678,7 @@ async fn handler(
                         api::GraphLinkUpdatedEvent {
                             id,
                             port: gl.port,
-                            channel: gl.channel,
+                            target: gl.target,
                             direction: gl.direction,
                             rule: gl.rule.clone(),
                             enabled: gl.enabled,
@@ -4000,7 +4000,23 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.add_graph_link(request.port, request.channel, request.rule);
+                shared.add_graph_link_target(request.port, request.target, request.rule);
+                outgoing.write(api::Empty);
+            }
+            api::Request::SetGraphLinkLayout => {
+                let Some(request) = incoming.read::<api::SetGraphLinkLayoutRequest>() else {
+                    return Ok(());
+                };
+
+                shared.set_graph_link_layout(request.id, request.layout);
+                outgoing.write(api::Empty);
+            }
+            api::Request::RemapGraphLink => {
+                let Some(request) = incoming.read::<api::RemapGraphLinkRequest>() else {
+                    return Ok(());
+                };
+
+                shared.remap_graph_link(request.id, request.node, &request.toggle);
                 outgoing.write(api::Empty);
             }
             api::Request::SetGraphLinkRule => {

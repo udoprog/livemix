@@ -1695,7 +1695,15 @@ impl Config {
                 continue;
             }
 
-            let linked = graph::cell_over(&links, &foreign, &endpoints, port, None, channels);
+            let linked = graph::cell_over(
+                &graph_ports,
+                &links,
+                &foreign,
+                &endpoints,
+                port,
+                None,
+                channels,
+            );
 
             if matches!(linked, Linked::Open) {
                 continue;

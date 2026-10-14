@@ -145,7 +145,7 @@ impl Bridge {
                 .desired
                 .iter()
                 .filter(|(_, link)| {
-                    link.port == id && link.channel as usize == mapping.audio_channels
+                    link.port == id && link.target.channel() == Some(mapping.audio_channels as u32)
                 })
                 .map(|(id, _)| *id)
                 .collect(),
@@ -184,7 +184,7 @@ impl Bridge {
     pub(super) fn take_removed_graph_link(
         &mut self,
         id: GraphLinkId,
-    ) -> Option<std::collections::HashMap<client::GlobalId, super::graph::LiveLink>> {
+    ) -> Option<std::collections::HashMap<super::graph::WireKey, super::graph::LiveLink>> {
         self.graph.desired.remove(&id);
         self.feeds_dirty = true;
         self.graph.dirty = true;
@@ -314,7 +314,7 @@ mod tests {
             link,
             super::super::graph::DesiredLink {
                 port: id,
-                channel: 0,
+                target: api::LinkTarget::Port { channel: 0 },
                 direction: api::Direction::Output,
                 rule: api::Rule::always(),
                 enabled: true,
@@ -323,7 +323,7 @@ mod tests {
         bridge.graph.created.insert(
             link,
             [(
-                external,
+                (0, external),
                 super::super::graph::LiveLink {
                     object,
                     global: Some(client::GlobalId::new(88)),
@@ -332,7 +332,7 @@ mod tests {
             .into_iter()
             .collect(),
         );
-        bridge.graph.by_object.insert(object, (link, external));
+        bridge.graph.by_object.insert(object, (link, (0, external)));
         let mapping = PortMapping {
             direction: Direction::Output,
             channels: vec![PortId::new(0)],
