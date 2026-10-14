@@ -397,6 +397,8 @@ e2e::harness! {
     chain::{
         a_notes_only_bus_picker_follows_the_gap_before_and_after_its_sources,
         a_named_effect_is_named_on_the_strip,
+        a_search_narrows_the_effect_picker,
+        a_kind_of_effect_narrows_the_effect_picker,
         a_chain_slot_draws_its_whole_tag,
         a_long_chain_at_rest_draws_its_whole_tags,
         arranging_a_chain_grows_it_rather_than_scroll,

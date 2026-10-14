@@ -1,8 +1,12 @@
 //! The menu that answers "which effect", and the gap that asks it.
 
 use api::{ChainHost, ChainPorts, Insertion, PluginKind, TapTarget, TrackTarget};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
+use web_sys::{HtmlElement, HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
+use crate::components::{Choice, ChoiceBar};
 use crate::l10n::{L10n, args};
 use crate::state::Global;
 use crate::ui::{ContextMenu, MenuItem};
@@ -30,6 +34,180 @@ pub(crate) fn plugin_icon(kind: PluginKind) -> &'static str {
     }
 }
 
+/// A family of effects, which the picker narrows its list to and heads its
+/// sections with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Category {
+    Dynamics,
+    Tone,
+    Space,
+    Modulation,
+    Sources,
+}
+
+impl Category {
+    /// Every family, in the order the picker shows them.
+    pub(crate) const ALL: [Category; 5] = [
+        Category::Dynamics,
+        Category::Tone,
+        Category::Space,
+        Category::Modulation,
+        Category::Sources,
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            Category::Dynamics => "dynamics",
+            Category::Tone => "tone",
+            Category::Space => "space",
+            Category::Modulation => "modulation",
+            Category::Sources => "sources",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Category::Dynamics => "fx-category-dynamics",
+            Category::Tone => "fx-category-tone",
+            Category::Space => "fx-category-space",
+            Category::Modulation => "fx-category-modulation",
+            Category::Sources => "fx-category-sources",
+        }
+    }
+}
+
+/// The family a kind of effect is listed under.
+pub(crate) fn category(kind: PluginKind) -> Category {
+    match kind {
+        PluginKind::Compressor
+        | PluginKind::Expander
+        | PluginKind::Limiter
+        | PluginKind::Transient
+        | PluginKind::DeEsser => Category::Dynamics,
+        PluginKind::Eq | PluginKind::Saturation | PluginKind::Voice | PluginKind::Pitch => {
+            Category::Tone
+        }
+        PluginKind::Reverb | PluginKind::Delay | PluginKind::Align | PluginKind::StereoWidth => {
+            Category::Space
+        }
+        PluginKind::Chorus | PluginKind::Phaser => Category::Modulation,
+        PluginKind::Synth | PluginKind::Generator => Category::Sources,
+    }
+}
+
+/// Words a search should also find `kind` by, where its name alone misses
+/// the obvious ones.
+fn keywords(kind: PluginKind) -> Option<&'static str> {
+    match kind {
+        PluginKind::Eq => Some("fx-kind-eq-words"),
+        PluginKind::Expander => Some("fx-kind-expander-words"),
+        PluginKind::Limiter => Some("fx-kind-limiter-words"),
+        PluginKind::Reverb => Some("fx-kind-reverb-words"),
+        PluginKind::Delay => Some("fx-kind-delay-words"),
+        PluginKind::Align => Some("fx-kind-align-words"),
+        PluginKind::Saturation => Some("fx-kind-saturation-words"),
+        PluginKind::StereoWidth => Some("fx-kind-stereo-width-words"),
+        PluginKind::Transient => Some("fx-kind-transient-words"),
+        PluginKind::DeEsser => Some("fx-kind-de-esser-words"),
+        PluginKind::Voice => Some("fx-kind-voice-words"),
+        PluginKind::Pitch => Some("fx-kind-pitch-words"),
+        PluginKind::Synth => Some("fx-kind-synth-words"),
+        PluginKind::Generator => Some("fx-kind-generator-words"),
+        PluginKind::Compressor | PluginKind::Chorus | PluginKind::Phaser => None,
+    }
+}
+
+/// What a search looks through for `kind`: its name and its extra words.
+fn searched(l10n: &L10n, kind: PluginKind) -> String {
+    let mut text = l10n.text(kind.label()).to_string();
+    if let Some(words) = keywords(kind) {
+        text.push(' ');
+        text.push_str(&l10n.text(words));
+    }
+    text
+}
+
+/// Whether every word of `query` appears somewhere in `text`, ignoring case.
+/// An empty query finds everything.
+pub(crate) fn finds(query: &str, text: &str) -> bool {
+    let text = text.to_lowercase();
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| text.contains(word))
+}
+
+/// The kinds the strip can take at this gap, before any search.
+fn offered(sources_only: bool, stereo: bool) -> Vec<PluginKind> {
+    PluginKind::ALL
+        .iter()
+        .copied()
+        .filter(|kind| !sources_only || dsp::descriptor(*kind).produces_audio(true))
+        .filter(|kind| stereo || !dsp::descriptor(*kind).stereo_only)
+        .collect()
+}
+
+/// The families that hold at least one of `offered`.
+pub(crate) fn families(offered: &[PluginKind]) -> Vec<Category> {
+    Category::ALL
+        .into_iter()
+        .filter(|family| offered.iter().any(|kind| category(*kind) == *family))
+        .collect()
+}
+
+/// The kinds to list, in the order they are listed: `offered` narrowed to
+/// `family` and to what `query` finds in `text`, grouped by family.
+pub(crate) fn listed(
+    offered: &[PluginKind],
+    family: Option<Category>,
+    query: &str,
+    text: impl Fn(PluginKind) -> String,
+) -> Vec<PluginKind> {
+    Category::ALL
+        .into_iter()
+        .filter(|each| family.is_none_or(|family| family == *each))
+        .flat_map(|each| {
+            offered
+                .iter()
+                .copied()
+                .filter(move |kind| category(*kind) == each)
+        })
+        .filter(|kind| finds(query, &text(*kind)))
+        .collect()
+}
+
+/// **Focus the search field once the menu has been placed, and hold the menu
+/// at the size it opened at** so that narrowing the list does not move it
+/// away from the gap it was opened from. A menu stays hidden until placed,
+/// and a hidden field cannot take focus, hence the wait.
+fn settle(field: NodeRef) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+
+    let later = Closure::once_into_js(move || {
+        let Some(field) = field.cast::<HtmlInputElement>() else {
+            return;
+        };
+        _ = field.focus();
+
+        let Some(menu) = field
+            .closest("menu")
+            .ok()
+            .flatten()
+            .and_then(|menu| menu.dyn_into::<HtmlElement>().ok())
+        else {
+            return;
+        };
+        let rect = menu.get_bounding_client_rect();
+        let style = menu.style();
+        _ = style.set_property("min-width", &format!("{}px", rect.width()));
+        _ = style.set_property("min-height", &format!("{}px", rect.height()));
+    });
+
+    _ = window.set_timeout_with_callback(later.unchecked_ref());
+}
+
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
     pub(crate) anchor: NodeRef,
@@ -43,43 +221,171 @@ pub(crate) struct Props {
     pub(crate) on_pick: Callback<PluginKind>,
 }
 
+/// **The menu of effects a gap in the chain can take**, with a search field
+/// that narrows it as it is typed into and a row of families to narrow it to
+/// one of them. The arrows walk the matches, Enter adds the highlighted one,
+/// and Escape empties the search before it closes the menu.
 #[function_component(PluginPicker)]
 pub(crate) fn plugin_picker(props: &Props) -> Html {
-    let kinds = PluginKind::ALL
-        .iter()
-        .copied()
-        .filter(|kind| !props.sources_only || dsp::descriptor(*kind).produces_audio(true))
-        .filter(|kind| props.stereo || !dsp::descriptor(*kind).stereo_only)
-        .map(|kind| {
-            let on_pick = props.on_pick.clone();
-            let onclick = Callback::from(move |_: MouseEvent| on_pick.emit(kind));
+    let query = use_state(String::new);
+    let family = use_state(|| None::<Category>);
+    let highlight = use_state(|| 0usize);
+    let field = use_node_ref();
+    let lit = use_node_ref();
 
-            html! {
-                <MenuItem
-                    key={kind.short()}
-                    class="plugin-pick"
-                    test="plugin-pick"
-                    kind={kind.short()}
-                    {onclick}
-                >
-                    <icon name={plugin_icon(kind)} class="menu-glyph" aria-hidden="true" />
-                    <span>{props.l10n.text(kind.label())}</span>
-                </MenuItem>
+    {
+        let field = field.clone();
+        use_effect_with((), move |()| settle(field));
+    }
+
+    let offered = offered(props.sources_only, props.stereo);
+    let families = families(&offered);
+    let narrowed = (*family).filter(|family| families.contains(family));
+    let l10n = &props.l10n;
+    let listed = listed(&offered, narrowed, &query, |kind| searched(l10n, kind));
+    let at = (*highlight).min(listed.len().saturating_sub(1));
+
+    {
+        let lit = lit.clone();
+        use_effect_with(at, move |_| {
+            if let Some(row) = lit.cast::<web_sys::Element>() {
+                let options = ScrollIntoViewOptions::new();
+                options.set_block(ScrollLogicalPosition::Nearest);
+                row.scroll_into_view_with_scroll_into_view_options(&options);
             }
         });
+    }
+
+    let oninput = {
+        let query = query.clone();
+        let highlight = highlight.clone();
+        Callback::from(move |e: InputEvent| {
+            query.set(e.target_unchecked_into::<HtmlInputElement>().value());
+            highlight.set(0);
+        })
+    };
+
+    let onkeydown = {
+        let query = query.clone();
+        let highlight = highlight.clone();
+        let on_pick = props.on_pick.clone();
+        let listed = listed.clone();
+        Callback::from(move |e: KeyboardEvent| {
+            let count = listed.len();
+            match e.key().as_str() {
+                "ArrowDown" if count > 0 => highlight.set((at + 1) % count),
+                "ArrowUp" if count > 0 => highlight.set((at + count - 1) % count),
+                "Enter" => {
+                    if let Some(kind) = listed.get(at) {
+                        on_pick.emit(*kind);
+                    }
+                }
+                "Escape" if !query.is_empty() => {
+                    e.stop_propagation();
+                    query.set(String::new());
+                    highlight.set(0);
+                }
+                _ => return,
+            }
+            e.prevent_default();
+        })
+    };
+
+    let onfamily = {
+        let family = family.clone();
+        let highlight = highlight.clone();
+        let field = field.clone();
+        Callback::from(move |chosen: Option<Category>| {
+            family.set(chosen);
+            highlight.set(0);
+            if let Some(field) = field.cast::<HtmlInputElement>() {
+                _ = field.focus();
+            }
+        })
+    };
+
+    let choices =
+        std::iter::once(Choice::new(None, l10n.text("fx-category-all")).key("all"))
+            .chain(families.iter().map(|family| {
+                Choice::new(Some(*family), l10n.text(family.label())).key(family.id())
+            }))
+            .collect::<Vec<_>>();
+
+    let mut rows = Vec::with_capacity(listed.len() + Category::ALL.len());
+    let mut heading = None;
+    for (n, &kind) in listed.iter().enumerate() {
+        let family = category(kind);
+        if narrowed.is_none() && heading != Some(family) {
+            heading = Some(family);
+            rows.push(html! {
+                <menu-label key={family.id()} data-test="plugin-family" data-family={family.id()}>
+                    {l10n.text(family.label())}
+                </menu-label>
+            });
+        }
+
+        let on_pick = props.on_pick.clone();
+        let onclick = Callback::from(move |_: MouseEvent| on_pick.emit(kind));
+        let highlighted = n == at;
+
+        rows.push(html! {
+            <MenuItem
+                key={kind.short()}
+                node_ref={if highlighted { lit.clone() } else { NodeRef::default() }}
+                class={classes!("plugin-pick", highlighted.then_some("highlighted"))}
+                test="plugin-pick"
+                kind={kind.short()}
+                {onclick}
+            >
+                <icon name={plugin_icon(kind)} class="menu-glyph" aria-hidden="true" />
+                <span>{l10n.text(kind.label())}</span>
+            </MenuItem>
+        });
+    }
+
+    let search = l10n.text("fx-search");
 
     html! {
         <ContextMenu
             icon="plus"
             class="plugin-picker"
-            prompt={props.l10n.msg(
+            prompt={l10n.msg(
                 "fx-add-title",
-                &args([("side", props.l10n.text(props.insertion.label()).to_string())]),
+                &args([("side", l10n.text(props.insertion.label()).to_string())]),
             )}
             anchor={props.anchor.clone()}
             on_close={props.on_close.clone()}
         >
-            { for kinds }
+            <column class="plugin-find gap-sm">
+                <input
+                    ref={field}
+                    class="input-text plugin-search"
+                    type="search"
+                    data-test="plugin-search"
+                    placeholder={search.clone()}
+                    aria-label={search}
+                    value={(*query).clone()}
+                    {oninput}
+                    {onkeydown}
+                />
+                if families.len() > 1 {
+                    <ChoiceBar<Option<Category>>
+                        current={narrowed}
+                        options={choices}
+                        prompt={l10n.text("fx-categories")}
+                        class="choice-track plugin-families"
+                        test="plugin-families"
+                        onchange={onfamily}
+                    />
+                }
+            </column>
+            if listed.is_empty() {
+                <p class="empty-note plugin-none" data-test="plugin-none">
+                    {l10n.text("fx-search-none")}
+                </p>
+            } else {
+                { for rows }
+            }
         </ContextMenu>
     }
 }
@@ -282,6 +588,65 @@ mod tests {
             ports: ChainPorts::DEFAULT.trim(desc.inputs.len(), desc.outputs.len()),
             taps: Vec::new(),
         }
+    }
+
+    fn english(kind: PluginKind) -> String {
+        searched(&crate::l10n::L10n::new(crate::l10n::Locale::EN_US), kind)
+    }
+
+    /// **A search finds an effect by any part of its name or its extra words,
+    /// whatever the case, and needs every word typed.**
+    #[test]
+    fn a_search_finds_names_and_extra_words() {
+        let find = |query| listed(PluginKind::ALL, None, query, english);
+
+        assert_eq!(find("").len(), PluginKind::ALL.len());
+        assert_eq!(find("  "), find(""));
+        assert_eq!(find("EQ"), [PluginKind::Eq]);
+        assert_eq!(find("filter"), [PluginKind::Eq]);
+        assert_eq!(find("gate"), [PluginKind::Expander]);
+        assert_eq!(find("stereo w"), [PluginKind::StereoWidth]);
+        assert_eq!(find("flanger"), [PluginKind::Chorus]);
+        assert_eq!(find("stereo echo"), []);
+        assert!(finds("De-ESS", "De-esser"));
+        assert!(!finds("x", ""));
+    }
+
+    /// **Every kind has a family, families come in their own order, and a
+    /// family is offered only when the gap can take one of its kinds.**
+    #[test]
+    fn families_group_and_narrow_the_list() {
+        let all = listed(PluginKind::ALL, None, "", english);
+        assert!(all.is_sorted_by_key(|kind| {
+            Category::ALL
+                .iter()
+                .position(|family| *family == category(*kind))
+        }));
+        assert_eq!(&all[..2], [PluginKind::Compressor, PluginKind::Expander]);
+
+        assert_eq!(
+            listed(PluginKind::ALL, Some(Category::Modulation), "", english),
+            [PluginKind::Chorus, PluginKind::Phaser]
+        );
+        assert_eq!(
+            listed(PluginKind::ALL, Some(Category::Dynamics), "phase", english),
+            []
+        );
+        assert_eq!(
+            listed(PluginKind::ALL, Some(Category::Space), "phase", english),
+            [PluginKind::Align]
+        );
+
+        assert_eq!(families(PluginKind::ALL), Category::ALL);
+        let sources = offered(true, true);
+        assert_eq!(families(&sources), [Category::Sources]);
+        let mono = offered(false, false);
+        assert!(!mono.contains(&PluginKind::StereoWidth));
+        assert_eq!(
+            listed(&mono, None, "wide", english),
+            [],
+            "the strip's own limits apply before the search"
+        );
     }
 
     /// **A stereo-only effect is offered only to a strip with two channels.**

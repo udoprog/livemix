@@ -148,6 +148,173 @@ async fn open_eq(driver: &mut TestDriver) -> Result<()> {
     Ok(())
 }
 
+const PICKER: &str = ".plugin-picker";
+const SEARCH: &str = ".plugin-picker [data-test='plugin-search']";
+const PICKS: &str = ".plugin-picker [data-test='plugin-pick']";
+const FAMILIES: &str = ".plugin-picker [data-test='plugin-families']";
+const HEADINGS: &str = ".plugin-picker [data-test='plugin-family']";
+const NONE: &str = ".plugin-picker [data-test='plugin-none']";
+
+/// Open the effect picker on the first gap of `input1`'s chain, with the
+/// hand already in its search field.
+async fn open_picker(driver: &TestDriver) -> Result<()> {
+    driver.press_nth(GAP, 0).await?;
+    driver.wait_count(PICKER, 1).await?;
+    driver
+        .wait_until("the search field to take the hand", async || {
+            Ok(driver.focused_test().await?.as_deref() == Some("plugin-search"))
+        })
+        .await
+}
+
+/// The kinds the picker lists, in the order it lists them.
+async fn listed(driver: &TestDriver) -> Result<Vec<String>> {
+    let mut kinds = Vec::new();
+    for pick in driver.find_all(By::Css(PICKS)).await? {
+        kinds.push(pick.attr("data-kind").await?);
+    }
+    Ok(kinds)
+}
+
+/// **Typing narrows the effect picker, the arrows walk what is left and Enter
+/// adds the one walked to.** Escape empties a search before it closes the menu.
+#[tracing::instrument(skip_all)]
+pub async fn a_search_narrows_the_effect_picker(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    driver.press_nth(PORT_FX, 0).await?;
+    open_picker(driver).await?;
+
+    let all = listed(driver).await?.len();
+    ensure!(all > 2, "an input offers more than a couple of effects");
+    let picker = driver.find_one_by(PICKER).await?.rect().await?;
+    driver.snapshot("plugin-picker").await?;
+
+    driver.find_one_by(SEARCH).await?.send_keys("GATE").await?;
+    driver
+        .wait_count(&format!("{PICKS}[data-kind='builtin:expander']"), 1)
+        .await?;
+    driver.wait_count(PICKS, 1).await?;
+    let narrowed = driver.find_one_by(PICKER).await?.rect().await?;
+    ensure!(
+        (narrowed.x, narrowed.y) == (picker.x, picker.y),
+        "the picker stays where it opened: {picker:?} became {narrowed:?}"
+    );
+
+    driver.find_one_by(SEARCH).await?.send_keys("zz").await?;
+    driver.wait_count(PICKS, 0).await?;
+    driver.wait_count(NONE, 1).await?;
+    driver.snapshot("plugin-picker-none").await?;
+
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(PICKS, all).await?;
+    driver.wait_count(PICKER, 1).await?;
+    ensure!(
+        driver
+            .find_one_by(SEARCH)
+            .await?
+            .prop("value")
+            .await?
+            .is_empty()
+    );
+
+    driver.find_one_by(SEARCH).await?.send_keys("er").await?;
+    driver
+        .wait_until("a short search to narrow the list", async || {
+            Ok((2..all).contains(&driver.count(PICKS).await?))
+        })
+        .await?;
+    let kinds = listed(driver).await?;
+    driver.press_key(Key::Down).await?;
+    driver.press_key(Key::Down).await?;
+    driver.press_key(Key::Up).await?;
+    driver
+        .wait_count(&format!("{PICKS}.highlighted[data-kind='{}']", kinds[1]), 1)
+        .await?;
+    driver.press_key(Key::Enter).await?;
+
+    driver.wait_count(PICKER, 0).await?;
+    driver
+        .wait_count(
+            &format!("[data-test='plugin-slot'][data-kind='{}']", kinds[1]),
+            1,
+        )
+        .await?;
+
+    driver.press_nth(GAP, 0).await?;
+    driver.wait_count(PICKER, 1).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(PICKER, 0).await?;
+    Ok(())
+}
+
+/// **A kind of effect narrows the picker to its own**, under no headings,
+/// and a search then looks only among them.
+#[tracing::instrument(skip_all)]
+pub async fn a_kind_of_effect_narrows_the_effect_picker(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    let family = |key: &str| format!("{FAMILIES} [data-test='select-option'][data-choice='{key}']");
+
+    driver.wait_page("page-mix").await?;
+
+    add_input(driver).await?;
+    driver.press_nth(PORT_FX, 0).await?;
+    open_picker(driver).await?;
+
+    let all = listed(driver).await?.len();
+    driver
+        .wait_count(&format!("{HEADINGS}[data-family='dynamics']"), 1)
+        .await?;
+    driver
+        .wait_count(&format!("{}[aria-pressed='true']", family("all")), 1)
+        .await?;
+
+    driver.press_nth(&family("modulation"), 0).await?;
+    driver
+        .wait_until("the list to hold only modulation", async || {
+            Ok(listed(driver).await? == ["builtin:chorus", "builtin:phaser"])
+        })
+        .await?;
+    driver.wait_count(HEADINGS, 0).await?;
+    driver.snapshot("plugin-picker-modulation").await?;
+
+    driver
+        .wait_until("the search field to take the hand back", async || {
+            Ok(driver.focused_test().await?.as_deref() == Some("plugin-search"))
+        })
+        .await?;
+    driver.find_one_by(SEARCH).await?.send_keys("echo").await?;
+    driver.wait_count(NONE, 1).await?;
+
+    driver.press_nth(&family("all"), 0).await?;
+    driver
+        .wait_until("every kind to find the delay again", async || {
+            Ok(listed(driver).await? == ["builtin:delay"])
+        })
+        .await?;
+    driver
+        .wait_count(&format!("{HEADINGS}[data-family='space']"), 1)
+        .await?;
+
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(PICKS, all).await?;
+    driver.press_nth(&family("dynamics"), 0).await?;
+    driver.wait_count(PICKS, 5).await?;
+    driver
+        .press_nth(&format!("{PICKS}[data-kind='builtin:limiter']"), 0)
+        .await?;
+    driver
+        .wait_count("[data-test='plugin-slot'][data-kind='builtin:limiter']", 1)
+        .await?;
+    Ok(())
+}
+
 /// What the slot on the strip is calling this effect.
 async fn slot_text(driver: &TestDriver) -> Result<String> {
     driver

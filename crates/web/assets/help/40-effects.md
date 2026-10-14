@@ -11,6 +11,11 @@ or tone; generators and synthesizers can produce audio.
 Use **+** in the chain to add an effect at that position. Click a slot to edit
 it, drag to reorder it, or use its power button to bypass it.
 
+To find an effect in the list, type part of its name, or choose a kind such as
+Dynamics to show only those. The arrow keys move through what is shown and
+Enter adds the highlighted effect. Escape clears the search, and a second
+Escape closes the list.
+
 The fader divides the chain into pre-fader and post-fader processing. Drag an
 effect across the fader to change which side processes it.
 Red striped slots run before the fader and green solid slots run after it;
