@@ -177,7 +177,7 @@ impl Player {
 
         let _ = self
             .command
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |old| {
                 let revision = (old as u32).wrapping_add(2) & !1;
                 let restart = old >> 32;
                 Some(match command {

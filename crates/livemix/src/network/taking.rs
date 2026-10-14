@@ -76,11 +76,11 @@ async fn reconcile(
         return;
     };
 
-    if bound.as_ref().is_some_and(|bound| bound.port == port) {
-        if let Some(old) = bound.take() {
-            old.task.abort();
-            let _ = old.task.await;
-        }
+    if bound.as_ref().is_some_and(|bound| bound.port == port)
+        && let Some(old) = bound.take()
+    {
+        old.task.abort();
+        let _ = old.task.await;
     }
 
     let taking = match pinned {

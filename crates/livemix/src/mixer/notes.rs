@@ -183,35 +183,35 @@ impl Notes {
             return true;
         }
 
-        if event.kind == MIDI_1_0 {
-            if let [status, key, value, ..] = event.data {
-                let channel = usize::from(status & 0x0f);
-                match status & 0xf0 {
-                    0x80 | 0x90 if status & 0xf0 == 0x80 || *value == 0 => {
-                        let held = self.sounding[channel] & (1u128 << (key & 0x7f));
-                        self.releasing[channel] |= held;
-                        if held != 0 {
+        if event.kind == MIDI_1_0
+            && let [status, key, value, ..] = event.data
+        {
+            let channel = usize::from(status & 0x0f);
+            match status & 0xf0 {
+                0x80 | 0x90 if status & 0xf0 == 0x80 || *value == 0 => {
+                    let held = self.sounding[channel] & (1u128 << (key & 0x7f));
+                    self.releasing[channel] |= held;
+                    if held != 0 {
+                        return false;
+                    }
+                }
+                0xb0 => match *key {
+                    ALL_NOTES_OFF | ALL_SOUND_OFF => {
+                        self.releasing[channel] |= self.sounding[channel];
+                        self.releasing_sustain |= self.sustained & (1 << channel);
+                        if self.sounding[channel] != 0 || self.sustained & (1 << channel) != 0 {
                             return false;
                         }
                     }
-                    0xb0 => match *key {
-                        ALL_NOTES_OFF | ALL_SOUND_OFF => {
-                            self.releasing[channel] |= self.sounding[channel];
-                            self.releasing_sustain |= self.sustained & (1 << channel);
-                            if self.sounding[channel] != 0 || self.sustained & (1 << channel) != 0 {
-                                return false;
-                            }
+                    RESET_CONTROLLERS | SUSTAIN if *key != SUSTAIN || *value < 64 => {
+                        self.releasing_sustain |= self.sustained & (1 << channel);
+                        if self.sustained & (1 << channel) != 0 {
+                            return false;
                         }
-                        RESET_CONTROLLERS | SUSTAIN if *key != SUSTAIN || *value < 64 => {
-                            self.releasing_sustain |= self.sustained & (1 << channel);
-                            if self.sustained & (1 << channel) != 0 {
-                                return false;
-                            }
-                        }
-                        _ => {}
-                    },
+                    }
                     _ => {}
-                }
+                },
+                _ => {}
             }
         }
         into.discard(1);

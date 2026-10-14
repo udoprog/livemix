@@ -54,7 +54,7 @@ pub(crate) fn describe_wav_from(from: impl Read + Seek) -> Result<Imported> {
     let reader = wav::Reader::new(from).context("Reading the WAV header")?;
 
     let spec = reader.spec();
-    let frames = u64::from(reader.duration());
+    let frames = reader.duration();
 
     let channels = u8::try_from(spec.channels).unwrap_or(u8::MAX);
 
@@ -108,10 +108,10 @@ impl Pending {
 impl Drop for Pending {
     fn drop(&mut self) {
         if let Some(path) = &self.path {
-            if let Err(error) = self.files.storage().remove(path) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    tracing::warn!(?error, ?path, "Removing an incomplete import");
-                }
+            if let Err(error) = self.files.storage().remove(path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(?error, ?path, "Removing an incomplete import");
             }
             if let Err(error) = self.files.remove_peaks(self.recording_id) {
                 tracing::warn!(?error, "Removing an incomplete import waveform");

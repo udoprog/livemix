@@ -190,7 +190,7 @@ impl<'a> AudioBackend<'a> {
                 control::deliver_feedback(feedback, &mut self.inner, &shared);
             }
 
-            control::publish_carries(&mut self.inner, &self.client);
+            control::publish_carries(&mut self.inner, self.client);
 
             let mut rang = false;
 
@@ -516,23 +516,19 @@ impl<'a> AudioBackend<'a> {
                 );
             }
 
-            if e.token == self.shutdown_token {
-                if self.shutdown.take()? {
-                    tracing::info!("Received shutdown signal, shutting down");
-                    return Ok(true);
-                }
+            if e.token == self.shutdown_token && self.shutdown.take()? {
+                tracing::info!("Received shutdown signal, shutting down");
+                return Ok(true);
             }
 
-            if e.token == self.notify_token {
-                if self.notify.take()? {
-                    self.bridge.update_from_client(
-                        &mut self.inner,
-                        self.client,
-                        self.current_node,
-                        &mut self.stream,
-                    )?;
-                    continue;
-                }
+            if e.token == self.notify_token && self.notify.take()? {
+                self.bridge.update_from_client(
+                    &mut self.inner,
+                    self.client,
+                    self.current_node,
+                    &mut self.stream,
+                )?;
+                continue;
             }
 
             self.stream.drive(&mut self.recv, e)?;

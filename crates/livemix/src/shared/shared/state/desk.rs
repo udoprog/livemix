@@ -751,9 +751,7 @@ impl SharedState<'_> {
         strips.direct_outs.sort_by_key(|out| (out.from, out.to));
         strips.sends.sort_by_key(|send| (send.port, send.bus));
         strips.bus_outputs.sort_by_key(|out| (out.bus, out.port));
-        strips
-            .links
-            .sort_by(|a, b| (a.port, a.channel).cmp(&(b.port, b.channel)));
+        strips.links.sort_by_key(|a| (a.port, a.channel));
         strips
     }
 

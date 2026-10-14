@@ -33,11 +33,11 @@ use api::{ChannelMap, MAX_CHANNELS, PluginKind, Value};
 
 /// The stored value of one descriptor field, if anything has been stored.
 #[inline]
-fn stored<'a>(
+fn stored(
     kind: PluginKind,
-    settings: &'a BTreeMap<ConfigKey, Value>,
+    settings: &BTreeMap<ConfigKey, Value>,
     index: usize,
-) -> Option<(&'static dsp::ParamDesc, Option<&'a Value>)> {
+) -> Option<(&'static dsp::ParamDesc, Option<&Value>)> {
     let param = dsp::descriptor(kind).param(index)?;
 
     let value = param

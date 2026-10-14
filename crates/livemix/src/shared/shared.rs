@@ -1048,7 +1048,7 @@ impl<'a> SharedState<'a> {
     }
 
     pub(crate) fn graph_clock(&self) -> GraphClock {
-        self.inner.graph_clock.lock().clone()
+        *self.inner.graph_clock.lock()
     }
 
     /// Publish what the audio backend has worked out about every port's

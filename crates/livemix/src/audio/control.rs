@@ -951,7 +951,7 @@ fn readout(
         let last = feedback.timecoded.entry(controller).or_default();
         let mut sent = false;
 
-        for (index, digit) in feedback.scratch.chunks_exact(3).enumerate() {
+        for (index, digit) in feedback.scratch.as_chunks::<3>().0.iter().enumerate() {
             let at = index * 3;
 
             if last.len() == feedback.scratch.len() && last[at..at + 3] == *digit {

@@ -150,7 +150,7 @@ pub(crate) fn parse_fmt_chunk(bytes: &[u8]) -> Result<(WavSpec, u16)> {
 
     ensure!(channels > 0, "A WAV with no channels");
     ensure!(
-        block_align > 0 && block_align % channels == 0,
+        block_align > 0 && block_align.is_multiple_of(channels),
         "An inconsistent WAV block alignment"
     );
 
@@ -642,7 +642,7 @@ pub(crate) fn recover_data_len<R: Read + Seek + ?Sized>(
 ) -> Result<u64> {
     let available = file_len.saturating_sub(data_start);
 
-    if declared >= available || block_align == 0 || available % block_align != 0 {
+    if declared >= available || block_align == 0 || !available.is_multiple_of(block_align) {
         return Ok(declared.min(available));
     }
 

@@ -152,13 +152,15 @@ impl Source for Buffered {
     fn poll(&self, active: &HashSet<api::RecordingId>) {
         let recording = self.recording.is_some_and(|id| active.contains(&id));
         self.workers.lock().retain_mut(|worker| {
-            let Some(control) = worker.control.upgrade() else { return false; };
-            if !worker.failed {
-                if let Err(error) = worker.fill(self, &control, recording) {
-                    tracing::warn!(path = %self.path.display(), ?error, "Could not read take player");
-                    worker.failed = true;
-                    control.failed.store(true, Ordering::Release);
-                }
+            let Some(control) = worker.control.upgrade() else {
+                return false;
+            };
+            if !worker.failed
+                && let Err(error) = worker.fill(self, &control, recording)
+            {
+                tracing::warn!(path = %self.path.display(), ?error, "Could not read take player");
+                worker.failed = true;
+                control.failed.store(true, Ordering::Release);
             }
             true
         });
