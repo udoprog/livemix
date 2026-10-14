@@ -1068,7 +1068,7 @@ impl Db {
     /// with a default configuration, which is also persisted.
     pub(crate) async fn load(&self) -> Result<Config> {
         let mut r = self.pool.clone().shared().await?;
-        let mut config = blocking::spawn("db-load", move || load_all(&mut r)).await??;
+        let (mut config, mut ops) = blocking::spawn("db-load", move || load_all(&mut r)).await??;
 
         if config.ports.is_empty() && config.buses.is_empty() && config.dcas.is_empty() {
             let mut config = if self.desk {
@@ -1087,12 +1087,18 @@ impl Db {
             return Ok(config);
         }
 
+        if !ops.is_empty() {
+            tracing::info!(rows = ops.len(), "Rewriting unversioned graph links");
+        }
+
         if !config.sessions.contains_key(&SessionId::DEFAULT) {
             let session = Session::default_session();
-            let mut ops = vec![Op::UpsertSession(session.id)];
+            ops.push(Op::UpsertSession(session.id));
             ops.extend(session_config_ops(&session));
             config.sessions.insert(session.id, session);
+        }
 
+        if !ops.is_empty() {
             let mut w = self.pool.clone().exclusive().await?;
             blocking::spawn("db-apply", move || apply_ops(&mut w, ops)).await??;
         }
@@ -2953,10 +2959,9 @@ fn push_plugin_ops(ops: &mut Vec<Op>, host: ChainHost, p: &crate::shared::Plugin
     }
 }
 
-/// Load the full configuration from the read connection.
 /// A graph-link row from before rules were versioned, which held one strip
-/// channel: read once as the port rule it always was, and written back in the
-/// current shape the next time the link is saved.
+/// channel: read as the port rule it always was, and rewritten in the current
+/// shape by the load that read it.
 fn unversioned_graph_link(value: &api::Value) -> Option<api::GraphLinkConfig> {
     #[derive(musli::Decode)]
     #[musli(Text, name_all = "kebab-case")]
@@ -2985,7 +2990,9 @@ fn unversioned_graph_link(value: &api::Value) -> Option<api::GraphLinkConfig> {
     })
 }
 
-fn load_all(r: &mut Read) -> Result<Config> {
+/// Load the full configuration from the read connection, with the ops that
+/// rewrite rows it read in an outdated stored shape.
+fn load_all(r: &mut Read) -> Result<(Config, Vec<Op>)> {
     let mut app_config = BTreeMap::new();
     let mut q = r.select_config.query()?;
 
@@ -3078,6 +3085,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
     }
 
     let mut graph_links = Vec::new();
+    let mut rewrites = Vec::new();
     let mut q = r.select_port_config.query()?;
 
     while let Some((id, key, value)) = q.next()? {
@@ -3090,11 +3098,20 @@ fn load_all(r: &mut Read) -> Result<Config> {
         }
 
         if let Some(link) = api::graph_link_of(&key) {
-            let Some(config) =
-                api::GraphLinkConfig::decode(&value).or_else(|| unversioned_graph_link(&value))
-            else {
-                tracing::warn!(?id, ?link, "Skipping unreadable graph link");
-                continue;
+            let config = match api::GraphLinkConfig::decode(&value) {
+                Some(config) => config,
+                None => {
+                    let Some(config) = unversioned_graph_link(&value) else {
+                        tracing::warn!(?id, ?link, "Skipping unreadable graph link");
+                        continue;
+                    };
+
+                    if let Some(value) = config.encode() {
+                        rewrites.push(Op::UpsertPortConfig { id, key, value });
+                    }
+
+                    config
+                }
             };
 
             graph_links.push(GraphLink {
@@ -3771,7 +3788,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
         library_folders.insert(name);
     }
 
-    Ok(Config {
+    let config = Config {
         recordings,
         projects,
         project_folders,
@@ -3785,7 +3802,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
         graph_links,
         plugins,
         tracks,
-    })
+    };
+
+    Ok((config, rewrites))
 }
 
 /// One plugin, with its structure taken back out of the settings it shares a
@@ -8974,6 +8993,67 @@ mod tests {
         assert_eq!(link.target, api::LinkTarget::Port { channel: 1 });
         assert_eq!(link.direction, Direction::Input);
         assert_eq!(link.rule, rule);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn loading_rewrites_an_unversioned_graph_link_row() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+        let rule = Rule::equals("node.name", "interface");
+        let row = format!(
+            r#"{{"channel":1,"direction":"in","rule":{},"enabled":true}}"#,
+            rule.to_json().expect("a rule writes")
+        );
+        let newer = r#"{"version":2,"channel":1,"direction":"in","rule":{"type":"all","rules":[]},"enabled":true}"#;
+        let old_key = api::graph_link_key(GraphLinkId::new(1));
+        let newer_key = api::graph_link_key(GraphLinkId::new(2));
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![
+                    test_port(10),
+                    Op::UpsertPortConfig {
+                        id: PortId::new(10),
+                        key: old_key.clone(),
+                        value: api::value_from_json(&row).expect("json"),
+                    },
+                    Op::UpsertPortConfig {
+                        id: PortId::new(10),
+                        key: newer_key.clone(),
+                        value: api::value_from_json(newer).expect("json"),
+                    },
+                ],
+            )?;
+        }
+
+        let first = db.load().await?;
+
+        let mut r = db.pool.clone().shared().await?;
+        let mut stored = BTreeMap::new();
+        let mut rows = r.select_port_config.query()?;
+        while let Some((_, key, payload)) = rows.next()? {
+            stored.insert(key, payload);
+        }
+        drop(rows);
+
+        let value = api::value_from_json(&stored[&old_key]).expect("json");
+        let config = api::GraphLinkConfig::decode(&value).expect("the row is versioned");
+        assert_eq!(config.target, api::LinkTarget::Port { channel: 1 });
+        assert_eq!(config.direction, Direction::Input);
+        assert_eq!(config.rule, rule);
+        assert!(config.enabled);
+        assert!(
+            stored[&newer_key].contains(r#""version":2"#),
+            "an unreadable row is left alone: {}",
+            stored[&newer_key]
+        );
+
+        let (second, rewrites) = load_all(&mut r)?;
+        assert_eq!(rewrites.len(), 0, "the row was rewritten again");
+        assert_eq!(second.graph_links.len(), 1);
+        assert_eq!(second.graph_links[0].rule, first.graph_links[0].rule);
         Ok(())
     }
 
