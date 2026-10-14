@@ -165,7 +165,7 @@ impl Plugin for Saturation {
         _: &Aux<'_>,
         _: &mut Outs<'_>,
         ctx: &Ctx,
-        levels: &mut Levels,
+        _: &mut Levels,
     ) {
         let channels = audio.channels().min(MAX_CHANNELS);
         let frames = ctx.frames;
@@ -178,15 +178,12 @@ impl Plugin for Saturation {
             buffer.resize(frames, 0.0);
         }
 
-        let mut input_peak = 0.0f32;
-
         for channel in 0..channels {
             let Some(block) = audio.get(channel) else {
                 continue;
             };
 
             for (sample, slot) in block.iter().zip(&mut self.dry[channel]) {
-                input_peak = input_peak.max(sample.abs());
                 *slot = *sample;
             }
         }
@@ -234,8 +231,6 @@ impl Plugin for Saturation {
             }
         }
 
-        let mut output_peak = 0.0f32;
-
         for channel in 0..channels {
             let Some(block) = audio.get_mut(channel) else {
                 continue;
@@ -243,13 +238,7 @@ impl Plugin for Saturation {
 
             math::copy_ramp(block, &self.dry[channel], 1.0 - was.mix, 1.0 - now.mix);
             math::add_ramp(block, &self.wet[channel], was.mix, now.mix);
-
-            for sample in block.iter() {
-                output_peak = output_peak.max(sample.abs());
-            }
         }
-
-        levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
     }
 
     fn reset(&mut self) {

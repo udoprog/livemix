@@ -5,6 +5,7 @@ use dsp::descriptor::expander;
 use dsp::{Detector, EnvelopeFollower, KeyBand, KeyState};
 
 use super::{Aux, Blocks, Control, Ctx, Levels};
+use crate::audio_math as math;
 
 /// The static curve a dynamics plugin follows: what level an input level should
 /// come out as, both in decibels.
@@ -224,44 +225,37 @@ impl Shaper {
 
         levels.set_operating(peak_input_db, peak_output_db);
 
+        let wanted = levels.is_wanted();
         let mut audio_in = 0.0f32;
         let mut audio_out = 0.0f32;
 
-        if config.makeup == 1.0 {
-            for channel in 0..channels {
-                let source = if config.linked { 0 } else { channel };
+        for channel in 0..channels {
+            let source = if config.linked { 0 } else { channel };
 
-                let Some(gain) = gains.get(source) else {
-                    continue;
-                };
+            let Some(gain) = gains.get(source) else {
+                continue;
+            };
 
-                let Some(block) = audio.get_mut(channel) else {
-                    continue;
-                };
+            let Some(block) = audio.get_mut(channel) else {
+                continue;
+            };
 
+            if wanted {
+                audio_in = audio_in.max(math::peak_abs(block));
+            }
+
+            if config.makeup == 1.0 {
                 for (sample, gain) in block.iter_mut().zip(gain.iter()) {
-                    audio_in = audio_in.max(sample.abs());
                     *sample *= *gain;
-                    audio_out = audio_out.max(sample.abs());
+                }
+            } else {
+                for (sample, gain) in block.iter_mut().zip(gain.iter()) {
+                    *sample *= *gain * config.makeup;
                 }
             }
-        } else {
-            for channel in 0..channels {
-                let source = if config.linked { 0 } else { channel };
 
-                let Some(gain) = gains.get(source) else {
-                    continue;
-                };
-
-                let Some(block) = audio.get_mut(channel) else {
-                    continue;
-                };
-
-                for (sample, gain) in block.iter_mut().zip(gain.iter()) {
-                    audio_in = audio_in.max(sample.abs());
-                    *sample *= *gain * config.makeup;
-                    audio_out = audio_out.max(sample.abs());
-                }
+            if wanted {
+                audio_out = audio_out.max(math::peak_abs(block));
             }
         }
 
@@ -810,7 +804,7 @@ mod tests {
         assert!(audio.iter().all(|block| block.len() == frames));
 
         let mut blocks = Blocks::new(audio.iter_mut().map(Vec::as_mut_slice));
-        let mut levels = Levels::default();
+        let mut levels = Levels::wanted(true);
 
         shaper.process(
             config,
@@ -839,7 +833,7 @@ mod tests {
         let frames = audio.first().map_or(0, Vec::len);
 
         let mut blocks = Blocks::new(audio.iter_mut().map(Vec::as_mut_slice));
-        let mut levels = Levels::default();
+        let mut levels = Levels::wanted(true);
         let aux = Aux::keyed(Signal::new(std::iter::once(key)));
 
         shaper.process(

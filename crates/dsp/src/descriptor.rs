@@ -889,6 +889,18 @@ pub mod reverb {
     pub const MIX: usize = 7;
 
     pub const PARAMS: usize = 8;
+
+    /// **What is left of the tail after `seconds`**, as a gain, for a decay
+    /// that is an RT60 of `decay` seconds: it falls 60 dB over that time. What
+    /// each line of the network is fed back by over its own length.
+    #[inline]
+    pub fn decay_gain(seconds: f32, decay: f32) -> f32 {
+        if decay <= 0.0 || seconds <= 0.0 {
+            return if seconds <= 0.0 { 1.0 } else { 0.0 };
+        }
+
+        10f32.powf(-3.0 * seconds / decay)
+    }
 }
 
 // `decay` is an RT60, how long the tail takes to fall 60 dB, so it is a
@@ -934,6 +946,21 @@ pub mod generator {
     #[inline]
     pub fn is_tonal(waveform: usize) -> bool {
         waveform <= SQUARE
+    }
+
+    /// **A tone at `phase` through its cycle**, from zero up to one, as the
+    /// ideal shape: what the oscillator band-limits, and what the editor draws.
+    /// Noise has no shape and answers silence.
+    #[inline]
+    pub fn shape(waveform: usize, phase: f32) -> f32 {
+        match waveform {
+            SINE => crate::lfo::sine_at(phase),
+            TRIANGLE => 4.0 * (phase - (phase + 0.5).floor()).abs() - 1.0,
+            SAW => 2.0 * phase - 1.0,
+            SQUARE if phase < 0.5 => 1.0,
+            SQUARE => -1.0,
+            _ => 0.0,
+        }
     }
 
     /// How the two channels relate. Only ever consulted for noise.
@@ -1227,6 +1254,43 @@ pub mod synth {
         (count.max(1) as usize).min(MAX_VOICES)
     }
 
+    /// **Where a note's envelope stands `at` milliseconds after it starts**,
+    /// between nothing and full, for a key let go after `held` milliseconds.
+    /// Every stage is a straight line: the attack rises over its time, the
+    /// decay falls to the sustain over its time, and the release falls at the
+    /// rate that would take full scale to nothing over its time, so it is
+    /// shorter from a lower sustain. A key let go early releases from wherever
+    /// the envelope had got to.
+    pub fn envelope(
+        attack: f32,
+        decay: f32,
+        sustain: f32,
+        release: f32,
+        held: f32,
+        at: f32,
+    ) -> f32 {
+        let sustain = sustain.clamp(0.0, 1.0);
+
+        let before = |at: f32| {
+            if at < attack {
+                at / attack.max(f32::EPSILON)
+            } else if at < attack + decay {
+                1.0 - (1.0 - sustain) * (at - attack) / decay.max(f32::EPSILON)
+            } else {
+                sustain
+            }
+        };
+
+        if at <= held {
+            return before(at.max(0.0));
+        }
+
+        let from = before(held.max(0.0));
+        let fallen = (at - held) / release.max(f32::EPSILON);
+
+        (from - fallen).max(0.0)
+    }
+
     /// What a MIDI note number sounds at, in hertz. Fractional notes are
     /// allowed, because a glide and a detune both land between two keys.
     #[inline]
@@ -1306,6 +1370,26 @@ pub mod limiter {
     pub const STEREO_LINK: usize = 3;
 
     pub const PARAMS: usize = 4;
+
+    /// **The gain a peak of `level` is brought back to `ceiling` by**, both
+    /// linear: unity at or under the ceiling, and the ceiling over the level
+    /// above it.
+    #[inline]
+    pub fn gain(level: f32, ceiling: f32) -> f32 {
+        if level > ceiling {
+            ceiling / level
+        } else {
+            1.0
+        }
+    }
+
+    /// Where a peak of `level` decibels comes out against a ceiling of
+    /// `ceiling` decibels, which is the curve the editor draws.
+    #[inline]
+    pub fn out_db(level: f32, ceiling: f32) -> f32 {
+        let gain = gain(crate::from_db(level), crate::from_db(ceiling));
+        level + crate::to_db(gain)
+    }
 }
 
 // A limiter has no ratio and no knee: everything above the ceiling comes back to
@@ -1372,6 +1456,16 @@ pub mod delay {
     pub const MIX: usize = 4;
 
     pub const PARAMS: usize = 5;
+
+    /// **How loud repeat `repeat` is**, counting the first as zero, for a
+    /// feedback given as a share: each pass round the loop multiplies by it.
+    /// Damping and low cut only take more away.
+    #[inline]
+    pub fn repeat_gain(feedback: f32, repeat: u32) -> f32 {
+        feedback
+            .clamp(0.0, MAX_FEEDBACK * 0.01)
+            .powi(repeat.min(i32::MAX as u32) as i32)
+    }
 }
 
 // Damping and low cut sit inside the feedback loop, so they shape how the
@@ -1684,6 +1778,28 @@ pub mod stereo_width {
         hz > super::MIN_HZ
     }
 
+    /// **The mid and the side gains** for a width given in percent and the two
+    /// trims in decibels: the side is scaled by the width as well as its trim.
+    #[inline]
+    pub fn gains(width: f32, mid_db: f32, side_db: f32) -> (f32, f32) {
+        (
+            crate::from_db(mid_db),
+            width * 0.01 * crate::from_db(side_db),
+        )
+    }
+
+    /// A pair of sides as their mid and their side.
+    #[inline]
+    pub fn split(left: f32, right: f32) -> (f32, f32) {
+        ((left + right) * 0.5, (left - right) * 0.5)
+    }
+
+    /// A mid and a side put back together as the two sides.
+    #[inline]
+    pub fn join(mid: f32, side: f32) -> (f32, f32) {
+        (mid + side, mid - side)
+    }
+
     /// What each side is multiplied by for a balance between -1, the left
     /// alone, and 1, the right alone. The side balanced toward stays at full
     /// level.
@@ -1892,6 +2008,79 @@ mod tests {
         generator, limiter, phaser, pitch, reverb, saturation, stereo_width, synth, transient,
         voice,
     };
+
+    #[test]
+    fn the_limiter_holds_every_level_above_its_ceiling_at_it() {
+        assert_eq!(limiter::gain(0.5, 1.0), 1.0);
+        assert!((limiter::gain(2.0, 0.5) - 0.25).abs() < 1e-6);
+
+        assert!((limiter::out_db(-20.0, -6.0) + 20.0).abs() < 1e-3);
+        assert!((limiter::out_db(0.0, -6.0) + 6.0).abs() < 1e-3);
+        assert!((limiter::out_db(12.0, -1.0) + 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_tone_has_the_shape_it_is_named_for() {
+        for waveform in [
+            generator::SINE,
+            generator::TRIANGLE,
+            generator::SAW,
+            generator::SQUARE,
+        ] {
+            for step in 0..64 {
+                let value = generator::shape(waveform, step as f32 / 64.0);
+                assert!((-1.0..=1.0).contains(&value), "{waveform} {value}");
+            }
+        }
+
+        assert!(generator::shape(generator::SINE, 0.25) > 0.999);
+        assert_eq!(generator::shape(generator::TRIANGLE, 0.0), -1.0);
+        assert_eq!(generator::shape(generator::TRIANGLE, 0.5), 1.0);
+        assert_eq!(generator::shape(generator::SAW, 0.0), -1.0);
+        assert_eq!(generator::shape(generator::SQUARE, 0.25), 1.0);
+        assert_eq!(generator::shape(generator::SQUARE, 0.75), -1.0);
+        assert_eq!(generator::shape(generator::WHITE, 0.3), 0.0);
+    }
+
+    #[test]
+    fn repeats_and_tails_fall_as_their_settings_say() {
+        assert_eq!(delay::repeat_gain(0.5, 0), 1.0);
+        assert!((delay::repeat_gain(0.5, 3) - 0.125).abs() < 1e-6);
+        assert!(delay::repeat_gain(5.0, 2) <= 0.95 * 0.95 + 1e-6);
+
+        assert_eq!(reverb::decay_gain(0.0, 2.0), 1.0);
+        assert!((crate::to_db(reverb::decay_gain(2.0, 2.0)) + 60.0).abs() < 0.01);
+        assert!((crate::to_db(reverb::decay_gain(1.0, 2.0)) + 30.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn mid_and_side_come_apart_and_back_together() {
+        let (mid, side) = stereo_width::split(0.75, 0.25);
+        assert_eq!((mid, side), (0.5, 0.25));
+        assert_eq!(stereo_width::join(mid, side), (0.75, 0.25));
+
+        let (mid, side) = stereo_width::gains(200.0, 0.0, 0.0);
+        assert!((mid - 1.0).abs() < 1e-6 && (side - 2.0).abs() < 1e-6);
+        assert_eq!(stereo_width::gains(0.0, 0.0, 6.0).1, 0.0);
+    }
+
+    #[test]
+    fn an_envelope_rises_falls_holds_and_releases_in_straight_lines() {
+        let at = |held, ms| synth::envelope(10.0, 20.0, 0.5, 40.0, held, ms);
+
+        assert_eq!(at(100.0, 0.0), 0.0);
+        assert!((at(100.0, 5.0) - 0.5).abs() < 1e-6);
+        assert!((at(100.0, 10.0) - 1.0).abs() < 1e-6);
+        assert!((at(100.0, 20.0) - 0.75).abs() < 1e-6);
+        assert!((at(100.0, 60.0) - 0.5).abs() < 1e-6);
+
+        // Released from the sustain, which is half way, in half the release.
+        assert!((at(100.0, 110.0) - 0.25).abs() < 1e-6);
+        assert_eq!(at(100.0, 120.0), 0.0);
+
+        // Let go mid-attack: released from where it had got to.
+        assert!((at(5.0, 15.0) - 0.25).abs() < 1e-6);
+    }
 
     #[test]
     fn a_plugin_delays_by_what_it_declares_and_the_limiter_by_its_lookahead() {

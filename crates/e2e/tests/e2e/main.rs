@@ -27,6 +27,7 @@ mod midi;
 mod mixer;
 mod persistence;
 mod pitch;
+mod plots;
 mod raw_settings;
 mod routing;
 mod rta;
@@ -71,6 +72,10 @@ e2e::harness! {
         a_plugin_is_removed_from_the_strip_through_confirm,
         a_title_too_long_for_its_bar_is_cut_rather_than_wrapped,
         a_removed_effects_windows_are_titled_so,
+    },
+    plots::{
+        a_limiter_draws_a_curve_flat_at_its_ceiling,
+        a_delay_draws_its_repeats,
     },
     dsp::{
         signal_legend_squares_follow_text_without_resizing_entity_swatches(timings),

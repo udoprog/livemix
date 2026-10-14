@@ -209,6 +209,15 @@ impl Plugin {
     }
 }
 
+/// **What one rendered view is drawing of one plugin**: its ports, which every
+/// such view reads, and its live plot where `levels` says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PluginView {
+    pub(crate) host: ChainHost,
+    pub(crate) plugin_id: PluginId,
+    pub(crate) levels: bool,
+}
+
 /// What one plugin is doing, for its meters and its transfer curve.
 #[derive(Debug)]
 pub struct AtomicPluginLevels {
@@ -253,6 +262,17 @@ impl AtomicPluginLevels {
         let field = |db: f32, slot: u32| ((Self::to_centi(db) as i16) as u16 as u64) << (slot * 16);
 
         field(input, 0) | field(output, 1) | field(detector, 2) | field(curve_out, 3)
+    }
+
+    /// Put the reading back at silence.
+    #[inline]
+    pub(crate) fn clear(&self) {
+        self.store(
+            dsp::SILENCE_DB,
+            dsp::SILENCE_DB,
+            dsp::SILENCE_DB,
+            dsp::SILENCE_DB,
+        );
     }
 
     /// Store the latest reading, in dBFS.
@@ -343,7 +363,7 @@ impl<'a> SharedState<'a> {
     /// Live plugin-output requirements, keyed the same way: which plugin's
     /// outputs each rendered view is reading.
     #[inline]
-    pub(crate) fn plugin_out_views(&self) -> &Mutex<HashMap<(usize, u32), (ChainHost, PluginId)>> {
+    pub(crate) fn plugin_out_views(&self) -> &Mutex<HashMap<(usize, u32), PluginView>> {
         &self.inner.plugin_out_views
     }
 
@@ -990,17 +1010,11 @@ impl<'a> SharedState<'a> {
     }
 
     /// Say which plugin one rendered view is reading the outputs of.
-    pub(crate) fn set_plugin_out_view(
-        &self,
-        client_id: usize,
-        view_id: u32,
-        host: ChainHost,
-        plugin_id: PluginId,
-    ) {
+    pub(crate) fn set_plugin_out_view(&self, client_id: usize, view_id: u32, view: PluginView) {
         {
             let mut views = self.inner.plugin_out_views.lock();
 
-            if views.insert((client_id, view_id), (host, plugin_id)) == Some((host, plugin_id)) {
+            if views.insert((client_id, view_id), view) == Some(view) {
                 return;
             }
         }
@@ -1008,9 +1022,20 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::PluginOutViewChanged {
             client_id,
             view_id,
-            host,
-            plugin_id,
+            view,
         });
+    }
+
+    /// **Every plugin some view is drawing the live plot of**, into `out`.
+    /// Nothing else is worth a reading.
+    pub(crate) fn plotted_plugins(&self, out: &mut Vec<PluginId>) {
+        out.clear();
+
+        for view in self.inner.plugin_out_views.lock().values() {
+            if view.levels && !out.contains(&view.plugin_id) {
+                out.push(view.plugin_id);
+            }
+        }
     }
 
     /// Stop rendering outputs for one view's sake.

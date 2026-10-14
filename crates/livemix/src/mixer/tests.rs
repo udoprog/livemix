@@ -3132,6 +3132,67 @@ fn an_effects_inputs_read_while_they_are_watched() {
     );
 }
 
+/// **A plugin's live plot is read only while it is drawn, and never while the
+/// plugin is bypassed.** Drawing its ports is not drawing its plot: the routing
+/// matrix does the one without the other, and a reading taken for it would be
+/// a scan per block that nothing shows.
+#[test]
+fn a_plugins_levels_are_taken_only_while_its_plot_is_drawn() {
+    use api::PluginKind;
+
+    let mut rig = Rig::builder()
+        .duration(64)
+        .input(Kind::Mono)
+        .bus(Kind::Mono)
+        .output(Kind::Mono)
+        .route(0, 0)
+        .send(0, 0)
+        .build();
+
+    rig.attach_builtin(
+        Target::Input(0),
+        PluginKind::Limiter,
+        plugin_settings(&[("threshold", -6.0), ("lookahead", 0.0)]),
+        [].into(),
+    );
+
+    let silent = |rig: &Rig| rig.plugin_levels().input <= dsp::SILENCE_DB + 1.0;
+
+    rig.feed(0, &vec![1.0f32; 64]);
+    settle(&mut rig);
+    assert!(silent(&rig), "a reading was taken with nothing drawing it");
+
+    rig.watch_attached_outputs(true);
+    rig.feed(0, &vec![1.0f32; 64]);
+    settle(&mut rig);
+    assert!(
+        silent(&rig),
+        "drawing the ports took a reading for the plot"
+    );
+
+    rig.watch_attached_outputs(false);
+    rig.watch_attached_plot(true);
+    rig.feed(0, &vec![1.0f32; 64]);
+    settle(&mut rig);
+
+    let levels = rig.plugin_levels();
+    assert!(levels.input.abs() < 0.1, "a drawn plot read {levels:?}");
+    assert!(
+        (levels.reduction + 6.0).abs() < 0.5,
+        "the limiter reduced by {} rather than down to its ceiling",
+        levels.reduction
+    );
+
+    rig.watch_attached_plot(false);
+    assert!(silent(&rig), "a closed plot kept its last reading");
+
+    rig.watch_attached_plot(true);
+    rig.set_attached_builtin_enabled(false);
+    rig.feed(0, &vec![1.0f32; 64]);
+    settle(&mut rig);
+    assert!(silent(&rig), "a bypassed plugin took a reading");
+}
+
 /// **A strip's chain reads both of its ends, and only while somebody is
 /// looking.** The routing matrix gives a chain one line and that line stands for
 /// two signals — what the strip handed the chain, and what the chain hands on —

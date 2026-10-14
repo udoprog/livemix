@@ -130,8 +130,7 @@ pub enum ClientEvent {
     PluginOutViewChanged {
         client_id: usize,
         view_id: u32,
-        host: ChainHost,
-        plugin_id: PluginId,
+        view: crate::shared::PluginView,
     },
     PluginOutViewRemoved {
         client_id: usize,
@@ -459,12 +458,11 @@ impl SharedClient {
             }
         }
 
-        for (&(client_id, view_id), &(host, plugin_id)) in shared.plugin_out_views().lock().iter() {
+        for (&(client_id, view_id), &view) in shared.plugin_out_views().lock().iter() {
             push(ClientEvent::PluginOutViewChanged {
                 client_id,
                 view_id,
-                host,
-                plugin_id,
+                view,
             });
         }
     }

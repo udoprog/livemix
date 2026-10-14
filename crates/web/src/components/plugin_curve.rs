@@ -2,12 +2,12 @@
 
 use std::fmt::Write;
 
-use api::PluginKind;
-use dsp::descriptor::{compressor as comp, de_esser, eq, expander as exp};
+use api::{ChainHost, PluginKind};
+use dsp::descriptor::{compressor as comp, de_esser, eq, expander as exp, limiter};
 use dsp::{BandShape, Coeffs, Pass};
 use yew::prelude::*;
 
-use crate::components::{MeterConfig, meter_stops};
+use crate::components::{MeterConfig, PluginOutsWatch, meter_stops};
 use crate::state::{GlobalSamples, Plugin};
 
 /// How finely the equalizer response is sampled across the plot.
@@ -432,10 +432,14 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                 Box::new(move |x| de_esser::out_db(x, threshold, range)),
             )
         }
+        PluginKind::Limiter => {
+            let ceiling = plugin.at(limiter::CEILING);
+
+            (ceiling, 0.0, Box::new(move |x| limiter::out_db(x, ceiling)))
+        }
         PluginKind::Eq
         | PluginKind::Reverb
         | PluginKind::Generator
-        | PluginKind::Limiter
         | PluginKind::Align
         | PluginKind::Delay
         | PluginKind::Chorus
@@ -628,12 +632,13 @@ const UNIT: &str = "dB";
 
 /// The visualization a dynamics plugin has, beyond its own controls: a level
 /// against a level, which nothing else on screen does.
-pub(crate) fn transfer(plugin: &Plugin) -> Html {
-    html! { <LiveTransfer plugin={plugin.clone()} /> }
+pub(crate) fn transfer(host: ChainHost, plugin: &Plugin) -> Html {
+    html! { <LiveTransfer {host} plugin={plugin.clone()} /> }
 }
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct LiveTransferProps {
+    pub(crate) host: ChainHost,
     pub(crate) plugin: Plugin,
 }
 
@@ -641,6 +646,10 @@ pub(crate) struct LiveTransferProps {
 /// it. **Where the levels arrive is the whole point**: an editor given them
 /// redraws every parameter row of every plugin sixty times a second to move one
 /// dot, and nothing else on that window moves on the frame.
+///
+/// **It asks for its own levels**, and only for as long as it is drawn: the
+/// desk takes a plugin's reading only while some view's watch says it is
+/// plotted, so a closed editor costs nothing.
 #[function_component(LiveTransfer)]
 pub(crate) fn live_transfer(props: &LiveTransferProps) -> Html {
     let Some(samples) = use_context::<GlobalSamples>() else {
@@ -650,13 +659,16 @@ pub(crate) fn live_transfer(props: &LiveTransferProps) -> Html {
     let levels = samples.samples().borrow().plugin(props.plugin.id);
 
     html! {
-        <TransferCurve
-            plugin={props.plugin.clone()}
-            input_db={levels.input}
-            output_db={levels.output}
-            detector_db={levels.detector}
-            reduction_db={levels.reduction}
-        />
+        <>
+            <PluginOutsWatch host={props.host} plugin={props.plugin.id} levels=true />
+            <TransferCurve
+                plugin={props.plugin.clone()}
+                input_db={levels.input}
+                output_db={levels.output}
+                detector_db={levels.detector}
+                reduction_db={levels.reduction}
+            />
+        </>
     }
 }
 

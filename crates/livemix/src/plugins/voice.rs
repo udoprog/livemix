@@ -598,7 +598,7 @@ impl Plugin for Voice {
         _: &Aux<'_>,
         _: &mut Outs<'_>,
         ctx: &Ctx,
-        levels: &mut Levels,
+        _: &mut Levels,
     ) {
         let channels = audio.channels().min(MAX_CHANNELS);
         let frames = ctx.frames;
@@ -648,9 +648,6 @@ impl Plugin for Voice {
         let dry_end = 1.0 - self.config.mix;
         let wet_start = self.applied_wet;
         let wet_end = self.config.mix * self.config.gain;
-
-        let mut input_peak = 0.0f32;
-        let mut output_peak = 0.0f32;
 
         // The oscillators and the swap are shared, so they are advanced once per
         // frame rather than once per channel.
@@ -733,8 +730,6 @@ impl Plugin for Voice {
                     None => continue,
                 };
 
-                input_peak = input_peak.max(dry.abs());
-
                 if channel == 0 && (warm || param::shifts(self.playing)) {
                     self.shift.feed(dry);
                 }
@@ -752,8 +747,6 @@ impl Plugin for Voice {
                 });
                 let out = dry * dry_gain + wet * wet_gain * self.fade;
 
-                output_peak = output_peak.max(out.abs());
-
                 if let Some(slot) = audio
                     .get_mut(channel)
                     .and_then(|block| block.get_mut(frame))
@@ -765,8 +758,6 @@ impl Plugin for Voice {
 
         self.applied_dry = dry_end;
         self.applied_wet = wet_end;
-
-        levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
     }
 
     fn tail(&self) -> usize {

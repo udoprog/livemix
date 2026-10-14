@@ -1708,7 +1708,7 @@ pub(super) struct Inner {
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,
     analyzer_views: Mutex<HashMap<(usize, u32), AnalyzerView>>,
     config_seq: Mutex<HashMap<(usize, api::ConfigScope, ConfigKey), u64>>,
-    plugin_out_views: Mutex<HashMap<(usize, u32), (ChainHost, PluginId)>>,
+    plugin_out_views: Mutex<HashMap<(usize, u32), PluginView>>,
     tracks: Mutex<HashMap<TrackId, Track>>,
     /// Players detached from the model, held until the track worker observes
     /// that every backend has let go of its playback cursor.

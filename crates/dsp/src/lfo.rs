@@ -2,6 +2,12 @@
 
 use core::f32::consts::TAU;
 
+/// A sine `phase` cycles in, which is the shape every sweep follows.
+#[inline]
+pub fn sine_at(phase: f32) -> f32 {
+    (TAU * phase).sin()
+}
+
 /// A phase running round a cycle at a rate set per block, read as a sine at
 /// any offset from where it stands.
 #[derive(Debug, Clone, Copy, Default)]
@@ -42,7 +48,7 @@ impl Lfo {
     /// The sine `offset` cycles ahead of where the cycle stands.
     #[inline]
     pub fn sine(&self, offset: f32) -> f32 {
-        (TAU * (self.phase + offset)).sin()
+        sine_at(self.phase + offset)
     }
 
     /// Start the cycle again from its beginning.

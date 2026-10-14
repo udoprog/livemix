@@ -350,8 +350,76 @@ block-row.choice-track.plugin-families {
 }
 
 .plugin-eq-bypassed,
-.transfer-bypassed {
+.transfer-bypassed,
+.plugin-plot-bypassed {
     opacity: 0.45;
+}
+
+.plugin-plot-frame {
+    display: flex;
+    flex-direction: column;
+    gap: $padding-sm;
+    margin-bottom: $padding;
+}
+
+.plugin-plot {
+    display: block;
+    aspect-ratio: 8 / 3;
+    width: 100%;
+    max-width: 30rem;
+    background: $plot-background-color;
+    border-radius: $border-radius;
+    overflow: hidden;
+}
+
+.plugin-plot-axis {
+    display: flex;
+    justify-content: space-between;
+    width: 100%;
+    max-width: 30rem;
+    color: $hint-color;
+    font-size: $font-size-detail;
+    font-variant-numeric: tabular-nums;
+}
+
+.plot-rule {
+    stroke: $plot-rule-color;
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
+.plot-guide,
+.plot-reference {
+    fill: none;
+    stroke: $plot-rule-color;
+    stroke-width: 1;
+    stroke-dasharray: 3 3;
+    vector-effect: non-scaling-stroke;
+}
+
+.plot-second {
+    stroke-opacity: 0.45;
+}
+
+.plot-area {
+    fill: $plot-accent-color;
+    fill-opacity: 0.16;
+    stroke: none;
+}
+
+.plot-stem,
+.plot-stem-dry {
+    stroke-width: 2;
+    stroke-linecap: round;
+    vector-effect: non-scaling-stroke;
+}
+
+.plot-stem {
+    stroke: $plot-accent-color;
+}
+
+.plot-stem-dry {
+    stroke: $plot-rule-color;
 }
 
 .transfer {

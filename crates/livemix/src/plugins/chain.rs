@@ -42,6 +42,9 @@ struct Slot {
     /// taken only while an editor is open on it -- the same demand that decides
     /// which of its outputs are rendered at all.
     metered: bool,
+    /// **Whether anything is drawing this plugin's live plot.** The plugin
+    /// takes its reading for it, and the slot stores it, only while one is.
+    plotted: bool,
     /// The block the plugin works when it is not working the strip's own: its
     /// own width, provisioned here on the control plane because the audio thread
     /// cannot allocate one.
@@ -85,6 +88,7 @@ impl Slot {
             ports,
             width,
             metered: false,
+            plotted: false,
             work: Scratch::preallocated(),
             taps,
             heard: false,
@@ -140,6 +144,7 @@ impl Slot {
             ports: want.ports,
             width: want.width,
             metered: false,
+            plotted: false,
             work,
             taps,
             heard: false,
@@ -605,6 +610,21 @@ impl Chain {
         }
     }
 
+    /// **Say which plugins anything is drawing the live plot of.** Only those
+    /// take a reading, and one that stops being drawn is put back at silence,
+    /// so the next look does not open on a level from before.
+    pub(crate) fn set_plotted(&mut self, wanted: impl Fn(PluginId) -> bool) {
+        for slot in &mut self.slots {
+            let plotted = wanted(slot.id);
+
+            if slot.plotted && !plotted {
+                slot.levels.clear();
+            }
+
+            slot.plotted = plotted;
+        }
+    }
+
     /// Advance every bank over a cycle that fed it nothing, so a plugin that
     /// stops being reached decays away rather than leaving its last frame on
     /// screen. See [`crate::mixer::Analysis::idle`].
@@ -756,6 +776,19 @@ impl Chain {
         slot.meters.levels(side, index as usize)
     }
 
+    /// What the first slot in this chain last stored for its live plot.
+    #[cfg_attr(
+        not(any(test, feature = "bench")),
+        expect(dead_code, reason = "read by the mixer's test rig alone")
+    )]
+    pub(crate) fn plugin_levels(&self) -> api::PluginLevels {
+        let Some(slot) = self.slots.first() else {
+            return api::PluginLevels::default();
+        };
+
+        slot.levels.load()
+    }
+
     /// Every output of this chain's plugins that is delivered to a port.
     #[inline]
     pub(crate) fn tap_routes(&self, host: ChainHost) -> impl Iterator<Item = TapRoute> + '_ {
@@ -883,7 +916,7 @@ impl Chain {
             }
             .with_notes(reaching);
 
-            let mut levels = Levels::default();
+            let mut levels = Levels::wanted(slot.plotted && slot.enabled);
             let ports = slot.ports;
             let metered = slot.metered;
 
@@ -1338,6 +1371,13 @@ impl Inserts {
     pub(crate) fn set_metered(&mut self, wanted: impl Fn(PluginId) -> bool + Copy) {
         self.pre.set_metered(wanted);
         self.post.set_metered(wanted);
+    }
+
+    /// Say which plugins across both chains anything is drawing the plot of.
+    #[inline]
+    pub(crate) fn set_plotted(&mut self, wanted: impl Fn(PluginId) -> bool + Copy) {
+        self.pre.set_plotted(wanted);
+        self.post.set_plotted(wanted);
     }
 
     /// Advance both chains' banks over a cycle that fed them nothing.

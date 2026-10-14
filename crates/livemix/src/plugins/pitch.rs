@@ -180,7 +180,7 @@ impl Plugin for Pitch {
         _: &Aux<'_>,
         _: &mut Outs<'_>,
         ctx: &Ctx,
-        levels: &mut Levels,
+        _: &mut Levels,
     ) {
         let channels = audio.channels().min(MAX_CHANNELS);
         let frames = ctx.frames;
@@ -243,9 +243,6 @@ impl Plugin for Pitch {
         let wet_start = self.applied_wet;
         let wet_end = self.config.mix * self.config.gain;
 
-        let mut input_peak = 0.0f32;
-        let mut output_peak = 0.0f32;
-
         for frame in 0..frames {
             let position = frame as f32 / frames as f32;
             let dry_gain = lerp(dry_start, dry_end, position);
@@ -305,8 +302,6 @@ impl Plugin for Pitch {
                     None => continue,
                 };
 
-                input_peak = input_peak.max(dry.abs());
-
                 // Fed whichever path is running, so that taking up the interval
                 // again does not start on a period that stopped being looked for
                 // when the mode last changed.
@@ -344,8 +339,6 @@ impl Plugin for Pitch {
 
                 let out = dry * dry_gain + wet * wet_gain * self.fade;
 
-                output_peak = output_peak.max(out.abs());
-
                 if let Some(slot) = audio
                     .get_mut(channel)
                     .and_then(|block| block.get_mut(frame))
@@ -357,8 +350,6 @@ impl Plugin for Pitch {
 
         self.applied_dry = dry_end;
         self.applied_wet = wet_end;
-
-        levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
     }
 
     fn reset(&mut self) {

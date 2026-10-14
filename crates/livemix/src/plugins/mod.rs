@@ -571,26 +571,51 @@ impl<'a> Outs<'a> {
     }
 }
 
-/// What a plugin is doing to the signal, for its visualization.
+/// What a plugin is doing to the signal, for its live plot.
+///
+/// **Taken only while somebody is drawing it.** A plugin asks
+/// [`Levels::is_wanted`] before scanning for a reading, and a reading nobody
+/// asked for is dropped, so a closed editor or a bypassed plugin costs no scan
+/// at all. The default wants nothing.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Levels {
+    wanted: bool,
     audio: Option<(f32, f32)>,
     operating: Option<(f32, f32)>,
 }
 
 impl Levels {
+    /// A reading for one block, taken only where `wanted`.
+    #[inline]
+    pub(crate) fn wanted(wanted: bool) -> Self {
+        Self {
+            wanted,
+            ..Self::default()
+        }
+    }
+
+    /// Whether anything is drawing this reading.
+    #[inline]
+    pub(crate) fn is_wanted(&self) -> bool {
+        self.wanted
+    }
+
     /// Report the audio passing through: the peak entering the plugin and the
     /// peak leaving it, both in dBFS.
     #[inline]
     pub(crate) fn set(&mut self, input_db: f32, output_db: f32) {
-        self.audio = Some((input_db, output_db));
+        if self.wanted {
+            self.audio = Some((input_db, output_db));
+        }
     }
 
     /// Report where the plugin is sitting on its own transfer curve: the level
     /// the detector arrived at, and what the curve maps it to, both in dBFS.
     #[inline]
     pub(crate) fn set_operating(&mut self, detector_db: f32, curve_out_db: f32) {
-        self.operating = Some((detector_db, curve_out_db));
+        if self.wanted {
+            self.operating = Some((detector_db, curve_out_db));
+        }
     }
 
     /// The audio peaks, if they were reported.

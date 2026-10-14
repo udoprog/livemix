@@ -7,6 +7,8 @@ use api::{MAX_CHANNELS, PluginKind, Value};
 use dsp::descriptor::de_esser as param;
 use dsp::{Biquad, Coeffs, Detector, EnvelopeFollower};
 
+use crate::audio_math as math;
+
 use super::dynamics::time_coeff;
 use super::{
     Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, Smoothed, approach, lerp, setting,
@@ -95,8 +97,14 @@ impl Plugin for DeEsser {
         let coeffs = Coeffs::band_pass(self.rate, now.freq, now.q);
         let key = aux.signal(dsp::INPUT_KEY);
 
-        let mut input_peak = 0.0f32;
-        let mut output_peak = 0.0f32;
+        let wanted = levels.is_wanted();
+        let peak = |audio: &Blocks<'_>| {
+            (0..channels)
+                .filter_map(|channel| audio.get(channel))
+                .fold(0.0f32, |peak, block| peak.max(math::peak_abs(block)))
+        };
+
+        let input_peak = if wanted { peak(audio) } else { 0.0 };
         let mut loudest = (dsp::SILENCE_DB, 0.0f32);
 
         for frame in 0..frames {
@@ -157,7 +165,6 @@ impl Plugin for DeEsser {
                 };
 
                 let input = *sample;
-                input_peak = input_peak.max(input.abs());
 
                 let band = self.band[channel].process(&coeffs, input);
                 let split = input - band * (1.0 - gain);
@@ -165,12 +172,13 @@ impl Plugin for DeEsser {
 
                 let detected = heard[channel.min(listened.saturating_sub(1))];
                 *sample = lerp(processed, detected, listen);
-
-                output_peak = output_peak.max(sample.abs());
             }
         }
 
-        levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
+        if wanted {
+            levels.set(dsp::to_db(input_peak), dsp::to_db(peak(audio)));
+        }
+
         levels.set_operating(loudest.0, loudest.0 + loudest.1);
     }
 
@@ -356,7 +364,7 @@ mod tests {
 
         let mut de_esser = configured(&[(param::BAND, param::WIDE as f32)]);
         let signal = Signal::new(std::iter::once(key.as_slice()));
-        let mut levels = Levels::default();
+        let mut levels = Levels::wanted(true);
         let out = run_with(&mut de_esser, &input, &Aux::keyed(signal), &mut levels);
 
         assert!((level_of(&out, 200.0) - 0.125).abs() < 0.02);

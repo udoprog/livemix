@@ -162,13 +162,10 @@ impl Generator {
 
         let out = match self.config.waveform {
             param::SINE => sine(phase),
-            param::TRIANGLE => 4.0 * (phase - (phase + 0.5).floor()).abs() - 1.0,
-            param::SAW => {
-                let naive = 2.0 * phase - 1.0;
-                naive - poly_blep(phase, increment)
-            }
+            param::TRIANGLE => param::shape(param::TRIANGLE, phase),
+            param::SAW => param::shape(param::SAW, phase) - poly_blep(phase, increment),
             param::SQUARE => {
-                let naive = if phase < 0.5 { 1.0 } else { -1.0 };
+                let naive = param::shape(param::SQUARE, phase);
                 let half = if phase < 0.5 {
                     phase + 0.5
                 } else {
@@ -212,7 +209,7 @@ impl Plugin for Generator {
         _: &Aux<'_>,
         _: &mut Outs<'_>,
         ctx: &Ctx,
-        levels: &mut Levels,
+        _: &mut Levels,
     ) {
         let channels = audio.channels().min(MAX_CHANNELS);
         let frames = ctx.frames;
@@ -264,9 +261,6 @@ impl Plugin for Generator {
         let wet_start = self.applied_wet;
         let wet_end = self.config.mix * self.config.level;
 
-        let mut input_peak = 0.0f32;
-        let mut output_peak = 0.0f32;
-
         for channel in 0..channels {
             let source = if channel < streams { channel } else { 0 };
 
@@ -274,22 +268,12 @@ impl Plugin for Generator {
                 continue;
             };
 
-            for sample in block.iter() {
-                input_peak = input_peak.max(sample.abs());
-            }
-
             math::scale_ramp(block, dry_start, dry_end);
             math::add_ramp(block, &self.wet[source], wet_start, wet_end);
-
-            for sample in block.iter() {
-                output_peak = output_peak.max(sample.abs());
-            }
         }
 
         self.applied_dry = dry_end;
         self.applied_wet = wet_end;
-
-        levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
     }
 
     fn reset(&mut self) {

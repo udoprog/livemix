@@ -166,10 +166,9 @@ impl Reconcile {
             ClientEvent::PluginOutViewChanged {
                 client_id,
                 view_id,
-                host,
-                plugin_id,
+                view,
             } => {
-                mixer.set_plugin_out_view(client_id, view_id, host, plugin_id);
+                mixer.set_plugin_out_view(client_id, view_id, view);
             }
             ClientEvent::PluginOutViewRemoved { client_id, view_id } => {
                 mixer.remove_plugin_out_view(client_id, view_id);

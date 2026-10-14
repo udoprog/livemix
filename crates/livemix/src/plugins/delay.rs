@@ -147,7 +147,7 @@ impl Plugin for Echo {
         _: &Aux<'_>,
         outs: &mut Outs<'_>,
         ctx: &Ctx,
-        levels: &mut Levels,
+        _: &mut Levels,
     ) {
         let channels = audio.channels().min(MAX_CHANNELS);
         let frames = ctx.frames;
@@ -160,15 +160,12 @@ impl Plugin for Echo {
             buffer.resize(frames, 0.0);
         }
 
-        let mut input_peak = 0.0f32;
-
         for channel in 0..channels {
             let Some(block) = audio.get(channel) else {
                 continue;
             };
 
             for (sample, slot) in block.iter().zip(&mut self.dry[channel]) {
-                input_peak = input_peak.max(sample.abs());
                 *slot = *sample;
             }
         }
@@ -187,7 +184,6 @@ impl Plugin for Echo {
 
         let start = was.mix;
         let end = config.mix;
-        let mut output_peak = 0.0f32;
 
         for channel in 0..channels {
             let Some(block) = audio.get_mut(channel) else {
@@ -196,10 +192,6 @@ impl Plugin for Echo {
 
             math::copy_ramp(block, &self.dry[channel], 1.0 - start, 1.0 - end);
             math::add_ramp(block, &self.wet[channel], start, end);
-
-            for sample in block.iter() {
-                output_peak = output_peak.max(sample.abs());
-            }
         }
 
         if let Some(tap) = outs.get_mut(dsp::OUTPUT_DRY) {
@@ -209,8 +201,6 @@ impl Plugin for Echo {
         if let Some(tap) = outs.get_mut(dsp::OUTPUT_WET) {
             tap_into(&self.wet, channels, tap);
         }
-
-        levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
     }
 
     fn reset(&mut self) {

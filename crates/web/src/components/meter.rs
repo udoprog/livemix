@@ -141,6 +141,10 @@ static NEXT_OUT_VIEW_ID: AtomicU32 = AtomicU32::new(1);
 pub(crate) struct PluginOutsWatchProps {
     pub(crate) host: ChainHost,
     pub(crate) plugin: PluginId,
+    /// Whether the plugin's live plot is drawn as well, which is the one thing
+    /// its levels are read for.
+    #[prop_or_default]
+    pub(crate) levels: bool,
 }
 
 pub(crate) enum PluginOutsWatchMsg {
@@ -159,8 +163,10 @@ impl PluginOutsWatch {
     /// State the watch as the props currently aim it. The view identifier stays
     /// the same, so a re-aim moves the watch rather than leaking one.
     fn register(&self, ctx: &Context<Self>) {
+        let props = ctx.props();
+
         self.global
-            .set_plugin_out_view(self.view_id, ctx.props().host, ctx.props().plugin);
+            .set_plugin_out_view(self.view_id, props.host, props.plugin, props.levels);
     }
 }
 

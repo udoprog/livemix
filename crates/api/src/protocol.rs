@@ -1663,6 +1663,9 @@ pub struct SetPluginOutViewRequest {
     pub view_id: u32,
     pub host: ChainHost,
     pub plugin_id: PluginId,
+    /// Whether the view also draws the plugin's live plot, which is the only
+    /// thing its [`PluginLevels`] are taken for.
+    pub levels: bool,
 }
 
 /// Stop rendering outputs for one view's sake.
@@ -2521,7 +2524,8 @@ pub struct SessionsPresenceEvent {
 }
 
 /// What a dynamics plugin is doing to the signal right now, for the transfer
-/// curve's operating point.
+/// curve's operating point. Sent only for plugins some view is drawing the
+/// live plot of ([`SetPluginOutViewRequest::levels`]).
 #[derive(Debug, Default, Clone, Copy, Encode, Decode)]
 pub struct PluginLevels {
     pub input: f32,

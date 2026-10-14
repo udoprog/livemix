@@ -13,7 +13,7 @@ use crate::audio_math::{self as math, FlushDenormals};
 use crate::gain_smoother::{DEFAULT_SMOOTHING_NANOS, GainSmoother};
 use crate::meter::PeakMeter;
 use crate::plugins::{Blocks, Bypass, Ctx, Messages};
-use crate::shared::{Health, Running, Transport as SharedTransport};
+use crate::shared::{Health, PluginView, Running, Transport as SharedTransport};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use super::{
@@ -69,7 +69,7 @@ pub(crate) struct Processor {
     pub(crate) solo: SoloBus,
     pub(crate) keys: Keys,
     pub(crate) taps: Taps,
-    pub(crate) plugin_out_views: HashMap<(usize, u32), (ChainHost, PluginId)>,
+    pub(crate) plugin_out_views: HashMap<(usize, u32), PluginView>,
     pub(crate) captures: Captures,
     pub(crate) playbacks: Playbacks,
     pub(crate) tape: Option<Arc<SharedTransport>>,
@@ -1043,7 +1043,7 @@ impl Processor {
 
             let watched = hosts().flat_map(|(host, inserts)| {
                 inserts.watched_outputs(host, move |id| {
-                    views.values().any(|&(h, p)| h == host && p == id)
+                    views.values().any(|v| v.host == host && v.plugin_id == id)
                 })
             });
 
@@ -1053,7 +1053,18 @@ impl Processor {
         // The same demand, said to the chains themselves: a plugin nobody is
         // looking at does not read its own ports.
         let looking = |host: ChainHost| {
-            move |id: PluginId| views.values().any(|&(h, p)| h == host && p == id)
+            move |id: PluginId| views.values().any(|v| v.host == host && v.plugin_id == id)
+        };
+
+        // **A live plot is a narrower demand than its ports**: the routing
+        // matrix draws an effect's ports without its plot, and only an open
+        // plot is worth the plugin taking a reading for.
+        let plotting = |host: ChainHost| {
+            move |id: PluginId| {
+                views
+                    .values()
+                    .any(|v| v.levels && v.host == host && v.plugin_id == id)
+            }
         };
 
         // **And the chain itself is read on the same demand.** Nothing draws a
@@ -1061,41 +1072,34 @@ impl Processor {
         // routing matrix asks for both from the one band -- so the watch a
         // plugin's ports already answer to is the watch the chain's two ends
         // answer to as well, rather than a second one saying the same thing.
-        let watched = |host: ChainHost| views.values().any(|&(h, _)| h == host);
+        let watched = |host: ChainHost| views.values().any(|v| v.host == host);
 
         for port in inputs.iter_mut() {
             let host = ChainHost::Port { id: port.id };
             port.inserts.set_metered(looking(host));
+            port.inserts.set_plotted(plotting(host));
             port.inserts.set_chain_metered(watched(host));
         }
 
         for port in outputs.iter_mut() {
             let host = ChainHost::Port { id: port.id };
             port.inserts.set_metered(looking(host));
+            port.inserts.set_plotted(plotting(host));
             port.inserts.set_chain_metered(watched(host));
         }
 
         for bus in buses.iter_mut() {
             let host = ChainHost::Bus { id: bus.id };
             bus.inserts.set_metered(looking(host));
+            bus.inserts.set_plotted(plotting(host));
             bus.inserts.set_chain_metered(watched(host));
         }
     }
 
     /// Say which plugin one rendered view is reading the outputs of, and render
     /// them for as long as it is.
-    pub(crate) fn set_plugin_out_view(
-        &mut self,
-        client_id: usize,
-        view_id: u32,
-        host: ChainHost,
-        plugin_id: PluginId,
-    ) {
-        if self
-            .plugin_out_views
-            .insert((client_id, view_id), (host, plugin_id))
-            == Some((host, plugin_id))
-        {
+    pub(crate) fn set_plugin_out_view(&mut self, client_id: usize, view_id: u32, view: PluginView) {
+        if self.plugin_out_views.insert((client_id, view_id), view) == Some(view) {
             return;
         }
 

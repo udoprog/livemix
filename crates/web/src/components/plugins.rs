@@ -15,7 +15,7 @@ use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Sect
 use crate::components::{
     BarHost, Channel, Choice, ControlAddress, InlineToggle, LinkToggle, PluginOutsWatch,
     RelatedItem, RelatedToolbar, SampleSource, Select, Slider, Switch, TapSelect, TextInput,
-    Toggle, ValueField, channel_side, form, plugin_curve, row_with,
+    Toggle, ValueField, channel_side, form, plugin_curve, plugin_plot, row_with,
 };
 use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
@@ -616,26 +616,11 @@ impl Plugins {
                     });
 
                 html! {
-                    <>
-                        <div class="form-wide">{ plugin_curve::transfer(plugin) }</div>
-                        { for controls }
-                    </>
+                    <>{ for controls }</>
                 }
             }
-            PluginKind::DeEsser => {
-                let controls = plugin
-                    .params()
-                    .iter()
-                    .map(|param| self.control(ctx, plugin, param, label_of(param.key)));
-
-                html! {
-                    <>
-                        <div class="form-wide">{ plugin_curve::transfer(plugin) }</div>
-                        { for controls }
-                    </>
-                }
-            }
-            PluginKind::Reverb
+            PluginKind::DeEsser
+            | PluginKind::Reverb
             | PluginKind::Limiter
             | PluginKind::Align
             | PluginKind::Delay
@@ -752,11 +737,22 @@ impl Plugins {
 
         let heading = form::heading(&self.l10n, "fx-parameters", None);
 
+        let plot = match plugin.kind {
+            PluginKind::Compressor
+            | PluginKind::Expander
+            | PluginKind::DeEsser
+            | PluginKind::Limiter => Some(plugin_curve::transfer(ctx.props().host, plugin)),
+            _ => plugin_plot::plot(plugin),
+        };
+
+        let plot = plot.map(|plot| html! { <div class="form-wide">{plot}</div> });
+
         html! {
             <column class="plugin-editor" data-test="plugin-editor">
                 <div class={form::measured()}>
                     {self.name_row(ctx, plugin)}
                     {heading}
+                    {plot}
                     {body}
                     {self.routing_panel(ctx, plugin)}
                 </div>

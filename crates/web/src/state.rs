@@ -5794,15 +5794,23 @@ impl Global {
     }
 
     /// Say that one rendered view is reading what a plugin's outputs are
-    /// producing, so the backend renders them while it is.
+    /// producing, so the backend renders them while it is, and whether it
+    /// draws the plugin's live plot too.
     #[inline]
-    pub(crate) fn set_plugin_out_view(&self, view_id: u32, host: ChainHost, plugin_id: PluginId) {
+    pub(crate) fn set_plugin_out_view(
+        &self,
+        view_id: u32,
+        host: ChainHost,
+        plugin_id: PluginId,
+        levels: bool,
+    ) {
         self.send(
             Message::UpdatingConfig,
             api::SetPluginOutViewRequest {
                 view_id,
                 host,
                 plugin_id,
+                levels,
             },
         );
     }

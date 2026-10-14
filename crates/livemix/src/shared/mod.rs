@@ -4,9 +4,9 @@ mod shared;
 pub(crate) use self::shared::{
     AtomicChainMeters, AtomicMeter, AtomicPluginLevels, AtomicPluginMeters, AtomicPolarity,
     AtomicSpectrum, AtomicState, AtomicTrack, AtomicValue, Auditioned, Bus, BusInput, BusOutput,
-    Dca, GraphLink, Health, Part, Placement, Plugin, Port, PortOutput, Project, ProjectFile,
-    Recording, Session, Shared, SharedState, Snippet, State, StoredPlugin, StoredTrack, Timings,
-    Track, TrackState,
+    Dca, GraphLink, Health, Part, Placement, Plugin, PluginView, Port, PortOutput, Project,
+    ProjectFile, Recording, Session, Shared, SharedState, Snippet, State, StoredPlugin,
+    StoredTrack, Timings, Track, TrackState,
 };
 
 /// What the clock livemix runs on will and will not do.

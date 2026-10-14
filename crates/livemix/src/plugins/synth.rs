@@ -991,7 +991,7 @@ impl Plugin for Synth {
         aux: &Aux<'_>,
         _: &mut Outs<'_>,
         ctx: &Ctx,
-        levels: &mut Levels,
+        _: &mut Levels,
     ) {
         let channels = audio.channels().min(MAX_CHANNELS);
         let frames = ctx.frames;
@@ -1024,9 +1024,6 @@ impl Plugin for Synth {
 
         let level = self.config.level;
 
-        let mut input_peak = 0.0f32;
-        let mut output_peak = 0.0f32;
-
         // **Added and not mixed.** A synthesizer plays alongside what the bus is
         // already carrying, exactly as a second source routed in would; a
         // generator replaces it, and that is what a generator's `mix` is for.
@@ -1035,18 +1032,8 @@ impl Plugin for Synth {
                 continue;
             };
 
-            for sample in block.iter() {
-                input_peak = input_peak.max(sample.abs());
-            }
-
             crate::audio_math::add_ramp(block, &self.wet, level, level);
-
-            for sample in block.iter() {
-                output_peak = output_peak.max(sample.abs());
-            }
         }
-
-        levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
     }
 
     /// **What a synthesizer owes is a state and not a setting.** A reverb's
@@ -1112,7 +1099,7 @@ mod tests {
     use dsp::descriptor::generator as wave;
     use dsp::descriptor::synth as param;
 
-    use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, Stage, Synth, messages};
+    use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, Stage, Synth, Voice, messages};
     use crate::plugins::Messages;
 
     const RATE: f32 = 48_000.0;
@@ -1359,6 +1346,50 @@ mod tests {
 
         assert_eq!(block(&mut synth, &ctx, &[]), 0.0);
         assert_eq!(sounding(&synth), 0);
+    }
+
+    /// **The envelope the editor draws is the one a voice runs**, stage by
+    /// stage, for a key let go both after the sustain is reached and before
+    /// the decay has finished.
+    #[test]
+    fn a_voice_follows_the_envelope_the_editor_draws() {
+        let (attack, decay, sustain, release) = (10.0, 20.0, 50.0, 40.0);
+
+        let (synth, _) = synth(&[
+            (param::ATTACK, attack),
+            (param::DECAY, decay),
+            (param::SUSTAIN, sustain),
+            (param::RELEASE, release),
+        ]);
+
+        for held in [50.0f32, 18.0] {
+            let mut voice = Voice::default();
+            voice.strike(60, 1.0, 440.0, None, 0);
+
+            let held_frames = (held * RATE / 1000.0) as usize;
+
+            for frame in 0..(RATE * 0.1) as usize {
+                if frame == held_frames {
+                    voice.release();
+                }
+
+                let ran = voice.envelope(&synth.config);
+                let ms = (frame + 1) as f32 * 1000.0 / RATE;
+                let drawn = param::envelope(
+                    attack,
+                    decay,
+                    sustain * 0.01,
+                    release,
+                    held_frames as f32 * 1000.0 / RATE,
+                    ms,
+                );
+
+                assert!(
+                    (ran - drawn).abs() < 0.01,
+                    "at {ms} ms, held {held} ms: the voice stood at {ran} and the plot at {drawn}"
+                );
+            }
+        }
     }
 
     /// A note struck makes a sound, and the sound stops once it is let go of

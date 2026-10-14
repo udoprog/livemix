@@ -14,7 +14,7 @@ use api::{
 use crate::plugins::ConfigKey;
 use crate::shared::{
     AtomicChainMeters, AtomicMeter, AtomicPolarity, AtomicSpectrum, AtomicState, AtomicValue,
-    Plugin, State, StoredPlugin,
+    Plugin, PluginView, State, StoredPlugin,
 };
 
 use super::{
@@ -1169,6 +1169,16 @@ impl Rig {
     /// ([`api::SetPluginOutViewRequest`]): watched outputs are rendered whether
     /// or not anything is routed from them, for as long as the watch stands.
     pub fn watch_attached_outputs(&mut self, watching: bool) {
+        self.watch_attached(watching, false);
+    }
+
+    /// Watch or stop watching the attached plugin's live plot, exactly as an
+    /// open transfer curve does: its ports and its levels together.
+    pub fn watch_attached_plot(&mut self, watching: bool) {
+        self.watch_attached(watching, true);
+    }
+
+    fn watch_attached(&mut self, watching: bool, levels: bool) {
         let Some((target, ..)) = self.attached.clone() else {
             // An unattached plugin is a malformed test/benchmark fixture.
             panic!("nothing has been attached to watch");
@@ -1187,8 +1197,15 @@ impl Rig {
         };
 
         if watching {
-            self.mixer
-                .set_plugin_out_view(0, 0, host, PluginId::new(9_000));
+            self.mixer.set_plugin_out_view(
+                0,
+                0,
+                PluginView {
+                    host,
+                    plugin_id: PluginId::new(9_000),
+                    levels,
+                },
+            );
         } else {
             self.mixer.remove_plugin_out_view(0, 0);
         }
@@ -1491,6 +1508,22 @@ impl Rig {
     /// the routing matrix draws beside that output's name.
     pub fn plugin_meter(&self, output: u8) -> MeterLevels {
         self.plugin_port_meter(api::Direction::Output, output)
+    }
+
+    /// What the attached plugin last stored for its live plot.
+    pub fn plugin_levels(&self) -> api::PluginLevels {
+        let Some((target, ..)) = self.attached.as_ref() else {
+            // An unattached plugin is a malformed test/benchmark fixture.
+            panic!("nothing has been attached to meter");
+        };
+
+        let inserts = match target {
+            Target::Input(i) => &self.mixer.inputs[self.inputs[*i].slot].inserts,
+            Target::Bus(i) => &self.mixer.buses[self.buses[*i].slot].inserts,
+            Target::Output(i) => &self.mixer.outputs[self.outputs[*i].slot].inserts,
+        };
+
+        inserts.pre.plugin_levels()
     }
 
     /// What one of the attached plugin's ports is reading, either side.

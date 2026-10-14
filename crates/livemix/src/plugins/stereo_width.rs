@@ -7,8 +7,6 @@ use api::{MAX_CHANNELS, PluginKind, Value};
 use dsp::descriptor::stereo_width as param;
 use dsp::{Biquad, Coeffs};
 
-use crate::audio_math as math;
-
 use super::{
     Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, Smoothed, approach, lerp, setting,
 };
@@ -72,9 +70,15 @@ impl Plugin for StereoWidth {
 
         let (left, right) = param::balance(get(param::BALANCE) * 0.01);
 
+        let (mid, side) = param::gains(
+            get(param::WIDTH),
+            get(param::MID_GAIN),
+            get(param::SIDE_GAIN),
+        );
+
         self.config.set(Config {
-            mid: dsp::from_db(get(param::MID_GAIN)),
-            side: get(param::WIDTH) * 0.01 * dsp::from_db(get(param::SIDE_GAIN)),
+            mid,
+            side,
             left,
             right,
             low_cut: get(param::SIDE_LOW_CUT),
@@ -95,16 +99,11 @@ impl Plugin for StereoWidth {
         _: &Aux<'_>,
         _: &mut Outs<'_>,
         ctx: &Ctx,
-        levels: &mut Levels,
+        _: &mut Levels,
     ) {
         let frames = ctx.frames;
 
         let Some((left, right)) = audio.pair_mut() else {
-            if let Some(block) = audio.get(0) {
-                let peak = dsp::to_db(math::peak_abs(block));
-                levels.set(peak, peak);
-            }
-
             return;
         };
 
@@ -117,23 +116,18 @@ impl Plugin for StereoWidth {
         self.mid.resize(frames, 0.0);
         self.side.resize(frames, 0.0);
 
-        let input_peak = math::peak_abs(&left[..frames]).max(math::peak_abs(&right[..frames]));
-
         let was = self.config.advance(ctx);
         let now = self.config.applied();
 
         let coeffs = Coeffs::high_pass(self.rate, now.low_cut, LOW_CUT_Q);
 
         for frame in 0..frames {
-            let (l, r) = (left[frame], right[frame]);
-            self.mid[frame] = (l + r) * 0.5;
-            let side = (l - r) * 0.5;
+            let (mid, side) = param::split(left[frame], right[frame]);
+            self.mid[frame] = mid;
             let cut = self.low_cut.process(&coeffs, side);
             let t = (frame + 1) as f32 / frames as f32;
             self.side[frame] = lerp(side, cut, lerp(was.cut, now.cut, t));
         }
-
-        let mut output_peak = 0.0f32;
 
         for frame in 0..frames {
             let t = (frame + 1) as f32 / frames as f32;
@@ -141,13 +135,10 @@ impl Plugin for StereoWidth {
             let mid = self.mid[frame] * lerp(was.mid, now.mid, t);
             let side = self.side[frame] * lerp(was.side, now.side, t);
 
-            left[frame] = (mid + side) * lerp(was.left, now.left, t);
-            right[frame] = (mid - side) * lerp(was.right, now.right, t);
-
-            output_peak = output_peak.max(left[frame].abs()).max(right[frame].abs());
+            let (l, r) = param::join(mid, side);
+            left[frame] = l * lerp(was.left, now.left, t);
+            right[frame] = r * lerp(was.right, now.right, t);
         }
-
-        levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
     }
 
     fn reset(&mut self) {

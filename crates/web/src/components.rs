@@ -158,6 +158,7 @@ pub(crate) use self::rta::{
 };
 
 mod plugin_curve;
+mod plugin_plot;
 
 mod dialog;
 pub(crate) use self::dialog::Dialog;

@@ -6,8 +6,6 @@ use std::collections::BTreeMap;
 use api::{PluginKind, Value};
 use dsp::descriptor::amplifier as param;
 
-use crate::audio_math as math;
-
 use super::{
     Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, Smoothed, approach, lerp, setting,
 };
@@ -45,13 +43,10 @@ impl Plugin for Amplifier {
         _: &Aux<'_>,
         _: &mut Outs<'_>,
         ctx: &Ctx,
-        levels: &mut Levels,
+        _: &mut Levels,
     ) {
         let was = self.config.advance(ctx).gain;
         let now = self.config.applied().gain;
-
-        let mut input_peak = 0.0f32;
-        let mut output_peak = 0.0f32;
 
         for channel in 0..audio.channels() {
             let Some(block) = audio.get_mut(channel) else {
@@ -60,8 +55,6 @@ impl Plugin for Amplifier {
 
             let frames = ctx.frames.min(block.len());
             let block = &mut block[..frames];
-
-            input_peak = input_peak.max(math::peak_abs(block));
 
             if was == now {
                 for sample in block.iter_mut() {
@@ -73,11 +66,7 @@ impl Plugin for Amplifier {
                     *sample *= lerp(was, now, t);
                 }
             }
-
-            output_peak = output_peak.max(math::peak_abs(block));
         }
-
-        levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
     }
 
     fn reset(&mut self) {}

@@ -83,7 +83,7 @@ impl Plugin for Transient {
         aux: &Aux<'_>,
         _: &mut Outs<'_>,
         ctx: &Ctx,
-        levels: &mut Levels,
+        _: &mut Levels,
     ) {
         let channels = audio.channels().min(MAX_CHANNELS);
         let frames = ctx.frames;
@@ -98,15 +98,12 @@ impl Plugin for Transient {
 
         self.gain.resize(frames, 1.0);
 
-        let mut input_peak = 0.0f32;
-
         for channel in 0..channels {
             let Some(block) = audio.get(channel) else {
                 continue;
             };
 
             for (sample, slot) in block.iter().zip(&mut self.dry[channel]) {
-                input_peak = input_peak.max(sample.abs());
                 *slot = *sample;
             }
         }
@@ -137,8 +134,6 @@ impl Plugin for Transient {
             self.gain[frame] = dsp::from_db(change) * lerp(was.trim, now.trim, t);
         }
 
-        let mut output_peak = 0.0f32;
-
         for channel in 0..channels {
             let Some(block) = audio.get_mut(channel) else {
                 continue;
@@ -150,11 +145,7 @@ impl Plugin for Transient {
 
             math::scale_ramp(block, was.mix, now.mix);
             math::add_ramp(block, &self.dry[channel], 1.0 - was.mix, 1.0 - now.mix);
-
-            output_peak = output_peak.max(math::peak_abs(block));
         }
-
-        levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
     }
 
     fn reset(&mut self) {

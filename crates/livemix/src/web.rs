@@ -2321,6 +2321,7 @@ async fn handler(
 
         let mut samples = Vec::new();
         let mut plugin_levels = Vec::new();
+        let mut plotted = Vec::new();
         let mut spectra = SpectraFrame::default();
         let mut timings = time::interval(Duration::from_secs(1));
         let mut channels_held = held_channels.is_some();
@@ -2415,10 +2416,13 @@ async fn handler(
                     client.take_samples(&mut samples);
 
                     plugin_levels.clear();
+                    client.shared().plotted_plugins(&mut plotted);
 
-                    for chain in client.shared().plugins().lock().values() {
-                        for p in chain.iter().filter(|p| p.enabled) {
-                            plugin_levels.push((p.id, p.levels.load()));
+                    if !plotted.is_empty() {
+                        for chain in client.shared().plugins().lock().values() {
+                            for p in chain.iter().filter(|p| p.enabled && plotted.contains(&p.id)) {
+                                plugin_levels.push((p.id, p.levels.load()));
+                            }
                         }
                     }
 
@@ -3049,8 +3053,11 @@ impl ws::Handler for MyHandler {
                 shared.set_plugin_out_view(
                     self.client.index(),
                     request.view_id,
-                    request.host,
-                    request.plugin_id,
+                    crate::shared::PluginView {
+                        host: request.host,
+                        plugin_id: request.plugin_id,
+                        levels: request.levels,
+                    },
                 );
 
                 outgoing.write(api::Empty);

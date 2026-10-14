@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use api::{MAX_CHANNELS, PluginKind, Value};
 use dsp::descriptor::limiter as param;
 
+use crate::audio_math as math;
+
 use super::delay_line::{Delay, delay_samples, memory_for};
 use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, fresh_as, setting, setting_bool};
 
@@ -116,11 +118,7 @@ fn step(
     detected: f32,
     window: usize,
 ) -> f32 {
-    let wanted = if detected > config.ceiling {
-        config.ceiling / detected
-    } else {
-        1.0
-    };
+    let wanted = param::gain(detected, config.ceiling);
 
     let target = window_state.push(wanted, window);
 
@@ -234,8 +232,6 @@ impl Plugin for Limiter {
 
         let window = config.lookahead.max(1);
 
-        let mut input_peak = 0.0f32;
-
         let mut lowest_gain = 1.0f32;
 
         for channel in 0..channels {
@@ -244,7 +240,6 @@ impl Plugin for Limiter {
             };
 
             for (sample, slot) in block.iter().zip(&mut self.dry[channel]) {
-                input_peak = input_peak.max(sample.abs());
                 *slot = *sample;
             }
         }
@@ -281,8 +276,6 @@ impl Plugin for Limiter {
             }
         }
 
-        let mut output_peak = 0.0f32;
-
         for channel in 0..channels {
             let line = &mut self.lines[channel];
             let dry = &self.dry[channel];
@@ -298,13 +291,27 @@ impl Plugin for Limiter {
 
             for (sample, gain) in block.iter_mut().zip(gain) {
                 *sample *= *gain;
-                output_peak = output_peak.max(sample.abs());
             }
         }
 
-        levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
+        if !levels.is_wanted() {
+            return;
+        }
+
+        let mut input_peak = 0.0f32;
+        let mut output_peak = 0.0f32;
+
+        for channel in 0..channels {
+            input_peak = input_peak.max(math::peak_abs(&self.dry[channel][..frames]));
+
+            if let Some(block) = audio.get(channel) {
+                output_peak = output_peak.max(math::peak_abs(&block[..frames.min(block.len())]));
+            }
+        }
 
         let detector_db = dsp::to_db(input_peak);
+
+        levels.set(detector_db, dsp::to_db(output_peak));
         levels.set_operating(detector_db, detector_db + dsp::to_db(lowest_gain));
     }
 
