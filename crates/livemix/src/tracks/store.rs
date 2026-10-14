@@ -698,37 +698,21 @@ fn capture_notes(
         lane.notes_failed = false;
     }
 
-    // Drained before the take is opened, because where the take starts is
-    // decided by what is already in the ring. The audio side back-dates by
-    // `available / width` for the same reason; a note take opened at the
-    // playhead threw away everything stamped before it, and the audio thread
-    // starts stamping the moment `Captures::poll` sees the lane armed while the
-    // disk side does not open the take until its next tick.
+    // Drained before the take is opened: a take opens only once a drain holds
+    // a message, at the earliest one's frame, so a pass in which nothing is
+    // played leaves no take, and nothing stamped before the disk side's tick
+    // reaches the lane is lost.
     scratch.events.clear();
 
     if let Some(ring) = lane.capture_events.as_mut() {
         ring.drain(&mut scratch.events);
     }
 
-    if capturing && lane.writing_notes.is_none() && !lane.notes_failed {
-        let width = usize::from(lane.formats.capture.channels.max(1));
-
-        // A lane taking both anchors both halves at one place, or one pass
-        // leaves two takes at different frames on the same lane.
-        let mut at = match lane.formats.capture.audio {
-            true => {
-                let available = lane.capture.as_ref().map_or(0, |ring| ring.available());
-                transport
-                    .position
-                    .saturating_sub((available / width) as u64)
-            }
-            false => transport.position,
-        };
-
-        for message in midi::records(&scratch.events) {
-            at = at.min(message.frame);
-        }
-
+    if capturing
+        && lane.writing_notes.is_none()
+        && !lane.notes_failed
+        && let Some(at) = midi::records(&scratch.events).map(|m| m.frame).min()
+    {
         lane.writing_notes = match start_take(
             state,
             files,
@@ -853,7 +837,8 @@ fn finish_take(state: &crate::shared::SharedState<'_>, files: &Files, recording:
     state.forget_live_peaks(snippet_id);
 }
 
-/// Start a take on every armed lane.
+/// Start an audio take on every armed lane. A note take waits for its first
+/// message; see [`capture_notes`].
 fn begin(shared: &Shared, files: &Files, lanes: &mut HashMap<TrackId, Lane>) -> Result<()> {
     let state = shared.shared();
     let transport = state.transport().load();
@@ -899,26 +884,6 @@ fn begin(shared: &Shared, files: &Files, lanes: &mut HashMap<TrackId, Lane>) -> 
                 Started::Gone => None,
                 Started::Failed => {
                     lane.audio_failed = true;
-                    None
-                }
-            };
-        }
-
-        if format.notes && lane.writing_notes.is_none() {
-            lane.writing_notes = match start_take(
-                &state,
-                files,
-                track_id,
-                at,
-                started,
-                format,
-                api::Signal::Midi,
-                transport.generation,
-            ) {
-                Started::Recording(recording) => Some(recording),
-                Started::Gone => None,
-                Started::Failed => {
-                    lane.notes_failed = true;
                     None
                 }
             };
@@ -2870,6 +2835,122 @@ mod tests {
         Ok(())
     }
 
+    /// **An armed pass in which nothing is played leaves no note take**, on a
+    /// lane taking notes alone and on one taking both, whose audio take still
+    /// opens at record start.
+    #[tokio::test]
+    async fn an_armed_pass_with_no_messages_leaves_no_note_take() -> anyhow::Result<()> {
+        let mut rig = Rig::new()?;
+        let (notes, _into, _out) = rig.midi_lane()?;
+        let (both, _ends) = rig.both_lane()?;
+
+        let state = rig.shared.shared();
+        state.set_track_arm(notes, true);
+        state.set_track_arm(both, true);
+
+        rig.at(0);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+
+        for seconds in 1..=3 {
+            rig.at(seconds * 48_000);
+            rig.store.work().await?;
+        }
+
+        assert!(rig.store.lanes[&notes].writing_notes.is_none());
+        assert!(rig.store.lanes[&both].writing_notes.is_none());
+        assert!(rig.store.lanes[&both].writing_audio.is_some());
+
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        assert_eq!(rig.takes(notes), 0, "no take on the notes-only lane");
+        assert_eq!(rig.takes(both), 1, "only the audio take on the both lane");
+
+        let midi = state
+            .recordings()
+            .lock()
+            .values()
+            .filter(|r| r.signal == api::Signal::Midi)
+            .count();
+
+        assert_eq!(midi, 0, "no note recording");
+        assert!(rig.files_with(super::midi::MIDI)?.is_empty(), "no .lmid");
+        assert_eq!(rig.wavs()?.len(), 1);
+
+        Ok(())
+    }
+
+    /// **A message played seconds into an armed pass opens the note take
+    /// there**, on both kinds of lane, and is recorded at the take's start.
+    #[tokio::test]
+    async fn a_note_take_opens_at_a_message_played_seconds_into_the_pass() -> anyhow::Result<()> {
+        const MIDI: u32 = 2;
+        const PLAYED: u64 = 2 * 48_000 + 1_000;
+
+        let mut rig = Rig::new()?;
+        let (notes, mut into, _out) = rig.midi_lane()?;
+        let (both, mut ends) = rig.both_lane()?;
+
+        let state = rig.shared.shared();
+        state.set_track_arm(notes, true);
+        state.set_track_arm(both, true);
+
+        rig.at(0);
+        rig.rolling(true, true);
+        rig.store.begin().await?;
+
+        for seconds in 1..=2 {
+            rig.at(seconds * 48_000);
+            rig.store.work().await?;
+        }
+
+        assert_eq!(rig.takes(notes), 0);
+        assert_eq!(rig.takes(both), 1);
+
+        for ring in [&mut into, &mut ends.capture_events] {
+            assert!(ring.write(PLAYED, MIDI, &[0x90, 60, 100]));
+            assert!(ring.write(PLAYED + 2_400, MIDI, &[0x80, 60, 0]));
+        }
+
+        rig.at(3 * 48_000);
+        rig.store.work().await?;
+
+        let places = |track_id: TrackId| {
+            let tracks = state.tracks().lock();
+            let mut at = tracks[&track_id]
+                .snippets
+                .values()
+                .map(|s| s.at)
+                .collect::<Vec<_>>();
+            at.sort();
+            at
+        };
+
+        assert_eq!(places(notes), [PLAYED]);
+        assert_eq!(places(both), [0, PLAYED], "audio at record start");
+
+        rig.rolling(false, false);
+        rig.store.work().await?;
+
+        let written = rig.files_with(super::midi::MIDI)?;
+        assert_eq!(written.len(), 2, "one .lmid per lane");
+
+        for path in &written {
+            let take = super::midi::open(state.track_files().storage(), path)?;
+
+            assert_eq!(
+                take.iter()
+                    .map(|m| (m.frame, m.data.to_vec()))
+                    .collect::<Vec<_>>(),
+                [(0, vec![0x90, 60, 100]), (2_400, vec![0x80, 60, 0])],
+                "{path:?} did not record what was played from its start"
+            );
+        }
+
+        Ok(())
+    }
+
     #[tokio::test]
     async fn disabling_midi_capture_preserves_the_audio_take_and_queued_samples()
     -> anyhow::Result<()> {
@@ -2910,7 +2991,7 @@ mod tests {
         let lane = &rig.store.lanes[&track];
         assert_eq!(lane.writing_audio.as_ref().unwrap().snippet_id, original);
         assert!(lane.writing_notes.is_none());
-        assert_eq!(rig.takes(track), 2);
+        assert_eq!(rig.takes(track), 1);
 
         rig.rolling(false, false);
         rig.store.work().await?;
@@ -3652,7 +3733,8 @@ mod tests {
         rig.rolling(true, true);
         rig.store.begin().await?;
 
-        assert!(into.write(480, MIDI, &[0x90, 64, 100]));
+        assert!(into.write(0, MIDI, &[0x90, 64, 100]));
+        assert!(into.write(480, MIDI, &[0x80, 64, 0]));
 
         rig.at(4_800);
         rig.store.work().await?;
@@ -3673,7 +3755,7 @@ mod tests {
             super::midi::records(&bytes)
                 .map(|m| m.frame)
                 .collect::<Vec<_>>(),
-            [10_080],
+            [9_600, 10_080],
             "the take moved and its messages moved with it"
         );
 
@@ -3707,8 +3789,8 @@ mod tests {
         rig.rolling(true, true);
         rig.store.begin().await?;
 
-        assert!(into.write(480, MIDI, &[0x90, 64, 100]));
-        assert!(into.write(960, MIDI, &[0x80, 64, 0]));
+        assert!(into.write(0, MIDI, &[0x90, 64, 100]));
+        assert!(into.write(480, MIDI, &[0x80, 64, 0]));
         assert!(into.write(LATER, MIDI, &[0x90, 60, 100]));
         assert!(into.write(LATER + 480, MIDI, &[0x80, 60, 0]));
 
