@@ -4,7 +4,7 @@
 use yew::prelude::*;
 
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::ui::Help;
 
 #[derive(Properties, PartialEq)]
@@ -26,7 +26,7 @@ pub(crate) struct Props {
 
 #[function_component]
 pub(crate) fn Expander(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let onclick = {
         let ontoggle = props.ontoggle.clone();

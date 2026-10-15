@@ -2,7 +2,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -14,7 +14,7 @@ pub(crate) struct Props {
 #[function_component(RecordingProgress)]
 pub(crate) fn recording_progress(props: &Props) -> Html {
     let global = use_ctx::<Global>();
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let redraw = use_force_update();
     use_effect_with(global.clone(), move |global| {
         let listener =

@@ -6,7 +6,7 @@ use web_sys::{HtmlInputElement, KeyboardEvent, MouseEvent};
 use yew::prelude::*;
 
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::ui::{homes_of, refocus_later};
 
 #[derive(Properties, PartialEq)]
@@ -50,7 +50,7 @@ pub(crate) struct NameEditorProps {
 /// window's own keys still reach it.
 #[function_component]
 pub(crate) fn NameEditor(props: &NameEditorProps) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let input = use_node_ref();
 
     {

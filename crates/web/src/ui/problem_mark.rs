@@ -7,7 +7,7 @@ use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::ui::{OpenWindows, WindowKind};
 
 #[derive(Properties, PartialEq)]
@@ -25,7 +25,7 @@ pub(crate) struct Props {
 
 #[function_component(ProblemMark)]
 pub(crate) fn problem_mark(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let open_windows = use_ctx::<OpenWindows>();
 
     let onactivate = props.onactivate.clone();

@@ -12,7 +12,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{Choice, Expander, Note, Select, clock, form, row_with};
 use crate::ctx::link_ctx;
-use crate::l10n::{FluentValue, L10n, args};
+use crate::l10n::{Phrases, Value, args};
 use crate::state::{GlobalClock, GlobalTimings, Listener};
 use crate::stored::is_default;
 use crate::ui::{Help, OpenWindows, WindowKind};
@@ -572,7 +572,7 @@ impl Section {
 
 pub(crate) enum Msg {
     Changed,
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Toggle(Section, bool),
     Configure(String),
     SetOpenWindows(OpenWindows),
@@ -598,8 +598,8 @@ pub(crate) struct Dsp {
     _global_handle: Option<ContextHandle<Global>>,
     _timings: Listener<()>,
     _clock: Listener<()>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     drag: Option<Drag>,
     hover: Option<u64>,
     plot: NodeRef,
@@ -834,8 +834,8 @@ impl Component for Dsp {
                 None,
                 None,
                 Some((
-                    l10n.text("dsp-headroom-unknown"),
-                    l10n.text("dsp-headroom-unknown-detail"),
+                    l10n.text("dsp-headroom-unknown").into(),
+                    l10n.text("dsp-headroom-unknown-detail").into(),
                 )),
             ),
         };
@@ -847,7 +847,7 @@ impl Component for Dsp {
                 let left = ((1.0 - worst) * 100.0).max(0.0).floor();
                 AttrValue::from(l10n.msg("dsp-percent", &args([("percent", format!("{left:.0}"))])))
             }
-            None => l10n.text("dsp-unknown"),
+            None => l10n.text("dsp-unknown").into(),
         };
 
         let budget = match (load, clock.quantum, clock.rate) {
@@ -859,7 +859,7 @@ impl Component for Dsp {
                     ("rate", rate.to_string()),
                 ]),
             )),
-            _ => l10n.text("dsp-unknown"),
+            _ => l10n.text("dsp-unknown").into(),
         };
 
         html! {
@@ -923,8 +923,8 @@ impl Component for Dsp {
                         {self.section(
                             ctx,
                             Section::Cycles,
-                            l10n.text("dsp-cycles-section"),
-                            Some(l10n.text("dsp-cycles-section-hint")),
+                            l10n.text("dsp-cycles-section").into(),
+                            Some(l10n.text("dsp-cycles-section-hint").into()),
                             html! { {l10n.msg("dsp-cycles-summary", &args([
                                 ("min", timing(focus.min)),
                                 ("max", timing(focus.max)),
@@ -1048,8 +1048,8 @@ impl Dsp {
                 {self.section(
                     ctx,
                     Section::Health,
-                    l10n.text("dsp-health"),
-                    Some(l10n.text("dsp-health-hint")),
+                    l10n.text("dsp-health").into(),
+                    Some(l10n.text("dsp-health-hint").into()),
                     html! { {l10n.msg("dsp-health-summary", &args([("total", total)]))} },
                     Html::default(),
                     html! { <>{for lanes}</> },
@@ -1130,7 +1130,7 @@ impl Dsp {
 
             let slack = match health.slack {
                 Some(slack) => frames(slack),
-                None => l10n.text("dsp-unknown"),
+                None => l10n.text("dsp-unknown").into(),
             };
 
             let counts = DeviceCounts::of_health(health);
@@ -1140,7 +1140,7 @@ impl Dsp {
                 .fold(0u64, u64::saturating_add);
 
             let summary = html! {
-                {l10n.msg("dsp-device-summary", &args::<_, FluentValue<'_>>([
+                {l10n.msg("dsp-device-summary", &args::<Value<'_>>([
                     ("running", frames(health.period).to_string().into()),
                     ("slack", slack.to_string().into()),
                     ("faults", faults.into()),
@@ -1232,7 +1232,7 @@ impl Dsp {
         let l10n = &self.l10n;
 
         let Some(frame) = frame else {
-            return l10n.text("dsp-unknown");
+            return l10n.text("dsp-unknown").into();
         };
 
         let from = elapsed(frame.live.saturating_sub(frame.focused.start));

@@ -19,7 +19,7 @@ use yew::prelude::*;
 use crate::components::Confirm;
 use crate::components::name_editor::NameEditor;
 use crate::ctx::use_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::ui::{ContextMenu, Landing, MenuItem, walk_rows};
 
 /// The part of an explorer that belongs to a session.  Folder contents are
@@ -103,14 +103,14 @@ pub(crate) enum ExplorerSearchChoice {
 /// Library, Projects and the folder picker.
 #[function_component]
 pub(crate) fn ExplorerNav(props: &ExplorerNavProps) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let matches_open = use_state(|| true);
     let path_ref = use_node_ref();
     let test = &props.test;
     let search_label = props
         .search_label
         .clone()
-        .unwrap_or_else(|| l10n.text("folder-search"));
+        .unwrap_or_else(|| l10n.text("folder-search").into());
 
     {
         let path_ref = path_ref.clone();
@@ -610,7 +610,7 @@ fn ExplorerPathPart(props: &ExplorerPathPartProps) -> Html {
 /// a row carried onto it, open or closed, and says so while one is over it.
 #[function_component]
 pub(crate) fn Folder(props: &FolderProps) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let test = &props.test;
     let unfiled = props.folder.is_empty();
     let FolderDrop {
@@ -707,7 +707,7 @@ pub(crate) fn Folder(props: &FolderProps) -> Html {
 /// is not already in, the top folder included, and nothing at all when there
 /// is nowhere else to go.
 pub(crate) fn move_to_rows(
-    l10n: &L10n,
+    l10n: &Phrases,
     test: &'static str,
     current: &str,
     folders: &[String],
@@ -763,7 +763,7 @@ pub(crate) struct FolderMenuProps {
 /// as every removal does.
 #[function_component]
 pub(crate) fn FolderMenu(props: &FolderMenuProps) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let test = &props.test;
     let confirming = use_state(|| false);
     let remove_anchor = use_node_ref();
@@ -839,7 +839,7 @@ pub(crate) struct FolderEditorProps {
 /// named in a band above the list, there being no place for it yet.
 #[function_component]
 pub(crate) fn FolderEditor(props: &FolderEditorProps) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let test = &props.test;
 
     let field = if props.renaming {

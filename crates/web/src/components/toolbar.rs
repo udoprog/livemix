@@ -7,7 +7,7 @@ use yew::prelude::*;
 
 use crate::ctx::use_ctx;
 use crate::error::RcError;
-use crate::l10n::{L10n, Locale, args};
+use crate::l10n::{Locale, Phrases, args};
 use crate::state::use_changes;
 use crate::ui::{
     ContextMenu, LanguageSelector, MenuItem, OpenWindows, RoutingFilter, RulesFilter,
@@ -142,7 +142,7 @@ struct Words {
 /// row that is not rendered is not listening for them.
 #[function_component]
 pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let global = use_ctx::<Global>();
 
     use_changes(|on| global.on_timings(on));
@@ -915,7 +915,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                 let session_id = session.id;
 
                 let name = if session.name.is_empty() {
-                    l10n.text("session-unnamed")
+                    l10n.text("session-unnamed").into()
                 } else {
                     AttrValue::from(session.name.clone())
                 };
@@ -1057,17 +1057,17 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
         })
     };
 
-    let (menu_icon, menu_prompt, menu_help, menu_body) = match *pane {
+    let (menu_icon, menu_prompt, menu_help, menu_body): (_, AttrValue, AttrValue, _) = match *pane {
         Pane::Mixers => (
             WindowKind::Mix(FIRST_VIEW).icon(),
-            l10n.text("mixers-title"),
-            l10n.text("mixers-hint"),
+            l10n.text("mixers-title").into(),
+            l10n.text("mixers-hint").into(),
             mixers_pane(),
         ),
         Pane::Surfaces => (
             WindowKind::Surface(SurfaceId::EMPTY).icon(),
-            l10n.text("surfaces-title"),
-            l10n.text("surfaces-hint"),
+            l10n.text("surfaces-title").into(),
+            l10n.text("surfaces-hint").into(),
             surfaces_pane(),
         ),
         Pane::SendTo(made) => (
@@ -1082,13 +1082,13 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     },
                 )]),
             )),
-            l10n.text("send-help"),
+            l10n.text("send-help").into(),
             send_pane(made),
         ),
         Pane::Root => (
             "bars-3",
-            l10n.text("windows-prompt"),
-            l10n.text("windows-hint"),
+            l10n.text("windows-prompt").into(),
+            l10n.text("windows-hint").into(),
             html! {
                 <>
                     <menu-label>{l10n.text("windows-desk")}</menu-label>
@@ -1163,7 +1163,7 @@ pub(crate) fn Toolbar(props: &ToolbarProps) -> Html {
                     &args([("percent", load.percent()), ("budget", load.budget())]),
                 )),
             ),
-            _ => ("text-success", l10n.text("toolbar-dsp-open")),
+            _ => ("text-success", l10n.text("toolbar-dsp-open").into()),
         };
 
         let open = windows.contains(WindowKind::Dsp);

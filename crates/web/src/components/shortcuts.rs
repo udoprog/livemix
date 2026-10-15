@@ -9,7 +9,7 @@ use yew::prelude::*;
 
 use crate::components::{EntityTable, Note, form};
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 /// Where a binding is used, which is how the catalogue is grouped: a hand looks
 /// for a gesture by what it was doing at the time, not by which key it was.
@@ -102,17 +102,17 @@ impl Act {
         }
     }
 
-    fn spell(self, l10n: &L10n) -> AttrValue {
+    fn spell(self, l10n: &Phrases) -> AttrValue {
         match self {
-            Self::Key(key) => l10n.text(key),
+            Self::Key(key) => l10n.text(key).into(),
             Self::Letter(letter) => AttrValue::from(letter),
-            Self::Press => l10n.text("shortcuts-act-press"),
-            Self::DoublePress => l10n.text("shortcuts-act-double-press"),
-            Self::RightPress => l10n.text("shortcuts-act-right-press"),
-            Self::MiddlePress => l10n.text("shortcuts-act-middle-press"),
-            Self::Drag => l10n.text("shortcuts-act-drag"),
-            Self::Wheel => l10n.text("shortcuts-act-wheel"),
-            Self::WheelAcross => l10n.text("shortcuts-act-wheel-across"),
+            Self::Press => l10n.text("shortcuts-act-press").into(),
+            Self::DoublePress => l10n.text("shortcuts-act-double-press").into(),
+            Self::RightPress => l10n.text("shortcuts-act-right-press").into(),
+            Self::MiddlePress => l10n.text("shortcuts-act-middle-press").into(),
+            Self::Drag => l10n.text("shortcuts-act-drag").into(),
+            Self::Wheel => l10n.text("shortcuts-act-wheel").into(),
+            Self::WheelAcross => l10n.text("shortcuts-act-wheel-across").into(),
         }
     }
 }
@@ -139,14 +139,14 @@ pub(crate) enum On {
 impl On {
     /// The reading, and nothing where the chord is not made on anything in
     /// particular — the row then says only what is held and what is done.
-    fn spell(self, l10n: &L10n) -> Option<AttrValue> {
+    fn spell(self, l10n: &Phrases) -> Option<AttrValue> {
         match self {
             Self::Anywhere => None,
-            Self::EmptySpace => Some(l10n.text("shortcuts-on-empty-space")),
-            Self::Take => Some(l10n.text("shortcuts-on-take")),
-            Self::TakeEdge => Some(l10n.text("shortcuts-on-take-edge")),
-            Self::LaneHead => Some(l10n.text("shortcuts-on-lane-head")),
-            Self::Editor => Some(l10n.text("shortcuts-on-editor")),
+            Self::EmptySpace => Some(l10n.text("shortcuts-on-empty-space").into()),
+            Self::Take => Some(l10n.text("shortcuts-on-take").into()),
+            Self::TakeEdge => Some(l10n.text("shortcuts-on-take-edge").into()),
+            Self::LaneHead => Some(l10n.text("shortcuts-on-lane-head").into()),
+            Self::Editor => Some(l10n.text("shortcuts-on-editor").into()),
         }
     }
 }
@@ -178,7 +178,7 @@ impl Chord {
     /// The chord as it is read: what is held first, in the order a hand takes
     /// them, what is done at the end, and what it is done on where that
     /// narrows it.
-    fn spell(&self, l10n: &L10n) -> String {
+    fn spell(&self, l10n: &Phrases) -> String {
         let mut out = String::new();
 
         for held in self.held {
@@ -197,7 +197,7 @@ impl Chord {
     }
 
     /// The chord drawn as keys and mouse presses.
-    fn view(&self, l10n: &L10n) -> Html {
+    fn view(&self, l10n: &Phrases) -> Html {
         let act = match self.act.button() {
             Some(button) => html! {
                 <span class="mouse-act">
@@ -665,7 +665,7 @@ struct Row {
 /// to hold both.
 #[function_component]
 pub(crate) fn Shortcuts(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let query = use_state(String::new);
 
     let oninput = {
@@ -724,7 +724,7 @@ pub(crate) fn Shortcuts(props: &Props) -> Html {
                     .collect::<Html>();
 
                 Row {
-                    description,
+                    description: description.into(),
                     chords,
                     hay,
                 }

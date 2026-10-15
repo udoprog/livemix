@@ -72,7 +72,7 @@ impl Tracks {
     /// starts past the end of a shorter file its recording was relinked to.
     fn take_problem(&self, snippet: &Snippet, recording: Option<&Recording>) -> Option<AttrValue> {
         let Some(recording) = recording else {
-            return Some(self.l10n.text("tracks-take-recording-missing"));
+            return Some(self.l10n.text("tracks-take-recording-missing").into());
         };
 
         if let Some(problem) = self
@@ -82,20 +82,20 @@ impl Tracks {
             .get(&snippet.recording_id())
         {
             return Some(match problem.synced {
-                Some(refusal) => self.l10n.text(synced_take_problem_key(refusal)),
+                Some(refusal) => self.l10n.text(synced_take_problem_key(refusal)).into(),
                 None => AttrValue::from(problem.message.clone()),
             });
         }
 
         if !snippet.recording && recording.frames == 0 {
-            return Some(self.l10n.text("tracks-take-player-no-audio"));
+            return Some(self.l10n.text("tracks-take-player-no-audio").into());
         }
 
         if !snippet.recording
             && !recording.signal.is_midi()
             && api::parts::stranded(&snippet.parts, recording.id, recording.frames)
         {
-            return Some(self.l10n.text("tracks-take-past-end"));
+            return Some(self.l10n.text("tracks-take-past-end").into());
         }
 
         None

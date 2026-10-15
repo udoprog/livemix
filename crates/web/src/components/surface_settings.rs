@@ -6,11 +6,11 @@ use yew::prelude::*;
 
 use crate::components::{NameColour, SurfaceId, SurfaceView, form};
 use crate::ctx::link_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 pub(crate) enum Msg {
     SetView(SurfaceView),
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetName(String),
     ResetName,
     SetColor(api::Style),
@@ -24,8 +24,8 @@ pub(crate) struct Props {
 pub(crate) struct SurfaceSettings {
     view: SurfaceView,
     _view_handle: Option<ContextHandle<SurfaceView>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
 }
 
 impl Component for SurfaceSettings {
@@ -36,7 +36,7 @@ impl Component for SurfaceSettings {
         let link = ctx.link();
 
         let (view, _view_handle) = link_ctx(link, link.callback(Msg::SetView));
-        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
+        let (l10n, _l10n_handle) = link_ctx::<Self, Phrases>(link, link.callback(Msg::SetL10n));
 
         Self {
             view,

@@ -33,8 +33,8 @@ impl Tracks {
             RelatedItem {
                 test: "tracks-edit",
                 icon: "pencil-square",
-                tooltip: self.l10n.text("tracks-edit-hint"),
-                label: Some(self.l10n.text("tracks-edit")),
+                tooltip: self.l10n.text("tracks-edit-hint").into(),
+                label: Some(self.l10n.text("tracks-edit").into()),
                 opens: true,
                 node_ref: self.edit_anchor.clone(),
                 onpress: link.callback(|_: MouseEvent| Msg::EditMenu(true)),
@@ -43,8 +43,8 @@ impl Tracks {
             RelatedItem {
                 test: "tracks-view",
                 icon: "eye",
-                tooltip: self.l10n.text("tracks-view-hint"),
-                label: Some(self.l10n.text("tracks-view")),
+                tooltip: self.l10n.text("tracks-view-hint").into(),
+                label: Some(self.l10n.text("tracks-view").into()),
                 opens: true,
                 node_ref: self.view_anchor.clone(),
                 onpress: link.callback(|_: MouseEvent| Msg::ViewMenu(true)),

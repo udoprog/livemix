@@ -3,7 +3,7 @@ use yew::prelude::*;
 
 use crate::components::reset_button;
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -49,7 +49,7 @@ pub(crate) struct Props {
 /// arrived. See [`crate::components::NumberField`], which learned it first.
 #[function_component]
 pub(crate) fn TextInput(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let typed = use_state_eq(|| props.value.clone());
 
@@ -100,9 +100,9 @@ pub(crate) fn TextInput(props: &Props) -> Html {
         };
 
         let title = match (empty, &props.reset_title) {
-            (true, _) => l10n.text("input-reset-none"),
+            (true, _) => l10n.text("input-reset-none").into(),
             (false, Some(title)) => title.clone(),
-            (false, None) => l10n.text("input-reset"),
+            (false, None) => l10n.text("input-reset").into(),
         };
 
         let test = props

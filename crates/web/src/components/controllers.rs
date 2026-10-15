@@ -12,7 +12,7 @@ use crate::components::{
     Toggle, form, midi_mapping_config, midi_mappings,
 };
 use crate::ctx::{link_ctx, use_ctx};
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
 use crate::ui::{
     Help, OpenWindows, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingSignal,
@@ -373,7 +373,7 @@ fn worn_style(id: ControllerId, held: &Controller) -> Style {
 pub(crate) enum Msg {
     Changed,
     SetGlobal(Global),
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetOpenWindows(OpenWindows),
     Add,
     Configure(ControllerId),
@@ -392,8 +392,8 @@ pub(crate) enum Msg {
 pub(crate) struct Controllers {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _configs: Listener<Change<api::ConfigKey>>,
@@ -425,7 +425,7 @@ impl Component for Controllers {
         let (global, _global_handle) =
             link_ctx::<Self, Global>(link, link.callback(Msg::SetGlobal));
 
-        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
+        let (l10n, _l10n_handle) = link_ctx::<Self, Phrases>(link, link.callback(Msg::SetL10n));
 
         let (open_windows, _open_windows_handle) =
             link_ctx::<Self, OpenWindows>(link, link.callback(Msg::SetOpenWindows));

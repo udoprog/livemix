@@ -39,8 +39,8 @@ impl Tracks {
             Some(project) if !project.name.trim().is_empty() => {
                 AttrValue::from(project.name.clone())
             }
-            Some(_) => self.l10n.text("tracks-project-unnamed"),
-            None => self.l10n.text("tracks-project-none"),
+            Some(_) => self.l10n.text("tracks-project-unnamed").into(),
+            None => self.l10n.text("tracks-project-none").into(),
         }
     }
 
@@ -51,7 +51,7 @@ impl Tracks {
         RelatedItem {
             test: "tracks-project",
             icon: "folder-open",
-            tooltip: self.l10n.text("tracks-project-hint"),
+            tooltip: self.l10n.text("tracks-project-hint").into(),
             label: Some(self.project_name()),
             opens: true,
             node_ref: self.project_anchor.clone(),

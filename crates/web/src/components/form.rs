@@ -3,7 +3,7 @@
 use yew::prelude::*;
 
 use crate::components::{Choice, Number, Select};
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::ui::Help;
 
 /// How narrow a form has to get before a value drops under its label instead of
@@ -30,7 +30,7 @@ pub(crate) fn measured() -> Classes {
 
 /// One named setting, restored to `reset` by a double-click anywhere in it.
 pub(crate) fn setting(
-    l10n: &L10n,
+    l10n: &Phrases,
     label: &str,
     hint: &str,
     control: Html,
@@ -43,7 +43,7 @@ pub(crate) fn setting(
 /// [`setting`] for a mark that is not one fixed-key [`Help`] - already-built,
 /// a different kind of mark, or none at all.
 pub(crate) fn setting_with_mark(
-    l10n: &L10n,
+    l10n: &Phrases,
     label: &str,
     mark: Option<Html>,
     control: Html,
@@ -70,7 +70,7 @@ pub(crate) fn setting_with_mark(
 
 /// [`setting`] for a control with no mark beside its label and nothing to
 /// restore - a plain label and its control, and no more.
-pub(crate) fn unmarked(l10n: &L10n, label: &str, control: Html) -> Html {
+pub(crate) fn unmarked(l10n: &Phrases, label: &str, control: Html) -> Html {
     setting_with_mark(l10n, label, None, control, None)
 }
 
@@ -81,15 +81,15 @@ pub(crate) fn unmarked(l10n: &L10n, label: &str, control: Html) -> Html {
 /// same. Never preceded by a rule of its own: `.form-heading` already draws
 /// one along its own bottom edge, so a caller after a section break needs
 /// nothing before this, and gets nothing doubled if it forgets that.
-pub(crate) fn heading(l10n: &L10n, key: &str, help: Option<Html>) -> Html {
-    named_heading(l10n.text(key), help)
+pub(crate) fn heading(l10n: &Phrases, key: &str, help: Option<Html>) -> Html {
+    named_heading(l10n.text(key).into(), help)
 }
 
 /// [`heading`] for a caller that also needs a fixed selector to hook a test
 /// to, such as `routing_panel`'s `data-test="plugin-routing"` - the one
 /// selector every other heading has no use for.
-pub(crate) fn heading_with_test(l10n: &L10n, key: &str, test: &str, help: Option<Html>) -> Html {
-    named_heading_with_test(l10n.text(key), test, help)
+pub(crate) fn heading_with_test(l10n: &Phrases, key: &str, test: &str, help: Option<Html>) -> Html {
+    named_heading_with_test(l10n.text(key).into(), test, help)
 }
 
 /// [`heading`] for a label that is not one fixed key - a name read from data
@@ -115,8 +115,8 @@ pub(crate) fn named_heading_with_test(label: AttrValue, test: &str, help: Option
 
 /// A read-only row: a label and the value beside it. No mark, no reset -
 /// there is nothing here to explain or put back.
-pub(crate) fn reading(l10n: &L10n, label: &str, value: Html) -> Html {
-    named_reading(l10n.text(label), value)
+pub(crate) fn reading(l10n: &Phrases, label: &str, value: Html) -> Html {
+    named_reading(l10n.text(label).into(), value)
 }
 
 /// [`reading`] with the label already resolved, for a row whose name is not
@@ -133,7 +133,7 @@ pub(crate) fn named_reading(label: AttrValue, value: Html) -> Html {
 /// A setting whose answers are a closed set: one button naming the answer, with
 /// the rest in the menu it opens.
 pub(crate) fn chooser<T>(
-    l10n: &L10n,
+    l10n: &Phrases,
     key: &'static str,
     hint: &'static str,
     options: Vec<Choice<T>>,
@@ -151,7 +151,7 @@ where
 /// its answers.
 #[expect(clippy::too_many_arguments, reason = "a form row is what it holds")]
 pub(crate) fn chooser_with<T>(
-    l10n: &L10n,
+    l10n: &Phrases,
     key: &'static str,
     hint: &'static str,
     options: Vec<Choice<T>>,

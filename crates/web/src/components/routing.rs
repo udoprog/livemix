@@ -19,7 +19,7 @@ use crate::components::{
     plugin_icon,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
 use crate::ui::{
     ContextMenu, MenuItem, OpenWindows, Opened, RoutingAxis, RoutingEnd, RoutingFilter,
@@ -1227,7 +1227,7 @@ fn address(cell: Cell) -> String {
 
 /// **What a crossing is called**, which is what it joins: the source, then the
 /// destination. Read wherever a mapping has to say what it moves.
-pub(crate) fn route_label(global: &Global, l10n: &L10n, route: api::RouteAddress) -> String {
+pub(crate) fn route_label(global: &Global, l10n: &Phrases, route: api::RouteAddress) -> String {
     let ports = global.ports().borrow();
     let buses = global.buses().borrow();
 
@@ -1345,7 +1345,7 @@ pub(crate) fn route_label(global: &Global, l10n: &L10n, route: api::RouteAddress
 }
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetOpenWindows(OpenWindows),
     Changed,
     Narrow(RoutingAxis, RoutingEnd),
@@ -1448,8 +1448,8 @@ pub(crate) struct Routing {
     _plugins: Listener<Change<ChainHost>>,
     _graph: Listener<()>,
     _configs: Listener<Change<api::ConfigKey>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     presses: RefCell<HashMap<Cell, Callback<()>>>,

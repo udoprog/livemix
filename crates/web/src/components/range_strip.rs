@@ -9,7 +9,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{ControlAddress, ControlAddressExt, midi_mappings};
 use crate::ctx::link_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::state::{Change, Listener};
 use crate::wheel::Notch;
 
@@ -98,7 +98,7 @@ pub(crate) enum Msg {
     ArmedChanged,
     Done,
     SetGlobal(Global),
-    SetL10n(L10n),
+    SetL10n(Phrases),
 }
 
 /// A shift in progress: which mapping, where the pointer went down, how long the
@@ -130,8 +130,8 @@ pub(crate) struct RangeStrip {
     _global_handle: Option<ContextHandle<Global>>,
     _configs: Listener<Change<api::ConfigKey>>,
     _armed: Listener<()>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     editing: Option<api::MidiBindingId>,
     node: NodeRef,
     drag: Option<Drag>,
@@ -151,7 +151,7 @@ impl Component for RangeStrip {
         let _configs = global.on_config(link.callback(|_| Msg::Changed));
         let _armed = global.on_midi_range_edit(link.callback(|()| Msg::ArmedChanged));
 
-        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
+        let (l10n, _l10n_handle) = link_ctx::<Self, Phrases>(link, link.callback(Msg::SetL10n));
 
         let editing = editing_of(&global, ctx.props().address);
 

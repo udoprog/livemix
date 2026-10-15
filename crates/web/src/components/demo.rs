@@ -55,7 +55,7 @@ use crate::components::{
 };
 use crate::ctx::use_ctx;
 use crate::error::ErrorSink;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Entry, Fader, Global, GlobalSamples, Plugin, Port};
 
 /// What a page may ask for, by the name it writes in the fence.
@@ -686,11 +686,11 @@ fn CompressorDemo() -> Html {
 /// the pressed square would have opened.
 #[function_component]
 fn RelatedToolbarDemo() -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let pressed = use_state(|| Option::<AttrValue>::None);
 
     let noun = l10n.text("config-noun-port");
-    let noun = args([("noun", noun.as_str())]);
+    let noun = args([("noun", noun.as_ref())]);
 
     let item = |test: &'static str, icon: &'static str, tooltip: AttrValue| {
         let pressed = pressed.clone();
@@ -707,7 +707,7 @@ fn RelatedToolbarDemo() -> Html {
 
     let menu =
         |test: &'static str, icon: &'static str, label: &str, tooltip: AttrValue| RelatedItem {
-            label: Some(l10n.text(label)),
+            label: Some(l10n.text(label).into()),
             opens: true,
             ..item(test, icon, tooltip)
         };
@@ -722,7 +722,7 @@ fn RelatedToolbarDemo() -> Html {
         item(
             "demo-related-feeds",
             "adjustments-vertical",
-            l10n.text("config-related-feeds-hint"),
+            l10n.text("config-related-feeds-hint").into(),
         ),
         item(
             "demo-related-routes-in",

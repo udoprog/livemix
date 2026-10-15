@@ -1,280 +1,87 @@
-//! In-memory localization.
+//! The catalog of every message on the surface, and the phrasebook over it.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
-
-use fluent::{FluentBundle, FluentResource};
-use fluent_syntax::ast;
-use unic_langid::{LanguageIdentifier, langid};
-use yew::AttrValue;
+use phrasebook::{Catalog, Lang, Phrasebook, Source};
 
 pub(crate) use api::Locale;
-pub(crate) use fluent::{FluentArgs, FluentValue};
+pub(crate) use phrasebook::{Phrases, Value, args};
 
-/// Build [`FluentArgs`] from `(name, value)` pairs, for the common case of a
-/// message with a few same-typed placeables.
-pub(crate) fn args<'a, I, V>(pairs: I) -> FluentArgs<'a>
-where
-    I: IntoIterator<Item = (&'a str, V)>,
-    V: Into<FluentValue<'a>>,
-{
-    let mut args = FluentArgs::new();
+static L10N: Catalog = Catalog::new(
+    "livemix",
+    &[Source::new(
+        Lang::EN_US,
+        include_str!("../locales/en-US.ftl"),
+    )],
+);
 
-    for (name, value) in pairs {
-        args.set(name, value);
-    }
-
-    args
+/// Every shipped [`Locale`], in selector order, over the one catalog, falling
+/// back to [`Locale::DEFAULT`].
+pub(crate) fn phrasebook() -> Phrasebook {
+    Locale::ALL
+        .iter()
+        .fold(Phrasebook::builder(), |builder, locale| {
+            builder.language(lang(*locale), locale.label())
+        })
+        .fallback(lang(Locale::DEFAULT))
+        .catalog(&L10N)
+        .build()
 }
 
-/// The Fluent language identifier for a locale. Only `en-US` ships today.
-fn langid(_locale: Locale) -> LanguageIdentifier {
-    langid!("en-US")
+/// A locale's code is always a `language[-COUNTRY]` tag of two or three
+/// letters, which is the shape [`Lang`] takes, so the fallback is never used.
+pub(crate) fn lang(locale: Locale) -> Lang {
+    Lang::parse(&locale.code()).unwrap_or(Lang::EN_US)
 }
 
-/// Best guess from a `navigator.language` string such as `en`, `en-GB`: match on
-/// the primary subtag, fall back to the default.
-pub(crate) fn detect(navigator: &str) -> Locale {
-    let primary = navigator.split(['-', '_']).next().unwrap_or("");
-
-    match primary {
-        "en" => Locale::EN_US,
-        _ => Locale::DEFAULT,
-    }
+/// A handle open at `locale`, over a phrasebook of its own.
+pub(crate) fn phrases(locale: Locale) -> Phrases {
+    phrasebook().phrases(lang(locale))
 }
 
-/// The language to start in: a previous choice from localStorage if there is
-/// one, otherwise the browser's preference, otherwise the default.
-pub(crate) fn load() -> Locale {
-    let window = web_sys::window();
-
-    if let Some(storage) = window
-        .as_ref()
-        .and_then(|w| w.local_storage().ok().flatten())
-        && let Ok(Some(code)) = storage.get_item(STORAGE_KEY)
-        && let Some(locale) = Locale::from_code(&code)
-    {
-        return locale;
-    }
-
-    if let Some(navigator) = window.and_then(|w| w.navigator().language()) {
-        return detect(&navigator);
-    }
-
-    Locale::DEFAULT
+/// The shipped locale a handle is open at.
+pub(crate) fn locale(phrases: &Phrases) -> Locale {
+    Locale::from_code(&phrases.lang().to_string()).unwrap_or(Locale::DEFAULT)
 }
 
-/// Remember this choice so it survives a reload.
-pub(crate) fn store(locale: Locale) {
-    if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
-        let _ = storage.set_item(STORAGE_KEY, &locale.code());
-    }
-}
-
-/// localStorage key under which the chosen language code is remembered.
-const STORAGE_KEY: &str = "lang";
-
-/// The full dictionary, built once and shared behind the `Rc` in [`L10n`].
-struct Inner {
-    en: FluentBundle<FluentResource>,
-    resolved: RefCell<HashMap<Locale, HashMap<Box<str>, AttrValue>>>,
-}
-
-fn bundle(lang: Locale, source: &'static str) -> FluentBundle<FluentResource> {
-    let resource = FluentResource::try_new(source.to_owned()).unwrap_or_else(|(res, _)| res);
-
-    let mut bundle = FluentBundle::new(vec![langid(lang)]);
-
-    let _ = bundle.add_resource(resource);
-
-    bundle.set_use_isolating(false);
-    bundle
-}
-
-/// Look a key up in one bundle, formatting its placeables with `args`. `None` if
-/// the bundle has no such message.
-///
-/// A variant key such as `[0]` or `[one]` only matches a number, so a count
-/// handed over as its digits would always fall through to `*[other]`. Digits in
-/// a variable the message selects on are read as the number they spell.
-fn format_in(
-    bundle: &FluentBundle<FluentResource>,
-    key: &str,
-    args: Option<&FluentArgs<'_>>,
-) -> Option<String> {
-    let message = bundle.get_message(key)?;
-    let pattern = message.value()?;
-
-    let mut selected = Vec::new();
-    selectors(pattern, &mut selected);
-    let numbered = args.and_then(|args| numbered(args, &selected));
-    let args = numbered.as_ref().or(args);
-
-    let mut errors = Vec::new();
-    Some(
-        bundle
-            .format_pattern(pattern, args, &mut errors)
-            .into_owned(),
-    )
-}
-
-/// The variables `pattern` picks a variant by, at any depth.
-fn selectors<'s>(pattern: &ast::Pattern<&'s str>, out: &mut Vec<&'s str>) {
-    for element in &pattern.elements {
-        if let ast::PatternElement::Placeable { expression } = element {
-            expression_selectors(expression, out);
-        }
-    }
-}
-
-fn expression_selectors<'s>(expression: &ast::Expression<&'s str>, out: &mut Vec<&'s str>) {
-    match expression {
-        ast::Expression::Select { selector, variants } => {
-            if let ast::InlineExpression::VariableReference { id } = selector {
-                out.push(id.name);
-            }
-
-            for variant in variants {
-                selectors(&variant.value, out);
-            }
-        }
-        ast::Expression::Inline(ast::InlineExpression::Placeable { expression }) => {
-            expression_selectors(expression, out);
-        }
-        ast::Expression::Inline(_) => {}
-    }
-}
-
-/// `args` with every selected variable that is a number written as text turned
-/// into that number, or `None` if there is none to turn.
-fn numbered<'a>(args: &'a FluentArgs<'_>, selected: &[&str]) -> Option<FluentArgs<'a>> {
-    let spelled = |name: &str, value: &FluentValue<'_>| {
-        let FluentValue::String(text) = value else {
-            return false;
-        };
-
-        selected.contains(&name) && matches!(FluentValue::try_number(text), FluentValue::Number(_))
-    };
-
-    if !args.iter().any(|(name, value)| spelled(name, value)) {
-        return None;
-    }
-
-    let mut out = FluentArgs::new();
-
-    for (name, value) in args.iter() {
-        let value = match value {
-            FluentValue::String(text) if selected.contains(&name) => FluentValue::try_number(text),
-            value => value.clone(),
-        };
-
-        out.set(name.to_owned(), value);
-    }
-
-    Some(out)
-}
-
-/// Context handle through which the UI looks up localized text.
-#[derive(Clone)]
-pub(crate) struct L10n {
-    inner: Rc<Inner>,
-    lang: Locale,
-}
-
-impl PartialEq for L10n {
-    fn eq(&self, other: &Self) -> bool {
-        self.lang == other.lang && Rc::ptr_eq(&self.inner, &other.inner)
-    }
-}
-
-impl L10n {
-    /// Parse every language and select `lang`. Called once; language switches go
-    /// through [`L10n::with_lang`].
-    pub(crate) fn new(lang: Locale) -> Self {
-        let inner = Inner {
-            en: bundle(Locale::EN_US, include_str!("../locales/en-US.ftl")),
-            resolved: RefCell::new(HashMap::new()),
-        };
-
-        Self {
-            inner: Rc::new(inner),
-            lang,
-        }
-    }
-
-    pub(crate) fn lang(&self) -> Locale {
-        self.lang
-    }
-
-    /// A handle onto the same dictionary at a different language. Cheap, it
-    /// only clones the `Rc`.
-    pub(crate) fn with_lang(&self, lang: Locale) -> Self {
-        Self {
-            inner: self.inner.clone(),
-            lang,
-        }
-    }
-
-    fn bundle(&self, _lang: Locale) -> &FluentBundle<FluentResource> {
-        &self.inner.en
-    }
-
-    /// Look `key` up in the current language, falling back to `en-US`, then to
-    /// the key itself so a missing message is visible rather than blank.
-    fn format(&self, key: &str, args: Option<&FluentArgs<'_>>) -> String {
-        format_in(self.bundle(self.lang), key, args)
-            .or_else(|| format_in(self.bundle(Locale::EN_US), key, args))
-            .unwrap_or_else(|| key.to_owned())
-    }
-
-    /// A message with no placeables, resolved once per language and handed out
-    /// as a pointer clone thereafter. See [`Inner::resolved`].
-    pub(crate) fn text(&self, key: &str) -> AttrValue {
-        if let Some(text) = self
-            .inner
-            .resolved
-            .borrow()
-            .get(&self.lang)
-            .and_then(|texts| texts.get(key))
-        {
-            return text.clone();
-        }
-
-        let text = AttrValue::from(self.format(key, None));
-
-        self.inner
-            .resolved
-            .borrow_mut()
-            .entry(self.lang)
-            .or_default()
-            .insert(Box::from(key), text.clone());
-
-        text
-    }
-
-    /// A message with placeables, e.g. `msg("window-routing-bus", &args)`.
-    pub(crate) fn msg(&self, key: &str, args: &FluentArgs<'_>) -> String {
-        self.format(key, Some(args))
-    }
+/// The language to start in: a previous choice if there is one, otherwise the
+/// browser's preference, otherwise the default.
+pub(crate) fn initial() -> Phrases {
+    let book = phrasebook();
+    let lang = phrasebook::browser::initial(&book, phrasebook::browser::DEFAULT_KEY);
+    book.phrases(lang)
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use phrasebook::check;
+
     use super::*;
 
     const EN: &str = include_str!("../locales/en-US.ftl");
 
+    fn english() -> Phrases {
+        phrases(Locale::EN_US)
+    }
+
     #[test]
-    fn the_english_catalog_parses_without_duplicate_messages() {
-        let resource =
-            FluentResource::try_new(EN.to_owned()).expect("English messages must be valid Fluent");
-        let mut bundle = FluentBundle::new(vec![langid(Locale::EN_US)]);
-        bundle
-            .add_resource(resource)
-            .expect("English message identifiers must be unique");
+    fn the_catalog_is_sound() {
+        check::catalog(&L10N).unwrap();
+    }
+
+    /// **Every shipped language defines exactly the default's messages.**
+    #[test]
+    fn every_shipped_language_is_in_step_with_the_default() {
+        for locale in Locale::ALL {
+            check::parity(&L10N, lang(*locale)).unwrap();
+        }
+    }
+
+    /// **The sweep reads the catalog's ids as Fluent does**, which is what
+    /// lets it read the catalog as text.
+    #[test]
+    fn the_sweep_reads_the_ids_fluent_does() {
+        assert_eq!(sweep::keys(EN), check::ids(&L10N, Lang::EN_US));
     }
 
     /// This crate's own directory, taken at compile time rather than from the
@@ -300,7 +107,7 @@ mod tests {
     /// the surface, and this is what refuses it.
     #[test]
     fn every_key_the_wire_contract_names_resolves() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = english();
 
         let keys = api::PluginKind::ALL
             .iter()
@@ -315,19 +122,10 @@ mod tests {
             .chain(api::AudioBackendKind::ALL.iter().map(|kind| kind.title()));
 
         for key in keys {
-            assert_ne!(l10n.text(key), key, "api names {key}, which is missing");
-        }
-    }
-
-    /// **Every key defined resolves**, which is what lets the sweep read the
-    /// catalog as text: it counts a key as defined, and this says a defined key
-    /// is a key with a reading behind it.
-    #[test]
-    fn every_english_key_resolves() {
-        let l10n = L10n::new(Locale::EN_US);
-
-        for key in sweep::keys(EN) {
-            assert_ne!(l10n.text(&key), key, "en-US key {key} does not resolve");
+            assert!(
+                l10n.try_text(key).is_some(),
+                "api names {key}, which is missing"
+            );
         }
     }
 
@@ -346,7 +144,7 @@ mod tests {
     /// **Both halves of the clock page's vocabulary exist.**
     #[test]
     fn both_clock_vocabularies_are_complete() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = english();
         let asked = sweep::asked_for(&web("src"), &["self.word(\""]).expect("a sweep of the words");
 
         assert!(
@@ -357,9 +155,8 @@ mod tests {
 
         for (key, at) in asked {
             for key in [key.clone(), format!("{key}-device")] {
-                assert_ne!(
-                    l10n.text(&key),
-                    key,
+                assert!(
+                    l10n.try_text(&key).is_some(),
                     "{at} asks for {key}, which is missing"
                 );
             }
@@ -431,7 +228,7 @@ mod tests {
     /// Sends/Feeds rename, which is exactly the muddle that rename was for.
     #[test]
     fn a_route_is_described_with_one_verb_for_its_own_direction() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = english();
         let args = args([("name", "X"), ("dca", "X")]);
 
         for key in [
@@ -470,8 +267,8 @@ mod tests {
     /// **A `-detail` is the rest of a line, and the line has to be there.**
     #[test]
     fn every_detail_has_the_line_it_explains() {
-        let l10n = L10n::new(Locale::EN_US);
-        let details = sweep::keys(EN)
+        let l10n = english();
+        let details = check::ids(&L10N, Lang::EN_US)
             .into_iter()
             .filter(|key| key.ends_with("-detail"))
             .collect::<Vec<_>>();
@@ -486,9 +283,8 @@ mod tests {
         for detail in details {
             let line = detail.trim_end_matches("-detail");
 
-            assert_ne!(
-                l10n.text(line),
-                line,
+            assert!(
+                l10n.try_text(line).is_some(),
                 "{detail} explains {line}, which is missing"
             );
         }
@@ -496,7 +292,7 @@ mod tests {
 
     #[test]
     fn placeables_are_interpolated() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = english();
         let text = l10n.msg("toolbar-dsp-glitches", &args([("count", 3)]));
         assert!(text.contains('3'), "{text}");
     }
@@ -504,14 +300,9 @@ mod tests {
     /// **One orphaned mapping is not "1 mappings".**
     #[test]
     fn orphaned_mappings_are_counted_in_the_right_number() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = english();
 
-        let say = |count: usize| {
-            l10n.msg(
-                "midi-orphaned",
-                &args([("count", FluentValue::from(count))]),
-            )
-        };
+        let say = |count: usize| l10n.msg("midi-orphaned", &args([("count", count)]));
 
         let one = say(1);
         assert!(one.starts_with("One mapping "), "{one}");
@@ -523,14 +314,9 @@ mod tests {
     /// **A controller with no mappings has none to warn about.**
     #[test]
     fn controller_removal_cost_mentions_mappings_only_when_some_exist() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = english();
 
-        let say = |count: usize| {
-            l10n.msg(
-                "controllers-remove-cost",
-                &args([("mappings", FluentValue::from(count))]),
-            )
-        };
+        let say = |count: usize| l10n.msg("controllers-remove-cost", &args([("mappings", count)]));
 
         let none = say(0);
         assert!(!none.contains("mapping"), "{none}");
@@ -540,41 +326,19 @@ mod tests {
     }
 
     /// **A count picks the same words whether it came as a number or as its
-    /// digits**, for every message in the catalog that picks words by a
-    /// variable.
+    /// digits.**
     #[test]
     fn a_selected_count_reads_the_same_as_digits() {
-        let l10n = L10n::new(Locale::EN_US);
-        let source = include_str!("../locales/en-US.ftl");
-        let resource = FluentResource::try_new(source.to_owned()).unwrap_or_else(|(res, _)| res);
+        let l10n = english();
 
-        let mut checked = Vec::new();
-
-        for entry in resource.entries() {
-            let ast::Entry::Message(message) = entry else {
-                continue;
-            };
-
-            let Some(pattern) = &message.value else {
-                continue;
-            };
-
-            let mut selected = Vec::new();
-            selectors(pattern, &mut selected);
-
-            if selected.is_empty() {
-                continue;
-            }
-
-            let key = message.id.name;
-
+        for (key, names) in [
+            ("session-people", &["count"][..]),
+            ("project-summary", &["tracks", "takes"]),
+            ("library-recording-when", &["month"]),
+        ] {
             for n in [0u32, 1, 2, 12] {
-                let number = args(selected.iter().map(|name| (*name, FluentValue::from(n))));
-                let digits = args(
-                    selected
-                        .iter()
-                        .map(|name| (*name, FluentValue::from(n.to_string()))),
-                );
+                let number = args(names.iter().map(|name| (*name, Value::from(n))));
+                let digits = args(names.iter().map(|name| (*name, Value::from(n.to_string()))));
 
                 assert_eq!(
                     l10n.msg(key, &digits),
@@ -582,23 +346,13 @@ mod tests {
                     "{key} with {n} as digits"
                 );
             }
-
-            checked.push(key);
-        }
-
-        for key in [
-            "session-people",
-            "project-summary",
-            "library-recording-when",
-        ] {
-            assert!(checked.contains(&key), "{key} not found among {checked:?}");
         }
     }
 
     /// **Only a selected variable is read as a number.**
     #[test]
     fn digits_that_are_not_selected_on_stay_as_written() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = english();
 
         let text = l10n.msg(
             "tracks-editor-notes-picked",
@@ -608,12 +362,16 @@ mod tests {
         assert_eq!(text, "01 of 1e3 selected");
     }
 
+    /// **A browser preferring a regional variant gets its language.**
     #[test]
-    fn detect_matches_the_primary_subtag() {
-        assert_eq!(detect("en-GB"), Locale::EN_US);
-        assert_eq!(detect("en"), Locale::EN_US);
+    fn a_preference_matches_on_the_primary_subtag() {
+        let book = phrasebook();
+        assert_eq!(book.negotiate(["en-GB"]), lang(Locale::EN_US));
+        assert_eq!(book.negotiate(["en"]), lang(Locale::EN_US));
+        assert_eq!(book.negotiate(["xx"]), lang(Locale::DEFAULT));
         assert_eq!(Locale::from_code("en-US"), Some(Locale::EN_US));
         assert_eq!(Locale::from_code("nope"), None);
+        assert_eq!(locale(&english()), Locale::EN_US);
     }
 
     /// **A locale livemix has no flag for draws the UN flag**, rather than an

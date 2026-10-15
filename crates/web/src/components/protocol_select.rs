@@ -3,7 +3,7 @@ use yew::prelude::*;
 
 use crate::components::{Choice, Select, controllers};
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -20,7 +20,7 @@ pub(crate) struct Props {
 /// it the same way, because it is one question about the controller itself.
 #[function_component]
 pub(crate) fn ProtocolSelect(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let options = MidiProtocol::ALL
         .into_iter()

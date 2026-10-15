@@ -3,10 +3,10 @@
 
 use api::{McuControl, McuGroup, McuKind};
 
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 
 /// What one named MCU control is called, in words.
-pub(crate) fn name(l10n: &L10n, mcu: McuControl) -> String {
+pub(crate) fn name(l10n: &Phrases, mcu: McuControl) -> String {
     let kind = l10n.text(kind_key(mcu.kind));
 
     if mcu.is_master() {

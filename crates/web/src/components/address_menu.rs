@@ -4,7 +4,7 @@ use yew::prelude::*;
 
 use crate::components::Toggle;
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::ui::ContextMenu;
 
 #[derive(Properties, PartialEq)]
@@ -20,7 +20,7 @@ pub(crate) struct Props {
 
 /// The rows offered, as the two things each row is read across: what the choice
 /// is called, and the address picking it stores.
-fn offered(addresses: &[api::ServerAddress], l10n: &L10n) -> Vec<(String, String)> {
+fn offered(addresses: &[api::ServerAddress], l10n: &Phrases) -> Vec<(String, String)> {
     let mut offered = vec![
         (
             api::Bind::LOOPBACK.to_owned(),
@@ -45,7 +45,7 @@ fn offered(addresses: &[api::ServerAddress], l10n: &L10n) -> Vec<(String, String
 
 #[function_component]
 pub(crate) fn AddressMenu(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let rows = offered(&props.addresses, &l10n);
 

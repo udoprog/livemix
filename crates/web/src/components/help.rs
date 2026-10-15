@@ -11,7 +11,7 @@ use yew::prelude::*;
 use crate::components::{Choice, PageMenu, col_with, row_with};
 use crate::ctx::use_ctx;
 use crate::help::{self, Page};
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::state::Global;
 use crate::ui::{PortalHost, markdown, use_width};
 
@@ -35,7 +35,7 @@ const STANDING_ABOVE: f64 = 44.0 * 16.0;
 /// button cuts its own label off.
 #[function_component]
 pub(crate) fn Help(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let global = use_ctx::<Global>();
     let portal = use_ctx::<PortalHost>();
 

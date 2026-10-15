@@ -5,7 +5,7 @@ use api::Style;
 use yew::prelude::*;
 
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 /// One thing a view is narrowed to, wearing the colour that thing is drawn with
 /// everywhere else.
@@ -54,7 +54,7 @@ pub(crate) struct Props {
 /// sentence, at the end, where every page that narrows puts it.
 #[function_component]
 pub(crate) fn FilterBar(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let onclick = props.onclear.reform(|_: MouseEvent| ());
 

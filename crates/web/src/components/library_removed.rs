@@ -17,7 +17,7 @@ use crate::components::library_names::{file_stem, synced_recording_name};
 use crate::components::moment::when;
 use crate::components::settings::size;
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::ui::{ProblemMark, TakeFolder, TakeLocation};
 
 #[derive(Properties, PartialEq)]
@@ -36,7 +36,7 @@ pub(crate) enum Deleting {
 }
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Takes(api::RetiredTakesResponse),
     Pick(String, bool),
     Restore(String),
@@ -54,8 +54,8 @@ pub(crate) enum Msg {
 pub(crate) struct LibraryRemoved {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     takes: Option<Rc<Vec<api::RetiredTake>>>,
     picked: HashSet<String>,
     deleting: Option<Deleting>,

@@ -14,7 +14,7 @@ use yew::prelude::*;
 
 use crate::components::{Number, NumberField, Switch, form};
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 /// Where a range's band starts and how much of the travel it covers, both as
 /// percentages of the whole. Which end is low is not a question the band
@@ -45,7 +45,7 @@ pub(crate) struct Props {
 /// back.
 #[function_component]
 pub(crate) fn MidiRangeField(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let span = (props.min, props.max);
     let range = props.range.unwrap_or(api::MidiRange::whole(span));

@@ -13,7 +13,7 @@ use crate::components::{
     StripKey, StripTarget, Toggle, chip, col_with, controllers,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener, Port};
 use crate::ui::{ContextMenu, MenuItem, MenuRow, press};
 use api::Style;
@@ -45,7 +45,7 @@ impl Add {
 pub(crate) enum Msg {
     Redraw,
     SetMixView(MixView),
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetPage(Group, usize),
     SetConfig(MixConfig),
     AddPort(Direction, Signal),
@@ -91,8 +91,8 @@ pub(crate) struct Mix {
     _dcas: Listener<Change<api::DcaId>>,
     view: MixView,
     _view_handle: Option<ContextHandle<MixView>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     add_at: Option<(f64, f64, Add)>,
     view_menu: bool,
     view_ref: NodeRef,
@@ -307,8 +307,8 @@ impl Component for Mix {
             RelatedItem {
                 test: "mix-file",
                 icon: "document",
-                tooltip: self.l10n.text("mix-file-hint"),
-                label: Some(self.l10n.text("mix-file")),
+                tooltip: self.l10n.text("mix-file-hint").into(),
+                label: Some(self.l10n.text("mix-file").into()),
                 opens: true,
                 node_ref: self.file_ref.clone(),
                 onpress: ctx.link().callback(|_: MouseEvent| Msg::FileMenu(true)),
@@ -317,8 +317,8 @@ impl Component for Mix {
             RelatedItem {
                 test: "mix-view",
                 icon: "eye",
-                tooltip: self.l10n.text("mix-view-hint"),
-                label: Some(self.l10n.text("mix-view")),
+                tooltip: self.l10n.text("mix-view-hint").into(),
+                label: Some(self.l10n.text("mix-view").into()),
                 opens: true,
                 node_ref: self.view_ref.clone(),
                 onpress: ctx.link().callback(|_: MouseEvent| Msg::ViewMenu(true)),
@@ -327,11 +327,14 @@ impl Component for Mix {
             RelatedItem {
                 test: "mix-edit",
                 icon: "pencil-square",
-                tooltip: self.l10n.text(if editing {
-                    "mix-editing-hint"
-                } else {
-                    "mix-edit-hint"
-                }),
+                tooltip: self
+                    .l10n
+                    .text(if editing {
+                        "mix-editing-hint"
+                    } else {
+                        "mix-edit-hint"
+                    })
+                    .into(),
                 onpress: {
                     let view = self.view.clone();
                     Callback::from(move |_: MouseEvent| view.set_editing(view_id, !editing))
@@ -342,7 +345,7 @@ impl Component for Mix {
             RelatedItem {
                 test: "mix-settings",
                 icon: "cog-6-tooth",
-                tooltip: self.l10n.text("mix-settings-hint"),
+                tooltip: self.l10n.text("mix-settings-hint").into(),
                 onpress: {
                     let onsettings = ctx.props().onsettings.clone();
                     Callback::from(move |_: MouseEvent| onsettings.emit(()))
@@ -1132,7 +1135,7 @@ impl Mix {
             .iter()
             .map(|&size| {
                 let label = if size == PAGE_ALL {
-                    self.l10n.text("mix-page-all")
+                    self.l10n.text("mix-page-all").into()
                 } else {
                     AttrValue::from(size.to_string())
                 };

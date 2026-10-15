@@ -27,7 +27,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{Note, NumberSelect, Toggle, pitch_name};
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
 
 /// How many octaves are drawn. Two is what the item asked for and what a hand
@@ -215,7 +215,7 @@ const WHITE: [u8; 7] = [0, 2, 4, 5, 7, 9, 11];
 const BLACK_AT: [(u8, f64); 5] = [(1, 1.0), (3, 2.0), (6, 4.0), (8, 5.0), (10, 6.0)];
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Strike(u8),
     Release(u8),
     Key(String, bool),
@@ -233,8 +233,8 @@ pub(crate) struct Props {}
 pub(crate) struct Keyboard {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     _graph: Listener<()>,
     _configs: Listener<Change<api::ConfigKey>>,
     octave: i32,

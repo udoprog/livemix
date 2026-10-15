@@ -18,7 +18,7 @@ use crate::components::{
 };
 use crate::ctx::link_ctx;
 use crate::gain;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{
     ById, Change, GlobalSamples, Listener, Peaks, PeaksTail, Recording, Snippet, Track,
     player_target, reordered,
@@ -1060,7 +1060,7 @@ const MAX_TICKS: usize = 10;
 
 pub(crate) enum Msg {
     LaneScrolled,
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetOpenWindows(OpenWindows),
     Changed,
     Frame,
@@ -1258,8 +1258,8 @@ pub(crate) struct Tracks {
     _global_handle: Option<ContextHandle<Global>>,
     samples: GlobalSamples,
     _samples_handle: Option<ContextHandle<GlobalSamples>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _tracks: Listener<Change<TrackId>>,
@@ -3497,16 +3497,18 @@ impl Tracks {
     /// Why a rebuild did not run, in plain words -- read from the take's
     /// problem mark and the log entry it wrote.
     fn rebuild_refusal_text(&self, refusal: Option<api::ActionRefusal>) -> AttrValue {
-        self.l10n.text(match refusal {
-            Some(api::ActionRefusal::Recording) => "tracks-take-rebuild-refused-recording",
-            Some(api::ActionRefusal::Missing) => "tracks-take-rebuild-refused-missing",
-            Some(api::ActionRefusal::Removed) => "tracks-take-recording-removed",
-            Some(api::ActionRefusal::Unreadable) => "tracks-take-rebuild-refused-unreadable",
-            Some(api::ActionRefusal::Busy) => "tracks-take-rebuild-refused-busy",
-            Some(api::ActionRefusal::Stale) | Some(api::ActionRefusal::Failed) | None => {
-                "tracks-take-rebuild-refused-failed"
-            }
-        })
+        self.l10n
+            .text(match refusal {
+                Some(api::ActionRefusal::Recording) => "tracks-take-rebuild-refused-recording",
+                Some(api::ActionRefusal::Missing) => "tracks-take-rebuild-refused-missing",
+                Some(api::ActionRefusal::Removed) => "tracks-take-recording-removed",
+                Some(api::ActionRefusal::Unreadable) => "tracks-take-rebuild-refused-unreadable",
+                Some(api::ActionRefusal::Busy) => "tracks-take-rebuild-refused-busy",
+                Some(api::ActionRefusal::Stale) | Some(api::ActionRefusal::Failed) | None => {
+                    "tracks-take-rebuild-refused-failed"
+                }
+            })
+            .into()
     }
 
     /// **The presses the window answers, wherever they land in it.** They are
@@ -3781,17 +3783,17 @@ impl Tracks {
         };
 
         let inputs = section(
-            self.l10n.text("tracks-source-inputs"),
+            self.l10n.text("tracks-source-inputs").into(),
             of_direction(api::Direction::Input),
         );
 
         let outputs = section(
-            self.l10n.text("tracks-source-outputs"),
+            self.l10n.text("tracks-source-outputs").into(),
             of_direction(api::Direction::Output),
         );
 
         let buses = section(
-            self.l10n.text("tracks-source-buses"),
+            self.l10n.text("tracks-source-buses").into(),
             self.global
                 .buses()
                 .borrow()
@@ -3872,7 +3874,7 @@ impl Tracks {
 /// track's own name field, so none of them can drift from the others.
 pub(crate) fn strip_source_name(
     global: &Global,
-    l10n: &L10n,
+    l10n: &Phrases,
     target: Option<TrackTarget>,
 ) -> String {
     let Some(target) = target else {
@@ -3896,7 +3898,7 @@ pub(crate) fn strip_source_name(
 }
 
 /// What a track is called: its own name, or the strip it taps.
-pub(crate) fn track_name(global: &Global, l10n: &L10n, track: &Track) -> String {
+pub(crate) fn track_name(global: &Global, l10n: &Phrases, track: &Track) -> String {
     if !track.name.is_empty() {
         return track.name.clone();
     }

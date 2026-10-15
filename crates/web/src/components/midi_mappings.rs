@@ -10,12 +10,12 @@ use crate::components::{
     midi_mapping_config,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::{FluentValue, L10n, args};
+use crate::l10n::{Phrases, Value, args};
 use crate::state::{Change, Listener};
 use crate::ui::{OpenWindows, Ticker, WindowKind};
 
 /// **What one trigger listens for, without naming the controller.**
-pub(crate) fn reads_as(l10n: &L10n, trigger: api::Trigger) -> String {
+pub(crate) fn reads_as(l10n: &Phrases, trigger: api::Trigger) -> String {
     if let Some(mcu) = trigger.mcu() {
         return mcu::name(l10n, mcu).to_string();
     }
@@ -114,15 +114,15 @@ pub(crate) enum Msg {
     Poll,
     Arrived(api::MidiMonitorResponse),
     SetGlobal(Global),
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetOpenWindows(OpenWindows),
 }
 
 pub(crate) struct MidiMappings {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _configs: Listener<Change<api::ConfigKey>>,
@@ -155,7 +155,7 @@ impl Component for MidiMappings {
         let (global, _global_handle) =
             link_ctx::<Self, Global>(link, link.callback(Msg::SetGlobal));
 
-        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
+        let (l10n, _l10n_handle) = link_ctx::<Self, Phrases>(link, link.callback(Msg::SetL10n));
 
         let (open_windows, _open_windows_handle) =
             link_ctx::<Self, OpenWindows>(link, link.callback(Msg::SetOpenWindows));
@@ -551,7 +551,7 @@ impl Component for MidiMappings {
                         <span class="joined-cell">{
                             self.l10n.msg(
                                 "midi-orphaned",
-                                &args([("count", FluentValue::from(count))]),
+                                &args([("count", Value::from(count))]),
                             )
                         }</span>
                         <Select<api::ControllerId>

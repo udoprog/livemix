@@ -495,10 +495,10 @@ impl TemplateView {
 
     /// What a template is called on a list, which is a name somebody typed or
     /// the word for one they have not named yet.
-    pub(crate) fn name_of(&self, id: StripTemplateId, l10n: &crate::l10n::L10n) -> AttrValue {
+    pub(crate) fn name_of(&self, id: StripTemplateId, l10n: &crate::l10n::Phrases) -> AttrValue {
         match self.templates.get(id) {
             Some(template) if !template.name.is_empty() => AttrValue::from(template.name.clone()),
-            _ => l10n.text("strip-template-untitled"),
+            _ => l10n.text("strip-template-untitled").into(),
         }
     }
 

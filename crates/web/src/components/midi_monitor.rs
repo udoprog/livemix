@@ -13,7 +13,7 @@ use crate::components::{
     mcu, midi_mappings,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
 use crate::ui::{ContextMenu, MenuRow, OpenWindows, Ticker, WindowKind};
 use api::ValueExt;
@@ -210,7 +210,7 @@ const AT_BOTTOM: f64 = 4.0;
 const MOVING_MS: u64 = 400;
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetOpenWindows(OpenWindows),
     Poll,
     Arrived((u64, u64), api::MidiMonitorResponse),
@@ -250,8 +250,8 @@ pub(crate) struct Props {
 pub(crate) struct MidiMonitor {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _connection: Listener<()>,
@@ -646,8 +646,8 @@ impl MidiMonitor {
             RelatedItem {
                 test: "midi-monitor-log",
                 icon: "document-text",
-                tooltip: self.l10n.text("midi-monitor-log-hint"),
-                label: Some(self.l10n.text("midi-monitor-log")),
+                tooltip: self.l10n.text("midi-monitor-log-hint").into(),
+                label: Some(self.l10n.text("midi-monitor-log").into()),
                 opens: true,
                 node_ref: self.log_anchor.clone(),
                 onpress: link.callback(|_: MouseEvent| Msg::LogMenu(true)),
@@ -656,8 +656,8 @@ impl MidiMonitor {
             RelatedItem {
                 test: "midi-monitor-view",
                 icon: "eye",
-                tooltip: self.l10n.text("midi-monitor-view-hint"),
-                label: Some(self.l10n.text("midi-monitor-view")),
+                tooltip: self.l10n.text("midi-monitor-view-hint").into(),
+                label: Some(self.l10n.text("midi-monitor-view").into()),
                 opens: true,
                 node_ref: self.view_anchor.clone(),
                 onpress: link.callback(|_: MouseEvent| Msg::ViewMenu(true)),
@@ -666,8 +666,8 @@ impl MidiMonitor {
             RelatedItem {
                 test: "midi-monitor-raw",
                 icon: "hashtag",
-                tooltip: self.l10n.text("midi-monitor-raw-hint"),
-                label: Some(self.l10n.text("midi-monitor-raw")),
+                tooltip: self.l10n.text("midi-monitor-raw-hint").into(),
+                label: Some(self.l10n.text("midi-monitor-raw").into()),
                 pressed: Some(self.raw),
                 disabled: !speaks,
                 onpress: link.callback(|_: MouseEvent| Msg::ToggleRaw),
@@ -676,8 +676,8 @@ impl MidiMonitor {
             RelatedItem {
                 test: "midi-monitor-follow",
                 icon: "viewfinder-circle",
-                tooltip: self.l10n.text("midi-monitor-follow-hint"),
-                label: Some(self.l10n.text("midi-monitor-follow")),
+                tooltip: self.l10n.text("midi-monitor-follow-hint").into(),
+                label: Some(self.l10n.text("midi-monitor-follow").into()),
                 pressed: Some(self.follow),
                 onpress: link.callback({
                     let follow = self.follow;
@@ -1409,7 +1409,7 @@ impl MidiMonitor {
         if let Some(id) = subject.controller()
             && controllers::held(&self.global, id).is_none()
         {
-            return self.l10n.text("midi-group-gone");
+            return self.l10n.text("midi-group-gone").into();
         }
 
         AttrValue::from(self.label(subject))

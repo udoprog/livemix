@@ -5,7 +5,7 @@ use crate::components::folders::{
 };
 use crate::components::{Choice, Dialog, InlineToggle, PageMenu};
 use crate::ctx::use_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::Global;
 
 #[derive(Properties, PartialEq)]
@@ -27,7 +27,7 @@ pub(crate) struct Props {
 #[function_component]
 pub(crate) fn FolderPicker(props: &Props) -> Html {
     let global = use_ctx::<Global>();
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let listed = use_state_eq(|| None::<api::ListFoldersResponse>);
     let search = use_state_eq(String::new);

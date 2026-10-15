@@ -8,7 +8,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{InlineToggle, Number, NumberField};
 use crate::ctx::{link_ctx, use_ctx};
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::Listener;
 use crate::ui::{ContextMenu, MenuItem};
 
@@ -22,7 +22,7 @@ pub(crate) fn latency_ms(quantum: u32, rate: Option<u32>) -> Option<String> {
 
 /// A latency the graph reported, in whole milliseconds at the clock it is
 /// running at: one number where the range is one, both ends where it is not.
-pub(crate) fn span_ms(l10n: &L10n, span: &api::LatencySpan, clock: &GraphClockEvent) -> String {
+pub(crate) fn span_ms(l10n: &Phrases, span: &api::LatencySpan, clock: &GraphClockEvent) -> String {
     let (min, max) = span.nanos(clock.quantum, clock.rate);
     let ms = |ns: i64| format!("{:.0}", ns as f64 / 1e6);
 
@@ -35,9 +35,9 @@ pub(crate) fn span_ms(l10n: &L10n, span: &api::LatencySpan, clock: &GraphClockEv
 
 /// A quantum, with the latency it amounts to at `rate`, which is the number the
 /// quantum is actually chosen for.
-pub(crate) fn frames(l10n: &L10n, quantum: Option<u32>, rate: Option<u32>) -> AttrValue {
+pub(crate) fn frames(l10n: &Phrases, quantum: Option<u32>, rate: Option<u32>) -> AttrValue {
     let Some(quantum) = quantum else {
-        return l10n.text("clock-unknown");
+        return l10n.text("clock-unknown").into();
     };
 
     let Some(ms) = latency_ms(quantum, rate) else {
@@ -50,20 +50,20 @@ pub(crate) fn frames(l10n: &L10n, quantum: Option<u32>, rate: Option<u32>) -> At
     ))
 }
 
-pub(crate) fn hz(l10n: &L10n, rate: Option<u32>) -> AttrValue {
+pub(crate) fn hz(l10n: &Phrases, rate: Option<u32>) -> AttrValue {
     match rate {
         Some(rate) => AttrValue::from(l10n.msg("clock-hz", &args([("rate", rate.to_string())]))),
-        None => l10n.text("clock-unknown"),
+        None => l10n.text("clock-unknown").into(),
     }
 }
 
 /// The window a negotiated quantum is held to, and the ceiling nothing may
 /// pass. Reported as one line because no one of these means much alone.
-pub(crate) fn limits(l10n: &L10n, clock: &GraphClockEvent) -> AttrValue {
+pub(crate) fn limits(l10n: &Phrases, clock: &GraphClockEvent) -> AttrValue {
     let unknown = || l10n.text("clock-unknown");
 
     let (Some(min), Some(max)) = (clock.min_quantum, clock.max_quantum) else {
-        return unknown();
+        return unknown().into();
     };
 
     let (min, max) = (min.to_string(), max.to_string());
@@ -94,7 +94,7 @@ pub(crate) struct SizesProps {
 /// The buffer sizes on offer, and a field for one that is not among them.
 #[function_component(BufferSizes)]
 pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let option = |label: AttrValue, ms: Option<String>, active: bool, quantum: Option<u32>| {
         let on_pick = props.on_pick.clone();
@@ -113,7 +113,12 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
         }
     };
 
-    let auto = option(l10n.text("clock-auto"), None, props.quantum.is_none(), None);
+    let auto = option(
+        l10n.text("clock-auto").into(),
+        None,
+        props.quantum.is_none(),
+        None,
+    );
 
     let sizes = match props.periods {
         Some(periods) => periods.offered(&GraphConfig::CHOICES),
@@ -164,7 +169,7 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 
 pub(crate) enum Msg {
     Changed,
-    SetL10n(L10n),
+    SetL10n(Phrases),
     ToggleSizes(bool),
     Pick(Option<u32>),
 }
@@ -179,8 +184,8 @@ pub(crate) struct ToolbarClock {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
     _clock: Listener<()>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     sizes_open: bool,
     anchor: NodeRef,
 }
@@ -276,7 +281,7 @@ impl Component for ToolbarClock {
                     frames(&self.l10n, Some(quantum), rate).to_string(),
                 )]),
             )),
-            (None, _) => self.l10n.text("toolbar-clock"),
+            (None, _) => self.l10n.text("toolbar-clock").into(),
         };
 
         html! {
@@ -306,7 +311,7 @@ mod tests {
     use api::GraphClockEvent;
 
     use super::{latency_ms, limits};
-    use crate::l10n::{L10n, Locale};
+    use crate::l10n::Locale;
 
     #[test]
     fn a_quantum_is_only_a_time_once_the_rate_is_known() {
@@ -320,7 +325,7 @@ mod tests {
     /// browser suite has no backend for, so it is read here.
     #[test]
     fn the_quantum_limits_name_a_hard_limit_only_once_one_is_reported() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = crate::l10n::phrases(Locale::EN_US);
 
         let mut clock = GraphClockEvent {
             min_quantum: Some(64),

@@ -19,7 +19,7 @@ use crate::components::{
 use crate::ctx::link_ctx;
 use crate::gain;
 use crate::knob::Knob;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{self, BusInput, Change, Listener};
 use crate::ui::{
     Carry, ContextMenu, Help, MenuItem, MenuRow, OpenWindows, Over, RoutingAxis, RoutingEnd,
@@ -437,7 +437,7 @@ pub(crate) enum Msg {
     DcasChanged(Change<DcaId>),
     PluginsChanged(Change<ChainHost>),
     MidiLearnChanged,
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetMixView(MixView),
     SetOpenWindows(OpenWindows),
     SetCarry(Carry),
@@ -636,7 +636,7 @@ impl Look {
     /// draws is not there.
     fn of(
         global: &Global,
-        l10n: &L10n,
+        l10n: &Phrases,
         view: &MixView,
         templates: &StripTemplates,
         id: MixViewId,
@@ -1009,8 +1009,8 @@ pub(crate) struct Strip {
     _view_handle: Option<ContextHandle<MixView>>,
     windows: OpenWindows,
     _windows_handle: Option<ContextHandle<OpenWindows>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     carry: Carry,
     _carry_handle: Option<ContextHandle<Carry>>,
     templates: TemplateView,
@@ -1950,11 +1950,14 @@ impl Component for Strip {
             test: "strip-shown",
             on_strip: "strip-edit-shown",
             icon: if shown { "eye" } else { "eye-slash" },
-            hint: self.l10n.text(if shown {
-                "strip-hide-hint"
-            } else {
-                "strip-show-hint"
-            }),
+            hint: self
+                .l10n
+                .text(if shown {
+                    "strip-hide-hint"
+                } else {
+                    "strip-show-hint"
+                })
+                .into(),
             onclick: presses.shown.clone(),
             active: shown,
             danger: false,
@@ -1983,7 +1986,7 @@ impl Component for Strip {
             test: places.settings.test(),
             on_strip: "strip-edit-config",
             icon: places.settings.icon(),
-            hint: self.l10n.text(places.settings.hint()),
+            hint: self.l10n.text(places.settings.hint()).into(),
             onclick: presses.config.clone(),
             active: false,
             danger: false,
@@ -2077,7 +2080,7 @@ impl Component for Strip {
             let title = if hosts_chain {
                 AttrValue::from(self.l10n.msg("strip-fx", &args([("count", count)])))
             } else {
-                nothing_reaches.clone()
+                nothing_reaches.clone().into()
             };
 
             Block::new("plugins", "plugins", title)
@@ -2282,7 +2285,7 @@ impl Component for Strip {
                                 } else {
                                     "strip-chain-before-fader"
                                 })
-                                .as_str(),
+                                .as_ref(),
                         ),
                     ]),
                 );
@@ -2415,7 +2418,7 @@ impl Component for Strip {
                                 "strip-chain-after-fader"
                             } else {
                                 "strip-chain-before-fader"
-                            }).as_str()),
+                            }).as_ref()),
                         ])))}
                         role={adding.then_some("button")}
                         tabindex={adding.then_some("0")}
@@ -2696,7 +2699,7 @@ impl Component for Strip {
                         if usable {
                             AttrValue::from(title)
                         } else {
-                            why.clone()
+                            why.clone().into()
                         },
                     )
                     .icon(if inverted {
@@ -2871,7 +2874,7 @@ impl Component for Strip {
                         disabled={ctx.props().disabled || !usable}
                         title={match usable {
                             true => AttrValue::default(),
-                            false => nothing_reaches.clone(),
+                            false => nothing_reaches.clone().into(),
                         }}
                         address={Some(ControlAddress::Strip { strip: target.strip(), control: StripControl::Gain })}
                         onchange={presses.set_gain.clone()} />

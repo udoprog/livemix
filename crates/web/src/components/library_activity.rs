@@ -10,7 +10,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{BarHost, RelatedItem, RelatedToolbar};
 use crate::ctx::link_ctx;
-use crate::l10n::{FluentValue, L10n, args};
+use crate::l10n::{Phrases, Value, args};
 use crate::ui::{ContextMenu, MenuItem, PortalHost};
 use web_sys::HtmlElement;
 
@@ -44,7 +44,7 @@ pub(crate) struct Props {
 
 pub(crate) enum Msg {
     Operations,
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Dismiss,
     DismissOperation(u64),
     Open(bool),
@@ -86,20 +86,22 @@ pub(crate) struct Entry {
 
 /// What the desk is doing to a recording, or did, in plain words.
 pub(crate) fn operation_label(
-    l10n: &L10n,
+    l10n: &Phrases,
     action: &api::RecordingHistoryAction,
     running: bool,
 ) -> AttrValue {
     if running {
-        return l10n.text(match action {
-            api::RecordingHistoryAction::Checked => "recording-operation-checking",
-            api::RecordingHistoryAction::Repaired => "recording-operation-repairing",
-            api::RecordingHistoryAction::Rebuilt => "recording-operation-rebuilding",
-            api::RecordingHistoryAction::Renamed => "recording-operation-renaming",
-            api::RecordingHistoryAction::Retired => "recording-operation-removing",
-            api::RecordingHistoryAction::Restored => "recording-operation-restoring",
-            api::RecordingHistoryAction::Relinked => "recording-operation-relinking",
-        });
+        return l10n
+            .text(match action {
+                api::RecordingHistoryAction::Checked => "recording-operation-checking",
+                api::RecordingHistoryAction::Repaired => "recording-operation-repairing",
+                api::RecordingHistoryAction::Rebuilt => "recording-operation-rebuilding",
+                api::RecordingHistoryAction::Renamed => "recording-operation-renaming",
+                api::RecordingHistoryAction::Retired => "recording-operation-removing",
+                api::RecordingHistoryAction::Restored => "recording-operation-restoring",
+                api::RecordingHistoryAction::Relinked => "recording-operation-relinking",
+            })
+            .into();
     }
 
     l10n.text(match action {
@@ -111,10 +113,11 @@ pub(crate) fn operation_label(
         api::RecordingHistoryAction::Restored => "library-history-restored",
         api::RecordingHistoryAction::Relinked => "library-history-relinked",
     })
+    .into()
 }
 
 /// How an operation ended, in plain words.
-pub(crate) fn outcome_text(l10n: &L10n, outcome: &api::RecordingHistoryOutcome) -> AttrValue {
+pub(crate) fn outcome_text(l10n: &Phrases, outcome: &api::RecordingHistoryOutcome) -> AttrValue {
     l10n.text(match outcome {
         api::RecordingHistoryOutcome::Succeeded => "library-history-succeeded",
         api::RecordingHistoryOutcome::Failed => "library-history-failed",
@@ -136,13 +139,14 @@ pub(crate) fn outcome_text(l10n: &L10n, outcome: &api::RecordingHistoryOutcome) 
         }
         api::RecordingHistoryOutcome::Refused(api::ActionRefusal::Stale) => "library-history-stale",
     })
+    .into()
 }
 
 pub(crate) struct LibraryActivity {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     _operations: crate::state::Listener<()>,
     operations: Vec<api::RecordingOperation>,
     /// Failed operations put away, by the desk's id for them.
@@ -268,8 +272,8 @@ impl Component for LibraryActivity {
                 (false, true) => "arrow-path",
                 (false, false) => "bell",
             },
-            tooltip: self.l10n.text("library-activity-hint"),
-            label: Some(self.l10n.text("library-activity")),
+            tooltip: self.l10n.text("library-activity-hint").into(),
+            label: Some(self.l10n.text("library-activity").into()),
             badge: (count > 0).then(|| AttrValue::from(count.to_string())),
             busy: running && !failed,
             opens: true,
@@ -455,7 +459,7 @@ impl LibraryActivity {
                 key: format!("import-{}", import.key),
                 label: self.l10n.msg(
                     "library-activity-importing",
-                    &args([("name", FluentValue::from(import.name.clone()))]),
+                    &args([("name", Value::from(import.name.clone()))]),
                 ),
                 subject: None,
                 progress: None,

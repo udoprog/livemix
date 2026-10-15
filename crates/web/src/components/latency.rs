@@ -14,7 +14,7 @@ use crate::components::{
     form,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener, Port};
 
 /// What the latency views need of a strip, taken out of the port it is.
@@ -52,7 +52,7 @@ impl Strip {
 use crate::ui::{ContextMenu, MenuRow, OpenWindows};
 
 /// What the devices an output is linked to report, in words.
-pub(crate) fn device_text(global: &Global, l10n: &L10n, port: PortId) -> String {
+pub(crate) fn device_text(global: &Global, l10n: &Phrases, port: PortId) -> String {
     let clock = global.clock().borrow();
 
     match global.port_latency(port).and_then(|latency| latency.device) {
@@ -63,7 +63,7 @@ pub(crate) fn device_text(global: &Global, l10n: &L10n, port: PortId) -> String 
 
 /// What apps playing through a strip are told, in words: for an output, what
 /// its devices report with its delay on top, where it tells anybody at all.
-pub(crate) fn told_text(global: &Global, l10n: &L10n, port: &Strip) -> String {
+pub(crate) fn told_text(global: &Global, l10n: &Phrases, port: &Strip) -> String {
     let clock = global.clock().borrow();
 
     let Some(latency) = global.port_latency(port.id) else {
@@ -80,7 +80,7 @@ pub(crate) fn told_text(global: &Global, l10n: &L10n, port: &Strip) -> String {
 
 /// How far a strip's own engaged effects hold its sound back, in words, or
 /// `None` where they hold nothing back or the graph's rate is not known yet.
-pub(crate) fn effects_text(global: &Global, l10n: &L10n, port: PortId) -> Option<String> {
+pub(crate) fn effects_text(global: &Global, l10n: &Phrases, port: PortId) -> Option<String> {
     let rate = global.clock().borrow().rate.filter(|&rate| rate != 0)?;
     let plugins = global.plugins().borrow();
 
@@ -123,7 +123,7 @@ fn policy_icon(report: Option<bool>) -> &'static str {
 pub(crate) enum Msg {
     Changed,
     SetGlobal(Global),
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetOpenWindows(OpenWindows),
     Policy(Option<PortId>),
     SetPolicy(PortId, Option<bool>),
@@ -147,8 +147,8 @@ pub(crate) struct Props {
 pub(crate) struct LatencyList {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _ports: Listener<Change<PortId>>,
@@ -171,7 +171,7 @@ impl Component for LatencyList {
 
         let (global, _global_handle) =
             link_ctx::<Self, Global>(link, link.callback(Msg::SetGlobal));
-        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
+        let (l10n, _l10n_handle) = link_ctx::<Self, Phrases>(link, link.callback(Msg::SetL10n));
         let (open_windows, _open_windows_handle) =
             link_ctx::<Self, OpenWindows>(link, link.callback(Msg::SetOpenWindows));
 

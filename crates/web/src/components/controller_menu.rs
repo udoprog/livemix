@@ -21,7 +21,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{ConfigTarget, controllers};
 use crate::ctx::link_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::state::{Change, Listener};
 use crate::ui::{ContextMenu, MenuItem, OpenWindows, WindowKind};
 
@@ -34,7 +34,7 @@ pub(crate) enum Msg {
     Raw(api::RawTarget),
     Close,
     SetGlobal(Global),
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetOpenWindows(OpenWindows),
 }
 
@@ -49,8 +49,8 @@ pub(crate) struct ControllerMenu {
     _ports: Listener<Change<api::PortId>>,
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
 }
@@ -67,7 +67,7 @@ impl Component for ControllerMenu {
 
         let _ports = global.on_ports(link.callback(|_| Msg::PortsChanged));
 
-        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
+        let (l10n, _l10n_handle) = link_ctx::<Self, Phrases>(link, link.callback(Msg::SetL10n));
 
         let (open_windows, _open_windows_handle) =
             link_ctx::<Self, OpenWindows>(link, link.callback(Msg::SetOpenWindows));

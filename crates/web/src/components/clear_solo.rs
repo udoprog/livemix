@@ -6,11 +6,11 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::ctx::link_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::state::{Change, Listener};
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Changed,
     Clear,
 }
@@ -23,8 +23,8 @@ pub(crate) struct Props {
 pub(crate) struct ClearSolo {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
@@ -39,7 +39,7 @@ impl Component for ClearSolo {
         let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let (l10n, _l10n_handle) =
-            link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(Msg::SetL10n));
+            link_ctx::<Self, Phrases>(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));

@@ -6,7 +6,7 @@
 use yew::prelude::*;
 
 use crate::ctx::use_ctx;
-use crate::l10n::{L10n, Locale};
+use crate::l10n::{Locale, Phrases};
 use crate::ui::{ContextMenu, MenuItem};
 
 #[derive(Properties, PartialEq)]
@@ -17,7 +17,7 @@ pub(crate) struct Props {
 
 #[function_component]
 pub(crate) fn LanguageSelector(props: &Props) -> Html {
-    let _l10n = use_ctx::<L10n>();
+    let _l10n = use_ctx::<Phrases>();
     let open = use_state(|| false);
     let anchor = use_node_ref();
 

@@ -4,9 +4,9 @@
 //! point of running both.
 //!
 //! The catalog is read as text rather than through Fluent, so this crate stays a
-//! reader of files and nothing more. That leaves one gap - a key that is defined
-//! but does not resolve - and `l10n::tests::every_english_key_resolves` is what
-//! stands in it, on the side of the boundary that already has a bundle built.
+//! reader of files and nothing more. web's `l10n::tests` hold the other side:
+//! `the_sweep_reads_the_ids_fluent_does` pins this reading to phrasebook's, and
+//! `the_catalog_is_sound` that every id formats.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

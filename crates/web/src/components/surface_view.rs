@@ -7,7 +7,7 @@ use api::{SURFACE_VERSION, StoredCell, StoredSurface, ValueExt};
 use yew::prelude::*;
 
 use crate::components::{ControlAddress, ControlAddressExt, Widget};
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 /// How many columns a surface has until somebody says otherwise.
 pub(crate) const DEFAULT_COLUMNS: usize = api::SURFACE_COLUMNS;
@@ -445,14 +445,14 @@ impl SurfaceView {
         self.configs.ids()
     }
 
-    pub(crate) fn name_of(&self, id: SurfaceId, l10n: &L10n) -> AttrValue {
+    pub(crate) fn name_of(&self, id: SurfaceId, l10n: &Phrases) -> AttrValue {
         let config = self.configs.get(id);
 
         if !config.name.is_empty() {
             return AttrValue::from(config.name);
         }
 
-        l10n.text("surface-untitled")
+        l10n.text("surface-untitled").into()
     }
 
     /// **What tells two untitled surfaces apart**, which is the whole reason a

@@ -7,7 +7,7 @@ use web_sys::{HtmlElement, HtmlInputElement, ScrollIntoViewOptions, ScrollLogica
 use yew::prelude::*;
 
 use crate::components::{Choice, ChoiceBar};
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::Global;
 use crate::ui::{ContextMenu, MenuItem};
 
@@ -121,7 +121,7 @@ fn keywords(kind: PluginKind) -> Option<&'static str> {
 }
 
 /// What a search looks through for `kind`: its name and its extra words.
-fn searched(l10n: &L10n, kind: PluginKind) -> String {
+fn searched(l10n: &Phrases, kind: PluginKind) -> String {
     let mut text = l10n.text(kind.label()).to_string();
     if let Some(words) = keywords(kind) {
         text.push(' ');
@@ -214,7 +214,7 @@ fn settle(field: NodeRef) {
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
     pub(crate) anchor: NodeRef,
-    pub(crate) l10n: L10n,
+    pub(crate) l10n: Phrases,
     pub(crate) insertion: Insertion,
     pub(crate) sources_only: bool,
     /// Whether the strip has two channels, without which a stereo-only
@@ -594,7 +594,7 @@ mod tests {
     }
 
     fn english(kind: PluginKind) -> String {
-        searched(&crate::l10n::L10n::new(crate::l10n::Locale::EN_US), kind)
+        searched(&crate::l10n::phrases(crate::l10n::Locale::EN_US), kind)
     }
 
     /// **A search finds an effect by any part of its name or its extra words,

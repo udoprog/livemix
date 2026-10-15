@@ -5,7 +5,7 @@ use crate::Global;
 use crate::components::strip_select::strip_name;
 use crate::components::{Point, RoutePicker, point_has_audio, source_choices};
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::state::use_changes;
 
 #[derive(Properties, PartialEq)]
@@ -25,7 +25,7 @@ pub(crate) struct Props {
 #[function_component]
 pub(crate) fn TrackSource(props: &Props) -> Html {
     let global = use_ctx::<Global>();
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     use_changes(|on| global.on_tracks(on));
     use_changes(|on| global.on_ports(on));
     use_changes(|on| global.on_buses(on));

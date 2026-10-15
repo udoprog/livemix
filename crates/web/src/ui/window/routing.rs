@@ -6,7 +6,7 @@ use std::fmt;
 use api::{BusId, ChainHost, Direction, GlobalId, GraphLinkId, PluginId, PortId, Signal};
 use musli::{Decode, Encode};
 
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::Global;
 
 /// **What one axis of the routing matrix is narrowed to.**
@@ -776,7 +776,11 @@ pub(crate) fn graph_end_name(global: &Global, end: api::crossing::Endpoints) -> 
 }
 
 /// What one keyed row is called, for the raw window's title.
-pub(super) fn raw_subject(target: api::RawTarget, global: &Global, l10n: &L10n) -> Option<String> {
+pub(super) fn raw_subject(
+    target: api::RawTarget,
+    global: &Global,
+    l10n: &Phrases,
+) -> Option<String> {
     let port_name = |id: PortId| {
         global
             .ports()

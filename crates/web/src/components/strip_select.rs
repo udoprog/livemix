@@ -12,10 +12,10 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{Choice, Swatch};
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 /// The strip a target names, or a placeholder if it no longer exists.
-pub(crate) fn strip_name(global: &Global, l10n: &L10n, target: TrackTarget) -> String {
+pub(crate) fn strip_name(global: &Global, l10n: &Phrases, target: TrackTarget) -> String {
     match target {
         TrackTarget::Port { id } => global
             .ports()
@@ -33,7 +33,7 @@ pub(crate) fn strip_name(global: &Global, l10n: &L10n, target: TrackTarget) -> S
 }
 
 /// That strip's colour as a dot, or nothing at all.
-pub(crate) fn strip_swatch(global: &Global, l10n: &L10n, target: Option<TrackTarget>) -> Html {
+pub(crate) fn strip_swatch(global: &Global, l10n: &Phrases, target: Option<TrackTarget>) -> Html {
     let Some(target) = target else {
         return Html::default();
     };
@@ -53,7 +53,7 @@ pub(crate) fn strip_swatch(global: &Global, l10n: &L10n, target: Option<TrackTar
 
 /// **Every strip a feed could target**: whatever the lane already taps,
 /// offered first and ungrouped, then every strip a lane could record from.
-pub(crate) fn feed_choices(global: &Global, l10n: &L10n) -> Vec<Choice<Option<TrackTarget>>> {
+pub(crate) fn feed_choices(global: &Global, l10n: &Phrases) -> Vec<Choice<Option<TrackTarget>>> {
     let mut options = vec![Choice::new(None, l10n.text("tracks-feed-tap").to_string()).key("tap")];
     options.extend(source_choices(global, l10n));
     options
@@ -61,7 +61,7 @@ pub(crate) fn feed_choices(global: &Global, l10n: &L10n) -> Vec<Choice<Option<Tr
 
 /// **Every strip a lane could record from**, grouped the way the lane's own
 /// picker groups them: inputs, then outputs, then buses.
-pub(crate) fn source_choices(global: &Global, l10n: &L10n) -> Vec<Choice<Option<TrackTarget>>> {
+pub(crate) fn source_choices(global: &Global, l10n: &Phrases) -> Vec<Choice<Option<TrackTarget>>> {
     let mut options = Vec::new();
 
     let ports = global.ports().borrow();
@@ -101,7 +101,7 @@ pub(crate) fn source_choices(global: &Global, l10n: &L10n) -> Vec<Choice<Option<
 /// dropped, since nothing plays back through a capture endpoint, and there is
 /// no tap option, since the take player always has a concrete destination
 /// (unlike a feed, which can fall back to the strip it already taps).
-pub(crate) fn player_choices(global: &Global, l10n: &L10n) -> Vec<Choice<TrackTarget>> {
+pub(crate) fn player_choices(global: &Global, l10n: &Phrases) -> Vec<Choice<TrackTarget>> {
     let mut options = Vec::new();
 
     for port in global

@@ -6,13 +6,13 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::Toggle;
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
 
 pub(crate) enum Msg {
     Changed,
     SetGlobal(Global),
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetActive(String, bool),
 }
 
@@ -22,8 +22,8 @@ pub(crate) enum Msg {
 pub(crate) struct ConfigStrip {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     _clock: Listener<()>,
     _config: Listener<Change<api::ConfigKey>>,
 }
@@ -36,7 +36,7 @@ impl Component for ConfigStrip {
         let link = ctx.link();
         let (global, _global_handle) =
             link_ctx::<Self, Global>(link, link.callback(Msg::SetGlobal));
-        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
+        let (l10n, _l10n_handle) = link_ctx::<Self, Phrases>(link, link.callback(Msg::SetL10n));
         let _clock = global.on_clock(link.callback(|()| Msg::Changed));
         let _config = global.on_config(link.callback(|_| Msg::Changed));
 

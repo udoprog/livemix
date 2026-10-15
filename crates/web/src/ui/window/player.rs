@@ -30,7 +30,7 @@ use super::{
 };
 use crate::components::{RoutePicker, Swatch, insertion_choices, synced_recording_name};
 use crate::error::{Error, Message};
-use crate::l10n::FluentValue;
+use crate::l10n::Value;
 use crate::state::recording_player_target;
 use crate::ui::Help;
 use crate::ui::{is_field, is_pressing};
@@ -1071,8 +1071,8 @@ impl WindowManager {
             items.push(RelatedItem {
                 test: "take-player-file",
                 icon: "document",
-                tooltip: self.l10n.text("player-file-hint"),
-                label: Some(self.l10n.text("player-file")),
+                tooltip: self.l10n.text("player-file-hint").into(),
+                label: Some(self.l10n.text("player-file").into()),
                 opens: true,
                 disabled: self.item_recording(player.item).is_none(),
                 node_ref: self.player_file_anchor.clone(),
@@ -1090,7 +1090,7 @@ impl WindowManager {
                 } else {
                     "speaker-wave"
                 },
-                tooltip: self.l10n.text("player-output-hint"),
+                tooltip: self.l10n.text("player-output-hint").into(),
                 label: Some(self.output_label(player).into()),
                 opens: true,
                 busy: player.loading || player.pending.is_some(),
@@ -1105,8 +1105,8 @@ impl WindowManager {
         items.push(RelatedItem {
             test: "take-playlist-toggle",
             icon: "queue-list",
-            tooltip: self.l10n.text("take-playlist-toggle-hint"),
-            label: Some(self.l10n.text("take-playlist")),
+            tooltip: self.l10n.text("take-playlist-toggle-hint").into(),
+            label: Some(self.l10n.text("take-playlist").into()),
             pressed: Some(shown),
             onpress: link.callback(move |_: MouseEvent| Msg::PlaylistShown(!shown)),
             ..Default::default()
@@ -1117,8 +1117,8 @@ impl WindowManager {
         items.push(RelatedItem {
             test: "take-playlist-play-through",
             icon: "forward",
-            tooltip: self.l10n.text("take-playlist-play-through-hint"),
-            label: Some(self.l10n.text("take-playlist-play-through")),
+            tooltip: self.l10n.text("take-playlist-play-through-hint").into(),
+            label: Some(self.l10n.text("take-playlist-play-through").into()),
             pressed: Some(through),
             onpress: link.callback(move |_: MouseEvent| Msg::PlaylistPlayThrough(!through)),
             ..Default::default()
@@ -1430,8 +1430,8 @@ impl WindowManager {
                             {self.l10n.msg(
                                 "take-playlist-summary",
                                 &args([
-                                    ("count", FluentValue::from(playlist.len())),
-                                    ("length", FluentValue::from(timecode(total))),
+                                    ("count", Value::from(playlist.len())),
+                                    ("length", Value::from(timecode(total))),
                                 ]),
                             )}
                         </span>

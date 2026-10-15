@@ -8,7 +8,7 @@ use crate::components::{
     RANGE_CHOICES, Release, Select, form, include_current, range_label,
 };
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -34,7 +34,7 @@ struct Choices {
 /// The answers on offer, which are the same set whichever shape they are drawn
 /// in. A depth the analyzer is already read at stands among the ranges even
 /// when it was typed rather than picked, so the button says what is in force.
-fn choices(props: &Props, l10n: &L10n) -> Choices {
+fn choices(props: &Props, l10n: &Phrases) -> Choices {
     let mut ranges = RANGE_CHOICES
         .into_iter()
         .map(|value| Choice::new(value, range_label(value)).key(value.to_string()))
@@ -71,7 +71,7 @@ fn choices(props: &Props, l10n: &L10n) -> Choices {
 
 #[function_component]
 pub(crate) fn AnalyzerSettings(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let fresh = AnalyzerConfig::default();
 
@@ -139,7 +139,7 @@ pub(crate) fn AnalyzerSettings(props: &Props) -> Html {
 /// analyzer's page still holds the rows that offer to put a setting back.
 #[function_component]
 pub(crate) fn AnalyzerMenu(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let Choices {
         ranges,

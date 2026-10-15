@@ -15,12 +15,12 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{Choice, Number, Select, grid_label, include_current};
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
 use crate::ui::{ContextMenu, MenuItem};
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Changed,
     SetSpacing(f64),
     SetDivision(u32),
@@ -40,8 +40,8 @@ pub(crate) struct Props {
 pub(crate) struct QuantizeMenu {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     _config: Listener<Change<api::ConfigKey>>,
 }
 
@@ -53,7 +53,7 @@ impl Component for QuantizeMenu {
         let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let (l10n, _l10n_handle) =
-            link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(Msg::SetL10n));
+            link_ctx::<Self, Phrases>(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         let _config = global.on_config(ctx.link().callback(|_| Msg::Changed));
 
@@ -253,7 +253,7 @@ impl Component for QuantizeMenu {
 /// **A note value said the way a musician says it**, which is why the two
 /// coarse ones are named rather than written as a fraction: nobody calls a
 /// whole note a one-over-one.
-fn value_label(l10n: &L10n, division: u32, triplet: bool) -> String {
+fn value_label(l10n: &Phrases, division: u32, triplet: bool) -> String {
     let key = match triplet {
         true => "tracks-quantize-value-triplet",
         false => "tracks-quantize-value",
@@ -265,7 +265,7 @@ fn value_label(l10n: &L10n, division: u32, triplet: bool) -> String {
 /// **What Quantize will actually put a note on, in words**, for the control
 /// that opens this menu and for the press itself: a note value where the grid
 /// is counting beats, and an interval in clock time where it is not.
-pub(crate) fn quantize_label(l10n: &L10n, config: &TracksConfig) -> String {
+pub(crate) fn quantize_label(l10n: &Phrases, config: &TracksConfig) -> String {
     if config.is_musical() {
         let note = config.note_value();
         return value_label(l10n, note.division, note.triplet);
@@ -279,7 +279,7 @@ mod tests {
     use api::{NoteValue, Tempo, TracksConfig};
 
     use super::{quantize_label, value_label};
-    use crate::l10n::{L10n, Locale};
+    use crate::l10n::Locale;
 
     /// **A note value is read the way it is written on a stave**, which is what
     /// makes it a choice a musician can make without translating it: a fraction
@@ -287,7 +287,7 @@ mod tests {
     /// of two.
     #[test]
     fn a_note_value_reads_as_a_musician_says_it() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = crate::l10n::phrases(Locale::EN_US);
 
         for (division, straight, triplet) in [
             (1, "Whole note", "Whole-note triplet"),
@@ -308,7 +308,7 @@ mod tests {
     /// whether quantize lands on sixteenths.
     #[test]
     fn the_reading_says_the_interval_the_press_will_use() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = crate::l10n::phrases(Locale::EN_US);
 
         let clock = TracksConfig {
             grid: Some(0.25),

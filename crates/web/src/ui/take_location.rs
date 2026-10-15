@@ -6,7 +6,7 @@
 use yew::prelude::*;
 
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::state::Global;
 
 /// Where "open its folder" reaches on the server. A live take names its own
@@ -38,7 +38,7 @@ pub(crate) struct Props {
 
 #[function_component(TakeLocation)]
 pub(crate) fn take_location(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let global = use_ctx::<Global>();
     let revealing = use_state_eq(|| false);
 

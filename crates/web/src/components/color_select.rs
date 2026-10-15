@@ -3,7 +3,7 @@ use yew::prelude::*;
 
 use crate::components::reset_button;
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::ui::{ContextMenu, MenuItem, random_u64};
 
 #[derive(Properties, Clone, PartialEq)]
@@ -52,14 +52,14 @@ fn shown(chosen: Color, auto: Color) -> Color {
 /// `text=false` hides text-colour editing for band-only entities.
 #[function_component]
 pub(crate) fn ColorSelect(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let open = use_state_eq(|| false);
     let anchor = use_node_ref();
 
     let title = props
         .title
         .clone()
-        .unwrap_or_else(|| l10n.text("colour-select-open"));
+        .unwrap_or_else(|| l10n.text("colour-select-open").into());
 
     let picking = use_state_eq(|| None::<Color>);
     let picking_text = use_state_eq(|| None::<Color>);
@@ -182,7 +182,7 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
                             {reset_button(
                                 band_empty,
                                 None,
-                                l10n.text(if band_empty { "colour-none" } else { "colour-clear" }),
+                                l10n.text(if band_empty { "colour-none" } else { "colour-clear" }).into(),
                                 onclear,
                             )}
                         </span>
@@ -204,7 +204,7 @@ pub(crate) fn ColorSelect(props: &Props) -> Html {
                                 {reset_button(
                                     text_empty,
                                     None,
-                                    l10n.text(if text_empty { "colour-none" } else { "colour-clear" }),
+                                    l10n.text(if text_empty { "colour-none" } else { "colour-clear" }).into(),
                                     oncleartext,
                                 )}
                             </span>

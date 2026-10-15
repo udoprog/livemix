@@ -5,14 +5,14 @@ use yew::prelude::*;
 
 use crate::components::EntityTable;
 use crate::ctx::{link_ctx, use_ctx};
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::Global;
 use crate::state::{Change, Dca, Listener, use_changes};
 use crate::ui::{ContextMenu, MenuItem};
 
 pub(crate) enum Msg {
     Changed,
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Assign(DcaId, bool),
     AddMenu(Option<(f64, f64)>),
 }
@@ -29,8 +29,8 @@ pub(crate) struct Dcas {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
     _dcas: Listener<Change<DcaId>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     add_at: Option<(f64, f64)>,
 }
 
@@ -45,7 +45,7 @@ impl Component for Dcas {
         let _dcas = global.on_dcas(ctx.link().callback(|_| Msg::Changed));
 
         let (l10n, _l10n_handle) =
-            link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(Msg::SetL10n));
+            link_ctx::<Self, Phrases>(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         Self {
             global,
@@ -202,7 +202,7 @@ pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
     use_changes(|on| global.on_dcas(on));
     use_changes(|on| global.on_ports(on));
     use_changes(|on| global.on_buses(on));
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let dcas = global.dcas();
     let dcas = dcas.borrow();

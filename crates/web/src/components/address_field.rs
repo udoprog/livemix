@@ -6,7 +6,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{ControlAddress, ControlAddressExt};
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::ui::{ContextMenu, MenuItem};
 
 #[derive(Properties, Clone, PartialEq)]
@@ -34,7 +34,7 @@ pub(crate) enum Standing {
 }
 
 /// What the desk makes of some text in the field.
-pub(crate) fn standing(global: &Global, l10n: &L10n, text: &str) -> Standing {
+pub(crate) fn standing(global: &Global, l10n: &Phrases, text: &str) -> Standing {
     if text.trim().is_empty() {
         return Standing::Empty;
     }
@@ -60,7 +60,6 @@ mod tests {
     };
     use crate::Global;
     use crate::error::ErrorSink;
-    use crate::l10n::L10n;
     use crate::state::{Fader, Port};
 
     /// A desk with one input port on it, which is enough to have a control that
@@ -130,7 +129,7 @@ mod tests {
     #[test]
     fn only_an_address_that_names_nothing_is_marked() {
         let global = desk();
-        let l10n = L10n::new(crate::l10n::Locale::EN_US);
+        let l10n = crate::l10n::phrases(crate::l10n::Locale::EN_US);
 
         assert_eq!(standing(&global, &l10n, ""), Standing::Empty);
         assert_eq!(standing(&global, &l10n, "   "), Standing::Empty);
@@ -156,7 +155,7 @@ mod tests {
     #[test]
     fn nothing_is_offered_that_the_desk_would_not_move() {
         let global = desk();
-        let l10n = L10n::new(crate::l10n::Locale::EN_US);
+        let l10n = crate::l10n::phrases(crate::l10n::Locale::EN_US);
 
         let strip = strips(&global, &l10n, "")
             .first()
@@ -188,7 +187,7 @@ mod tests {
     #[test]
     fn what_is_typed_narrows_what_is_offered() {
         let global = desk();
-        let l10n = L10n::new(crate::l10n::Locale::EN_US);
+        let l10n = crate::l10n::phrases(crate::l10n::Locale::EN_US);
 
         let by_name = strips(&global, &l10n, "kick");
 
@@ -251,7 +250,7 @@ mod tests {
     #[test]
     fn a_strip_is_shown_by_name_and_typed_by_name() {
         let global = desk();
-        let l10n = L10n::new(crate::l10n::Locale::EN_US);
+        let l10n = crate::l10n::phrases(crate::l10n::Locale::EN_US);
         let gain = gain();
         let head = gain.split('/').next().expect("an address has a strip");
 
@@ -298,7 +297,7 @@ mod tests {
     fn two_strips_of_one_name_show_their_address() {
         let global = desk();
         add_port(&global, 8, "Kick");
-        let l10n = L10n::new(crate::l10n::Locale::EN_US);
+        let l10n = crate::l10n::phrases(crate::l10n::Locale::EN_US);
 
         let head = |id| {
             api::ControlStrip::Port {
@@ -351,7 +350,7 @@ mod tests {
     #[test]
     fn a_strip_offers_its_effects_and_an_effect_its_parameters() {
         let (global, host, id) = desk_with_effect();
-        let l10n = L10n::new(crate::l10n::Locale::EN_US);
+        let l10n = crate::l10n::phrases(crate::l10n::Locale::EN_US);
 
         let strip = api::ControlStrip::Port {
             direction: Direction::Input,
@@ -428,7 +427,7 @@ mod tests {
 /// **One strip the desk holds, and what it is called.**
 pub(crate) fn strips(
     global: &Global,
-    l10n: &L10n,
+    l10n: &Phrases,
     typed: &str,
 ) -> Vec<(api::ControlStrip, String)> {
     let mut out = Vec::new();
@@ -490,7 +489,7 @@ pub(crate) fn strips(
 
 /// **The desk's own controls**, which stand on no strip and so have no first
 /// step to choose: the whole address is one press.
-pub(crate) fn globals(global: &Global, l10n: &L10n, typed: &str) -> Vec<ControlAddress> {
+pub(crate) fn globals(global: &Global, l10n: &Phrases, typed: &str) -> Vec<ControlAddress> {
     let typed = typed.trim().to_lowercase();
     let tail = typed.rsplit('/').next().unwrap_or_default();
 
@@ -515,7 +514,7 @@ pub(crate) fn globals(global: &Global, l10n: &L10n, typed: &str) -> Vec<ControlA
 /// **What one strip actually carries.**
 pub(crate) fn controls(
     global: &Global,
-    l10n: &L10n,
+    l10n: &Phrases,
     strip: api::ControlStrip,
 ) -> Vec<(ControlAddress, api::StripControl)> {
     api::StripControl::ALL
@@ -529,7 +528,7 @@ pub(crate) fn controls(
 /// colours it wears.
 fn strip_look(
     global: &Global,
-    l10n: &L10n,
+    l10n: &Phrases,
     strip: api::ControlStrip,
 ) -> (u8, AttrValue, api::Style) {
     match strip {
@@ -542,8 +541,8 @@ fn strip_look(
                 .unwrap_or_default();
 
             match direction {
-                api::Direction::Input => (0, l10n.text("mix-group-inputs"), style),
-                api::Direction::Output => (1, l10n.text("mix-group-outputs"), style),
+                api::Direction::Input => (0, l10n.text("mix-group-inputs").into(), style),
+                api::Direction::Output => (1, l10n.text("mix-group-outputs").into(), style),
             }
         }
         api::ControlStrip::Bus { bus } | api::ControlStrip::Send { bus, .. } => {
@@ -553,7 +552,7 @@ fn strip_look(
                 .get(&bus)
                 .map(|bus| bus.style)
                 .unwrap_or_default();
-            (2, l10n.text("mix-group-buses"), style)
+            (2, l10n.text("mix-group-buses").into(), style)
         }
         api::ControlStrip::Dca { dca } => {
             let style = global
@@ -562,7 +561,7 @@ fn strip_look(
                 .get(&dca)
                 .map(|dca| dca.style)
                 .unwrap_or_default();
-            (3, l10n.text("mix-group-dcas"), style)
+            (3, l10n.text("mix-group-dcas").into(), style)
         }
     }
 }
@@ -611,7 +610,7 @@ fn chain_of(strip: api::ControlStrip) -> Option<api::ChainHost> {
 /// calls it.
 pub(crate) fn effects(
     global: &Global,
-    l10n: &L10n,
+    l10n: &Phrases,
     strip: api::ControlStrip,
 ) -> Vec<(api::ChainHost, api::PluginId, AttrValue)> {
     let Some(host) = chain_of(strip) else {
@@ -631,7 +630,7 @@ pub(crate) fn effects(
 /// parameters in the order its editor lists them.
 pub(crate) fn effect_controls(
     global: &Global,
-    l10n: &L10n,
+    l10n: &Phrases,
     host: api::ChainHost,
     plugin: api::PluginId,
 ) -> Vec<ControlAddress> {
@@ -665,7 +664,7 @@ pub(crate) fn effect_controls(
 
 /// **What a control is called in the field**, without the strip or effect it
 /// is on, since the field names those itself.
-fn short_name(global: &Global, l10n: &L10n, address: ControlAddress) -> Option<AttrValue> {
+fn short_name(global: &Global, l10n: &Phrases, address: ControlAddress) -> Option<AttrValue> {
     let look = address.read(global, l10n)?;
     let named = crate::components::named(address, &look, l10n);
 
@@ -714,7 +713,7 @@ fn find<T: Copy>(all: &[(T, String, String)], typed: &str) -> Option<T> {
 }
 
 /// Every strip with its name and the address the name stands for.
-fn named_strips(global: &Global, l10n: &L10n) -> Vec<(api::ControlStrip, String, String)> {
+fn named_strips(global: &Global, l10n: &Phrases) -> Vec<(api::ControlStrip, String, String)> {
     strips(global, l10n, "")
         .into_iter()
         .map(|(strip, name)| (strip, name, strip.to_string()))
@@ -724,7 +723,7 @@ fn named_strips(global: &Global, l10n: &L10n) -> Vec<(api::ControlStrip, String,
 /// Every effect on a strip with its name and the head it stands for.
 fn named_effects(
     global: &Global,
-    l10n: &L10n,
+    l10n: &Phrases,
     strip: api::ControlStrip,
 ) -> Vec<((api::ChainHost, api::PluginId), String, String)> {
     effects(global, l10n, strip)
@@ -766,7 +765,7 @@ fn strip_of(global: &Global, host: api::ChainHost) -> Option<api::ControlStrip> 
 /// where there is one, then the control's, as in `Kick / Mute`. Whatever part
 /// names nothing on this desk is left as it was written, so text that is not
 /// an address, or not yet one, comes back unchanged.
-pub(crate) fn shown(global: &Global, l10n: &L10n, text: &str) -> String {
+pub(crate) fn shown(global: &Global, l10n: &Phrases, text: &str) -> String {
     let Some((head, tail)) = text.split_once('/') else {
         return text.to_owned();
     };
@@ -820,7 +819,7 @@ pub(crate) fn shown(global: &Global, l10n: &L10n, text: &str) -> String {
 /// names are looked up, in any case, and an address typed as one is kept as
 /// it is. As much as can be resolved is, so a half-typed control on a named
 /// strip still offers that strip's controls.
-pub(crate) fn resolve(global: &Global, l10n: &L10n, typed: &str) -> String {
+pub(crate) fn resolve(global: &Global, l10n: &Phrases, typed: &str) -> String {
     let text = typed.trim();
 
     if text.parse::<ControlAddress>().is_ok() || step(text).is_some() {
@@ -891,7 +890,7 @@ fn host_style(global: &Global, host: api::ChainHost) -> api::Style {
 #[function_component]
 pub(crate) fn AddressField(props: &Props) -> Html {
     let global = use_ctx::<Global>();
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let text = props.value.to_string();
     let standing = standing(&global, &l10n, &text);
@@ -1012,7 +1011,7 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                         label: name,
                         path: format!("{}/", ControlAddress::effect_head(host, plugin)),
                         pick: Callback::from(move |()| pick.emit((host, plugin))),
-                        group: Some(group.clone()),
+                        group: Some(group.clone().into()),
                         style,
                     }
                 })
@@ -1081,7 +1080,7 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                     label,
                     path: address.to_string(),
                     pick: Callback::from(move |()| pick.emit(address)),
-                    group: Some(desk.clone()),
+                    group: Some(desk.clone().into()),
                     style: api::Style::EMPTY,
                 }
             });

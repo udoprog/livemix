@@ -15,7 +15,7 @@ use crate::components::{
 use crate::ctx::link_ctx;
 use crate::gain;
 use crate::knob::Knob;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::param;
 use crate::state::{self, Change, Global, Listener};
 use crate::wheel::Notch;
@@ -114,7 +114,7 @@ pub(crate) trait ControlAddressExt {
     ///
     /// `l10n` is wanted because [`Reading::label`] is always a word a person
     /// reads, and an effect names itself with a message key.
-    fn read(self, global: &Global, l10n: &L10n) -> Option<Reading>;
+    fn read(self, global: &Global, l10n: &Phrases) -> Option<Reading>;
 
     /// Move it, in the same integer steps [`Self::read`] answers with.
     fn write(self, global: &Global, position: i32);
@@ -156,7 +156,7 @@ pub(crate) trait ControlAddressExt {
 }
 
 impl ControlAddressExt for ControlAddress {
-    fn read(self, global: &Global, l10n: &L10n) -> Option<Reading> {
+    fn read(self, global: &Global, l10n: &Phrases) -> Option<Reading> {
         match self {
             ControlAddress::Strip { strip, control } => read_strip(global, strip.into(), control),
             ControlAddress::Global { control } => {
@@ -989,7 +989,7 @@ pub(crate) struct Named {
 }
 
 /// What a control is called. See [`Named`].
-pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Named {
+pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &Phrases) -> Named {
     let (target, control) = match address {
         ControlAddress::Strip {
             strip: target,
@@ -1001,7 +1001,7 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
             return Named {
                 caption: Some(name.clone()),
                 name,
-                hint: l10n.text("control-param-hint"),
+                hint: l10n.text("control-param-hint").into(),
             };
         }
         ControlAddress::Global { control } => {
@@ -1010,7 +1010,7 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
             return Named {
                 caption: Some(name.clone()),
                 name,
-                hint: l10n.text(global_hint(control)),
+                hint: l10n.text(global_hint(control)).into(),
             };
         }
         ControlAddress::Track { track: _, control } => {
@@ -1022,7 +1022,7 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
             };
 
             return Named {
-                caption: Some(l10n.text(key)),
+                caption: Some(l10n.text(key).into()),
                 name: l10n
                     .msg(
                         "control-subject",
@@ -1032,7 +1032,7 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
                         ]),
                     )
                     .into(),
-                hint: l10n.text("control-track-hint"),
+                hint: l10n.text("control-track-hint").into(),
             };
         }
         ControlAddress::Plugin {
@@ -1040,7 +1040,7 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
             ..
         } => {
             return Named {
-                caption: Some(l10n.text("control-effect-enabled")),
+                caption: Some(l10n.text("control-effect-enabled").into()),
                 name: l10n
                     .msg(
                         "control-subject",
@@ -1050,16 +1050,16 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
                         ]),
                     )
                     .into(),
-                hint: l10n.text("control-effect-enabled-hint"),
+                hint: l10n.text("control-effect-enabled-hint").into(),
             };
         }
         ControlAddress::Route { .. } => {
             let name = AttrValue::from(look.label.clone());
 
             return Named {
-                caption: Some(l10n.text("control-crossing")),
+                caption: Some(l10n.text("control-crossing").into()),
                 name,
-                hint: l10n.text("control-crossing-hint"),
+                hint: l10n.text("control-crossing-hint").into(),
             };
         }
     };
@@ -1099,7 +1099,7 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
                 name: AttrValue::from(
                     l10n.msg("control-polarity", &args([("channel", &*channel)])),
                 ),
-                hint: l10n.text("control-polarity-hint"),
+                hint: l10n.text("control-polarity-hint").into(),
             };
         }
     };
@@ -1110,14 +1110,14 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
     };
 
     Named {
-        caption: caption.map(|key| l10n.text(key)),
-        name: l10n.text(name),
-        hint: l10n.text(hint),
+        caption: caption.map(|key| l10n.text(key).into()),
+        name: l10n.text(name).into(),
+        hint: l10n.text(hint).into(),
     }
 }
 
 /// What one channel of a strip is called.
-pub(crate) fn channel_name(channels: usize, channel: usize, l10n: &L10n) -> AttrValue {
+pub(crate) fn channel_name(channels: usize, channel: usize, l10n: &Phrases) -> AttrValue {
     if channels > 2 {
         return AttrValue::from(
             l10n.msg("strip-polarity-channel-n", &args([("index", channel + 1)])),
@@ -1130,11 +1130,12 @@ pub(crate) fn channel_name(channels: usize, channel: usize, l10n: &L10n) -> Attr
         (2, 1) => "strip-polarity-channel-right",
         _ => "strip-polarity-channel-n",
     })
+    .into()
 }
 
 /// The same channel, as short as a switch's own label can hold rather than as
 /// the sentence [`channel_name`] reads at length.
-pub(crate) fn channel_short_name(channels: usize, channel: usize, l10n: &L10n) -> AttrValue {
+pub(crate) fn channel_short_name(channels: usize, channel: usize, l10n: &Phrases) -> AttrValue {
     if channels > 2 {
         return AttrValue::from(l10n.msg(
             "strip-polarity-channel-n-short",
@@ -1148,6 +1149,7 @@ pub(crate) fn channel_short_name(channels: usize, channel: usize, l10n: &L10n) -
         (2, 1) => "strip-polarity-channel-right-short",
         _ => "strip-polarity-channel-n-short",
     })
+    .into()
 }
 
 /// How one control is drawn: the class the stylesheet tints from, what the
@@ -1159,7 +1161,7 @@ struct Face {
 }
 
 /// The strip's own drawing of one control.
-fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
+fn face(address: ControlAddress, look: &Reading, l10n: &Phrases) -> Face {
     /// The value and nothing else, for a control livemix draws no button of its
     /// own for anywhere: every plugin parameter, and anything a stored cell from
     /// some other build has asked to be pressed that this build sweeps.
@@ -1240,7 +1242,7 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
 }
 
 /// The meters beside a borrowed control, in one run to its right.
-fn meters(target: StripTarget, channels: usize, midi: bool, audio: bool, l10n: &L10n) -> Html {
+fn meters(target: StripTarget, channels: usize, midi: bool, audio: bool, l10n: &Phrases) -> Html {
     let dim = classes!((!target.signal()).then_some("unavailable"));
 
     let why = (!target.signal()).then(|| AttrValue::from(l10n.text("control-dca-unmetered")));
@@ -1274,8 +1276,8 @@ fn meters(target: StripTarget, channels: usize, midi: bool, audio: bool, l10n: &
 pub(crate) struct Control {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
@@ -1293,7 +1295,7 @@ pub(crate) enum ControlMsg {
     Toggle,
     Step,
     SetGlobal(Global),
-    SetL10n(L10n),
+    SetL10n(Phrases),
 }
 
 /// The presses, built in `create` so a render never rebuilds them.
@@ -1336,7 +1338,8 @@ impl Component for Control {
         let (global, _global_handle) =
             link_ctx::<Self, Global>(link, link.callback(ControlMsg::SetGlobal));
 
-        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(ControlMsg::SetL10n));
+        let (l10n, _l10n_handle) =
+            link_ctx::<Self, Phrases>(link, link.callback(ControlMsg::SetL10n));
 
         let address = ctx.props().address;
 
@@ -1741,7 +1744,7 @@ mod tests {
 
     use crate::components::Flow;
 
-    use crate::l10n::{L10n, Locale};
+    use crate::l10n::Locale;
 
     use super::{
         ControlAddress, ControlAddressExt, ControlStrip, StripControl, StripTarget, Widget,
@@ -1756,13 +1759,12 @@ mod tests {
     /// the point is the one the sweep cannot make.
     #[test]
     fn every_desk_control_is_named_and_explained() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = crate::l10n::phrases(Locale::EN_US);
 
         for control in api::GlobalControl::ALL {
             for key in [global_label(control), global_hint(control)] {
-                assert_ne!(
-                    l10n.text(key),
-                    key,
+                assert!(
+                    l10n.try_text(key).is_some(),
                     "{control:?} names {key}, which is missing"
                 );
             }

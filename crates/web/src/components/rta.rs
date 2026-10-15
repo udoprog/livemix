@@ -20,7 +20,7 @@ use crate::components::{
     AnalyzerMenu, BarHost, Headroom, MeterConfig, RelatedItem, RelatedToolbar, Toggle, col_with,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
 use crate::stored::is_default;
 use crate::ui::{ContextMenu, MenuItem};
@@ -614,7 +614,7 @@ fn bands_for_width(width: f64) -> usize {
 pub(crate) enum Msg {
     Changed,
     Reconnected,
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetSamples(GlobalSamples),
     SetMeters(MeterConfig),
     Hover(Option<f64>),
@@ -686,8 +686,8 @@ pub(crate) struct Rta {
     _buses: Listener<Change<BusId>>,
     _plugins: Listener<Change<ChainHost>>,
     _connection: Listener<()>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     samples: GlobalSamples,
     _samples_handle: Option<ContextHandle<GlobalSamples>>,
     meters: MeterConfig,
@@ -1207,7 +1207,7 @@ impl Component for Rta {
                                 style={format!("top: {}%", down * 100.0)}
                             >
                                 {if seconds <= 0.0 {
-                                    self.l10n.text("rta-now")
+                                    self.l10n.text("rta-now").into()
                                 } else {
                                     AttrValue::from(format!("-{seconds:.0} s"))
                                 }}
@@ -1473,8 +1473,8 @@ impl Component for Rta {
             let items = vec![RelatedItem {
                 test: "rta-view",
                 icon: "eye",
-                tooltip: self.l10n.text("rta-view-hint"),
-                label: Some(self.l10n.text("rta-view")),
+                tooltip: self.l10n.text("rta-view-hint").into(),
+                label: Some(self.l10n.text("rta-view").into()),
                 opens: true,
                 node_ref: self.view_ref.clone(),
                 onpress: ctx.link().callback(|_: MouseEvent| Msg::ViewMenu(true)),
@@ -1744,7 +1744,7 @@ impl Rta {
 
 /// What a trace is called. A chain end borrows the name of the strip hosting
 /// it, the way its line on the routing matrix does.
-fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> AttrValue {
+fn target_name(global: &Global, l10n: &Phrases, target: SampleTarget) -> AttrValue {
     let target = match target {
         SampleTarget::ChainIn { host } | SampleTarget::ChainOut { host } => match host {
             ChainHost::Port { id } => SampleTarget::Port { id },
@@ -1759,20 +1759,20 @@ fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> AttrValue 
             .borrow()
             .get(&id)
             .map(|port| AttrValue::from(port.name.clone()))
-            .unwrap_or_else(|| l10n.text("rta-unnamed-port")),
+            .unwrap_or_else(|| l10n.text("rta-unnamed-port").into()),
         SampleTarget::Bus { id } => global
             .buses()
             .borrow()
             .get(&id)
             .map(|bus| AttrValue::from(bus.name.clone()))
-            .unwrap_or_else(|| l10n.text("rta-unnamed-bus")),
+            .unwrap_or_else(|| l10n.text("rta-unnamed-bus").into()),
         SampleTarget::BusInput { bus, port } => {
             let bus = global
                 .buses()
                 .borrow()
                 .get(&bus)
                 .map(|bus| AttrValue::from(bus.name.clone()))
-                .unwrap_or_else(|| l10n.text("rta-unnamed-bus"));
+                .unwrap_or_else(|| l10n.text("rta-unnamed-bus").into());
             let port = global
                 .ports()
                 .borrow()
@@ -1791,9 +1791,9 @@ fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> AttrValue 
             .iter()
             .find(|p| p.id == id)
             .map(|p| p.title(l10n))
-            .unwrap_or_else(|| l10n.text("rta-unnamed-plugin")),
+            .unwrap_or_else(|| l10n.text("rta-unnamed-plugin").into()),
         SampleTarget::ChainIn { .. } | SampleTarget::ChainOut { .. } => {
-            l10n.text("rta-unnamed-port")
+            l10n.text("rta-unnamed-port").into()
         }
     }
 }

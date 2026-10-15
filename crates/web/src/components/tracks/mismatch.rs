@@ -29,7 +29,7 @@ pub(crate) fn audio_mismatch(from: usize, to: usize) -> bool {
 /// down or spreading across, whichever way the widths differ.
 #[function_component]
 pub(crate) fn MismatchPolicy(props: &Props) -> Html {
-    let l10n = crate::ctx::use_ctx::<L10n>();
+    let l10n = crate::ctx::use_ctx::<Phrases>();
     if !audio_mismatch(props.from, props.to) {
         return Html::default();
     }

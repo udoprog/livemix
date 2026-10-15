@@ -8,7 +8,7 @@ use crate::components::{ControlAddress, RangeStrip};
 use crate::ctx::link_ctx;
 use crate::gain;
 use crate::knob::Knob;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::param;
 use crate::state::Listener;
 use crate::travel::Travel;
@@ -80,7 +80,7 @@ pub(crate) enum Msg {
     Set(i32),
     ResizeRange(ControlAddress, (i32, i32), i32),
     Reset,
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Resize(f64, f64),
 }
 
@@ -125,8 +125,8 @@ pub(crate) struct Rotary {
     _range_edit: Listener<()>,
     knob: Knob<i32>,
     drag: Option<Drag>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     node: NodeRef,
     size: SizeWatch,
     dial: Option<f64>,

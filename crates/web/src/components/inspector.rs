@@ -14,12 +14,12 @@ use crate::components::{
     BarHost, Note, RelatedItem, RelatedToolbar, Swatch, Switch, channel_side, col, form,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::Listener;
 use crate::ui::{ContextMenu, Inspecting, MenuItem, MenuRow, OpenWindows, WindowKind, press};
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Changed,
     Toggle(GlobalId),
     Add(String, String),
@@ -61,8 +61,8 @@ pub(crate) struct Inspector {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
     _graph: Listener<()>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     toggled: BTreeSet<GlobalId>,
@@ -330,8 +330,8 @@ impl Inspector {
         let items = vec![RelatedItem {
             test: "inspector-view",
             icon: "eye",
-            tooltip: self.l10n.text("inspector-view-hint"),
-            label: Some(self.l10n.text("inspector-view")),
+            tooltip: self.l10n.text("inspector-view-hint").into(),
+            label: Some(self.l10n.text("inspector-view").into()),
             opens: true,
             node_ref: self.view_anchor.clone(),
             onpress: ctx.link().callback(|_: MouseEvent| Msg::ViewMenu(true)),
@@ -571,7 +571,7 @@ impl Inspector {
         };
 
         let prompt = match picking {
-            Picking::Strip => self.l10n.text("inspector-wire-prompt"),
+            Picking::Strip => self.l10n.text("inspector-wire-prompt").into(),
             Picking::Side(id) => AttrValue::from(self.l10n.msg(
                 "inspector-wire-side",
                 &args([(

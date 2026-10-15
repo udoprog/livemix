@@ -7,7 +7,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::ui::{ContextMenu, MenuItem};
 
 /// Which offers no rule already names.
@@ -593,7 +593,7 @@ pub(crate) struct AddDeviceProps {
 #[function_component]
 pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
     let global = use_ctx::<Global>();
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let open = use_state(|| false);
     let anchor = use_node_ref();

@@ -7,7 +7,7 @@ use yew::prelude::*;
 
 use crate::components::{Stretch, StripLayoutConfig};
 use crate::error::{Error, ErrorSink, Message, RcError, undo_message};
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 fn classify_track_response<T, E>(
     result: Result<T, E>,
@@ -929,9 +929,9 @@ impl Plugin {
     /// says which of two compressors it is once somebody has said. The kind
     /// names itself with a message key, so that tag comes from `l10n`.
     #[inline]
-    pub(crate) fn tag(&self, l10n: &L10n) -> AttrValue {
+    pub(crate) fn tag(&self, l10n: &Phrases) -> AttrValue {
         match self.name.is_empty() {
-            true => l10n.text(self.kind.tag()),
+            true => l10n.text(self.kind.tag()).into(),
             false => AttrValue::from(self.name.clone()),
         }
     }
@@ -940,9 +940,9 @@ impl Plugin {
     /// message key, so the word for it comes from `l10n` where nobody has named
     /// this plugin.
     #[inline]
-    pub(crate) fn title(&self, l10n: &L10n) -> AttrValue {
+    pub(crate) fn title(&self, l10n: &Phrases) -> AttrValue {
         match self.name.is_empty() {
-            true => l10n.text(self.kind.label()),
+            true => l10n.text(self.kind.label()).into(),
             false => AttrValue::from(self.name.clone()),
         }
     }

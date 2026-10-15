@@ -7,12 +7,12 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{Choice, Number, Select};
 use crate::ctx::link_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::state::{Change, Listener};
 use crate::ui::{ContextMenu, MenuItem};
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Changed,
     SetGrid(f64),
     SetTempo(Option<api::Tempo>),
@@ -30,8 +30,8 @@ pub(crate) struct Props {
 pub(crate) struct GridMenu {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     _config: Listener<Change<api::ConfigKey>>,
 }
 
@@ -43,7 +43,7 @@ impl Component for GridMenu {
         let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let (l10n, _l10n_handle) =
-            link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(Msg::SetL10n));
+            link_ctx::<Self, Phrases>(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         let _config = global.on_config(ctx.link().callback(|_| Msg::Changed));
 

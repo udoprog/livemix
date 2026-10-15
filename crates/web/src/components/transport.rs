@@ -9,7 +9,7 @@ use api::TransportCommand;
 use crate::Global;
 use crate::components::{Block, ControlAddress, GridMenu, PressReadout, block_row};
 use crate::ctx::link_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::state::{GlobalSamples, Listener};
 use crate::ui::{is_pressing, is_typing};
 
@@ -55,7 +55,7 @@ pub(crate) fn parse_timecode(text: &str) -> Option<f64> {
 }
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Changed,
     Frame,
     Command(TransportCommand),
@@ -121,8 +121,8 @@ pub(crate) struct TransportBar {
     _global_handle: Option<ContextHandle<Global>>,
     samples: GlobalSamples,
     _samples_handle: Option<ContextHandle<GlobalSamples>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     _transport: Listener<()>,
     _config: Listener<crate::state::Change<api::ConfigKey>>,
     _midi_learn: Listener<()>,
@@ -144,7 +144,7 @@ impl Component for TransportBar {
         let (samples, _samples_handle) = link_ctx(ctx.link(), ctx.link().callback(|_| Msg::Frame));
 
         let (l10n, _l10n_handle) =
-            link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(Msg::SetL10n));
+            link_ctx::<Self, Phrases>(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         let _transport = global.on_transport(ctx.link().callback(|()| Msg::Changed));
         let _config = global.on_config(ctx.link().callback(|_| Msg::Changed));

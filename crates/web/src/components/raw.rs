@@ -12,7 +12,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{BarHost, Confirm, EntityTable, Note, RelatedItem, RelatedToolbar};
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
 use crate::ui::{Conflict, Mistake};
 
@@ -35,7 +35,7 @@ struct Draft {
 }
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Stale,
     Entries(Option<Vec<api::RawEntry>>),
     Edit(ConfigKey, String),
@@ -66,8 +66,8 @@ pub(crate) struct Props {
 pub(crate) struct Raw {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     _ports: Listener<Change<api::PortId>>,
     _buses: Listener<Change<api::BusId>>,
     _dcas: Listener<Change<api::DcaId>>,
@@ -1291,7 +1291,7 @@ mod tests {
             _connection: global.on_connection(Callback::noop()),
             global,
             _global_handle: None,
-            l10n: L10n::new(api::Locale::EN_US),
+            l10n: crate::l10n::phrases(api::Locale::EN_US),
             _l10n_handle: None,
             entries: Vec::new(),
             present: true,

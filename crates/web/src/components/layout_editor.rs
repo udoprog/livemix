@@ -6,11 +6,11 @@ use yew::prelude::*;
 use crate::components::strip_layout::{MAX_COLUMNS, MAX_ROWS, StripLayout, StripWidget};
 use crate::components::{Choice, Face, Select};
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::ui::{ContextMenu, MenuItem, press};
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     AddRow,
     AddColumn(usize),
     SetWidget(usize, usize, Option<StripWidget>),
@@ -48,8 +48,8 @@ pub(crate) struct Props {
 /// settings and a template's page hand it the same layout and take the same
 /// answer back, so a template is built exactly the way a strip is.
 pub(crate) struct LayoutEditor {
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     row_menu: Option<usize>,
     row_anchor: NodeRef,
     row_drag: Option<RowDrag>,

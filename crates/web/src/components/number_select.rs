@@ -4,7 +4,7 @@ use yew::prelude::*;
 
 use crate::components::{Choice, Number, Select, include_current};
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
@@ -31,7 +31,7 @@ pub(crate) struct Props {
 
 #[function_component]
 pub(crate) fn NumberSelect(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let mut options = props
         .options

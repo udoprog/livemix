@@ -14,7 +14,7 @@ use crate::components::ballistics::{
     Attack, Ballistics, FrameClock, PeakHold, PeakMarker, Release,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::stored::is_default;
 use crate::ui::said;
 use crate::{GlobalSamples, gain};
@@ -869,7 +869,7 @@ pub(crate) struct MidiReadoutProps {
 /// [`MidiReadout`]'s own messages: the core's, and the words it is drawn in.
 pub(crate) enum MidiReadoutMsg {
     Core(Msg),
-    SetL10n(L10n),
+    SetL10n(Phrases),
 }
 
 impl From<Msg> for MidiReadoutMsg {
@@ -889,8 +889,8 @@ impl From<Msg> for MidiReadoutMsg {
 /// allocates on every call.
 pub(crate) struct MidiReadout {
     core: MeterCore,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     said: api::MeterMessage,
     subject: AttrValue,
     amount: AttrValue,
@@ -903,14 +903,14 @@ impl MidiReadout {
         let number = |value: i32| AttrValue::from(value.to_string());
 
         match Said::of(message) {
-            Said::Nothing => (idle(), idle()),
+            Said::Nothing => (idle().into(), idle().into()),
             Said::Note { note, velocity } => (
                 AttrValue::from(api::note_name(note)),
                 number(i32::from(velocity)),
             ),
             Said::Released { note } => (
                 AttrValue::from(api::note_name(note)),
-                self.l10n.text("strip-midi-off"),
+                self.l10n.text("strip-midi-off").into(),
             ),
             Said::Touch { note, pressure } => (
                 AttrValue::from(self.l10n.msg(
@@ -929,11 +929,13 @@ impl MidiReadout {
                 )),
                 number(value),
             ),
-            Said::Bend { value } => (self.l10n.text("strip-midi-bend"), number(value)),
+            Said::Bend { value } => (self.l10n.text("strip-midi-bend").into(), number(value)),
             Said::Program { number: which } => {
-                (self.l10n.text("strip-midi-program"), number(which))
+                (self.l10n.text("strip-midi-program").into(), number(which))
             }
-            Said::Pressure { value } => (self.l10n.text("strip-midi-pressure"), number(value)),
+            Said::Pressure { value } => {
+                (self.l10n.text("strip-midi-pressure").into(), number(value))
+            }
         }
     }
 
@@ -962,7 +964,7 @@ impl Component for MidiReadout {
 
     fn create(ctx: &Context<Self>) -> Self {
         let (l10n, _l10n_handle) =
-            link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(MidiReadoutMsg::SetL10n));
+            link_ctx::<Self, Phrases>(ctx.link(), ctx.link().callback(MidiReadoutMsg::SetL10n));
 
         let mut this = Self {
             core: MeterCore::create(ctx),

@@ -12,7 +12,7 @@ use api::ConfigKey;
 use crate::Global;
 use crate::components::{BarHost, Note, RelatedItem, RelatedToolbar, TextInput};
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
 use crate::ui::{ContextMenu, MenuRow, Ticker};
 
@@ -26,7 +26,7 @@ const KEEP_LINES: usize = 2_000;
 const AT_BOTTOM: f64 = 4.0;
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Poll,
     Arrived(api::LogsResponse),
     Reconnected,
@@ -53,8 +53,8 @@ pub(crate) struct Props {
 pub(crate) struct Logs {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     _connection: Listener<()>,
     _server: Listener<()>,
     _config: Listener<Change<ConfigKey>>,
@@ -471,8 +471,8 @@ impl Logs {
             RelatedItem {
                 test: "logs-level",
                 icon: "funnel",
-                tooltip: self.l10n.text("logs-level-hint"),
-                label: Some(self.l10n.text(level_key(level))),
+                tooltip: self.l10n.text("logs-level-hint").into(),
+                label: Some(self.l10n.text(level_key(level)).into()),
                 opens: true,
                 node_ref: self.level_anchor.clone(),
                 onpress: link.callback(|_: MouseEvent| Msg::LevelMenu(true)),
@@ -481,8 +481,8 @@ impl Logs {
             RelatedItem {
                 test: "logs-follow",
                 icon: if follow { "pause" } else { "play" },
-                tooltip: self.l10n.text("logs-follow-hint"),
-                label: Some(self.l10n.text("logs-follow")),
+                tooltip: self.l10n.text("logs-follow-hint").into(),
+                label: Some(self.l10n.text("logs-follow").into()),
                 pressed: Some(follow),
                 onpress: link.callback(move |_: MouseEvent| Msg::SetFollow(!follow)),
                 ..Default::default()

@@ -6,7 +6,7 @@ use yew::prelude::*;
 
 use crate::components::{Dialog, MixView, Swatch, Switch, form};
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::state::Global;
 
 /// The name a saved desk takes.
@@ -27,7 +27,7 @@ fn words(section: DeskSection) -> (&'static str, &'static str) {
 
 /// One switch per section offered, each on while it is chosen.
 fn switches(
-    l10n: &L10n,
+    l10n: &Phrases,
     test: &str,
     offered: &[DeskSection],
     chosen: &UseStateHandle<Vec<DeskSection>>,
@@ -65,7 +65,7 @@ fn switches(
 /// One switch per mixer offered, each on while it is chosen, under the
 /// section's own.
 fn mixer_switches(
-    l10n: &L10n,
+    l10n: &Phrases,
     mix_view: &MixView,
     offered: &[MixId],
     chosen: &UseStateHandle<Vec<MixId>>,
@@ -149,7 +149,7 @@ enum Exporting {
 /// Opened from a mixer, that mixer is the only one chosen.
 #[function_component]
 pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let global = use_ctx::<Global>();
     let mix_view = use_ctx::<MixView>();
     let chosen = use_state(|| DeskSection::ALL.to_vec());
@@ -221,8 +221,8 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
 
         error_card(
             "desk-export",
-            l10n.text("desk-export-failed"),
-            l10n.text("desk-try-again"),
+            l10n.text("desk-export-failed").into(),
+            l10n.text("desk-try-again").into(),
             retry,
         )
     } else {
@@ -278,7 +278,7 @@ pub(crate) fn ExportDesk(props: &ExportProps) -> Html {
 /// What stands in the import dialog once the file is taken: that it is, and
 /// the presses to undo it or to be done.
 fn undo_body(
-    l10n: &L10n,
+    l10n: &Phrases,
     global: &Global,
     imported: &UseStateHandle<Option<Imported>>,
     on_close: &Callback<()>,
@@ -299,8 +299,8 @@ fn undo_body(
 
         return error_card(
             "desk-undo",
-            l10n.text("desk-undo-failed"),
-            l10n.text("desk-try-again"),
+            l10n.text("desk-undo-failed").into(),
+            l10n.text("desk-try-again").into(),
             retry,
         );
     }
@@ -414,7 +414,7 @@ enum Imported {
 /// replaces that mixer rather than the one it was saved from.
 #[function_component]
 pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let global = use_ctx::<Global>();
 
     let read = use_memo(props.text.clone(), |text| match text {
@@ -447,8 +447,8 @@ pub(crate) fn ImportDesk(props: &ImportProps) -> Html {
 
         error_card(
             "desk-import",
-            l10n.text(refusal(why)),
-            l10n.text("desk-import-again"),
+            l10n.text(refusal(why)).into(),
+            l10n.text("desk-import-again").into(),
             again,
         )
     } else if held.is_empty() {

@@ -12,7 +12,7 @@ use crate::Global;
 use crate::components::{Flow, controllers};
 use crate::ui::direction_icon;
 
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 /// The page sizes offered, in the order they are offered. [`PAGE_ALL`] first,
 /// because a mixer small enough not to need paging is the normal case.
@@ -645,14 +645,14 @@ impl MixView {
     }
 
     /// What one view is called, which is simply "the mixer" until it is named.
-    pub(crate) fn name_of(&self, id: MixViewId, l10n: &L10n) -> AttrValue {
+    pub(crate) fn name_of(&self, id: MixViewId, l10n: &Phrases) -> AttrValue {
         let config = self.configs.get(id);
 
         if !config.name.is_empty() {
             return AttrValue::from(config.name);
         }
 
-        l10n.text("mix-untitled")
+        l10n.text("mix-untitled").into()
     }
 
     /// **What tells two unnamed mixers apart**, which is the whole reason a

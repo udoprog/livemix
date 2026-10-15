@@ -12,7 +12,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{ConfigTarget, StripKey, StripTarget, Wired};
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::state::use_changes;
 use crate::ui::{ContextMenu, MenuRow, OpenWindows, RoutingAxis, RoutingFilter, WindowKind};
 
@@ -94,7 +94,7 @@ impl Place {
     }
 
     /// The row going here, with its word.
-    pub(crate) fn row(self, l10n: &L10n, onclick: Callback<MouseEvent>) -> MenuRow {
+    pub(crate) fn row(self, l10n: &Phrases, onclick: Callback<MouseEvent>) -> MenuRow {
         MenuRow::new(
             self.test(),
             self.icon(),
@@ -105,7 +105,7 @@ impl Place {
     }
 
     /// The row going here as a glyph alone, for a menu's glyph bar.
-    pub(crate) fn glyph(self, l10n: &L10n, onclick: Callback<MouseEvent>) -> MenuRow {
+    pub(crate) fn glyph(self, l10n: &Phrases, onclick: Callback<MouseEvent>) -> MenuRow {
         MenuRow::glyph(self.test(), self.icon(), l10n.text(self.hint()), onclick)
     }
 }
@@ -220,7 +220,7 @@ pub(crate) struct StripMenuProps {
 #[function_component]
 pub(crate) fn StripMenu(props: &StripMenuProps) -> Html {
     let global = use_ctx::<Global>();
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let windows = use_ctx::<OpenWindows>();
 
     use_changes(|on| global.on_ports(on));
@@ -308,7 +308,7 @@ pub(crate) struct StripNameProps {
 /// the name.
 #[function_component]
 pub(crate) fn StripName(props: &StripNameProps) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let open = use_state(|| None::<Option<(f64, f64)>>);
     let anchor = use_node_ref();
 

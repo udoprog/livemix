@@ -4,7 +4,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::state::use_changes;
 use crate::ui::Help;
 
@@ -67,7 +67,7 @@ fn persist_words(problem: api::PersistProblem) -> &'static str {
 /// happens to be open.
 #[function_component]
 pub(crate) fn PersistNotice() -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let global = use_ctx::<Global>();
 
     use_changes(|on| global.on_persist(on));

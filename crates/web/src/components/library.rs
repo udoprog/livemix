@@ -34,7 +34,7 @@ use crate::components::{
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
-use crate::l10n::{FluentValue, L10n, args};
+use crate::l10n::{Phrases, Value, args};
 use crate::state::{Change, recording_player_target};
 use crate::ui::{
     ContextMenu, Landing, MenuItem, MenuRow, OpenWindows, ProblemMark, RECORDING,
@@ -94,7 +94,7 @@ pub(crate) enum Msg {
     MoreRows,
     /// The desk's Library changed; read it again.
     Reread,
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Recordings(Option<api::LibraryRecordingsResponse>),
     History(RecordingId, Option<api::RecordingHistoryResponse>),
     ToggleRecording(RecordingId),
@@ -306,8 +306,8 @@ pub(crate) struct Library {
     _recording_problems: crate::state::Listener<()>,
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     errors: ErrorSink,
@@ -682,19 +682,23 @@ impl Library {
     }
 
     fn history_file_outcome(&self, outcome: api::FileOutcome) -> AttrValue {
-        self.l10n.text(match outcome {
-            api::FileOutcome::Unchanged => "library-history-file-unchanged",
-            api::FileOutcome::Rewritten => "library-history-file-rewritten",
-            api::FileOutcome::Refused(_) => "library-history-file-refused",
-        })
+        self.l10n
+            .text(match outcome {
+                api::FileOutcome::Unchanged => "library-history-file-unchanged",
+                api::FileOutcome::Rewritten => "library-history-file-rewritten",
+                api::FileOutcome::Refused(_) => "library-history-file-refused",
+            })
+            .into()
     }
 
     fn history_waveform_outcome(&self, outcome: api::WaveformOutcome) -> AttrValue {
-        self.l10n.text(match outcome {
-            api::WaveformOutcome::Unchanged => "library-history-waveform-unchanged",
-            api::WaveformOutcome::Rebuilt => "library-history-waveform-rebuilt",
-            api::WaveformOutcome::Refused(_) => "library-history-waveform-refused",
-        })
+        self.l10n
+            .text(match outcome {
+                api::WaveformOutcome::Unchanged => "library-history-waveform-unchanged",
+                api::WaveformOutcome::Rebuilt => "library-history-waveform-rebuilt",
+                api::WaveformOutcome::Refused(_) => "library-history-waveform-refused",
+            })
+            .into()
     }
 
     /// One history row, whether it is a running operation shown ahead of
@@ -878,31 +882,35 @@ impl Library {
     /// Why a rebuild did not run, in plain words -- shown on the row's
     /// problem mark and in the log entry it wrote.
     fn rebuild_refusal_text(&self, refusal: Option<api::ActionRefusal>) -> AttrValue {
-        self.l10n.text(match refusal {
-            Some(api::ActionRefusal::Recording) => "library-rebuild-refused-recording",
-            Some(api::ActionRefusal::Missing) => "library-rebuild-refused-missing",
-            Some(api::ActionRefusal::Removed) => "library-rebuild-refused-removed",
-            Some(api::ActionRefusal::Unreadable) => "library-rebuild-refused-unreadable",
-            Some(api::ActionRefusal::Busy) => "library-rebuild-refused-busy",
-            Some(api::ActionRefusal::Stale) | Some(api::ActionRefusal::Failed) | None => {
-                "library-rebuild-refused-failed"
-            }
-        })
+        self.l10n
+            .text(match refusal {
+                Some(api::ActionRefusal::Recording) => "library-rebuild-refused-recording",
+                Some(api::ActionRefusal::Missing) => "library-rebuild-refused-missing",
+                Some(api::ActionRefusal::Removed) => "library-rebuild-refused-removed",
+                Some(api::ActionRefusal::Unreadable) => "library-rebuild-refused-unreadable",
+                Some(api::ActionRefusal::Busy) => "library-rebuild-refused-busy",
+                Some(api::ActionRefusal::Stale) | Some(api::ActionRefusal::Failed) | None => {
+                    "library-rebuild-refused-failed"
+                }
+            })
+            .into()
     }
 
     /// Why a check did not run, in plain words -- same shape as
     /// [`Self::rebuild_refusal_text`].
     fn check_refusal_text(&self, refusal: Option<api::ActionRefusal>) -> AttrValue {
-        self.l10n.text(match refusal {
-            Some(api::ActionRefusal::Recording) => "library-check-refused-recording",
-            Some(api::ActionRefusal::Missing) => "library-check-refused-missing",
-            Some(api::ActionRefusal::Removed) => "library-check-refused-removed",
-            Some(api::ActionRefusal::Unreadable) => "library-check-refused-unreadable",
-            Some(api::ActionRefusal::Busy) => "library-check-refused-busy",
-            Some(api::ActionRefusal::Stale) | Some(api::ActionRefusal::Failed) | None => {
-                "library-check-refused-failed"
-            }
-        })
+        self.l10n
+            .text(match refusal {
+                Some(api::ActionRefusal::Recording) => "library-check-refused-recording",
+                Some(api::ActionRefusal::Missing) => "library-check-refused-missing",
+                Some(api::ActionRefusal::Removed) => "library-check-refused-removed",
+                Some(api::ActionRefusal::Unreadable) => "library-check-refused-unreadable",
+                Some(api::ActionRefusal::Busy) => "library-check-refused-busy",
+                Some(api::ActionRefusal::Stale) | Some(api::ActionRefusal::Failed) | None => {
+                    "library-check-refused-failed"
+                }
+            })
+            .into()
     }
 
     /// Why a repair did not do part of its job, in plain words -- read from
@@ -910,30 +918,34 @@ impl Library {
     /// explicit, loss-accepting path's own refusal: the file changed since it
     /// was last previewed, and a fresh check is needed before trying again.
     fn repair_refusal_text(&self, reason: api::ActionRefusal) -> AttrValue {
-        self.l10n.text(match reason {
-            api::ActionRefusal::Recording => "library-repair-refused-recording",
-            api::ActionRefusal::Missing => "library-repair-refused-missing",
-            api::ActionRefusal::Removed => "library-repair-refused-removed",
-            api::ActionRefusal::Unreadable => "library-repair-refused-unreadable",
-            api::ActionRefusal::Busy => "library-repair-refused-busy",
-            api::ActionRefusal::Stale => "library-repair-refused-stale",
-            api::ActionRefusal::Failed => "library-repair-refused-failed",
-        })
+        self.l10n
+            .text(match reason {
+                api::ActionRefusal::Recording => "library-repair-refused-recording",
+                api::ActionRefusal::Missing => "library-repair-refused-missing",
+                api::ActionRefusal::Removed => "library-repair-refused-removed",
+                api::ActionRefusal::Unreadable => "library-repair-refused-unreadable",
+                api::ActionRefusal::Busy => "library-repair-refused-busy",
+                api::ActionRefusal::Stale => "library-repair-refused-stale",
+                api::ActionRefusal::Failed => "library-repair-refused-failed",
+            })
+            .into()
     }
 
     /// Why a removal did not run, in plain words -- same shape as
     /// [`Self::rebuild_refusal_text`].
     fn remove_refusal_text(&self, refusal: Option<api::ActionRefusal>) -> AttrValue {
-        self.l10n.text(match refusal {
-            Some(api::ActionRefusal::Recording) => "library-remove-refused-recording",
-            Some(api::ActionRefusal::Missing) => "library-remove-refused-missing",
-            Some(api::ActionRefusal::Removed) => "library-remove-refused-removed",
-            Some(api::ActionRefusal::Unreadable) => "library-remove-refused-unreadable",
-            Some(api::ActionRefusal::Busy) => "library-remove-refused-busy",
-            Some(api::ActionRefusal::Stale) | Some(api::ActionRefusal::Failed) | None => {
-                "library-remove-refused-failed"
-            }
-        })
+        self.l10n
+            .text(match refusal {
+                Some(api::ActionRefusal::Recording) => "library-remove-refused-recording",
+                Some(api::ActionRefusal::Missing) => "library-remove-refused-missing",
+                Some(api::ActionRefusal::Removed) => "library-remove-refused-removed",
+                Some(api::ActionRefusal::Unreadable) => "library-remove-refused-unreadable",
+                Some(api::ActionRefusal::Busy) => "library-remove-refused-busy",
+                Some(api::ActionRefusal::Stale) | Some(api::ActionRefusal::Failed) | None => {
+                    "library-remove-refused-failed"
+                }
+            })
+            .into()
     }
 
     /// Send the path typed for `id`, accepting the length last warned about
@@ -974,17 +986,19 @@ impl Library {
 
     /// Why a relink did not run, in plain words, shown beside the path field.
     fn relink_refusal_text(&self, refusal: Option<api::RelinkRefusal>) -> AttrValue {
-        self.l10n.text(match refusal {
-            Some(api::RelinkRefusal::Recording) => "library-relink-refused-recording",
-            Some(api::RelinkRefusal::Missing) => "library-relink-refused-missing",
-            Some(api::RelinkRefusal::Removed) => "library-relink-refused-removed",
-            Some(api::RelinkRefusal::Present) => "library-relink-refused-present",
-            Some(api::RelinkRefusal::NotFound) => "library-relink-refused-not-found",
-            Some(api::RelinkRefusal::Unreadable) => "library-relink-refused-unreadable",
-            Some(api::RelinkRefusal::Rate) => "library-relink-refused-rate",
-            Some(api::RelinkRefusal::Busy) => "library-relink-refused-busy",
-            Some(api::RelinkRefusal::Failed) | None => "library-relink-refused-failed",
-        })
+        self.l10n
+            .text(match refusal {
+                Some(api::RelinkRefusal::Recording) => "library-relink-refused-recording",
+                Some(api::RelinkRefusal::Missing) => "library-relink-refused-missing",
+                Some(api::RelinkRefusal::Removed) => "library-relink-refused-removed",
+                Some(api::RelinkRefusal::Present) => "library-relink-refused-present",
+                Some(api::RelinkRefusal::NotFound) => "library-relink-refused-not-found",
+                Some(api::RelinkRefusal::Unreadable) => "library-relink-refused-unreadable",
+                Some(api::RelinkRefusal::Rate) => "library-relink-refused-rate",
+                Some(api::RelinkRefusal::Busy) => "library-relink-refused-busy",
+                Some(api::RelinkRefusal::Failed) | None => "library-relink-refused-failed",
+            })
+            .into()
     }
 
     /// Whether the desk last said this recording's file is gone from the
@@ -1023,12 +1037,12 @@ impl Library {
                     }
                     if length.shortened > 0 {
                         <span data-test="library-relink-shortened">
-                            {self.l10n.msg("library-relink-shortened", &args([("count", FluentValue::from(length.shortened))]))}
+                            {self.l10n.msg("library-relink-shortened", &args([("count", Value::from(length.shortened))]))}
                         </span>
                     }
                     if length.stranded > 0 {
                         <span data-test="library-relink-stranded">
-                            {self.l10n.msg("library-relink-stranded", &args([("count", FluentValue::from(length.stranded))]))}
+                            {self.l10n.msg("library-relink-stranded", &args([("count", Value::from(length.stranded))]))}
                         </span>
                     }
                     <button type="button" class={classes!("btn", "btn-danger", relink.busy.then_some("disabled"))} disabled={relink.busy} aria-busy={relink.busy.to_string()} data-test="library-relink-accept" onclick={link.callback(move |_: MouseEvent| Msg::AcceptRelink(id))}>
@@ -1146,8 +1160,9 @@ impl Library {
                 } else {
                     "library-remove-many-cost"
                 })
+                .into()
             } else if recording.uses.is_empty() {
-                self.l10n.text("library-remove-cost")
+                self.l10n.text("library-remove-cost").into()
             } else {
                 AttrValue::from(
                     self.l10n
@@ -1576,8 +1591,8 @@ impl Library {
             RelatedItem {
                 test: "library-file",
                 icon: "document",
-                tooltip: self.l10n.text("library-file-hint"),
-                label: Some(self.l10n.text("library-file")),
+                tooltip: self.l10n.text("library-file-hint").into(),
+                label: Some(self.l10n.text("library-file").into()),
                 opens: true,
                 node_ref: self.file_anchor.clone(),
                 onpress: link.callback(|_: MouseEvent| Msg::FileMenu(true)),
@@ -1586,8 +1601,8 @@ impl Library {
             RelatedItem {
                 test: "library-details",
                 icon: "information-circle",
-                tooltip: self.l10n.text("library-details-hint"),
-                label: Some(self.l10n.text("library-recording-details")),
+                tooltip: self.l10n.text("library-details-hint").into(),
+                label: Some(self.l10n.text("library-recording-details").into()),
                 pressed: Some(self.pane),
                 onpress: link.callback(|_: MouseEvent| Msg::TogglePane),
                 ..Default::default()
@@ -1717,7 +1732,7 @@ impl Library {
                     .msg("selection-count", &args([("count", acting.len())])),
             )
         } else {
-            self.l10n.text("library-menu")
+            self.l10n.text("library-menu").into()
         };
         html! {
             <ContextMenu icon="musical-note" restore_focus=true at={(at != (0.0, 0.0)).then_some(at)} anchor={self.more_anchors.get(&id).cloned().unwrap_or_default()} on_close={link.callback(|()| Msg::Menu(None))} {prompt}>
@@ -1797,7 +1812,7 @@ impl Library {
             .collect::<Vec<_>>();
         let count = recordings.len() + pending.len();
         let label = if folder.is_empty() {
-            self.l10n.text("library-unfiled")
+            self.l10n.text("library-unfiled").into()
         } else {
             AttrValue::from(
                 folder
@@ -1996,7 +2011,7 @@ impl Library {
                     .emit(Error::new(Message::Importing, format!("{error:?}")));
                 ctx.link().send_message(Msg::ImportFailed(
                     token,
-                    self.l10n.text("err-import-failed"),
+                    self.l10n.text("err-import-failed").into(),
                 ));
                 return;
             }
@@ -2013,7 +2028,7 @@ impl Library {
                 .emit(Error::new(Message::Importing, format!("{error:?}")));
             ctx.link().send_message(Msg::ImportFailed(
                 token,
-                self.l10n.text("err-import-failed"),
+                self.l10n.text("err-import-failed").into(),
             ));
             return;
         }
@@ -2027,7 +2042,7 @@ impl Library {
             .link()
             .callback(move |id: Option<RecordingId>| match id {
                 Some(id) => Msg::ImportSucceeded(token, id),
-                None => Msg::ImportFailed(token, l10n.text("err-import-failed")),
+                None => Msg::ImportFailed(token, l10n.text("err-import-failed").into()),
             });
 
         let on_end = Closure::<dyn FnMut()>::new(move || {
@@ -2037,7 +2052,7 @@ impl Library {
                 errors.emit(Error::bare(import_message(status)));
                 fail.send_message(Msg::ImportFailed(
                     token,
-                    load_l10n.text(import_message(status).key()),
+                    load_l10n.text(import_message(status).key()).into(),
                 ));
                 return;
             }
@@ -2066,7 +2081,7 @@ impl Library {
                 .emit(Error::new(Message::Importing, format!("{error:?}")));
             ctx.link().send_message(Msg::ImportFailed(
                 token,
-                self.l10n.text("err-import-failed"),
+                self.l10n.text("err-import-failed").into(),
             ));
         }
     }

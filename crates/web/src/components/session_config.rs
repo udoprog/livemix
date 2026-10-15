@@ -7,14 +7,14 @@ use yew::prelude::*;
 
 use crate::components::{BarHost, Confirm, NameColour, Note, RelatedItem, RelatedToolbar, form};
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::Global;
 use crate::state::Listener;
 use crate::ui::{ContextMenu, MenuRow, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     Changed,
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetOpenWindows(OpenWindows),
     EditName(String),
     CommitName,
@@ -46,8 +46,8 @@ pub(crate) struct SessionConfig {
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _sessions: Listener<()>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     name: Option<String>,
     arm_remove: bool,
     file_menu: bool,
@@ -257,7 +257,7 @@ impl SessionConfig {
         vec![RelatedItem {
             test: "session-related-raw",
             icon: window.icon(),
-            tooltip: self.l10n.text("window-raw-open"),
+            tooltip: self.l10n.text("window-raw-open").into(),
             onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
             ..Default::default()
         }]
@@ -294,8 +294,8 @@ impl SessionConfig {
         Some(RelatedItem {
             test: "session-file",
             icon: "document",
-            tooltip: self.l10n.text("session-file-hint"),
-            label: Some(self.l10n.text("session-file")),
+            tooltip: self.l10n.text("session-file-hint").into(),
+            label: Some(self.l10n.text("session-file").into()),
             opens: true,
             node_ref: self.file_anchor.clone(),
             onpress: ctx.link().callback(|_: MouseEvent| Msg::FileMenu(true)),

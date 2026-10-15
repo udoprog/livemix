@@ -11,7 +11,7 @@ use yew::prelude::*;
 
 use crate::components::{AnalyzerConfig, MeterConfig, MixView, SurfaceView, TemplateView};
 use crate::error::{Error, ErrorSink};
-use crate::l10n::{L10n, Locale};
+use crate::l10n::{Locale, Phrases};
 use crate::state::{Global, GlobalSamples};
 use crate::ui::{Carry, OpenWindows, PortalHost};
 
@@ -44,7 +44,7 @@ impl ContextFallback for Global {
     // A detached `Global` renders fine, but every press a component makes
     // through it reaches no server: the desk looks alive and quietly does
     // nothing. That is still better than taking the page down, but it wants a
-    // louder log than a cosmetic miss like `L10n`.
+    // louder log than a cosmetic miss like `Phrases`.
     const SEVERE: bool = true;
 }
 
@@ -64,9 +64,9 @@ impl ContextFallback for GlobalSamples {
     const SEVERE: bool = true;
 }
 
-impl ContextFallback for L10n {
+impl ContextFallback for Phrases {
     fn fallback() -> Self {
-        L10n::new(Locale::DEFAULT)
+        crate::l10n::phrases(Locale::DEFAULT)
     }
 }
 
@@ -145,10 +145,10 @@ where
 }
 
 /// [`ContextFallback::fallback`], built once per `T` per thread and cloned out
-/// thereafter. `T::fallback()` is not always cheap - `L10n::new` parses the
-/// whole of `en-US.ftl`, `Global::detached` builds a fresh `GlobalState` - and
-/// a genuinely missing provider must not turn into re-parsing that on every
-/// render of every affected component.
+/// thereafter. `T::fallback()` is not always cheap - `Phrases` parses the
+/// whole of `en-US.ftl` on first use, `Global::detached` builds a fresh
+/// `GlobalState` - and a genuinely missing provider must not turn into
+/// re-parsing that on every render of every affected component.
 fn cached_fallback<T>() -> T
 where
     T: ContextFallback + Clone + 'static,

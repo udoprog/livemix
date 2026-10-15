@@ -4,7 +4,7 @@ use yew::prelude::*;
 
 use crate::components::{ControlAddress, Number, NumberField};
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::ui::{ContextMenu, MenuItem};
 
 /// One answer a [`Select`] offers.
@@ -337,7 +337,7 @@ where
 /// around it to say.
 #[function_component]
 fn NoChoices() -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     html! {
         <menu-note data-test="select-empty">{l10n.text("select-empty")}</menu-note>

@@ -28,7 +28,7 @@ use crate::components::{
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink};
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{
     Change, Global, GlobalSamples, Listener, Peaks, PeaksTail, Recording, player_target,
 };
@@ -624,40 +624,40 @@ impl WindowKind {
     }
 
     /// The title shown in the window's titlebar.
-    fn title(self, global: &Global, l10n: &L10n) -> AttrValue {
+    fn title(self, global: &Global, l10n: &Phrases) -> AttrValue {
         match self {
-            WindowKind::Mix(_) => l10n.text("window-mix"),
-            WindowKind::MixSettings(_) => l10n.text("window-mix-settings"),
-            WindowKind::Surface(_) => l10n.text("window-surface"),
-            WindowKind::SurfaceSettings(_) => l10n.text("window-surface-settings"),
-            WindowKind::Rta => l10n.text("window-rta"),
-            WindowKind::Tracks => l10n.text("window-tracks"),
-            WindowKind::Settings => l10n.text("window-settings"),
-            WindowKind::Config => l10n.text("window-config"),
-            WindowKind::Dsp => l10n.text("window-dsp"),
-            WindowKind::Session => l10n.text("window-session"),
-            WindowKind::Inspector => l10n.text("window-inspector"),
-            WindowKind::Logs => l10n.text("window-logs"),
-            WindowKind::Keyboard => l10n.text("window-keyboard"),
-            WindowKind::Player => l10n.text("tracks-take-player"),
-            WindowKind::Library => l10n.text("window-library"),
-            WindowKind::Midi(..) => l10n.text("window-midi"),
-            WindowKind::MidiMapping(_) => l10n.text("window-midi-mapping"),
-            WindowKind::MidiMonitor(..) => l10n.text("window-midi-monitor"),
-            WindowKind::Controllers(..) => l10n.text("window-controllers"),
+            WindowKind::Mix(_) => l10n.text("window-mix").into(),
+            WindowKind::MixSettings(_) => l10n.text("window-mix-settings").into(),
+            WindowKind::Surface(_) => l10n.text("window-surface").into(),
+            WindowKind::SurfaceSettings(_) => l10n.text("window-surface-settings").into(),
+            WindowKind::Rta => l10n.text("window-rta").into(),
+            WindowKind::Tracks => l10n.text("window-tracks").into(),
+            WindowKind::Settings => l10n.text("window-settings").into(),
+            WindowKind::Config => l10n.text("window-config").into(),
+            WindowKind::Dsp => l10n.text("window-dsp").into(),
+            WindowKind::Session => l10n.text("window-session").into(),
+            WindowKind::Inspector => l10n.text("window-inspector").into(),
+            WindowKind::Logs => l10n.text("window-logs").into(),
+            WindowKind::Keyboard => l10n.text("window-keyboard").into(),
+            WindowKind::Player => l10n.text("tracks-take-player").into(),
+            WindowKind::Library => l10n.text("window-library").into(),
+            WindowKind::Midi(..) => l10n.text("window-midi").into(),
+            WindowKind::MidiMapping(_) => l10n.text("window-midi-mapping").into(),
+            WindowKind::MidiMonitor(..) => l10n.text("window-midi-monitor").into(),
+            WindowKind::Controllers(..) => l10n.text("window-controllers").into(),
             WindowKind::Raw(target) => match raw_subject(target, global, l10n) {
                 Some(name) => AttrValue::from(l10n.msg("window-raw-of", &args([("name", name)]))),
-                None => l10n.text("window-raw"),
+                None => l10n.text("window-raw").into(),
             },
             WindowKind::Rules(rules) => {
                 let (key, port) = match rules {
-                    RulesFilter::All => return l10n.text("window-rules"),
+                    RulesFilter::All => return l10n.text("window-rules").into(),
                     RulesFilter::Port(port) => ("window-rules-port", port),
                     RulesFilter::Device(node) => {
                         let nodes = global.graph_nodes().borrow();
 
                         let Some(name) = nodes.get(&node).and_then(|node| node.name()) else {
-                            return l10n.text("window-rules");
+                            return l10n.text("window-rules").into();
                         };
 
                         return AttrValue::from(
@@ -668,7 +668,7 @@ impl WindowKind {
                         let links = global.graph_links().borrow();
 
                         let Some(gl) = links.get(&link) else {
-                            return l10n.text("window-rules");
+                            return l10n.text("window-rules").into();
                         };
 
                         ("window-rules-link", gl.port)
@@ -679,7 +679,7 @@ impl WindowKind {
                         let (Some(port), Some(device)) =
                             (ports.get(&port), graph_end_name(global, end))
                         else {
-                            return l10n.text("window-rules");
+                            return l10n.text("window-rules").into();
                         };
 
                         return AttrValue::from(l10n.msg(
@@ -703,7 +703,7 @@ impl WindowKind {
 
                     let Some(plugin) = plugins.chain(host).iter().find(|p| p.id == plugin_id)
                     else {
-                        return l10n.text("window-fx-plugin-gone");
+                        return l10n.text("window-fx-plugin-gone").into();
                     };
 
                     let name = match host {
@@ -764,7 +764,7 @@ impl WindowKind {
                 .find(|(_, id)| !id.is_empty());
 
                 let Some((direction, port_id)) = port else {
-                    return l10n.text("window-routing");
+                    return l10n.text("window-routing").into();
                 };
 
                 let ports = global.ports().borrow();
@@ -785,7 +785,7 @@ impl WindowKind {
                 let plugins = global.plugins().borrow();
 
                 let Some(plugin) = plugins.chain(host).iter().find(|p| p.id == plugin_id) else {
-                    return l10n.text("window-fx-plugin-gone");
+                    return l10n.text("window-fx-plugin-gone").into();
                 };
 
                 let name = match host {
@@ -821,7 +821,7 @@ fn shapes_workspace(change: &Change<api::ConfigKey>) -> bool {
 }
 
 /// The title of a window whose subject has been removed, named by `noun`.
-fn removed(l10n: &L10n, noun: &str) -> AttrValue {
+fn removed(l10n: &Phrases, noun: &str) -> AttrValue {
     AttrValue::from(l10n.msg(
         "window-config-gone",
         &args([("noun", l10n.text(noun).to_string())]),
@@ -1023,7 +1023,7 @@ impl Window {
 }
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Changed,
     ViewportResized,
     WorkspaceResized(f64),
@@ -1137,8 +1137,8 @@ pub(crate) struct WindowManager {
     _sessions: Listener<()>,
     _plugins: Listener<Change<api::ChainHost>>,
     _config: Listener<Change<api::ConfigKey>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     errors: ErrorSink,
     _errors_handle: Option<ContextHandle<ErrorSink>>,
     open_windows: OpenWindows,
@@ -2236,7 +2236,7 @@ impl Component for WindowManager {
         );
 
         let (l10n, _l10n_handle) =
-            link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(Msg::SetL10n));
+            link_ctx::<Self, Phrases>(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         let (errors, _errors_handle) = link_ctx::<Self, ErrorSink>(ctx.link(), Callback::noop());
 

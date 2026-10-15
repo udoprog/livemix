@@ -29,7 +29,7 @@ use crate::components::{Confirm, when};
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::file_io;
-use crate::l10n::{FluentValue, L10n, args};
+use crate::l10n::{Phrases, Value, args};
 use crate::state::Change;
 use crate::ui::{
     ContextMenu, Landing, MenuItem, ProblemMark, at_item, focused_item, follow_item, is_typing,
@@ -51,7 +51,7 @@ pub(crate) struct Props {
 }
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Refresh,
     Projects(Option<api::ProjectsResponse>),
     TracksChanged,
@@ -109,8 +109,8 @@ pub(crate) struct Projects {
     _tracks: crate::state::Listener<crate::state::Change<api::TrackId>>,
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     errors: ErrorSink,
     _errors_handle: Option<ContextHandle<ErrorSink>>,
     panel: NodeRef,
@@ -276,51 +276,61 @@ impl Projects {
     /// Why an open did not happen, in plain words. A reply this build cannot
     /// read at all arrives as a bare refusal with no reason on it.
     fn open_refusal_text(&self, refusal: Option<api::ProjectRefusal>) -> AttrValue {
-        self.l10n.text(match refusal {
-            Some(api::ProjectRefusal::Recording) => "project-open-refused-recording",
-            Some(api::ProjectRefusal::Missing) => "project-open-refused-missing",
-            Some(api::ProjectRefusal::Name) | None => "project-open-refused-failed",
-        })
+        self.l10n
+            .text(match refusal {
+                Some(api::ProjectRefusal::Recording) => "project-open-refused-recording",
+                Some(api::ProjectRefusal::Missing) => "project-open-refused-missing",
+                Some(api::ProjectRefusal::Name) | None => "project-open-refused-failed",
+            })
+            .into()
     }
 
     /// Why a rename did not happen, in plain words.
     fn rename_refusal_text(&self, refusal: Option<api::ProjectRefusal>) -> AttrValue {
-        self.l10n.text(match refusal {
-            Some(api::ProjectRefusal::Missing) => "project-rename-refused-missing",
-            Some(api::ProjectRefusal::Name) => "project-rename-refused-name",
-            Some(api::ProjectRefusal::Recording) | None => "project-rename-refused-failed",
-        })
+        self.l10n
+            .text(match refusal {
+                Some(api::ProjectRefusal::Missing) => "project-rename-refused-missing",
+                Some(api::ProjectRefusal::Name) => "project-rename-refused-name",
+                Some(api::ProjectRefusal::Recording) | None => "project-rename-refused-failed",
+            })
+            .into()
     }
 
     /// Why a delete did not happen, in plain words.
     fn remove_refusal_text(&self, refusal: Option<api::ProjectRefusal>) -> AttrValue {
-        self.l10n.text(match refusal {
-            Some(api::ProjectRefusal::Missing) => "project-remove-refused-missing",
-            Some(api::ProjectRefusal::Recording) | Some(api::ProjectRefusal::Name) | None => {
-                "project-remove-refused-failed"
-            }
-        })
+        self.l10n
+            .text(match refusal {
+                Some(api::ProjectRefusal::Missing) => "project-remove-refused-missing",
+                Some(api::ProjectRefusal::Recording) | Some(api::ProjectRefusal::Name) | None => {
+                    "project-remove-refused-failed"
+                }
+            })
+            .into()
     }
 
     /// Why a folder was not made, renamed or removed, in plain words.
     fn folder_refusal_text(&self, refusal: Option<api::ProjectFolderRefusal>) -> AttrValue {
-        self.l10n.text(match refusal {
-            Some(api::ProjectFolderRefusal::Empty) => "project-folder-refused-empty",
-            Some(api::ProjectFolderRefusal::Exists) => "project-folder-refused-exists",
-            Some(api::ProjectFolderRefusal::Missing) => "project-folder-refused-missing",
-            Some(api::ProjectFolderRefusal::NotEmpty) => "project-folder-refused-not-empty",
-            None => "project-folder-refused-failed",
-        })
+        self.l10n
+            .text(match refusal {
+                Some(api::ProjectFolderRefusal::Empty) => "project-folder-refused-empty",
+                Some(api::ProjectFolderRefusal::Exists) => "project-folder-refused-exists",
+                Some(api::ProjectFolderRefusal::Missing) => "project-folder-refused-missing",
+                Some(api::ProjectFolderRefusal::NotEmpty) => "project-folder-refused-not-empty",
+                None => "project-folder-refused-failed",
+            })
+            .into()
     }
 
     /// Why a project was not moved to another folder, in plain words.
     fn file_refusal_text(&self, refusal: Option<api::ProjectRefusal>) -> AttrValue {
-        self.l10n.text(match refusal {
-            Some(api::ProjectRefusal::Missing) => "project-file-refused-missing",
-            Some(api::ProjectRefusal::Recording) | Some(api::ProjectRefusal::Name) | None => {
-                "project-file-refused-failed"
-            }
-        })
+        self.l10n
+            .text(match refusal {
+                Some(api::ProjectRefusal::Missing) => "project-file-refused-missing",
+                Some(api::ProjectRefusal::Recording) | Some(api::ProjectRefusal::Name) | None => {
+                    "project-file-refused-failed"
+                }
+            })
+            .into()
     }
 
     /// **Leave the reason on the row that was pressed, and say it once out
@@ -385,11 +395,11 @@ impl Projects {
         let detail = self.l10n.msg(
             "project-summary",
             &args([
-                ("tracks", FluentValue::from(project.tracks)),
-                ("takes", FluentValue::from(project.takes)),
+                ("tracks", Value::from(project.tracks)),
+                ("takes", Value::from(project.takes)),
                 (
                     "saved",
-                    FluentValue::from(when(project.saved, self.l10n.text("library-when-unknown"))),
+                    Value::from(when(project.saved, self.l10n.text("library-when-unknown"))),
                 ),
             ]),
         );
@@ -609,7 +619,7 @@ impl Projects {
                     "project-move-to",
                     &project.folder,
                     &self.folders,
-                    self.l10n.text("projects-unfiled"),
+                    self.l10n.text("projects-unfiled").into(),
                     link.batch_callback(move |folder| {
                         vec![Msg::Menu(None), Msg::FileMany(acting.clone(), folder)]
                     }),
@@ -657,7 +667,7 @@ impl Projects {
             .collect::<Vec<_>>();
 
         let label = if folder.is_empty() {
-            self.l10n.text("projects-unfiled")
+            self.l10n.text("projects-unfiled").into()
         } else {
             AttrValue::from(folder_leaf(&folder).to_owned())
         };
@@ -823,7 +833,7 @@ impl Projects {
     fn import_read(&mut self, ctx: &Context<Self>, name: String, json: Option<String>) {
         let Some(json) = json else {
             self.importing = false;
-            self.import_problem = Some(self.l10n.text("projects-import-refused-malformed"));
+            self.import_problem = Some(self.l10n.text("projects-import-refused-malformed").into());
             return;
         };
 
@@ -838,11 +848,17 @@ impl Projects {
         self.importing = false;
 
         if response.project_id.is_empty() {
-            self.import_problem = Some(self.l10n.text(match response.refusal {
-                Some(api::ProjectImportRefusal::Malformed) => "projects-import-refused-malformed",
-                Some(api::ProjectImportRefusal::Newer) => "projects-import-refused-newer",
-                None => "projects-import-refused-failed",
-            }));
+            self.import_problem = Some(
+                self.l10n
+                    .text(match response.refusal {
+                        Some(api::ProjectImportRefusal::Malformed) => {
+                            "projects-import-refused-malformed"
+                        }
+                        Some(api::ProjectImportRefusal::Newer) => "projects-import-refused-newer",
+                        None => "projects-import-refused-failed",
+                    })
+                    .into(),
+            );
             return;
         }
 

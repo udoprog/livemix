@@ -13,7 +13,7 @@ use crate::components::{
     SurfaceId, SurfaceView,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::ui::{ContextMenu, press};
 
 /// How far the pointer moves before a press becomes a drag. The same threshold
@@ -43,7 +43,7 @@ struct Drag {
 
 pub(crate) enum Msg {
     SetView(SurfaceView),
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Down(usize, Mode, PointerEvent),
     Move(PointerEvent),
     Up(PointerEvent),
@@ -87,8 +87,8 @@ pub(crate) struct Props {
 pub(crate) struct Surface {
     view: SurfaceView,
     _view_handle: Option<ContextHandle<SurfaceView>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     grid: NodeRef,
     drag: Option<Drag>,
     stop: Callback<PointerEvent>,
@@ -105,7 +105,7 @@ impl Component for Surface {
 
         let (view, _view_handle) = link_ctx::<Self, SurfaceView>(link, link.callback(Msg::SetView));
 
-        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
+        let (l10n, _l10n_handle) = link_ctx::<Self, Phrases>(link, link.callback(Msg::SetL10n));
 
         Self {
             view,
@@ -271,8 +271,8 @@ impl Component for Surface {
             tools.push(RelatedItem {
                 test: "surface-view",
                 icon: "eye",
-                tooltip: self.l10n.text("surface-view-hint"),
-                label: Some(self.l10n.text("surface-view")),
+                tooltip: self.l10n.text("surface-view-hint").into(),
+                label: Some(self.l10n.text("surface-view").into()),
                 opens: true,
                 node_ref: self.view_ref.clone(),
                 onpress: link.callback(|_: MouseEvent| Msg::ViewMenu(true)),
@@ -284,11 +284,14 @@ impl Component for Surface {
             RelatedItem {
                 test: "surface-edit",
                 icon: "pencil-square",
-                tooltip: self.l10n.text(if editing {
-                    "surface-editing-hint"
-                } else {
-                    "surface-edit-hint"
-                }),
+                tooltip: self
+                    .l10n
+                    .text(if editing {
+                        "surface-editing-hint"
+                    } else {
+                        "surface-edit-hint"
+                    })
+                    .into(),
                 onpress: {
                     let view = self.view.clone();
                     Callback::from(move |_: MouseEvent| view.set_editing(id, !editing))
@@ -299,7 +302,7 @@ impl Component for Surface {
             RelatedItem {
                 test: "surface-settings",
                 icon: "cog-6-tooth",
-                tooltip: self.l10n.text("surface-settings-hint"),
+                tooltip: self.l10n.text("surface-settings-hint").into(),
                 onpress: {
                     let onsettings = props.onsettings.clone();
                     Callback::from(move |_: MouseEvent| onsettings.emit(()))

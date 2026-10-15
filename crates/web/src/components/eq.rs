@@ -9,7 +9,7 @@ use yew::prelude::*;
 
 use crate::components::plugin_curve::Viewport;
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::param;
 use crate::state::Plugin;
 use crate::wheel::Notch;
@@ -82,15 +82,15 @@ impl Section {
     }
 
     /// What this section is, and where: `Bell at 800 Hz`.
-    pub(crate) fn title(self, plugin: &Plugin, l10n: &L10n) -> String {
+    pub(crate) fn title(self, plugin: &Plugin, l10n: &Phrases) -> String {
         let kind = match self {
-            Section::HighPass => l10n.text("eq-highpass"),
-            Section::LowPass => l10n.text("eq-lowpass"),
+            Section::HighPass => l10n.text("eq-highpass").into(),
+            Section::LowPass => l10n.text("eq-lowpass").into(),
             Section::Band(index) => eq::TYPES
                 .get(plugin.at(eq::band(index, eq::BAND_TYPE)).round().max(0.0) as usize)
                 .copied()
                 .map(AttrValue::from)
-                .unwrap_or_else(|| l10n.text("eq-band")),
+                .unwrap_or_else(|| l10n.text("eq-band").into()),
         };
 
         let freq = self.freq();
@@ -170,7 +170,7 @@ pub(crate) enum Msg {
     Drag(f64, f64),
     Resonance(Section, i32),
     Add(f64, f64),
-    SetL10n(L10n),
+    SetL10n(Phrases),
     Drop,
 }
 
@@ -221,8 +221,8 @@ pub(crate) struct Props {
 pub(crate) struct EqPlot {
     drag: Option<Drag>,
     last_press: Option<Press>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
 }
 
 impl Component for EqPlot {
@@ -380,7 +380,7 @@ fn clamp(param: &ParamDesc, value: f32) -> f32 {
 /// Every section of an equalizer as a handle over the plot.
 fn handles(
     plugin: &Plugin,
-    l10n: &L10n,
+    l10n: &Phrases,
     view: &Viewport,
     selected: Section,
     drag: Option<Drag>,
@@ -485,7 +485,7 @@ mod tests {
     use api::{Insertion, PluginId, PluginKind, Value};
     use dsp::eq;
 
-    use crate::l10n::{L10n, Locale};
+    use crate::l10n::Locale;
     use crate::state::Plugin;
 
     use super::{Press, Section, is_double_click, param};
@@ -529,7 +529,7 @@ mod tests {
     #[test]
     fn a_section_is_named_by_what_it_does_and_where() {
         let mut plugin = plugin();
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = crate::l10n::phrases(Locale::EN_US);
 
         assert_eq!(
             Section::Band(2).title(&plugin, &l10n),

@@ -32,7 +32,8 @@ impl Locale {
     pub const EN_US: Locale = Locale(koine::Locale::EN_US);
 
     /// Every locale we ship UI translations for, in the order the selector lists
-    /// them. Extend this (and add a matching `.ftl` bundle) to add a language.
+    /// them. Extend this (and add its `.ftl` source to web's catalog) to add a
+    /// language.
     pub const ALL: &'static [Locale] = &[Locale::EN_US];
 
     /// The default, and the fallback when a translation is missing.

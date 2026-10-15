@@ -9,7 +9,7 @@ use musli_web::web03::prelude::*;
 use yew::prelude::*;
 
 use crate::error::{Error, ErrorSink, Message, RcError};
-use crate::l10n::{L10n, Locale};
+use crate::l10n::{Locale, Phrases};
 use crate::state::{Change, Entry, GlobalTimings, Listener};
 use crate::theme::ThemeConfig;
 use crate::toolbar::ToolbarConfig;
@@ -267,7 +267,7 @@ pub(crate) struct App {
     error: Option<RcError>,
     global: Global,
     samples: GlobalSamples,
-    l10n: L10n,
+    l10n: Phrases,
     errors: ErrorSink,
     portal: PortalHost,
     onclearerror: Callback<()>,
@@ -339,7 +339,7 @@ impl App {
     /// same thing logs nothing: see
     /// [`crate::state::Global::report_recording_refusal`].
     fn synced_recording_problem_text(&self, refusal: api::ActionRefusal) -> AttrValue {
-        self.l10n.text(library_rebuild_refusal_key(refusal))
+        self.l10n.text(library_rebuild_refusal_key(refusal)).into()
     }
 
     /// The l10n key the [`api::StateEvent::RecordingOperations`] handler
@@ -622,7 +622,7 @@ impl Component for App {
             error: None,
             global,
             samples: GlobalSamples::new(),
-            l10n: L10n::new(crate::l10n::load()),
+            l10n: crate::l10n::initial(),
             errors,
             portal: PortalHost::body(),
             onclearerror: link.callback(|()| Msg::ClearError),
@@ -1905,12 +1905,14 @@ impl Component for App {
                 true
             }
             Msg::SetLang(lang) => {
+                let lang = crate::l10n::lang(lang);
+
                 if self.l10n.lang() == lang {
                     return false;
                 }
 
                 self.l10n = self.l10n.with_lang(lang);
-                crate::l10n::store(lang);
+                self.l10n.store();
                 true
             }
             Msg::SetCarried(carried) => {
@@ -2224,7 +2226,7 @@ impl Component for App {
                     <ContextProvider<SurfaceView> context={surface_view}>
                     <ContextProvider<OpenWindows> context={open_windows}>
                     <ContextProvider<Carry> context={carry}>
-                    <ContextProvider<L10n> context={self.l10n.clone()}>
+                    <ContextProvider<Phrases> context={self.l10n.clone()}>
                         <section class="container">
                             <Toolbar
                                 key="toolbar"
@@ -2233,7 +2235,7 @@ impl Component for App {
                                 {ready}
                                 error={self.error.clone()}
                                 onclearerror={self.onclearerror.clone()}
-                                lang={self.l10n.lang()}
+                                lang={crate::l10n::locale(&self.l10n)}
                                 onsetlang={self.onsetlang.clone()}
                                 onshowtutorial={self.onshowtutorial.clone()}
                                 graph={self.graph}
@@ -2298,7 +2300,7 @@ impl Component for App {
                                 />
                             }
                         </section>
-                    </ContextProvider<L10n>>
+                    </ContextProvider<Phrases>>
                     </ContextProvider<Carry>>
                     </ContextProvider<OpenWindows>>
                     </ContextProvider<SurfaceView>>

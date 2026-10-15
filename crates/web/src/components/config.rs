@@ -20,7 +20,7 @@ use crate::components::{
 };
 use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message, import_message};
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{self, Change, GlobalSamples, Listener};
 use crate::travel::Travel;
 use crate::ui::{
@@ -76,7 +76,7 @@ pub(crate) enum Msg {
     /// A chain changed, which redraws the window only for its own strip's
     /// effect delay.
     PluginsChanged(Change<api::ChainHost>),
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetOpenWindows(OpenWindows),
     SetMixView(MixView),
     /// Point the mixer at what feeds or is fed by the strip being edited; see
@@ -154,8 +154,8 @@ pub(crate) struct Config {
     _clock: Listener<()>,
     _player_feed: Listener<()>,
     _plugins: Listener<Change<api::ChainHost>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     view: MixView,
@@ -717,7 +717,7 @@ impl Component for Config {
 
             self.setting(
                 "config-polarity",
-                self.l10n.text("control-polarity-hint"),
+                self.l10n.text("control-polarity-hint").into(),
                 html! {
                     <row class="joined joined-toggles">{for rows}</row>
                 },
@@ -766,7 +766,7 @@ impl Component for Config {
 
             self.setting(
                 "config-analyze",
-                self.l10n.text("strip-analyze"),
+                self.l10n.text("strip-analyze").into(),
                 html! {
                     <Toggle
                         active={analyze}
@@ -791,7 +791,7 @@ impl Component for Config {
 
             self.setting(
                 "config-insertion",
-                hint,
+                hint.into(),
                 html! {
                     <TapSelect
                         current={insertion}
@@ -814,7 +814,7 @@ impl Component for Config {
 
             self.setting(
                 "config-meter",
-                hint,
+                hint.into(),
                 html! {
                     <TapSelect
                         current={meter}
@@ -871,7 +871,7 @@ impl Component for Config {
             let noun = self.l10n.text(id.noun);
             let hint = self
                 .l10n
-                .msg("config-name-hint", &args([("noun", noun.as_str())]));
+                .msg("config-name-hint", &args([("noun", noun.as_ref())]));
             let hint = match ctx.props().target {
                 ConfigTarget::Node(..) => Some("config-node-name-hint"),
                 ConfigTarget::Track(..) => Some("config-track-name-hint"),
@@ -931,7 +931,7 @@ impl Component for Config {
 
                     self.setting(
                         "config-monitor",
-                        self.l10n.text("config-monitor-hint"),
+                        self.l10n.text("config-monitor-hint").into(),
                         html! {
                             <Toggle
                                 active={monitor}
@@ -956,7 +956,7 @@ impl Component for Config {
             let delay_field = output.map(|port| {
                 self.setting(
                     "config-output-delay",
-                    self.l10n.text("config-output-delay-hint"),
+                    self.l10n.text("config-output-delay-hint").into(),
                     html! {
                         <NumberField<u32>
                             number={
@@ -973,7 +973,7 @@ impl Component for Config {
             });
 
             let auto_delay_field = output.map(|port| {
-                self.setting("config-auto-output-delay", self.l10n.text("latency-auto-delay-hint"),
+                self.setting("config-auto-output-delay", self.l10n.text("latency-auto-delay-hint").into(),
                     html! { <Switch on={port.auto_output_delay} test="config-auto-output-delay"
                         onchange={ctx.link().callback(Msg::SetAutoOutputDelay)} /> },
                     ctx.link().callback(|()| Msg::SetAutoOutputDelay(false)))
@@ -988,7 +988,7 @@ impl Component for Config {
 
                 self.setting(
                     "config-report-latency",
-                    self.l10n.text("config-report-latency-hint"),
+                    self.l10n.text("config-report-latency-hint").into(),
                     html! {
                         <Select<Option<bool>>
                             current={port.report_latency}
@@ -1088,7 +1088,7 @@ impl Component for Config {
                                 reset_title={self.l10n.text("config-name-reset")}
                                 style={id.style}
                                 onstyle={onstyle}
-                                colour_title={self.l10n.msg("config-colour-title", &args([("noun", noun.as_str())]))} />
+                                colour_title={self.l10n.msg("config-colour-title", &args([("noun", noun.as_ref())]))} />
                         },
                         None,
                     )}
@@ -1101,7 +1101,7 @@ impl Component for Config {
         let controller_fields = self.controller(ctx).map(|(controller, held)| {
             let protocol = self.setting(
                 "config-protocol",
-                self.l10n.text("config-protocol-hint"),
+                self.l10n.text("config-protocol-hint").into(),
                 html! {
                     <ProtocolSelect
                         value={held.protocol}
@@ -1116,7 +1116,7 @@ impl Component for Config {
 
             let feedback_field = self.setting(
                 "config-feedback",
-                self.l10n.text("config-feedback-hint"),
+                self.l10n.text("config-feedback-hint").into(),
                 html! {
                     <Switch
                         on={feedback}
@@ -1131,7 +1131,7 @@ impl Component for Config {
 
             let advertise_field = self.setting(
                 "config-advertise",
-                self.l10n.text("config-advertise-hint"),
+                self.l10n.text("config-advertise-hint").into(),
                 html! {
                     <Switch
                         on={advertise}
@@ -1259,7 +1259,7 @@ impl Component for Config {
         .map(|track| {
             let audio_layout = self.setting(
                 "config-track-audio-layout",
-                self.l10n.text("config-track-audio-layout-hint"),
+                self.l10n.text("config-track-audio-layout-hint").into(),
                 html! {
                     <Select<api::TrackAudioLayout>
                         current={track.audio_layout}
@@ -1285,7 +1285,7 @@ impl Component for Config {
 
             let tap = self.setting(
                 "track-recording-source",
-                tap_hint,
+                tap_hint.into(),
                 html! { <TrackSource track_id={track.id} target_test="config-track-source" point_test="config-track-tap" /> },
                 ctx.link()
                     .callback(|()| Msg::SetTrackTap(Insertion::Unknown)),
@@ -1293,7 +1293,7 @@ impl Component for Config {
 
             let playback = self.setting(
                 "track-playback-destination",
-                self.l10n.text("track-playback-hint"),
+                self.l10n.text("track-playback-hint").into(),
                 html! { <TrackPlayback track_id={track.id} target_test="config-track-feed" point_test="config-track-feed-point" /> },
                 ctx.link().callback(|()| Msg::ResetTrackPlayback),
             );
@@ -1362,7 +1362,7 @@ impl Component for Config {
 
             self.setting(
                 "config-track-capture",
-                self.l10n.text("config-track-capture-hint"),
+                self.l10n.text("config-track-capture-hint").into(),
                 html! { <row class="choice-track">{for api::TrackCapture::ALL.map(toggle)}</row> },
                 ctx.link()
                     .callback(|()| Msg::SetTrackCapture(api::TrackCapture::Both)),
@@ -1418,7 +1418,7 @@ impl Component for Config {
 
             self.setting(
                 "config-desktop",
-                self.l10n.text("config-desktop-hint"),
+                self.l10n.text("config-desktop-hint").into(),
                 html! {
                     <Toggle
                         active={desktop}
@@ -1446,7 +1446,7 @@ impl Component for Config {
                 .callback(move |_: MouseEvent| Msg::SetDevice(!device));
 
             let hint = if publishes_devices {
-                self.l10n.text("config-device-hint")
+                self.l10n.text("config-device-hint").into()
             } else {
                 let backend = backend
                     .map(|kind| self.l10n.text(kind.title()).to_string())
@@ -1491,7 +1491,7 @@ impl Component for Config {
         let width_field = self.width(ctx).map(|width| {
             self.setting(
                 "config-width",
-                self.l10n.text("config-width-hint"),
+                self.l10n.text("config-width-hint").into(),
                 html! {
                     <NumberField<u32>
                         number={
@@ -1522,7 +1522,7 @@ impl Component for Config {
 
                 self.setting(
                     "config-layout-source",
-                    self.l10n.text("config-layout-source-hint"),
+                    self.l10n.text("config-layout-source-hint").into(),
                     html! {
                         <Select<Option<api::StripTemplateId>>
                             current={layout.template()}
@@ -1866,7 +1866,7 @@ impl Config {
         // says. Taking the row's own words rather than a noun of its own is
         // what keeps the two from drifting apart.
         let tooltip = match (self.imports(ctx), ctx.props().remove.as_ref()) {
-            (true, _) => self.l10n.text("config-file-import-remove-hint"),
+            (true, _) => self.l10n.text("config-file-import-remove-hint").into(),
             (false, Some(remove)) => remove.tooltip.clone(),
             (false, None) => return None,
         };
@@ -1875,7 +1875,7 @@ impl Config {
             test: "config-file",
             icon: "document",
             tooltip,
-            label: Some(self.l10n.text("config-file")),
+            label: Some(self.l10n.text("config-file").into()),
             opens: true,
             node_ref: self.file_anchor(ctx),
             onpress: ctx.link().callback(|_: MouseEvent| Msg::FileMenu(true)),
@@ -1971,7 +1971,7 @@ impl Config {
             RelatedItem {
                 test,
                 icon: WindowKind::Routing(filter).icon(),
-                tooltip: self.l10n.msg(hint, &args([("noun", noun.as_str())])).into(),
+                tooltip: self.l10n.msg(hint, &args([("noun", noun.as_ref())])).into(),
                 onpress: Callback::from(move |_: MouseEvent| {
                     open_windows.show(WindowKind::Routing(filter));
                 }),
@@ -1986,7 +1986,7 @@ impl Config {
             let opens = self.l10n.text(opens);
 
             self.l10n
-                .msg("config-related-raw-hint", &args([("noun", opens.as_str())]))
+                .msg("config-related-raw-hint", &args([("noun", opens.as_ref())]))
                 .into()
         };
 
@@ -2060,7 +2060,7 @@ impl Config {
                     .l10n
                     .msg(
                         "config-related-edit-hint",
-                        &args([("noun", opens.as_str())]),
+                        &args([("noun", opens.as_ref())]),
                     )
                     .into(),
                 onpress: Callback::from(move |_: MouseEvent| open_windows.edit(target)),
@@ -2079,7 +2079,7 @@ impl Config {
                     .l10n
                     .msg(
                         "config-related-rules-hint",
-                        &args([("noun", noun.as_str())]),
+                        &args([("noun", noun.as_ref())]),
                     )
                     .into(),
                 onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
@@ -2321,7 +2321,7 @@ impl Config {
                     RelatedItem {
                         test: "config-related-mappings",
                         icon: window.icon(),
-                        tooltip: self.l10n.text("config-related-mappings-hint"),
+                        tooltip: self.l10n.text("config-related-mappings-hint").into(),
                         onpress: Callback::from(move |_: MouseEvent| open_windows.show(window)),
                         ..Default::default()
                     }
@@ -2347,7 +2347,7 @@ impl Config {
                     let mut heard_on = raw(
                         api::RawTarget::Port { id: port },
                         "config-related-raw-port",
-                        self.l10n.text("config-related-raw-port-hint"),
+                        self.l10n.text("config-related-raw-port-hint").into(),
                     );
 
                     heard_on.icon = "queue-list";
@@ -2575,8 +2575,9 @@ impl Config {
             Err(error) => {
                 self.errors
                     .emit(Error::new(Message::Importing, format!("{error:?}")));
-                ctx.link()
-                    .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
+                ctx.link().send_message(Msg::ImportFailed(
+                    self.l10n.text("err-import-failed").into(),
+                ));
                 return;
             }
         };
@@ -2589,8 +2590,9 @@ impl Config {
         if let Err(error) = request.open_with_async("POST", &url, true) {
             self.errors
                 .emit(Error::new(Message::Importing, format!("{error:?}")));
-            ctx.link()
-                .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
+            ctx.link().send_message(Msg::ImportFailed(
+                self.l10n.text("err-import-failed").into(),
+            ));
             return;
         }
 
@@ -2603,7 +2605,7 @@ impl Config {
             if !(200..300).contains(&watching.status().unwrap_or(0)) {
                 let reason = import_message(watching.status().unwrap_or(0));
                 errors.emit(Error::bare(reason));
-                link.send_message(Msg::ImportFailed(l10n.text(reason.key())));
+                link.send_message(Msg::ImportFailed(l10n.text(reason.key()).into()));
             } else {
                 link.send_message(Msg::ImportSucceeded);
             }
@@ -2616,8 +2618,9 @@ impl Config {
         if let Err(error) = request.send_with_opt_blob(Some(file)) {
             self.errors
                 .emit(Error::new(Message::Importing, format!("{error:?}")));
-            ctx.link()
-                .send_message(Msg::ImportFailed(self.l10n.text("err-import-failed")));
+            ctx.link().send_message(Msg::ImportFailed(
+                self.l10n.text("err-import-failed").into(),
+            ));
         }
     }
 }
@@ -2865,7 +2868,7 @@ impl Config {
 
 /// A balance slider spanning the supported range, with a readout that resets to
 /// the centre when clicked.
-fn balance_control(l10n: &L10n, knob: i32, on_change: Callback<i32>) -> Html {
+fn balance_control(l10n: &Phrases, knob: i32, on_change: Callback<i32>) -> Html {
     let oninput = on_change.reform(|e: InputEvent| {
         let input: HtmlInputElement = e.target_unchecked_into();
         str::parse::<i32>(&input.value()).unwrap_or(0)
@@ -2900,7 +2903,7 @@ fn balance_control(l10n: &L10n, knob: i32, on_change: Callback<i32>) -> Html {
 /// A trim slider spanning the supported range, with a readout that resets to
 /// unity when clicked. Serves an input port's trim and an output port's gain
 /// alike, which is why the caller names the row it is in.
-fn trim_control(l10n: &L10n, trim: f32, test: &'static str, on_change: Callback<i32>) -> Html {
+fn trim_control(l10n: &Phrases, trim: f32, test: &'static str, on_change: Callback<i32>) -> Html {
     let oninput = on_change.reform(|e: InputEvent| {
         let input: HtmlInputElement = e.target_unchecked_into();
         str::parse::<i32>(&input.value()).unwrap_or(0)
@@ -2954,7 +2957,7 @@ pub(crate) fn menu_tap_glyph(insertion: Insertion) -> Html {
 /// The tap points `all` names, each drawn with its own glyph. `Insertion` names
 /// itself with a message key, so the word comes from `l10n` here.
 pub(crate) fn insertion_choices(
-    l10n: &L10n,
+    l10n: &Phrases,
     all: impl IntoIterator<Item = Insertion>,
 ) -> Vec<Choice<Insertion>> {
     all.into_iter()

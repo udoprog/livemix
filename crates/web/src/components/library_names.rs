@@ -6,7 +6,7 @@
 use wasm_bindgen::JsValue;
 use yew::AttrValue;
 
-use crate::l10n::{FluentValue, L10n, args};
+use crate::l10n::{Phrases, Value, args};
 
 /// Why `name` cannot be a recording's name, or `None` when it can.
 pub(crate) fn name_refusal(name: &str) -> Option<api::LibraryRefusal> {
@@ -39,7 +39,7 @@ pub(crate) fn sibling_folder(folder: &str, name: &str) -> String {
 }
 
 /// A refusal in the words somebody mixing reads.
-pub(crate) fn library_refusal(l10n: &L10n, refusal: api::LibraryRefusal) -> AttrValue {
+pub(crate) fn library_refusal(l10n: &Phrases, refusal: api::LibraryRefusal) -> AttrValue {
     l10n.text(match refusal {
         api::LibraryRefusal::Empty => "library-refusal-empty",
         api::LibraryRefusal::Reserved => "library-refusal-reserved",
@@ -52,6 +52,7 @@ pub(crate) fn library_refusal(l10n: &L10n, refusal: api::LibraryRefusal) -> Attr
         api::LibraryRefusal::ReadOnly => "library-refusal-read-only",
         api::LibraryRefusal::Failed => "library-refusal-failed",
     })
+    .into()
 }
 
 /// The taps an older recording's file name ends with, as it spelled them.
@@ -93,7 +94,7 @@ impl Clock {
 /// An empty `name` reads as the file's own name without its folder or ending,
 /// which is what the desk lists as the name: a sync of the recording may carry
 /// no name where the listing carried one.
-pub(crate) fn recording_name(l10n: &L10n, recording: &api::LibraryRecording) -> String {
+pub(crate) fn recording_name(l10n: &Phrases, recording: &api::LibraryRecording) -> String {
     named(
         l10n,
         recording.recording_id,
@@ -104,7 +105,7 @@ pub(crate) fn recording_name(l10n: &L10n, recording: &api::LibraryRecording) -> 
 }
 
 /// [`recording_name`] for a recording as the desk last synced it.
-pub(crate) fn synced_recording_name(l10n: &L10n, recording: &crate::state::Recording) -> String {
+pub(crate) fn synced_recording_name(l10n: &Phrases, recording: &crate::state::Recording) -> String {
     named(
         l10n,
         recording.id,
@@ -114,7 +115,7 @@ pub(crate) fn synced_recording_name(l10n: &L10n, recording: &crate::state::Recor
     )
 }
 
-fn named(l10n: &L10n, id: api::RecordingId, file: &str, name: &str, started: u64) -> String {
+fn named(l10n: &Phrases, id: api::RecordingId, file: &str, name: &str, started: u64) -> String {
     let name = if name.is_empty() {
         file_stem(file)
     } else {
@@ -143,7 +144,7 @@ pub(crate) fn file_stem(file: &str) -> &str {
 /// [`recording_name`] for the file `name` of recording `id`, started at
 /// `started` on the reader's clock.
 pub(crate) fn reading(
-    l10n: &L10n,
+    l10n: &Phrases,
     name: &str,
     id: api::RecordingId,
     started: Option<Clock>,
@@ -158,7 +159,7 @@ pub(crate) fn reading(
 
     let when = l10n.msg(
         "library-recording-when",
-        &args::<_, FluentValue<'_>>([
+        &args::<Value<'_>>([
             ("month", started.month.into()),
             ("day", started.day.into()),
             (
@@ -198,7 +199,7 @@ mod tests {
         Clock, folder_name_refusal, folder_refusal, name_refusal, reading, recording_name,
         sibling_folder,
     };
-    use crate::l10n::{L10n, Locale};
+    use crate::l10n::Locale;
 
     /// **Only an empty name or a control character is refused**, and a `/`
     /// in one folder's own name; everything a file name could not hold is
@@ -247,7 +248,7 @@ mod tests {
     /// and one somebody renamed keeps its name.
     #[test]
     fn an_unnamed_recording_reads_as_its_strip_and_start() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = crate::l10n::phrases(Locale::EN_US);
         let id = api::RecordingId::new(7);
         let stem = format!("20260921T052646-{id}");
 
@@ -290,7 +291,7 @@ mod tests {
     /// the folder it is filed in or the file's ending.
     #[test]
     fn an_unset_name_reads_as_the_file_without_folder_or_ending() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = crate::l10n::phrases(Locale::EN_US);
 
         let recording = |file: &str, name: &str| api::LibraryRecording {
             recording_id: api::RecordingId::new(7),

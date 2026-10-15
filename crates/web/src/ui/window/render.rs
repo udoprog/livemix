@@ -51,11 +51,13 @@ impl WindowManager {
                 } else {
                     "arrows-pointing-out"
                 },
-                self.l10n.text(if ui.maximized {
-                    "window-restore"
-                } else {
-                    "window-maximize"
-                }),
+                self.l10n
+                    .text(if ui.maximized {
+                        "window-restore"
+                    } else {
+                        "window-maximize"
+                    })
+                    .into(),
                 |aim| Msg::ToggleMaximize(aim.id),
             )
         });
@@ -67,11 +69,13 @@ impl WindowManager {
             } else {
                 "arrow-down-left"
             },
-            self.l10n.text(if ui.floating {
-                "window-dock"
-            } else {
-                "window-float"
-            }),
+            self.l10n
+                .text(if ui.floating {
+                    "window-dock"
+                } else {
+                    "window-float"
+                })
+                .into(),
             |aim| Msg::ToggleFloat(aim.id),
         );
 
@@ -79,7 +83,7 @@ impl WindowManager {
             row(
                 "window-menu-restore",
                 "arrow-uturn-left",
-                self.l10n.text("window-restore-layout"),
+                self.l10n.text("window-restore-layout").into(),
                 |aim| Msg::RestoreLayout(aim.id),
             )
         });
@@ -88,7 +92,7 @@ impl WindowManager {
             row(
                 "window-menu-close-others",
                 "x-mark",
-                self.l10n.text("window-close-others"),
+                self.l10n.text("window-close-others").into(),
                 |aim| Msg::CloseOthers(aim.id),
             )
         });
@@ -96,7 +100,7 @@ impl WindowManager {
         let close = row(
             "window-menu-close",
             "x-mark",
-            self.l10n.text("window-close"),
+            self.l10n.text("window-close").into(),
             |aim| Msg::Close(aim.kind),
         );
 
@@ -652,7 +656,7 @@ impl WindowManager {
 
         if let WindowKind::Session = id {
             let Some(name) = self.session_aim().and_then(|id| self.session_name(id)) else {
-                return self.l10n.text("window-session");
+                return self.l10n.text("window-session").into();
             };
 
             return AttrValue::from(
@@ -673,7 +677,7 @@ impl WindowManager {
                 Some(gone) if self.config_aim().is_none() => {
                     super::removed(&self.l10n, gone.noun())
                 }
-                _ => self.l10n.text("window-config"),
+                _ => self.l10n.text("window-config").into(),
             };
         };
 
@@ -729,7 +733,7 @@ impl WindowManager {
         let session = sessions.get(&session_id)?;
 
         if session.name.is_empty() {
-            return Some(self.l10n.text("session-unnamed"));
+            return Some(self.l10n.text("session-unnamed").into());
         }
 
         Some(AttrValue::from(session.name.clone()))
@@ -751,7 +755,7 @@ impl WindowManager {
             | ConfigTarget::Node(..) => return None,
         };
 
-        Some(self.l10n.text(noun))
+        Some(self.l10n.text(noun).into())
     }
 
     /// Whether the edit window's remove button must refuse a track: one with a
@@ -774,7 +778,7 @@ impl WindowManager {
         RelatedItem {
             test: "show-inspector",
             icon: WindowKind::Inspector.icon(),
-            tooltip: self.l10n.text("window-inspector-open"),
+            tooltip: self.l10n.text("window-inspector-open").into(),
             onpress: ctx
                 .link()
                 .callback(|_: MouseEvent| Msg::Press(WindowKind::Inspector, Press::Show)),
@@ -792,7 +796,7 @@ impl WindowManager {
         RelatedItem {
             test: "clear-filter",
             icon: "backspace",
-            tooltip: self.l10n.text("window-clear-filter"),
+            tooltip: self.l10n.text("window-clear-filter").into(),
             onpress: ctx
                 .link()
                 .callback(move |_: MouseEvent| Msg::Retarget(id, whole)),
@@ -845,7 +849,7 @@ impl WindowManager {
             test: "config-remove",
             icon: "trash",
             tooltip: if recording {
-                self.l10n.text("tracks-remove-track-recording")
+                self.l10n.text("tracks-remove-track-recording").into()
             } else {
                 AttrValue::from(
                     self.l10n

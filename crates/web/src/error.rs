@@ -219,7 +219,7 @@ pub(crate) enum Message {
 impl Message {
     /// The Fluent key for this message. The `#[display(...)]` strings above stay
     /// as the English source and the logging/`Debug` text; this is what the UI
-    /// renders through [`crate::l10n::L10n`].
+    /// renders through [`crate::l10n::Phrases`].
     pub(crate) fn key(&self) -> &'static str {
         match self {
             Message::WebSocketError => "err-websocket",
@@ -562,6 +562,12 @@ impl From<String> for Source {
 impl From<&str> for Source {
     fn from(detail: &str) -> Self {
         Source::Detail(Detail(detail.to_owned()))
+    }
+}
+
+impl From<std::rc::Rc<str>> for Source {
+    fn from(detail: std::rc::Rc<str>) -> Self {
+        Source::Detail(Detail(detail.to_string()))
     }
 }
 

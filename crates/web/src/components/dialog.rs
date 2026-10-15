@@ -2,7 +2,7 @@ use web_sys::HtmlElement;
 use yew::prelude::*;
 
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 use crate::ui::PortalHost;
 
 #[derive(Properties, PartialEq)]
@@ -33,7 +33,7 @@ pub(crate) struct Props {
 /// around it closes it, and the panel takes the keyboard as it opens.
 #[function_component]
 pub(crate) fn Dialog(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     let portal = use_ctx::<PortalHost>();
     let overlay = use_node_ref();
 

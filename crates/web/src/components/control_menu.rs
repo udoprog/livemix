@@ -10,7 +10,7 @@ use crate::components::{
     controllers, midi_mappings, named,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::ui::{ContextMenu, MenuItem, OpenWindows, WindowKind, copy};
 
 /// What the menu is aimed at, and where the pointer was when it was asked for.
@@ -46,7 +46,7 @@ pub(crate) enum Msg {
     ClearMapping(api::MidiBindingId),
     ArmClear(Option<api::MidiBindingId>),
     SetView(SurfaceView),
-    SetL10n(L10n),
+    SetL10n(Phrases),
 }
 
 pub(crate) struct ControlMenu {
@@ -56,8 +56,8 @@ pub(crate) struct ControlMenu {
     _windows_handle: Option<ContextHandle<OpenWindows>>,
     global: crate::Global,
     _global_handle: Option<ContextHandle<crate::Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     aim: Option<Aim>,
     open: std::rc::Rc<std::cell::Cell<bool>>,
     listener: Option<Closure<dyn FnMut(MouseEvent)>>,
@@ -80,7 +80,7 @@ impl Component for ControlMenu {
         let (global, _global_handle) =
             link_ctx::<Self, crate::Global>(link, link.callback(|_| Msg::Ignore));
 
-        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
+        let (l10n, _l10n_handle) = link_ctx::<Self, Phrases>(link, link.callback(Msg::SetL10n));
 
         Self {
             view,

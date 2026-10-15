@@ -1,7 +1,7 @@
 use yew::prelude::*;
 
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -18,7 +18,7 @@ pub(crate) struct Props {
 /// What some audio is: how fast, how wide, and what its samples are.
 #[function_component]
 pub(crate) fn Format(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     html! {
         <div class={classes!("segmented", "format", props.track.then_some("format-track"))} data-test={props.test.clone()}>
@@ -42,7 +42,7 @@ pub(crate) struct MidiProps {
 /// MIDI timestamps share the graph clock, but messages are not audio samples.
 #[function_component]
 pub(crate) fn MidiFormat(props: &MidiProps) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
     html! {
         <div class={classes!("segmented", "format", props.track.then_some("format-track"))} data-test={props.test.clone()}>
             {cell(&l10n, "format-timestamp-rate", rate(&l10n, props.rate))}
@@ -51,7 +51,7 @@ pub(crate) fn MidiFormat(props: &MidiProps) -> Html {
     }
 }
 
-fn rate(l10n: &L10n, rate: u32) -> String {
+fn rate(l10n: &Phrases, rate: u32) -> String {
     if rate == 0 {
         "-".to_string()
     } else {
@@ -62,7 +62,7 @@ fn rate(l10n: &L10n, rate: u32) -> String {
     }
 }
 
-fn cell(l10n: &L10n, label: &str, value: String) -> Html {
+fn cell(l10n: &Phrases, label: &str, value: String) -> Html {
     field(l10n, label, value, None)
 }
 
@@ -70,7 +70,7 @@ fn cell(l10n: &L10n, label: &str, value: String) -> Html {
 /// Anything else that says what something *is* wears the same face, so a person
 /// meets one shape rather than one per place that had to say it. `title` is for
 /// a value that has more to say than fits beside its label.
-pub(crate) fn field(l10n: &L10n, label: &str, value: String, title: Option<AttrValue>) -> Html {
+pub(crate) fn field(l10n: &Phrases, label: &str, value: String, title: Option<AttrValue>) -> Html {
     html! {
         <readout class="format-field" {title}>
             <span class="form-hint">{l10n.text(label)}</span>

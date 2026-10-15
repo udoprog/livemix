@@ -18,7 +18,7 @@ use crate::components::{
     Toggle, ValueField, channel_side, form, plugin_curve, plugin_plot, row_with,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::param::{STEPS, format_value, from_slider, label_of, parse_setting, to_slider};
 use crate::state::Plugin;
 use crate::state::{Change, Listener};
@@ -74,7 +74,7 @@ struct Listeners {
 
 pub(crate) enum Msg {
     Changed,
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetSamples(GlobalSamples),
     SetParam(PluginId, &'static ParamDesc, Setting),
     SetKeyTap(PluginId, Insertion),
@@ -118,8 +118,8 @@ pub(crate) struct Plugins {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
     _plugins: Listener<Change<ChainHost>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     samples: GlobalSamples,
     _samples_handle: Option<ContextHandle<GlobalSamples>>,
     selected: PluginId,
@@ -489,7 +489,7 @@ impl Plugins {
             RelatedItem {
                 test: "plugin-related-routes",
                 icon: routing.icon(),
-                tooltip: self.l10n.text("window-routing-open"),
+                tooltip: self.l10n.text("window-routing-open").into(),
                 onpress: {
                     let windows = windows.clone();
                     Callback::from(move |_: MouseEvent| windows.show(routing))
@@ -499,7 +499,7 @@ impl Plugins {
             RelatedItem {
                 test: "plugin-related-raw",
                 icon: raw.icon(),
-                tooltip: self.l10n.text("window-raw-open"),
+                tooltip: self.l10n.text("window-raw-open").into(),
                 onpress: Callback::from(move |_: MouseEvent| windows.show(raw)),
                 ..Default::default()
             },
@@ -1143,7 +1143,10 @@ impl Plugins {
 
         let (name, style) = match ports.get(&key.port) {
             Some(port) => (AttrValue::from(port.name.clone()), port.style),
-            None => (self.l10n.text("fx-out-tap-missing"), Style::default()),
+            None => (
+                self.l10n.text("fx-out-tap-missing").into(),
+                Style::default(),
+            ),
         };
 
         let link = ctx.link();
@@ -1240,7 +1243,7 @@ impl Plugins {
 
         let current_label = current.map(|(source, output)| {
             chain.iter().find(|other| other.id == source).map_or_else(
-                || self.l10n.text("fx-key-plugin-gone"),
+                || self.l10n.text("fx-key-plugin-gone").into(),
                 |other| match output {
                     Some(output) => output_label(other, output),
                     None => other.tag(&self.l10n),
@@ -1311,8 +1314,12 @@ impl Plugins {
                         .map(|bus| (AttrValue::from(bus.name.clone()), bus.style)),
                 };
 
-                let (name, style) = named
-                    .unwrap_or_else(|| (self.l10n.text("fx-out-tap-missing"), Style::default()));
+                let (name, style) = named.unwrap_or_else(|| {
+                    (
+                        self.l10n.text("fx-out-tap-missing").into(),
+                        Style::default(),
+                    )
+                });
 
                 html! {
                     <button
@@ -1691,7 +1698,7 @@ impl Plugins {
 #[cfg(test)]
 mod tests {
     use super::{Section, selected_band_for_delete};
-    use crate::l10n::{L10n, Locale, args};
+    use crate::l10n::{Locale, args};
     use crate::param::label_of;
 
     /// **A parameter tooltip names the parameter the way its own label does**,
@@ -1699,7 +1706,7 @@ mod tests {
     /// rather than being built in code.
     #[test]
     fn param_tooltips_name_the_parameter_by_its_displayed_label() {
-        let l10n = L10n::new(Locale::EN_US);
+        let l10n = crate::l10n::phrases(Locale::EN_US);
         let name = label_of("eq.band[0].freq");
         assert_eq!(name, "Eq band 0 freq");
 

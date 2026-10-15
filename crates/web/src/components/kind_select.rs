@@ -3,7 +3,7 @@ use yew::prelude::*;
 
 use crate::components::{Choice, Select};
 use crate::ctx::use_ctx;
-use crate::l10n::L10n;
+use crate::l10n::Phrases;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -17,7 +17,7 @@ pub(crate) struct Props {
 /// choice in the application is.
 #[function_component]
 pub(crate) fn KindSelect(props: &Props) -> Html {
-    let l10n = use_ctx::<L10n>();
+    let l10n = use_ctx::<Phrases>();
 
     let current = match props.value {
         Kind::Unknown => Kind::Mono,

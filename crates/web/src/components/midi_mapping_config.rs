@@ -10,7 +10,7 @@ use crate::components::{
     form, mcu, midi_mappings, named,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Change, Listener};
 use crate::ui::{ContextMenu, Help, MenuRow, OpenWindows, Ticker, WindowKind, copy};
 
@@ -100,7 +100,7 @@ pub(crate) enum Msg {
     ArmClear(bool),
     Clear,
     SetGlobal(Global),
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetOpenWindows(OpenWindows),
     FileMenu(bool),
 }
@@ -119,8 +119,8 @@ pub(crate) struct Props {
 pub(crate) struct MidiMappingConfig {
     global: Global,
     _global_handle: Option<ContextHandle<Global>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _configs: Listener<Change<api::ConfigKey>>,
@@ -147,7 +147,7 @@ impl Component for MidiMappingConfig {
         let (global, _global_handle) =
             link_ctx::<Self, Global>(link, link.callback(Msg::SetGlobal));
 
-        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
+        let (l10n, _l10n_handle) = link_ctx::<Self, Phrases>(link, link.callback(Msg::SetL10n));
 
         let (open_windows, _open_windows_handle) =
             link_ctx::<Self, OpenWindows>(link, link.callback(Msg::SetOpenWindows));
@@ -542,7 +542,7 @@ impl MidiMappingConfig {
         let strips = (0..mcu.kind.count())
             .map(|strip| {
                 let label = match strip == api::McuControl::MASTER {
-                    true => self.l10n.text("midi-mcu-master-strip"),
+                    true => self.l10n.text("midi-mcu-master-strip").into(),
                     false => AttrValue::from((strip + 1).to_string()),
                 };
 
@@ -827,8 +827,8 @@ impl MidiMappingConfig {
         RelatedItem {
             test: "midi-config-file",
             icon: "document",
-            tooltip: self.l10n.text("midi-config-file-hint"),
-            label: Some(self.l10n.text("midi-config-file")),
+            tooltip: self.l10n.text("midi-config-file-hint").into(),
+            label: Some(self.l10n.text("midi-config-file").into()),
             opens: true,
             node_ref: self.file_anchor.clone(),
             onpress: ctx.link().callback(|_: MouseEvent| Msg::FileMenu(true)),
@@ -900,7 +900,7 @@ pub(crate) fn control_name(
     global: &Global,
     address: ControlAddress,
     reading: &crate::components::control::Reading,
-    l10n: &L10n,
+    l10n: &Phrases,
 ) -> AttrValue {
     let named = named(address, reading, l10n);
 

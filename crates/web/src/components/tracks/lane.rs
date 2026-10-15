@@ -498,10 +498,10 @@ impl Tracks {
         }
 
         if player_feed_past_tap(&self.global, track) {
-            return (self.l10n.text("tracks-arm-deaf"), true);
+            return (self.l10n.text("tracks-arm-deaf").into(), true);
         }
 
-        (self.l10n.text("tracks-arm"), false)
+        (self.l10n.text("tracks-arm").into(), false)
     }
 
     pub(super) fn lane_remove_prompt(&self, ctx: &Context<Self>) -> Html {

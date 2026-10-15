@@ -19,7 +19,7 @@ use crate::components::{
     Select, Toggle, channel_side, chip, graph, midi_devices, nodes,
 };
 use crate::ctx::link_ctx;
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::{Change, GraphLink, Listener};
 use crate::ui::{Help, OpenWindows, RulesFilter, WindowKind, direction_icon, graph_end_name};
 
@@ -47,7 +47,7 @@ impl RuleTarget {
 }
 
 pub(crate) enum Msg {
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetOpenWindows(OpenWindows),
     Filter(RuleTarget),
     ClearFilter,
@@ -87,8 +87,8 @@ pub(crate) struct Rules {
     _global_handle: Option<ContextHandle<Global>>,
     _ports: Listener<Change<PortId>>,
     _graph: Listener<()>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     open_windows: OpenWindows,
     _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     drafts: BTreeMap<RuleId, String>,
@@ -603,7 +603,7 @@ impl Rules {
         };
 
         if device.width == 0 {
-            return notice("rule-dormant", self.l10n.text("rules-dormant"));
+            return notice("rule-dormant", self.l10n.text("rules-dormant").into());
         }
 
         let Some(rule) = self
@@ -1105,7 +1105,7 @@ impl Rules {
                     },
                     &args([("count", count)]),
                 )),
-                None => self.l10n.text("rules-detail-invalid"),
+                None => self.l10n.text("rules-detail-invalid").into(),
             };
             let title = match (device, count) {
                 (Some(_), Some(count)) => AttrValue::from(self.l10n.msg(

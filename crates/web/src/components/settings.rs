@@ -30,7 +30,7 @@ use crate::components::{
     Toggle, form, include_current,
 };
 
-use crate::l10n::{L10n, args};
+use crate::l10n::{Phrases, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;
 use crate::theme::{Theme, ThemeConfig};
@@ -140,7 +140,7 @@ const STANDING_WIDTH: f64 = 15.0 * 16.0;
 
 pub(crate) enum Msg {
     Changed,
-    SetL10n(L10n),
+    SetL10n(Phrases),
     SetOpenWindows(OpenWindows),
     SetMixView(MixView),
     SetTheme(Theme),
@@ -254,8 +254,8 @@ pub(crate) struct Settings {
     _ports: Listener<crate::state::Change<api::PortId>>,
     _graph: Listener<()>,
     _config: Listener<crate::state::Change<api::ConfigKey>>,
-    l10n: L10n,
-    _l10n_handle: Option<ContextHandle<L10n>>,
+    l10n: Phrases,
+    _l10n_handle: Option<ContextHandle<Phrases>>,
     windows: OpenWindows,
     _windows_handle: Option<ContextHandle<OpenWindows>>,
     view: MixView,
@@ -1090,8 +1090,8 @@ impl Settings {
         RelatedItem {
             test: "settings-file",
             icon: "document",
-            tooltip: self.l10n.text("settings-file-hint"),
-            label: Some(self.l10n.text("settings-file")),
+            tooltip: self.l10n.text("settings-file-hint").into(),
+            label: Some(self.l10n.text("settings-file").into()),
             opens: true,
             node_ref: self.file_anchor.clone(),
             onpress: ctx.link().callback(|_: MouseEvent| Msg::FileMenu(true)),
@@ -1184,7 +1184,7 @@ impl Settings {
         vec![RelatedItem {
             test: "settings-related-raw",
             icon: window.icon(),
-            tooltip: self.l10n.text("window-raw-open"),
+            tooltip: self.l10n.text("window-raw-open").into(),
             onpress: Callback::from(move |_: MouseEvent| windows.show(window)),
             ..Default::default()
         }]
@@ -1277,8 +1277,8 @@ impl Settings {
     /// One word from the running backend's vocabulary.
     fn word(&self, key: &str, shared: bool) -> AttrValue {
         match shared {
-            true => self.l10n.text(key),
-            false => self.l10n.text(&format!("{key}-device")),
+            true => self.l10n.text(key).into(),
+            false => self.l10n.text(&format!("{key}-device")).into(),
         }
     }
 
@@ -1439,7 +1439,7 @@ impl Settings {
                     frames(&self.l10n, clock.quantum, clock.rate))}
                 {self.reading("clock-rate", hz(&self.l10n, clock.rate))}
                 {self.reading("clock-format", clock.format.clone().map_or_else(
-                    || self.l10n.text("clock-unknown"),
+                    || self.l10n.text("clock-unknown").into(),
                     AttrValue::from,
                 ))}
 
@@ -1447,11 +1447,11 @@ impl Settings {
                     <>
                         {self.reading("clock-forced", match clock.forced_quantum {
                             Some(quantum) => frames(&self.l10n, Some(quantum), clock.rate),
-                            None => self.l10n.text("clock-not-forced"),
+                            None => self.l10n.text("clock-not-forced").into(),
                         })}
                         {self.reading("clock-forced-rate", match clock.forced_rate {
                             Some(rate) => hz(&self.l10n, Some(rate)),
-                            None => self.l10n.text("clock-not-forced"),
+                            None => self.l10n.text("clock-not-forced").into(),
                         })}
                         {self.reading("clock-default-quantum",
                             frames(&self.l10n, clock.default_quantum, clock.rate))}
@@ -1483,7 +1483,7 @@ impl Settings {
                 self.l10n
                     .msg("clock-frames", &args([("frames", quantum.to_string())])),
             ),
-            None => self.l10n.text("clock-auto"),
+            None => self.l10n.text("clock-auto").into(),
         };
 
         let wanted = config.quantum;
@@ -2141,7 +2141,7 @@ impl Settings {
     /// except for the one that is not a count.
     fn depth_label(&self, depth: u32) -> AttrValue {
         match depth {
-            0 => self.l10n.text("peers-jitter-none"),
+            0 => self.l10n.text("peers-jitter-none").into(),
             depth => AttrValue::from(depth.to_string()),
         }
     }
@@ -2376,18 +2376,18 @@ impl Settings {
     /// What pressing apply will do to this page, said before it is pressed.
     fn follow_hint(&self, ctx: &Context<Self>, stored: &Option<api::Bind>) -> AttrValue {
         let Some(bind) = stored else {
-            return self.l10n.text("server-follow-command-line");
+            return self.l10n.text("server-follow-command-line").into();
         };
 
         if bind.is_random() {
-            return self.l10n.text("server-follow-random");
+            return self.l10n.text("server-follow-random").into();
         }
 
         match self.restart_origin(ctx) {
             Some(origin) => {
                 AttrValue::from(self.l10n.msg("server-follow", &args([("url", origin)])))
             }
-            None => self.l10n.text("server-follow-random"),
+            None => self.l10n.text("server-follow-random").into(),
         }
     }
 
@@ -2827,7 +2827,7 @@ impl Settings {
     /// row of a block set into it: what the graph reports and what livemix asks
     /// of it are the same shape, so they line up in the same two columns.
     fn reading(&self, label: &str, value: impl Into<AttrValue>) -> Html {
-        self.named_reading(self.l10n.text(label), value)
+        self.named_reading(self.l10n.text(label).into(), value)
     }
 
     /// [`Self::reading`] with the label already resolved, for a row whose name
@@ -2936,7 +2936,7 @@ impl Settings {
                 "clock-wanted-hint",
                 &args([("frames", wanted.to_string()), ("ms", ms)]),
             )),
-            None => self.l10n.text("clock-wanted-hint-no-rate"),
+            None => self.l10n.text("clock-wanted-hint-no-rate").into(),
         }
     }
 
@@ -3288,19 +3288,19 @@ impl Settings {
                 self.l10n
                     .msg("clock-frames", &args([("frames", period.to_string())])),
             ),
-            None => self.l10n.text("clock-device-desk"),
+            None => self.l10n.text("clock-device-desk").into(),
         };
 
         let readings = html! {
             <>
                 {self.reading("clock-device-running", match chosen.running {
                     Some(period) => frames(&self.l10n, Some(period), rate),
-                    None => self.l10n.text("clock-device-closed"),
+                    None => self.l10n.text("clock-device-closed").into(),
                 })}
 
                 {self.reading("clock-device-buffer", match chosen.buffer {
                     Some(buffer) => frames(&self.l10n, Some(buffer), rate),
-                    None => self.l10n.text("clock-device-closed"),
+                    None => self.l10n.text("clock-device-closed").into(),
                 })}
 
                 {self.reading("clock-device-rate", hz(&self.l10n, rate))}
@@ -3309,7 +3309,7 @@ impl Settings {
                         "clock-device-channels-value",
                         &args([("channels", channels.to_string())]),
                     )),
-                    None => self.l10n.text("clock-unknown"),
+                    None => self.l10n.text("clock-unknown").into(),
                 })}
                 {self.reading("clock-device-default",
                     frames(&self.l10n, reports.map(|p| p.default), rate))}
@@ -3323,7 +3323,7 @@ impl Settings {
                             ("step", periods.fundamental.to_string()),
                         ]),
                     )),
-                    None => self.l10n.text("clock-unknown"),
+                    None => self.l10n.text("clock-unknown").into(),
                 })}
             </>
         };
