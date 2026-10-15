@@ -6,12 +6,11 @@ publish = false
 [features]
 sqll = ["dep:sqll"]
 rand = ["dep:rand"]
-yew = ["dep:yew", "dep:implicit-clone"]
+yew = ["dep:yew", "dep:implicit-clone", "koine/yew023"]
 
 [dependencies]
-iso639 = { path = "../iso639" }
 midi = { path = "../midi" }
-iso3166 = { path = "../iso3166" }
+koine = { version = "0.1", default-features = false, features = ["language", "country", "locale"] }
 # `storage` for the cache: the timing history is written to the database as one
 # blob, and storage is the format to do that in: compact, and positional rather
 # than self-describing, which is right for something only this build reads back.

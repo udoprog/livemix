@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
@@ -15,14 +15,7 @@ mod vendor;
 const FLAGS_DIR: &str = "crates/web/flags";
 const ICONS_DIR: &str = "crates/web/icons";
 
-const ISO639_TAB: &str = "crates/iso639/data/iso-639-3.tab";
-const ISO639_TO_3166: &str = "crates/iso639/data/to-3166.csv";
-const ISO3166_CSV: &str = "crates/iso3166/data/all.csv";
-const LOCALES_JSON: &str = "crates/locales/data/locales.json";
-
-const ISO639_GENERATED: &str = "crates/iso639/src/generated.rs";
-const ISO3166_GENERATED: &str = "crates/iso3166/src/generated.rs";
-const LOCALES_GENERATED: &str = "crates/locales/src/generated.rs";
+const FLAGS_RS: &str = "crates/api/src/flags.rs";
 
 const TAPS_DIR: &str = "crates/web/taps";
 
@@ -51,25 +44,18 @@ const GNOME_ICON_DIR: &str = "crates/livemix/assets/gnome-extension/icons";
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
-    #[arg(long)]
-    mapping_path: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
 enum Command {
     Scss,
-    Iso639,
-    Iso3166,
-    Locales,
+    /// Rewrite `api`'s list of the vendored flags.
+    Flags,
     /// Redraw livemix's own icon: the tray, the favicon and the desktop entry.
     Icons,
-    DownloadLanguages,
-    DownloadCountries,
-    DownloadLocales,
     /// Refresh the vendored SVG sets from the revisions `vendor.rs` pins, and
     /// rewrite the attribution manifest beside their licences.
     DownloadIcons,
-    DownloadAll,
     /// Report every class the markup writes that no rule, generated name or
     /// allowance accounts for.
     CheckClasses,
@@ -87,27 +73,14 @@ fn main() -> Result<()> {
 
     match &cli.command {
         None => {
-            generate_iso639(&root, cli.mapping_path.as_deref())?;
-            generate_iso3166(&root)?;
-            generate_locales(&root)?;
+            generate_flags(&root)?;
             generate_scss(&root)?;
             generate_icons(&root)?;
         }
         Some(Command::Scss) => generate_scss(&root)?,
-        Some(Command::Iso639) => generate_iso639(&root, cli.mapping_path.as_deref())?,
-        Some(Command::Iso3166) => generate_iso3166(&root)?,
-        Some(Command::Locales) => generate_locales(&root)?,
+        Some(Command::Flags) => generate_flags(&root)?,
         Some(Command::Icons) => generate_icons(&root)?,
-        Some(Command::DownloadLanguages) => download_languages(&root)?,
-        Some(Command::DownloadCountries) => download_countries(&root)?,
-        Some(Command::DownloadLocales) => download_locales(&root)?,
         Some(Command::DownloadIcons) => download_icons(&root)?,
-        Some(Command::DownloadAll) => {
-            download_languages(&root)?;
-            download_countries(&root)?;
-            download_locales(&root)?;
-            download_icons(&root)?;
-        }
         Some(Command::CheckClasses) => check_classes(&root)?,
         Some(Command::CheckL10n) => check_l10n(&root)?,
         Some(Command::CheckTestIds) => check_test_ids(&root)?,
@@ -208,51 +181,9 @@ fn generate_scss(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn generate_iso639(root: &Path, mapping_path: Option<&Path>) -> Result<()> {
+fn generate_flags(root: &Path) -> Result<()> {
     let flags_dir = vendored(root, FLAGS_DIR)?;
-
-    let tab = read_input(root, ISO639_TAB)?;
-    let to_3166 = read_input(root, ISO639_TO_3166)?;
-
-    let (iso639_generated, mapping) = generate::iso639_module(&tab, &to_3166, &flags_dir)?;
-
-    write_rust_file(&root.join(ISO639_GENERATED), &iso639_generated)?;
-
-    if let Some(path) = mapping_path {
-        let mut o = csv::Writer::from_writer(File::create(path)?);
-
-        for m in mapping {
-            o.serialize(m)?;
-        }
-    }
-
-    Ok(())
-}
-
-fn generate_iso3166(root: &Path) -> Result<()> {
-    let flags_dir = vendored(root, FLAGS_DIR)?;
-
-    let csv = read_input(root, ISO3166_CSV)?;
-    write_rust_file(
-        &root.join(ISO3166_GENERATED),
-        &generate::iso3166_module(&csv, &flags_dir)?,
-    )?;
-    Ok(())
-}
-
-fn generate_locales(root: &Path) -> Result<()> {
-    let tab = read_input(root, ISO639_TAB)?;
-    let csv = read_input(root, ISO3166_CSV)?;
-    let json = read_input(root, LOCALES_JSON)?;
-
-    let valid_languages = generate::language_ids(&tab)?;
-    let valid_countries = generate::country_codes(&csv)?;
-
-    write_rust_file(
-        &root.join(LOCALES_GENERATED),
-        &generate::locales_module(&json, &valid_languages, &valid_countries)?,
-    )?;
-    Ok(())
+    write_rust_file(&root.join(FLAGS_RS), &generate::flags_module(&flags_dir)?)
 }
 
 /// Redraw livemix's icon everywhere it is used. The frontend references the
@@ -532,30 +463,10 @@ fn check_l10n(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn download_languages(root: &Path) -> Result<()> {
-    write_file(&root.join(ISO639_TAB), &generate::download_table()?)
-}
-
-fn download_countries(root: &Path) -> Result<()> {
-    write_file(&root.join(ISO3166_CSV), &generate::download_countries()?)
-}
-
-fn download_locales(root: &Path) -> Result<()> {
-    write_file(&root.join(LOCALES_JSON), &generate::download_locales()?)
-}
-
 /// Refresh the vendored SVGs. The heroicons set is taken whole; the flags are
-/// taken per defined language, which is why this reads the ISO 639 mapping
-/// before it fetches anything.
+/// taken per language koine maps to a country.
 fn download_icons(root: &Path) -> Result<()> {
-    let to_3166 = read_input(root, ISO639_TO_3166)?;
-    let flags = generate::flag_codes(&to_3166, vendor::FALLBACK_FLAG)?;
-    vendor::sync(root, &flags)
-}
-
-fn read_input(root: &Path, relative: &str) -> Result<String> {
-    let path = root.join(relative);
-    fs::read_to_string(&path).with_context(|| anyhow!("Reading {}", path.display()))
+    vendor::sync(root, &generate::flag_codes(vendor::FALLBACK_FLAG))
 }
 
 /// Whether anything under `inputs` has moved since `outputs` were written.

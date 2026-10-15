@@ -28,7 +28,7 @@ enum Take {
     /// only symptom.
     Whole,
     /// Only the flags the defined languages resolve to. The set is derived from
-    /// the ISO 639 → ISO 3166 mapping rather than listed here. A country named
+    /// koine's language-to-country mapping rather than listed here. A country named
     /// only by a regional locale is not part of this set unless the mapping
     /// also names it.
     Named,
