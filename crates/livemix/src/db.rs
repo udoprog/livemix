@@ -1,6 +1,5 @@
 //! Persistence for the mixer configuration.
 
-#![allow(clippy::redundant_field_names)]
 #![allow(clippy::type_complexity)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
