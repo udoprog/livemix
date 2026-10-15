@@ -37,7 +37,7 @@ browser = { path = "../browser" }
 realtime = { path = "../realtime" }
 blocking = { path = "../blocking" }
 buildinfo = { path = "../buildinfo" }
-sqll = { version = "0.14.6", features = ["bundled", "pool"] }
+sqll = { version = "0.14.7", features = ["bundled", "pool"] }
 
 anyhow = "1.0.98"
 tracing = "0.1.41"

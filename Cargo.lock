@@ -3130,9 +3130,9 @@ dependencies = [
 
 [[package]]
 name = "sqll"
-version = "0.14.6"
+version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc24ab5a5ec3acfba8e0fd3ecb996458af51928ef9783f0915d77511c1d35a07"
+checksum = "45178f5f72ae0c297f488b0ae9db41bc279999316feb57ec2ee0e45719b07536"
 dependencies = [
  "sqll-macros",
  "sqll-sys",
@@ -3141,9 +3141,9 @@ dependencies = [
 
 [[package]]
 name = "sqll-macros"
-version = "0.14.6"
+version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8bfff60a6f591b755eabed8dabb3da3d3f387862e0c3c6f557dd5b117bb3815"
+checksum = "84916dc5a8bb007794fb17aa9b4e03c23dd0259e0bc07711de20ae6715a0ce00"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3152,9 +3152,9 @@ dependencies = [
 
 [[package]]
 name = "sqll-sys"
-version = "0.14.6+sqlite3.54.0"
+version = "0.14.7+sqlite3.54.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7ee6d74e02af9ada977cf75abef92508ba201f6e1cfaaab1bc891ed12c5a575"
+checksum = "fa188caeacf2a3bb743f017f8089849efb093d8df4a4072d4dd752b93b828724"
 dependencies = [
  "cc",
  "pkg-config",
