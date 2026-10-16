@@ -24,7 +24,13 @@ macro_rules! properties {
 }
 
 properties! {
+    APPLICATION_ICON_NAME = "application.icon-name";
+    APPLICATION_ID = "application.id";
     APPLICATION_NAME = "application.name";
+    APPLICATION_PROCESS_BINARY = "application.process.binary";
+    APPLICATION_PROCESS_HOST = "application.process.host";
+    APPLICATION_PROCESS_ID = "application.process.id";
+    APPLICATION_PROCESS_USER = "application.process.user";
     AUDIO_CHANNEL = "audio.channel";
     AUDIO_CHANNELS = "audio.channels";
     AUDIO_POSITION = "audio.position";

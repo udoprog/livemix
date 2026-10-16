@@ -51,6 +51,9 @@ mod interfaces;
 #[cfg(feature = "std")]
 pub use self::interfaces::{Interface, interfaces};
 
+#[cfg(feature = "std")]
+pub mod identity;
+
 // An apartment is a property of a thread, and more than one part of livemix
 // reaches for COM on a thread of its own.
 #[cfg(windows)]

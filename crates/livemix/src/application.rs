@@ -838,7 +838,7 @@ where
         let without_audio = self.without_audio;
         let internal_audio = self.internal_audio;
 
-        let icon = crate::install::installed_icon();
+        let identity = crate::audio::Identity::resolve();
 
         let mut restarts = AudioRestart::new();
         let mut restart = pin!(Fuse::<time::Sleep>::empty());
@@ -848,7 +848,7 @@ where
             let audio_notify = audio_notify.clone();
             let audio_client = audio_client.clone();
             let engine = engine.clone();
-            let icon = icon.clone();
+            let identity = identity.clone();
 
             move |kind: api::AudioBackendKind| -> Result<(
                 oneshot::Receiver<realtime::Thread>,
@@ -866,7 +866,7 @@ where
                         let audio_notify = audio_notify.clone();
                         let audio_client = audio_client.clone();
                         let engine = engine.clone();
-                        let icon = icon.clone();
+                        let identity = identity.clone();
 
                         move || {
                             let _ = started.send(realtime::Thread::current());
@@ -878,7 +878,7 @@ where
                                     &audio_notify,
                                     &audio_client,
                                     engine,
-                                    icon,
+                                    identity,
                                     unlinked,
                                 )?;
 

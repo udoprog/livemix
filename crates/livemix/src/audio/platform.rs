@@ -34,6 +34,8 @@
 //!
 //! `icon` is the theme name a device publishes, resolved by the caller because it
 //! is a question for the file system and this is the thread that must not ask one.
+//! A backend that names its owner to the stack in more detail takes the whole
+//! [`Identity`], resolved there for the same reason.
 //!
 //! Not a backend's to decide: what a cycle does, what a fader means, what the
 //! plugins are, where a track records to.
@@ -108,6 +110,38 @@ pub(crate) fn statuses() -> Vec<AudioBackendStatus> {
         .collect()
 }
 
+/// Who livemix is, as an audio stack is told it: the icon a device names and
+/// the process, user and host that own it. Resolved off the audio thread.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "only PipeWire names its process")
+)]
+pub(crate) struct Identity {
+    pub(crate) icon: Option<String>,
+    pub(crate) binary: Option<String>,
+    pub(crate) user: Option<String>,
+    pub(crate) host: Option<String>,
+}
+
+impl Identity {
+    /// Ask the file system and the user database. Not for the audio thread.
+    pub(crate) fn resolve() -> Self {
+        let binary = std::env::current_exe().ok().and_then(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_owned)
+        });
+
+        Self {
+            icon: crate::install::installed_icon(),
+            binary,
+            user: system::identity::user_name(),
+            host: system::identity::host_name(),
+        }
+    }
+}
+
 /// Whichever backend was chosen, behind one type.
 pub(crate) enum AudioBackend<'a> {
     Null(null::AudioBackend<'a>),
@@ -125,7 +159,7 @@ impl<'a> AudioBackend<'a> {
         notify: &'a Wake,
         client: &'a SharedClient,
         engine: Arc<crate::network::Engine>,
-        icon: Option<String>,
+        identity: Identity,
         unlinked: bool,
     ) -> Result<Self> {
         let kind = kind.unwrap_or_else(preferred);
@@ -148,17 +182,23 @@ impl<'a> AudioBackend<'a> {
         }
 
         Ok(match kind {
-            AudioBackendKind::Null => {
-                Self::Null(null::AudioBackend::new(shutdown, notify, client, icon)?)
-            }
+            AudioBackendKind::Null => Self::Null(null::AudioBackend::new(
+                shutdown,
+                notify,
+                client,
+                identity.icon,
+            )?),
             #[cfg(unix)]
             AudioBackendKind::PipeWire => Self::PipeWire(pipewire::AudioBackend::new(
-                shutdown, notify, client, engine, icon, unlinked,
+                shutdown, notify, client, engine, identity, unlinked,
             )?),
             #[cfg(windows)]
-            AudioBackendKind::Wasapi => {
-                Self::Wasapi(windows::AudioBackend::new(shutdown, notify, client, icon)?)
-            }
+            AudioBackendKind::Wasapi => Self::Wasapi(windows::AudioBackend::new(
+                shutdown,
+                notify,
+                client,
+                identity.icon,
+            )?),
             #[allow(unreachable_patterns, reason = "one arm per target, not per kind")]
             kind => anyhow::bail!("this build has no {kind} audio backend"),
         })

@@ -115,6 +115,8 @@ pub(super) fn device_props(
         (LIVEMIX_PORT, port.to_string()),
     ];
 
+    props.extend(super::application_properties(icon));
+
     if let Some(icon) = icon {
         props.push((prop::DEVICE_ICON_NAME.as_str(), icon.to_owned()));
     }
@@ -1058,12 +1060,38 @@ mod tests {
                 installed,
             )
             .into_iter()
-            .find(|(key, _)| *key == prop::DEVICE_ICON_NAME.as_str())
+            .filter(|(key, _)| {
+                *key == prop::DEVICE_ICON_NAME.as_str()
+                    || *key == prop::APPLICATION_ICON_NAME.as_str()
+            })
             .map(|(_, value)| value)
+            .collect::<Vec<_>>()
         };
 
-        assert_eq!(icon(Some("livemix")).as_deref(), Some("livemix"));
-        assert_eq!(icon(None), None);
+        assert_eq!(icon(Some("livemix")), ["livemix", "livemix"]);
+        assert!(icon(None).is_empty());
+    }
+
+    /// Every node livemix creates says it is livemix's, beside its own name.
+    #[test]
+    fn a_device_names_its_owning_application() {
+        let props = device_props(
+            ApiPortId::new(1),
+            Direction::Input,
+            "desktop",
+            Kind::Stereo,
+            None,
+        );
+
+        let get = |name: &str| {
+            props
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.as_str())
+        };
+
+        assert_eq!(get("application.name"), Some("livemix"));
+        assert_eq!(get("application.id"), Some("livemix"));
     }
 
     /// **A device says nothing about who schedules it.**

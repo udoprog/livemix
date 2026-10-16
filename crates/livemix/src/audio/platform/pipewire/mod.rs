@@ -25,7 +25,7 @@ use protocol::Connection;
 use protocol::{Properties, id, object, prop};
 use system::{Interest, Poll, PollEvent, RecvBuf, Token};
 
-use crate::audio::control;
+use crate::audio::{Identity, control};
 use crate::mixer::{PROCESS_ARENA_BYTES, Processor};
 use crate::shared::Health;
 use crate::{SharedClient, Wake};
@@ -49,6 +49,49 @@ const POLL_SWEEPS: usize = 4;
 /// has been switched on. See `AudioBackend::run`.
 const SCHEDULE_REPORT: Duration = Duration::from_secs(1);
 
+/// The name and identifier livemix owns its client and nodes under.
+const APPLICATION: &str = "livemix";
+
+/// The properties of livemix's client object, which libpipewire would fill in
+/// for a client linked against it.
+fn client_properties(identity: &Identity) -> Properties {
+    let mut properties = Properties::new();
+
+    for (key, value) in application_properties(identity.icon.as_deref()) {
+        properties.insert(key, value);
+    }
+
+    properties.insert(prop::APPLICATION_PROCESS_ID, std::process::id().to_string());
+
+    let process = [
+        (prop::APPLICATION_PROCESS_BINARY, &identity.binary),
+        (prop::APPLICATION_PROCESS_USER, &identity.user),
+        (prop::APPLICATION_PROCESS_HOST, &identity.host),
+    ];
+
+    for (key, value) in process {
+        if let Some(value) = value {
+            properties.insert(key, value.as_str());
+        }
+    }
+
+    properties
+}
+
+/// The ownership every node livemix creates names, beside its own identity.
+pub(super) fn application_properties(icon: Option<&str>) -> Vec<(&'static str, String)> {
+    let mut properties = vec![
+        (prop::APPLICATION_NAME.as_str(), APPLICATION.to_owned()),
+        (prop::APPLICATION_ID.as_str(), APPLICATION.to_owned()),
+    ];
+
+    if let Some(icon) = icon {
+        properties.push((prop::APPLICATION_ICON_NAME.as_str(), icon.to_owned()));
+    }
+
+    properties
+}
+
 /// Properties for the aggregate graph node, which intentionally is not a Pulse device.
 ///
 /// Pulse treats a device class as a promise of device formats; strip nodes own
@@ -65,6 +108,9 @@ fn mixer_properties(icon: Option<&str>) -> Properties {
     // Keep it after disconnect too: releases, tails and meters still advance.
     // PipeWire supplies the driver; this node does not drive its own clock.
     properties.insert("node.always-process", "true");
+    for (key, value) in application_properties(icon) {
+        properties.insert(key, value);
+    }
     if let Some(icon) = icon {
         properties.insert(prop::DEVICE_ICON_NAME, icon);
     }
@@ -92,16 +138,15 @@ unsafe impl Send for AudioBackend<'_> {}
 
 impl<'a> AudioBackend<'a> {
     /// Construct a new audio backend.
-    /// The `icon` is the theme name a device publishes, or `None` where livemix
-    /// has not installed one. Resolved by the caller because the answer is a
-    /// question for the file system and this is the thread that must not ask
-    /// one; see `device_props`.
+    /// The `identity` is resolved by the caller because it asks the file system
+    /// and the user database, and this is the thread that must not; its icon is
+    /// `None` where livemix has not installed one, see `device_props`.
     pub(crate) fn new(
         shutdown: &'a Wake,
         notify: &'a Wake,
         client: &'a SharedClient,
         engine: Arc<crate::network::Engine>,
-        icon: Option<String>,
+        identity: Identity,
         unlinked: bool,
     ) -> Result<Self> {
         let poll = Poll::new()?;
@@ -109,10 +154,7 @@ impl<'a> AudioBackend<'a> {
         let c = Connection::open()?;
         c.set_nonblocking(true)?;
 
-        let mut properties = Properties::new();
-        properties.insert(prop::APPLICATION_NAME, "livemix");
-
-        let mut stream = Stream::new(c, properties)?;
+        let mut stream = Stream::new(c, client_properties(&identity))?;
 
         let shutdown_token = stream.token()?;
         poll.add(shutdown.as_raw_fd(), shutdown_token, Interest::READ)?;
@@ -123,7 +165,7 @@ impl<'a> AudioBackend<'a> {
         let events = [PollEvent::EMPTY; POLL_EVENTS];
         let recv = RecvBuf::new();
 
-        let mut bridge = Bridge::new(engine, icon);
+        let mut bridge = Bridge::new(engine, identity.icon);
         bridge.graph.unlinked = unlinked;
 
         Ok(AudioBackend {

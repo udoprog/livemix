@@ -85,7 +85,41 @@ fn the_mixer_requests_a_driver_even_without_native_links() {
         assert_eq!(properties.get("node.always-process"), Some("true"));
         assert_eq!(properties.get("node.driver"), None);
         assert_eq!(properties.get("device.icon-name"), icon);
+        assert_eq!(properties.get("application.name"), Some("livemix"));
+        assert_eq!(properties.get("application.id"), Some("livemix"));
+        assert_eq!(properties.get("application.icon-name"), icon);
     }
+}
+
+/// libpipewire fills these in for a client linked against it; livemix speaks
+/// the protocol itself, so `wpctl status` showed `(null)` until it sent them.
+#[test]
+fn the_client_names_its_process_user_and_host() {
+    let identity = crate::audio::Identity {
+        icon: Some("livemix".to_owned()),
+        binary: Some("livemix".to_owned()),
+        user: Some("mixer".to_owned()),
+        host: Some("desk".to_owned()),
+    };
+
+    let properties = super::client_properties(&identity);
+    let pid = std::process::id().to_string();
+
+    assert_eq!(properties.get("application.name"), Some("livemix"));
+    assert_eq!(properties.get("application.id"), Some("livemix"));
+    assert_eq!(properties.get("application.icon-name"), Some("livemix"));
+    assert_eq!(properties.get("application.process.id"), Some(pid.as_str()));
+    assert_eq!(
+        properties.get("application.process.binary"),
+        Some("livemix")
+    );
+    assert_eq!(properties.get("application.process.user"), Some("mixer"));
+    assert_eq!(properties.get("application.process.host"), Some("desk"));
+
+    let unknown = super::client_properties(&crate::audio::Identity::default());
+    assert_eq!(unknown.get("application.process.id"), Some(pid.as_str()));
+    assert_eq!(unknown.get("application.process.user"), None);
+    assert_eq!(unknown.get("application.icon-name"), None);
 }
 
 /// No native link, audio endpoint or sequencer supplies a clock here. This
@@ -116,7 +150,7 @@ fn a_virtual_instrument_moves_the_input_meter_without_native_links() -> Result<(
                     &notify,
                     &client,
                     Arc::new(crate::network::Engine::default()),
-                    None,
+                    crate::audio::Identity::default(),
                     false,
                 )?;
                 backend.run()
@@ -219,7 +253,7 @@ fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
                     &notify,
                     &client,
                     engine,
-                    None,
+                    crate::audio::Identity::default(),
                     false,
                 )?;
 
@@ -385,7 +419,7 @@ fn latency_probe() -> Result<()> {
                     &notify,
                     &client,
                     Arc::new(crate::network::Engine::default()),
-                    None,
+                    crate::audio::Identity::default(),
                     false,
                 )?;
                 backend.run()
