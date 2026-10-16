@@ -1,9 +1,8 @@
 //! The mixer as a set of PipeWire client nodes.
 //!
 //! A portless anchor named `livemix` keeps the desk scheduled with nothing
-//! linked; each virtual device is a node of its own; and each external node a
-//! rule records from or plays to gets a capture or playback stream of its own
-//! (see `streams`). No link joins two of them. They share one `node.group`, so
+//! linked; each virtual device is a node of its own; and each strip without
+//! one is a capture or playback stream of its own (see `streams`). No link joins two of them. They share one `node.group`, so
 //! they run under one driver, and `schedule` orders the mix within the cycle.
 
 mod bridge;
@@ -588,10 +587,17 @@ impl<'a> AudioBackend<'a> {
                 StreamEvent::GraphPortLatencyChanged(_) => {
                     self.bridge.latency_dirty = true;
                 }
+                StreamEvent::GraphPortRemoved(id) => {
+                    for object in self.bridge.note_graph_port_removed(id) {
+                        self.stream.destroy_graph_link(object)?;
+                    }
+
+                    self.bridge.graph.dirty = true;
+                    self.bridge.latency_dirty = true;
+                }
                 StreamEvent::GraphNodeAdded(_)
                 | StreamEvent::GraphNodeRemoved(_)
                 | StreamEvent::GraphPortAdded(_)
-                | StreamEvent::GraphPortRemoved(_)
                 | StreamEvent::GraphConnectionAdded(_)
                 | StreamEvent::GraphConnectionRemoved(_) => {
                     self.bridge.graph.dirty = true;

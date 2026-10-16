@@ -2,9 +2,9 @@
 //!
 //! A strip channel is a [`PortIndex`] of livemix's own and no port of any node.
 //! It is carried by every port that stands for it: the matching channel of its
-//! strip's virtual device, and one port on the capture or playback stream of
-//! each external node a rule wires it to. The mix reads the sum of an input's
-//! ports and writes the same block to every port of an output.
+//! strip's virtual device, or else a port on the strip's capture or playback
+//! stream. The mix reads the sum of an input's ports and writes the same block
+//! to every port of an output.
 
 use std::collections::{BTreeMap, HashMap};
 

@@ -830,7 +830,7 @@ const CLICK_EVERY: usize = 4800;
 
 /// **The desk stands in the graph as the node layout says**: a portless
 /// anchor, a virtual device per separate-device strip, and a capture or
-/// playback stream per external node a rule wires to, every one of them under
+/// playback stream per other strip, every one of them under
 /// one driver and none linked to another. **And it adds no latency**: a click
 /// played through a virtual sink and out to a device arrives in the same
 /// frame as the same click played to a device directly, and one quantum late
@@ -919,8 +919,8 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
         })?;
 
     let result = (|| -> Result<()> {
-        let capture = format!("livemix.in.{LAYOUT_MONITORED}");
-        let playback = format!("livemix.out.{LAYOUT_PLAYBACK}");
+        let capture = format!("livemix.in.{monitor}");
+        let playback = format!("livemix.out.{to_a}");
 
         let mut dump = Dump::default();
 
@@ -938,17 +938,16 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
             .collect::<Vec<_>>();
         names.sort();
 
-        anyhow::ensure!(
-            names
-                == [
-                    "livemix",
-                    "livemix.in.livemix-layout-probe-b",
-                    "livemix.out.livemix-layout-probe-a",
-                    "livemix.probe-app",
-                    "livemix.probe-desk",
-                ],
-            "{names:?}"
-        );
+        let mut expected = vec![
+            "livemix",
+            capture.as_str(),
+            playback.as_str(),
+            "livemix.probe-app",
+            "livemix.probe-desk",
+        ];
+        expected.sort();
+
+        anyhow::ensure!(names == expected, "{names:?}");
 
         let expect = |name: &str, key: &str, value: Option<&str>| -> Result<()> {
             let node = dump
@@ -981,6 +980,7 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
         expect("livemix", "media.class", None)?;
         expect("livemix", "node.always-process", Some("true"))?;
         expect(&capture, "media.class", Some("Stream/Input/Audio"))?;
+        expect(&capture, "media.name", Some("probe monitor"))?;
         expect(&capture, "stream.monitor", Some("true"))?;
         expect(&capture, "node.autoconnect", Some("false"))?;
         expect(&capture, "node.dont-move", Some("true"))?;

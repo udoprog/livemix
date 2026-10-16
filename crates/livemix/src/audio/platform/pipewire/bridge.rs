@@ -370,6 +370,7 @@ impl Bridge {
 
                     self.labels.remove(&port_id);
                     self.endpoints_dirty = true;
+                    self.graph.dirty = true;
 
                     if direction == Direction::Output
                         && self.begin_output_retirement(

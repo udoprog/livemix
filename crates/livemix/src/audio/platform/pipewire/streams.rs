@@ -1,31 +1,36 @@
-//! livemix's capture and playback streams: one node for each external node a
-//! rule records from or plays to.
+//! livemix's capture and playback streams: one node for each strip, standing
+//! for as long as the strip does, whether or not any rule links it.
 //!
-//! A stream is linked to exactly one external node, so whatever follows links
-//! upstream through livemix (WirePlumber's Bluetooth autoswitch, for one) finds
-//! one answer per node. It carries one port per strip channel wired to that
-//! node, and audio and MIDI go on separate streams, so each one has an honest
-//! media class. livemix links them itself: `node.autoconnect` is off, and
-//! `node.dont-move` keeps desktop mixers from offering to move them.
+//! An input strip is a capture stream and an output strip a playback stream,
+//! labelled with the strip's name and named after its id, so a rename moves
+//! the label and never the node. Audio and MIDI go on separate streams, so
+//! each one has an honest media class. A strip with a separate device carries
+//! its audio there instead, and has a stream only for its MIDI. livemix links
+//! them itself: `node.autoconnect` is off, and `node.dont-move` keeps desktop
+//! mixers from offering to move them.
+//!
+//! A strip recording from several nodes gives its stream several upstream
+//! peers, so whatever follows links upstream through livemix (WirePlumber's
+//! Bluetooth autoswitch, for one) finds only one of them.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, bail};
 use api::{PortId as ApiPortId, Signal};
 use client::events::ObjectKind;
-use client::{ClientNodeId, Direction, GlobalId, PortId, Stream};
+use client::{ClientNodeId, Direction, PortId, Stream};
 use protocol::{Properties, prop};
 
 use super::device::publish_node_format;
-use super::format::{add_port_params, channel_props, format_dsp};
+use super::format::{LIVEMIX_PORT, add_port_params, channel_props, format_dsp};
 use super::{Bridge, Common};
 
-/// Which stream a wire lands on: its direction, the external node at the far
-/// end, and whether it carries MIDI rather than audio.
+/// Which stream a strip channel is carried on: the strip's, in its direction,
+/// and its MIDI apart from its audio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct StreamKey {
     pub(super) direction: Direction,
-    pub(super) ext: GlobalId,
+    pub(super) strip: ApiPortId,
     pub(super) midi: bool,
 }
 
@@ -45,35 +50,16 @@ pub(super) struct StreamNode {
     pub(super) published: Option<super::stream_volume::Levels>,
 }
 
-/// What a stream is called after: the external node's label, the way a
-/// desktop would show it.
-fn label(ext: &api::GraphNode) -> String {
-    [
-        "node.description",
-        "node.nick",
-        "application.name",
-        "node.name",
-    ]
-    .into_iter()
-    .find_map(|key| ext.props.get(key).filter(|value| !value.is_empty()))
-    .map_or_else(|| ext.id.to_string(), str::to_owned)
-}
-
-/// The `node.name` a stream would like: `livemix.in.<node>` for a capture,
-/// `livemix.out.<node>` for a playback, with `.midi` after either for MIDI.
-pub(super) fn stream_base_name(key: StreamKey, ext: &api::GraphNode) -> String {
+/// The `node.name` of a strip's stream: `livemix.in.<strip>` for a capture,
+/// `livemix.out.<strip>` for a playback, with `.midi` after either for MIDI.
+/// Made from the strip's id, which survives renames and restarts.
+pub(super) fn stream_node_name(key: StreamKey) -> String {
     let side = match key.direction {
         Direction::Input => "in",
         Direction::Output => "out",
     };
 
-    let mut slug = super::device::slug(ext.name().unwrap_or_default());
-
-    if slug.is_empty() {
-        slug = ext.id.to_string();
-    }
-
-    let mut name = format!("livemix.{side}.{slug}");
+    let mut name = format!("livemix.{side}.{}", key.strip);
 
     if key.midi {
         name.push_str(".midi");
@@ -82,16 +68,21 @@ pub(super) fn stream_base_name(key: StreamKey, ext: &api::GraphNode) -> String {
     name
 }
 
-/// Everything a stream's node says about itself.
+/// Everything a stream's node says about itself. `label` is the strip's
+/// name; `monitor` says every node it records from is a sink's monitor.
 pub(super) fn stream_props(
     key: StreamKey,
     name: &str,
-    ext: &api::GraphNode,
+    label: &str,
     monitor: bool,
     positions: &[&str],
     common: &Common,
 ) -> Vec<(&'static str, String)> {
-    let label = label(ext);
+    let label = if label.is_empty() {
+        key.strip.to_string()
+    } else {
+        label.to_owned()
+    };
 
     let (class, kind) = match (key.direction, key.midi) {
         (Direction::Input, false) => ("Stream/Input/Audio", "Audio"),
@@ -111,16 +102,16 @@ pub(super) fn stream_props(
         (prop::NODE_DONT_MOVE.as_str(), "true".to_owned()),
         (prop::STATE_RESTORE_PROPS.as_str(), "false".to_owned()),
         (prop::STATE_RESTORE_TARGET.as_str(), "false".to_owned()),
+        (LIVEMIX_PORT, key.strip.to_string()),
     ];
 
     match key.direction {
         Direction::Input => {
             props.push((prop::NODE_ALWAYS_PROCESS.as_str(), "true".to_owned()));
 
-            if monitor {
-                props.push((prop::STREAM_MONITOR.as_str(), "true".to_owned()));
-                props.push((prop::NODE_PASSIVE.as_str(), "true".to_owned()));
-            }
+            let monitor = if monitor { "true" } else { "false" };
+            props.push((prop::STREAM_MONITOR.as_str(), monitor.to_owned()));
+            props.push((prop::NODE_PASSIVE.as_str(), monitor.to_owned()));
         }
         Direction::Output => props.extend(common.output_properties()),
     }
@@ -140,14 +131,9 @@ pub(super) fn stream_props(
 type Wanted = BTreeMap<PortId, Option<(ApiPortId, usize)>>;
 
 impl Bridge {
-    /// The stream a wire of `port`'s `channel` lands on, or `None` where it
-    /// lands on the strip's virtual device instead.
-    pub(super) fn stream_key(
-        &self,
-        port: ApiPortId,
-        channel: usize,
-        ext: GlobalId,
-    ) -> Option<StreamKey> {
+    /// The stream `port`'s `channel` is carried on, or `None` where it is
+    /// carried by the strip's virtual device instead.
+    pub(super) fn stream_key(&self, port: ApiPortId, channel: usize) -> Option<StreamKey> {
         let mapping = self.to_port.get(&port)?;
         let audio = channel < mapping.audio_channels;
 
@@ -157,54 +143,89 @@ impl Bridge {
 
         Some(StreamKey {
             direction: mapping.direction,
-            ext,
+            strip: port,
             midi: !audio,
         })
     }
 
-    /// Make the streams match what the rules wire to: a stream for every
-    /// external node wired, a port on it for every strip channel wired there,
-    /// and nothing more. A retiring output keeps its ports until it has
-    /// drained.
-    pub(super) fn reconcile_streams(&mut self, rate: u32, stream: &mut Stream) -> Result<()> {
+    /// **Every stream there should be, and its ports**: one per strip and
+    /// signal, carrying every channel of that signal, whatever the rules
+    /// wire. A retiring output keeps the ports it has until it has drained.
+    pub(super) fn wanted_streams(&self) -> BTreeMap<StreamKey, Wanted> {
         let mut wanted = BTreeMap::<StreamKey, Wanted>::new();
 
-        for (glid, wires) in self.wanted_wires() {
-            let Some(desired) = self.graph.desired.get(&glid) else {
-                continue;
-            };
-
-            let Some(mapping) = self.to_port.get(&desired.port) else {
-                continue;
-            };
-
-            for wire in wires {
-                let channel = wire.channel as usize;
-
-                let Some(key) = self.stream_key(desired.port, channel, wire.node) else {
-                    continue;
-                };
-
-                let Some(&id) = mapping.channels.get(channel) else {
+        for (&strip, mapping) in &self.to_port {
+            for (channel, &id) in mapping.channels.iter().enumerate() {
+                let Some(key) = self.stream_key(strip, channel) else {
                     continue;
                 };
 
                 wanted
                     .entry(key)
                     .or_default()
-                    .insert(id, Some((desired.port, channel)));
+                    .insert(id, Some((strip, channel)));
             }
         }
 
         for retirement in &self.retiring {
-            for id in &retirement.mapping.channels {
-                for (key, node) in &self.streams {
-                    if key.direction == Direction::Output && node.ports.contains_key(id) {
+            for (key, node) in &self.streams {
+                if key.strip != retirement.id || key.direction != Direction::Output {
+                    continue;
+                }
+
+                for id in node.ports.keys() {
+                    if retirement.mapping.channels.contains(id) {
                         wanted.entry(*key).or_default().entry(*id).or_insert(None);
                     }
                 }
             }
         }
+
+        wanted
+    }
+
+    /// The capture streams recording only from sinks' monitors: every port
+    /// the rules wire them to is a monitor port.
+    pub(super) fn monitor_streams(&self) -> BTreeSet<StreamKey> {
+        let mut monitor = BTreeMap::<StreamKey, bool>::new();
+
+        for (glid, wires) in self.wanted_wires() {
+            let Some(desired) = self.graph.desired.get(&glid) else {
+                continue;
+            };
+
+            for wire in wires {
+                let Some(key) = self.stream_key(desired.port, wire.channel as usize) else {
+                    continue;
+                };
+
+                if key.direction != Direction::Input {
+                    continue;
+                }
+
+                let is = self
+                    .graph
+                    .ports_seen
+                    .get(&api::GlobalId::new(wire.port.get()))
+                    .is_some_and(|port| {
+                        port.props.get(prop::PORT_MONITOR.as_str()) == Some("true")
+                    });
+
+                *monitor.entry(key).or_insert(true) &= is;
+            }
+        }
+
+        monitor
+            .into_iter()
+            .filter_map(|(key, all)| all.then_some(key))
+            .collect()
+    }
+
+    /// Make the streams match the strips: open one for every strip that has
+    /// none, close those whose strip has gone, and build each one's ports.
+    pub(super) fn reconcile_streams(&mut self, rate: u32, stream: &mut Stream) -> Result<()> {
+        let wanted = self.wanted_streams();
+        let monitor = self.monitor_streams();
 
         let gone = self
             .streams
@@ -218,47 +239,29 @@ impl Bridge {
         }
 
         for (key, ports) in wanted {
-            if !self.streams.contains_key(&key) && !self.open_stream(key, stream)? {
-                continue;
+            let monitor = monitor.contains(&key);
+
+            if !self.streams.contains_key(&key) {
+                self.open_stream(key, monitor, stream)?;
             }
 
-            self.sync_stream_ports(key, &ports, rate, stream)?;
+            self.sync_stream_ports(key, &ports, monitor, rate, stream)?;
         }
 
         Ok(())
     }
 
-    /// Stand a stream up for `key`, answering whether there is one now. There
-    /// is not while the external node is not in the graph as last seen.
-    fn open_stream(&mut self, key: StreamKey, stream: &mut Stream) -> Result<bool> {
-        let Some(ext) = self
-            .graph
-            .nodes_seen
-            .get(&api::GlobalId::new(key.ext.get()))
-        else {
-            return Ok(false);
-        };
-
-        let base = stream_base_name(key, ext);
-        let taken = self
-            .streams
-            .values()
-            .map(|node| node.name.as_str())
-            .collect::<HashSet<_>>();
-
-        let name = (1..)
-            .map(|n| match n {
-                1 => base.clone(),
-                n => format!("{base}-{n}"),
-            })
-            .find(|name| !taken.contains(name.as_str()))
-            .unwrap_or(base);
-
-        let monitor = self.is_monitor(key);
+    /// Stand a stream up for `key`.
+    fn open_stream(&mut self, key: StreamKey, monitor: bool, stream: &mut Stream) -> Result<()> {
+        let name = stream_node_name(key);
+        let label = self
+            .labels
+            .get(&key.strip)
+            .map_or("", |label| label.name.as_str());
 
         let mut properties = Properties::new();
 
-        for (k, value) in stream_props(key, &name, ext, monitor, &[], &self.common) {
+        for (k, value) in stream_props(key, &name, label, monitor, &[], &self.common) {
             properties.insert(k, &value);
         }
 
@@ -272,7 +275,7 @@ impl Bridge {
 
         self.streams.insert(
             key,
-            super::streams::StreamNode {
+            StreamNode {
                 node,
                 name,
                 ports: BTreeMap::new(),
@@ -284,27 +287,7 @@ impl Bridge {
 
         self.endpoints_dirty = true;
         self.graph.dirty = true;
-        Ok(true)
-    }
-
-    /// Whether a capture stream records a sink's monitor rather than a source:
-    /// every port of the external node it would record from says so.
-    fn is_monitor(&self, key: StreamKey) -> bool {
-        if key.direction != Direction::Input {
-            return false;
-        }
-
-        let ext = api::GlobalId::new(key.ext.get());
-
-        let mut ports = self
-            .graph
-            .ports_seen
-            .values()
-            .filter(|port| port.node == ext && port.direction == api::Direction::Output)
-            .peekable();
-
-        ports.peek().is_some()
-            && ports.all(|port| port.props.get(prop::PORT_MONITOR.as_str()) == Some("true"))
+        Ok(())
     }
 
     /// Take a stream back out of the graph, and the links on it with it.
@@ -345,6 +328,7 @@ impl Bridge {
 
             stream.node_updated(node.node);
             self.endpoints_dirty = true;
+            self.graph.dirty = true;
         }
 
         Ok(())
@@ -356,6 +340,7 @@ impl Bridge {
         &mut self,
         key: StreamKey,
         wanted: &Wanted,
+        monitor: bool,
         rate: u32,
         stream: &mut Stream,
     ) -> Result<()> {
@@ -364,12 +349,7 @@ impl Bridge {
         } else {
             Signal::Audio
         };
-        let monitor = self.is_monitor(key);
-        let ext = self
-            .graph
-            .nodes_seen
-            .get(&api::GlobalId::new(key.ext.get()))
-            .cloned();
+        let label = self.labels.get(&key.strip).map(|label| label.name.clone());
 
         let named = wanted
             .iter()
@@ -435,8 +415,8 @@ impl Bridge {
             }
         }
 
-        if let Some(ext) = &ext {
-            let props = stream_props(key, &node.name, ext, monitor, &positions, &self.common);
+        if let Some(label) = &label {
+            let props = stream_props(key, &node.name, label, monitor, &positions, &self.common);
             let client_node = stream.node_mut(node_id)?;
 
             for (k, value) in props {
@@ -474,17 +454,8 @@ impl Bridge {
 
 #[cfg(test)]
 mod tests {
+    use super::super::bridge::{Label, PortMapping};
     use super::*;
-
-    fn ext(name: &str, props: &[(&str, &str)]) -> api::GraphNode {
-        api::GraphNode {
-            id: api::GlobalId::new(42),
-            props: [("node.name", name)]
-                .into_iter()
-                .chain(props.iter().copied())
-                .collect(),
-        }
-    }
 
     fn get<'a>(props: &'a [(&'static str, String)], key: &str) -> Option<&'a str> {
         props
@@ -493,43 +464,49 @@ mod tests {
             .map(|(_, v)| v.as_str())
     }
 
+    const STRIP: ApiPortId = ApiPortId::new(0x1234);
+
     const CAPTURE: StreamKey = StreamKey {
         direction: Direction::Input,
-        ext: GlobalId::new(42),
+        strip: STRIP,
         midi: false,
     };
 
     const PLAYBACK: StreamKey = StreamKey {
         direction: Direction::Output,
-        ext: GlobalId::new(42),
+        strip: STRIP,
         midi: false,
     };
 
-    /// **A stream is named for the node at its far end**, in the direction
-    /// it carries, and MIDI apart from audio.
+    /// **A stream is named after its strip's id**, so renaming the strip
+    /// moves only its label, and MIDI goes apart from audio.
     #[test]
-    fn a_stream_is_named_for_the_node_it_carries() {
-        let headphones = ext("bluez_input.AC:BF:71:00:00:00", &[]);
+    fn a_stream_is_named_for_its_strip() {
+        assert_eq!(stream_node_name(CAPTURE), format!("livemix.in.{STRIP}"));
+        assert_eq!(stream_node_name(PLAYBACK), format!("livemix.out.{STRIP}"));
+        assert_eq!(
+            stream_node_name(StreamKey {
+                midi: true,
+                ..CAPTURE
+            }),
+            format!("livemix.in.{STRIP}.midi")
+        );
 
+        let common = Common::new(None);
+        let name = stream_node_name(CAPTURE);
+        let before = stream_props(CAPTURE, &name, "Guitar", false, &["MONO"], &common);
+        let after = stream_props(CAPTURE, &name, "Bass", false, &["MONO"], &common);
+
+        assert_eq!(get(&before, "node.name"), get(&after, "node.name"));
+        assert_eq!(get(&before, "node.description"), Some("Guitar"));
+        assert_eq!(get(&after, "node.description"), Some("Bass"));
+        assert_eq!(get(&after, "media.name"), Some("Bass"));
+
+        let unnamed = stream_props(CAPTURE, &name, "", false, &["MONO"], &common);
         assert_eq!(
-            stream_base_name(CAPTURE, &headphones),
-            "livemix.in.bluez-input-ac-bf-71-00-00-00"
+            get(&unnamed, "node.description"),
+            Some(STRIP.to_string().as_str())
         );
-        assert_eq!(
-            stream_base_name(PLAYBACK, &headphones),
-            "livemix.out.bluez-input-ac-bf-71-00-00-00"
-        );
-        assert_eq!(
-            stream_base_name(
-                StreamKey {
-                    midi: true,
-                    ..CAPTURE
-                },
-                &ext("Midi-Bridge", &[])
-            ),
-            "livemix.in.midi-bridge.midi"
-        );
-        assert_eq!(stream_base_name(CAPTURE, &ext("***", &[])), "livemix.in.42");
     }
 
     /// **A capture is a recording stream of livemix's**, which is what
@@ -539,22 +516,18 @@ mod tests {
     #[test]
     fn a_stream_says_what_it_is_and_who_links_it() {
         let common = Common::new(Some("livemix".to_owned()));
-        let mic = ext(
-            "alsa_input.usb-mic",
-            &[("node.description", "USB Microphone")],
-        );
 
         let capture = stream_props(
             CAPTURE,
-            "livemix.in.alsa-input-usb-mic",
-            &mic,
+            "livemix.in.x",
+            "Microphone",
             false,
             &["FL", "FR"],
             &common,
         );
 
         assert_eq!(get(&capture, "media.class"), Some("Stream/Input/Audio"));
-        assert_eq!(get(&capture, "media.name"), Some("USB Microphone"));
+        assert_eq!(get(&capture, "media.name"), Some("Microphone"));
         assert_eq!(get(&capture, "node.autoconnect"), Some("false"));
         assert_eq!(get(&capture, "node.dont-move"), Some("true"));
         assert_eq!(get(&capture, "node.always-process"), Some("true"));
@@ -563,7 +536,7 @@ mod tests {
         assert_eq!(get(&capture, "audio.channels"), Some("2"));
         assert_eq!(get(&capture, "audio.position"), Some("FL,FR"));
         assert_eq!(get(&capture, "node.trigger"), None);
-        assert_eq!(get(&capture, "stream.monitor"), None);
+        assert_eq!(get(&capture, "stream.monitor"), Some("false"));
         assert_eq!(get(&capture, "application.name"), Some("livemix"));
         assert_eq!(get(&capture, "application.icon-name"), Some("livemix"));
         assert_eq!(
@@ -571,7 +544,7 @@ mod tests {
             get(&capture, "node.group")
         );
 
-        let playback = stream_props(PLAYBACK, "livemix.out.x", &mic, false, &["MONO"], &common);
+        let playback = stream_props(PLAYBACK, "livemix.out.x", "Mic", false, &["MONO"], &common);
 
         assert_eq!(get(&playback, "media.class"), Some("Stream/Output/Audio"));
         assert_eq!(get(&playback, "node.trigger"), Some("true"));
@@ -584,7 +557,7 @@ mod tests {
         let late = stream_props(
             PLAYBACK,
             "livemix.out.x",
-            &mic,
+            "Mic",
             false,
             &["MONO"],
             &async_common,
@@ -595,7 +568,7 @@ mod tests {
         let capture = stream_props(
             CAPTURE,
             "livemix.in.x",
-            &mic,
+            "Mic",
             false,
             &["MONO"],
             &async_common,
@@ -621,7 +594,7 @@ mod tests {
         let props = stream_props(
             CAPTURE,
             "livemix.in.speakers",
-            &ext("speakers", &[]),
+            "Speakers",
             true,
             &["FL", "FR"],
             &Common::new(None),
@@ -639,8 +612,8 @@ mod tests {
                 midi: true,
                 ..CAPTURE
             },
-            "livemix.in.bridge.midi",
-            &ext("Midi-Bridge", &[]),
+            "livemix.in.x.midi",
+            "Keys",
             false,
             &[],
             &Common::new(None),
@@ -648,5 +621,72 @@ mod tests {
 
         assert_eq!(get(&props, "media.class"), Some("Stream/Input/Midi"));
         assert_eq!(get(&props, "audio.channels"), None);
+    }
+
+    fn strip(bridge: &mut Bridge, id: ApiPortId, direction: Direction, audio: u32, midi: bool) {
+        let first = bridge.to_port.len() as u32 * 10;
+
+        bridge.to_port.insert(
+            id,
+            PortMapping {
+                direction,
+                channels: (first..first + audio + u32::from(midi))
+                    .map(PortId::new)
+                    .collect(),
+                audio_channels: audio as usize,
+                device: None,
+                slot: 0,
+            },
+        );
+
+        bridge.labels.insert(
+            id,
+            Label {
+                name: "strip".to_owned(),
+                channel: api::Channel::default(),
+                kind: api::Kind::Stereo,
+                control: crate::shared::AtomicState::shared(crate::shared::State::default()),
+            },
+        );
+    }
+
+    /// **Every strip has its stream whether or not a rule links it**, with a
+    /// port for each of its channels; a strip with MIDI has a MIDI stream
+    /// beside it, and a separate device carries the audio instead.
+    #[test]
+    fn every_strip_has_a_stream_without_any_rule() {
+        let mut bridge = Bridge::new(std::sync::Arc::default(), None);
+
+        let (mic, out, keys) = (ApiPortId::new(1), ApiPortId::new(2), ApiPortId::new(3));
+        strip(&mut bridge, mic, Direction::Input, 2, false);
+        strip(&mut bridge, out, Direction::Output, 1, false);
+        strip(&mut bridge, keys, Direction::Input, 2, true);
+
+        assert!(bridge.graph.desired.is_empty());
+
+        let wanted = bridge.wanted_streams();
+        let keys_of = |strip| {
+            wanted
+                .iter()
+                .filter(|(key, _)| key.strip == strip)
+                .map(|(key, ports)| (key.direction, key.midi, ports.len()))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(keys_of(mic), [(Direction::Input, false, 2)]);
+        assert_eq!(keys_of(out), [(Direction::Output, false, 1)]);
+        assert_eq!(
+            keys_of(keys),
+            [(Direction::Input, false, 2), (Direction::Input, true, 1)]
+        );
+
+        if let Some(mapping) = bridge.to_port.get_mut(&mic) {
+            mapping.device = Some(0);
+        }
+
+        assert!(
+            bridge.wanted_streams().keys().all(|key| key.strip != mic),
+            "a separate device is the strip's node"
+        );
     }
 }

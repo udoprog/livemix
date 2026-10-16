@@ -18,13 +18,16 @@ These connections are saved as matching rules, so they can return when a
 device is reconnected or an application restarts.
 See [Port matching](port-matching) to inspect or edit them.
 
-For each device or application livemix records from, it shows up in the
-system as recording one stream, named after that device. For each one it
-plays to, it shows up as playing one stream. Your desktop's sound settings
-list these streams under livemix. They cannot be moved to another device
-there; change where they go in **Routing** instead. A stream's volume
-slider is the fader of the strip it carries, so moving either moves both,
-and muting the stream mutes its strips.
+Each input strip shows up in the system as one stream livemix records with,
+and each output strip as one stream it plays with, named after the strip.
+The streams are there for as long as livemix runs, whether or not anything
+is connected to them, and renaming a strip renames its stream. Your
+desktop's sound settings list these streams under livemix. They cannot be
+moved to another device there; change where they go in **Routing** instead.
+A stream's volume slider is its strip's fader, so moving either moves both,
+and muting the stream mutes the strip.
+
+A strip with **Separate device** on shows up as that device instead.
 
 ## Make a channel selectable by applications
 

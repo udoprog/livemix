@@ -286,6 +286,7 @@ impl Bridge {
                 }
             }
             self.endpoints_dirty = true;
+            self.graph.dirty = true;
             self.finish_output_retirement(mixer, retirement.id, retirement.mapping, stream)?;
         }
         Ok(())
@@ -383,6 +384,7 @@ mod tests {
                 super::super::graph::LiveLink {
                     object,
                     global: Some(client::GlobalId::new(88)),
+                    own: client::GlobalId::new(89),
                 },
             )]
             .into_iter()

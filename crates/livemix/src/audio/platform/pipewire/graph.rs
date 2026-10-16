@@ -55,6 +55,8 @@ pub(super) struct Placed {
 pub(super) struct LiveLink {
     pub(super) object: GraphLinkObjectId,
     pub(super) global: Option<GlobalId>,
+    /// The port at livemix's end.
+    pub(super) own: GlobalId,
 }
 
 /// Reconciles the set of desired persistent graph links against the live
@@ -125,11 +127,7 @@ impl Bridge {
             return false;
         };
 
-        let Some(node) = stream.graph_port(ext).map(|port| port.node) else {
-            return false;
-        };
-
-        match self.wire_endpoint(want.port, channel as usize, node, stream) {
+        match self.wire_endpoint(want.port, channel as usize, stream) {
             Endpoint::At(_, own) => joined_by_other(stream, own, ext),
             Endpoint::Absent | Endpoint::Pending => false,
         }
@@ -145,6 +143,38 @@ impl Bridge {
 
             self.graph.dirty = true;
         }
+    }
+
+    /// **A port that has gone takes every link of ours on it along**, bound or
+    /// not, answering the handles to let go of. The daemon hands a removed
+    /// port's id out again, often to the port of the node replacing it (a
+    /// Bluetooth headset switching profile), and a link still remembered under
+    /// that id would stand for the new port and never be made.
+    pub(super) fn note_graph_port_removed(&mut self, port: GlobalId) -> Vec<GraphLinkObjectId> {
+        let mut gone = Vec::new();
+
+        for links in self.graph.created.values_mut() {
+            links.retain(|&(_, ext), live| {
+                if ext != port && live.own != port {
+                    return true;
+                }
+
+                gone.push(live.object);
+                false
+            });
+        }
+
+        self.graph.created.retain(|_, links| !links.is_empty());
+
+        for object in &gone {
+            self.graph.by_object.remove(object);
+        }
+
+        if !gone.is_empty() {
+            self.graph.dirty = true;
+        }
+
+        gone
     }
 
     /// Record that a link we asked for was refused, so the next pass asks for
@@ -323,14 +353,13 @@ impl Bridge {
             .flatten()
     }
 
-    /// Where a rule's wire from one channel of a strip to the external node
-    /// `ext` attaches on livemix's side: the strip's virtual device for its
-    /// audio, and otherwise the stream for that node.
+    /// Where a rule's wire from one channel of a strip attaches on livemix's
+    /// side: the strip's virtual device for its audio, and otherwise the
+    /// strip's stream.
     pub(super) fn wire_endpoint(
         &self,
         port: ApiPortId,
         channel: usize,
-        ext: GlobalId,
         stream: &Stream,
     ) -> Endpoint {
         let Some(mapping) = self.to_port.get(&port) else {
@@ -341,7 +370,7 @@ impl Bridge {
             return Endpoint::Absent;
         };
 
-        let (node, local) = match self.stream_key(port, channel, ext) {
+        let (node, local) = match self.stream_key(port, channel) {
             None => {
                 let Some(device) = mapping.device.and_then(|index| self.device(index)) else {
                     return Endpoint::Pending;
@@ -480,7 +509,7 @@ impl Bridge {
             let mut targets = Vec::new();
 
             for wire in wanted.remove(&glid).unwrap_or_default() {
-                match self.wire_endpoint(port, wire.channel as usize, wire.node, stream) {
+                match self.wire_endpoint(port, wire.channel as usize, stream) {
                     Endpoint::At(node, own) => targets.push(Placed { wire, node, own }),
                     Endpoint::Absent => {}
                     Endpoint::Pending => {
@@ -490,21 +519,7 @@ impl Bridge {
                 }
             }
 
-            let existing = self
-                .graph
-                .created
-                .get(&glid)
-                .map(|m| m.keys().copied().collect::<Vec<_>>())
-                .unwrap_or_default();
-
-            for key in existing {
-                if targets
-                    .iter()
-                    .any(|placed| (placed.wire.channel, placed.wire.port) == key)
-                {
-                    continue;
-                }
-
+            for key in self.stale_wires(glid, &targets) {
                 if let Some(m) = self.graph.created.get_mut(&glid)
                     && let Some(live) = m.remove(&key)
                 {
@@ -559,6 +574,7 @@ impl Bridge {
                     LiveLink {
                         object,
                         global: None,
+                        own,
                     },
                 );
                 self.graph.by_object.insert(object, (glid, key));
@@ -574,6 +590,24 @@ impl Bridge {
         }
 
         Ok(())
+    }
+
+    /// The links of ours a rule no longer wants as they are: their wire is
+    /// not among `targets`, or it now lands on another port of livemix's.
+    pub(super) fn stale_wires(&self, glid: GraphLinkId, targets: &[Placed]) -> Vec<WireKey> {
+        let Some(created) = self.graph.created.get(&glid) else {
+            return Vec::new();
+        };
+
+        created
+            .iter()
+            .filter(|&(&key, live)| {
+                !targets.iter().any(|placed| {
+                    (placed.wire.channel, placed.wire.port) == key && placed.own == live.own
+                })
+            })
+            .map(|(&key, _)| key)
+            .collect()
     }
 
     /// **A link already joining a wire's ports carries it, whoever made it.**
@@ -970,6 +1004,7 @@ mod tests {
             LiveLink {
                 object,
                 global: Some(GlobalId::new(64)),
+                own: GlobalId::new(41),
             },
         );
 
@@ -1010,6 +1045,7 @@ mod tests {
             LiveLink {
                 object,
                 global: None,
+                own: GlobalId::new(41),
             },
         );
 
@@ -1058,6 +1094,7 @@ mod tests {
             LiveLink {
                 object,
                 global: None,
+                own: GlobalId::new(41),
             },
         );
 
@@ -1079,6 +1116,7 @@ mod tests {
             LiveLink {
                 object,
                 global: None,
+                own: GlobalId::new(41),
             },
         );
 
@@ -1217,6 +1255,184 @@ mod tests {
         assert!(
             !links_itself(&peer("livemix.to-discord"), Some("99"), &ours, id),
             "moved away from livemix"
+        );
+    }
+
+    /// Stand `name` in the graph as node `id`, with one output port per
+    /// `(port id, port name, position)`.
+    fn appear(bridge: &mut Bridge, id: u32, name: &str, ports: &[(u32, &str, &str)]) {
+        let node = api::GlobalId::new(id);
+
+        bridge.graph.nodes_seen.insert(
+            node,
+            api::GraphNode {
+                id: node,
+                props: [("node.name", name)].into_iter().collect(),
+            },
+        );
+
+        for &(port, port_name, position) in ports {
+            let port = api::GlobalId::new(port);
+
+            bridge.graph.ports_seen.insert(
+                port,
+                api::GraphPort {
+                    id: port,
+                    node,
+                    direction: api::Direction::Output,
+                    props: [
+                        ("port.name", port_name),
+                        ("audio.channel", position),
+                        ("format.dsp", "32 bit float mono audio"),
+                    ]
+                    .into_iter()
+                    .collect(),
+                },
+            );
+        }
+    }
+
+    fn vanish(bridge: &mut Bridge, id: u32) {
+        let node = api::GlobalId::new(id);
+        bridge.graph.nodes_seen.remove(&node);
+        bridge.graph.ports_seen.retain(|_, port| port.node != node);
+    }
+
+    /// Where each wire of rule `id` lands, as the reconciler would place it on
+    /// the strip's stream ports `41 + channel`.
+    fn placements(bridge: &Bridge, id: u64) -> Vec<Placed> {
+        let mut out = bridge
+            .wanted_wires()
+            .remove(&GraphLinkId::new(id))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|wire| Placed {
+                wire,
+                node: GlobalId::new(40),
+                own: GlobalId::new(41 + wire.channel),
+            })
+            .collect::<Vec<_>>();
+        out.sort_by_key(|placed| (placed.wire.channel, placed.wire.port));
+        out
+    }
+
+    fn made(bridge: &mut Bridge, rule: GraphLinkId, placed: &[Placed], object: &mut u32) {
+        for placed in placed {
+            let handle = GraphLinkObjectId::new(*object);
+            *object += 1;
+            let key = (placed.wire.channel, placed.wire.port);
+
+            bridge.graph.created.entry(rule).or_default().insert(
+                key,
+                LiveLink {
+                    object: handle,
+                    global: None,
+                    own: placed.own,
+                },
+            );
+            bridge.graph.by_object.insert(handle, (rule, key));
+        }
+    }
+
+    /// **A headset switching profile is linked again on its own.** Its node
+    /// goes, and a node of the same name comes back under a new id, with other
+    /// ports, one of them under the id a port of the old node had. The strip's
+    /// stream stays as it was; the old links are let go of, as the port they
+    /// were on goes and not only once a link's removal is heard of, and the
+    /// rule asks for every wire of the new node.
+    #[test]
+    fn a_peer_node_replaced_under_the_same_match_is_linked_again() {
+        let mut bridge = bridge();
+        widen(&mut bridge, 2);
+        let rule = GraphLinkId::new(1);
+        let client = shared_client_with_link(rule, STRIP);
+        desire(&mut bridge, 1, AUTO, "node.name = \"headset\"");
+
+        appear(&mut bridge, 10, "headset", &[(11, "capture_MONO", "MONO")]);
+
+        let streams = bridge.wanted_streams().into_keys().collect::<Vec<_>>();
+        let before = placements(&bridge, 1);
+        assert_eq!(before.len(), 2, "a mono headset feeds both channels");
+
+        let mut object = 1;
+        made(&mut bridge, rule, &before, &mut object);
+        assert!(
+            bridge
+                .settle_wires(&client, rule, before, |_, _| false)
+                .is_empty()
+        );
+
+        vanish(&mut bridge, 10);
+        let gone = bridge.note_graph_port_removed(GlobalId::new(11));
+        assert_eq!(gone.len(), 2, "both links on the port are let go of");
+        assert!(bridge.graph.by_object.is_empty());
+        assert!(bridge.graph.dirty);
+
+        appear(
+            &mut bridge,
+            20,
+            "headset",
+            &[(11, "capture_FL", "FL"), (21, "capture_FR", "FR")],
+        );
+
+        assert_eq!(
+            bridge.wanted_streams().into_keys().collect::<Vec<_>>(),
+            streams,
+            "the strip keeps the same stream"
+        );
+
+        let after = placements(&bridge, 1);
+        assert_eq!(
+            after
+                .iter()
+                .map(|placed| (placed.wire.channel, placed.wire.port.get()))
+                .collect::<Vec<_>>(),
+            [(0, 11), (1, 21)]
+        );
+
+        assert!(bridge.stale_wires(rule, &after).is_empty());
+        assert_eq!(
+            bridge
+                .settle_wires(&client, rule, after, |_, _| false)
+                .len(),
+            2,
+            "every wire of the new node is asked for"
+        );
+    }
+
+    /// **A link is only kept while it still joins the ports a wire wants**:
+    /// one whose port at livemix's end has been made again is made again too,
+    /// and one whose wire has gone is taken down.
+    #[test]
+    fn a_link_on_a_port_no_longer_wanted_is_stale() {
+        let mut bridge = bridge();
+        widen(&mut bridge, 2);
+        let rule = GraphLinkId::new(1);
+        desire(&mut bridge, 1, AUTO, "node.name = \"headset\"");
+        appear(
+            &mut bridge,
+            10,
+            "headset",
+            &[(11, "capture_FL", "FL"), (12, "capture_FR", "FR")],
+        );
+
+        let placed = placements(&bridge, 1);
+        let mut object = 1;
+        made(&mut bridge, rule, &placed, &mut object);
+        assert!(bridge.stale_wires(rule, &placed).is_empty());
+
+        let mut moved = placed.clone();
+        moved[0].own = GlobalId::new(99);
+        assert_eq!(bridge.stale_wires(rule, &moved), [(0, GlobalId::new(11))]);
+
+        let mut stale = bridge.stale_wires(rule, &placed[..1]);
+        stale.sort();
+        assert_eq!(stale, [(1, GlobalId::new(12))]);
+
+        assert!(bridge.note_graph_port_removed(GlobalId::new(41)).len() == 1);
+        assert!(
+            !bridge.graph.created[&rule].contains_key(&(0, GlobalId::new(11))),
+            "a link goes with its port at livemix's end too"
         );
     }
 }
