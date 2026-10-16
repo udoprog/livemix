@@ -1928,7 +1928,11 @@ impl Stream {
     #[tracing::instrument(skip_all)]
     fn registry_global_remove(&mut self, mut st: Struct<Slice<'_>>) -> Result<()> {
         let id = st.read::<GlobalId>()?;
+        self.forget_global(id)
+    }
 
+    /// Drop a global the registry says is gone, and everything bound to it.
+    fn forget_global(&mut self, id: GlobalId) -> Result<()> {
         let Some(registry_index) = self.id_to_registry.remove(&id) else {
             tracing::warn!(?id, "Tried to remove unknown registry");
             return Ok(());
@@ -1941,9 +1945,10 @@ impl Stream {
 
         tracing::debug!(?registry, "Removed registry");
 
+        // The daemon destroys whatever was bound to the global and releases each
+        // id with remove_id after this; the id is freed there and not here, so
+        // it cannot be handed out again while that remove_id is still on its way.
         if let Some(local_id) = self.globals.remove_by_global(id) {
-            self.ids.unset(local_id.into_u32());
-
             if let Some(kind) = self.local_id_to_kind.remove(&local_id) {
                 match kind {
                     Kind::Registry => {}
@@ -1973,13 +1978,10 @@ impl Stream {
                     }
                     Kind::GraphLink(_) => {}
                     Kind::NodeInfo(node) => {
-                        self.c.core_destroy(local_id)?;
                         self.node_info.remove(&node);
                         self.node_states.remove(&node);
                     }
-                    Kind::LatencyPort(_) => {
-                        self.c.core_destroy(local_id)?;
-                    }
+                    Kind::LatencyPort(_) => {}
                 }
             }
         }
@@ -2854,6 +2856,39 @@ mod tests {
 
         assert_eq!(stream.globals.remove_by_global(old), None);
         assert!(stream.ids.test(reused.into_u32()));
+    }
+
+    /// **An id is not reused before the daemon releases it.** The registry
+    /// says a link is gone before the daemon's remove_id for it arrives; a link
+    /// made again in between must get an id of its own, or that late
+    /// remove_id would take the new link for the old one.
+    #[test]
+    fn a_link_remade_after_its_global_goes_keeps_its_own_id() {
+        let (mut stream, _peer) = stream();
+        let (old_local, old_object, global) = bound_link(&mut stream, 120);
+        let index = stream.registries.insert(RegistryEntry {
+            ty: consts::INTERFACE_LINK.to_owned(),
+            props: Properties::new(),
+        });
+        stream.id_to_registry.insert(global, index);
+
+        stream.forget_global(global).expect("forgotten");
+        assert!(
+            stream
+                .ops
+                .iter()
+                .any(|op| matches!(op, Op::GraphLinkRemoved { object } if *object == old_object))
+        );
+
+        let (new_local, new_object, _) = bound_link(&mut stream, 121);
+        assert_ne!(new_local, old_local);
+
+        stream.ops.clear();
+        stream.forget_removed_id(old_local);
+
+        assert!(stream.created_links.contains_key(&new_object));
+        assert!(stream.ops.is_empty());
+        assert!(!stream.ids.test(old_local.into_u32()));
     }
 
     #[test]
