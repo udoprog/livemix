@@ -93,9 +93,10 @@ pub(super) fn stream_props(
 
     let mut props = vec![
         (prop::NODE_NAME.as_str(), name.to_owned()),
+        // No media.name: a patchbay shows it after the description, so the
+        // strip's name would read twice, where livemix's devices carry none.
         (prop::NODE_DESCRIPTION.as_str(), label.clone()),
-        (prop::NODE_NICK.as_str(), label.clone()),
-        (prop::MEDIA_NAME.as_str(), label),
+        (prop::NODE_NICK.as_str(), label),
         (prop::MEDIA_CLASS.as_str(), class.to_owned()),
         (prop::MEDIA_TYPE.as_str(), kind.to_owned()),
         (prop::NODE_AUTOCONNECT.as_str(), "false".to_owned()),
@@ -574,7 +575,7 @@ mod tests {
         assert_eq!(get(&before, "node.name"), get(&after, "node.name"));
         assert_eq!(get(&before, "node.description"), Some("Guitar"));
         assert_eq!(get(&after, "node.description"), Some("Bass"));
-        assert_eq!(get(&after, "media.name"), Some("Bass"));
+        assert_eq!(get(&after, "media.name"), None);
 
         let unnamed = stream_props(CAPTURE, &name, "", false, &["MONO"], &common);
         assert_eq!(
@@ -601,7 +602,8 @@ mod tests {
         );
 
         assert_eq!(get(&capture, "media.class"), Some("Stream/Input/Audio"));
-        assert_eq!(get(&capture, "media.name"), Some("Microphone"));
+        assert_eq!(get(&capture, "node.description"), Some("Microphone"));
+        assert_eq!(get(&capture, "media.name"), None);
         assert_eq!(get(&capture, "node.autoconnect"), Some("false"));
         assert_eq!(get(&capture, "node.dont-move"), Some("true"));
         assert_eq!(get(&capture, "node.always-process"), Some("true"));
