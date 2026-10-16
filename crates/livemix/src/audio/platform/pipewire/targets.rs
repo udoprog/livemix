@@ -105,6 +105,9 @@ pub(super) fn decide(record: &mut Option<AppTarget>, seen: Seen<'_>, now: Instan
         return Decision::Link;
     }
 
+    // An app the metadata already points at the strip is taken as pointed
+    // rather than written again: every write makes the session manager look at
+    // the app's link afresh, which a player can hear.
     let point = |record: &mut Option<AppTarget>| {
         *record = Some(AppTarget {
             serial: seen.ours.to_owned(),
@@ -114,6 +117,11 @@ pub(super) fn decide(record: &mut Option<AppTarget>, seen: Seen<'_>, now: Instan
             stalled: None,
             unsticks: 0,
         });
+
+        if seen.current == Some(seen.ours) {
+            return Decision::Leave;
+        }
+
         Decision::Point(seen.ours.to_owned())
     };
 
@@ -288,6 +296,36 @@ mod tests {
             Decision::Leave
         );
         assert_eq!(record.as_ref().map(|t| t.stage), Some(Stage::Held));
+    }
+
+    /// **An app already pointed at the strip is not pointed again**: with no
+    /// record of it (livemix restarted, or the record was let go) or after a
+    /// rule change, a target that already names the strip is adopted as it
+    /// stands, and nothing is written.
+    #[test]
+    fn an_app_already_pointed_is_adopted_without_writing() {
+        let now = Instant::now();
+        let mut record = None;
+
+        assert_eq!(
+            decide(&mut record, seen(AppHold::Suggest, Some("65"), true), now),
+            Decision::Leave
+        );
+        assert_eq!(
+            decide(&mut record, seen(AppHold::Suggest, Some("65"), true), now),
+            Decision::Leave
+        );
+        assert_eq!(record.as_ref().map(|t| t.stage), Some(Stage::Held));
+
+        if let Some(target) = record.as_mut() {
+            target.refresh = true;
+        }
+
+        assert_eq!(
+            decide(&mut record, seen(AppHold::Suggest, Some("65"), true), now),
+            Decision::Leave,
+            "a rule change finds the app where it already belongs"
+        );
     }
 
     /// **A rule never silently does nothing**: with no link in time (no

@@ -934,6 +934,14 @@ impl Bridge {
                 if let Some(target) = record.take()
                     && targets::clears(&target, current.as_deref())
                 {
+                    tracing::info!(
+                        ?glid,
+                        ?peer,
+                        movable,
+                        covers,
+                        ?hold,
+                        "Released an app from a strip it no longer qualifies for"
+                    );
                     stream.set_metadata_target(peer, None)?;
                 }
             }
