@@ -21,7 +21,9 @@ See [Port matching](port-matching) to inspect or edit them.
 Each input strip shows up in the system as one stream livemix records with,
 and each output strip as one stream it plays with, named after the strip.
 The streams are there for as long as livemix runs, whether or not anything
-is connected to them, and renaming a strip renames its stream. Your
+is connected to them, and renaming a strip renames its stream. An input
+strip only counts as recording, for example in your desktop's microphone
+indicator, while something is connected to it. Your
 desktop's sound settings list these streams under livemix. They cannot be
 moved to another device there; change where they go in **Routing** instead.
 A stream's volume slider is its strip's fader, so moving either moves both,

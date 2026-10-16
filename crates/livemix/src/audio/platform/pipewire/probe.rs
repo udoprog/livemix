@@ -981,6 +981,8 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
         expect("livemix", "node.always-process", Some("true"))?;
         expect(&capture, "media.class", Some("Stream/Input/Audio"))?;
         expect(&capture, "media.name", Some("probe monitor"))?;
+        expect(&capture, "node.virtual", Some("false"))?;
+        expect(&capture, "pulse.corked", Some("false"))?;
         expect(&capture, "stream.monitor", Some("true"))?;
         expect(&capture, "node.autoconnect", Some("false"))?;
         expect(&capture, "node.dont-move", Some("true"))?;

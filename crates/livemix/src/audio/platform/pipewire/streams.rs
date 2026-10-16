@@ -125,6 +125,30 @@ pub(super) fn stream_props(
     props
 }
 
+/// **Whether a capture stream says it is recording.** Desktop microphone
+/// indicators list the recording streams pipewire-pulse reports, and
+/// KDE's (plasma-pa) leaves out a "virtual" stream, one reported with no
+/// client, which pipewire-pulse does for a node with `node.virtual` set. So
+/// a strip's capture stream is virtual, and says it is corked, while nothing
+/// is linked to it, and stops being so once something is. The node itself
+/// stays as it is and keeps running, so the mix's input side does not
+/// change. A playback stream says nothing either way.
+pub(super) fn recording_props(key: StreamKey, linked: bool) -> Vec<(&'static str, String)> {
+    if key.direction != Direction::Input {
+        return Vec::new();
+    }
+
+    let idle = if linked { "false" } else { "true" };
+
+    vec![
+        (prop::NODE_VIRTUAL.as_str(), idle.to_owned()),
+        (PULSE_CORKED, idle.to_owned()),
+    ]
+}
+
+/// What pipewire-pulse reports as a stream's corked flag, when set.
+const PULSE_CORKED: &str = "pulse.corked";
+
 /// One port a stream should have: the strip channel it carries, which strip
 /// and which of its channels that is, or `None` for a port kept only while its
 /// strip's output retires.
@@ -226,6 +250,7 @@ impl Bridge {
     pub(super) fn reconcile_streams(&mut self, rate: u32, stream: &mut Stream) -> Result<()> {
         let wanted = self.wanted_streams();
         let monitor = self.monitor_streams();
+        let linked = self.linked_streams(stream);
 
         let gone = self
             .streams
@@ -240,15 +265,38 @@ impl Bridge {
 
         for (key, ports) in wanted {
             let monitor = monitor.contains(&key);
+            let linked = linked.contains(&key);
 
             if !self.streams.contains_key(&key) {
                 self.open_stream(key, monitor, stream)?;
             }
 
-            self.sync_stream_ports(key, &ports, monitor, rate, stream)?;
+            self.sync_stream_ports(key, &ports, monitor, linked, rate, stream)?;
         }
 
         Ok(())
+    }
+
+    /// The streams with a link on any of their ports, whoever made it.
+    fn linked_streams(&self, stream: &Stream) -> BTreeSet<StreamKey> {
+        let mut linked = BTreeSet::new();
+
+        for (key, node) in &self.streams {
+            let ports = node
+                .ports
+                .values()
+                .filter_map(|&local| stream.own_port_global(node.node, key.direction, local))
+                .collect::<Vec<_>>();
+
+            if stream
+                .graph_connections()
+                .any(|link| ports.contains(&link.output_port) || ports.contains(&link.input_port))
+            {
+                linked.insert(*key);
+            }
+        }
+
+        linked
     }
 
     /// Stand a stream up for `key`.
@@ -261,7 +309,9 @@ impl Bridge {
 
         let mut properties = Properties::new();
 
-        for (k, value) in stream_props(key, &name, label, monitor, &[], &self.common) {
+        let props = stream_props(key, &name, label, monitor, &[], &self.common);
+
+        for (k, value) in props.into_iter().chain(recording_props(key, false)) {
             properties.insert(k, &value);
         }
 
@@ -341,6 +391,7 @@ impl Bridge {
         key: StreamKey,
         wanted: &Wanted,
         monitor: bool,
+        linked: bool,
         rate: u32,
         stream: &mut Stream,
     ) -> Result<()> {
@@ -415,11 +466,18 @@ impl Bridge {
             }
         }
 
-        if let Some(label) = &label {
-            let props = stream_props(key, &node.name, label, monitor, &positions, &self.common);
+        {
             let client_node = stream.node_mut(node_id)?;
 
-            for (k, value) in props {
+            if let Some(label) = &label {
+                let props = stream_props(key, &node.name, label, monitor, &positions, &self.common);
+
+                for (k, value) in props {
+                    changed |= client_node.set_prop(k, &value);
+                }
+            }
+
+            for (k, value) in recording_props(key, linked) {
                 changed |= client_node.set_prop(k, &value);
             }
         }
@@ -687,6 +745,31 @@ mod tests {
         assert!(
             bridge.wanted_streams().keys().all(|key| key.strip != mic),
             "a separate device is the strip's node"
+        );
+    }
+
+    /// **A capture stream counts as recording only while it is linked.**
+    /// Unlinked, it is reported with no client (`node.virtual`), which KDE's
+    /// microphone indicator leaves out, and as corked; a playback stream is
+    /// left alone.
+    #[test]
+    fn a_capture_records_only_while_linked() {
+        let idle = recording_props(CAPTURE, false);
+        assert_eq!(get(&idle, "node.virtual"), Some("true"));
+        assert_eq!(get(&idle, "pulse.corked"), Some("true"));
+
+        let live = recording_props(CAPTURE, true);
+        assert_eq!(get(&live, "node.virtual"), Some("false"));
+        assert_eq!(get(&live, "pulse.corked"), Some("false"));
+
+        assert!(recording_props(PLAYBACK, false).is_empty());
+
+        let common = Common::new(None);
+        let props = stream_props(CAPTURE, "livemix.in.x", "Mic", false, &["MONO"], &common);
+        assert_eq!(
+            get(&props, "node.always-process"),
+            Some("true"),
+            "an unlinked capture still runs every cycle"
         );
     }
 }
