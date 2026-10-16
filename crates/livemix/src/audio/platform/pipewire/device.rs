@@ -102,10 +102,10 @@ pub(super) fn device_props(
         (LIVEMIX_PORT, port.to_string()),
     ];
 
-    props.push(match direction {
-        Direction::Input => (prop::NODE_ALWAYS_PROCESS.as_str(), "true".to_owned()),
-        Direction::Output => (prop::NODE_TRIGGER.as_str(), "true".to_owned()),
-    });
+    match direction {
+        Direction::Input => props.push((prop::NODE_ALWAYS_PROCESS.as_str(), "true".to_owned())),
+        Direction::Output => props.extend(common.output_properties()),
+    }
 
     props.extend(common.properties());
 
@@ -867,7 +867,8 @@ mod tests {
 
     /// **A sink is waited for and a source waits.** Data enters livemix at a
     /// sink, so it runs every cycle and the mix starts once it has; it leaves
-    /// at a source, which runs once the mix has triggered it. Neither is async.
+    /// at a source, which runs once the mix has triggered it. Only a source is
+    /// ever async, and only when the desk is set to be.
     #[test]
     fn a_device_takes_its_side_of_the_mix() {
         let props = |direction| {
@@ -892,12 +893,34 @@ mod tests {
         assert!(has(&source, prop::NODE_TRIGGER.as_str()));
         assert!(!has(&source, prop::NODE_ALWAYS_PROCESS.as_str()));
 
-        for props in [sink, source] {
-            assert!(
-                !props
-                    .iter()
-                    .any(|(key, _)| *key == prop::NODE_ASYNC.as_str())
-            );
-        }
+        assert!(
+            !sink
+                .iter()
+                .any(|(key, _)| *key == prop::NODE_ASYNC.as_str()),
+            "an input is never async"
+        );
+        assert!(!has(&source, prop::NODE_ASYNC.as_str()));
+
+        let mut common = Common::new(None);
+        common.async_outputs = true;
+
+        let source = device_props(
+            ApiPortId::new(3),
+            Direction::Output,
+            "monitors",
+            Kind::Stereo,
+            &common,
+        );
+        assert!(has(&source, prop::NODE_ASYNC.as_str()));
+        assert!(has(&source, prop::NODE_TRIGGER.as_str()));
+
+        let sink = device_props(
+            ApiPortId::new(3),
+            Direction::Input,
+            "monitors",
+            Kind::Stereo,
+            &common,
+        );
+        assert!(!has(&sink, prop::NODE_ASYNC.as_str()));
     }
 }

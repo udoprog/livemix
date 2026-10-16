@@ -102,6 +102,9 @@ pub(super) fn application_properties(icon: Option<&str>) -> Vec<(&'static str, S
 pub(super) struct Common {
     group: String,
     icon: Option<String>,
+    /// Whether the output side hands on its mix a cycle late; see
+    /// [`Common::output_properties`].
+    pub(super) async_outputs: bool,
 }
 
 impl Common {
@@ -111,7 +114,21 @@ impl Common {
         Self {
             group: format!("livemix-{}", std::process::id()),
             icon,
+            async_outputs: false,
         }
+    }
+
+    /// What every output-side node (a playback stream, a virtual source) says
+    /// about how it is scheduled. It runs once the mix has triggered it, so it
+    /// hands on this cycle's mix. Made async, what it feeds stops waiting for
+    /// it and reads the cycle before instead: one quantum later, but a mix that
+    /// runs long cannot make the graph late. Input-side nodes are never async,
+    /// which would add a quantum on the way in and protect nothing.
+    pub(super) fn output_properties(&self) -> [(&'static str, String); 2] {
+        [
+            (prop::NODE_TRIGGER.as_str(), "true".to_owned()),
+            (prop::NODE_ASYNC.as_str(), self.async_outputs.to_string()),
+        ]
     }
 
     /// The icon theme name nodes name, where livemix has installed one.
@@ -472,6 +489,8 @@ impl<'a> AudioBackend<'a> {
                         }
 
                         self.current_node = Some(node_id);
+                        self.bridge.common.async_outputs =
+                            self.client.shared().graph_config().async_outputs;
                         self.client.initialize(false);
                         self.bridge.update_from_client(
                             &mut self.inner,

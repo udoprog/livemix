@@ -53,6 +53,12 @@ buffer size and sample rate.
 Smaller buffers reduce latency but leave less time for processing. If audio
 drops out, check **DSP health** and try a larger buffer.
 
+**Extra safety buffer** gives the mix one more buffer of time before its
+sound is due, so a heavy session cannot hold up the other applications'
+audio. It adds one buffer of delay to everything that passes through
+livemix. Try it if audio drops out with many effects or tracks and a larger
+buffer is not enough.
+
 The graph clock is shared with other applications. **Apply once** sets the
 requested size now; **Enforce while running** reapplies it if something else
 changes it. To release a forced size, choose **Auto** and apply it.

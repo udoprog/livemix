@@ -186,6 +186,7 @@ pub(crate) enum Msg {
     SetEnforce(bool),
     SetRealtime(Option<bool>),
     SetLatencyCompensation(Option<bool>),
+    SetAsyncOutputs(bool),
     SetBackend(Option<api::AudioBackendKind>),
     Force,
     SetVirtualInstrument(bool),
@@ -689,6 +690,13 @@ impl Component for Settings {
                 ctx,
                 GraphConfig {
                     latency_compensation,
+                    ..props.graph
+                },
+            ),
+            Msg::SetAsyncOutputs(async_outputs) => self.store_graph(
+                ctx,
+                GraphConfig {
+                    async_outputs,
                     ..props.graph
                 },
             ),
@@ -1375,6 +1383,8 @@ impl Settings {
 
                 {self.realtime_setting(ctx, &clock)}
 
+                {self.async_outputs_setting(ctx, &clock)}
+
                 {self.virtual_instrument(ctx)}
             </div>
         }
@@ -1645,6 +1655,36 @@ impl Settings {
 
                 <LatencyList compensates={on} />
             </div>
+        }
+    }
+
+    /// Whether what leaves the desk is handed on a cycle late, so a slow mix
+    /// cannot make the rest of the graph late. Only PipeWire has a graph to
+    /// make late.
+    fn async_outputs_setting(&self, ctx: &Context<Self>, clock: &api::GraphClockEvent) -> Html {
+        if clock.backend != Some(api::AudioBackendKind::PipeWire) {
+            return Html::default();
+        }
+
+        let link = ctx.link();
+
+        html! {
+            <>
+                <div class="form-rule" />
+
+                {self.setting(
+                    "clock-async-outputs",
+                    "clock-async-outputs-hint",
+                    self.switch(
+                        "clock-async-outputs",
+                        ctx.props().graph.async_outputs,
+                        link.callback(Msg::SetAsyncOutputs),
+                    ),
+                    Some(link.callback(|()| {
+                        Msg::SetAsyncOutputs(GraphConfig::default().async_outputs)
+                    })),
+                )}
+            </>
         }
     }
 

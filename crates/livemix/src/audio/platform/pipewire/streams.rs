@@ -117,9 +117,7 @@ pub(super) fn stream_props(
                 props.push((prop::NODE_PASSIVE.as_str(), "true".to_owned()));
             }
         }
-        Direction::Output => {
-            props.push((prop::NODE_TRIGGER.as_str(), "true".to_owned()));
-        }
+        Direction::Output => props.extend(common.output_properties()),
     }
 
     if !key.midi {
@@ -590,7 +588,31 @@ mod tests {
         assert_eq!(get(&playback, "media.class"), Some("Stream/Output/Audio"));
         assert_eq!(get(&playback, "node.trigger"), Some("true"));
         assert_eq!(get(&playback, "node.always-process"), None);
-        assert_eq!(get(&playback, "node.async"), None);
+        assert_eq!(get(&playback, "node.async"), Some("false"));
+
+        let mut async_common = Common::new(None);
+        async_common.async_outputs = true;
+
+        let late = stream_props(
+            PLAYBACK,
+            "livemix.out.x",
+            &mic,
+            false,
+            &["MONO"],
+            &async_common,
+        );
+        assert_eq!(get(&late, "node.async"), Some("true"));
+        assert_eq!(get(&late, "node.trigger"), Some("true"));
+
+        let capture = stream_props(
+            CAPTURE,
+            "livemix.in.x",
+            &mic,
+            false,
+            &["MONO"],
+            &async_common,
+        );
+        assert_eq!(get(&capture, "node.async"), None, "an input is never async");
 
         for props in [&capture, &playback] {
             for absent in [

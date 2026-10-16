@@ -832,7 +832,8 @@ const CLICK_EVERY: usize = 4800;
 /// playback stream per external node a rule wires to, every one of them under
 /// one driver and none linked to another. **And it adds no latency**: a click
 /// played through a virtual sink and out to a device arrives in the same
-/// frame as the same click played to a device directly.
+/// frame as the same click played to a device directly, and one quantum late
+/// once the output side is switched to async while it runs.
 ///
 /// Needs only the daemon, so it runs without a session manager; on one
 /// without, the null sinks it makes are given their ports here. Set
@@ -965,7 +966,14 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
             expect(name, "node.group", Some(&group))?;
             expect(name, "node.link-group", Some(&group))?;
             expect(name, "application.name", Some("livemix"))?;
+        }
+
+        for name in ["livemix", &capture, "livemix.probe-desk"] {
             expect(name, "node.async", None)?;
+        }
+
+        for name in [&playback, "livemix.probe-app"] {
+            expect(name, "node.async", Some("false"))?;
         }
 
         expect("livemix", "media.class", None)?;
@@ -1009,6 +1017,45 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
             "a click through the desk arrived {offset} frames after the same click played \
              directly"
         );
+
+        // Async outputs, switched on while running: the same nodes, now async
+        // as well as triggered, keep playing, one quantum late.
+        let playback_id = dump.node(&playback).map(|node| node.id);
+        let set_async = |on| {
+            let config = api::GraphConfig {
+                async_outputs: on,
+                ..state.graph_config()
+            };
+            state.set_config(api::GraphConfig::KEY, config.encode().unwrap_or_default());
+        };
+
+        for on in [true, false] {
+            set_async(on);
+
+            let mut now = Dump::default();
+            let switched = wait_until_long(|| {
+                now = Dump::read();
+                [&playback, "livemix.probe-app"].into_iter().all(|name| {
+                    now.node(name)
+                        .and_then(|node| node.prop("node.async"))
+                        .as_deref()
+                        == Some(if on { "true" } else { "false" })
+                })
+            });
+            anyhow::ensure!(switched, "the outputs were not made async = {on}");
+            anyhow::ensure!(
+                now.node(&playback).map(|node| node.id) == playback_id,
+                "switching made the playback stream again"
+            );
+
+            let offset = click_offset(&now)?;
+            let quantum = i64::from(state.graph_quantum());
+            let wanted = if on { quantum } else { 0 };
+            anyhow::ensure!(
+                offset == wanted,
+                "with async outputs {on}, a click arrived {offset} frames late, not {wanted}"
+            );
+        }
 
         if let Some(hold) = std::env::var("LIVEMIX_PROBE_HOLD")
             .ok()
@@ -1132,8 +1179,27 @@ fn click_offset(dump: &Dump) -> Result<i64> {
         Ok(())
     };
 
-    link((LAYOUT_PLAYBACK, "out", 0), (LAYOUT_RECORDER, "in", 0))?;
-    link((LAYOUT_MONITORED, "out", 0), (LAYOUT_RECORDER, "in", 1))?;
+    let (Some(left), Some(right)) = (
+        now.port_named(LAYOUT_RECORDER, "input_FL"),
+        now.port_named(LAYOUT_RECORDER, "input_FR"),
+    ) else {
+        anyhow::bail!("the recorder has no input_FL and input_FR");
+    };
+
+    let link_to = |from: (&str, &str, usize), to: u32| -> Result<()> {
+        let Some(from) = now.port(from.0, from.1, from.2) else {
+            anyhow::bail!("no port to link {from:?} from");
+        };
+
+        let out = Command::new("pw-link")
+            .args([from.to_string(), to.to_string()])
+            .output()?;
+        anyhow::ensure!(out.status.success(), "pw-link {from} {to} failed");
+        Ok(())
+    };
+
+    link_to((LAYOUT_PLAYBACK, "out", 0), left)?;
+    link_to((LAYOUT_MONITORED, "out", 0), right)?;
     link((LAYOUT_PLAYER, "out", 0), ("livemix.probe-desk", "in", 0))?;
     link((LAYOUT_PLAYER, "out", 0), (LAYOUT_MONITORED, "in", 0))?;
 
@@ -1334,6 +1400,19 @@ impl Dump {
             .collect::<Vec<_>>();
         ports.sort();
         ports.get(index).copied()
+    }
+
+    /// A named node's port, by its `port.name`.
+    fn port_named(&self, node: &str, name: &str) -> Option<u32> {
+        let node = self.node(node)?.id.to_string();
+        self.0
+            .iter()
+            .find(|object| {
+                object.kind.ends_with(":Port")
+                    && object.prop("node.id").as_deref() == Some(node.as_str())
+                    && object.prop("port.name").as_deref() == Some(name)
+            })
+            .map(|object| object.id)
     }
 
     fn links(&self) -> Vec<Link> {

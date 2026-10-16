@@ -964,6 +964,8 @@ clock-realtime-denied = Ordinary priority: realtime request denied
 clock-latency-compensation = Latency compensation
 clock-latency-compensation-hint = Tell apps how long the sound takes to reach each output's device, so a video player can hold back the picture to stay in sync. Wireless speakers and headphones can take a fifth of a second or more. Each output can override this in its settings.
 clock-realtime-denied-detail = On Linux, check your account's realtime priority limit and whether rtkit is running.
+clock-async-outputs = Extra safety buffer
+clock-async-outputs-hint = Give the mix one more buffer of time before its sound is due. Use it if audio drops out with many effects or tracks. It adds one buffer of delay to everything that passes through livemix.
 
 clock-backend = Audio backend
 clock-backend-hint = Audio system used by livemix. Changing it restarts audio processing; mixer settings and routes are kept.

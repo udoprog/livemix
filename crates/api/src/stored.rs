@@ -138,6 +138,7 @@ mod tests {
                 realtime: Some(true),
                 backend: Some(AudioBackendKind::PipeWire),
                 latency_compensation: None,
+                async_outputs: true,
             },
             GraphConfig::encode,
             GraphConfig::decode,

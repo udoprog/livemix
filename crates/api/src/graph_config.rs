@@ -27,6 +27,8 @@ struct Stored {
     backend: Option<AudioBackendKind>,
     #[musli(default, skip_encoding_if = is_default)]
     latency_compensation: Option<bool>,
+    #[musli(default, skip_encoding_if = is_default)]
+    async_outputs: bool,
 }
 
 /// The quantum livemix wants the graph to run at, whether it insists, and
@@ -41,6 +43,10 @@ pub struct GraphConfig {
     /// Whether outputs hand their devices' latency back to what plays into
     /// the desk. `None` is the default, which is on.
     pub latency_compensation: Option<bool>,
+    /// Whether what leaves the desk is handed on a cycle late, so a mix that
+    /// runs long cannot make the graph late. Off unless turned on, and an
+    /// absent value is off.
+    pub async_outputs: bool,
 }
 
 impl GraphConfig {
@@ -94,6 +100,7 @@ impl GraphConfig {
             realtime: stored.realtime,
             backend: stored.backend,
             latency_compensation: stored.latency_compensation,
+            async_outputs: stored.async_outputs,
         })
     }
 
@@ -112,6 +119,7 @@ impl GraphConfig {
             realtime: self.realtime,
             backend: self.backend,
             latency_compensation: self.latency_compensation,
+            async_outputs: self.async_outputs,
         })
     }
 }
@@ -147,6 +155,7 @@ mod tests {
             realtime: Some(false),
             backend: Some(crate::AudioBackendKind::Wasapi),
             latency_compensation: Some(false),
+            async_outputs: true,
         };
 
         let payload = config.encode().unwrap();
@@ -169,6 +178,7 @@ mod tests {
                 realtime: None,
                 backend: None,
                 latency_compensation: None,
+                async_outputs: false,
             })
         );
     }
@@ -188,6 +198,7 @@ mod tests {
                 realtime: Some(true),
                 backend: None,
                 latency_compensation: None,
+                async_outputs: false,
             })
         );
     }
@@ -207,6 +218,7 @@ mod tests {
                 realtime: None,
                 backend: None,
                 latency_compensation: None,
+                async_outputs: false,
             })
         );
     }
@@ -274,6 +286,7 @@ mod tests {
                 realtime: None,
                 backend: Some(crate::AudioBackendKind::PipeWire),
                 latency_compensation: None,
+                async_outputs: false,
             })
         );
     }
@@ -300,6 +313,7 @@ mod tests {
                 realtime: None,
                 backend: None,
                 latency_compensation: None,
+                async_outputs: false,
             })
         );
 
@@ -314,7 +328,29 @@ mod tests {
                 realtime: None,
                 backend: None,
                 latency_compensation: None,
+                async_outputs: false,
             })
         );
+    }
+
+    /// Async outputs are off unless turned on, so a row from before the switch
+    /// existed reads as off, and turning them on survives the round trip.
+    #[test]
+    fn async_outputs_are_off_unless_turned_on() {
+        let payload = format!(r#"{{"version":{VERSION},"quantum":256}}"#);
+        let config = GraphConfig::decode(&stored(&payload)).expect("a readable row");
+        assert!(!config.async_outputs);
+
+        let on = GraphConfig {
+            async_outputs: true,
+            ..config
+        };
+
+        let payload = on.encode().expect("an encodable row");
+        assert_eq!(GraphConfig::decode(&payload), Some(on));
+
+        let off = GraphConfig::default().encode().expect("an encodable row");
+        let json = crate::ValueExt::to_json(&off).expect("JSON");
+        assert!(!json.contains("async"), "an off switch is left out: {json}");
     }
 }

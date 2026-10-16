@@ -7945,6 +7945,7 @@ mod tests {
             realtime: Some(true),
             backend: None,
             latency_compensation: None,
+            async_outputs: true,
         };
 
         let payload = json_value(&kept.encode().expect("graph configuration"));

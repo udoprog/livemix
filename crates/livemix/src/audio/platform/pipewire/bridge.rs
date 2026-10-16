@@ -415,6 +415,7 @@ impl Bridge {
                 }
                 ClientEvent::ConfigChanged(key) if key == api::GraphConfig::KEY => {
                     enforce_quantum(client, stream)?;
+                    self.set_async_outputs(client.shared().graph_config().async_outputs, stream);
                 }
                 ClientEvent::ConfigChanged(_)
                 | ClientEvent::ConfigRemoved(_)
@@ -582,6 +583,52 @@ impl Bridge {
             })?;
 
         Some(side(direction))
+    }
+
+    /// Make the output side async or not, in place: PipeWire reads
+    /// `node.async` again when a node's properties change, so no node or link
+    /// is made again.
+    pub(super) fn set_async_outputs(&mut self, on: bool, stream: &mut Stream) {
+        if self.common.async_outputs == on {
+            return;
+        }
+
+        self.common.async_outputs = on;
+        self.latency_dirty = true;
+
+        let outputs = self
+            .devices
+            .iter()
+            .flatten()
+            .filter(|device| device.direction == Direction::Output)
+            .filter_map(|device| device.node)
+            .chain(
+                self.streams
+                    .iter()
+                    .filter(|(key, _)| key.direction == Direction::Output)
+                    .map(|(_, stream)| stream.node),
+            )
+            .collect::<Vec<_>>();
+
+        let properties = self.common.output_properties();
+
+        for node in outputs {
+            let Ok(client_node) = stream.node_mut(node) else {
+                continue;
+            };
+
+            let mut changed = false;
+
+            for (key, value) in &properties {
+                changed |= client_node.set_prop(*key, value);
+            }
+
+            if changed {
+                stream.node_updated(node);
+            }
+        }
+
+        tracing::info!(on, "Output side async");
     }
 
     /// Make the mixer's ears match the desk's control ports, and its watched
