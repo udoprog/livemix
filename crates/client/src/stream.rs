@@ -1223,8 +1223,7 @@ impl Stream {
                 self.core_destroy(st).context(op)?;
             }
             CoreEvent::REMOVE_ID_EVENT => {
-                // we don't need to do anything here, this is just an
-                // acknowledgement.
+                self.core_remove_id_event(st).context(op)?;
             }
             op => {
                 tracing::warn!("Unsupported event: {op}");
@@ -1516,6 +1515,54 @@ impl Stream {
 
         self.memory.insert(id, ty, fd, flags)?;
         Ok(())
+    }
+
+    #[tracing::instrument(skip_all)]
+    fn core_remove_id_event(&mut self, mut st: Struct<Slice<'_>>) -> Result<()> {
+        let id = st.field()?.read_sized::<u32>()?;
+        self.forget_removed_id(LocalId::new(id));
+        Ok(())
+    }
+
+    /// The daemon has released `local_id`: either acknowledging a destroy this
+    /// client sent, or because it tore the object down by itself, as it does to
+    /// links and bound proxies when a device fails. Either way the id is dead on
+    /// the server, so nothing may be sent to it again, and it may be reused.
+    fn forget_removed_id(&mut self, local_id: LocalId) {
+        match self.local_id_to_kind.get(&local_id).copied() {
+            None => {}
+            Some(Kind::GraphLink(object)) => {
+                self.local_id_to_kind.remove(&local_id);
+
+                if let Some(link) = self.created_links.remove(&object) {
+                    if let Some(global_id) = link.global_id {
+                        self.link_globals.remove(&global_id);
+                    }
+
+                    tracing::debug!(?object, "The daemon removed a link of ours");
+                    self.ops.push_back(Op::GraphLinkRemoved { object });
+                }
+            }
+            Some(Kind::NodeInfo(node)) => {
+                self.local_id_to_kind.remove(&local_id);
+                self.node_info.remove(&node);
+                self.node_states.remove(&node);
+            }
+            Some(Kind::LatencyPort(_)) => {
+                self.local_id_to_kind.remove(&local_id);
+            }
+            Some(kind) => {
+                tracing::warn!(
+                    ?local_id,
+                    ?kind,
+                    "The daemon removed an object this client still uses"
+                );
+                return;
+            }
+        }
+
+        self.globals.remove_by_local(local_id);
+        self.ids.unset(local_id.into_u32());
     }
 
     #[tracing::instrument(skip_all)]
@@ -2719,6 +2766,17 @@ impl GlobalMap {
     }
 
     #[inline]
+    fn remove_by_local(&mut self, local_id: LocalId) -> Option<GlobalId> {
+        let global_id = self.local_to_global.remove(&local_id);
+
+        if let Some(global_id) = global_id {
+            self.global_to_local.remove(&global_id);
+        }
+
+        global_id
+    }
+
+    #[inline]
     fn remove_by_global(&mut self, global_id: GlobalId) -> Option<LocalId> {
         let local_id = self.global_to_local.remove(&global_id);
 
@@ -2727,5 +2785,87 @@ impl GlobalMap {
         }
 
         local_id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixStream;
+
+    use protocol::{Connection, Properties};
+
+    use super::*;
+
+    fn stream() -> (Stream, UnixStream) {
+        let (ours, theirs) = UnixStream::pair().expect("a socket pair");
+        let stream =
+            Stream::new(Connection::from_socket(ours), Properties::new()).expect("a stream");
+        (stream, theirs)
+    }
+
+    fn bound_link(stream: &mut Stream, global: u32) -> (LocalId, GraphLinkObjectId, GlobalId) {
+        let local = LocalId::new(stream.ids.alloc().expect("an identifier"));
+        let object = GraphLinkObjectId::new(stream.next_link_object);
+        stream.next_link_object += 1;
+        let global = GlobalId::new(global);
+        stream
+            .local_id_to_kind
+            .insert(local, Kind::GraphLink(object));
+        stream.created_links.insert(
+            object,
+            CreatedLink {
+                local_id: local,
+                global_id: Some(global),
+                state: None,
+            },
+        );
+        stream.link_globals.insert(global, object);
+        stream.globals.insert(local, global);
+        (local, object, global)
+    }
+
+    #[test]
+    fn a_link_the_daemon_removes_is_forgotten_and_reported() {
+        let (mut stream, _peer) = stream();
+        let (local, object, global) = bound_link(&mut stream, 120);
+
+        stream.forget_removed_id(local);
+
+        assert!(stream.created_links.is_empty());
+        assert!(stream.link_globals.is_empty());
+        assert_eq!(stream.globals.by_global(global), None);
+        assert!(!stream.ids.test(local.into_u32()));
+        assert!(
+            stream
+                .ops
+                .iter()
+                .any(|op| matches!(op, Op::GraphLinkRemoved { object: o } if *o == object))
+        );
+    }
+
+    #[test]
+    fn a_removed_id_reused_is_not_freed_by_its_old_global() {
+        let (mut stream, _peer) = stream();
+        let (local, _, old) = bound_link(&mut stream, 120);
+
+        stream.forget_removed_id(local);
+        let (reused, _, _) = bound_link(&mut stream, 121);
+        assert_eq!(reused, local);
+
+        assert_eq!(stream.globals.remove_by_global(old), None);
+        assert!(stream.ids.test(reused.into_u32()));
+    }
+
+    #[test]
+    fn a_destroy_we_sent_is_acknowledged_without_a_report() {
+        let (mut stream, _peer) = stream();
+        let (local, object, _) = bound_link(&mut stream, 120);
+
+        stream.destroy_graph_link(object).expect("destroyed");
+        stream.ops.clear();
+        stream.forget_removed_id(local);
+
+        assert!(!stream.ids.test(local.into_u32()));
+        assert!(stream.ops.is_empty());
     }
 }

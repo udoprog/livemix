@@ -75,6 +75,15 @@ impl Connection {
         })
     }
 
+    /// A connection over a socket that is already open, such as one end of a
+    /// socket pair.
+    pub fn from_socket(socket: std::os::unix::net::UnixStream) -> Self {
+        Self {
+            socket: UnixStream::from_std(socket),
+            message_sequence: 0,
+        }
+    }
+
     /// Set the connection to non-blocking mode.
     #[inline]
     pub fn set_nonblocking(&self, nonblocking: bool) -> Result<(), Error> {

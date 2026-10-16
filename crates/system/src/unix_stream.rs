@@ -31,6 +31,15 @@ impl UnixStream {
         })
     }
 
+    /// Wrap a socket that is already open, such as one end of a socket pair.
+    pub fn from_std(socket: StdUnixStream) -> Self {
+        Self {
+            socket,
+            interest: Interest::READ | Interest::HUP | Interest::ERROR,
+            modified: ChangeInterest::Unchanged,
+        }
+    }
+
     /// Set that the socket is interested in writing.
     #[inline]
     pub fn set_write_interest(&mut self) {
