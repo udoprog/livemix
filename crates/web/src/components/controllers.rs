@@ -1283,6 +1283,7 @@ mod tests {
                 rule,
                 enabled,
                 failed,
+                links_itself: false,
                 seen: 0,
             },
         );

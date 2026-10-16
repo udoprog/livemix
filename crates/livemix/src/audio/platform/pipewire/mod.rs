@@ -597,6 +597,9 @@ impl<'a> AudioBackend<'a> {
                     self.bridge.graph.dirty = true;
                     self.bridge.latency_dirty = true;
                 }
+                StreamEvent::GraphTargetsChanged => {
+                    self.bridge.graph.dirty = true;
+                }
                 StreamEvent::GraphLinkCreated { object, id } => {
                     self.bridge.note_graph_link_created(self.client, object, id);
                 }
@@ -604,8 +607,9 @@ impl<'a> AudioBackend<'a> {
                     self.bridge.note_graph_link_removed(object);
                 }
                 StreamEvent::GraphLinkFailed { object, error } => {
+                    let joined = self.bridge.joined_by_other(object, &self.stream);
                     self.bridge
-                        .note_graph_link_failed(self.client, object, &error);
+                        .note_graph_link_failed(self.client, object, &error, joined);
                 }
                 StreamEvent::GraphSettingsChanged => {
                     publish_graph_clock(self.client, &self.stream);

@@ -1061,6 +1061,7 @@ impl Rules {
         let id = RuleId::Link(link);
         let enabled = gl.enabled;
         let failed = gl.failed;
+        let links_itself = enabled && gl.links_itself;
         let direction = gl.direction;
         let stored = gl.rule.to_string();
         let text = self.drafts.get(&id).cloned().unwrap_or(stored);
@@ -1176,7 +1177,7 @@ impl Rules {
         let remove = html! {
             <button
                 type="button"
-                class="btn btn-danger quiet row-press rules-action"
+                class={classes!("btn", "btn-danger", "quiet", "row-press", "rules-action", links_itself.then_some("wanted"))}
                 title={self.l10n.text("rules-remove-hint")}
                 data-test="rule-remove"
                 onclick={ctx.link().callback(move |_: MouseEvent| Msg::Remove(id))}
@@ -1225,6 +1226,13 @@ impl Rules {
                     <span class="rules-notice" data-test="rule-failed">
                         <icon name="exclamation-triangle" class="rules-notice-icon danger" aria-hidden="true" />
                         {self.l10n.text("rules-link-failed")}
+                    </span>
+                }
+
+                if links_itself {
+                    <span class="rules-notice" data-test="rule-links-itself">
+                        <icon name="information-circle" class="rules-notice-icon" aria-hidden="true" />
+                        {self.l10n.text("rules-links-itself")}
                     </span>
                 }
 

@@ -1682,6 +1682,7 @@ async fn handler(
                             rule: gl.rule.clone(),
                             enabled: gl.enabled,
                             failed: gl.failed,
+                            links_itself: gl.links_itself,
                         },
                     ))?;
                 }

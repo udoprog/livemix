@@ -1245,6 +1245,8 @@ pub(crate) struct GraphLink {
     pub(crate) enabled: bool,
     /// Whether the daemon is currently refusing the link this rule asks for.
     pub(crate) failed: bool,
+    /// Whether the app at the other end links there on its own.
+    pub(crate) links_itself: bool,
     /// When this page first heard of the link, counting up. Ids are random, so
     /// this is what keeps a channel's rules in the order they were added: a
     /// new rule lands last, beside the press that added it. Kept across
@@ -2826,6 +2828,7 @@ impl Global {
                     rule,
                     enabled: true,
                     failed: false,
+                    links_itself: false,
                     seen: 0,
                 },
             );
@@ -2975,6 +2978,7 @@ impl Global {
                     rule: Rule::all([node_rule, Rule::equals("port.name", name.as_str())]),
                     enabled: true,
                     failed: false,
+                    links_itself: false,
                     seen: 0,
                 },
             );
@@ -8716,6 +8720,7 @@ mod tests {
             rule,
             enabled: true,
             failed: false,
+            links_itself: false,
             seen: 0,
         };
 

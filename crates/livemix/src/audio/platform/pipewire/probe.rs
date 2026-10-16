@@ -243,6 +243,7 @@ fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
             )?,
             enabled: true,
             failed: false,
+            links_itself: false,
         },
     );
 

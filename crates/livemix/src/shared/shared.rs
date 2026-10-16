@@ -1316,6 +1316,7 @@ impl<'a> SharedState<'a> {
                     rule,
                     enabled: true,
                     failed: false,
+                    links_itself: false,
                 },
             );
         }
@@ -1469,6 +1470,7 @@ impl<'a> SharedState<'a> {
                         ]),
                         enabled: true,
                         failed: false,
+                        links_itself: false,
                     },
                 );
                 written.push(new);
@@ -1592,6 +1594,27 @@ impl<'a> SharedState<'a> {
 
         self.notify(ClientEvent::GraphLinkUpdated(port, id));
         true
+    }
+
+    /// Record whether the app at the other end of a persistent link links
+    /// there on its own, so the UI can say the rule is not needed.
+    pub(crate) fn set_graph_link_links_itself(&self, id: GraphLinkId, links_itself: bool) {
+        let port = {
+            let mut graph_links = self.inner.graph_links.lock();
+
+            let Some(gl) = graph_links.get_mut(&id) else {
+                return;
+            };
+
+            if gl.links_itself == links_itself {
+                return;
+            }
+
+            gl.links_itself = links_itself;
+            gl.port
+        };
+
+        self.notify(ClientEvent::GraphLinkUpdated(port, id));
     }
 
     /// Record a node seen in the graph.
@@ -2244,6 +2267,9 @@ pub(crate) struct GraphLink {
     /// Cleared once the link binds; retried automatically whenever the graph
     /// moves.
     pub(crate) failed: bool,
+    /// Whether the app at the other end links there on its own, so the rule
+    /// is not needed.
+    pub(crate) links_itself: bool,
 }
 
 impl GraphLink {

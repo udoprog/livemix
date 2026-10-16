@@ -214,6 +214,16 @@ pod::macros::consts! {
         SUBSCRIBE_PARAMS = 1;
     }
 
+    #[example = INFO]
+    #[module = protocol::op]
+    pub struct NodeEvent(u8) {
+        UNKNOWN;
+        #[display = "Node::Info"]
+        INFO = 0;
+        #[display = "Node::Param"]
+        PARAM = 1;
+    }
+
     #[example = PARAM]
     #[module = protocol::op]
     pub struct PortEvent(u8) {

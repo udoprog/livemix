@@ -5738,6 +5738,7 @@ mod tests {
                 rule: rule.clone(),
                 enabled: true,
                 failed: false,
+                links_itself: false,
             });
 
             let bytes = musli::descriptive::to_vec(&event).expect("an event encodes");

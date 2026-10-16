@@ -36,6 +36,13 @@ pub const METADATA_VERSION: u32 = 3;
 /// The name of the metadata object holding the daemon's graph settings.
 pub const METADATA_SETTINGS: &str = "settings";
 
+/// The name of the metadata object a session manager keeps per-object choices
+/// in, such as where a stream has been moved to.
+pub const METADATA_DEFAULT: &str = "default";
+
+/// The version of the node interface this client speaks.
+pub const NODE_VERSION: u32 = 3;
+
 pod::macros::consts! {
     /// The direction of a port.
     #[example = OUTPUT]

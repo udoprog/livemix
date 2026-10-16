@@ -1275,6 +1275,7 @@ impl GraphLink {
             rule: self.rule.clone(),
             enabled: self.enabled,
             failed: false,
+            links_itself: false,
         }
     }
 }

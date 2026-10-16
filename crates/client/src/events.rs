@@ -88,4 +88,7 @@ pub enum StreamEvent {
         error: String,
     },
     GraphSettingsChanged,
+    /// Where some stream asks to be linked may have changed: a watched node's
+    /// properties arrived or changed, or the default metadata moved a stream.
+    GraphTargetsChanged,
 }

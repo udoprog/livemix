@@ -1606,6 +1606,7 @@ impl SharedState<'_> {
                         rule: link.rule.clone(),
                         enabled: link.enabled,
                         failed: false,
+                        links_itself: false,
                     },
                 );
 

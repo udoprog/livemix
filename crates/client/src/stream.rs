@@ -15,7 +15,9 @@ use protocol::ffi;
 use protocol::flags;
 use protocol::id;
 use protocol::ids::IdSet;
-use protocol::op::{self, ClientEvent, ClientNodeEvent, CoreEvent, MetadataEvent, RegistryEvent};
+use protocol::op::{
+    self, ClientEvent, ClientNodeEvent, CoreEvent, MetadataEvent, NodeEvent, RegistryEvent,
+};
 use protocol::types::Header;
 use protocol::{Connection, Properties, prop};
 use slab::Slab;
@@ -38,6 +40,9 @@ use crate::{
 /// announce for a port.
 const MAX_BUFFERS: u32 = 32;
 const MAX_METAS: u32 = 16;
+
+/// The bit of a node info's change mask saying its properties are included.
+const NODE_CHANGE_MASK_PROPS: u64 = 1 << 3;
 const MAX_DATAS: usize = 8;
 
 const CREATE_CLIENT_NODE: i32 = 0x2000;
@@ -53,6 +58,9 @@ pub struct Stream {
     registry: Option<LocalId>,
     settings_metadata: Option<LocalId>,
     settings: GraphSettings,
+    default_metadata: Option<LocalId>,
+    metadata_targets: BTreeMap<GlobalId, MetadataTarget>,
+    node_info: BTreeMap<GlobalId, Properties>,
     registries: Slab<RegistryEntry>,
     id_to_registry: BTreeMap<GlobalId, usize>,
     factories: BTreeMap<String, usize>,
@@ -110,6 +118,9 @@ impl Stream {
             registry: None,
             settings_metadata: None,
             settings: GraphSettings::default(),
+            default_metadata: None,
+            metadata_targets: BTreeMap::new(),
+            node_info: BTreeMap::new(),
             registries: Slab::new(),
             id_to_registry: BTreeMap::new(),
             factories: BTreeMap::new(),
@@ -291,8 +302,38 @@ impl Stream {
                     // this client tracks.
                     self.note_graph_settings_changed();
                 }
+                Op::BindDefault { id } => {
+                    let Some(registry) = self.registry else {
+                        tracing::warn!(?id, "No registry to bind the default metadata through");
+                        continue;
+                    };
+
+                    if self.default_metadata.is_some() {
+                        continue;
+                    }
+
+                    let local_id =
+                        LocalId::new(self.ids.alloc().context("ran out of identifiers")?);
+
+                    self.c.registry_bind(
+                        registry,
+                        id,
+                        consts::INTERFACE_METADATA,
+                        consts::METADATA_VERSION,
+                        local_id,
+                    )?;
+
+                    self.local_id_to_kind
+                        .insert(local_id, Kind::DefaultMetadata);
+                    self.globals.insert(local_id, id);
+                    self.default_metadata = Some(local_id);
+                    tracing::debug!(?id, ?local_id, "Bound default metadata");
+                }
                 Op::GraphSettingsChanged => {
                     return Ok(Some(StreamEvent::GraphSettingsChanged));
+                }
+                Op::GraphTargetsChanged => {
+                    return Ok(Some(StreamEvent::GraphTargetsChanged));
                 }
                 Op::CoreStarted => {
                     return Ok(Some(StreamEvent::Started));
@@ -814,6 +855,43 @@ impl Stream {
         self.globals.by_local(local_id)
     }
 
+    /// Bind an external node to learn its full properties, which the registry
+    /// only announces a few of. They are read with [`Stream::node_info`] once
+    /// they arrive, announced by [`StreamEvent::GraphTargetsChanged`].
+    pub fn watch_node_props(&mut self, node: GlobalId) -> Result<()> {
+        if self.globals.by_global(node).is_some() || !self.graph_nodes.contains_key(&node) {
+            return Ok(());
+        }
+
+        let Some(registry) = self.registry else {
+            return Ok(());
+        };
+
+        let local = LocalId::new(self.ids.alloc().context("ran out of identifiers")?);
+        self.c.registry_bind(
+            registry,
+            node,
+            consts::INTERFACE_NODE,
+            consts::NODE_VERSION,
+            local,
+        )?;
+        self.local_id_to_kind.insert(local, Kind::NodeInfo(node));
+        self.globals.insert(local, node);
+        Ok(())
+    }
+
+    /// The full properties of a node watched with [`Stream::watch_node_props`].
+    pub fn node_info(&self, node: GlobalId) -> Option<&Properties> {
+        self.node_info.get(&node)
+    }
+
+    /// Where the default metadata says a stream is to be linked, by
+    /// `target.object` or else the older `target.node`.
+    pub fn metadata_target(&self, node: GlobalId) -> Option<&str> {
+        let target = self.metadata_targets.get(&node)?;
+        target.object.as_deref().or(target.node.as_deref())
+    }
+
     /// Observe a connected external input port's playback latency separately
     /// from the merged latency PipeWire sends our output port.
     pub fn watch_port_latency(&mut self, port: GlobalId) -> Result<()> {
@@ -1202,6 +1280,24 @@ impl Stream {
                     }
                 }
             }
+            Kind::DefaultMetadata => {
+                let op = MetadataEvent::from_raw(self.header.op());
+                tracing::trace!("Event: {op}");
+
+                match op {
+                    MetadataEvent::PROPERTY => {
+                        self.default_metadata_property(st).context(op)?;
+                    }
+                    op => {
+                        tracing::warn!(?op, "Metadata unsupported op");
+                    }
+                }
+            }
+            Kind::NodeInfo(node) => {
+                if NodeEvent::from_raw(self.header.op()) == NodeEvent::INFO {
+                    self.node_info_event(node, st).context(NodeEvent::INFO)?;
+                }
+            }
             Kind::LatencyPort(port) => {
                 if op::PortEvent::from_raw(self.header.op()) == op::PortEvent::PARAM {
                     let mut st = st;
@@ -1432,8 +1528,14 @@ impl Stream {
                 // Only the daemon's own settings object is of interest; the rest
                 // annotate specific globals. Binding it replays every key it
                 // already holds, so the settings are known without asking.
-                if registry.props.get(prop::METADATA_NAME) == Some(consts::METADATA_SETTINGS) {
-                    self.ops.push_back(Op::BindSettings { id });
+                match registry.props.get(prop::METADATA_NAME) {
+                    Some(consts::METADATA_SETTINGS) => {
+                        self.ops.push_back(Op::BindSettings { id });
+                    }
+                    Some(consts::METADATA_DEFAULT) => {
+                        self.ops.push_back(Op::BindDefault { id });
+                    }
+                    _ => {}
                 }
             }
             consts::INTERFACE_FACTORY => {
@@ -1526,7 +1628,11 @@ impl Stream {
                         });
                     }
                 }
-                Kind::GraphLink(_) | Kind::Metadata | Kind::LatencyPort(_) => {}
+                Kind::GraphLink(_)
+                | Kind::Metadata
+                | Kind::DefaultMetadata
+                | Kind::NodeInfo(_)
+                | Kind::LatencyPort(_) => {}
             }
         }
 
@@ -1576,6 +1682,100 @@ impl Stream {
         self.ops.push_back(Op::GraphSettingsChanged);
     }
 
+    /// One property of the default metadata object. Only where a stream has
+    /// been moved to is kept.
+    #[tracing::instrument(skip_all)]
+    fn default_metadata_property(&mut self, mut st: Struct<Slice<'_>>) -> Result<()> {
+        let subject = st.read::<u32>()?;
+        let key = st.read::<Option<String>>()?;
+        let _ = st.read::<Option<String>>()?;
+        let value = st.read::<Option<String>>()?;
+
+        let changed = match key.as_deref() {
+            None if subject == u32::MAX => {
+                let had = !self.metadata_targets.is_empty();
+                self.metadata_targets.clear();
+                had
+            }
+            None => self
+                .metadata_targets
+                .remove(&GlobalId::new(subject))
+                .is_some(),
+            Some(key @ ("target.object" | "target.node")) => {
+                let target = self
+                    .metadata_targets
+                    .entry(GlobalId::new(subject))
+                    .or_default();
+
+                let slot = if key == "target.object" {
+                    &mut target.object
+                } else {
+                    &mut target.node
+                };
+
+                let changed = *slot != value;
+                *slot = value;
+
+                if target.object.is_none() && target.node.is_none() {
+                    self.metadata_targets.remove(&GlobalId::new(subject));
+                }
+
+                changed
+            }
+            Some(_) => false,
+        };
+
+        if changed {
+            self.note_graph_targets_changed();
+        }
+
+        Ok(())
+    }
+
+    /// The full properties of a node bound through [`Stream::watch_node_props`].
+    #[tracing::instrument(skip_all)]
+    fn node_info_event(&mut self, node: GlobalId, mut st: Struct<Slice<'_>>) -> Result<()> {
+        let (_id, _max_input, _max_output, change_mask) = st.read::<(u32, u32, u32, u64)>()?;
+        let _n_input = st.field()?;
+        let _n_output = st.field()?;
+        let _state = st.field()?;
+        let _error = st.field()?;
+
+        if change_mask & NODE_CHANGE_MASK_PROPS == 0 {
+            return Ok(());
+        }
+
+        let mut dict = st.read::<Struct<_>>()?;
+        let n_items = dict.read::<u32>()?;
+        let mut props = Properties::new();
+
+        for _ in 0..n_items {
+            let (key, value) = dict.read::<(&str, &str)>()?;
+            props.insert(key, value);
+        }
+
+        let same = self
+            .node_info
+            .get(&node)
+            .is_some_and(|old| old.iter().eq(props.iter()));
+
+        if !same {
+            self.node_info.insert(node, props);
+            self.note_graph_targets_changed();
+        }
+
+        Ok(())
+    }
+
+    /// Queue a targets-changed event unless one is already waiting.
+    fn note_graph_targets_changed(&mut self) {
+        if matches!(self.ops.back(), Some(Op::GraphTargetsChanged)) {
+            return;
+        }
+
+        self.ops.push_back(Op::GraphTargetsChanged);
+    }
+
     #[tracing::instrument(skip_all)]
     fn registry_global_remove(&mut self, mut st: Struct<Slice<'_>>) -> Result<()> {
         let id = st.read::<GlobalId>()?;
@@ -1614,7 +1814,19 @@ impl Stream {
                         self.settings = GraphSettings::default();
                         self.note_graph_settings_changed();
                     }
+                    Kind::DefaultMetadata => {
+                        self.default_metadata = None;
+
+                        if !self.metadata_targets.is_empty() {
+                            self.metadata_targets.clear();
+                            self.note_graph_targets_changed();
+                        }
+                    }
                     Kind::GraphLink(_) => {}
+                    Kind::NodeInfo(node) => {
+                        self.c.core_destroy(local_id)?;
+                        self.node_info.remove(&node);
+                    }
                     Kind::LatencyPort(_) => {
                         self.c.core_destroy(local_id)?;
                     }
@@ -2261,7 +2473,16 @@ enum Kind {
     ClientNode(ClientNodeId),
     GraphLink(GraphLinkObjectId),
     Metadata,
+    DefaultMetadata,
+    NodeInfo(GlobalId),
     LatencyPort(GlobalId),
+}
+
+/// Where the default metadata says one stream is to be linked.
+#[derive(Debug, Default)]
+struct MetadataTarget {
+    object: Option<String>,
+    node: Option<String>,
 }
 
 /// A PipeWire link object created by this client.
@@ -2288,7 +2509,11 @@ enum Op {
     BindSettings {
         id: GlobalId,
     },
+    BindDefault {
+        id: GlobalId,
+    },
     GraphSettingsChanged,
+    GraphTargetsChanged,
     CoreStarted,
     Pong {
         id: u32,

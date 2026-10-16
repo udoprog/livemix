@@ -2597,6 +2597,9 @@ pub struct GraphLinkUpdatedEvent {
     pub enabled: bool,
     /// Whether the daemon is currently refusing the link this rule asks for.
     pub failed: bool,
+    /// Whether the app at the other end links there on its own, so the rule
+    /// is not needed.
+    pub links_itself: bool,
 }
 
 /// A graph link has been removed.

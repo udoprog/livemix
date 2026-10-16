@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use anyhow::Result;
 use api::{AudioBackendKind, GraphLinkId, PortId as ApiPortId};
 use client::{Direction, GlobalId, GraphLinkObjectId, Stream};
-use protocol::Properties;
+use protocol::{Properties, prop};
 
 use crate::SharedClient;
 use crate::mixer::{PortIndex, Processor};
@@ -42,6 +42,15 @@ pub(super) struct WantedWire {
     pub(super) port: GlobalId,
 }
 
+/// One wire of a rule placed in the graph: the wire, and the node and port it
+/// lands on at livemix's end.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Placed {
+    pub(super) wire: WantedWire,
+    pub(super) node: GlobalId,
+    pub(super) own: GlobalId,
+}
+
 /// A graph link this backend has created (or is waiting to bind).
 pub(super) struct LiveLink {
     pub(super) object: GraphLinkObjectId,
@@ -56,6 +65,9 @@ pub(super) struct GraphLinkReconciler {
     pub(super) desired: HashMap<GraphLinkId, DesiredLink>,
     pub(super) created: HashMap<GraphLinkId, HashMap<WireKey, LiveLink>>,
     pub(super) by_object: HashMap<GraphLinkObjectId, (GraphLinkId, WireKey)>,
+    /// The wires of each rule whose last link was refused, so a rule is shown
+    /// as refused until every one of them is linked.
+    pub(super) refused: HashMap<GraphLinkId, HashSet<WireKey>>,
     pub(super) nodes_seen: BTreeMap<api::GlobalId, api::GraphNode>,
     pub(super) ports_seen: BTreeMap<api::GlobalId, api::GraphPort>,
     pub(super) dirty: bool,
@@ -81,7 +93,45 @@ impl Bridge {
         {
             live.global = Some(id);
             self.graph.dirty = true;
-            client.shared().set_graph_link_failed(glid, false);
+            self.clear_refused(client, glid, key);
+        }
+    }
+
+    /// Forget that one wire of a rule was refused, and stop showing the rule
+    /// as refused once none of its wires are.
+    fn clear_refused(&mut self, client: &SharedClient, glid: GraphLinkId, key: WireKey) {
+        if let Some(refused) = self.graph.refused.get_mut(&glid) {
+            refused.remove(&key);
+
+            if !refused.is_empty() {
+                return;
+            }
+
+            self.graph.refused.remove(&glid);
+        }
+
+        client.shared().set_graph_link_failed(glid, false);
+    }
+
+    /// Whether the wire a link of ours was asked for is already joined by a
+    /// link somebody else made, which is what a refusal for a link that
+    /// already exists means.
+    pub(super) fn joined_by_other(&self, object: GraphLinkObjectId, stream: &Stream) -> bool {
+        let Some(&(glid, (channel, ext))) = self.graph.by_object.get(&object) else {
+            return false;
+        };
+
+        let Some(want) = self.graph.desired.get(&glid) else {
+            return false;
+        };
+
+        let Some(node) = stream.graph_port(ext).map(|port| port.node) else {
+            return false;
+        };
+
+        match self.wire_endpoint(want.port, channel as usize, node, stream) {
+            Endpoint::At(_, own) => joined_by_other(stream, own, ext),
+            Endpoint::Absent | Endpoint::Pending => false,
         }
     }
 
@@ -103,11 +153,15 @@ impl Bridge {
     /// once per problem rather than once per retry: a link that stays unable
     /// to bind is asked for again every time the graph moves, and would
     /// otherwise warn forever with nothing to show for it.
+    ///
+    /// A refusal because somebody else already joined the same ports
+    /// (`joined`) is no failure: that link carries the rule, and is kept.
     pub(super) fn note_graph_link_failed(
         &mut self,
         client: &SharedClient,
         object: GraphLinkObjectId,
         error: &str,
+        joined: bool,
     ) {
         let Some((glid, key)) = self.graph.by_object.remove(&object) else {
             return;
@@ -120,6 +174,19 @@ impl Bridge {
         if self.graph.created.get(&glid).is_some_and(HashMap::is_empty) {
             self.graph.created.remove(&glid);
         }
+
+        if joined {
+            tracing::debug!(
+                ?glid,
+                ?key,
+                error,
+                "A link a rule asked for is already there"
+            );
+            self.clear_refused(client, glid, key);
+            return;
+        }
+
+        self.graph.refused.entry(glid).or_default().insert(key);
 
         if client.shared().set_graph_link_failed(glid, true) {
             tracing::warn!(
@@ -167,7 +234,7 @@ impl Bridge {
         }
 
         if !self.graph.unlinked {
-            self.reconcile_graph_links(stream)?;
+            self.reconcile_graph_links(client, stream)?;
         }
 
         self.publish_foreign_links(client, stream);
@@ -388,23 +455,12 @@ impl Bridge {
         client.shared().set_foreign_links(links);
     }
 
-    /// The foreign links joining one strip channel to one graph port, by the
-    /// global id each of them is taken down by.
-    fn foreign_links_joining(
-        &self,
-        stream: &Stream,
-        own: GlobalId,
-        peer: GlobalId,
-    ) -> Vec<GlobalId> {
-        stream
-            .graph_connections()
-            .filter(|c| !stream.is_own_graph_link(c.id) && c.joins(own, peer))
-            .map(|c| c.id)
-            .collect()
-    }
-
     /// Create/destroy PipeWire links so the graph matches the desired set.
-    pub(super) fn reconcile_graph_links(&mut self, stream: &mut Stream) -> Result<()> {
+    pub(super) fn reconcile_graph_links(
+        &mut self,
+        client: &SharedClient,
+        stream: &mut Stream,
+    ) -> Result<()> {
         let mut wanted = self.wanted_wires();
         let wants = self
             .graph
@@ -413,6 +469,11 @@ impl Bridge {
             .map(|(&id, want)| (id, want.port, want.direction))
             .collect::<Vec<_>>();
 
+        let desired = &self.graph.desired;
+        self.graph
+            .refused
+            .retain(|glid, _| desired.contains_key(glid));
+
         let mut pending = false;
 
         'links: for (glid, port, direction) in wants {
@@ -420,7 +481,7 @@ impl Bridge {
 
             for wire in wanted.remove(&glid).unwrap_or_default() {
                 match self.wire_endpoint(port, wire.channel as usize, wire.node, stream) {
-                    Endpoint::At(node, own) => targets.push((wire, node, own)),
+                    Endpoint::At(node, own) => targets.push(Placed { wire, node, own }),
                     Endpoint::Absent => {}
                     Endpoint::Pending => {
                         pending = true;
@@ -439,7 +500,7 @@ impl Bridge {
             for key in existing {
                 if targets
                     .iter()
-                    .any(|(wire, _, _)| (wire.channel, wire.port) == key)
+                    .any(|placed| (placed.wire.channel, placed.wire.port) == key)
                 {
                     continue;
                 }
@@ -452,32 +513,44 @@ impl Bridge {
                 }
             }
 
-            for (wire, our_node_global, own_port_global) in targets {
-                for id in self.foreign_links_joining(stream, own_port_global, wire.port) {
-                    tracing::debug!(?glid, ?id, "Taking down a foreign link a rule now covers");
-
-                    stream.destroy_graph_connection(id)?;
+            for placed in &targets {
+                if stream
+                    .graph_node(placed.wire.node)
+                    .and_then(|node| node.props.get(prop::MEDIA_CLASS))
+                    .is_some_and(|class| class.starts_with("Stream/"))
+                {
+                    stream.watch_node_props(placed.wire.node)?;
                 }
+            }
 
+            let itself = targets.iter().any(|placed| {
+                let (Some(peer), Some(ours)) = (
+                    stream.node_info(placed.wire.node),
+                    stream.graph_node(placed.node),
+                ) else {
+                    return false;
+                };
+
+                links_itself(
+                    peer,
+                    stream.metadata_target(placed.wire.node),
+                    &ours.props,
+                    placed.node,
+                )
+            });
+
+            client.shared().set_graph_link_links_itself(glid, itself);
+
+            let make = self.settle_wires(client, glid, targets, |own, ext| {
+                joined_by_other(stream, own, ext)
+            });
+
+            for Placed { wire, node, own } in make {
                 let key = (wire.channel, wire.port);
 
-                let already = self
-                    .graph
-                    .created
-                    .get(&glid)
-                    .is_some_and(|m| m.contains_key(&key));
-
-                if already {
-                    continue;
-                }
-
                 let (out_node, out_port, in_node, in_port) = match direction {
-                    api::Direction::Output => {
-                        (our_node_global, own_port_global, wire.node, wire.port)
-                    }
-                    api::Direction::Input => {
-                        (wire.node, wire.port, our_node_global, own_port_global)
-                    }
+                    api::Direction::Output => (node, own, wire.node, wire.port),
+                    api::Direction::Input => (wire.node, wire.port, node, own),
                 };
 
                 let object = stream.create_graph_link(out_node, out_port, in_node, in_port)?;
@@ -501,6 +574,53 @@ impl Bridge {
         }
 
         Ok(())
+    }
+
+    /// **A link already joining a wire's ports carries it, whoever made it.**
+    /// The daemon refuses a second link between the same two ports, so a
+    /// rule asking for one an app's session manager has already made would
+    /// only ever be refused. Such a wire is left to the link that is there,
+    /// and is made again by the rule once that link goes. Returns the wires
+    /// that still need a link of livemix's own.
+    pub(super) fn settle_wires(
+        &mut self,
+        client: &SharedClient,
+        glid: GraphLinkId,
+        targets: Vec<Placed>,
+        joined: impl Fn(GlobalId, GlobalId) -> bool,
+    ) -> Vec<Placed> {
+        let mut make = Vec::new();
+
+        for placed in targets {
+            let key = (placed.wire.channel, placed.wire.port);
+
+            let ours = self
+                .graph
+                .created
+                .get(&glid)
+                .is_some_and(|m| m.contains_key(&key));
+
+            if ours {
+                continue;
+            }
+
+            if joined(placed.own, placed.wire.port) {
+                if self
+                    .graph
+                    .refused
+                    .get(&glid)
+                    .is_some_and(|refused| refused.contains(&key))
+                {
+                    self.clear_refused(client, glid, key);
+                }
+
+                continue;
+            }
+
+            make.push(placed);
+        }
+
+        make
     }
 
     /// Push what livemix can see of the graph into shared state, so that every
@@ -596,6 +716,47 @@ fn stamped(props: &Properties) -> api::Props {
     props
 }
 
+/// Whether a link somebody other than livemix made joins these two ports.
+fn joined_by_other(stream: &Stream, own: GlobalId, ext: GlobalId) -> bool {
+    stream
+        .graph_connections()
+        .any(|c| !stream.is_own_graph_link(c.id) && c.joins(own, ext))
+}
+
+/// **Whether the app at the far end of a wire links there on its own**: it
+/// is a stream its session manager connects (`node.autoconnect`), and where
+/// it asks to go names the livemix node the wire lands on. Where a stream
+/// has been moved to (`moved`, from the default metadata) comes before what
+/// it asked for itself. `ours` and `id` are the livemix node, which a target
+/// may name by its name, its serial or its id.
+pub(super) fn links_itself(
+    peer: &Properties,
+    moved: Option<&str>,
+    ours: &Properties,
+    id: GlobalId,
+) -> bool {
+    let autoconnect = peer
+        .get(prop::NODE_AUTOCONNECT)
+        .is_some_and(|value| matches!(value, "true" | "1"));
+
+    if !autoconnect {
+        return false;
+    }
+
+    let Some(target) = moved
+        .or_else(|| peer.get(prop::TARGET_OBJECT))
+        .or_else(|| peer.get(prop::NODE_TARGET))
+    else {
+        return false;
+    };
+
+    let target = target.trim_matches('"');
+
+    ours.get(prop::NODE_NAME) == Some(target)
+        || ours.get(prop::OBJECT_SERIAL) == Some(target)
+        || target.parse::<u32>().is_ok_and(|n| n == id.get())
+}
+
 /// Convert a client-library direction into the api direction.
 pub(super) fn client_direction(direction: Direction) -> api::Direction {
     match direction {
@@ -635,6 +796,7 @@ mod tests {
                 rule: api::Rule::always(),
                 enabled: true,
                 failed: false,
+                links_itself: false,
             },
         );
 
@@ -853,7 +1015,7 @@ mod tests {
 
         bridge.graph.by_object.insert(object, (rule, (0, ext)));
 
-        bridge.note_graph_link_failed(&client, object, "unknown resource");
+        bridge.note_graph_link_failed(&client, object, "unknown resource", false);
 
         assert!(
             !bridge.graph.created.contains_key(&rule),
@@ -906,6 +1068,155 @@ mod tests {
         assert!(
             !client.shared().graph_links().lock()[&rule].failed,
             "the refusal is cleared once the link actually binds"
+        );
+    }
+
+    fn refused_once(bridge: &mut Bridge, rule: GraphLinkId, ext: GlobalId, object: u32) {
+        let object = GraphLinkObjectId::new(object);
+
+        bridge.graph.created.entry(rule).or_default().insert(
+            (0, ext),
+            LiveLink {
+                object,
+                global: None,
+            },
+        );
+
+        bridge.graph.by_object.insert(object, (rule, (0, ext)));
+    }
+
+    fn placed(ext: GlobalId) -> Placed {
+        Placed {
+            wire: WantedWire {
+                channel: 0,
+                node: GlobalId::new(30),
+                port: ext,
+            },
+            node: GlobalId::new(40),
+            own: GlobalId::new(41),
+        }
+    }
+
+    /// **A refusal because the link is already there is no failure.** The
+    /// daemon refuses a second link between two ports an app's session
+    /// manager has already joined, and that link is carrying the rule.
+    #[test]
+    fn a_refusal_for_a_link_already_there_is_not_shown() {
+        let mut bridge = bridge();
+
+        let rule = GraphLinkId::new(7);
+        let ext = GlobalId::new(31);
+        let client = shared_client_with_link(rule, ApiPortId::new(9));
+
+        refused_once(&mut bridge, rule, ext, 1);
+        bridge.note_graph_link_failed(&client, GraphLinkObjectId::new(1), "File exists", true);
+
+        assert!(!bridge.graph.created.contains_key(&rule));
+        assert!(!bridge.graph.refused.contains_key(&rule));
+        assert!(!client.shared().graph_links().lock()[&rule].failed);
+    }
+
+    /// **A link somebody else made satisfies the rule asking for it.** It is
+    /// not asked for a second time, and a refusal that came before it was
+    /// seen is cleared.
+    #[test]
+    fn a_wire_already_joined_is_left_to_that_link() {
+        let mut bridge = bridge();
+
+        let rule = GraphLinkId::new(7);
+        let ext = GlobalId::new(31);
+        let client = shared_client_with_link(rule, ApiPortId::new(9));
+
+        refused_once(&mut bridge, rule, ext, 1);
+        bridge.note_graph_link_failed(&client, GraphLinkObjectId::new(1), "File exists", false);
+        assert!(client.shared().graph_links().lock()[&rule].failed);
+
+        let make = bridge.settle_wires(&client, rule, vec![placed(ext)], |own, at| {
+            own == GlobalId::new(41) && at == ext
+        });
+
+        assert!(make.is_empty(), "no second link is asked for");
+        assert!(
+            !client.shared().graph_links().lock()[&rule].failed,
+            "and the rule is not shown as refused"
+        );
+
+        let make = bridge.settle_wires(&client, rule, vec![placed(ext)], |_, _| false);
+        assert_eq!(make.len(), 1, "once that link goes, the rule makes its own");
+    }
+
+    /// **A rule stays refused while any of its wires is.**
+    #[test]
+    fn a_rule_is_refused_until_every_wire_is_linked() {
+        let mut bridge = bridge();
+
+        let rule = GraphLinkId::new(7);
+        let (a, b) = (GlobalId::new(31), GlobalId::new(32));
+        let client = shared_client_with_link(rule, ApiPortId::new(9));
+
+        refused_once(&mut bridge, rule, a, 1);
+        bridge.note_graph_link_failed(&client, GraphLinkObjectId::new(1), "busy", false);
+        refused_once(&mut bridge, rule, b, 2);
+        bridge.note_graph_link_failed(&client, GraphLinkObjectId::new(2), "busy", false);
+
+        bridge.settle_wires(&client, rule, vec![placed(a)], |_, at| at == a);
+        assert!(client.shared().graph_links().lock()[&rule].failed);
+
+        bridge.settle_wires(&client, rule, vec![placed(b)], |_, at| at == b);
+        assert!(!client.shared().graph_links().lock()[&rule].failed);
+    }
+
+    fn properties(pairs: &[(&str, &str)]) -> Properties {
+        let mut props = Properties::new();
+
+        for (key, value) in pairs {
+            props.insert(*key, *value);
+        }
+
+        props
+    }
+
+    /// **An app that links to livemix itself is told apart from one that
+    /// does not**, by what its session manager reads: whether it connects
+    /// on its own, and where it asks to go.
+    #[test]
+    fn an_app_targeting_the_node_links_itself() {
+        let ours = properties(&[
+            ("node.name", "livemix.to-discord"),
+            ("object.serial", "152"),
+        ]);
+        let id = GlobalId::new(60);
+
+        let peer =
+            |target: &str| properties(&[("node.autoconnect", "true"), ("target.object", target)]);
+
+        assert!(links_itself(&peer("livemix.to-discord"), None, &ours, id));
+        assert!(links_itself(&peer("152"), None, &ours, id));
+        assert!(links_itself(&peer("60"), None, &ours, id));
+        assert!(!links_itself(&peer("alsa_input.usb-mic"), None, &ours, id));
+
+        let legacy = properties(&[("node.autoconnect", "true"), ("node.target", "60")]);
+        assert!(links_itself(&legacy, None, &ours, id));
+
+        let manual = properties(&[
+            ("node.autoconnect", "false"),
+            ("target.object", "livemix.to-discord"),
+        ]);
+        assert!(!links_itself(&manual, None, &ours, id), "linked by hand");
+
+        let untargeted = properties(&[("node.autoconnect", "true")]);
+        assert!(
+            !links_itself(&untargeted, None, &ours, id),
+            "follows the default"
+        );
+
+        assert!(
+            links_itself(&untargeted, Some("152"), &ours, id),
+            "moved to livemix"
+        );
+        assert!(
+            !links_itself(&peer("livemix.to-discord"), Some("99"), &ours, id),
+            "moved away from livemix"
         );
     }
 }

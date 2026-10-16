@@ -58,10 +58,12 @@ properties! {
     NODE_NAME = "node.name";
     NODE_NICK = "node.nick";
     NODE_PASSIVE = "node.passive";
+    NODE_TARGET = "node.target";
     NODE_TRIGGER = "node.trigger";
     NODE_VIRTUAL = "node.virtual";
     OBJECT_LINGER = "object.linger";
     OBJECT_PATH = "object.path";
+    OBJECT_SERIAL = "object.serial";
     PORT_ALIAS = "port.alias";
     PORT_DIRECTION = "port.direction";
     PORT_ID = "port.id";
@@ -70,6 +72,7 @@ properties! {
     STATE_RESTORE_PROPS = "state.restore-props";
     STATE_RESTORE_TARGET = "state.restore-target";
     STREAM_MONITOR = "stream.monitor";
+    TARGET_OBJECT = "target.object";
 }
 
 /// The key of a property.

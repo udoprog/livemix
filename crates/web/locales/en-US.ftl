@@ -2250,6 +2250,7 @@ rules-showing-crossing-name = { $device } and { $name }
 rules-showing-gone = Narrowed to
 rules-showing-gone-name = something that has been removed
 rules-link-failed = The device refused this connection. Press the button beside it to try again. See Log for why.
+rules-links-itself = The app at the other end connects here by itself, so this rule is not needed. You can remove it and let the app keep the connection.
 
 ## Graph inspector (inspector.rs)
 

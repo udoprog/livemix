@@ -1787,6 +1787,7 @@ impl Component for App {
                         rule,
                         enabled,
                         failed,
+                        links_itself,
                     }) => {
                         self.global.put_graph_link(
                             id,
@@ -1797,6 +1798,7 @@ impl Component for App {
                                 rule,
                                 enabled,
                                 failed,
+                                links_itself,
                                 seen: 0,
                             },
                         );
