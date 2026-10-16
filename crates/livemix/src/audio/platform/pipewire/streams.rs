@@ -716,6 +716,7 @@ mod tests {
                 channel: api::Channel::default(),
                 kind: api::Kind::Stereo,
                 control: crate::shared::AtomicState::shared(crate::shared::State::default()),
+                hold: api::AppHold::Suggest,
             },
         );
     }

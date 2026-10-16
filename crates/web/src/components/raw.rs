@@ -660,6 +660,7 @@ impl Raw {
             | ConfigField::TextColor
             | ConfigField::Desktop
             | ConfigField::Device
+            | ConfigField::AppHold
             | ConfigField::MidiEnabled
             | ConfigField::Width
             | ConfigField::StripLayout
@@ -1403,6 +1404,7 @@ mod tests {
                 },
                 desktop: false,
                 device: false,
+                app_hold: api::AppHold::Suggest,
                 width: api::STRIP_UNITS,
                 layout: None,
                 outputs: Default::default(),

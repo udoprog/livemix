@@ -19,6 +19,7 @@ mod retirement;
 mod schedule;
 mod stream_volume;
 mod streams;
+mod targets;
 mod transport;
 
 use std::os::fd::AsRawFd;

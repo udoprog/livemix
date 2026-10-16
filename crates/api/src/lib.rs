@@ -1549,7 +1549,7 @@ impl RawTarget {
         let optional = match self {
             Self::Port { .. } => matches!(
                 field,
-                F::Color | F::TextColor | F::StripLayout | F::ReportLatency
+                F::Color | F::TextColor | F::StripLayout | F::ReportLatency | F::AppHold
             ),
             Self::Bus { .. } | Self::Dca { .. } | Self::Track { .. } => {
                 matches!(field, F::Color | F::TextColor | F::StripLayout)
@@ -2316,6 +2316,51 @@ pub enum Insertion {
     PostFader,
     #[musli(Text, name = "post-fx")]
     PostFaderEffects,
+}
+
+/// How firmly a strip holds the applications its rules match. An app's
+/// stream is linked by the session manager wherever its target points, so
+/// rather than linking it as well (and the app playing to two places),
+/// livemix points the app's target at the strip.
+#[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AppHold {
+    /// Point the app at the strip when it appears or the rule changes; a
+    /// move made elsewhere holds until then.
+    #[default]
+    #[musli(Text, name = "suggest")]
+    Suggest,
+    /// Keep the app pointed at the strip, pointing it back if it is moved.
+    #[musli(Text, name = "enforce")]
+    Enforce,
+    /// Link the app directly and never touch its target.
+    #[musli(Text, name = "link-directly")]
+    LinkDirectly,
+}
+
+impl AppHold {
+    /// Every mode, in the order a picker lists them.
+    pub const ALL: [AppHold; 3] = [AppHold::Suggest, AppHold::Enforce, AppHold::LinkDirectly];
+
+    /// The stored spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Suggest => "suggest",
+            Self::Enforce => "enforce",
+            Self::LinkDirectly => "link-directly",
+        }
+    }
+
+    /// Read a stored value; anything unknown is `None`, and a missing row is
+    /// [`AppHold::Suggest`].
+    pub fn from_value(value: &Value) -> Option<Self> {
+        let text = value.as_string()?;
+        Self::ALL.into_iter().find(|hold| hold.as_str() == text)
+    }
+
+    /// The value it is stored as.
+    pub fn to_value(self) -> Value {
+        Value::from(String::from(self.as_str()))
+    }
 }
 
 /// Where a plugin's detector reads, when it is keyed off another strip or off

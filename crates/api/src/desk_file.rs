@@ -307,6 +307,8 @@ pub struct DeskPort {
     pub monitor: bool,
     pub desktop: bool,
     pub device: bool,
+    #[musli(default, skip_encoding_if = crate::is_default)]
+    pub app_hold: crate::AppHold,
     pub width: u32,
     #[musli(default, skip_encoding_if = Option::is_none)]
     pub layout: Option<Value>,
@@ -575,6 +577,7 @@ mod tests {
                     monitor: false,
                     desktop: true,
                     device: false,
+                    app_hold: crate::AppHold::Suggest,
                     width: 3,
                     layout: Some(Value::from(String::from("compact"))),
                 }],

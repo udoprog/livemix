@@ -31,6 +31,24 @@ and muting the stream mutes the strip.
 
 A strip with **Separate device** on shows up as that device instead.
 
+## Applications picked up by a connection
+
+When a connection picks up an application's own sound, such as a browser or
+a music player, livemix points the application at the strip rather than
+connecting it alongside, so it plays to the strip only and not also to your
+default device. If nothing connects it there within a few seconds, livemix
+connects it itself.
+
+What happens when you move the application elsewhere, for example in your
+desktop's sound settings, depends on the strip's **Apps** setting. With
+**Suggest** your move stays until the application restarts or the connection
+changes. With **Enforce** livemix points it back to the strip. With **Link
+directly** livemix connects the application itself and never points it
+anywhere, so it may also keep playing to your default device.
+
+Disconnecting the strip, or turning the connection off, points the
+application back at your default device.
+
 ## Make a channel selectable by applications
 
 In an input or output strip's settings, enable **Separate device** to publish

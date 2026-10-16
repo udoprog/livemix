@@ -466,6 +466,7 @@ fn desk_port(port: &Port) -> DeskPort {
         monitor: port.monitor,
         desktop: port.desktop,
         device: port.device,
+        app_hold: port.app_hold,
         width: port.width,
         layout: port.layout.clone(),
     }
@@ -509,6 +510,7 @@ fn apply_port(port: &mut Port, desk: &DeskPort, name: String, order: u32) {
     port.monitor = desk.monitor && output;
     port.desktop = desk.desktop;
     port.device = desk.device;
+    port.app_hold = desk.app_hold;
     port.width = api::clamp_strip_units(desk.width);
     port.layout = desk.layout.clone();
 

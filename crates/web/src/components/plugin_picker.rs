@@ -567,6 +567,7 @@ mod tests {
                 record: false,
                 desktop: false,
                 device: false,
+                app_hold: api::AppHold::Suggest,
                 width: api::STRIP_UNITS,
                 layout: None,
                 fader: Default::default(),

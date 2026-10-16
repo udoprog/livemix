@@ -89,6 +89,8 @@ pub struct Port {
     pub(crate) monitor: bool,
     pub(crate) desktop: bool,
     pub(crate) device: bool,
+    /// How firmly the strip holds the apps its rules match.
+    pub(crate) app_hold: api::AppHold,
     /// The retired flag that said this port *was* the virtual instrument. It is
     /// read once, by
     /// [`SharedState::migrate_virtual_instrument`](crate::shared::SharedState::migrate_virtual_instrument),
@@ -182,6 +184,7 @@ impl Port {
             monitor,
             desktop: false,
             device: false,
+            app_hold: api::AppHold::Suggest,
             virtual_instrument: false,
             width: api::STRIP_UNITS,
             layout: None,
@@ -233,6 +236,13 @@ impl Port {
                 set_flag(&mut self.auto_output_delay, value)
             }
             ConfigField::Device => set_flag(&mut self.device, value),
+            ConfigField::AppHold => match api::AppHold::from_value(value) {
+                Some(hold) if hold != self.app_hold => {
+                    self.app_hold = hold;
+                    true
+                }
+                _ => false,
+            },
             ConfigField::MidiEnabled => set_flag(&mut self.midi_enabled, value),
             ConfigField::Width => set_units(&mut self.width, value),
             ConfigField::StripLayout => set_layout(&mut self.layout, value),
@@ -275,6 +285,7 @@ impl Port {
             ConfigField::Desktop => return flag_config(self.desktop),
             ConfigField::AutoOutputDelay => return flag_config(self.auto_output_delay),
             ConfigField::Device => return flag_config(self.device),
+            ConfigField::AppHold => return Some(self.app_hold.to_value()),
             ConfigField::MidiEnabled => return flag_config(self.midi_enabled),
             ConfigField::Width => return units_config(self.width),
             ConfigField::StripLayout => return self.layout.clone(),

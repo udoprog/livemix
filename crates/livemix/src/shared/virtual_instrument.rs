@@ -811,6 +811,7 @@ mod tests {
             monitor: false,
             desktop: false,
             device: false,
+            app_hold: api::AppHold::Suggest,
             virtual_instrument: true,
             width: api::STRIP_UNITS,
             layout: None,

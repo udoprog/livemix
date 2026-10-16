@@ -127,6 +127,7 @@ impl Config {
             monitor: false,
             desktop: false,
             device: false,
+            app_hold: api::AppHold::Suggest,
             virtual_instrument: false,
             width: api::STRIP_UNITS,
             layout: None,
@@ -163,6 +164,7 @@ impl Config {
                 monitor: false,
                 desktop: false,
                 device: false,
+                app_hold: api::AppHold::Suggest,
                 virtual_instrument: false,
                 width: api::STRIP_UNITS,
                 layout: None,
@@ -278,6 +280,7 @@ pub(crate) struct Port {
     pub(crate) monitor: bool,
     pub(crate) desktop: bool,
     pub(crate) device: bool,
+    pub(crate) app_hold: api::AppHold,
     pub(crate) virtual_instrument: bool,
     pub(crate) width: u32,
     pub(crate) layout: Option<Value>,
@@ -334,6 +337,11 @@ impl Port {
             ConfigField::Device => {
                 if let Some(device) = value.as_bool() {
                     self.device = device;
+                }
+            }
+            ConfigField::AppHold => {
+                if let Some(hold) = api::AppHold::from_value(value) {
+                    self.app_hold = hold;
                 }
             }
             ConfigField::Virtual => {
@@ -470,6 +478,7 @@ impl Port {
         port.controller_managed = self.controller_managed;
         port.desktop = self.desktop;
         port.device = self.device;
+        port.app_hold = self.app_hold;
         port.virtual_instrument = self.virtual_instrument;
         port.width = self.width;
         port.layout = self.layout.clone();

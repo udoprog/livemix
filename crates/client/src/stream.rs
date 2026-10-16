@@ -993,6 +993,27 @@ impl Stream {
         Ok(true)
     }
 
+    /// Point a stream at a target in the session manager's default metadata,
+    /// as a desktop mixer's move does: `target.object` for `node` set to the
+    /// target's `object.serial`, or removed with `None`. Answers whether
+    /// there was a default metadata object to write to.
+    pub fn set_metadata_target(&mut self, node: GlobalId, serial: Option<&str>) -> Result<bool> {
+        let Some(id) = self.default_metadata else {
+            return Ok(false);
+        };
+
+        self.c.metadata_set_property(
+            id,
+            node.get(),
+            "target.object",
+            serial.map(|_| "Spa:Id"),
+            serial,
+        )?;
+
+        tracing::debug!(?node, ?serial, "Set a stream's target");
+        Ok(true)
+    }
+
     /// Create a PipeWire link between two ports identified by their global ids.
     pub fn create_graph_link(
         &mut self,

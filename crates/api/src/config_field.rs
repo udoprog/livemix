@@ -67,6 +67,7 @@ fields! {
     StripLayout = "strip-layout",
     StripTemplate = "strip-template",
     Device = "device",
+    AppHold = "app-hold",
     MidiEnabled = "midi-enabled",
     Controller = "controller",
     ControllerManaged = "controller-managed",
@@ -241,7 +242,7 @@ impl ConfigField {
     /// names and nothing else. `PortConfigChanged` is not filtered by the
     /// list, so a later edit still arrives; what is lost is the value a client
     /// starts from, and the strip draws its default in place of it.
-    pub const PORT: [ConfigField; 9] = [
+    pub const PORT: [ConfigField; 10] = [
         ConfigField::Controller,
         ConfigField::Name,
         ConfigField::Channel,
@@ -249,13 +250,14 @@ impl ConfigField {
         ConfigField::TextColor,
         ConfigField::Desktop,
         ConfigField::Device,
+        ConfigField::AppHold,
         ConfigField::Width,
         ConfigField::StripLayout,
     ];
 
     /// Everything one port keeps in `port_config`, which is everything about it
     /// except which side of the graph it is on.
-    pub const PORT_ROW: [ConfigField; 26] = [
+    pub const PORT_ROW: [ConfigField; 27] = [
         ConfigField::Width,
         ConfigField::StripLayout,
         ConfigField::Controller,
@@ -269,6 +271,7 @@ impl ConfigField {
         ConfigField::TextColor,
         ConfigField::Desktop,
         ConfigField::Device,
+        ConfigField::AppHold,
         ConfigField::Trim,
         ConfigField::OutputGain,
         ConfigField::Polarity,

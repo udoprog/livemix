@@ -231,6 +231,7 @@ fn strip(
         fader: Fader::default(),
         desktop: false,
         device: false,
+        app_hold: api::AppHold::Suggest,
         width: api::STRIP_UNITS,
         layout: None,
         outputs: HashMap::new(),

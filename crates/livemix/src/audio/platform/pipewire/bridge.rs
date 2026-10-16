@@ -74,6 +74,8 @@ pub(super) struct Label {
     pub(super) kind: api::Kind,
     /// The strip's fader, which its streams' volume stands for.
     pub(super) control: Arc<AtomicState>,
+    /// How firmly the strip holds the apps its rules match.
+    pub(super) hold: api::AppHold,
 }
 
 /// The strip channels of one livemix port.
@@ -215,6 +217,7 @@ impl Bridge {
                         api::ConfigField::from_key(&key),
                         Some(
                             api::ConfigField::Device
+                                | api::ConfigField::AppHold
                                 | api::ConfigField::Name
                                 | api::ConfigField::Channel
                         )
@@ -243,6 +246,7 @@ impl Bridge {
                             channel: p.channel,
                             kind: p.kind,
                             control: p.control.clone(),
+                            hold: p.app_hold,
                         },
                     );
 
@@ -454,16 +458,23 @@ impl Bridge {
                     let graph_links = shared.graph_links().lock();
 
                     if let Some(gl) = graph_links.get(&id) {
-                        self.graph.desired.insert(
-                            id,
-                            DesiredLink {
-                                port: gl.port,
-                                target: gl.target,
-                                direction: gl.direction,
-                                rule: gl.rule.clone(),
-                                enabled: gl.enabled,
-                            },
-                        );
+                        let want = DesiredLink {
+                            port: gl.port,
+                            target: gl.target,
+                            direction: gl.direction,
+                            rule: gl.rule.clone(),
+                            enabled: gl.enabled,
+                        };
+
+                        if self.graph.desired.get(&id) != Some(&want) {
+                            for ((glid, _), target) in &mut self.graph.app_targets {
+                                if *glid == id {
+                                    target.refresh = true;
+                                }
+                            }
+                        }
+
+                        self.graph.desired.insert(id, want);
                     }
 
                     self.graph.dirty = true;

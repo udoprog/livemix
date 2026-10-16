@@ -1144,6 +1144,218 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
     result
 }
 
+/// The app the target probe plays as, and the sink it would otherwise go to.
+const APP_PLAYER: &str = "livemix-app-probe-player";
+const APP_SPEAKERS: &str = "livemix-app-probe-speakers";
+
+/// **An app a rule matches is pointed at its strip and linked there once**,
+/// by the session manager, rather than linked by livemix beside the link to
+/// the default device. A move made elsewhere holds under Suggest and is put
+/// back under Enforce, and turning the rule off points the app back at the
+/// default device.
+///
+/// Needs a session manager, so run it against a private daemon with
+/// WirePlumber on it (no hardware monitors), never the desktop's:
+///
+/// ```text
+/// PIPEWIRE_RUNTIME_DIR=<dir> pipewire -c <a config with only the core modules>
+/// PIPEWIRE_RUNTIME_DIR=<dir> XDG_CONFIG_HOME=<private> XDG_STATE_HOME=<private> \
+///     wireplumber -p <a profile inheriting policy, without hardware>
+/// PIPEWIRE_RUNTIME_DIR=<dir> cargo test -p livemix -- --ignored an_app_a_rule_matches
+/// ```
+#[test]
+#[ignore = "needs a PipeWire daemon with WirePlumber, pw-cli, pw-dump, pw-metadata and pw-cat"]
+fn an_app_a_rule_matches_is_pointed_at_its_strip() -> Result<()> {
+    let _speakers = ProbeNode::null_sink(APP_SPEAKERS)?;
+
+    let shared = crate::shared::Shared::from_config(
+        &crate::config::Config::new(),
+        std::sync::Arc::new(crate::storage::Memory::new()),
+    )?;
+    let state = shared.shared();
+
+    let strip = state.add_port(api::Direction::Input, api::Kind::Mono, false);
+    state.set_port_config(
+        strip,
+        api::ConfigField::Name.key(),
+        api::Value::from(String::from("probe apps")),
+    );
+    let rule = state
+        .add_graph_link_target(
+            strip,
+            api::LinkTarget::Node {
+                layout: api::Layout::Auto,
+            },
+            api::Rule::parse(&format!("node.name = \"{APP_PLAYER}\""))?,
+        )
+        .ok_or_else(|| anyhow::anyhow!("no rule"))?;
+
+    let notify = Arc::new(Wake::new()?);
+    let shutdown = Arc::new(Wake::new()?);
+    let client = shared.wake_client(notify.clone());
+    let audio = thread::Builder::new()
+        .name("livemix-app-probe".to_owned())
+        .spawn({
+            let shutdown = shutdown.clone();
+            move || -> Result<()> {
+                let mut backend = super::AudioBackend::new(
+                    &shutdown,
+                    &notify,
+                    &client,
+                    Arc::new(crate::network::Engine::default()),
+                    crate::audio::Identity::default(),
+                    false,
+                )?;
+                backend.run()
+            }
+        })?;
+
+    let result = (|| -> Result<()> {
+        let capture = format!("livemix.in.{strip}");
+
+        anyhow::ensure!(
+            wait_until_long(|| Dump::read().node(&capture).is_some()),
+            "the strip's stream never came up"
+        );
+
+        let dir = tempfile::tempdir()?;
+        let tone = dir.path().join("tone.raw");
+        std::fs::write(&tone, vec![0u8; 48000 * 4 * 60])?;
+
+        let _player = ProbeChild(
+            Command::new("pw-cat")
+                .args([
+                    "--playback",
+                    "--raw",
+                    "--format",
+                    "f32",
+                    "--rate",
+                    "48000",
+                    "--channels",
+                    "1",
+                ])
+                .arg("--properties")
+                .arg(format!("node.name={APP_PLAYER}"))
+                .arg(&tone)
+                .spawn()?,
+        );
+
+        let only_to = |dump: &Dump, to: &str| {
+            let (Some(app), Some(to)) = (dump.node(APP_PLAYER), dump.node(to)) else {
+                return false;
+            };
+
+            let out = dump
+                .links()
+                .into_iter()
+                .filter(|link| link.output_node == app.id)
+                .collect::<Vec<_>>();
+
+            !out.is_empty() && out.iter().all(|link| link.input_node == to.id)
+        };
+
+        let settled = |to: &str| {
+            let mut dump = Dump::default();
+            let ok = wait_until_long(|| {
+                dump = Dump::read();
+                only_to(&dump, to)
+            });
+            (ok, dump)
+        };
+
+        let (ok, dump) = settled(&capture);
+        anyhow::ensure!(
+            ok,
+            "the app was not linked to the strip alone: {:#?}",
+            dump.links()
+        );
+
+        let serial =
+            |dump: &Dump, name: &str| dump.node(name).and_then(|node| node.prop("object.serial"));
+        let app = dump
+            .node(APP_PLAYER)
+            .map(|node| node.id)
+            .unwrap_or_default();
+        let ours = serial(&dump, &capture).unwrap_or_default();
+        let speakers = serial(&dump, APP_SPEAKERS).unwrap_or_default();
+
+        let target = || {
+            let out = Command::new("pw-metadata")
+                .args(["-n", "default", &app.to_string(), "target.object"])
+                .output()
+                .ok()?;
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            let line = text
+                .lines()
+                .find(|line| line.contains("key:'target.object'"))?;
+            let value = line.split("value:'").nth(1)?;
+            Some(value.split('\'').next()?.to_owned())
+        };
+
+        anyhow::ensure!(
+            target().as_deref() == Some(ours.as_str()),
+            "the app's target is {:?}, not the strip's {ours}",
+            target()
+        );
+
+        let move_to_speakers = || {
+            Command::new("pw-metadata")
+                .args([
+                    "-n",
+                    "default",
+                    &app.to_string(),
+                    "target.object",
+                    &speakers,
+                    "Spa:Id",
+                ])
+                .output()
+        };
+
+        move_to_speakers()?;
+        let (ok, _) = settled(APP_SPEAKERS);
+        anyhow::ensure!(ok, "the app did not move to the speakers");
+        thread::sleep(super::targets::TARGET_GRACE * 2);
+        anyhow::ensure!(
+            only_to(&Dump::read(), APP_SPEAKERS),
+            "under Suggest, the move did not hold"
+        );
+
+        state.set_port_config(
+            strip,
+            api::ConfigField::AppHold.key(),
+            api::AppHold::Enforce.to_value(),
+        );
+
+        let (ok, _) = settled(&capture);
+        anyhow::ensure!(ok, "under Enforce, the app was not pointed back");
+
+        move_to_speakers()?;
+        thread::sleep(Duration::from_millis(500));
+        let (ok, _) = settled(&capture);
+        anyhow::ensure!(ok, "under Enforce, a move was not undone");
+
+        state.set_graph_link_enabled(rule, false);
+
+        let (ok, dump) = settled(APP_SPEAKERS);
+        anyhow::ensure!(
+            ok,
+            "turning the rule off did not send the app back: {:#?}",
+            dump.links()
+        );
+        anyhow::ensure!(
+            target().is_none(),
+            "the app's target was left: {:?}",
+            target()
+        );
+
+        Ok(())
+    })();
+
+    shutdown.signal()?;
+    audio.join().expect("audio thread panicked")?;
+    result
+}
+
 /// Play a click train both through the desk and directly, record both, and
 /// answer how many frames later the desk's copy arrived.
 fn click_offset(dump: &Dump) -> Result<i64> {

@@ -103,6 +103,7 @@ pub(crate) enum Msg {
     SetReportLatency(Option<bool>),
     SetDesktop(bool),
     SetDevice(bool),
+    SetAppHold(api::AppHold),
     ToggleMidiEnabled,
     SetProtocol(MidiProtocol),
     SetFeedback(bool),
@@ -465,6 +466,10 @@ impl Component for Config {
             }
             Msg::SetDevice(device) => {
                 self.set_config_value(ctx, ConfigField::Device, api::Value::from(device));
+                false
+            }
+            Msg::SetAppHold(hold) => {
+                self.set_config_value(ctx, ConfigField::AppHold, hold.to_value());
                 false
             }
             Msg::SetWidth(width) => {
@@ -1477,6 +1482,31 @@ impl Component for Config {
             )
         });
 
+        let app_hold_field = self.app_hold(ctx).map(|hold| {
+            let choice = |hold: api::AppHold, key: &'static str| {
+                Choice::new(hold, self.l10n.text(key)).key(hold.as_str())
+            };
+
+            self.setting(
+                "config-app-hold",
+                self.l10n.text("config-app-hold-hint").into(),
+                html! {
+                    <Select<api::AppHold>
+                        current={hold}
+                        options={vec![
+                            choice(api::AppHold::Suggest, "config-app-hold-suggest"),
+                            choice(api::AppHold::Enforce, "config-app-hold-enforce"),
+                            choice(api::AppHold::LinkDirectly, "config-app-hold-link"),
+                        ]}
+                        prompt={self.l10n.text("config-app-hold")}
+                        test="config-app-hold"
+                        onchange={ctx.link().callback(Msg::SetAppHold)} />
+                },
+                ctx.link()
+                    .callback(|()| Msg::SetAppHold(api::AppHold::Suggest)),
+            )
+        });
+
         let external_fields = (desktop_field.is_some() || device_field.is_some()).then(|| {
             html! {
                 <>
@@ -1484,6 +1514,7 @@ impl Component for Config {
 
                     {desktop_field}
                     {device_field}
+                    {app_hold_field}
                 </>
             }
         });
@@ -2468,6 +2499,19 @@ impl Config {
             ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.desktop),
             ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.desktop),
             ConfigTarget::BusInput(..)
+            | ConfigTarget::Controller(..)
+            | ConfigTarget::Node(..)
+            | ConfigTarget::Track(..) => None,
+        }
+    }
+
+    /// How firmly this port holds the apps its rules match.
+    fn app_hold(&self, ctx: &Context<Self>) -> Option<api::AppHold> {
+        match ctx.props().target {
+            ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.app_hold),
+            ConfigTarget::Bus(..)
+            | ConfigTarget::Dca(..)
+            | ConfigTarget::BusInput(..)
             | ConfigTarget::Controller(..)
             | ConfigTarget::Node(..)
             | ConfigTarget::Track(..) => None,

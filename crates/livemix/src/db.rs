@@ -3039,6 +3039,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             monitor: false,
             desktop: false,
             device: false,
+            app_hold: api::AppHold::Suggest,
             width: api::STRIP_UNITS,
             layout: None,
             outputs: BTreeMap::new(),

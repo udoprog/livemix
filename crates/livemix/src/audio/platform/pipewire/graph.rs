@@ -14,9 +14,10 @@ use crate::mixer::{PortIndex, Processor};
 
 use super::Bridge;
 use super::format::WANTED_DEFAULT_RATE;
+use super::targets::{self, AppTarget, Decision, Seen, Stage};
 
 /// Desired persistent graph link, mirrored from client events.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct DesiredLink {
     pub(super) port: ApiPortId,
     pub(super) target: api::LinkTarget,
@@ -109,6 +110,9 @@ pub(super) struct GraphLinkReconciler {
     /// How many times in a row each wire's link has been made again after it
     /// failed to carry anything; see [`MAX_REMAKES`].
     pub(super) remakes: HashMap<(GraphLinkId, WireKey), u32>,
+    /// The apps livemix pointed at a strip rather than linking them, by the
+    /// rule and the app's node; see `targets`.
+    pub(super) app_targets: HashMap<(GraphLinkId, GlobalId), AppTarget>,
     pub(super) nodes_seen: BTreeMap<api::GlobalId, api::GraphNode>,
     pub(super) ports_seen: BTreeMap<api::GlobalId, api::GraphPort>,
     pub(super) dirty: bool,
@@ -252,6 +256,21 @@ impl Bridge {
                 live.broken = true;
                 self.graph.dirty = true;
                 self.latency_dirty = true;
+                continue;
+            }
+
+            next = Some(next.map_or(left, |next| next.min(left)));
+        }
+
+        for target in self.graph.app_targets.values() {
+            if target.stage != Stage::Waiting {
+                continue;
+            }
+
+            let left = (target.since + targets::TARGET_GRACE).saturating_duration_since(now);
+
+            if left.is_zero() {
+                self.graph.dirty = true;
                 continue;
             }
 
@@ -644,6 +663,8 @@ impl Bridge {
         let now = Instant::now();
 
         let mut pending = false;
+        let mut visited = HashSet::new();
+        let mut skipped = HashSet::new();
 
         'links: for (glid, port, direction) in wants {
             let mut targets = Vec::new();
@@ -654,10 +675,17 @@ impl Bridge {
                     Endpoint::Absent => {}
                     Endpoint::Pending => {
                         pending = true;
+                        skipped.insert(glid);
                         continue 'links;
                     }
                 }
             }
+
+            for placed in &targets {
+                stream.watch_node_props(placed.wire.node)?;
+            }
+
+            self.point_apps(glid, port, &mut targets, stream, now, &mut visited)?;
 
             for (key, unhealthy) in self.stale_wires(glid, &targets, now) {
                 if let Some(m) = self.graph.created.get_mut(&glid)
@@ -672,13 +700,17 @@ impl Bridge {
                 }
             }
 
-            for placed in &targets {
-                stream.watch_node_props(placed.wire.node)?;
-            }
-
             targets.retain(|placed| stream.node_state(placed.wire.node) != Some(NodeState::Error));
 
             let itself = targets.iter().any(|placed| {
+                if self
+                    .graph
+                    .app_targets
+                    .contains_key(&(glid, placed.wire.node))
+                {
+                    return false;
+                }
+
                 let (Some(peer), Some(ours)) = (
                     stream.node_info(placed.wire.node),
                     stream.graph_node(placed.node),
@@ -729,8 +761,206 @@ impl Bridge {
             }
         }
 
+        self.release_apps(stream, &visited, &skipped)?;
+
         if pending {
             self.graph.dirty = true;
+        }
+
+        Ok(())
+    }
+
+    /// **Point the apps a rule matches at the strip** where that is how they
+    /// are best held (see `targets`), and take their wires out of `targets`
+    /// for as long as livemix leaves their linking to the session manager.
+    fn point_apps(
+        &mut self,
+        glid: GraphLinkId,
+        port: ApiPortId,
+        targets: &mut Vec<Placed>,
+        stream: &mut Stream,
+        now: Instant,
+        visited: &mut HashSet<(GraphLinkId, GlobalId)>,
+    ) -> Result<()> {
+        let hold = self
+            .labels
+            .get(&port)
+            .map_or(api::AppHold::Suggest, |label| label.hold);
+
+        let Some(mapping) = self.to_port.get(&port) else {
+            return Ok(());
+        };
+
+        let audio = mapping.audio_channels;
+        let facing = match mapping.direction {
+            Direction::Input => api::Direction::Output,
+            Direction::Output => api::Direction::Input,
+        };
+
+        let peers = targets
+            .iter()
+            .map(|placed| placed.wire.node)
+            .collect::<std::collections::BTreeSet<_>>();
+
+        let mut leave = HashSet::new();
+
+        for peer in peers {
+            let is_stream = stream
+                .graph_node(peer)
+                .and_then(|node| node.props.get(prop::MEDIA_CLASS))
+                .is_some_and(|class| class.starts_with("Stream/") && class.ends_with("/Audio"));
+
+            if !is_stream {
+                continue;
+            }
+
+            let wires = targets
+                .iter()
+                .filter(|placed| placed.wire.node == peer)
+                .collect::<Vec<_>>();
+
+            let Some(ours) = wires.first().map(|placed| placed.node) else {
+                continue;
+            };
+
+            let Some(serial) = stream
+                .graph_node(ours)
+                .and_then(|node| node.props.get(prop::OBJECT_SERIAL))
+                .map(str::to_owned)
+            else {
+                leave.insert(peer);
+                continue;
+            };
+
+            visited.insert((glid, peer));
+
+            let info = stream.node_info(peer);
+            let known = info.is_some();
+            let flag = |key: &str| {
+                info.and_then(|props| props.get(key))
+                    .is_some_and(|value| matches!(value, "true" | "1"))
+            };
+            let movable =
+                flag(prop::NODE_AUTOCONNECT.as_str()) && !flag(prop::NODE_DONT_MOVE.as_str());
+
+            let wired = wires
+                .iter()
+                .map(|placed| api::GlobalId::new(placed.wire.port.get()))
+                .collect::<HashSet<_>>();
+
+            let covers = self
+                .graph
+                .ports_seen
+                .values()
+                .filter(|p| p.node.get() == peer.get() && p.direction == facing)
+                .filter(|p| {
+                    p.props
+                        .get(prop::FORMAT_DSP.as_str())
+                        .is_some_and(|dsp| dsp.contains("audio"))
+                })
+                .all(|p| wired.contains(&p.id));
+
+            let eligible = movable
+                && covers
+                && wires
+                    .iter()
+                    .all(|placed| (placed.wire.channel as usize) < audio && placed.node == ours);
+
+            let current = stream.metadata_target(peer).map(str::to_owned);
+            let linked = stream.graph_connections().any(|c| {
+                (c.output_node == peer && c.input_node == ours)
+                    || (c.input_node == peer && c.output_node == ours)
+            });
+
+            let mut record = self.graph.app_targets.remove(&(glid, peer));
+
+            if known && (!eligible || hold == api::AppHold::LinkDirectly) {
+                if let Some(target) = record.take()
+                    && targets::clears(&target, current.as_deref())
+                {
+                    stream.set_metadata_target(peer, None)?;
+                }
+            }
+
+            let before = record.as_ref().map(|target| target.stage);
+
+            let decision = targets::decide(
+                &mut record,
+                Seen {
+                    eligible,
+                    known,
+                    hold,
+                    ours: &serial,
+                    current: current.as_deref(),
+                    linked,
+                },
+                now,
+            );
+
+            match &decision {
+                Decision::Link => {
+                    if before != Some(Stage::Fallback)
+                        && record.as_ref().is_some_and(|t| t.stage == Stage::Fallback)
+                    {
+                        tracing::warn!(
+                            ?glid,
+                            ?peer,
+                            "An app pointed at a strip was not linked there in time; \
+                             linking it directly"
+                        );
+                    }
+                }
+                Decision::Leave => {
+                    leave.insert(peer);
+                }
+                Decision::Point(serial) => {
+                    if !stream.set_metadata_target(peer, Some(serial))? {
+                        tracing::debug!(?peer, "No default metadata to point an app with");
+                    }
+
+                    tracing::info!(?glid, ?peer, %serial, "Pointed an app at a strip");
+                    leave.insert(peer);
+                }
+            }
+
+            if let Some(record) = record {
+                self.graph.app_targets.insert((glid, peer), record);
+            }
+        }
+
+        targets.retain(|placed| !leave.contains(&placed.wire.node));
+        Ok(())
+    }
+
+    /// **Take back the targets of apps no rule wants any more** (the rule
+    /// disabled or removed, the strip disconnected), so they return to the
+    /// default device rather than playing into a strip that no longer
+    /// carries them. A rule this pass could not place keeps its apps.
+    fn release_apps(
+        &mut self,
+        stream: &mut Stream,
+        visited: &HashSet<(GraphLinkId, GlobalId)>,
+        skipped: &HashSet<GraphLinkId>,
+    ) -> Result<()> {
+        let gone = self
+            .graph
+            .app_targets
+            .keys()
+            .filter(|key| !visited.contains(key) && !skipped.contains(&key.0))
+            .copied()
+            .collect::<Vec<_>>();
+
+        for key in gone {
+            let Some(target) = self.graph.app_targets.remove(&key) else {
+                continue;
+            };
+
+            if stream.graph_node(key.1).is_some()
+                && targets::clears(&target, stream.metadata_target(key.1))
+            {
+                tracing::info!(glid = ?key.0, peer = ?key.1, "Released an app from a strip");
+                stream.set_metadata_target(key.1, None)?;
+            }
         }
 
         Ok(())
