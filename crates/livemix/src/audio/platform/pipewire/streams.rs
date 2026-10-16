@@ -121,7 +121,11 @@ pub(super) fn stream_props(
         props.push((prop::AUDIO_POSITION.as_str(), positions.join(",")));
     }
 
-    props.extend(common.properties());
+    match key.direction {
+        Direction::Input => props.extend(common.capture_properties()),
+        Direction::Output => props.extend(common.properties()),
+    }
+
     props
 }
 
@@ -609,10 +613,8 @@ mod tests {
         assert_eq!(get(&capture, "stream.monitor"), Some("false"));
         assert_eq!(get(&capture, "application.name"), Some("livemix"));
         assert_eq!(get(&capture, "application.icon-name"), Some("livemix"));
-        assert_eq!(
-            get(&capture, "node.link-group"),
-            get(&capture, "node.group")
-        );
+        assert!(get(&capture, "node.group").is_some());
+        assert_eq!(get(&capture, "node.link-group"), None);
 
         let playback = stream_props(PLAYBACK, "livemix.out.x", "Mic", false, &["MONO"], &common);
 

@@ -132,6 +132,21 @@ impl Common {
         ]
     }
 
+    /// **The properties of a capture stream: the same, less the policy group.**
+    /// livemix recording a device is livemix using it, for takes, meters and
+    /// what it plays out, and not a filter passing it on to whoever records
+    /// from the desk. WirePlumber counts a recording stream in a link group
+    /// only through an app recording from that group, so a grouped capture of
+    /// a Bluetooth headset's microphone never put the headset in the headset
+    /// profile it needs to capture at all. Without the group it counts like
+    /// any recorder; autoconnect off and dont-move still keep WirePlumber from
+    /// linking or moving it, and the scheduling group is unchanged.
+    pub(super) fn capture_properties(&self) -> Vec<(&'static str, String)> {
+        let mut properties = self.properties();
+        properties.retain(|(key, _)| *key != prop::NODE_LINK_GROUP.as_str());
+        properties
+    }
+
     /// The icon theme name nodes name, where livemix has installed one.
     pub(super) fn icon(&self) -> Option<&str> {
         self.icon.as_deref()
@@ -140,7 +155,8 @@ impl Common {
     /// The properties every node carries: one scheduling group, so all of
     /// them run under one driver and in one cycle, one policy group, so
     /// WirePlumber treats the desk as one filter and never links two of its
-    /// nodes to each other, and who owns them.
+    /// nodes to each other, and who owns them. A capture stream leaves the
+    /// policy group out; see [`Common::capture_properties`].
     pub(super) fn properties(&self) -> Vec<(&'static str, String)> {
         let mut properties = vec![
             (prop::NODE_GROUP.as_str(), self.group.clone()),

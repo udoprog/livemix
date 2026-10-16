@@ -965,7 +965,8 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
 
         for name in &names {
             expect(name, "node.group", Some(&group))?;
-            expect(name, "node.link-group", Some(&group))?;
+            let link_group = (name.as_str() != capture.as_str()).then_some(group.as_str());
+            expect(name, "node.link-group", link_group)?;
             expect(name, "application.name", Some("livemix"))?;
         }
 
