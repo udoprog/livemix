@@ -66,6 +66,7 @@ properties! {
     OBJECT_SERIAL = "object.serial";
     PORT_ALIAS = "port.alias";
     PORT_DIRECTION = "port.direction";
+    PORT_GROUP = "port.group";
     PORT_ID = "port.id";
     PORT_MONITOR = "port.monitor";
     PORT_NAME = "port.name";

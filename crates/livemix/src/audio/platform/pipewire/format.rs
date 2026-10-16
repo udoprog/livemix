@@ -185,26 +185,85 @@ pub(super) fn control_format() -> Option<Format> {
     Some(Format::Midi)
 }
 
-/// The PipeWire `port.name` and `audio.channel` for one channel of a livemix
-/// port.
-pub(super) fn channel_props(
-    name: &str,
+/// Which kind of livemix node a port is on, which is what PipeWire names a
+/// port after: a stream's from its own side, a device's from what it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PortRole {
+    /// A capture stream's port: `input_<position>`.
+    StreamInput,
+    /// A playback stream's port: `output_<position>`.
+    StreamOutput,
+    /// A virtual sink's port: `playback_<position>`.
+    Sink,
+    /// A virtual source's port: `capture_<position>`.
+    Source,
+}
+
+impl PortRole {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::StreamInput => "input",
+            Self::StreamOutput => "output",
+            Self::Sink => "playback",
+            Self::Source => "capture",
+        }
+    }
+
+    /// The `port.group` PipeWire's own nodes give the same kind of port.
+    fn group(self) -> &'static str {
+        match self {
+            Self::StreamInput | Self::StreamOutput => "stream.0",
+            Self::Sink => "playback",
+            Self::Source => "capture",
+        }
+    }
+}
+
+/// What one port of livemix's says about itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PortNames {
+    /// `port.name`, as PipeWire would name it: `input_FL`, or for MIDI the
+    /// side alone, as it names a control port.
+    pub(super) name: String,
+    /// `port.alias`: the strip and the channel, `bt FL`.
+    pub(super) alias: String,
+    /// `audio.channel`; none for MIDI.
+    pub(super) channel: Option<Cow<'static, str>>,
+    /// `port.group`.
+    pub(super) group: &'static str,
+}
+
+/// The names of one channel of a strip, carried on a port in `role`.
+pub(super) fn port_names(
+    role: PortRole,
+    strip: &str,
     channel: api::Channel,
     kind: Kind,
     signal: Signal,
     index: usize,
-) -> (String, Option<Cow<'static, str>>) {
-    if signal.is_midi() {
-        return (name.to_owned(), None);
-    }
+) -> PortNames {
+    let position = if signal.is_midi() {
+        None
+    } else if !kind.is_stereo() {
+        Some(channel.as_prop_value())
+    } else if index == 0 {
+        Some(Cow::Borrowed("FL"))
+    } else {
+        Some(Cow::Borrowed("FR"))
+    };
 
-    if !kind.is_stereo() {
-        return (name.to_owned(), Some(channel.as_prop_value()));
-    }
+    let prefix = role.prefix();
 
-    match index {
-        0 => (format!("{name}_FL"), Some(Cow::Borrowed("FL"))),
-        _ => (format!("{name}_FR"), Some(Cow::Borrowed("FR"))),
+    let (name, label) = match &position {
+        Some(position) => (format!("{prefix}_{position}"), position.as_ref()),
+        None => (prefix.to_owned(), "MIDI"),
+    };
+
+    PortNames {
+        name,
+        alias: format!("{strip} {label}").trim().to_owned(),
+        channel: position,
+        group: role.group(),
     }
 }
 
@@ -369,21 +428,61 @@ mod tests {
         assert_eq!(format.media_sub_type, id::MediaSubType::CONTROL);
     }
 
-    /// A MIDI port is one PipeWire port with no side, and publishes no
-    /// `audio.channel` — the key names which speaker a signal is bound for, and
-    /// a sequence is bound for none.
+    /// **A port is named as PipeWire names its own**: a stream's from its
+    /// side, a device's from what it does, with the strip's name kept in the
+    /// alias. A MIDI port is named by its side alone, as PipeWire names a
+    /// control port, and publishes no `audio.channel`: a sequence is bound for
+    /// no speaker.
     #[test]
-    fn a_midi_port_has_a_name_and_no_channel() {
-        let midi = channel_props("keys", api::Channel::Mono, Kind::Mono, Signal::Midi, 0);
-        assert_eq!(midi, ("keys".to_owned(), None));
+    fn a_port_is_named_as_pipewire_names_its_own() {
+        let names = |role, kind, signal, index| {
+            let names = port_names(role, "bt", api::Channel::Mono, kind, signal, index);
+            (names.name, names.alias, names.channel, names.group)
+        };
 
-        let wide = channel_props("keys", api::Channel::Mono, Kind::Stereo, Signal::Midi, 0);
-        assert_eq!(wide, ("keys".to_owned(), None));
-
-        let (name, channel) =
-            channel_props("mic", api::Channel::Mono, Kind::Stereo, Signal::Audio, 1);
-        assert_eq!(name, "mic_FR");
-        assert_eq!(channel.as_deref(), Some("FR"));
+        assert_eq!(
+            names(PortRole::StreamInput, Kind::Stereo, Signal::Audio, 0),
+            (
+                "input_FL".to_owned(),
+                "bt FL".to_owned(),
+                Some(Cow::Borrowed("FL")),
+                "stream.0"
+            )
+        );
+        assert_eq!(
+            names(PortRole::StreamOutput, Kind::Stereo, Signal::Audio, 1).0,
+            "output_FR"
+        );
+        assert_eq!(
+            names(PortRole::StreamInput, Kind::Mono, Signal::Audio, 0).0,
+            "input_MONO"
+        );
+        assert_eq!(
+            names(PortRole::Sink, Kind::Stereo, Signal::Audio, 0),
+            (
+                "playback_FL".to_owned(),
+                "bt FL".to_owned(),
+                Some(Cow::Borrowed("FL")),
+                "playback"
+            )
+        );
+        assert_eq!(
+            names(PortRole::Source, Kind::Mono, Signal::Audio, 0),
+            (
+                "capture_MONO".to_owned(),
+                "bt MONO".to_owned(),
+                Some(Cow::Borrowed("MONO")),
+                "capture"
+            )
+        );
+        assert_eq!(
+            names(PortRole::StreamInput, Kind::Stereo, Signal::Midi, 2),
+            ("input".to_owned(), "bt MIDI".to_owned(), None, "stream.0")
+        );
+        assert_eq!(
+            names(PortRole::StreamOutput, Kind::Mono, Signal::Midi, 1).0,
+            "output"
+        );
     }
 
     /// Both `format.dsp` strings are PipeWire's own vocabulary. A port that

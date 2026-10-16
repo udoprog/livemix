@@ -22,7 +22,7 @@ use client::{ClientNodeId, Direction, PortId, Stream};
 use protocol::{Properties, prop};
 
 use super::device::publish_node_format;
-use super::format::{LIVEMIX_PORT, add_port_params, channel_props, format_dsp};
+use super::format::{LIVEMIX_PORT, PortRole, add_port_params, format_dsp, port_names};
 use super::{Bridge, Common};
 
 /// Which stream a strip channel is carried on: the strip's, in its direction,
@@ -402,14 +402,25 @@ impl Bridge {
         };
         let label = self.labels.get(&key.strip).map(|label| label.name.clone());
 
+        let role = match key.direction {
+            Direction::Input => PortRole::StreamInput,
+            Direction::Output => PortRole::StreamOutput,
+        };
+
         let named = wanted
             .iter()
             .filter_map(|(&id, strip)| {
                 let (strip, channel) = (*strip)?;
                 let label = self.labels.get(&strip)?;
-                let (name, audio_channel) =
-                    channel_props(&label.name, label.channel, label.kind, signal, channel);
-                Some((id, name, audio_channel))
+                let names = port_names(
+                    role,
+                    &label.name,
+                    label.channel,
+                    label.kind,
+                    signal,
+                    channel,
+                );
+                Some((id, names))
             })
             .collect::<Vec<_>>();
 
@@ -448,7 +459,7 @@ impl Bridge {
 
         let mut positions = Vec::new();
 
-        for (id, name, audio_channel) in &named {
+        for (id, names) in &named {
             let Some(&local) = node.ports.get(id) else {
                 continue;
             };
@@ -457,10 +468,11 @@ impl Bridge {
                 .node_mut(node_id)?
                 .ports
                 .get_mut(key.direction, local)?;
-            changed |= port.props.insert(prop::PORT_NAME, name);
-            changed |= port.props.insert(prop::PORT_ALIAS, name);
+            changed |= port.props.insert(prop::PORT_NAME, &names.name);
+            changed |= port.props.insert(prop::PORT_ALIAS, &names.alias);
+            changed |= port.props.insert(prop::PORT_GROUP, names.group);
 
-            if let Some(audio_channel) = audio_channel {
+            if let Some(audio_channel) = &names.channel {
                 changed |= port.props.insert(prop::AUDIO_CHANNEL, audio_channel);
                 positions.push(audio_channel.as_ref());
             }

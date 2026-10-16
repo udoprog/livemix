@@ -983,6 +983,18 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
         expect(&capture, "media.name", Some("probe monitor"))?;
         expect(&capture, "node.virtual", Some("false"))?;
         expect(&capture, "pulse.corked", Some("false"))?;
+
+        for (node, port) in [
+            (capture.as_str(), "input_MONO"),
+            (playback.as_str(), "output_MONO"),
+            ("livemix.probe-desk", "playback_MONO"),
+            ("livemix.probe-app", "capture_MONO"),
+        ] {
+            anyhow::ensure!(
+                dump.port_named(node, port).is_some(),
+                "{node} has no port {port}"
+            );
+        }
         expect(&capture, "stream.monitor", Some("true"))?;
         expect(&capture, "node.autoconnect", Some("false"))?;
         expect(&capture, "node.dont-move", Some("true"))?;

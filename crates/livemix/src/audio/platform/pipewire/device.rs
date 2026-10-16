@@ -14,7 +14,7 @@ use protocol::{Properties, id, prop};
 use crate::shared::{AtomicState, SharedState, State};
 
 use super::format::{
-    LIVEMIX_PORT, WANTED_DEFAULT_RATE, add_port_params, channel_props, format_dsp,
+    LIVEMIX_PORT, PortRole, WANTED_DEFAULT_RATE, add_port_params, format_dsp, port_names,
     write_audio_format,
 };
 use super::{Bridge, Common};
@@ -528,14 +528,19 @@ impl Bridge {
         let channels = device.channels.clone();
         let node = stream.node_mut(node_id)?;
 
-        for (channel, &local) in channels.iter().enumerate() {
-            let (name, audio_channel) =
-                channel_props(&p.name, p.channel, p.kind, Signal::Audio, channel);
-            let port = node.ports.get_mut(direction, local)?;
-            changed |= port.props.insert(prop::PORT_NAME, &name);
-            changed |= port.props.insert(prop::PORT_ALIAS, &name);
+        let role = match direction {
+            Direction::Input => PortRole::Sink,
+            Direction::Output => PortRole::Source,
+        };
 
-            if let Some(audio_channel) = audio_channel {
+        for (channel, &local) in channels.iter().enumerate() {
+            let names = port_names(role, &p.name, p.channel, p.kind, Signal::Audio, channel);
+            let port = node.ports.get_mut(direction, local)?;
+            changed |= port.props.insert(prop::PORT_NAME, &names.name);
+            changed |= port.props.insert(prop::PORT_ALIAS, &names.alias);
+            changed |= port.props.insert(prop::PORT_GROUP, names.group);
+
+            if let Some(audio_channel) = names.channel {
                 changed |= port.props.insert(prop::AUDIO_CHANNEL, audio_channel);
             }
         }
