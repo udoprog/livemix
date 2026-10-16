@@ -230,8 +230,8 @@ pub(super) struct PortNames {
     /// `port.name`, as PipeWire would name it: `input_FL`, or for MIDI the
     /// side alone, as it names a control port.
     pub(super) name: String,
-    /// `port.alias`: the strip and the channel, `bt FL`, and on a monitor
-    /// `bt monitor FL`.
+    /// `port.alias`, as PipeWire's own nodes say it: the node's description,
+    /// which is the strip's name, and the port's name, `bt:input_FL`.
     pub(super) alias: String,
     /// `audio.channel`; none for MIDI.
     pub(super) channel: Option<Cow<'static, str>>,
@@ -260,19 +260,14 @@ pub(super) fn port_names(
 
     let prefix = role.prefix();
 
-    let (name, label) = match &position {
-        Some(position) => (format!("{prefix}_{position}"), position.as_ref()),
-        None => (prefix.to_owned(), "MIDI"),
-    };
-
-    let alias = match role {
-        PortRole::Monitor => format!("{strip} monitor {label}"),
-        _ => format!("{strip} {label}"),
+    let name = match &position {
+        Some(position) => format!("{prefix}_{position}"),
+        None => prefix.to_owned(),
     };
 
     PortNames {
+        alias: format!("{strip}:{name}"),
         name,
-        alias: alias.trim().to_owned(),
         channel: position,
         group: role.group(),
     }
@@ -440,8 +435,8 @@ mod tests {
     }
 
     /// **A port is named as PipeWire names its own**: a stream's from its
-    /// side, a device's from what it does, with the strip's name kept in the
-    /// alias. A MIDI port is named by its side alone, as PipeWire names a
+    /// side, a device's from what it does, and aliased `<strip>:<port>` as a
+    /// node's description and port name are everywhere else. A MIDI port is named by its side alone, as PipeWire names a
     /// control port, and publishes no `audio.channel`: a sequence is bound for
     /// no speaker.
     #[test]
@@ -455,7 +450,7 @@ mod tests {
             names(PortRole::StreamInput, Kind::Stereo, Signal::Audio, 0),
             (
                 "input_FL".to_owned(),
-                "bt FL".to_owned(),
+                "bt:input_FL".to_owned(),
                 Some(Cow::Borrowed("FL")),
                 "stream.0"
             )
@@ -472,7 +467,7 @@ mod tests {
             names(PortRole::Sink, Kind::Stereo, Signal::Audio, 0),
             (
                 "playback_FL".to_owned(),
-                "bt FL".to_owned(),
+                "bt:playback_FL".to_owned(),
                 Some(Cow::Borrowed("FL")),
                 "playback"
             )
@@ -481,7 +476,7 @@ mod tests {
             names(PortRole::Source, Kind::Mono, Signal::Audio, 0),
             (
                 "capture_MONO".to_owned(),
-                "bt MONO".to_owned(),
+                "bt:capture_MONO".to_owned(),
                 Some(Cow::Borrowed("MONO")),
                 "capture"
             )
@@ -490,14 +485,14 @@ mod tests {
             names(PortRole::Monitor, Kind::Stereo, Signal::Audio, 1),
             (
                 "monitor_FR".to_owned(),
-                "bt monitor FR".to_owned(),
+                "bt:monitor_FR".to_owned(),
                 Some(Cow::Borrowed("FR")),
                 "monitor"
             )
         );
         assert_eq!(
             names(PortRole::StreamInput, Kind::Stereo, Signal::Midi, 2),
-            ("input".to_owned(), "bt MIDI".to_owned(), None, "stream.0")
+            ("input".to_owned(), "bt:input".to_owned(), None, "stream.0")
         );
         assert_eq!(
             names(PortRole::StreamOutput, Kind::Mono, Signal::Midi, 1).0,

@@ -1048,7 +1048,7 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
         for (key, value) in [
             ("port.group", "monitor"),
             ("port.monitor", "true"),
-            ("port.alias", "probe desk monitor MONO"),
+            ("port.alias", "probe desk:monitor_MONO"),
             ("audio.channel", "MONO"),
             ("port.direction", "out"),
         ] {
