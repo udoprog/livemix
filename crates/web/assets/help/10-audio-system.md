@@ -34,10 +34,12 @@ A strip with **Virtual device** on shows up as that device instead.
 ## Applications picked up by a connection
 
 When a connection picks up an application's own sound, such as a browser or
-a music player, livemix points the application at the strip rather than
-connecting it alongside, so it plays to the strip only and not also to your
-default device. If nothing connects it there within a few seconds, livemix
-connects it itself.
+a music player, and the strip is a virtual device, livemix points the
+application at the strip rather than connecting it alongside, so it plays to
+the strip only and not also to your default device. If nothing connects it
+there within a few seconds, livemix connects it itself. On a strip that is not
+a virtual device, livemix connects the application itself, so it may also play
+to your default device.
 
 What happens when you move the application elsewhere, for example in your
 desktop's sound settings, depends on the strip's **Apps** setting. With
@@ -51,8 +53,8 @@ application back at your default device.
 
 ## Make a channel selectable by applications
 
-In an input or output strip's settings, enable **Virtual device** to create a
-virtual device for it. Applications can then select it by name in their
+Every input and output strip is a virtual device unless you turn **Virtual
+device** off in its settings. Applications can then select it by name in their
 device lists, and the system can use it as a default device. Where an
 application sends its sound, or records from, is up to the application and
 your desktop's sound settings, as with any other device.

@@ -262,16 +262,17 @@ pub async fn only_a_port_can_stand_as_its_own_device(
 
     driver.wait_count(CONFIG_DESKTOP, 1).await?;
     driver.wait_count(CONFIG_DEVICE, 1).await?;
-    driver.wait_count(CONFIG_DEVICE_ON, 0).await?;
+    driver.wait_count(CONFIG_DEVICE_ON, 1).await?;
 
     driver.press_nth(CONFIG_DEVICE, 0).await?;
-    driver.wait_count(CONFIG_DEVICE_ON, 1).await?;
+    driver.wait_count(CONFIG_DEVICE_ON, 0).await?;
 
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
     driver.strip_menu(PORT_MENU, 0, "config").await?;
 
-    driver.wait_count(CONFIG_DEVICE_ON, 1).await?;
+    driver.wait_count(CONFIG_DEVICE, 1).await?;
+    driver.wait_count(CONFIG_DEVICE_ON, 0).await?;
 
     Ok(())
 }

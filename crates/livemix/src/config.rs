@@ -128,7 +128,7 @@ impl Config {
             connected: true,
             disconnectable: false,
             desktop: false,
-            device: false,
+            device: true,
             app_hold: api::AppHold::Suggest,
             virtual_instrument: false,
             width: api::STRIP_UNITS,
@@ -167,7 +167,7 @@ impl Config {
                 connected: true,
                 disconnectable: false,
                 desktop: false,
-                device: false,
+                device: true,
                 app_hold: api::AppHold::Suggest,
                 virtual_instrument: false,
                 width: api::STRIP_UNITS,
@@ -287,6 +287,7 @@ pub(crate) struct Port {
     /// Whether the strip offers to be disconnected; a missing row does not.
     pub(crate) disconnectable: bool,
     pub(crate) desktop: bool,
+    /// Whether the strip is a virtual device; a missing row is.
     pub(crate) device: bool,
     pub(crate) app_hold: api::AppHold,
     pub(crate) virtual_instrument: bool,

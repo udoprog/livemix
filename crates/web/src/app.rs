@@ -974,7 +974,7 @@ impl Component for App {
                                     record,
                                     fader: Fader { gain, mute, solo },
                                     desktop: false,
-                                    device: false,
+                                    device: true,
                                     app_hold: api::AppHold::Suggest,
                                     width: api::STRIP_UNITS,
                                     layout: None,

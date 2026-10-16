@@ -901,7 +901,19 @@ impl Bridge {
                 })
                 .all(|p| wired.contains(&p.id));
 
-            let eligible = movable
+            // Only a strip that is a device can take an app: pipewire-pulse
+            // completes a new stream only once it is linked to a sink or a
+            // source, so an app pointed at a strip's own stream never plays.
+            // Such a strip has the app linked to it directly instead.
+            let device = stream
+                .graph_node(ours)
+                .and_then(|node| node.props.get(prop::MEDIA_CLASS))
+                .is_some_and(|class| {
+                    matches!(class, "Audio/Sink" | "Audio/Source" | "Audio/Duplex")
+                });
+
+            let eligible = device
+                && movable
                 && covers
                 && wires
                     .iter()

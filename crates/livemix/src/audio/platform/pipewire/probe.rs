@@ -1278,11 +1278,11 @@ fn an_app_a_rule_matches_is_pointed_at_its_strip() -> Result<()> {
         })?;
 
     let result = (|| -> Result<()> {
-        let capture = format!("livemix.in.{strip}");
+        let capture = super::device::device_node_name(strip, "probe apps");
 
         anyhow::ensure!(
             wait_until_long(|| Dump::read().node(&capture).is_some()),
-            "the strip's stream never came up"
+            "the strip's device never came up"
         );
 
         let dir = tempfile::tempdir()?;
@@ -1415,6 +1415,146 @@ fn an_app_a_rule_matches_is_pointed_at_its_strip() -> Result<()> {
             target()
         );
 
+        Ok(())
+    })();
+
+    shutdown.signal()?;
+    audio.join().expect("audio thread panicked")?;
+    result
+}
+
+/// The PulseAudio app the pulse probe plays as, and the sink standing in for
+/// the default device.
+const PULSE_PLAYER: &str = "livemix-pulse-probe-player";
+const PULSE_SPEAKERS: &str = "livemix-pulse-probe-speakers";
+
+/// **A PulseAudio app a rule points at a strip gets its stream, every time.**
+/// pipewire-pulse completes a new playback stream only once it is linked to a
+/// sink, and the session manager restores the target livemix wrote for the
+/// app for its next stream. A strip is a virtual device, a sink, so the second
+/// stream, created straight on the restored target, must be created at once
+/// and play into the strip.
+#[test]
+#[ignore = "starts a private PipeWire with WirePlumber and pipewire-pulse; needs pacat"]
+fn a_pulse_app_pointed_at_a_strip_gets_its_stream() -> Result<()> {
+    let bed = Testbed::start(Options {
+        session_manager: true,
+        pulse: true,
+        sinks: vec![PULSE_SPEAKERS],
+    })?;
+
+    let shared = crate::shared::Shared::from_config(
+        &crate::config::Config::new(),
+        std::sync::Arc::new(crate::storage::Memory::new()),
+    )?;
+    let state = shared.shared();
+
+    let strip = state.add_port(api::Direction::Input, api::Kind::Stereo, false);
+    state.set_port_config(
+        strip,
+        api::ConfigField::Name.key(),
+        api::Value::from(String::from("probe pulse")),
+    );
+    state
+        .add_graph_link_target(
+            strip,
+            api::LinkTarget::Node {
+                layout: api::Layout::Auto,
+            },
+            api::Rule::parse(&format!("node.name = \"{PULSE_PLAYER}\""))?,
+        )
+        .ok_or_else(|| anyhow::anyhow!("no rule"))?;
+
+    let notify = Arc::new(Wake::new()?);
+    let shutdown = Arc::new(Wake::new()?);
+    let client = shared.wake_client(notify.clone());
+    let audio = thread::Builder::new()
+        .name("livemix-pulse-probe".to_owned())
+        .spawn({
+            let shutdown = shutdown.clone();
+            move || -> Result<()> {
+                let mut backend = super::AudioBackend::new(
+                    &shutdown,
+                    &notify,
+                    &client,
+                    Arc::new(crate::network::Engine::default()),
+                    crate::audio::Identity::default(),
+                    false,
+                )?;
+                backend.run()
+            }
+        })?;
+
+    let result = (|| -> Result<()> {
+        let device = super::device::device_node_name(strip, "probe pulse");
+
+        anyhow::ensure!(
+            wait_until_long(|| Dump::read().node(&device).is_some()),
+            "the strip's device never came up"
+        );
+
+        let tone = bed.as_ref().join("silence.raw");
+        std::fs::write(&tone, vec![0u8; 48000 * 8 * 60])?;
+
+        let play = |n: usize| -> Result<(ProbeChild, std::path::PathBuf)> {
+            let said = bed.as_ref().join(format!("pacat-{n}.log"));
+            let child = Command::new("pacat")
+                .args(["--verbose", "--playback", "--raw", "--format=float32le"])
+                .args(["--rate=48000", "--channels=2"])
+                .arg(format!("--client-name={PULSE_PLAYER}"))
+                .arg(&tone)
+                .stdout(std::fs::File::create(&said)?)
+                .stderr(std::fs::File::create(said.with_extension("err"))?)
+                .spawn()?;
+            Ok((ProbeChild(child), said))
+        };
+
+        let created = |said: &std::path::Path| {
+            let until = Instant::now() + Duration::from_secs(5);
+
+            loop {
+                let text = std::fs::read_to_string(said).unwrap_or_default()
+                    + &std::fs::read_to_string(said.with_extension("err")).unwrap_or_default();
+
+                if text.contains("Stream successfully created") {
+                    return true;
+                }
+
+                if Instant::now() > until {
+                    return false;
+                }
+
+                thread::sleep(Duration::from_millis(50));
+            }
+        };
+
+        let only_to_strip = || {
+            wait_until_long(|| {
+                let dump = Dump::read();
+                let (Some(app), Some(to)) = (dump.node(PULSE_PLAYER), dump.node(&device)) else {
+                    return false;
+                };
+                let out = dump
+                    .links()
+                    .into_iter()
+                    .filter(|link| link.output_node == app.id)
+                    .collect::<Vec<_>>();
+                !out.is_empty() && out.iter().all(|link| link.input_node == to.id)
+            })
+        };
+
+        let (first, said) = play(1)?;
+        anyhow::ensure!(created(&said), "the first stream was not created");
+        anyhow::ensure!(only_to_strip(), "the first stream never reached the strip");
+        drop(first);
+
+        let (_second, said) = play(2)?;
+        anyhow::ensure!(
+            created(&said),
+            "the second stream, on the target the session manager restored, was not created:\n{}",
+            std::fs::read_to_string(said.with_extension("err")).unwrap_or_default()
+        );
+        anyhow::ensure!(only_to_strip(), "the second stream never reached the strip");
         Ok(())
     })();
 

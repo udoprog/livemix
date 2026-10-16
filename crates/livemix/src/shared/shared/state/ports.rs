@@ -95,6 +95,8 @@ pub struct Port {
     /// connected: turning it off connects the strip again.
     pub(crate) disconnectable: bool,
     pub(crate) desktop: bool,
+    /// Whether the strip is a virtual device apps can play into or record
+    /// from, which it is unless turned off.
     pub(crate) device: bool,
     /// How firmly the strip holds the apps its rules match.
     pub(crate) app_hold: api::AppHold,
@@ -192,7 +194,7 @@ impl Port {
             connected: true,
             disconnectable: false,
             desktop: false,
-            device: false,
+            device: true,
             app_hold: api::AppHold::Suggest,
             virtual_instrument: false,
             width: api::STRIP_UNITS,
