@@ -263,11 +263,15 @@ impl Bridge {
         }
 
         for target in self.graph.app_targets.values() {
-            if target.stage != Stage::Waiting {
-                continue;
-            }
+            let deadline = match (target.stage, target.stalled) {
+                (Stage::Held, Some(stalled)) if target.unsticks < targets::MAX_UNSTICKS => {
+                    stalled + targets::STALL_AFTER
+                }
+                (Stage::Waiting, _) => target.since + targets::TARGET_GRACE,
+                _ => continue,
+            };
 
-            let left = (target.since + targets::TARGET_GRACE).saturating_duration_since(now);
+            let left = deadline.saturating_duration_since(now);
 
             if left.is_zero() {
                 self.graph.dirty = true;
@@ -904,9 +908,24 @@ impl Bridge {
                     .all(|placed| (placed.wire.channel as usize) < audio && placed.node == ours);
 
             let current = stream.metadata_target(peer).map(str::to_owned);
-            let linked = stream.graph_connections().any(|c| {
-                (c.output_node == peer && c.input_node == ours)
-                    || (c.input_node == peer && c.output_node == ours)
+            let joining = stream
+                .graph_connections()
+                .filter(|c| {
+                    (c.output_node == peer && c.input_node == ours)
+                        || (c.input_node == peer && c.output_node == ours)
+                })
+                .map(|c| c.id)
+                .collect::<Vec<_>>();
+
+            for &link in &joining {
+                stream.watch_connection_state(link)?;
+            }
+
+            let linked = !joining.is_empty();
+            let flowing = joining.iter().any(|&link| {
+                stream
+                    .connection_state(link)
+                    .is_some_and(LinkState::is_flowing)
             });
 
             let mut record = self.graph.app_targets.remove(&(glid, peer));
@@ -930,6 +949,7 @@ impl Bridge {
                     ours: &serial,
                     current: current.as_deref(),
                     linked,
+                    flowing,
                 },
                 now,
             );
@@ -956,6 +976,20 @@ impl Bridge {
                     }
 
                     tracing::info!(?glid, ?peer, %serial, "Pointed an app at a strip");
+                    leave.insert(peer);
+                }
+                Decision::Unstick => {
+                    tracing::warn!(
+                        ?glid,
+                        ?peer,
+                        "The link to an app pointed at a strip carries nothing; \
+                         taking it down for the session manager to make again"
+                    );
+
+                    for &link in &joining {
+                        stream.destroy_graph_connection(link)?;
+                    }
+
                     leave.insert(peer);
                 }
             }

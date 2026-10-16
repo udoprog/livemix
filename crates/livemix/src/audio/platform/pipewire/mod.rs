@@ -640,6 +640,10 @@ impl<'a> AudioBackend<'a> {
                 StreamEvent::GraphNodeState { id, state } => {
                     self.bridge.note_peer_node_state(id, state);
                 }
+                StreamEvent::GraphConnectionState { id, state } => {
+                    tracing::debug!(?id, ?state, "A link to an app changed state");
+                    self.bridge.graph.dirty = true;
+                }
                 StreamEvent::GraphLinkFailed { object, error } => {
                     let joined = self.bridge.joined_by_other(object, &self.stream);
                     self.bridge

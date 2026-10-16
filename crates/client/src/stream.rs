@@ -50,6 +50,8 @@ const NODE_CHANGE_MASK_STATE: u64 = 1 << 2;
 const LINK_CHANGE_MASK_STATE: u64 = 1 << 0;
 /// The op of a link's info event.
 const LINK_EVENT_INFO: u8 = 0;
+/// The link interface version bound to watch a link somebody else made.
+const LINK_VERSION: u32 = 3;
 const MAX_DATAS: usize = 8;
 
 const CREATE_CLIENT_NODE: i32 = 0x2000;
@@ -69,6 +71,7 @@ pub struct Stream {
     metadata_targets: BTreeMap<GlobalId, MetadataTarget>,
     node_info: BTreeMap<GlobalId, Properties>,
     node_states: BTreeMap<GlobalId, NodeState>,
+    connection_states: BTreeMap<GlobalId, LinkState>,
     registries: Slab<RegistryEntry>,
     id_to_registry: BTreeMap<GlobalId, usize>,
     factories: BTreeMap<String, usize>,
@@ -130,6 +133,7 @@ impl Stream {
             metadata_targets: BTreeMap::new(),
             node_info: BTreeMap::new(),
             node_states: BTreeMap::new(),
+            connection_states: BTreeMap::new(),
             registries: Slab::new(),
             id_to_registry: BTreeMap::new(),
             factories: BTreeMap::new(),
@@ -533,6 +537,9 @@ impl Stream {
                 Op::GraphNodeState { id, state } => {
                     return Ok(Some(StreamEvent::GraphNodeState { id, state }));
                 }
+                Op::GraphConnectionState { id, state } => {
+                    return Ok(Some(StreamEvent::GraphConnectionState { id, state }));
+                }
             }
         }
 
@@ -903,6 +910,33 @@ impl Stream {
         self.local_id_to_kind.insert(local, Kind::NodeInfo(node));
         self.globals.insert(local, node);
         Ok(())
+    }
+
+    /// Follow where a link somebody else made stands: [`Stream::connection_state`],
+    /// announced by [`StreamEvent::GraphConnectionState`]. A link this client
+    /// made reports its state on its own.
+    pub fn watch_connection_state(&mut self, link: GlobalId) -> Result<()> {
+        if self.globals.by_global(link).is_some() || !self.graph_connections.contains_key(&link) {
+            return Ok(());
+        }
+
+        let Some(registry) = self.registry else {
+            return Ok(());
+        };
+
+        let local = LocalId::new(self.ids.alloc().context("ran out of identifiers")?);
+        self.c
+            .registry_bind(registry, link, consts::INTERFACE_LINK, LINK_VERSION, local)?;
+        self.local_id_to_kind
+            .insert(local, Kind::ConnectionInfo(link));
+        self.globals.insert(local, link);
+        Ok(())
+    }
+
+    /// Where a link watched with [`Stream::watch_connection_state`] stands, once
+    /// its first info has arrived.
+    pub fn connection_state(&self, link: GlobalId) -> Option<LinkState> {
+        self.connection_states.get(&link).copied()
     }
 
     /// The full properties of a node watched with [`Stream::watch_node_props`].
@@ -1375,6 +1409,11 @@ impl Stream {
                     tracing::trace!(?object, ?self.header, "Unexpected event addressed to a graph link");
                 }
             }
+            Kind::ConnectionInfo(link) => {
+                if self.header.op() == LINK_EVENT_INFO {
+                    self.connection_info_event(link, st).context("Link::Info")?;
+                }
+            }
         }
 
         Ok(())
@@ -1550,6 +1589,10 @@ impl Stream {
             }
             Some(Kind::LatencyPort(_)) => {
                 self.local_id_to_kind.remove(&local_id);
+            }
+            Some(Kind::ConnectionInfo(link)) => {
+                self.local_id_to_kind.remove(&local_id);
+                self.connection_states.remove(&link);
             }
             Some(kind) => {
                 tracing::warn!(
@@ -1730,7 +1773,8 @@ impl Stream {
                 | Kind::Metadata
                 | Kind::DefaultMetadata
                 | Kind::NodeInfo(_)
-                | Kind::LatencyPort(_) => {}
+                | Kind::LatencyPort(_)
+                | Kind::ConnectionInfo(_) => {}
             }
         }
 
@@ -1880,17 +1924,9 @@ impl Stream {
         object: GraphLinkObjectId,
         mut st: Struct<Slice<'_>>,
     ) -> Result<()> {
-        let (_id, _out_node, _out_port, _in_node, _in_port) =
-            st.read::<(u32, u32, u32, u32, u32)>()?;
-        let change_mask = st.read::<u64>()?;
-        let state = st.read::<i32>()?;
-        let error = st.read::<Option<String>>()?;
-
-        if change_mask & LINK_CHANGE_MASK_STATE == 0 {
+        let Some((state, error)) = read_link_state(&mut st)? else {
             return Ok(());
-        }
-
-        let state = LinkState::from_raw(state);
+        };
 
         let Some(link) = self.created_links.get_mut(&object) else {
             return Ok(());
@@ -1907,6 +1943,23 @@ impl Stream {
             state,
             error,
         });
+        Ok(())
+    }
+
+    /// What the daemon says of a link somebody else made, watched with
+    /// [`Stream::watch_connection_state`].
+    fn connection_info_event(&mut self, link: GlobalId, mut st: Struct<Slice<'_>>) -> Result<()> {
+        let Some((state, error)) = read_link_state(&mut st)? else {
+            return Ok(());
+        };
+
+        if self.connection_states.insert(link, state) == Some(state) {
+            return Ok(());
+        }
+
+        tracing::debug!(?link, ?state, ?error, "Foreign link state");
+        self.ops
+            .push_back(Op::GraphConnectionState { id: link, state });
         Ok(())
     }
 
@@ -1982,6 +2035,9 @@ impl Stream {
                         self.node_states.remove(&node);
                     }
                     Kind::LatencyPort(_) => {}
+                    Kind::ConnectionInfo(link) => {
+                        self.connection_states.remove(&link);
+                    }
                 }
             }
         }
@@ -2628,6 +2684,7 @@ enum Kind {
     DefaultMetadata,
     NodeInfo(GlobalId),
     LatencyPort(GlobalId),
+    ConnectionInfo(GlobalId),
 }
 
 /// Where the default metadata says one stream is to be linked.
@@ -2732,6 +2789,10 @@ enum Op {
         id: GlobalId,
         state: NodeState,
     },
+    GraphConnectionState {
+        id: GlobalId,
+        state: LinkState,
+    },
 }
 
 #[derive(Debug)]
@@ -2788,6 +2849,20 @@ impl GlobalMap {
 
         local_id
     }
+}
+
+/// The state a link's info event reports, when this event changes it.
+fn read_link_state(st: &mut Struct<Slice<'_>>) -> Result<Option<(LinkState, Option<String>)>> {
+    let (_id, _out_node, _out_port, _in_node, _in_port) = st.read::<(u32, u32, u32, u32, u32)>()?;
+    let change_mask = st.read::<u64>()?;
+    let state = st.read::<i32>()?;
+    let error = st.read::<Option<String>>()?;
+
+    if change_mask & LINK_CHANGE_MASK_STATE == 0 {
+        return Ok(None);
+    }
+
+    Ok(Some((LinkState::from_raw(state), error)))
 }
 
 #[cfg(test)]

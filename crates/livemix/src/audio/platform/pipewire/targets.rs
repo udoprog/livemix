@@ -19,6 +19,16 @@ use api::AppHold;
 /// at a strip before it links the app itself.
 pub(super) const TARGET_GRACE: Duration = Duration::from_secs(3);
 
+/// How long the session manager's link to a pointed app may stand without
+/// carrying anything (left in init after a device failed) before livemix
+/// takes it down for the session manager to make again, which it does not do
+/// by itself. The same wait livemix gives its own links.
+pub(super) const STALL_AFTER: Duration = Duration::from_secs(5);
+
+/// How many times in a row a stalled link is taken down before livemix gives
+/// up on it.
+pub(super) const MAX_UNSTICKS: u32 = 3;
+
 /// Where pointing one app at a strip stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stage {
@@ -42,6 +52,12 @@ pub(super) struct AppTarget {
     pub(super) stage: Stage,
     /// The rule changed since: point the app at the strip again.
     pub(super) refresh: bool,
+    /// Since when the session manager's link to the strip has stood without
+    /// carrying anything.
+    pub(super) stalled: Option<Instant>,
+    /// How many times in a row that link was taken down for it; see
+    /// [`MAX_UNSTICKS`].
+    pub(super) unsticks: u32,
 }
 
 /// Everything one pass knows about one app a rule matches.
@@ -60,6 +76,8 @@ pub(super) struct Seen<'a> {
     pub(super) current: Option<&'a str>,
     /// Whether a link joins the app and the livemix node.
     pub(super) linked: bool,
+    /// Whether one of those links carries anything.
+    pub(super) flowing: bool,
 }
 
 /// What to do about one app this pass.
@@ -71,6 +89,9 @@ pub(super) enum Decision {
     Leave,
     /// Write `target.object` = this serial, and do not link it.
     Point(String),
+    /// Take down the session manager's links between the app and the strip,
+    /// which stand without carrying anything, so it makes them again.
+    Unstick,
 }
 
 /// **Decide what to do about one app a rule matches**, updating what is
@@ -90,6 +111,8 @@ pub(super) fn decide(record: &mut Option<AppTarget>, seen: Seen<'_>, now: Instan
             since: now,
             stage: Stage::Waiting,
             refresh: false,
+            stalled: None,
+            unsticks: 0,
         });
         Decision::Point(seen.ours.to_owned())
     };
@@ -118,7 +141,23 @@ pub(super) fn decide(record: &mut Option<AppTarget>, seen: Seen<'_>, now: Instan
         },
         _ if ours && seen.linked => {
             target.stage = Stage::Held;
-            Decision::Leave
+
+            if seen.flowing {
+                target.stalled = None;
+                target.unsticks = 0;
+                return Decision::Leave;
+            }
+
+            let since = *target.stalled.get_or_insert(now);
+
+            if now.saturating_duration_since(since) < STALL_AFTER || target.unsticks >= MAX_UNSTICKS
+            {
+                return Decision::Leave;
+            }
+
+            target.stalled = None;
+            target.unsticks += 1;
+            Decision::Unstick
         }
         Stage::Held | Stage::Moved => {
             target.stage = Stage::Waiting;
@@ -151,7 +190,76 @@ mod tests {
             ours: "65",
             current,
             linked,
+            flowing: linked,
         }
+    }
+
+    fn stalled() -> Seen<'static> {
+        Seen {
+            flowing: false,
+            ..seen(AppHold::Suggest, Some("65"), true)
+        }
+    }
+
+    /// **A session manager's link left standing without carrying anything is
+    /// taken down for it to make again**, after the same wait livemix gives
+    /// its own links, and only so many times in a row.
+    #[test]
+    fn a_stalled_link_to_a_pointed_app_is_taken_down() {
+        let now = Instant::now();
+        let mut record = None;
+
+        decide(&mut record, seen(AppHold::Suggest, None, false), now);
+        assert_eq!(decide(&mut record, stalled(), now), Decision::Leave);
+        assert_eq!(
+            decide(&mut record, stalled(), now + STALL_AFTER / 2),
+            Decision::Leave,
+            "not stalled for long enough yet"
+        );
+
+        let mut at = now + STALL_AFTER;
+        assert_eq!(decide(&mut record, stalled(), at), Decision::Unstick);
+
+        for _ in 1..MAX_UNSTICKS {
+            assert_eq!(decide(&mut record, stalled(), at), Decision::Leave);
+            at += STALL_AFTER;
+            assert_eq!(decide(&mut record, stalled(), at), Decision::Unstick);
+        }
+
+        decide(&mut record, stalled(), at);
+        at += STALL_AFTER;
+        assert_eq!(
+            decide(&mut record, stalled(), at),
+            Decision::Leave,
+            "given up on after {MAX_UNSTICKS} tries"
+        );
+    }
+
+    /// **A link that carries clears the count**, so a later stall is dealt
+    /// with afresh.
+    #[test]
+    fn a_link_that_carries_resets_the_stall() {
+        let now = Instant::now();
+        let mut record = None;
+
+        decide(&mut record, seen(AppHold::Suggest, None, false), now);
+        decide(&mut record, stalled(), now);
+        assert_eq!(
+            decide(&mut record, stalled(), now + STALL_AFTER),
+            Decision::Unstick
+        );
+        assert_eq!(
+            decide(
+                &mut record,
+                seen(AppHold::Suggest, Some("65"), true),
+                now + STALL_AFTER
+            ),
+            Decision::Leave
+        );
+        assert_eq!(
+            record.as_ref().map(|t| (t.stalled, t.unsticks)),
+            Some((None, 0))
+        );
     }
 
     /// **An app a rule matches is pointed at the strip, not linked**, and the
@@ -301,6 +409,8 @@ mod tests {
             since: Instant::now(),
             stage: Stage::Held,
             refresh: false,
+            stalled: None,
+            unsticks: 0,
         };
 
         assert!(clears(&target, Some("65")));
