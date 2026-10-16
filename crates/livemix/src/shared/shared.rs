@@ -1231,6 +1231,7 @@ impl<'a> SharedState<'a> {
                 name: port.name.clone(),
                 state: port.state,
                 direction: Some(port.direction),
+                disconnectable: port.disconnectable,
                 connected: port.connected,
             });
         }
@@ -1253,6 +1254,7 @@ impl<'a> SharedState<'a> {
                 name: bus.name.clone(),
                 state: bus.state,
                 direction: None,
+                disconnectable: false,
                 connected: true,
             });
         }
@@ -1267,6 +1269,7 @@ impl<'a> SharedState<'a> {
                 name: dca.name.clone(),
                 state: dca.state,
                 direction: None,
+                disconnectable: false,
                 connected: true,
             });
         }
@@ -1953,6 +1956,8 @@ pub struct DesktopControl {
     pub(crate) state: State,
     /// Which side a port strip is on; none for a bus or DCA.
     pub(crate) direction: Option<api::Direction>,
+    /// Whether a port strip offers to be disconnected at all.
+    pub(crate) disconnectable: bool,
     /// Whether a port strip makes its connections; a bus or DCA has none to
     /// make and reads `true`.
     pub(crate) connected: bool,

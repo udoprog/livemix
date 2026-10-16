@@ -126,6 +126,7 @@ impl Config {
             meter: Insertion::PostFaderEffects,
             monitor: false,
             connected: true,
+            disconnectable: false,
             desktop: false,
             device: false,
             app_hold: api::AppHold::Suggest,
@@ -164,6 +165,7 @@ impl Config {
                 meter: Insertion::PostFaderEffects,
                 monitor: false,
                 connected: true,
+                disconnectable: false,
                 desktop: false,
                 device: false,
                 app_hold: api::AppHold::Suggest,
@@ -282,6 +284,8 @@ pub(crate) struct Port {
     pub(crate) monitor: bool,
     /// Whether the strip's rules make links; a missing row is connected.
     pub(crate) connected: bool,
+    /// Whether the strip offers to be disconnected; a missing row does not.
+    pub(crate) disconnectable: bool,
     pub(crate) desktop: bool,
     pub(crate) device: bool,
     pub(crate) app_hold: api::AppHold,
@@ -451,6 +455,11 @@ impl Port {
                     self.connected = connected;
                 }
             }
+            ConfigField::Disconnectable => {
+                if let Some(disconnectable) = value.as_bool() {
+                    self.disconnectable = disconnectable;
+                }
+            }
             _ => {}
         }
     }
@@ -484,6 +493,7 @@ impl Port {
         port.report_latency = self.report_latency;
         port.auto_output_delay = self.auto_output_delay;
         port.connected = self.connected;
+        port.disconnectable = self.disconnectable;
         port.controllers = self.controllers.clone();
         port.controller_managed = self.controller_managed;
         port.desktop = self.desktop;

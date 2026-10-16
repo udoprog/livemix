@@ -29,7 +29,7 @@ PlasmoidItem {
     readonly property var lines: [root.summary, root.buffer, root.glitches].filter(line => line !== "")
     readonly property real load: value("Load", -1)
     readonly property real volumeLimit: Math.max(1, value("VolumeLimit", 1))
-    readonly property var controls: rows(value("Controls", []), [["key", String], ["name", String], ["volume", Number], ["mute", Boolean], ["group", String], ["connected", Boolean]])
+    readonly property var controls: rows(value("Controls", []), [["key", String], ["name", String], ["volume", Number], ["mute", Boolean], ["group", String], ["disconnectable", Boolean], ["connected", Boolean]])
     readonly property var groupNames: ({ "input": "Inputs", "output": "Outputs", "bus": "Buses", "dca": "DCAs" })
     readonly property var devices: rows(value("Devices", []), [["key", String], ["name", String], ["active", Boolean]])
     readonly property bool logs: value("Logs", false)
@@ -277,7 +277,7 @@ PlasmoidItem {
     }
 
     onBoundChanged: syncAttached()
-    onControlsChanged: reconcile(controlModel, root.controls, ["name", "volume", "mute", "group", "connected"])
+    onControlsChanged: reconcile(controlModel, root.controls, ["name", "volume", "mute", "group", "disconnectable", "connected"])
     onDevicesChanged: reconcile(deviceModel, root.devices, ["name", "active"])
     Component.onCompleted: syncAttached()
     Component.onDestruction: {
@@ -477,9 +477,8 @@ PlasmoidItem {
                     required property real volume
                     required property bool mute
                     required property string group
+                    required property bool disconnectable
                     required property bool connected
-
-                    readonly property bool switchable: strip.group === "input" || strip.group === "output"
 
                     Layout.fillWidth: true
                     spacing: 0
@@ -537,7 +536,7 @@ PlasmoidItem {
                         }
 
                         PlasmaComponents.ToolButton {
-                            visible: strip.switchable
+                            visible: strip.disconnectable
                             icon.name: "insert-link"
                             display: PlasmaComponents.AbstractButton.IconOnly
                             checkable: true

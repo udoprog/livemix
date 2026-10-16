@@ -3038,6 +3038,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             meter: Insertion::Unknown,
             monitor: false,
             connected: true,
+            disconnectable: false,
             desktop: false,
             device: false,
             app_hold: api::AppHold::Suggest,

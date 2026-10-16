@@ -308,6 +308,9 @@ pub struct DeskPort {
     /// Whether the strip's rules make links. Written only where it does not.
     #[musli(default = connected, skip_encoding_if = is_connected)]
     pub connected: bool,
+    /// Whether the strip offers to be disconnected. Written only where it does.
+    #[musli(default, skip_encoding_if = is_off)]
+    pub disconnectable: bool,
     pub desktop: bool,
     pub device: bool,
     #[musli(default, skip_encoding_if = crate::is_default)]
@@ -323,6 +326,10 @@ fn connected() -> bool {
 
 fn is_connected(connected: &bool) -> bool {
     *connected
+}
+
+fn is_off(flag: &bool) -> bool {
+    !*flag
 }
 
 /// A strip fed straight into an output strip.
@@ -587,6 +594,7 @@ mod tests {
                     meter: Insertion::PostFader,
                     monitor: false,
                     connected: false,
+                    disconnectable: true,
                     desktop: true,
                     device: false,
                     app_hold: crate::AppHold::Suggest,

@@ -170,6 +170,7 @@ mod tests {
                 StripLayout,
                 Controller,
                 Connected,
+                Disconnectable,
             ])
         );
         assert_eq!(

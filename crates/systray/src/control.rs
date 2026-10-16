@@ -33,9 +33,12 @@ pub struct Control {
     pub volume: f64,
     pub mute: bool,
     pub group: Group,
-    /// Whether an input or output strip makes its connections; see
-    /// [`Command::SetConnected`]. A bus or DCA has none to make, and reads
-    /// `true`.
+    /// Whether the strip offers to be disconnected at all, which only a few
+    /// do (a headset's microphone); a panel offers [`Command::SetConnected`]
+    /// only for those.
+    pub disconnectable: bool,
+    /// Whether an input or output strip makes its connections. A bus or DCA
+    /// has none to make, and reads `true`.
     pub connected: bool,
 }
 

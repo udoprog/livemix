@@ -91,6 +91,9 @@ pub struct Port {
     /// strip keeps its rules, each with its own enabled flag, and makes none of
     /// their links until it is connected again.
     pub(crate) connected: bool,
+    /// Whether the strip offers to be disconnected at all. Off, it is always
+    /// connected: turning it off connects the strip again.
+    pub(crate) disconnectable: bool,
     pub(crate) desktop: bool,
     pub(crate) device: bool,
     /// How firmly the strip holds the apps its rules match.
@@ -187,6 +190,7 @@ impl Port {
             meter_insertion,
             monitor,
             connected: true,
+            disconnectable: false,
             desktop: false,
             device: false,
             app_hold: api::AppHold::Suggest,
@@ -238,6 +242,7 @@ impl Port {
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
             ConfigField::Connected => set_flag(&mut self.connected, value),
+            ConfigField::Disconnectable => set_flag(&mut self.disconnectable, value),
             ConfigField::AutoOutputDelay if self.direction == Direction::Output => {
                 set_flag(&mut self.auto_output_delay, value)
             }
@@ -290,6 +295,7 @@ impl Port {
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
             ConfigField::Desktop => return flag_config(self.desktop),
             ConfigField::Connected => return flag_config(self.connected),
+            ConfigField::Disconnectable => return flag_config(self.disconnectable),
             ConfigField::AutoOutputDelay => return flag_config(self.auto_output_delay),
             ConfigField::Device => return flag_config(self.device),
             ConfigField::AppHold => return Some(self.app_hold.to_value()),
@@ -566,6 +572,7 @@ impl<'a> SharedState<'a> {
         origin: ChannelId,
     ) {
         let mut claimed = false;
+        let mut reconnected = false;
         let mut relinked = Vec::new();
         {
             let mut ports = self.inner.ports.lock();
@@ -587,6 +594,20 @@ impl<'a> SharedState<'a> {
                     let links = self.inner.graph_links.lock();
                     self.discard_unrouted_virtual_inject(&ports, &links);
                 }
+                // A strip that no longer offers to be disconnected is connected,
+                // or it would be left with no switch to connect it again.
+                Some(ConfigField::Disconnectable) if !port.disconnectable && !port.connected => {
+                    port.connected = true;
+                    reconnected = true;
+                    let links = self.inner.graph_links.lock();
+                    relinked.extend(
+                        links
+                            .iter()
+                            .filter(|(_, link)| link.port == port_id)
+                            .map(|(&id, _)| id),
+                    );
+                    self.discard_unrouted_virtual_inject(&ports, &links);
+                }
                 Some(ConfigField::Connected) => {
                     let links = self.inner.graph_links.lock();
                     relinked.extend(
@@ -603,6 +624,13 @@ impl<'a> SharedState<'a> {
 
         self.inner
             .notify(origin, ClientEvent::PortConfigChanged(port_id, key));
+
+        if reconnected {
+            self.as_desk().notify(ClientEvent::PortConfigChanged(
+                port_id,
+                ConfigField::Connected.key(),
+            ));
+        }
 
         // The backends read a rule's links afresh when it is updated, and only
         // then, so connecting or disconnecting the strip restates every rule.
@@ -1125,6 +1153,50 @@ impl<'a> SharedState<'a> {
 mod tests {
     use super::*;
     use crate::shared::Shared;
+
+    /// **A strip that stops offering to be disconnected is connected again**,
+    /// and its rules are restated so the backends make their links: a strip
+    /// left disconnected with its switch gone would have no way back.
+    #[test]
+    fn turning_off_disconnectable_connects_the_strip() {
+        let shared = Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let client = shared.notify_client();
+        let state = client.shared();
+        let id = state.add_port(Direction::Input, Kind::Stereo, false);
+        state.add_graph_link(id, 0, api::Rule::equals("node.name", "headset"));
+
+        state.set_port_config(id, ConfigField::Disconnectable.key(), Value::from(true));
+        state.set_port_config(id, ConfigField::Connected.key(), Value::from(false));
+        assert!(!state.port_connected(id));
+        while client.next().is_some() {}
+
+        state.set_port_config(id, ConfigField::Disconnectable.key(), Value::from(false));
+
+        assert!(state.port_connected(id));
+        assert_eq!(
+            state.ports().lock()[&id].config(ConfigField::Connected),
+            Some(Value::from(true))
+        );
+
+        let (mut restated, mut announced) = (false, false);
+        while let Some((_, event)) = client.next() {
+            restated |= matches!(event, ClientEvent::GraphLinkUpdated(port, _) if port == id);
+            announced |= matches!(
+                event,
+                ClientEvent::PortConfigChanged(port, key)
+                    if port == id && key == ConfigField::Connected.key()
+            );
+        }
+        assert!(restated, "the strip's rules must be restated");
+        assert!(
+            announced,
+            "the change to connected must be announced and stored"
+        );
+    }
 
     #[test]
     fn midi_support_does_not_change_the_audio_layout() {

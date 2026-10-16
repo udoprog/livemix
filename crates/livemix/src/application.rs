@@ -1361,6 +1361,7 @@ fn systray_controls(client: &SharedClient) -> Vec<systray::Control> {
                 (_, Some(api::Direction::Output)) => systray::Group::Output,
                 _ => systray::Group::Input,
             },
+            disconnectable: c.disconnectable,
             connected: c.connected,
         })
         .collect()
@@ -1404,7 +1405,14 @@ fn systray_command(client: &SharedClient, command: systray::Command) {
     };
 
     if let systray::Command::SetConnected { connected, .. } = command {
-        if let api::DesktopTarget::Port { id } = target {
+        if let api::DesktopTarget::Port { id } = target
+            && client
+                .shared()
+                .ports()
+                .lock()
+                .get(&id)
+                .is_some_and(|p| p.disconnectable)
+        {
             client.shared().set_port_config(
                 id,
                 api::ConfigField::Connected.key(),
@@ -1484,6 +1492,12 @@ mod tests {
             );
         }
 
+        state.set_port_config(
+            input,
+            api::ConfigField::Disconnectable.key(),
+            api::Value::from(true),
+        );
+
         let offered = || {
             systray_controls(&client)
                 .into_iter()
@@ -1510,6 +1524,18 @@ mod tests {
 
         assert!(!state.port_connected(input));
         assert!(state.port_connected(output));
+
+        systray_command(
+            &client,
+            systray::Command::SetConnected {
+                id: api::DesktopTarget::Port { id: output }.to_string(),
+                connected: false,
+            },
+        );
+        assert!(
+            state.port_connected(output),
+            "a strip that does not offer to be disconnected stays connected"
+        );
         assert_eq!(
             offered(),
             [

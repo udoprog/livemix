@@ -465,6 +465,7 @@ fn desk_port(port: &Port) -> DeskPort {
         meter: port.meter_insertion,
         monitor: port.monitor,
         connected: port.connected,
+        disconnectable: port.disconnectable,
         desktop: port.desktop,
         device: port.device,
         app_hold: port.app_hold,
@@ -510,6 +511,7 @@ fn apply_port(port: &mut Port, desk: &DeskPort, name: String, order: u32) {
     port.meter_insertion = desk.meter;
     port.monitor = desk.monitor && output;
     port.connected = desk.connected;
+    port.disconnectable = desk.disconnectable;
     port.desktop = desk.desktop;
     port.device = desk.device;
     port.app_hold = desk.app_hold;

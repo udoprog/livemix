@@ -150,7 +150,7 @@ pub use self::peer::Peer;
 /// representation. This is deliberately independent from musli-web's envelope
 /// version: that version protects the envelope, while this one protects the
 /// livemix API carried inside it.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// The first message a livemix server sends after websocket negotiation.
 ///
@@ -1581,6 +1581,7 @@ impl RawTarget {
                     | F::OutputDelay
                     | F::AutoOutputDelay
                     | F::Connected
+                    | F::Disconnectable
             ),
             Self::Bus { .. } => matches!(
                 field,

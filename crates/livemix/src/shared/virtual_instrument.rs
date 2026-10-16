@@ -811,6 +811,7 @@ mod tests {
             meter: api::Insertion::PostFaderEffects,
             monitor: false,
             connected: true,
+            disconnectable: false,
             desktop: false,
             device: false,
             app_hold: api::AppHold::Suggest,

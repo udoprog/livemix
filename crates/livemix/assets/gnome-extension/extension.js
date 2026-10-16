@@ -43,7 +43,7 @@ const IFACE = `
     <property name="Graph" type="s" access="read"/>
     <property name="Glitches" type="s" access="read"/>
     <property name="Load" type="d" access="read"/>
-    <property name="Controls" type="a(ssdbsb)" access="read"/>
+    <property name="Controls" type="a(ssdbsbb)" access="read"/>
     <property name="VolumeLimit" type="d" access="read"/>
     <property name="Devices" type="a(ssb)" access="read"/>
     <property name="Logs" type="b" access="read"/>
@@ -144,9 +144,8 @@ class ControlItem extends PopupMenu.PopupBaseMenuItem {
         this._mute.connect('clicked', () => this._handlers.onMute(this._id, !this._muted));
         this.add_child(this._mute);
 
-        /* An input or output strip can be disconnected from its devices, as its
-         * Connected switch in the mixer does; a bus or DCA has nothing to
-         * disconnect. */
+        /* A strip that offers to be disconnected from its devices gets the
+         * switch its Connected setting has in the mixer; most do not. */
         this._connect = new St.Button({
             child: new St.Icon({
                 iconName: 'insert-link-symbolic',
@@ -182,7 +181,7 @@ class ControlItem extends PopupMenu.PopupBaseMenuItem {
         this._lit(this._mute, control.mute);
 
         this._connected = control.connected;
-        this._connect.visible = control.group === 'input' || control.group === 'output';
+        this._connect.visible = control.disconnectable;
         this._lit(this._connect, control.connected);
         this.opacity = control.connected ? 255 : 140;
     }
@@ -502,12 +501,12 @@ export default class LivemixExtension extends Extension {
             this._proxy.Graph ?? '',
             this._proxy.Glitches ?? '');
 
-        /* `a(ssdbsb)` arrives as an array of arrays, positionally. Named here
+        /* `a(ssdbsbb)` arrives as an array of arrays, positionally. Named here
          * once so nothing below is reading `control[2]` and hoping. */
         const limit = this._proxy.VolumeLimit ?? 1;
         const controls = (this._proxy.Controls ?? []).map(
-            ([id, name, volume, mute, group, connected]) =>
-                ({id, name, volume, mute, group, connected, limit}));
+            ([id, name, volume, mute, group, disconnectable, connected]) =>
+                ({id, name, volume, mute, group, disconnectable, connected, limit}));
 
         this._indicator.setControls(controls, {
             onVolume: (id, volume) => this._proxy?.SetVolumeRemote(id, volume, report),

@@ -772,7 +772,7 @@ impl TrayServer for Item<'_> {
         Ok(self.tray.config.volume_limit)
     }
 
-    async fn controls(&mut self) -> Result<Vec<(String, String, f64, bool, String, bool)>> {
+    async fn controls(&mut self) -> Result<Vec<(String, String, f64, bool, String, bool, bool)>> {
         Ok(self
             .controls
             .iter()
@@ -783,6 +783,7 @@ impl TrayServer for Item<'_> {
                     c.volume,
                     c.mute,
                     c.group.name().to_owned(),
+                    c.disconnectable,
                     c.connected,
                 )
             })
@@ -1544,6 +1545,7 @@ mod tests {
                 volume: 1.18,
                 mute: false,
                 group: crate::Group::Bus,
+                disconnectable: false,
                 connected: true,
             }],
             Vec::new(),
@@ -1606,6 +1608,7 @@ mod tests {
                 volume: 0.5,
                 mute: true,
                 group: crate::Group::Bus,
+                disconnectable: false,
                 connected: true,
             }],
             Vec::new(),

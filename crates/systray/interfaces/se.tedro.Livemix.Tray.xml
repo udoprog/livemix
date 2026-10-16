@@ -37,8 +37,9 @@
          as a fraction of its travel, whether the strip is muted, which part of
          the mixer it belongs to (`input`, `output`, `bus` or `dca`, which is
          what a panel lists them under, since an input and an output may share a
-         name), and whether an input or output strip makes its connections
-         (always true for a bus or DCA).
+         name), whether the strip offers to be disconnected at all (only those
+         get a switch), and whether an input or output strip makes its
+         connections (always true for a bus or DCA).
 
          **A fraction rather than a gain**, because the taper a fader travels on
          is the mixer's (`api::fader`) and a panel drawing a linear gain against
@@ -50,7 +51,7 @@
          One property rather than an object per strip: the set is a handful, it
          changes only when somebody says so, and `PropertiesChanged` carrying the
          lot is what lets the extension stay a `Gio.DBusProxy`. -->
-    <property name="Controls" type="a(ssdbsb)" access="read"/>
+    <property name="Controls" type="a(ssdbsbb)" access="read"/>
 
     <!-- The top of every control's travel, past unity at `1.0`. -->
     <property name="VolumeLimit" type="d" access="read"/>
@@ -83,8 +84,8 @@
       <arg name="id" type="s" direction="in"/>
       <arg name="mute" type="b" direction="in"/>
     </method>
-    <!-- Connect or disconnect an input or output strip, as its Connected
-         switch in the mixer does. Ignored for a bus or DCA. -->
+    <!-- Connect or disconnect an input or output strip that offers to be, as
+         its Connected switch in the mixer does. Ignored for any other. -->
     <method name="SetConnected">
       <arg name="id" type="s" direction="in"/>
       <arg name="connected" type="b" direction="in"/>
