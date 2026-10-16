@@ -99,6 +99,7 @@ mod tests {
             polarity: Polarity::default(),
             balance: 0.0,
             monitor: false,
+            connected: true,
             record: false,
             desktop: false,
             device: false,

@@ -450,6 +450,7 @@ pub(crate) enum Msg {
     ToggleMute,
     ToggleSolo,
     ToggleAnalyze,
+    ToggleConnected,
     ToggleRecord,
     ResizeGrab(i32, f64, u32),
     ResizeMove(i32, f64),
@@ -573,6 +574,8 @@ struct Look {
     /// is unlocked, because patching a send or a feed is ordinary mixing; a
     /// DCA assignment is arranging the desk and stays behind the lock.
     linked: Option<bool>,
+    /// Whether a port's rules make links. Nothing else is connected or not.
+    connected: Option<bool>,
     shown: Option<bool>,
     removable: bool,
     reorder: Option<Reorder>,
@@ -695,6 +698,7 @@ impl Look {
                     receives: Some(matches!(direction, Direction::Output)),
                     sends: Some(matches!(direction, Direction::Input)),
                     linked: ridden(DcaTarget::Port { id: port_id }),
+                    connected: Some(port.connected),
                     shown: None,
                     removable: false,
                     reorder: None,
@@ -750,6 +754,7 @@ impl Look {
                     receives: Some(matches!(flow, Flow::Sends)),
                     sends: Some(true),
                     linked: Some(routed),
+                    connected: None,
                     shown: None,
                     removable: false,
                     reorder: None,
@@ -788,6 +793,7 @@ impl Look {
                     receives: Some(true),
                     sends: Some(true),
                     linked: ridden(DcaTarget::Bus { id: bus_id }),
+                    connected: None,
                     shown: None,
                     removable: false,
                     reorder: None,
@@ -826,6 +832,7 @@ impl Look {
                     receives: Some(true),
                     sends: Some(false),
                     linked: None,
+                    connected: None,
                     shown: None,
                     removable: false,
                     reorder: None,
@@ -888,6 +895,7 @@ impl Look {
                         !bus.output_delivery(to)
                             .is_empty(bus.kind.channels().max(1), to.kind.channels().max(1)),
                     ),
+                    connected: None,
                     shown: None,
                     removable: false,
                     reorder: None,
@@ -939,6 +947,7 @@ impl Look {
                             .direct_delivery(to)
                             .is_empty(from.kind.channels().max(1), to.kind.channels().max(1)),
                     ),
+                    connected: None,
                     shown: None,
                     removable: false,
                     reorder: None,
@@ -1061,6 +1070,7 @@ struct Presses {
     mute: Callback<MouseEvent>,
     solo: Callback<MouseEvent>,
     analyze: Callback<MouseEvent>,
+    connected: Callback<MouseEvent>,
     record: Callback<MouseEvent>,
     menu: Callback<MouseEvent>,
     close_menu: Callback<()>,
@@ -1100,6 +1110,7 @@ impl Presses {
             mute: link.callback(|_: MouseEvent| Msg::ToggleMute),
             solo: link.callback(|_: MouseEvent| Msg::ToggleSolo),
             analyze: link.callback(|_: MouseEvent| Msg::ToggleAnalyze),
+            connected: link.callback(|_: MouseEvent| Msg::ToggleConnected),
             record: link.callback(|_: MouseEvent| Msg::ToggleRecord),
             menu: link.callback(|e: MouseEvent| {
                 e.prevent_default();
@@ -1493,6 +1504,20 @@ impl Component for Strip {
                     StripTarget::Dca(_) | StripTarget::BusOut(..) | StripTarget::Direct(..) => {}
                 }
 
+                false
+            }
+            Msg::ToggleConnected => {
+                let (StripTarget::Port(_, port_id), Some(connected)) =
+                    (target, self.look.as_ref().and_then(|look| look.connected))
+                else {
+                    return false;
+                };
+
+                self.global.set_port_config(
+                    port_id,
+                    api::ConfigField::Connected.key(),
+                    api::Value::from(!connected),
+                );
                 false
             }
             Msg::ToggleRecord => {
@@ -1940,9 +1965,57 @@ impl Component for Strip {
                     "strip-link-hint"
                 }),
             )
-            .icon(if linked { "link" } else { "plus" })
+            .icon(if linked { "rectangle-group" } else { "plus" })
             .pressed(linked)
             .onclick(presses.link.clone())
+        });
+
+        let connected_hint = |connected: bool| {
+            self.l10n.text(if connected {
+                "strip-connected-hint"
+            } else {
+                "strip-disconnected-hint"
+            })
+        };
+
+        let connected_icon = |connected: bool| if connected { "link" } else { "link-slash" };
+
+        let connected_block = look.connected.map(|connected| {
+            Block::new(
+                "strip-connected",
+                "strip-connected",
+                connected_hint(connected),
+            )
+            .icon(connected_icon(connected))
+            .switched(connected)
+            .onclick(presses.connected.clone())
+        });
+
+        let connected_row = look.connected.map(|connected| {
+            MenuRow::new(
+                "strip-connected-menu",
+                connected_icon(connected),
+                connected_hint(connected),
+                self.l10n.text("strip-connected"),
+                presses.connected.clone(),
+            )
+            .toggle(connected)
+            .render()
+        });
+
+        let disconnected_mark = (look.connected == Some(false)).then(|| {
+            let hint = connected_hint(false);
+
+            html! {
+                <icon
+                    name="link-slash"
+                    class="strip-disconnected"
+                    data-test="strip-disconnected"
+                    role="img"
+                    aria-label={self.l10n.text("strip-disconnected")}
+                    title={hint}
+                />
+            }
         });
 
         let shown_press = look.shown.map(|shown| StripPress {
@@ -2515,6 +2588,7 @@ impl Component for Strip {
                 Some(Reorder::Idle) | None => None,
             },
             look.shown.is_some_and(|shown| !shown).then_some("hidden"),
+            (look.connected == Some(false)).then_some("disconnected"),
         );
 
         let name_band = {
@@ -2552,6 +2626,7 @@ impl Component for Strip {
                     ondblclick={presses.config.clone()}
                     data_test="strip-menu"
                 >
+                    {disconnected_mark}
                     <span>{name.clone()}</span>
                 </Channel>
             }
@@ -2887,6 +2962,7 @@ impl Component for Strip {
         let drawn = |widget: StripWidget| -> Option<Html> {
             Some(match widget {
                 StripWidget::Link => block_row([link_row.clone()?]),
+                StripWidget::Connected => block_row([connected_block.clone()?]),
                 StripWidget::Taps => rail_taps.clone()?,
                 StripWidget::Chain if has_chain => html! {
                     <>
@@ -2955,7 +3031,8 @@ impl Component for Strip {
             .collect::<Vec<_>>();
 
         let strip_menu = self.menu_open.then(|| {
-            let wired = routes_in.is_some()
+            let wired = connected_row.is_some()
+                || routes_in.is_some()
                 || routes_out.is_some()
                 || routes_chain.is_some()
                 || rules.is_some();
@@ -2980,6 +3057,7 @@ impl Component for Strip {
                         <menu-label>{self.l10n.text("strip-wiring-title")}</menu-label>
 
                         <menu-group>
+                            {for connected_row}
                             {for routes_in}
                             {for routes_out}
                             {for routes_chain}

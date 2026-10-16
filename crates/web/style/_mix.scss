@@ -627,8 +627,14 @@ block.plugins {
     background: $hover-color;
 }
 
-strip.hidden {
+strip.hidden,
+strip.disconnected {
     opacity: 0.55;
+}
+
+.strip-disconnected {
+    flex: none;
+    height: 1.1em;
 }
 
 strip[data-units="1"] {

@@ -159,6 +159,7 @@ e2e::harness! {
         a_dca_never_greys_and_gains_its_band_once_something_rides_it,
         a_strip_rides_a_dca_and_is_taken_back_out_from_its_settings,
         a_strips_menu_opens_its_own_rules,
+        a_strip_is_disconnected_and_connected_again,
         a_tab_row_is_part_of_the_titlebar,
         a_fader_reads_out_its_position_and_its_peak,
         a_paged_group_names_its_pages_beside_the_strips,

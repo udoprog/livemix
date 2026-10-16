@@ -130,6 +130,10 @@ block.polarity {
     @include block-plain;
 }
 
+block.strip-connected {
+    @include block-plain;
+}
+
 block.strip-eye {
     @include block-plain;
 

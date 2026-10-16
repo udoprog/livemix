@@ -564,6 +564,7 @@ mod tests {
                 polarity: Default::default(),
                 balance: 0.0,
                 monitor: false,
+                connected: true,
                 record: false,
                 desktop: false,
                 device: false,

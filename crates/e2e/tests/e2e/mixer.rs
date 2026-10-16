@@ -811,8 +811,18 @@ async fn link_and_unlink(driver: &TestDriver, strips: &str) -> Result<()> {
     // it on, rather than reading a route that was already joined up.
     driver.wait_count(&active, 0).await?;
 
+    driver
+        .wait_count(&format!("{link} icon[name='plus']"), 1)
+        .await?;
+
     driver.press_nth(&link, 0).await?;
     driver.wait_count(&active, 1).await?;
+
+    // Assigned, it wears the group glyph: the link glyph is the connected
+    // switch's.
+    driver
+        .wait_count(&format!("{active} icon[name='rectangle-group']"), 1)
+        .await?;
 
     driver.press_nth(&link, 0).await?;
     driver.wait_count(&active, 0).await?;
@@ -1355,6 +1365,55 @@ pub async fn a_strips_menu_opens_its_own_rules(
     driver.raise_tab("Mixer").await?;
     driver.context_press_nth(BUS_MENU, 0).await?;
     driver.wait_count("[data-test='rules']", 0).await?;
+    Ok(())
+}
+
+/// **A strip is disconnected from its switch and connected again from its
+/// menu.** A disconnected strip is dimmed and marked whatever its layout, the
+/// switch says so, and it is still disconnected after a reload.
+#[tracing::instrument(skip_all)]
+pub async fn a_strip_is_disconnected_and_connected_again(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const SWITCH: &str = "strip[data-target-type='port'] [data-test='strip-connected']";
+    const MARK: &str = "strip[data-target-type='port'] [data-test='strip-disconnected']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth(ADD_INPUT, 0).await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver
+        .wait_count(&format!("{SWITCH}[aria-pressed='true']"), 1)
+        .await?;
+    driver.wait_count("strip.disconnected", 0).await?;
+    driver.wait_count(MARK, 0).await?;
+
+    driver.find_one_by(SWITCH).await?.click().await?;
+
+    driver
+        .wait_count(&format!("{SWITCH}[aria-pressed='false']"), 1)
+        .await?;
+    driver.wait_count("strip.disconnected", 1).await?;
+    driver.wait_count(MARK, 1).await?;
+
+    driver.reload().await?;
+    driver.wait_count(INPUT_PORTS, 1).await?;
+    driver.wait_count("strip.disconnected", 1).await?;
+    driver.wait_count(MARK, 1).await?;
+
+    driver
+        .strip_menu(By::XPath(PORT_MENUS), 0, "strip-connected-menu")
+        .await?;
+
+    driver.wait_count("strip.disconnected", 0).await?;
+    driver.wait_count(MARK, 0).await?;
+    driver
+        .wait_count(&format!("{SWITCH}[aria-pressed='true']"), 1)
+        .await?;
     Ok(())
 }
 
@@ -3412,10 +3471,14 @@ const STRIP_LAYOUT: &str = "[data-test='config-layout']";
 const TEMPLATE_LAYOUT: &str = "[data-test='strip-template-layout']";
 
 /// How many rows the arrangement livemix ships puts in a layout: the group
-/// assignment, the tap points, the effects, the mute and solo, the fader and the
-/// analyzer, one to a row. Written out rather than read from `StripLayout`,
-/// which is the frontend's: a test asserts what the page draws.
+/// assignment, the tap points, the effects, the mute and solo, the fader, and
+/// the analyzer with the connected switch beside it. Written out rather than
+/// read from `StripLayout`, which is the frontend's: a test asserts what the
+/// page draws.
 const SHIPPED_ROWS: usize = 6;
+
+/// And how many cells: one to a row, but two in the last.
+const SHIPPED_CELLS: usize = SHIPPED_ROWS + 1;
 
 /// One row of an editor, one cell of one, and the two ghosts that grow it.
 fn rows_of(editor: &str) -> String {
@@ -3471,16 +3534,16 @@ pub async fn a_strip_is_built_out_of_the_rows_its_layout_says(
         .wait_count(&rows_of(STRIP_LAYOUT), SHIPPED_ROWS)
         .await?;
     driver
-        .wait_count(&cells_of(STRIP_LAYOUT), SHIPPED_ROWS)
+        .wait_count(&cells_of(STRIP_LAYOUT), SHIPPED_CELLS)
         .await?;
 
     driver.press_nth(&add_row_of(STRIP_LAYOUT), 0).await?;
 
     driver
-        .wait_count(&cells_of(STRIP_LAYOUT), SHIPPED_ROWS + 1)
+        .wait_count(&cells_of(STRIP_LAYOUT), SHIPPED_CELLS + 1)
         .await?;
 
-    put_in_cell(driver, STRIP_LAYOUT, SHIPPED_ROWS, "arm").await?;
+    put_in_cell(driver, STRIP_LAYOUT, SHIPPED_CELLS, "arm").await?;
 
     driver.wait_count(ON_STRIP_ARM, 1).await?;
     driver.wait_count(STRIP_ROWS, drawn + 1).await?;
@@ -3490,10 +3553,10 @@ pub async fn a_strip_is_built_out_of_the_rows_its_layout_says(
         .await?;
 
     driver
-        .wait_count(&cells_of(STRIP_LAYOUT), SHIPPED_ROWS + 2)
+        .wait_count(&cells_of(STRIP_LAYOUT), SHIPPED_CELLS + 2)
         .await?;
 
-    put_in_cell(driver, STRIP_LAYOUT, SHIPPED_ROWS + 1, "trim").await?;
+    put_in_cell(driver, STRIP_LAYOUT, SHIPPED_CELLS + 1, "trim").await?;
 
     driver.wait_count(ON_STRIP_ROTARY, 1).await?;
     driver.wait_count(STRIP_ROWS, drawn + 1).await?;
@@ -3518,7 +3581,8 @@ fn landing_row_of(editor: &str) -> String {
 }
 
 /// What stands in an editor, top to bottom. One cell to a row in the shipped
-/// arrangement, so this reads as the order of the rows themselves.
+/// arrangement but the last, so this reads as the order of the rows
+/// themselves.
 async fn widgets_of(driver: &TestDriver, editor: &str) -> Result<Vec<String>> {
     let mut widgets = Vec::new();
 
@@ -3811,16 +3875,16 @@ pub async fn a_strip_can_borrow_a_layout_made_once(
         .await?;
 
     driver
-        .wait_count(&cells_of(TEMPLATE_LAYOUT), SHIPPED_ROWS)
+        .wait_count(&cells_of(TEMPLATE_LAYOUT), SHIPPED_CELLS)
         .await?;
 
     driver.press_nth(&add_row_of(TEMPLATE_LAYOUT), 0).await?;
 
     driver
-        .wait_count(&cells_of(TEMPLATE_LAYOUT), SHIPPED_ROWS + 1)
+        .wait_count(&cells_of(TEMPLATE_LAYOUT), SHIPPED_CELLS + 1)
         .await?;
 
-    put_in_cell(driver, TEMPLATE_LAYOUT, SHIPPED_ROWS, "arm").await?;
+    put_in_cell(driver, TEMPLATE_LAYOUT, SHIPPED_CELLS, "arm").await?;
 
     driver.strip_menu(STRIP_MENU, 0, "config").await?;
 

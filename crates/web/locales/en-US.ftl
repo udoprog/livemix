@@ -741,6 +741,10 @@ strip-show-hint = Show this strip in this mixer again
 # button that makes what "Sends" and "Feeds" list.
 strip-link-hint = Feed this bus using the default channel map
 strip-unlink-hint = Stop feeding this bus
+strip-connected = Connected
+strip-disconnected = Disconnected
+strip-connected-hint = Connected: this strip's connections are made. Press to drop them; the fader, mute and effects keep working.
+strip-disconnected-hint = Disconnected: this strip's connections are dropped. Press to make them again, just as they were.
 
 
 
@@ -2998,6 +3002,7 @@ midi-config-invert-hint = Reverse the mapping's direction.
 # because a right-click on it is how the strip's own menu is reached and a
 # strip that had put it away would have no way back.
 strip-widget-link = Group assignment
+strip-widget-connected = Connected
 strip-widget-taps = Tap points
 strip-widget-chain = Effects
 strip-widget-switches = Mute and solo

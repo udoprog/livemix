@@ -129,6 +129,21 @@ Disable a rule to disconnect it while keeping the expression. Remove it to
 delete its connections and expression. **Reapply** recreates its connections
 when the matches look right but a link is missing.
 
+## Disconnect a strip
+
+To drop every connection a strip has at once, switch it to **Disconnected**,
+from the link switch on the strip or **Connected** in its menu. All of its
+rules stop connecting, as if each were disabled, and the connections it already
+has are taken down. The fader, mute and effects keep working.
+
+Switch it back to **Connected** to make the same connections again. Each rule
+keeps its own on or off setting, so the strip comes back exactly as it was. A
+disconnected strip is shown dimmed with a **Disconnected** mark.
+
+This helps when a device changes how it works while it is connected, such as a
+Bluetooth headset that drops to a lower-quality mode while its microphone is in
+use.
+
 Try editing a rule here:
 
 ```livemix

@@ -961,6 +961,7 @@ impl Component for App {
                                     polarity,
                                     balance,
                                     monitor,
+                                    connected: true,
                                     record,
                                     fader: Fader { gain, mute, solo },
                                     desktop: false,

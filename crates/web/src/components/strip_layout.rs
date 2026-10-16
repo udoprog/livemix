@@ -22,6 +22,7 @@ pub(crate) const MAX_COLUMNS: usize = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum StripWidget {
     Link,
+    Connected,
     Taps,
     Chain,
     Switches,
@@ -36,8 +37,9 @@ pub(crate) enum StripWidget {
 impl StripWidget {
     /// Every widget there is, in the order the picker offers them, which is the
     /// order a strip used to draw them in.
-    pub(crate) const ALL: [StripWidget; 10] = [
+    pub(crate) const ALL: [StripWidget; 11] = [
         StripWidget::Link,
+        StripWidget::Connected,
         StripWidget::Taps,
         StripWidget::Chain,
         StripWidget::Switches,
@@ -53,6 +55,7 @@ impl StripWidget {
     pub(crate) fn name(self) -> &'static str {
         match self {
             StripWidget::Link => "link",
+            StripWidget::Connected => "connected",
             StripWidget::Taps => "taps",
             StripWidget::Chain => "chain",
             StripWidget::Switches => "switches",
@@ -75,6 +78,7 @@ impl StripWidget {
     pub(crate) fn label(self) -> &'static str {
         match self {
             StripWidget::Link => "strip-widget-link",
+            StripWidget::Connected => "strip-widget-connected",
             StripWidget::Taps => "strip-widget-taps",
             StripWidget::Chain => "strip-widget-chain",
             StripWidget::Switches => "strip-widget-switches",
@@ -91,7 +95,8 @@ impl StripWidget {
     /// recognizable from what it will draw.
     pub(crate) fn icon(self) -> &'static str {
         match self {
-            StripWidget::Link => "link",
+            StripWidget::Link => "rectangle-group",
+            StripWidget::Connected => "link",
             StripWidget::Taps => "arrows-right-left",
             StripWidget::Chain => "puzzle-piece",
             StripWidget::Switches => "speaker-x-mark",
@@ -152,9 +157,9 @@ impl Default for StripLayout {
 
 impl StripLayout {
     /// The arrangement livemix ships: every part a strip drew before a layout
-    /// could be said at all, one to a row, in signal order. The four a strip
-    /// only ever reached through its menu are left off it, which is where they
-    /// were.
+    /// could be said at all, one to a row, in signal order, with the connected
+    /// switch beside the analyzer at the foot. The four a strip only ever
+    /// reached through its menu are left off it, which is where they were.
     pub(crate) fn shipped() -> Self {
         Self {
             rows: [
@@ -163,10 +168,12 @@ impl StripLayout {
                 StripWidget::Chain,
                 StripWidget::Switches,
                 StripWidget::Fader,
-                StripWidget::Analyze,
             ]
             .into_iter()
             .map(LayoutRow::of)
+            .chain([LayoutRow {
+                cells: vec![Some(StripWidget::Analyze), Some(StripWidget::Connected)],
+            }])
             .collect(),
         }
     }

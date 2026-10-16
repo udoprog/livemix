@@ -227,6 +227,7 @@ fn strip(
         polarity: Polarity::default(),
         balance: 0.0,
         monitor: false,
+        connected: true,
         record: false,
         fader: Fader::default(),
         desktop: false,

@@ -17,6 +17,7 @@ pub(crate) struct Block {
     body: Html,
     active: bool,
     toggle: bool,
+    switched: Option<bool>,
     unavailable: bool,
     onclick: Option<Callback<MouseEvent>>,
     anchor: Option<NodeRef>,
@@ -42,6 +43,7 @@ impl Block {
             body: Html::default(),
             active: false,
             toggle: false,
+            switched: None,
             unavailable: false,
             onclick: None,
             anchor: None,
@@ -73,6 +75,13 @@ impl Block {
     pub(crate) fn pressed(mut self, pressed: bool) -> Self {
         self.active = pressed;
         self.toggle = true;
+        self
+    }
+
+    /// A switch whose glyph already says whether it is on, so it keeps its
+    /// plain ground either way and is only said aloud as pressed.
+    pub(crate) fn switched(mut self, on: bool) -> Self {
+        self.switched = Some(on);
         self
     }
 
@@ -126,6 +135,7 @@ impl Block {
             body,
             active,
             toggle,
+            switched,
             unavailable,
             onclick,
             anchor,
@@ -161,7 +171,7 @@ impl Block {
                 data-learning={learning.then(|| said(true))}
                 role={pressable.then_some("button")}
                 tabindex={pressable.then_some("0")}
-                aria-pressed={toggle.then(|| said(active))}
+                aria-pressed={toggle.then_some(active).or(switched).map(said)}
                 aria-disabled={unavailable.then(|| said(true))}
                 aria-label={named.then(|| title.clone())}
                 {title}
