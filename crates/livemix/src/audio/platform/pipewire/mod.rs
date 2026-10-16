@@ -378,6 +378,7 @@ impl<'a> AudioBackend<'a> {
         }
 
         let cycle = node.driver_id().zip(node.clock().map(|clock| clock.cycle));
+        self.bridge.write_monitors(node, node_id);
         node.end_process(&mut self.bridge.stats)?;
 
         let Some(anchor) = self.current_node else {

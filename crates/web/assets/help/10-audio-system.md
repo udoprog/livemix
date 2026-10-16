@@ -59,6 +59,10 @@ your desktop's sound settings, as with any other device.
 
 A separate device adds no latency.
 
+An input strip published this way also has a monitor, like any other output
+device, so a recorder such as OBS can record **Monitor of** the strip: what
+applications play into it, before the strip's fader, mute or effects.
+
 ## Playback pausing when a device is turned off
 
 PipeWire's session manager, WirePlumber, can pause media players when the

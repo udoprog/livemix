@@ -197,6 +197,9 @@ pub(super) enum PortRole {
     Sink,
     /// A virtual source's port: `capture_<position>`.
     Source,
+    /// A virtual sink's monitor port, carrying what plays into it:
+    /// `monitor_<position>`.
+    Monitor,
 }
 
 impl PortRole {
@@ -206,6 +209,7 @@ impl PortRole {
             Self::StreamOutput => "output",
             Self::Sink => "playback",
             Self::Source => "capture",
+            Self::Monitor => "monitor",
         }
     }
 
@@ -215,6 +219,7 @@ impl PortRole {
             Self::StreamInput | Self::StreamOutput => "stream.0",
             Self::Sink => "playback",
             Self::Source => "capture",
+            Self::Monitor => "monitor",
         }
     }
 }
@@ -225,7 +230,8 @@ pub(super) struct PortNames {
     /// `port.name`, as PipeWire would name it: `input_FL`, or for MIDI the
     /// side alone, as it names a control port.
     pub(super) name: String,
-    /// `port.alias`: the strip and the channel, `bt FL`.
+    /// `port.alias`: the strip and the channel, `bt FL`, and on a monitor
+    /// `bt monitor FL`.
     pub(super) alias: String,
     /// `audio.channel`; none for MIDI.
     pub(super) channel: Option<Cow<'static, str>>,
@@ -259,9 +265,14 @@ pub(super) fn port_names(
         None => (prefix.to_owned(), "MIDI"),
     };
 
+    let alias = match role {
+        PortRole::Monitor => format!("{strip} monitor {label}"),
+        _ => format!("{strip} {label}"),
+    };
+
     PortNames {
         name,
-        alias: format!("{strip} {label}").trim().to_owned(),
+        alias: alias.trim().to_owned(),
         channel: position,
         group: role.group(),
     }
@@ -473,6 +484,15 @@ mod tests {
                 "bt MONO".to_owned(),
                 Some(Cow::Borrowed("MONO")),
                 "capture"
+            )
+        );
+        assert_eq!(
+            names(PortRole::Monitor, Kind::Stereo, Signal::Audio, 1),
+            (
+                "monitor_FR".to_owned(),
+                "bt monitor FR".to_owned(),
+                Some(Cow::Borrowed("FR")),
+                "monitor"
             )
         );
         assert_eq!(

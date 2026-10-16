@@ -7,8 +7,12 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use api::{Kind, PortId as ApiPortId, Signal};
 use client::events::ObjectKind;
-use client::{ClientNodeId, Direction, PortId, Stream};
+use std::mem::MaybeUninit;
+
+use client::{ClientNode, ClientNodeId, Direction, PortId, Stream};
 use pod::{ChoiceType, Type};
+use protocol::ffi;
+use protocol::flags::ChunkFlags;
 use protocol::{Properties, id, prop};
 
 use crate::shared::{AtomicState, SharedState, State};
@@ -25,6 +29,9 @@ pub(super) struct Device {
     pub(super) direction: Direction,
     pub(super) node: Option<ClientNodeId>,
     pub(super) channels: Vec<PortId>,
+    /// A sink's monitor ports, one per channel, carrying what plays into the
+    /// matching channel as a real sink's monitor does. A source has none.
+    pub(super) monitors: Vec<PortId>,
     pub(super) control: Option<Arc<AtomicState>>,
     pub(super) published: Option<State>,
     pub(super) format: Option<(u32, usize)>,
@@ -175,6 +182,7 @@ impl Bridge {
             direction,
             node: Some(node),
             channels: Vec::new(),
+            monitors: Vec::new(),
             control: Some(p.control.clone()),
             published: None,
             format: None,
@@ -223,7 +231,8 @@ impl Bridge {
         );
 
         device.format = Some((rate, channels));
-        publish_node_format(stream, node_id, device.direction, rate, channels)
+        let monitor = device.direction == Direction::Input;
+        publish_node_format(stream, node_id, device.direction, monitor, rate, channels)
     }
 
     /// Answer a session manager that has just configured one of livemix's
@@ -261,6 +270,7 @@ impl Bridge {
 
         let direction = device.direction;
         let channels = device.channels.clone();
+        let monitors = device.monitors.clone();
         let rate = device.format.map_or(WANTED_DEFAULT_RATE, |(rate, _)| rate);
 
         if channels.is_empty() {
@@ -274,9 +284,11 @@ impl Bridge {
         );
 
         let rebuilt = rebuild_ports(stream, node_id, direction, &channels, rate)?;
+        let monitors = rebuild_ports(stream, node_id, Direction::Output, &monitors, rate)?;
 
         if let Some(device) = self.devices.get_mut(index).and_then(Option::as_mut) {
             device.channels = rebuilt;
+            device.monitors = monitors;
         }
 
         self.endpoints_dirty = true;
@@ -515,6 +527,13 @@ impl Bridge {
             self.graph.dirty = true;
         }
 
+        let monitored = match direction {
+            Direction::Input => wanted,
+            Direction::Output => 0,
+        };
+
+        changed |= self.sync_monitor_ports(index, node_id, rate, monitored, stream)?;
+
         let node = stream.node_mut(node_id)?;
 
         for (key, value) in device_props(id, direction, &p.name, p.kind, &self.common) {
@@ -526,6 +545,7 @@ impl Bridge {
         };
 
         let channels = device.channels.clone();
+        let monitors = device.monitors.clone();
         let node = stream.node_mut(node_id)?;
 
         let role = match direction {
@@ -533,12 +553,27 @@ impl Bridge {
             Direction::Output => PortRole::Source,
         };
 
-        for (channel, &local) in channels.iter().enumerate() {
+        let named = channels
+            .iter()
+            .map(|&local| (role, direction, local))
+            .enumerate()
+            .chain(
+                monitors
+                    .iter()
+                    .map(|&local| (PortRole::Monitor, Direction::Output, local))
+                    .enumerate(),
+            );
+
+        for (channel, (role, direction, local)) in named {
             let names = port_names(role, &p.name, p.channel, p.kind, Signal::Audio, channel);
             let port = node.ports.get_mut(direction, local)?;
             changed |= port.props.insert(prop::PORT_NAME, &names.name);
             changed |= port.props.insert(prop::PORT_ALIAS, &names.alias);
             changed |= port.props.insert(prop::PORT_GROUP, names.group);
+
+            if role == PortRole::Monitor {
+                changed |= port.props.insert(prop::PORT_MONITOR, "true");
+            }
 
             if let Some(audio_channel) = names.channel {
                 changed |= port.props.insert(prop::AUDIO_CHANNEL, audio_channel);
@@ -553,13 +588,175 @@ impl Bridge {
     }
 }
 
+impl Bridge {
+    /// Build a sink's monitor ports to `wanted`, answering whether any came or
+    /// went. They are output ports on the sink's own node, so a recorder links
+    /// to them as it would to any sink's monitor.
+    fn sync_monitor_ports(
+        &mut self,
+        index: usize,
+        node_id: ClientNodeId,
+        rate: u32,
+        wanted: usize,
+        stream: &mut Stream,
+    ) -> Result<bool> {
+        let mut changed = false;
+
+        while let Some(device) = self.device_mut(index)
+            && device.monitors.len() > wanted
+        {
+            let Some(local) = device.monitors.pop() else {
+                break;
+            };
+
+            changed |= stream
+                .node_mut(node_id)?
+                .ports
+                .remove(Direction::Output, local);
+        }
+
+        while self
+            .device(index)
+            .is_some_and(|device| device.monitors.len() < wanted)
+        {
+            let port = stream.node_mut(node_id)?.ports.insert(Direction::Output)?;
+            port.props
+                .insert(prop::FORMAT_DSP, format_dsp(Signal::Audio));
+            add_port_params(port, rate, Signal::Audio)?;
+            let local = port.id;
+
+            let Some(device) = self.device_mut(index) else {
+                break;
+            };
+
+            device.monitors.push(local);
+            changed = true;
+        }
+
+        Ok(changed)
+    }
+
+    /// **Copy what plays into a virtual sink onto its monitor ports**, inside
+    /// the sink's own cycle so that a recorder linked to them, which runs once
+    /// the sink has finished, reads this cycle's block. Each monitor carries
+    /// the sum of everything playing into its channel, before the strip's
+    /// fader, mute or effects, as a real sink's monitor does.
+    ///
+    /// The input buffers are only read here: the mix takes them later in the
+    /// same cycle and hands them back to their producers, which cannot write
+    /// them again before it does.
+    pub(super) fn write_monitors(&self, node: &ClientNode, node_id: ClientNodeId) {
+        let Some(device) = self
+            .devices
+            .iter()
+            .flatten()
+            .find(|device| device.node == Some(node_id))
+        else {
+            return;
+        };
+
+        if device.monitors.is_empty() {
+            return;
+        }
+
+        let Some(clock) = node.clock() else {
+            return;
+        };
+
+        let cycle = clock.cycle;
+        let duration = usize::try_from(clock.duration).unwrap_or(usize::MAX);
+        let mut recycled = false;
+
+        for (&input, &monitor) in device.channels.iter().zip(&device.monitors) {
+            let Ok(out) = node.ports.get(Direction::Output, monitor) else {
+                continue;
+            };
+
+            if out.mixes().next().is_none() {
+                continue;
+            }
+
+            if !std::mem::replace(&mut recycled, true) {
+                node.recycle_buffers();
+            }
+
+            let Ok(ob) = out.next_output(cycle) else {
+                continue;
+            };
+
+            let Some(data) = ob.buffer().datas.first() else {
+                continue;
+            };
+
+            let Ok(region) = data.uninit_region().cast_array::<MaybeUninit<f32>>() else {
+                continue;
+            };
+
+            let len = region.len().min(duration);
+
+            // SAFETY: the buffer is this port's free output buffer, which no
+            // peer reads until `have_data` below hands it over, and `len` is
+            // within the region.
+            let block =
+                unsafe { std::slice::from_raw_parts_mut(region.as_mut_ptr().cast::<f32>(), len) };
+            block.fill(0.0);
+
+            if let Ok(port) = node.ports.get(Direction::Input, input) {
+                for mix in port.mixes() {
+                    if !mix.is_negotiated() || !mix.have_data(cycle) {
+                        continue;
+                    }
+
+                    let Ok(ib) = mix.next_input(cycle) else {
+                        continue;
+                    };
+
+                    let Some(data) = ib.buffer().datas.first() else {
+                        continue;
+                    };
+
+                    // SAFETY: the producer handed this buffer over for this
+                    // cycle and gets it back only through the mix's
+                    // `need_data`, which comes after this.
+                    let Some(region) = (unsafe { data.valid_region() }) else {
+                        continue;
+                    };
+
+                    let Ok(region) = region.cast_array::<f32>() else {
+                        continue;
+                    };
+
+                    // SAFETY: as above, the samples stay put while read.
+                    let samples = unsafe { region.as_slice() };
+
+                    for (to, from) in block.iter_mut().zip(samples) {
+                        *to += *from;
+                    }
+                }
+            }
+
+            data.write_chunk(ffi::Chunk {
+                size: u32::try_from(len.saturating_mul(std::mem::size_of::<f32>()))
+                    .unwrap_or(u32::MAX),
+                offset: 0,
+                stride: std::mem::size_of::<f32>() as i32,
+                flags: ChunkFlags::NONE,
+            });
+
+            ob.have_data();
+        }
+    }
+}
+
 /// Say what a node's audio is, in the three params a session manager reads
 /// before it configures the node: the format it offers, and the DSP port
-/// layout it has and may be asked for.
+/// layout it has and may be asked for, with `monitor` where a sink has monitor
+/// ports.
 pub(super) fn publish_node_format(
     stream: &mut Stream,
     node_id: ClientNodeId,
     direction: Direction,
+    monitor: bool,
     rate: u32,
     channels: usize,
 ) -> Result<()> {
@@ -590,7 +787,7 @@ pub(super) fn publish_node_format(
                     Type::ID,
                     |choice| choice.write((id::PortConfigMode::DSP, id::PortConfigMode::DSP)),
                 )?;
-                obj.property(id::ParamPortConfig::MONITOR).write(false)?;
+                obj.property(id::ParamPortConfig::MONITOR).write(monitor)?;
                 obj.property(id::ParamPortConfig::CONTROL).write(false)?;
                 Ok(())
             },
@@ -610,7 +807,7 @@ pub(super) fn publish_node_format(
                     })?;
                 obj.property(id::ParamPortConfig::MODE)
                     .write(id::PortConfigMode::DSP)?;
-                obj.property(id::ParamPortConfig::MONITOR).write(false)?;
+                obj.property(id::ParamPortConfig::MONITOR).write(monitor)?;
                 obj.property(id::ParamPortConfig::CONTROL).write(false)?;
                 obj.property(id::ParamPortConfig::FORMAT).write_object(
                     id::ObjectType::FORMAT,

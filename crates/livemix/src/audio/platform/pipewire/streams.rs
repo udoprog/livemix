@@ -509,7 +509,7 @@ impl Bridge {
         if !key.midi && node.format != Some(format) {
             node.format = Some(format);
             node.published = None;
-            publish_node_format(stream, node_id, key.direction, rate, format.1)?;
+            publish_node_format(stream, node_id, key.direction, false, rate, format.1)?;
         }
 
         if changed {

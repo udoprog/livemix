@@ -1034,6 +1034,59 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
              directly"
         );
 
+        // The virtual sink has a monitor, as a real sink does, and the source
+        // none. It carries what plays into the sink in the same cycle and
+        // before the strip's fader.
+        let port_prop = |node: &str, port: &str, key: &str| {
+            let id = dump.port_named(node, port)?;
+            dump.0
+                .iter()
+                .find(|object| object.id == id)
+                .and_then(|object| object.prop(key))
+        };
+
+        for (key, value) in [
+            ("port.group", "monitor"),
+            ("port.monitor", "true"),
+            ("port.alias", "probe desk monitor MONO"),
+            ("audio.channel", "MONO"),
+            ("port.direction", "out"),
+        ] {
+            let found = port_prop("livemix.probe-desk", "monitor_MONO", key);
+            anyhow::ensure!(
+                found.as_deref() == Some(value),
+                "the sink's monitor_MONO has {key} = {found:?}, not {value:?}"
+            );
+        }
+
+        anyhow::ensure!(
+            dump.port("livemix.probe-app", "out", 1).is_none()
+                && dump.port("livemix.probe-app", "in", 0).is_none(),
+            "a virtual source grew a monitor"
+        );
+
+        state.update_state(api::ControlTarget::Port { id: desk }, |update| {
+            update.gain = 0.25
+        });
+
+        let heard = clicks(&Dump::read(), ("livemix.probe-desk", "monitor_MONO"))?;
+        anyhow::ensure!(
+            heard.offset == 0,
+            "a click on the sink's monitor arrived {} frames after the same click played \
+             directly",
+            heard.offset
+        );
+        anyhow::ensure!(
+            (heard.through - heard.direct).abs() < 0.02,
+            "the sink's monitor carried the click at {} of {}, not before the fader",
+            heard.through,
+            heard.direct
+        );
+
+        state.update_state(api::ControlTarget::Port { id: desk }, |update| {
+            update.gain = 1.0
+        });
+
         // Async outputs, switched on while running: the same nodes, now async
         // as well as triggered, keep playing, one quantum late.
         let playback_id = dump.node(&playback).map(|node| node.id);
@@ -1102,7 +1155,7 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
             fader()
         );
 
-        let heard = clicks(&Dump::read())?;
+        let heard = clicks(&Dump::read(), THROUGH_THE_DESK)?;
         anyhow::ensure!(
             (heard.through - 0.5 * heard.direct).abs() < 0.02,
             "at half volume the desk's click came out at {} of {}",
@@ -1359,8 +1412,12 @@ fn an_app_a_rule_matches_is_pointed_at_its_strip() -> Result<()> {
 /// Play a click train both through the desk and directly, record both, and
 /// answer how many frames later the desk's copy arrived.
 fn click_offset(dump: &Dump) -> Result<i64> {
-    Ok(clicks(dump)?.offset)
+    Ok(clicks(dump, THROUGH_THE_DESK)?.offset)
 }
+
+/// Where the click probe records the desk's copy from: what the desk played
+/// out to the first null sink, heard on that sink's monitor.
+const THROUGH_THE_DESK: (&str, &str) = (LAYOUT_PLAYBACK, "monitor_MONO");
 
 /// What the click probe heard: how late the desk's copy was, and how loud
 /// each copy came out.
@@ -1370,8 +1427,9 @@ struct Heard {
     direct: f32,
 }
 
-/// See [`click_offset`].
-fn clicks(dump: &Dump) -> Result<Heard> {
+/// See [`click_offset`]. `through` is the port the desk's copy is recorded
+/// from, by node and port name.
+fn clicks(dump: &Dump, through: (&str, &str)) -> Result<Heard> {
     let dir = tempfile::tempdir()?;
     let clicks = dir.path().join("clicks.raw");
     let recorded = dir.path().join("recorded.raw");
@@ -1483,6 +1541,15 @@ fn clicks(dump: &Dump) -> Result<Heard> {
         anyhow::bail!("the recorder has no input_FL and input_FR");
     };
 
+    let Some(source) = now.port_named(through.0, through.1) else {
+        anyhow::bail!("{} has no port {}", through.0, through.1);
+    };
+
+    let out = Command::new("pw-link")
+        .args([source.to_string(), left.to_string()])
+        .output()?;
+    anyhow::ensure!(out.status.success(), "pw-link {source} {left} failed");
+
     let link_to = |from: (&str, &str, usize), to: u32| -> Result<()> {
         let Some(from) = now.port(from.0, from.1, from.2) else {
             anyhow::bail!("no port to link {from:?} from");
@@ -1495,7 +1562,6 @@ fn clicks(dump: &Dump) -> Result<Heard> {
         Ok(())
     };
 
-    link_to((LAYOUT_PLAYBACK, "out", 0), left)?;
     link_to((LAYOUT_MONITORED, "out", 0), right)?;
     link((LAYOUT_PLAYER, "out", 0), ("livemix.probe-desk", "in", 0))?;
     link((LAYOUT_PLAYER, "out", 0), (LAYOUT_MONITORED, "in", 0))?;
