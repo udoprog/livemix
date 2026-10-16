@@ -29,7 +29,7 @@ moved to another device there; change where they go in **Routing** instead.
 A stream's volume slider is its strip's fader, so moving either moves both,
 and muting the stream mutes the strip.
 
-A strip with **Separate device** on shows up as that device instead.
+A strip with **Virtual device** on shows up as that device instead.
 
 ## Applications picked up by a connection
 
@@ -51,13 +51,13 @@ application back at your default device.
 
 ## Make a channel selectable by applications
 
-In an input or output strip's settings, enable **Separate device** to publish
-it as a device of its own. Applications can then select it by name in their
+In an input or output strip's settings, enable **Virtual device** to create a
+virtual device for it. Applications can then select it by name in their
 device lists, and the system can use it as a default device. Where an
 application sends its sound, or records from, is up to the application and
 your desktop's sound settings, as with any other device.
 
-A separate device adds no latency.
+A virtual device adds no latency.
 
 An input strip published this way also has a monitor, like any other output
 device, so a recorder such as OBS can record **Monitor of** the strip: what

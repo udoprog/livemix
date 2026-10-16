@@ -4,7 +4,7 @@
 //! An input strip is a capture stream and an output strip a playback stream,
 //! labelled with the strip's name and named after its id, so a rename moves
 //! the label and never the node. Audio and MIDI go on separate streams, so
-//! each one has an honest media class. A strip with a separate device carries
+//! each one has an honest media class. A strip with a virtual device carries
 //! its audio there instead, and has a stream only for its MIDI. livemix links
 //! them itself: `node.autoconnect` is off, and `node.dont-move` keeps desktop
 //! mixers from offering to move them.
@@ -727,7 +727,7 @@ mod tests {
 
     /// **Every strip has its stream whether or not a rule links it**, with a
     /// port for each of its channels; a strip with MIDI has a MIDI stream
-    /// beside it, and a separate device carries the audio instead.
+    /// beside it, and a virtual device carries the audio instead.
     #[test]
     fn every_strip_has_a_stream_without_any_rule() {
         let mut bridge = Bridge::new(std::sync::Arc::default(), None);
@@ -761,7 +761,7 @@ mod tests {
 
         assert!(
             bridge.wanted_streams().keys().all(|key| key.strip != mic),
-            "a separate device is the strip's node"
+            "a virtual device is the strip's node"
         );
     }
 
