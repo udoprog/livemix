@@ -1355,6 +1355,13 @@ fn systray_controls(client: &SharedClient) -> Vec<systray::Control> {
             name: c.name,
             volume: api::fader::gain_to_slider(c.state.gain),
             mute: c.state.mute,
+            group: match (c.target, c.direction) {
+                (api::DesktopTarget::Dca { .. }, _) => systray::Group::Dca,
+                (api::DesktopTarget::Bus { .. }, _) => systray::Group::Bus,
+                (_, Some(api::Direction::Output)) => systray::Group::Output,
+                _ => systray::Group::Input,
+            },
+            connected: c.connected,
         })
         .collect()
 }
@@ -1396,6 +1403,18 @@ fn systray_command(client: &SharedClient, command: systray::Command) {
         return;
     };
 
+    if let systray::Command::SetConnected { connected, .. } = command {
+        if let api::DesktopTarget::Port { id } = target {
+            client.shared().set_port_config(
+                id,
+                api::ConfigField::Connected.key(),
+                api::Value::from(connected),
+            );
+        }
+
+        return;
+    }
+
     client
         .shared()
         .update_state(target.control_target(), |state| match command {
@@ -1403,7 +1422,7 @@ fn systray_command(client: &SharedClient, command: systray::Command) {
                 state.gain = api::fader::slider_to_gain(volume);
             }
             systray::Command::SetMute { mute, .. } => state.mute = mute,
-            systray::Command::SetDeviceActive { .. } => {}
+            systray::Command::SetConnected { .. } | systray::Command::SetDeviceActive { .. } => {}
         });
 }
 
@@ -1433,6 +1452,71 @@ mod tests {
             );
             assert_eq!(wanted_backend(&client, None, false), *backend);
         }
+    }
+
+    /// **The tray lists inputs before outputs, says which is which, and
+    /// connects a strip as the mixer's switch does.** An input and an output may
+    /// share a name, as a headset's two strips do, and only their group tells
+    /// them apart in a panel.
+    #[test]
+    fn the_tray_groups_strips_and_switches_connected() {
+        let shared = crate::shared::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .unwrap();
+        let client = shared.notify_client();
+        let state = client.shared();
+
+        let output = state.add_port(api::Direction::Output, api::Kind::Stereo, false);
+        let input = state.add_port(api::Direction::Input, api::Kind::Mono, false);
+
+        for port in [output, input] {
+            state.set_port_config(
+                port,
+                api::ConfigField::Name.key(),
+                api::Value::from(String::from("bt")),
+            );
+            state.set_port_config(
+                port,
+                api::ConfigField::Desktop.key(),
+                api::Value::from(true),
+            );
+        }
+
+        let offered = || {
+            systray_controls(&client)
+                .into_iter()
+                .filter(|c| c.group != systray::Group::Bus)
+                .map(|c| (c.name, c.group, c.connected))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            offered(),
+            [
+                (String::from("bt"), systray::Group::Input, true),
+                (String::from("bt"), systray::Group::Output, true),
+            ]
+        );
+
+        systray_command(
+            &client,
+            systray::Command::SetConnected {
+                id: api::DesktopTarget::Port { id: input }.to_string(),
+                connected: false,
+            },
+        );
+
+        assert!(!state.port_connected(input));
+        assert!(state.port_connected(output));
+        assert_eq!(
+            offered(),
+            [
+                (String::from("bt"), systray::Group::Input, false),
+                (String::from("bt"), systray::Group::Output, true),
+            ]
+        );
     }
 
     /// **The tray offers the enabled latency devices and switches the same

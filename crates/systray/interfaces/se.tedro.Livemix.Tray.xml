@@ -34,7 +34,11 @@
 
     <!-- The strips the desktop is offered as volume controls, in the order the
          mixing surface draws them: an identifier, a name, where the fader sits
-         as a fraction of its travel, and whether the strip is muted.
+         as a fraction of its travel, whether the strip is muted, which part of
+         the mixer it belongs to (`input`, `output`, `bus` or `dca`, which is
+         what a panel lists them under, since an input and an output may share a
+         name), and whether an input or output strip makes its connections
+         (always true for a bus or DCA).
 
          **A fraction rather than a gain**, because the taper a fader travels on
          is the mixer's (`api::fader`) and a panel drawing a linear gain against
@@ -46,7 +50,7 @@
          One property rather than an object per strip: the set is a handful, it
          changes only when somebody says so, and `PropertiesChanged` carrying the
          lot is what lets the extension stay a `Gio.DBusProxy`. -->
-    <property name="Controls" type="a(ssdb)" access="read"/>
+    <property name="Controls" type="a(ssdbsb)" access="read"/>
 
     <!-- The top of every control's travel, past unity at `1.0`. -->
     <property name="VolumeLimit" type="d" access="read"/>
@@ -78,6 +82,12 @@
     <method name="SetMute">
       <arg name="id" type="s" direction="in"/>
       <arg name="mute" type="b" direction="in"/>
+    </method>
+    <!-- Connect or disconnect an input or output strip, as its Connected
+         switch in the mixer does. Ignored for a bus or DCA. -->
+    <method name="SetConnected">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="connected" type="b" direction="in"/>
     </method>
 
     <!-- Switch one of the devices above in or out of compensation. As with the

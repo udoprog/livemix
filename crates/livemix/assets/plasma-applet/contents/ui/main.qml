@@ -29,7 +29,8 @@ PlasmoidItem {
     readonly property var lines: [root.summary, root.buffer, root.glitches].filter(line => line !== "")
     readonly property real load: value("Load", -1)
     readonly property real volumeLimit: Math.max(1, value("VolumeLimit", 1))
-    readonly property var controls: rows(value("Controls", []), [["key", String], ["name", String], ["volume", Number], ["mute", Boolean]])
+    readonly property var controls: rows(value("Controls", []), [["key", String], ["name", String], ["volume", Number], ["mute", Boolean], ["group", String], ["connected", Boolean]])
+    readonly property var groupNames: ({ "input": "Inputs", "output": "Outputs", "bus": "Buses", "dca": "DCAs" })
     readonly property var devices: rows(value("Devices", []), [["key", String], ["name", String], ["active", Boolean]])
     readonly property bool logs: value("Logs", false)
 
@@ -210,6 +211,10 @@ PlasmoidItem {
         call("SetMute", "(sb)", [press(controlModel, index, "mute", mute), mute]);
     }
 
+    function setConnected(index, connected) {
+        call("SetConnected", "(sb)", [press(controlModel, index, "connected", connected), connected]);
+    }
+
     function setDeviceActive(index, active) {
         call("SetDeviceActive", "(sb)", [press(deviceModel, index, "active", active), active]);
     }
@@ -272,7 +277,7 @@ PlasmoidItem {
     }
 
     onBoundChanged: syncAttached()
-    onControlsChanged: reconcile(controlModel, root.controls, ["name", "volume", "mute"])
+    onControlsChanged: reconcile(controlModel, root.controls, ["name", "volume", "mute", "group", "connected"])
     onDevicesChanged: reconcile(deviceModel, root.devices, ["name", "active"])
     Component.onCompleted: syncAttached()
     Component.onDestruction: {
@@ -464,56 +469,86 @@ PlasmoidItem {
             Repeater {
                 model: controlModel
 
-                RowLayout {
+                ColumnLayout {
                     id: strip
 
                     required property int index
                     required property string name
                     required property real volume
                     required property bool mute
+                    required property string group
+                    required property bool connected
+
+                    readonly property bool switchable: strip.group === "input" || strip.group === "output"
 
                     Layout.fillWidth: true
-                    spacing: Kirigami.Units.smallSpacing
+                    spacing: 0
 
-                    PlasmaComponents.ToolButton {
-                        icon.name: strip.mute ? "audio-volume-muted" : "audio-volume-high"
-                        display: PlasmaComponents.AbstractButton.IconOnly
-                        text: strip.mute ? "Unmute" : "Mute"
-                        onClicked: root.setMute(strip.index, !strip.mute)
-
-                        PlasmaComponents.ToolTip.text: text
-                        PlasmaComponents.ToolTip.visible: hovered
-                        PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    PlasmaExtras.ListSectionHeader {
+                        Layout.fillWidth: true
+                        visible: strip.index === 0 || controlModel.get(strip.index - 1).group !== strip.group
+                        text: root.groupNames[strip.group] || strip.group
                     }
 
-                    ColumnLayout {
+                    RowLayout {
                         Layout.fillWidth: true
-                        spacing: 0
+                        spacing: Kirigami.Units.smallSpacing
+                        opacity: strip.connected ? 1 : 0.5
+
+                        PlasmaComponents.ToolButton {
+                            icon.name: strip.mute ? "audio-volume-muted" : "audio-volume-high"
+                            display: PlasmaComponents.AbstractButton.IconOnly
+                            text: strip.mute ? "Unmute" : "Mute"
+                            onClicked: root.setMute(strip.index, !strip.mute)
+
+                            PlasmaComponents.ToolTip.text: text
+                            PlasmaComponents.ToolTip.visible: hovered
+                            PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+
+                            PlasmaComponents.Label {
+                                Layout.fillWidth: true
+                                text: strip.name
+                                elide: Text.ElideRight
+                            }
+
+                            PlasmaComponents.Slider {
+                                Layout.fillWidth: true
+                                from: 0
+                                to: root.volumeLimit
+                                stepSize: 0.01
+                                value: strip.volume
+                                opacity: strip.mute ? 0.5 : 1
+                                onMoved: root.setVolume(strip.index, value)
+                            }
+                        }
 
                         PlasmaComponents.Label {
-                            Layout.fillWidth: true
-                            text: strip.name
-                            elide: Text.ElideRight
+                            Layout.alignment: Qt.AlignBottom
+                            Layout.minimumWidth: Kirigami.Units.gridUnit * 2
+                            horizontalAlignment: Text.AlignRight
+                            text: Math.round(strip.volume * 100) + "%"
+                            font.features: { "tnum": 1 }
+                            opacity: 0.7
                         }
 
-                        PlasmaComponents.Slider {
-                            Layout.fillWidth: true
-                            from: 0
-                            to: root.volumeLimit
-                            stepSize: 0.01
-                            value: strip.volume
-                            opacity: strip.mute ? 0.5 : 1
-                            onMoved: root.setVolume(strip.index, value)
-                        }
-                    }
+                        PlasmaComponents.ToolButton {
+                            visible: strip.switchable
+                            icon.name: "insert-link"
+                            display: PlasmaComponents.AbstractButton.IconOnly
+                            checkable: true
+                            checked: strip.connected
+                            text: strip.connected ? "Connected" : "Disconnected"
+                            onToggled: root.setConnected(strip.index, checked)
 
-                    PlasmaComponents.Label {
-                        Layout.alignment: Qt.AlignBottom
-                        Layout.minimumWidth: Kirigami.Units.gridUnit * 2
-                        horizontalAlignment: Text.AlignRight
-                        text: Math.round(strip.volume * 100) + "%"
-                        font.features: { "tnum": 1 }
-                        opacity: 0.7
+                            PlasmaComponents.ToolTip.text: text
+                            PlasmaComponents.ToolTip.visible: hovered
+                            PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        }
                     }
                 }
             }

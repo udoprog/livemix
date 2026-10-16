@@ -58,7 +58,7 @@ pub use self::icon::{Icons, Pixmap};
 mod icon;
 
 #[doc(inline)]
-pub use self::control::{Command, Control};
+pub use self::control::{Command, Control, Group};
 mod control;
 
 #[doc(inline)]

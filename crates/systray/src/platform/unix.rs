@@ -772,11 +772,20 @@ impl TrayServer for Item<'_> {
         Ok(self.tray.config.volume_limit)
     }
 
-    async fn controls(&mut self) -> Result<Vec<(String, String, f64, bool)>> {
+    async fn controls(&mut self) -> Result<Vec<(String, String, f64, bool, String, bool)>> {
         Ok(self
             .controls
             .iter()
-            .map(|c| (c.id.clone(), c.name.clone(), c.volume, c.mute))
+            .map(|c| {
+                (
+                    c.id.clone(),
+                    c.name.clone(),
+                    c.volume,
+                    c.mute,
+                    c.group.name().to_owned(),
+                    c.connected,
+                )
+            })
             .collect())
     }
 
@@ -808,6 +817,11 @@ impl TrayServer for Item<'_> {
 
     async fn set_mute(&mut self, id: String, mute: bool) -> Result<()> {
         self.tray.command(Command::SetMute { id, mute });
+        Ok(())
+    }
+
+    async fn set_connected(&mut self, id: String, connected: bool) -> Result<()> {
+        self.tray.command(Command::SetConnected { id, connected });
         Ok(())
     }
 
@@ -1529,6 +1543,8 @@ mod tests {
                 name: String::from("Music"),
                 volume: 1.18,
                 mute: false,
+                group: crate::Group::Bus,
+                connected: true,
             }],
             Vec::new(),
         );
@@ -1589,6 +1605,8 @@ mod tests {
                 name: String::from("Music"),
                 volume: 0.5,
                 mute: true,
+                group: crate::Group::Bus,
+                connected: true,
             }],
             Vec::new(),
         );

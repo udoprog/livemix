@@ -43,7 +43,7 @@ const IFACE = `
     <property name="Graph" type="s" access="read"/>
     <property name="Glitches" type="s" access="read"/>
     <property name="Load" type="d" access="read"/>
-    <property name="Controls" type="a(ssdb)" access="read"/>
+    <property name="Controls" type="a(ssdbsb)" access="read"/>
     <property name="VolumeLimit" type="d" access="read"/>
     <property name="Devices" type="a(ssb)" access="read"/>
     <property name="Logs" type="b" access="read"/>
@@ -58,6 +58,10 @@ const IFACE = `
     <method name="SetMute">
       <arg name="id" type="s" direction="in"/>
       <arg name="mute" type="b" direction="in"/>
+    </method>
+    <method name="SetConnected">
+      <arg name="id" type="s" direction="in"/>
+      <arg name="connected" type="b" direction="in"/>
     </method>
     <method name="SetDeviceActive">
       <arg name="id" type="s" direction="in"/>
@@ -140,6 +144,23 @@ class ControlItem extends PopupMenu.PopupBaseMenuItem {
         this._mute.connect('clicked', () => this._handlers.onMute(this._id, !this._muted));
         this.add_child(this._mute);
 
+        /* An input or output strip can be disconnected from its devices, as its
+         * Connected switch in the mixer does; a bus or DCA has nothing to
+         * disconnect. */
+        this._connect = new St.Button({
+            child: new St.Icon({
+                iconName: 'insert-link-symbolic',
+                styleClass: 'popup-menu-icon',
+            }),
+            styleClass: 'livemix-control-toggle',
+            yAlign: Clutter.ActorAlign.CENTER,
+            canFocus: true,
+            accessibleName: 'Connected',
+        });
+        this._connect.connect('clicked', () =>
+            this._handlers.onConnected(this._id, !this._connected));
+        this.add_child(this._connect);
+
         this.setControl(control);
     }
 
@@ -159,6 +180,11 @@ class ControlItem extends PopupMenu.PopupBaseMenuItem {
             ? 'audio-volume-muted-symbolic'
             : 'audio-volume-high-symbolic';
         this._lit(this._mute, control.mute);
+
+        this._connected = control.connected;
+        this._connect.visible = control.group === 'input' || control.group === 'output';
+        this._lit(this._connect, control.connected);
+        this.opacity = control.connected ? 255 : 140;
     }
 
     _lit(button, on) {
@@ -476,15 +502,18 @@ export default class LivemixExtension extends Extension {
             this._proxy.Graph ?? '',
             this._proxy.Glitches ?? '');
 
-        /* `a(ssdb)` arrives as an array of arrays, positionally. Named here
+        /* `a(ssdbsb)` arrives as an array of arrays, positionally. Named here
          * once so nothing below is reading `control[2]` and hoping. */
         const limit = this._proxy.VolumeLimit ?? 1;
         const controls = (this._proxy.Controls ?? []).map(
-            ([id, name, volume, mute]) => ({id, name, volume, mute, limit}));
+            ([id, name, volume, mute, group, connected]) =>
+                ({id, name, volume, mute, group, connected, limit}));
 
         this._indicator.setControls(controls, {
             onVolume: (id, volume) => this._proxy?.SetVolumeRemote(id, volume, report),
             onMute: (id, mute) => this._proxy?.SetMuteRemote(id, mute, report),
+            onConnected: (id, connected) =>
+                this._proxy?.SetConnectedRemote(id, connected, report),
         });
 
         const devices = (this._proxy.Devices ?? []).map(

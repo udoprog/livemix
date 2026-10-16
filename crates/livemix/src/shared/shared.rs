@@ -1230,11 +1230,21 @@ impl<'a> SharedState<'a> {
                 order: port.order,
                 name: port.name.clone(),
                 state: port.state,
+                direction: Some(port.direction),
+                connected: port.connected,
             });
         }
 
+        // Inputs before outputs, each in its own order: an input and an output
+        // may share a name, and a panel lists them under separate headings.
         let ports = out.len();
-        group(&mut out[..]);
+        out.sort_by_key(|c| {
+            (
+                c.direction != Some(api::Direction::Input),
+                c.order,
+                c.target,
+            )
+        });
 
         for bus in self.inner.buses.lock().values().filter(|b| b.desktop) {
             out.push(DesktopControl {
@@ -1242,6 +1252,8 @@ impl<'a> SharedState<'a> {
                 order: bus.order,
                 name: bus.name.clone(),
                 state: bus.state,
+                direction: None,
+                connected: true,
             });
         }
 
@@ -1254,6 +1266,8 @@ impl<'a> SharedState<'a> {
                 order: dca.order,
                 name: dca.name.clone(),
                 state: dca.state,
+                direction: None,
+                connected: true,
             });
         }
 
@@ -1937,6 +1951,11 @@ pub struct DesktopControl {
     pub(crate) order: u32,
     pub(crate) name: String,
     pub(crate) state: State,
+    /// Which side a port strip is on; none for a bus or DCA.
+    pub(crate) direction: Option<api::Direction>,
+    /// Whether a port strip makes its connections; a bus or DCA has none to
+    /// make and reads `true`.
+    pub(crate) connected: bool,
 }
 
 /// How far back and forward the history goes.
