@@ -172,6 +172,7 @@ fn has_destination(
             && link.direction == Direction::Input
             && ports.get(&link.port).is_some_and(|port| {
                 port.direction == Direction::Input
+                    && port.connected
                     && port.midi_enabled
                     && link.channel() == Some(port.kind.channels() as u32)
             })
@@ -809,6 +810,7 @@ mod tests {
             analyze: false,
             meter: api::Insertion::PostFaderEffects,
             monitor: false,
+            connected: true,
             desktop: false,
             device: false,
             app_hold: api::AppHold::Suggest,

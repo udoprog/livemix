@@ -305,6 +305,9 @@ pub struct DeskPort {
     pub analyze: bool,
     pub meter: Insertion,
     pub monitor: bool,
+    /// Whether the strip's rules make links. Written only where it does not.
+    #[musli(default = connected, skip_encoding_if = is_connected)]
+    pub connected: bool,
     pub desktop: bool,
     pub device: bool,
     #[musli(default, skip_encoding_if = crate::is_default)]
@@ -312,6 +315,14 @@ pub struct DeskPort {
     pub width: u32,
     #[musli(default, skip_encoding_if = Option::is_none)]
     pub layout: Option<Value>,
+}
+
+fn connected() -> bool {
+    true
+}
+
+fn is_connected(connected: &bool) -> bool {
+    *connected
 }
 
 /// A strip fed straight into an output strip.
@@ -575,6 +586,7 @@ mod tests {
                     analyze: false,
                     meter: Insertion::PostFader,
                     monitor: false,
+                    connected: false,
                     desktop: true,
                     device: false,
                     app_hold: crate::AppHold::Suggest,

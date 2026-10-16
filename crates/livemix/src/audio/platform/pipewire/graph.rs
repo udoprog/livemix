@@ -425,6 +425,43 @@ impl Bridge {
         Ok(())
     }
 
+    /// Read one rule afresh into the desired set and schedule a pass. A rule on
+    /// a disconnected strip is desired as though it were disabled, so the pass
+    /// takes its links down and makes them again once the strip is connected.
+    pub(super) fn restate_graph_link(
+        &mut self,
+        client: &SharedClient,
+        port: ApiPortId,
+        id: GraphLinkId,
+    ) {
+        let shared = client.shared();
+        let connected = shared.port_connected(port);
+        let graph_links = shared.graph_links().lock();
+
+        if let Some(gl) = graph_links.get(&id) {
+            let want = DesiredLink {
+                port: gl.port,
+                target: gl.target,
+                direction: gl.direction,
+                rule: gl.rule.clone(),
+                enabled: gl.enabled && connected,
+            };
+
+            if self.graph.desired.get(&id) != Some(&want) {
+                for ((glid, _), target) in &mut self.graph.app_targets {
+                    if *glid == id {
+                        target.refresh = true;
+                    }
+                }
+            }
+
+            self.graph.desired.insert(id, want);
+        }
+
+        self.graph.dirty = true;
+        self.feeds_dirty = true;
+    }
+
     /// **Every wire each rule wants**, resolved over the graph as last seen:
     /// port rules onto their channel, device rules spread over their strip's
     /// audio, a device a port rule has taken over left to it, and a wire two
@@ -1420,6 +1457,80 @@ mod tests {
 
         assert!(wired(&bridge, 1).is_empty());
         assert_eq!(wired(&bridge, 2), [(0, "capture_FR".to_owned())]);
+    }
+
+    /// **A disconnected strip's rules make no links**, as though each were
+    /// disabled, and connecting it again asks for the same links back. The
+    /// rule's own enabled flag is never touched.
+    #[test]
+    fn a_disconnected_strip_drops_its_rules_links_and_reconnecting_restores_them() {
+        let mut bridge = seeing(2);
+
+        let shared = crate::shared::Shared::from_config(
+            &crate::config::Config::new(),
+            std::sync::Arc::new(crate::storage::Memory::new()),
+        )
+        .expect("a shared state");
+
+        let state = shared.shared();
+        state.add_port_with_id(STRIP, api::Direction::Input, false);
+        state.set_port_kind(STRIP, api::Kind::Stereo);
+
+        let rule = GraphLinkId::new(1);
+        state.graph_links().lock().insert(
+            rule,
+            crate::shared::GraphLink {
+                port: STRIP,
+                target: AUTO,
+                direction: api::Direction::Input,
+                rule: api::Rule::parse("node.name = \"interface\"").expect("a rule"),
+                enabled: true,
+                failed: false,
+                links_itself: false,
+            },
+        );
+
+        let client = shared.notify_client();
+
+        let drain = |bridge: &mut Bridge| {
+            while let Some((_, event)) = client.next() {
+                if let crate::shared::ClientEvent::GraphLinkUpdated(port, id) = event {
+                    bridge.restate_graph_link(&client, port, id);
+                }
+            }
+        };
+
+        bridge.restate_graph_link(&client, STRIP, rule);
+        assert_eq!(wired(&bridge, 1).len(), 2, "connected, the rule links");
+
+        state.set_port_config(
+            STRIP,
+            api::ConfigField::Connected.key(),
+            api::Value::from(false),
+        );
+        bridge.graph.dirty = false;
+        drain(&mut bridge);
+        assert!(bridge.graph.dirty, "disconnecting schedules a pass");
+        assert!(
+            wired(&bridge, 1).is_empty(),
+            "disconnected, it links nothing"
+        );
+        assert!(
+            state.graph_links().lock()[&rule].enabled,
+            "and the rule itself stays enabled"
+        );
+
+        state.set_port_config(
+            STRIP,
+            api::ConfigField::Connected.key(),
+            api::Value::from(true),
+        );
+        drain(&mut bridge);
+        assert_eq!(
+            wired(&bridge, 1),
+            [(0, "capture_FL".to_owned()), (1, "capture_FR".to_owned())],
+            "connected again, the same links are asked for"
+        );
     }
 
     /// **A link livemix made is livemix's to keep.**

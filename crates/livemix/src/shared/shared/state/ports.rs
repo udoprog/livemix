@@ -87,6 +87,10 @@ pub struct Port {
     pub(crate) analyze: bool,
     pub(crate) meter_insertion: Insertion,
     pub(crate) monitor: bool,
+    /// Whether this strip's rules make links out in the graph. A disconnected
+    /// strip keeps its rules, each with its own enabled flag, and makes none of
+    /// their links until it is connected again.
+    pub(crate) connected: bool,
     pub(crate) desktop: bool,
     pub(crate) device: bool,
     /// How firmly the strip holds the apps its rules match.
@@ -182,6 +186,7 @@ impl Port {
             analyze,
             meter_insertion,
             monitor,
+            connected: true,
             desktop: false,
             device: false,
             app_hold: api::AppHold::Suggest,
@@ -232,6 +237,7 @@ impl Port {
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
+            ConfigField::Connected => set_flag(&mut self.connected, value),
             ConfigField::AutoOutputDelay if self.direction == Direction::Output => {
                 set_flag(&mut self.auto_output_delay, value)
             }
@@ -283,6 +289,7 @@ impl Port {
             ConfigField::Channel => self.channel.as_prop_value().into_owned(),
             ConfigField::Color | ConfigField::TextColor => self.style.config(field)?,
             ConfigField::Desktop => return flag_config(self.desktop),
+            ConfigField::Connected => return flag_config(self.connected),
             ConfigField::AutoOutputDelay => return flag_config(self.auto_output_delay),
             ConfigField::Device => return flag_config(self.device),
             ConfigField::AppHold => return Some(self.app_hold.to_value()),
@@ -323,6 +330,16 @@ impl<'a> SharedState<'a> {
     #[inline]
     pub(crate) fn ports(&self) -> &Mutex<HashMap<PortId, Port>> {
         &self.inner.ports
+    }
+
+    /// Whether a strip's rules may make links, which a disconnected strip's do
+    /// not. A port that is gone has nothing to hold its rules back.
+    pub(crate) fn port_connected(&self, port: PortId) -> bool {
+        self.inner
+            .ports
+            .lock()
+            .get(&port)
+            .is_none_or(|p| p.connected)
     }
 
     /// Lock and return information on input ports.
@@ -549,6 +566,7 @@ impl<'a> SharedState<'a> {
         origin: ChannelId,
     ) {
         let mut claimed = false;
+        let mut relinked = Vec::new();
         {
             let mut ports = self.inner.ports.lock();
 
@@ -564,14 +582,34 @@ impl<'a> SharedState<'a> {
                 return;
             }
 
-            if ConfigField::from_key(&key) == Some(ConfigField::MidiEnabled) {
-                let links = self.inner.graph_links.lock();
-                self.discard_unrouted_virtual_inject(&ports, &links);
+            match ConfigField::from_key(&key) {
+                Some(ConfigField::MidiEnabled) => {
+                    let links = self.inner.graph_links.lock();
+                    self.discard_unrouted_virtual_inject(&ports, &links);
+                }
+                Some(ConfigField::Connected) => {
+                    let links = self.inner.graph_links.lock();
+                    relinked.extend(
+                        links
+                            .iter()
+                            .filter(|(_, link)| link.port == port_id)
+                            .map(|(&id, _)| id),
+                    );
+                    self.discard_unrouted_virtual_inject(&ports, &links);
+                }
+                _ => {}
             }
         }
 
         self.inner
             .notify(origin, ClientEvent::PortConfigChanged(port_id, key));
+
+        // The backends read a rule's links afresh when it is updated, and only
+        // then, so connecting or disconnecting the strip restates every rule.
+        for id in relinked {
+            self.as_desk()
+                .notify(ClientEvent::GraphLinkUpdated(port_id, id));
+        }
 
         if claimed {
             self.as_desk().notify(ClientEvent::PortConfigChanged(

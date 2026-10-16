@@ -169,6 +169,7 @@ mod tests {
                 Width,
                 StripLayout,
                 Controller,
+                Connected,
             ])
         );
         assert_eq!(

@@ -3037,6 +3037,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
             analyze: false,
             meter: Insertion::Unknown,
             monitor: false,
+            connected: true,
             desktop: false,
             device: false,
             app_hold: api::AppHold::Suggest,
@@ -8435,6 +8436,64 @@ mod tests {
         let stored = |id| port_value(&port(id).to_shared(), ConfigField::ReportLatency);
         assert_eq!(stored(7).and_then(|v| v.as_bool()), Some(false));
         assert!(stored(8).is_none(), "following the desk wrote a row");
+
+        Ok(())
+    }
+
+    /// **A disconnected strip comes back disconnected**, written the way any
+    /// strip is written, and a strip with no row at all is connected.
+    #[tokio::test]
+    async fn a_strips_connected_switch_roundtrips() -> Result<()> {
+        let db = Db::open(memory_db())?.without_default_desk();
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(
+                &mut w,
+                vec![
+                    Op::UpsertPort {
+                        id: PortId::new(7),
+                        direction: Direction::Input,
+                    },
+                    Op::UpsertPort {
+                        id: PortId::new(8),
+                        direction: Direction::Input,
+                    },
+                ],
+            )?;
+        }
+
+        let config = db.load().await?;
+        let mut ops = Vec::new();
+
+        for port in &config.ports {
+            assert!(port.connected, "a missing row is connected");
+            let mut shared = port.to_shared();
+            shared.connected = port.id != PortId::new(7);
+            port_ops(&shared, &mut ops);
+        }
+
+        {
+            let mut w = db.pool.clone().exclusive().await?;
+            apply_ops(&mut w, ops)?;
+        }
+
+        let config = db.load().await?;
+        let port = |id| {
+            config
+                .ports
+                .iter()
+                .find(|p| p.id == PortId::new(id))
+                .expect("strip persisted")
+        };
+
+        assert!(!port(7).connected);
+        assert!(!port(7).to_shared().connected);
+        assert!(port(8).connected);
+        assert_eq!(
+            port_value(&port(7).to_shared(), ConfigField::Connected).and_then(|v| v.as_bool()),
+            Some(false)
+        );
 
         Ok(())
     }

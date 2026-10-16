@@ -1580,6 +1580,7 @@ impl RawTarget {
                     | F::Monitor
                     | F::OutputDelay
                     | F::AutoOutputDelay
+                    | F::Connected
             ),
             Self::Bus { .. } => matches!(
                 field,

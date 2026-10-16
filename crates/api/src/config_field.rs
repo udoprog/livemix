@@ -79,6 +79,7 @@ fields! {
     OutputDelay = "output-delay",
     AutoOutputDelay = "auto-output-delay",
     ReportLatency = "report-latency",
+    Connected = "connected",
     Polarity = "polarity",
     Mute = "mute",
     Balance = "balance",
@@ -242,7 +243,7 @@ impl ConfigField {
     /// names and nothing else. `PortConfigChanged` is not filtered by the
     /// list, so a later edit still arrives; what is lost is the value a client
     /// starts from, and the strip draws its default in place of it.
-    pub const PORT: [ConfigField; 10] = [
+    pub const PORT: [ConfigField; 11] = [
         ConfigField::Controller,
         ConfigField::Name,
         ConfigField::Channel,
@@ -253,11 +254,12 @@ impl ConfigField {
         ConfigField::AppHold,
         ConfigField::Width,
         ConfigField::StripLayout,
+        ConfigField::Connected,
     ];
 
     /// Everything one port keeps in `port_config`, which is everything about it
     /// except which side of the graph it is on.
-    pub const PORT_ROW: [ConfigField; 27] = [
+    pub const PORT_ROW: [ConfigField; 28] = [
         ConfigField::Width,
         ConfigField::StripLayout,
         ConfigField::Controller,
@@ -285,6 +287,7 @@ impl ConfigField {
         ConfigField::OutputDelay,
         ConfigField::AutoOutputDelay,
         ConfigField::ReportLatency,
+        ConfigField::Connected,
     ];
 
     /// Everything one bus keeps in `bus_config`. A bus is a mix rather than a

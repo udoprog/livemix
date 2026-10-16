@@ -179,6 +179,13 @@ impl Control {
         let mut bindings = Vec::new();
 
         let shared = client.shared();
+        let disconnected = shared
+            .ports()
+            .lock()
+            .values()
+            .filter(|p| !p.connected)
+            .map(|p| p.id)
+            .collect::<Vec<_>>();
         let links = shared.graph_links().lock();
 
         if tracing::enabled!(tracing::Level::TRACE) {
@@ -204,7 +211,11 @@ impl Control {
         ordered.sort_by_key(|(id, _)| **id);
         let wanted = ordered
             .iter()
-            .map(|(id, gl)| gl.crossing(**id))
+            .map(|(id, gl)| {
+                let mut link = gl.crossing(**id);
+                link.enabled &= !disconnected.contains(&gl.port);
+                link
+            })
             .collect::<Vec<_>>();
 
         let width = |port: api::PortId| self.to_port.get(&port).map_or(0, |m| m.audio_channels);

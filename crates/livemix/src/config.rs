@@ -125,6 +125,7 @@ impl Config {
             analyze: false,
             meter: Insertion::PostFaderEffects,
             monitor: false,
+            connected: true,
             desktop: false,
             device: false,
             app_hold: api::AppHold::Suggest,
@@ -162,6 +163,7 @@ impl Config {
                 analyze: false,
                 meter: Insertion::PostFaderEffects,
                 monitor: false,
+                connected: true,
                 desktop: false,
                 device: false,
                 app_hold: api::AppHold::Suggest,
@@ -278,6 +280,8 @@ pub(crate) struct Port {
     pub(crate) analyze: bool,
     pub(crate) meter: Insertion,
     pub(crate) monitor: bool,
+    /// Whether the strip's rules make links; a missing row is connected.
+    pub(crate) connected: bool,
     pub(crate) desktop: bool,
     pub(crate) device: bool,
     pub(crate) app_hold: api::AppHold,
@@ -442,6 +446,11 @@ impl Port {
                     self.monitor = monitor;
                 }
             }
+            ConfigField::Connected => {
+                if let Some(connected) = value.as_bool() {
+                    self.connected = connected;
+                }
+            }
             _ => {}
         }
     }
@@ -474,6 +483,7 @@ impl Port {
         port.output_delay = self.output_delay;
         port.report_latency = self.report_latency;
         port.auto_output_delay = self.auto_output_delay;
+        port.connected = self.connected;
         port.controllers = self.controllers.clone();
         port.controller_managed = self.controller_managed;
         port.desktop = self.desktop;

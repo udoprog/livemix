@@ -176,6 +176,10 @@ impl Control {
                 .values()
                 .cloned()
                 .collect::<Vec<_>>();
+            let links = links
+                .into_iter()
+                .filter(|link| shared.port_connected(link.port))
+                .collect::<Vec<_>>();
             let nodes = shared.graph_nodes().lock();
             let ports = shared.graph_ports().lock();
             let mut struck = Vec::new();

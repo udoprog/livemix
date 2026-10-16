@@ -324,6 +324,19 @@ impl Plan {
     }
 }
 
+/// The upper bound, in milliseconds, every automatic delay brings its output up
+/// to: the slowest device any reporting output is linked to. An output linked
+/// to nothing, a disconnected strip's included, sets none.
+fn compensation_target(outputs: &[OutputFacts], rate: u32, quantum: usize) -> Option<f32> {
+    Span::covering(
+        outputs
+            .iter()
+            .filter(|output| output.report)
+            .filter_map(|output| output_span(true, &output.told, 0)),
+    )
+    .map(|span| span.max_ms(rate, quantum))
+}
+
 /// Match device upper bounds, then let the manual delay add an independent
 /// offset. Only the delay line's capacity limits their sum.
 fn automatic_delay(enabled: bool, target: Option<f32>, device: Option<f32>, manual: u32) -> f32 {
@@ -479,13 +492,7 @@ impl Bridge {
                 }
             }
         }
-        let target = Span::covering(
-            outputs
-                .iter()
-                .filter(|output| output.report)
-                .filter_map(|output| output_span(true, &output.told, 0)),
-        )
-        .map(|span| span.max_ms(mixer.graph_rate, mixer.duration));
+        let target = compensation_target(&outputs, mixer.graph_rate, mixer.duration);
         for output in &mut outputs {
             let Some(out) = mixer.outputs.get_mut(output.slot) else {
                 continue;
@@ -756,6 +763,54 @@ mod tests {
             highest.stated[&ApiPortId::new(4)],
             ms(5).after(Span::PROCESS)
         );
+    }
+
+    /// **Disconnecting the slowest output releases the compensation it
+    /// imposed.** Its links are taken down, so it is told nothing, and the
+    /// other output's automatic delay and the input heard at both fall back to
+    /// the faster device; connecting it again brings both back.
+    #[test]
+    fn disconnecting_the_slowest_output_releases_its_compensation() {
+        let facts = |slow: Option<Span>| {
+            [(1, Some(ms(5))), (2, slow)]
+                .into_iter()
+                .enumerate()
+                .map(|(slot, (port, told))| OutputFacts {
+                    port: ApiPortId::new(port),
+                    slot,
+                    report: true,
+                    told: told.into_iter().map(Some).collect(),
+                    delay_ms: 0,
+                    automatic_ms: 0.0,
+                    automatic_available: true,
+                })
+                .collect::<Vec<_>>()
+        };
+        let inputs = [InputFacts {
+            port: ApiPortId::new(3),
+            reached: vec![0, 1],
+        }];
+        let fast_delay = |outputs: &[OutputFacts]| {
+            super::automatic_delay(
+                true,
+                super::compensation_target(outputs, 48000, 128),
+                Some(5.0),
+                0,
+            )
+        };
+
+        for (slow, delay, stated) in [
+            (Some(ms(200)), 195.0, ms(200)),
+            (None, 0.0, ms(5)),
+            (Some(ms(200)), 195.0, ms(200)),
+        ] {
+            let outputs = facts(slow);
+            assert_eq!(fast_delay(&outputs), delay);
+            assert_eq!(
+                Plan::new(&outputs, &inputs, true).stated[&ApiPortId::new(3)],
+                stated.after(Span::PROCESS)
+            );
+        }
     }
 
     /// Two outputs fed a Bluetooth speaker's latency and nothing, and two

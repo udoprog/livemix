@@ -241,6 +241,7 @@ pub(crate) fn remove(state: &SharedState<'_>, target: RawTarget, key: ConfigKey)
                 (_, F::Desktop | F::MidiEnabled | F::AutoOutputDelay) => {
                     state.set_port_config(id, key, Value::from(false))
                 }
+                (_, F::Connected) => state.set_port_config(id, key, Value::from(true)),
                 (_, F::Width) => {
                     state.set_port_config(id, key, Value::i64(i64::from(api::STRIP_UNITS)))
                 }

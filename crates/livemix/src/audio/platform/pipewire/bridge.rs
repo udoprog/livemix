@@ -16,7 +16,7 @@ use super::Common;
 use super::device::Device;
 use super::endpoints::Endpoints;
 use super::format::{WANTED_DEFAULT_RATE, enforce_quantum};
-use super::graph::{DesiredLink, GraphLinkReconciler};
+use super::graph::GraphLinkReconciler;
 use super::schedule::{Schedule, Side};
 use super::streams::{StreamKey, StreamNode};
 
@@ -453,32 +453,8 @@ impl Bridge {
                 ClientEvent::MidiPanic => mixer.arm_midi_panic(),
                 ClientEvent::PortsReordered => {}
                 ClientEvent::BusesReordered => {}
-                ClientEvent::GraphLinkUpdated(_, id) => {
-                    let shared = client.shared();
-                    let graph_links = shared.graph_links().lock();
-
-                    if let Some(gl) = graph_links.get(&id) {
-                        let want = DesiredLink {
-                            port: gl.port,
-                            target: gl.target,
-                            direction: gl.direction,
-                            rule: gl.rule.clone(),
-                            enabled: gl.enabled,
-                        };
-
-                        if self.graph.desired.get(&id) != Some(&want) {
-                            for ((glid, _), target) in &mut self.graph.app_targets {
-                                if *glid == id {
-                                    target.refresh = true;
-                                }
-                            }
-                        }
-
-                        self.graph.desired.insert(id, want);
-                    }
-
-                    self.graph.dirty = true;
-                    self.feeds_dirty = true;
+                ClientEvent::GraphLinkUpdated(port, id) => {
+                    self.restate_graph_link(client, port, id);
                 }
                 ClientEvent::GraphLinkRemoved(_, id) => {
                     if let Some(links) = self.take_removed_graph_link(id) {

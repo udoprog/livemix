@@ -464,6 +464,7 @@ fn desk_port(port: &Port) -> DeskPort {
         analyze: port.analyze,
         meter: port.meter_insertion,
         monitor: port.monitor,
+        connected: port.connected,
         desktop: port.desktop,
         device: port.device,
         app_hold: port.app_hold,
@@ -508,6 +509,7 @@ fn apply_port(port: &mut Port, desk: &DeskPort, name: String, order: u32) {
     port.analyze = desk.analyze;
     port.meter_insertion = desk.meter;
     port.monitor = desk.monitor && output;
+    port.connected = desk.connected;
     port.desktop = desk.desktop;
     port.device = desk.device;
     port.app_hold = desk.app_hold;
@@ -2235,6 +2237,39 @@ mod tests {
         };
         assert_eq!(link.target, target);
         assert_eq!(link.rule, api::Rule::equals("node.name", "interface"));
+    }
+
+    /// **A disconnected strip goes out and comes back disconnected**, and only
+    /// a disconnected one says so in the file.
+    #[test]
+    fn a_disconnected_strip_round_trips() {
+        let source = desk(&Config::new());
+        let state = source.shared();
+        let off = state.add_port(Direction::Input, Kind::Stereo, false);
+        let on = state.add_port(Direction::Input, Kind::Stereo, false);
+        state.set_port_config(off, ConfigField::Connected.key(), api::Value::from(false));
+
+        let text = state
+            .export_desk(SESSION, &[DeskSection::Strips])
+            .to_json()
+            .unwrap();
+        assert_eq!(text.matches("\"connected\": false").count(), 1, "{text}");
+        assert!(!text.contains("\"connected\": true"), "{text}");
+
+        let file = DeskFile::from_json(&text).unwrap();
+        let target = desk(&Config::new());
+        let back = target.shared();
+        back.import_desk(
+            SESSION,
+            &file,
+            &[DeskSection::Strips],
+            DeskImportMode::Replace,
+            None,
+        );
+
+        let ports = back.ports().lock();
+        assert!(!ports[&off].connected);
+        assert!(ports[&on].connected);
     }
 
     /// **A feed off one of a plugin's declared outputs goes out and comes back**:
