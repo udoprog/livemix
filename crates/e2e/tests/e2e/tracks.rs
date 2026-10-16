@@ -9214,6 +9214,8 @@ const CAPTURE_ON: &str = "[data-test='config-track-capture'].active";
 const CAPTURE_OFF: &str = "[data-test='config-track-capture'].disabled";
 
 /// Keep the audio take's identity and growth across a MIDI capture change.
+/// Nothing is played, so no note take ever opens: a lane opens one only once
+/// a MIDI message is captured, and an empty pass leaves none behind.
 async fn audio_survives_midi_toggle(driver: &mut TestDriver, separate: bool) -> Result<()> {
     one_lane(driver).await?;
     driver.windows_run("toolbar-mixers", "mixers-open").await?;
@@ -9239,7 +9241,7 @@ async fn audio_survives_midi_toggle(driver: &mut TestDriver, separate: bool) -> 
         .await?;
     driver.press_nth(TRANSPORT_RECORD, 0).await?;
     driver.press_nth(TRANSPORT_PLAY, 0).await?;
-    driver.wait_count(&format!("{TAKE}.recording"), 2).await?;
+    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
 
     let audio = format!("{TAKE}:not(:has([data-test='piano-roll']))");
     driver.wait_count(&audio, 1).await?;
@@ -9249,58 +9251,48 @@ async fn audio_survives_midi_toggle(driver: &mut TestDriver, separate: bool) -> 
         .attr("data-snippet")
         .await?;
     let original = format!("{TAKE}[data-snippet='{id}']");
-    let before: u64 = driver
-        .find_one_by(&original)
-        .await?
-        .attr("data-len")
-        .await?
-        .parse()?;
-    if separate {
-        driver.context_press_nth(LANE_HEAD, 1).await?;
-        driver.press_nth("[data-test='lane-menu-arm']", 0).await?;
-        driver.close_menu().await?;
-    } else {
-        let head = driver.find_one_by(LANE_HEAD).await?;
-        open_lane_settings(driver, &head).await?;
-        driver.press_nth(CAPTURE, 1).await?;
-        driver.wait_texts(CAPTURE_ON, ["Audio"]).await?;
-    }
-    driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
-    audio_take_keeps_growing(driver, &original, before).await?;
-    driver.wait_count(TAKE, 2).await?;
 
-    let count = if separate {
-        2
+    // Disarm the MIDI lane; or turn the shared lane's MIDI off, on, and off.
+    let toggles: &[Option<(usize, &str)>] = if separate {
+        &[None]
     } else {
-        // Re-enable MIDI, then stop just that stream again. Only MIDI gets a
-        // new take; the audio identity and its producer remain in place.
-        for (choice, active, text) in [(0, 2, "Both"), (1, 1, "Audio")] {
-            let before = driver
-                .find_one_by(&original)
-                .await?
-                .attr("data-len")
-                .await?
-                .parse()?;
-            let head = driver.find_one_by(LANE_HEAD).await?;
-            open_lane_settings(driver, &head).await?;
-            driver.press_nth(CAPTURE, choice).await?;
-            driver.wait_texts(CAPTURE_ON, [text]).await?;
-            driver
-                .wait_count(&format!("{TAKE}.recording"), active)
-                .await?;
-            audio_take_keeps_growing(driver, &original, before).await?;
-            driver.wait_count(TAKE, 3).await?;
-            driver.wait_count(&audio, 1).await?;
-        }
-        3
+        &[Some((1, "Audio")), Some((0, "Both")), Some((1, "Audio"))]
     };
+
+    for &toggle in toggles {
+        let before: u64 = driver
+            .find_one_by(&original)
+            .await?
+            .attr("data-len")
+            .await?
+            .parse()?;
+
+        match toggle {
+            None => {
+                driver.context_press_nth(LANE_HEAD, 1).await?;
+                driver.press_nth("[data-test='lane-menu-arm']", 0).await?;
+                driver.close_menu().await?;
+            }
+            Some((choice, text)) => {
+                let head = driver.find_one_by(LANE_HEAD).await?;
+                open_lane_settings(driver, &head).await?;
+                driver.press_nth(CAPTURE, choice).await?;
+                driver.wait_texts(CAPTURE_ON, [text]).await?;
+            }
+        }
+
+        driver.wait_count(&format!("{TAKE}.recording"), 1).await?;
+        audio_take_keeps_growing(driver, &original, before).await?;
+        driver.wait_count(TAKE, 1).await?;
+    }
+
     ensure!(driver.find_one_by(TRANSPORT_PLAY).await?.pressed().await?);
     driver.press_nth(TRANSPORT_STOP, 0).await?;
     driver.wait_count(&format!("{TAKE}.recording"), 0).await?;
-    driver.wait_count(TAKE, count).await?;
+    driver.wait_count(TAKE, 1).await?;
     driver.reload().await?;
     driver.wait_count(&original, 1).await?;
-    driver.wait_count(TAKE, count).await?;
+    driver.wait_count(TAKE, 1).await?;
     Ok(())
 }
 
