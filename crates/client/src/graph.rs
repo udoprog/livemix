@@ -213,3 +213,60 @@ mod tests {
         assert!(!port(Some("8 bit raw midi")).is_audio());
     }
 }
+
+/// Where a link stands, as the daemon reports it (`pw_link_state`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkState {
+    Error,
+    Unlinked,
+    Init,
+    Negotiating,
+    Allocating,
+    Paused,
+    Active,
+}
+
+impl LinkState {
+    /// The state a raw `pw_link_state` names; anything unknown counts as an
+    /// error.
+    pub fn from_raw(raw: i32) -> Self {
+        match raw {
+            -1 => Self::Unlinked,
+            0 => Self::Init,
+            1 => Self::Negotiating,
+            2 => Self::Allocating,
+            3 => Self::Paused,
+            4 => Self::Active,
+            _ => Self::Error,
+        }
+    }
+
+    /// Whether the link has a format and buffers, so data can cross it.
+    pub fn is_flowing(self) -> bool {
+        matches!(self, Self::Paused | Self::Active)
+    }
+}
+
+/// Where a node stands, as the daemon reports it (`pw_node_state`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeState {
+    Error,
+    Creating,
+    Suspended,
+    Idle,
+    Running,
+}
+
+impl NodeState {
+    /// The state a raw `pw_node_state` names; anything unknown counts as an
+    /// error.
+    pub fn from_raw(raw: u32) -> Self {
+        match raw as i32 {
+            0 => Self::Creating,
+            1 => Self::Suspended,
+            2 => Self::Idle,
+            3 => Self::Running,
+            _ => Self::Error,
+        }
+    }
+}

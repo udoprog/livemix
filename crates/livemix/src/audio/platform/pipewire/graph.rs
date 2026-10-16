@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
 use api::{AudioBackendKind, GraphLinkId, PortId as ApiPortId};
-use client::{Direction, GlobalId, GraphLinkObjectId, Stream};
+use std::time::{Duration, Instant};
+
+use client::{Direction, GlobalId, GraphLinkObjectId, LinkState, NodeState, Stream};
 use protocol::{Properties, prop};
 
 use crate::SharedClient;
@@ -51,12 +53,46 @@ pub(super) struct Placed {
     pub(super) own: GlobalId,
 }
 
+/// How long a link of ours may sit without a format before it is taken for
+/// one that will never carry anything, and made again.
+pub(super) const STUCK_AFTER: Duration = Duration::from_secs(5);
+
+/// How many times in a row one wire's link is made again after it failed to
+/// carry anything, before the rule is shown as refused instead.
+pub(super) const MAX_REMAKES: u32 = 3;
+
 /// A graph link this backend has created (or is waiting to bind).
 pub(super) struct LiveLink {
     pub(super) object: GraphLinkObjectId,
     pub(super) global: Option<GlobalId>,
     /// The port at livemix's end.
     pub(super) own: GlobalId,
+    /// The external node at the far end.
+    pub(super) peer: GlobalId,
+    /// What the daemon last said of the link, if anything yet.
+    pub(super) state: Option<LinkState>,
+    /// When it was asked for; a link that has not carried anything some
+    /// while after is stuck. `None` is never taken for stuck.
+    pub(super) since: Option<Instant>,
+    /// The link, or the node at its far end, went into error: it carries
+    /// nothing however long it stands.
+    pub(super) broken: bool,
+}
+
+impl LiveLink {
+    /// Whether this link is standing without carrying anything, and will not.
+    fn unhealthy(&self, now: Instant) -> bool {
+        if self.broken {
+            return true;
+        }
+
+        if self.state.is_some_and(LinkState::is_flowing) {
+            return false;
+        }
+
+        self.since
+            .is_some_and(|since| now.saturating_duration_since(since) >= STUCK_AFTER)
+    }
 }
 
 /// Reconciles the set of desired persistent graph links against the live
@@ -70,6 +106,9 @@ pub(super) struct GraphLinkReconciler {
     /// The wires of each rule whose last link was refused, so a rule is shown
     /// as refused until every one of them is linked.
     pub(super) refused: HashMap<GraphLinkId, HashSet<WireKey>>,
+    /// How many times in a row each wire's link has been made again after it
+    /// failed to carry anything; see [`MAX_REMAKES`].
+    pub(super) remakes: HashMap<(GraphLinkId, WireKey), u32>,
     pub(super) nodes_seen: BTreeMap<api::GlobalId, api::GraphNode>,
     pub(super) ports_seen: BTreeMap<api::GlobalId, api::GraphPort>,
     pub(super) dirty: bool,
@@ -145,6 +184,101 @@ impl Bridge {
         }
     }
 
+    /// **What the daemon says of a link of ours.** One carrying data has
+    /// proven its wire, so its earlier remakes are forgotten; one in error is
+    /// taken down and made again on the next pass.
+    pub(super) fn note_graph_link_state(&mut self, object: GraphLinkObjectId, state: LinkState) {
+        let Some(&(glid, key)) = self.graph.by_object.get(&object) else {
+            return;
+        };
+
+        let Some(live) = self
+            .graph
+            .created
+            .get_mut(&glid)
+            .and_then(|m| m.get_mut(&key))
+        else {
+            return;
+        };
+
+        live.state = Some(state);
+        self.latency_dirty = true;
+
+        if state.is_flowing() {
+            self.graph.remakes.remove(&(glid, key));
+        }
+
+        if state == LinkState::Error {
+            live.broken = true;
+            self.graph.dirty = true;
+        }
+    }
+
+    /// **A node at the far end of links of ours changed state.** When it goes
+    /// into error (a Bluetooth transport failing during a profile switch) its
+    /// links can stand on without ever carrying anything again, so they count
+    /// as not made: taken down, and made again once it is out of error.
+    pub(super) fn note_peer_node_state(&mut self, node: GlobalId, state: NodeState) {
+        if state == NodeState::Error {
+            for live in self.graph.created.values_mut().flat_map(|m| m.values_mut()) {
+                if live.peer == node {
+                    live.broken = true;
+                    self.latency_dirty = true;
+                }
+            }
+        }
+
+        self.graph.dirty = true;
+    }
+
+    /// Mark the graph for a pass once a link of ours has sat long enough
+    /// without carrying anything, answering how long until the next one
+    /// would, in milliseconds, for the poll.
+    pub(super) fn stuck_link_timeout(&mut self, now: Instant) -> Option<i32> {
+        let mut next = None::<Duration>;
+
+        for live in self.graph.created.values_mut().flat_map(|m| m.values_mut()) {
+            if live.broken || live.state.is_some_and(LinkState::is_flowing) {
+                continue;
+            }
+
+            let Some(since) = live.since else {
+                continue;
+            };
+
+            let left = (since + STUCK_AFTER).saturating_duration_since(now);
+
+            if left.is_zero() {
+                live.broken = true;
+                self.graph.dirty = true;
+                self.latency_dirty = true;
+                continue;
+            }
+
+            next = Some(next.map_or(left, |next| next.min(left)));
+        }
+
+        next.map(|left| i32::try_from(left.as_millis()).unwrap_or(i32::MAX).max(1))
+    }
+
+    /// **Whether a link in the graph carries data**, as far as livemix
+    /// knows: one of ours does once the daemon says it has a format and
+    /// buffers, and not while it is broken; anybody else's is taken at its
+    /// word. Latency is only followed over links that carry.
+    pub(super) fn carrying(&self, link: GlobalId) -> bool {
+        let ours = self
+            .graph
+            .created
+            .values()
+            .flat_map(|m| m.values())
+            .find(|live| live.global == Some(link));
+
+        match ours {
+            Some(live) => !live.broken && live.state.is_none_or(LinkState::is_flowing),
+            None => true,
+        }
+    }
+
     /// **A port that has gone takes every link of ours on it along**, bound or
     /// not, answering the handles to let go of. The daemon hands a removed
     /// port's id out again, often to the port of the node replacing it (a
@@ -165,6 +299,7 @@ impl Bridge {
         }
 
         self.graph.created.retain(|_, links| !links.is_empty());
+        self.graph.remakes.retain(|&(_, (_, ext)), _| ext != port);
 
         for object in &gone {
             self.graph.by_object.remove(object);
@@ -502,6 +637,11 @@ impl Bridge {
         self.graph
             .refused
             .retain(|glid, _| desired.contains_key(glid));
+        self.graph
+            .remakes
+            .retain(|(glid, _), _| desired.contains_key(glid));
+
+        let now = Instant::now();
 
         let mut pending = false;
 
@@ -519,24 +659,24 @@ impl Bridge {
                 }
             }
 
-            for key in self.stale_wires(glid, &targets) {
+            for (key, unhealthy) in self.stale_wires(glid, &targets, now) {
                 if let Some(m) = self.graph.created.get_mut(&glid)
                     && let Some(live) = m.remove(&key)
                 {
                     self.graph.by_object.remove(&live.object);
                     stream.destroy_graph_link(live.object)?;
                 }
+
+                if unhealthy {
+                    self.note_remake(client, glid, key);
+                }
             }
 
             for placed in &targets {
-                if stream
-                    .graph_node(placed.wire.node)
-                    .and_then(|node| node.props.get(prop::MEDIA_CLASS))
-                    .is_some_and(|class| class.starts_with("Stream/"))
-                {
-                    stream.watch_node_props(placed.wire.node)?;
-                }
+                stream.watch_node_props(placed.wire.node)?;
             }
+
+            targets.retain(|placed| stream.node_state(placed.wire.node) != Some(NodeState::Error));
 
             let itself = targets.iter().any(|placed| {
                 let (Some(peer), Some(ours)) = (
@@ -575,6 +715,10 @@ impl Bridge {
                         object,
                         global: None,
                         own,
+                        peer: wire.node,
+                        state: None,
+                        since: Some(now),
+                        broken: false,
                     },
                 );
                 self.graph.by_object.insert(object, (glid, key));
@@ -593,21 +737,69 @@ impl Bridge {
     }
 
     /// The links of ours a rule no longer wants as they are: their wire is
-    /// not among `targets`, or it now lands on another port of livemix's.
-    pub(super) fn stale_wires(&self, glid: GraphLinkId, targets: &[Placed]) -> Vec<WireKey> {
+    /// not among `targets`, it now lands on another port of livemix's, or the
+    /// link stands without carrying anything and will not (`true` beside
+    /// those, which are made again).
+    pub(super) fn stale_wires(
+        &self,
+        glid: GraphLinkId,
+        targets: &[Placed],
+        now: Instant,
+    ) -> Vec<(WireKey, bool)> {
         let Some(created) = self.graph.created.get(&glid) else {
             return Vec::new();
         };
 
         created
             .iter()
-            .filter(|&(&key, live)| {
-                !targets.iter().any(|placed| {
+            .filter_map(|(&key, live)| {
+                let wanted = targets.iter().any(|placed| {
                     (placed.wire.channel, placed.wire.port) == key && placed.own == live.own
-                })
+                });
+
+                if !wanted {
+                    return Some((key, false));
+                }
+
+                live.unhealthy(now).then_some((key, true))
             })
-            .map(|(&key, _)| key)
             .collect()
+    }
+
+    /// Count one more remake of a wire whose link stood without carrying
+    /// anything, and show the rule as refused once that has happened
+    /// [`MAX_REMAKES`] times in a row. Answers whether it may be made again.
+    pub(super) fn note_remake(
+        &mut self,
+        client: &SharedClient,
+        glid: GraphLinkId,
+        key: WireKey,
+    ) -> bool {
+        let count = self.graph.remakes.entry((glid, key)).or_default();
+        *count += 1;
+
+        if *count < MAX_REMAKES {
+            tracing::info!(
+                ?glid,
+                ?key,
+                count,
+                "Making a link that carried nothing again"
+            );
+            return true;
+        }
+
+        self.graph.refused.entry(glid).or_default().insert(key);
+
+        if client.shared().set_graph_link_failed(glid, true) {
+            tracing::warn!(
+                ?glid,
+                ?key,
+                "A link a rule asked for never carried anything, however often it was made; \
+                 giving up until the rule is applied again"
+            );
+        }
+
+        false
     }
 
     /// **A link already joining a wire's ports carries it, whoever made it.**
@@ -635,6 +827,16 @@ impl Bridge {
                 .is_some_and(|m| m.contains_key(&key));
 
             if ours {
+                continue;
+            }
+
+            let given_up = self
+                .graph
+                .remakes
+                .get(&(glid, key))
+                .is_some_and(|&count| count >= MAX_REMAKES);
+
+            if given_up {
                 continue;
             }
 
@@ -1005,6 +1207,10 @@ mod tests {
                 object,
                 global: Some(GlobalId::new(64)),
                 own: GlobalId::new(41),
+                peer: GlobalId::new(30),
+                state: None,
+                since: None,
+                broken: false,
             },
         );
 
@@ -1046,6 +1252,10 @@ mod tests {
                 object,
                 global: None,
                 own: GlobalId::new(41),
+                peer: GlobalId::new(30),
+                state: None,
+                since: None,
+                broken: false,
             },
         );
 
@@ -1095,6 +1305,10 @@ mod tests {
                 object,
                 global: None,
                 own: GlobalId::new(41),
+                peer: GlobalId::new(30),
+                state: None,
+                since: None,
+                broken: false,
             },
         );
 
@@ -1117,6 +1331,10 @@ mod tests {
                 object,
                 global: None,
                 own: GlobalId::new(41),
+                peer: GlobalId::new(30),
+                state: None,
+                since: None,
+                broken: false,
             },
         );
 
@@ -1328,6 +1546,10 @@ mod tests {
                     object: handle,
                     global: None,
                     own: placed.own,
+                    peer: placed.wire.node,
+                    state: None,
+                    since: None,
+                    broken: false,
                 },
             );
             bridge.graph.by_object.insert(handle, (rule, key));
@@ -1390,7 +1612,7 @@ mod tests {
             [(0, 11), (1, 21)]
         );
 
-        assert!(bridge.stale_wires(rule, &after).is_empty());
+        assert!(bridge.stale_wires(rule, &after, Instant::now()).is_empty());
         assert_eq!(
             bridge
                 .settle_wires(&client, rule, after, |_, _| false)
@@ -1419,20 +1641,186 @@ mod tests {
         let placed = placements(&bridge, 1);
         let mut object = 1;
         made(&mut bridge, rule, &placed, &mut object);
-        assert!(bridge.stale_wires(rule, &placed).is_empty());
+        assert!(bridge.stale_wires(rule, &placed, Instant::now()).is_empty());
 
         let mut moved = placed.clone();
         moved[0].own = GlobalId::new(99);
-        assert_eq!(bridge.stale_wires(rule, &moved), [(0, GlobalId::new(11))]);
+        assert_eq!(
+            bridge.stale_wires(rule, &moved, Instant::now()),
+            [((0, GlobalId::new(11)), false)]
+        );
 
-        let mut stale = bridge.stale_wires(rule, &placed[..1]);
+        let mut stale = bridge.stale_wires(rule, &placed[..1], Instant::now());
         stale.sort();
-        assert_eq!(stale, [(1, GlobalId::new(12))]);
+        assert_eq!(stale, [((1, GlobalId::new(12)), false)]);
 
         assert!(bridge.note_graph_port_removed(GlobalId::new(41)).len() == 1);
         assert!(
             !bridge.graph.created[&rule].contains_key(&(0, GlobalId::new(11))),
             "a link goes with its port at livemix's end too"
+        );
+    }
+
+    /// Take down what `stale_wires` names, as the pass does, answering how
+    /// many of them may be made again.
+    fn take_down(
+        bridge: &mut Bridge,
+        client: &SharedClient,
+        rule: GraphLinkId,
+        now: Instant,
+    ) -> usize {
+        let mut again = 0;
+
+        for (key, unhealthy) in bridge.stale_wires(rule, &placements(bridge, 1), now) {
+            if let Some(live) = bridge
+                .graph
+                .created
+                .get_mut(&rule)
+                .and_then(|m| m.remove(&key))
+            {
+                bridge.graph.by_object.remove(&live.object);
+            }
+
+            if unhealthy && bridge.note_remake(client, rule, key) {
+                again += 1;
+            }
+        }
+
+        again
+    }
+
+    fn headset(bridge: &mut Bridge) -> (GraphLinkId, SharedClient) {
+        widen(bridge, 2);
+        let rule = GraphLinkId::new(1);
+        let client = shared_client_with_link(rule, STRIP);
+        desire(bridge, 1, AUTO, "node.name = \"headset\"");
+        appear(
+            bridge,
+            10,
+            "headset",
+            &[(11, "playback_FL", "FL"), (12, "playback_FR", "FR")],
+        );
+        (rule, client)
+    }
+
+    /// **A link left without a format after its peer failed is made again.**
+    /// A Bluetooth transport failing during a profile switch puts the sink
+    /// into error; the links onto it stand on in init, carrying nothing, and
+    /// the sink stays suspended. They count as not made, and the rule asks for
+    /// them afresh.
+    #[test]
+    fn a_link_left_in_init_after_its_peer_errors_is_made_again() {
+        let mut bridge = bridge();
+        let (rule, client) = headset(&mut bridge);
+        let now = Instant::now();
+
+        let placed = placements(&bridge, 1);
+        let mut object = 1;
+        made(&mut bridge, rule, &placed, &mut object);
+
+        for handle in 1..object {
+            bridge.note_graph_link_state(GraphLinkObjectId::new(handle), LinkState::Init);
+        }
+
+        assert!(
+            bridge.stale_wires(rule, &placed, now).is_empty(),
+            "a link just made is given time to negotiate"
+        );
+
+        bridge.graph.dirty = false;
+        bridge.note_peer_node_state(GlobalId::new(10), NodeState::Error);
+        assert!(bridge.graph.dirty);
+
+        assert_eq!(take_down(&mut bridge, &client, rule, now), 2);
+        assert!(!client.shared().graph_links().lock()[&rule].failed);
+
+        let make = bridge.settle_wires(&client, rule, placements(&bridge, 1), |_, _| false);
+        assert_eq!(make.len(), 2, "both links are asked for again");
+    }
+
+    /// **A link that sits in init, or goes into error, is not made**, while
+    /// one carrying data is left alone however old it is.
+    #[test]
+    fn a_link_that_never_negotiates_is_stale() {
+        let mut bridge = bridge();
+        let (rule, client) = headset(&mut bridge);
+        let now = Instant::now();
+
+        let placed = placements(&bridge, 1);
+        let mut object = 1;
+        made(&mut bridge, rule, &placed, &mut object);
+
+        for live in bridge
+            .graph
+            .created
+            .get_mut(&rule)
+            .into_iter()
+            .flat_map(|m| m.values_mut())
+        {
+            live.since = now.checked_sub(STUCK_AFTER);
+        }
+
+        bridge.note_graph_link_state(GraphLinkObjectId::new(1), LinkState::Active);
+        bridge.note_graph_link_state(GraphLinkObjectId::new(2), LinkState::Init);
+
+        assert_eq!(
+            bridge.stale_wires(rule, &placed, now),
+            [((1, GlobalId::new(12)), true)],
+            "only the link that never negotiated"
+        );
+
+        bridge.note_graph_link_state(GraphLinkObjectId::new(2), LinkState::Paused);
+        assert!(bridge.stale_wires(rule, &placed, now).is_empty());
+
+        bridge.note_graph_link_state(GraphLinkObjectId::new(1), LinkState::Error);
+        assert_eq!(take_down(&mut bridge, &client, rule, now), 1);
+    }
+
+    /// **A peer that keeps refusing is shown as a refused rule**, rather than
+    /// having its links made again for ever. A link that carries data
+    /// resets the count.
+    #[test]
+    fn a_link_that_never_carries_is_given_up_on() {
+        let mut bridge = bridge();
+        let (rule, client) = headset(&mut bridge);
+        let now = Instant::now();
+        let mut object = 1;
+
+        for round in 1..=MAX_REMAKES {
+            let make = bridge.settle_wires(&client, rule, placements(&bridge, 1), |_, _| false);
+            assert_eq!(make.len(), 2, "round {round} makes both links");
+            made(&mut bridge, rule, &make, &mut object);
+            bridge.note_peer_node_state(GlobalId::new(10), NodeState::Error);
+
+            let again = take_down(&mut bridge, &client, rule, now);
+
+            if round < MAX_REMAKES {
+                assert_eq!(again, 2);
+                assert!(!client.shared().graph_links().lock()[&rule].failed);
+            } else {
+                assert_eq!(again, 0);
+            }
+        }
+
+        assert!(client.shared().graph_links().lock()[&rule].failed);
+        assert!(
+            bridge
+                .settle_wires(&client, rule, placements(&bridge, 1), |_, _| false)
+                .is_empty(),
+            "nothing is asked for once given up on"
+        );
+
+        bridge.graph.remakes.clear();
+        let make = bridge.settle_wires(&client, rule, placements(&bridge, 1), |_, _| false);
+        made(&mut bridge, rule, &make, &mut object);
+        bridge.note_remake(&client, rule, (0, GlobalId::new(11)));
+        bridge.note_graph_link_state(GraphLinkObjectId::new(object - 2), LinkState::Active);
+        assert!(
+            !bridge
+                .graph
+                .remakes
+                .contains_key(&(rule, (0, GlobalId::new(11)))),
+            "a link that carries forgets its remakes"
         );
     }
 }

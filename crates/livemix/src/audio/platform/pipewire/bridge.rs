@@ -478,6 +478,8 @@ impl Bridge {
                     }
                 }
                 ClientEvent::GraphLinkReapplied(id) => {
+                    self.graph.remakes.retain(|&(glid, _), _| glid != id);
+
                     if let Some(links) = self.graph.created.remove(&id) {
                         for live in links.into_values() {
                             self.graph.by_object.remove(&live.object);

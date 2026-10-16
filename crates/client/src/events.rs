@@ -2,7 +2,7 @@ use alloc::string::String;
 
 use protocol::id::Param;
 
-use crate::{ClientNodeId, Direction, GlobalId, GraphLinkObjectId, PortId};
+use crate::{ClientNodeId, Direction, GlobalId, GraphLinkObjectId, LinkState, NodeState, PortId};
 
 /// An event indicating that properties of a client node have been updated on
 /// the server.
@@ -86,6 +86,17 @@ pub enum StreamEvent {
     GraphLinkFailed {
         object: GraphLinkObjectId,
         error: String,
+    },
+    /// A link this client created changed state.
+    GraphLinkState {
+        object: GraphLinkObjectId,
+        state: LinkState,
+        error: Option<String>,
+    },
+    /// A node watched with [`crate::Stream::watch_node_props`] changed state.
+    GraphNodeState {
+        id: GlobalId,
+        state: NodeState,
     },
     GraphSettingsChanged,
     /// Where some stream asks to be linked may have changed: a watched node's

@@ -309,7 +309,22 @@ impl<'a> AudioBackend<'a> {
                 self.bridge.engine.skipped(feed.at().link, feed.take_late());
             }
 
-            let timeout = match (diagnose, self.bridge.retirement_timeout(Instant::now())) {
+            let now = Instant::now();
+
+            let deadline = match (
+                self.bridge.retirement_timeout(now),
+                self.bridge.stuck_link_timeout(now),
+            ) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+
+            if self.bridge.graph.dirty && self.current_node.is_some() {
+                self.bridge
+                    .reconcile_graph(self.client, &mut self.inner, &mut self.stream)?;
+            }
+
+            let timeout = match (diagnose, deadline) {
                 (true, Some(timeout)) => timeout.min(SCHEDULE_REPORT.as_millis() as i32),
                 (true, None) => SCHEDULE_REPORT.as_millis() as i32,
                 (false, Some(timeout)) => timeout,
@@ -611,6 +626,17 @@ impl<'a> AudioBackend<'a> {
                 }
                 StreamEvent::GraphLinkRemoved { object } => {
                     self.bridge.note_graph_link_removed(object);
+                }
+                StreamEvent::GraphLinkState {
+                    object,
+                    state,
+                    error,
+                } => {
+                    tracing::debug!(?object, ?state, ?error, "A link of ours changed state");
+                    self.bridge.note_graph_link_state(object, state);
+                }
+                StreamEvent::GraphNodeState { id, state } => {
+                    self.bridge.note_peer_node_state(id, state);
                 }
                 StreamEvent::GraphLinkFailed { object, error } => {
                     let joined = self.bridge.joined_by_other(object, &self.stream);

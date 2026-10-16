@@ -385,6 +385,10 @@ mod tests {
                     object,
                     global: Some(client::GlobalId::new(88)),
                     own: client::GlobalId::new(89),
+                    peer: client::GlobalId::new(90),
+                    state: None,
+                    since: None,
+                    broken: false,
                 },
             )]
             .into_iter()

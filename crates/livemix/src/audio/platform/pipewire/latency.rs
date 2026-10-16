@@ -381,11 +381,18 @@ impl Bridge {
                         let owns = self
                             .channel_globals(port, channel, stream)
                             .collect::<Vec<_>>();
-                        let peers = stream
-                            .graph_connections()
-                            .filter(|link| owns.contains(&link.output_port))
-                            .map(|link| (link.input_port, link.asynchronous))
-                            .collect::<Vec<_>>();
+                        let peers = carrying_peers(
+                            stream.graph_connections().map(|link| {
+                                (
+                                    link.id,
+                                    link.output_port,
+                                    link.input_port,
+                                    link.asynchronous,
+                                )
+                            }),
+                            &owns,
+                            |link| self.carrying(link),
+                        );
                         for (peer, asynchronous) in peers {
                             stream.watch_port_latency(peer)?;
                             let Some(peer) = stream.graph_port(peer) else {
@@ -524,6 +531,23 @@ impl Bridge {
         client.shared().set_port_latency(plan.shown);
         Ok(())
     }
+}
+
+/// The input ports `owns` plays to over links that carry data, and whether
+/// each of those links is async. A link standing without a format (stuck in
+/// init after its peer failed, say) carries nothing, so its peer's latency
+/// says nothing about what livemix is heard through.
+/// Each connection is `(link, output port, input port, async)`.
+fn carrying_peers(
+    connections: impl IntoIterator<Item = (client::GlobalId, client::GlobalId, client::GlobalId, bool)>,
+    owns: &[client::GlobalId],
+    carrying: impl Fn(client::GlobalId) -> bool,
+) -> Vec<(client::GlobalId, bool)> {
+    connections
+        .into_iter()
+        .filter(|&(link, output, _, _)| owns.contains(&output) && carrying(link))
+        .map(|(_, _, input, asynchronous)| (input, asynchronous))
+        .collect()
 }
 
 /// Restate the latency of every port on one node that does not already say
@@ -820,5 +844,63 @@ mod tests {
         assert_eq!(span.min_ns, ms(5).min_ns);
         assert_eq!(span.max_ns, ms(200).max_ns);
         assert_eq!(span.min_quantum, Span::PROCESS.min_quantum);
+    }
+
+    /// **A link that carries nothing hands no latency back.** One of ours
+    /// left in init after its peer failed, or broken, is not followed to its
+    /// peer; once it carries it is, and somebody else's link always is.
+    #[test]
+    fn a_link_that_carries_nothing_is_not_followed() {
+        use client::{GlobalId, GraphLinkObjectId, LinkState};
+
+        use super::super::graph::LiveLink;
+
+        let mut bridge = super::super::Bridge::new(std::sync::Arc::default(), None);
+        let rule = api::GraphLinkId::new(1);
+        let object = GraphLinkObjectId::new(1);
+        let own = GlobalId::new(41);
+
+        bridge.graph.created.entry(rule).or_default().insert(
+            (0, GlobalId::new(11)),
+            LiveLink {
+                object,
+                global: Some(GlobalId::new(70)),
+                own,
+                peer: GlobalId::new(10),
+                state: None,
+                since: None,
+                broken: false,
+            },
+        );
+        bridge
+            .graph
+            .by_object
+            .insert(object, (rule, (0, GlobalId::new(11))));
+
+        let link =
+            |id: u32, input_port: u32| (GlobalId::new(id), own, GlobalId::new(input_port), false);
+
+        let links = [link(70, 11), link(71, 12)];
+        let peers = |bridge: &super::super::Bridge| {
+            super::carrying_peers(links, &[own], |id| bridge.carrying(id))
+                .into_iter()
+                .map(|(port, _)| port.get())
+                .collect::<Vec<_>>()
+        };
+
+        bridge.latency_dirty = false;
+        bridge.note_graph_link_state(object, LinkState::Init);
+        assert!(bridge.latency_dirty, "a state change restates latency");
+        assert_eq!(
+            peers(&bridge),
+            [12],
+            "ours sits in init; the other is foreign"
+        );
+
+        bridge.note_graph_link_state(object, LinkState::Active);
+        assert_eq!(peers(&bridge), [11, 12]);
+
+        bridge.note_peer_node_state(GlobalId::new(10), client::NodeState::Error);
+        assert_eq!(peers(&bridge), [12], "its peer failed");
     }
 }

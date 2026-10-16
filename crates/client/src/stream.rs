@@ -33,7 +33,8 @@ use crate::settings::{self, GraphSettings};
 use crate::utils;
 use crate::{
     Buffers, Client, ClientNode, ClientNodeId, ClientNodes, GlobalId, GraphConnection,
-    GraphLinkObjectId, GraphNode, GraphPort, LocalId, Memory, MixId, PortId, Ports,
+    GraphLinkObjectId, GraphNode, GraphPort, LinkState, LocalId, Memory, MixId, NodeState, PortId,
+    Ports,
 };
 
 /// The most buffers, metas and data blocks one `use_buffers` message may
@@ -43,6 +44,12 @@ const MAX_METAS: u32 = 16;
 
 /// The bit of a node info's change mask saying its properties are included.
 const NODE_CHANGE_MASK_PROPS: u64 = 1 << 3;
+/// The bit of a node info's change mask saying its state is included.
+const NODE_CHANGE_MASK_STATE: u64 = 1 << 2;
+/// The bit of a link info's change mask saying its state is included.
+const LINK_CHANGE_MASK_STATE: u64 = 1 << 0;
+/// The op of a link's info event.
+const LINK_EVENT_INFO: u8 = 0;
 const MAX_DATAS: usize = 8;
 
 const CREATE_CLIENT_NODE: i32 = 0x2000;
@@ -61,6 +68,7 @@ pub struct Stream {
     default_metadata: Option<LocalId>,
     metadata_targets: BTreeMap<GlobalId, MetadataTarget>,
     node_info: BTreeMap<GlobalId, Properties>,
+    node_states: BTreeMap<GlobalId, NodeState>,
     registries: Slab<RegistryEntry>,
     id_to_registry: BTreeMap<GlobalId, usize>,
     factories: BTreeMap<String, usize>,
@@ -121,6 +129,7 @@ impl Stream {
             default_metadata: None,
             metadata_targets: BTreeMap::new(),
             node_info: BTreeMap::new(),
+            node_states: BTreeMap::new(),
             registries: Slab::new(),
             id_to_registry: BTreeMap::new(),
             factories: BTreeMap::new(),
@@ -510,6 +519,20 @@ impl Stream {
                 Op::GraphLinkFailed { object, error } => {
                     return Ok(Some(StreamEvent::GraphLinkFailed { object, error }));
                 }
+                Op::GraphLinkState {
+                    object,
+                    state,
+                    error,
+                } => {
+                    return Ok(Some(StreamEvent::GraphLinkState {
+                        object,
+                        state,
+                        error,
+                    }));
+                }
+                Op::GraphNodeState { id, state } => {
+                    return Ok(Some(StreamEvent::GraphNodeState { id, state }));
+                }
             }
         }
 
@@ -856,8 +879,10 @@ impl Stream {
     }
 
     /// Bind an external node to learn its full properties, which the registry
-    /// only announces a few of. They are read with [`Stream::node_info`] once
-    /// they arrive, announced by [`StreamEvent::GraphTargetsChanged`].
+    /// only announces a few of, and its state. The properties are read with
+    /// [`Stream::node_info`] once they arrive, announced by
+    /// [`StreamEvent::GraphTargetsChanged`]; the state with
+    /// [`Stream::node_state`], announced by [`StreamEvent::GraphNodeState`].
     pub fn watch_node_props(&mut self, node: GlobalId) -> Result<()> {
         if self.globals.by_global(node).is_some() || !self.graph_nodes.contains_key(&node) {
             return Ok(());
@@ -1024,6 +1049,7 @@ impl Stream {
             CreatedLink {
                 local_id: new_id,
                 global_id: None,
+                state: None,
             },
         );
 
@@ -1323,7 +1349,11 @@ impl Stream {
                 }
             }
             Kind::GraphLink(object) => {
-                tracing::trace!(?object, ?self.header, "Unexpected event addressed to a graph link");
+                if self.header.op() == LINK_EVENT_INFO {
+                    self.link_info_event(object, st).context("Link::Info")?;
+                } else {
+                    tracing::trace!(?object, ?self.header, "Unexpected event addressed to a graph link");
+                }
             }
         }
 
@@ -1738,8 +1768,16 @@ impl Stream {
         let (_id, _max_input, _max_output, change_mask) = st.read::<(u32, u32, u32, u64)>()?;
         let _n_input = st.field()?;
         let _n_output = st.field()?;
-        let _state = st.field()?;
+        let state = st.field()?.read_sized::<pod::Id<u32>>()?;
         let _error = st.field()?;
+
+        if change_mask & NODE_CHANGE_MASK_STATE != 0 {
+            let state = NodeState::from_raw(state.0);
+
+            if self.node_states.insert(node, state) != Some(state) {
+                self.ops.push_back(Op::GraphNodeState { id: node, state });
+            }
+        }
 
         if change_mask & NODE_CHANGE_MASK_PROPS == 0 {
             return Ok(());
@@ -1765,6 +1803,49 @@ impl Stream {
         }
 
         Ok(())
+    }
+
+    /// What the daemon says of a link this client created: where it stands.
+    #[tracing::instrument(skip_all)]
+    fn link_info_event(
+        &mut self,
+        object: GraphLinkObjectId,
+        mut st: Struct<Slice<'_>>,
+    ) -> Result<()> {
+        let (_id, _out_node, _out_port, _in_node, _in_port) =
+            st.read::<(u32, u32, u32, u32, u32)>()?;
+        let change_mask = st.read::<u64>()?;
+        let state = st.read::<i32>()?;
+        let error = st.read::<Option<String>>()?;
+
+        if change_mask & LINK_CHANGE_MASK_STATE == 0 {
+            return Ok(());
+        }
+
+        let state = LinkState::from_raw(state);
+
+        let Some(link) = self.created_links.get_mut(&object) else {
+            return Ok(());
+        };
+
+        if link.state == Some(state) {
+            return Ok(());
+        }
+
+        link.state = Some(state);
+        tracing::debug!(?object, ?state, ?error, "Graph link state");
+        self.ops.push_back(Op::GraphLinkState {
+            object,
+            state,
+            error,
+        });
+        Ok(())
+    }
+
+    /// Where a node watched with [`Stream::watch_node_props`] stands, once
+    /// its first info has arrived.
+    pub fn node_state(&self, node: GlobalId) -> Option<NodeState> {
+        self.node_states.get(&node).copied()
     }
 
     /// Queue a targets-changed event unless one is already waiting.
@@ -1826,6 +1907,7 @@ impl Stream {
                     Kind::NodeInfo(node) => {
                         self.c.core_destroy(local_id)?;
                         self.node_info.remove(&node);
+                        self.node_states.remove(&node);
                     }
                     Kind::LatencyPort(_) => {
                         self.c.core_destroy(local_id)?;
@@ -2490,6 +2572,7 @@ struct MetadataTarget {
 struct CreatedLink {
     local_id: LocalId,
     global_id: Option<GlobalId>,
+    state: Option<LinkState>,
 }
 
 #[derive(Debug)]
@@ -2569,6 +2652,15 @@ enum Op {
     GraphLinkFailed {
         object: GraphLinkObjectId,
         error: String,
+    },
+    GraphLinkState {
+        object: GraphLinkObjectId,
+        state: LinkState,
+        error: Option<String>,
+    },
+    GraphNodeState {
+        id: GlobalId,
+        state: NodeState,
     },
 }
 
