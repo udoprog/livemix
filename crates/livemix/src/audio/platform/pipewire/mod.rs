@@ -18,6 +18,7 @@ mod latency;
 mod probe;
 mod retirement;
 mod schedule;
+mod stream_volume;
 mod streams;
 mod transport;
 
@@ -271,6 +272,7 @@ impl<'a> AudioBackend<'a> {
             }
 
             self.bridge.sync_device_props(&mut self.stream)?;
+            self.bridge.sync_stream_props(&mut self.stream)?;
 
             self.bridge.sync_latency(
                 &mut self.inner,

@@ -22,7 +22,9 @@ For each device or application livemix records from, it shows up in the
 system as recording one stream, named after that device. For each one it
 plays to, it shows up as playing one stream. Your desktop's sound settings
 list these streams under livemix. They cannot be moved to another device
-there; change where they go in **Routing** instead.
+there; change where they go in **Routing** instead. A stream's volume
+slider is the fader of the strip it carries, so moving either moves both,
+and muting the stream mutes its strips.
 
 ## Make a channel selectable by applications
 

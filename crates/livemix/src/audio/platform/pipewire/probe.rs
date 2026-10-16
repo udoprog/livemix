@@ -833,7 +833,8 @@ const CLICK_EVERY: usize = 4800;
 /// one driver and none linked to another. **And it adds no latency**: a click
 /// played through a virtual sink and out to a device arrives in the same
 /// frame as the same click played to a device directly, and one quantum late
-/// once the output side is switched to async while it runs.
+/// once the output side is switched to async while it runs. **A playback
+/// stream's volume is its strip's fader**, both ways, applied once.
 ///
 /// Needs only the daemon, so it runs without a session manager; on one
 /// without, the null sinks it makes are given their ports here. Set
@@ -1057,6 +1058,62 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
             );
         }
 
+        // The playback stream's volume is its strip's fader, both ways, and
+        // the level changes once: half the volume is half the click.
+        let fader = || state.ports().lock()[&to_a].control.load();
+        let volume = |dump: &Dump| {
+            dump.node(&playback)
+                .and_then(|node| node.channel_volumes())
+                .unwrap_or_default()
+        };
+
+        anyhow::ensure!(
+            wait_until_long(|| volume(&Dump::read()) == [1.0]),
+            "the playback stream never said its volume: {:?}",
+            volume(&Dump::read())
+        );
+
+        let id = dump
+            .node(&playback)
+            .map(|node| node.id.to_string())
+            .unwrap_or_default();
+        Command::new("pw-cli")
+            .args(["set-param", &id, "Props", "{ channelVolumes: [ 0.5 ] }"])
+            .output()?;
+
+        anyhow::ensure!(
+            wait_until_long(|| fader().gain == 0.5),
+            "a slider on the stream did not move the fader: {:?}",
+            fader()
+        );
+
+        let heard = clicks(&Dump::read())?;
+        anyhow::ensure!(
+            (heard.through - 0.5 * heard.direct).abs() < 0.02,
+            "at half volume the desk's click came out at {} of {}",
+            heard.through,
+            heard.direct
+        );
+
+        state.update_state(api::ControlTarget::Port { id: to_a }, |update| {
+            update.gain = 0.25
+        });
+
+        anyhow::ensure!(
+            wait_until_long(|| volume(&Dump::read()) == [0.25]),
+            "the fader did not move the stream's volume: {:?}",
+            volume(&Dump::read())
+        );
+
+        Command::new("pw-cli")
+            .args(["set-param", &id, "Props", "{ mute: true }"])
+            .output()?;
+
+        anyhow::ensure!(
+            wait_until_long(|| fader().mute),
+            "muting the stream did not mute the strip"
+        );
+
         if let Some(hold) = std::env::var("LIVEMIX_PROBE_HOLD")
             .ok()
             .and_then(|hold| hold.parse::<u64>().ok())
@@ -1075,6 +1132,19 @@ fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
 /// Play a click train both through the desk and directly, record both, and
 /// answer how many frames later the desk's copy arrived.
 fn click_offset(dump: &Dump) -> Result<i64> {
+    Ok(clicks(dump)?.offset)
+}
+
+/// What the click probe heard: how late the desk's copy was, and how loud
+/// each copy came out.
+struct Heard {
+    offset: i64,
+    through: f32,
+    direct: f32,
+}
+
+/// See [`click_offset`].
+fn clicks(dump: &Dump) -> Result<Heard> {
     let dir = tempfile::tempdir()?;
     let clicks = dir.path().join("clicks.raw");
     let recorded = dir.path().join("recorded.raw");
@@ -1249,7 +1319,15 @@ fn click_offset(dump: &Dump) -> Result<i64> {
 
     offsets.sort();
     anyhow::ensure!(!offsets.is_empty(), "no click was heard both ways");
-    Ok(offsets[offsets.len() / 2])
+
+    // The second half only, once any fader has settled.
+    let settled = &frames[frames.len() / 2..];
+
+    Ok(Heard {
+        offset: offsets[offsets.len() / 2],
+        through: settled.iter().map(|frame| frame.0).fold(0.0, f32::max),
+        direct: settled.iter().map(|frame| frame.1).fold(0.0, f32::max),
+    })
 }
 
 /// A node the probe made with `pw-cli`, destroyed again when it is dropped.
@@ -1316,6 +1394,8 @@ struct Object {
 struct ObjectInfo {
     #[musli(default)]
     props: std::collections::BTreeMap<String, api::Value>,
+    #[musli(default)]
+    params: std::collections::BTreeMap<String, api::Value>,
     #[musli(Text, name = "output-node-id")]
     #[musli(default)]
     output_node: Option<u32>,
@@ -1349,6 +1429,24 @@ impl Object {
             .as_string()
             .or_else(|| value.as_bool().map(|b| b.to_string()))
             .or_else(|| value.as_i64().map(|n| n.to_string()))
+    }
+
+    /// The `channelVolumes` of the Props a node states.
+    fn channel_volumes(&self) -> Option<Vec<f32>> {
+        use api::ValueExt;
+
+        #[derive(musli::Decode)]
+        struct Props {
+            #[musli(Text, name = "channelVolumes")]
+            #[musli(default)]
+            volumes: Vec<f32>,
+        }
+
+        let props: Vec<Props> = self.info.as_ref()?.params.get("Props")?.decode()?;
+        props
+            .into_iter()
+            .map(|props| props.volumes)
+            .find(|v| !v.is_empty())
     }
 
     fn client(&self) -> Option<String> {

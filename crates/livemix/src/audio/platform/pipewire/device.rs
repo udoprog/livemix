@@ -361,6 +361,10 @@ impl Bridge {
         shared: &SharedState,
         stream: &mut Stream,
     ) -> Result<()> {
+        if self.apply_stream_props(node_id, shared, stream)? {
+            return Ok(());
+        }
+
         let Some(index) = self.device_for_node(node_id) else {
             return Ok(());
         };

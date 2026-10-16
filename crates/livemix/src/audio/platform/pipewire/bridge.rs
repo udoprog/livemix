@@ -72,6 +72,8 @@ pub(super) struct Label {
     pub(super) name: String,
     pub(super) channel: api::Channel,
     pub(super) kind: api::Kind,
+    /// The strip's fader, which its streams' volume stands for.
+    pub(super) control: Arc<AtomicState>,
 }
 
 /// The strip channels of one livemix port.
@@ -240,6 +242,7 @@ impl Bridge {
                             name: p.name.clone(),
                             channel: p.channel,
                             kind: p.kind,
+                            control: p.control.clone(),
                         },
                     );
 

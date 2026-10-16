@@ -14,7 +14,7 @@ use anyhow::{Result, bail};
 use api::{PortId as ApiPortId, Signal};
 use client::events::ObjectKind;
 use client::{ClientNodeId, Direction, GlobalId, PortId, Stream};
-use protocol::{Properties, id, prop};
+use protocol::{Properties, prop};
 
 use super::device::publish_node_format;
 use super::format::{add_port_params, channel_props, format_dsp};
@@ -38,6 +38,11 @@ pub(super) struct StreamNode {
     /// The rate and width last said of an audio stream; see
     /// `device::publish_node_format`.
     pub(super) format: Option<(u32, usize)>,
+    /// The strip each port's channel belongs to; none for a port kept only
+    /// while its output retires.
+    pub(super) strips: BTreeMap<PortId, ApiPortId>,
+    /// The volume last said of the stream; see `stream_volume`.
+    pub(super) published: Option<super::stream_volume::Levels>,
 }
 
 /// What a stream is called after: the external node's label, the way a
@@ -272,6 +277,8 @@ impl Bridge {
                 name,
                 ports: BTreeMap::new(),
                 format: None,
+                strips: BTreeMap::new(),
+                published: None,
             },
         );
 
@@ -437,12 +444,22 @@ impl Bridge {
             }
         }
 
+        let strips = wanted
+            .iter()
+            .filter_map(|(&id, strip)| Some((id, (*strip)?.0)))
+            .collect::<BTreeMap<_, _>>();
+
+        if node.strips != strips {
+            node.strips = strips;
+            node.published = None;
+        }
+
         let format = (rate, node.ports.len());
 
         if !key.midi && node.format != Some(format) {
             node.format = Some(format);
+            node.published = None;
             publish_node_format(stream, node_id, key.direction, rate, format.1)?;
-            publish_unity_props(stream, node_id, format.1)?;
         }
 
         if changed {
@@ -453,35 +470,6 @@ impl Bridge {
 
         Ok(())
     }
-}
-
-/// Say a stream plays at full volume, unmuted, which is what it does: its
-/// level is its strips' faders. A stream that says nothing is listed by
-/// desktop mixers at no volume at all.
-fn publish_unity_props(stream: &mut Stream, node_id: ClientNodeId, channels: usize) -> Result<()> {
-    let node = stream.node_mut(node_id)?;
-    let mut pod = pod::array();
-
-    node.params.set(
-        id::Param::PROPS,
-        [pod.clear_mut()
-            .embed_object(id::ObjectType::PROPS, id::Param::PROPS, |obj| {
-                obj.property(id::Prop::VOLUME).write(1.0f32)?;
-                obj.property(id::Prop::MUTE).write(false)?;
-                obj.property(id::Prop::CHANNEL_VOLUMES)
-                    .write_array(pod::Type::FLOAT, |array| {
-                        for _ in 0..channels.max(1) {
-                            array.write(1.0f32)?;
-                        }
-
-                        Ok(())
-                    })?;
-                Ok(())
-            })?],
-    )?;
-
-    stream.node_updated(node_id);
-    Ok(())
 }
 
 #[cfg(test)]
