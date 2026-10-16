@@ -20,6 +20,9 @@ mod schedule;
 mod stream_volume;
 mod streams;
 mod targets;
+/// A private PipeWire, WirePlumber and pipewire-pulse for those probes.
+#[cfg(test)]
+mod testbed;
 mod transport;
 
 use std::os::fd::AsRawFd;

@@ -22,15 +22,22 @@
 //!
 //! # Running it
 //!
-//! Ignored by default, because it needs PipeWire, an ALSA sequencer and the
-//! kernel's Midi Through — it runs on a developer's machine and in nobody's CI.
+//! Every probe here is ignored by default. All but one start a private
+//! PipeWire of their own, with WirePlumber and pipewire-pulse where they need
+//! them (see the `testbed` module), and never touch the desktop's daemon; they
+//! need those programs and the `pw-*`, `pactl` and `pacat` tools installed:
 //!
 //! ```text
-//! cargo test -p livemix -- --ignored a_message_sent_to_midi_through_reaches_the_ear
+//! cargo test -p livemix -- --ignored --test-threads=1 audio::platform::pipewire::
 //! ```
 //!
-//! The virtual-instrument probe only needs PipeWire, with no ALSA sequencer or
-//! native links: `--ignored a_virtual_instrument_moves_the_input_meter_without_native_links`.
+//! The exception is the MIDI Through probe, which needs the kernel's ALSA
+//! sequencer and so runs against the desktop's daemon. It does nothing unless
+//! asked for by name with `LIVEMIX_PROBE_DESKTOP` set:
+//!
+//! ```text
+//! LIVEMIX_PROBE_DESKTOP=1 cargo test -p livemix -- --ignored a_message_sent_to_midi_through_reaches_the_ear
+//! ```
 //!
 //! When it fails, the question is always *which half*, and the two are told
 //! apart from outside this file:
@@ -57,6 +64,8 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 
 use crate::Wake;
+
+use super::testbed::{Options, Testbed};
 use crate::audio::AudioBackend;
 
 /// The kernel's Midi Through, which every ALSA install has at the same address.
@@ -136,8 +145,9 @@ fn the_client_names_its_process_user_and_host() {
 /// No native link, audio endpoint or sequencer supplies a clock here. This
 /// probes daemon scheduling as well as the actual injection and meter path.
 #[test]
-#[ignore = "needs a running PipeWire daemon; no audio hardware or ALSA sequencer required"]
+#[ignore = "starts a private PipeWire; see the testbed module"]
 fn a_virtual_instrument_moves_the_input_meter_without_native_links() -> Result<()> {
+    let _bed = Testbed::start(Options::default())?;
     let shared = crate::shared::Shared::from_config(
         &crate::config::Config::new(),
         std::sync::Arc::new(crate::storage::Memory::new()),
@@ -221,6 +231,13 @@ fn wait_until(mut ready: impl FnMut() -> bool) -> bool {
 #[test]
 #[ignore = "needs PipeWire, an ALSA sequencer and Midi Through; see this module's docs"]
 fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
+    if std::env::var_os("LIVEMIX_PROBE_DESKTOP").is_none() {
+        eprintln!(
+            "skipped: runs against the desktop's daemon; set LIVEMIX_PROBE_DESKTOP to run it"
+        );
+        return Ok(());
+    }
+
     let config = crate::config::Config::new();
     let shared = crate::shared::Shared::from_config(
         &config,
@@ -346,8 +363,12 @@ const PROBE_FAST_SINK: &str = "livemix-latency-probe-fast";
 /// is read back from the daemon, not from livemix's internal report. A routed
 /// but unplugged output must never reduce the player's compensation.
 #[test]
-#[ignore = "needs PipeWire and a session manager, pw-loopback, pw-cli, pw-cat and pw-dump"]
+#[ignore = "starts a private PipeWire with WirePlumber; needs pw-loopback; see the testbed module"]
 fn a_sinks_latency_reaches_what_plays_into_the_desk() -> Result<()> {
+    let _bed = Testbed::start(Options {
+        session_manager: true,
+        ..Options::default()
+    })?;
     let _sink = latency_sink(PROBE_SINK)?;
     let _fast = latency_sink(PROBE_FAST_SINK)?;
     latency_probe()
@@ -840,16 +861,11 @@ const CLICK_EVERY: usize = 4800;
 /// Needs only the daemon, so it runs without a session manager; on one
 /// without, the null sinks it makes are given their ports here. Set
 /// `LIVEMIX_PROBE_HOLD` to a number of seconds to keep the desk up afterwards
-/// for `pw-dump`. Best run against a private daemon, since it plays into the
-/// graph:
-///
-/// ```text
-/// PIPEWIRE_RUNTIME_DIR=<dir> pipewire -c <a config with only the core modules>
-/// PIPEWIRE_RUNTIME_DIR=<dir> cargo test -p livemix -- --ignored the_desk_stands_as_its_node_layout
-/// ```
+/// for `pw-dump` against the [`Testbed`] it runs on.
 #[test]
-#[ignore = "needs a PipeWire daemon, pw-cli, pw-dump, pw-link, pw-cat and pw-record"]
+#[ignore = "starts a private PipeWire; see the testbed module"]
 fn the_desk_stands_as_its_node_layout_and_adds_no_latency() -> Result<()> {
+    let _bed = Testbed::start(Options::default())?;
     let _a = ProbeNode::null_sink(LAYOUT_PLAYBACK)?;
     let _b = ProbeNode::null_sink(LAYOUT_MONITORED)?;
 
@@ -1209,18 +1225,14 @@ const APP_SPEAKERS: &str = "livemix-app-probe-speakers";
 /// back under Enforce, and turning the rule off points the app back at the
 /// default device.
 ///
-/// Needs a session manager, so run it against a private daemon with
-/// WirePlumber on it (no hardware monitors), never the desktop's:
-///
-/// ```text
-/// PIPEWIRE_RUNTIME_DIR=<dir> pipewire -c <a config with only the core modules>
-/// PIPEWIRE_RUNTIME_DIR=<dir> XDG_CONFIG_HOME=<private> XDG_STATE_HOME=<private> \
-///     wireplumber -p <a profile inheriting policy, without hardware>
-/// PIPEWIRE_RUNTIME_DIR=<dir> cargo test -p livemix -- --ignored an_app_a_rule_matches
-/// ```
+/// Runs on a [`Testbed`] with WirePlumber, never the desktop's daemon.
 #[test]
-#[ignore = "needs a PipeWire daemon with WirePlumber, pw-cli, pw-dump, pw-metadata and pw-cat"]
+#[ignore = "starts a private PipeWire with WirePlumber; see the testbed module"]
 fn an_app_a_rule_matches_is_pointed_at_its_strip() -> Result<()> {
+    let _bed = Testbed::start(Options {
+        session_manager: true,
+        ..Options::default()
+    })?;
     let _speakers = ProbeNode::null_sink(APP_SPEAKERS)?;
 
     let shared = crate::shared::Shared::from_config(
