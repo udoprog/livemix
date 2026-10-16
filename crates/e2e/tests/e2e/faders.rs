@@ -474,16 +474,16 @@ pub async fn very_short_strips_scroll_to_optional_bottom_controls(
         )
         .await?;
     driver
-        .wait_count(&format!("{LAYOUT} [data-test='layout-cell']"), 6)
+        .wait_count(&format!("{LAYOUT} [data-test='layout-cell']"), 7)
         .await?;
     driver
         .press_nth(&format!("{LAYOUT} [data-test='layout-add-row']"), 0)
         .await?;
     driver
-        .wait_count(&format!("{LAYOUT} [data-test='layout-cell']"), 7)
+        .wait_count(&format!("{LAYOUT} [data-test='layout-cell']"), 8)
         .await?;
     driver
-        .press_nth(&format!("{LAYOUT} [data-test='layout-cell']"), 6)
+        .press_nth(&format!("{LAYOUT} [data-test='layout-cell']"), 7)
         .await?;
     driver
         .press_nth("[data-test='select-option'][data-choice='trim']", 0)
