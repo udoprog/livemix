@@ -1413,6 +1413,14 @@ pub async fn a_strip_is_disconnected_and_connected_again(
         .await?;
     driver.press_nth("[data-test='help-close']", 0).await?;
 
+    driver
+        .press_nth("[data-test='setting-config-device'] .form-help-manual", 0)
+        .await?;
+    driver
+        .wait_texts("[data-test='help-title']", ["livemix and PipeWire"])
+        .await?;
+    driver.press_nth("[data-test='help-close']", 0).await?;
+
     let first = driver
         .find_first("[data-test^='setting-']")
         .await?

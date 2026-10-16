@@ -1477,9 +1477,10 @@ impl Component for Config {
                 )
             };
 
-            self.setting(
+            form::setting_with_mark(
+                &self.l10n,
                 "config-device",
-                hint,
+                Some(html! { <ManualHelp text={hint} page="audio-system" /> }),
                 html! {
                     <Toggle
                         active={device}
@@ -1492,7 +1493,7 @@ impl Component for Config {
                         <span>{self.l10n.text(if device { "config-device-on" } else { "config-device-off" })}</span>
                     </Toggle>
                 },
-                ctx.link().callback(|()| Msg::SetDevice(false)),
+                Some(ctx.link().callback(|()| Msg::SetDevice(false))),
             )
         });
 
