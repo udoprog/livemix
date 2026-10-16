@@ -3933,6 +3933,7 @@ mod tests {
             balance: 0.0,
             monitor: false,
             connected: true,
+            disconnectable: false,
             record: false,
             desktop: false,
             device: false,

@@ -38,6 +38,8 @@ pub(crate) enum Msg {
     SetLang(Locale),
     SetCarried(Option<Carried>),
     ShowTutorial(bool),
+    /// Open the manual at the page with this `id`.
+    ShowManual(AttrValue),
     PressWindow((WindowKind, Press)),
     SetOpenWindows(Rc<BTreeSet<WindowKind>>),
     ConfigChanged,
@@ -285,6 +287,8 @@ pub(crate) struct App {
     onsetcarried: Callback<Option<Carried>>,
     onshowtutorial: Callback<()>,
     onclosetutorial: Callback<()>,
+    manual: crate::ui::Manual,
+    manual_at: Option<AttrValue>,
     open_windows: Rc<BTreeSet<WindowKind>>,
     open_windows_revision: u64,
     carried: Option<Carried>,
@@ -640,6 +644,10 @@ impl Component for App {
             onsetcarried: link.callback(Msg::SetCarried),
             onshowtutorial: link.callback(|()| Msg::ShowTutorial(true)),
             onclosetutorial: link.callback(|()| Msg::ShowTutorial(false)),
+            manual: crate::ui::Manual {
+                open: link.callback(Msg::ShowManual),
+            },
+            manual_at: None,
             open_windows: Rc::new(BTreeSet::new()),
             open_windows_revision: 0,
             carried: None,
@@ -962,6 +970,7 @@ impl Component for App {
                                     balance,
                                     monitor,
                                     connected: true,
+                                    disconnectable: false,
                                     record,
                                     fader: Fader { gain, mute, solo },
                                     desktop: false,
@@ -1933,6 +1942,16 @@ impl Component for App {
                 }
 
                 self.tutorial_asked = asked;
+
+                if !asked {
+                    self.manual_at = None;
+                }
+
+                true
+            }
+            Msg::ShowManual(page) => {
+                self.tutorial_asked = true;
+                self.manual_at = Some(page);
                 true
             }
             Msg::PressWindow((id, press)) => {
@@ -2231,6 +2250,7 @@ impl Component for App {
                     <ContextProvider<OpenWindows> context={open_windows}>
                     <ContextProvider<Carry> context={carry}>
                     <ContextProvider<Phrases> context={self.l10n.clone()}>
+                    <ContextProvider<crate::ui::Manual> context={self.manual.clone()}>
                         <section class="container">
                             <Toolbar
                                 key="toolbar"
@@ -2301,9 +2321,11 @@ impl Component for App {
                                     config={self.tutorial}
                                     asked={self.tutorial_asked}
                                     onclose={self.onclosetutorial.clone()}
+                                    start={self.manual_at.clone()}
                                 />
                             }
                         </section>
+                    </ContextProvider<crate::ui::Manual>>
                     </ContextProvider<Phrases>>
                     </ContextProvider<Carry>>
                     </ContextProvider<OpenWindows>>

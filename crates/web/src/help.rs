@@ -162,6 +162,11 @@ impl Page {
 }
 
 /// Every page livemix ships, taken apart once, **in filename order**.
+/// Where the page with this `id` stands among [`pages`].
+pub(crate) fn index_of(id: &str) -> Option<usize> {
+    pages().iter().position(|page| page.id == id)
+}
+
 pub(crate) fn pages() -> &'static [Page] {
     static PAGES: OnceLock<Vec<Page>> = OnceLock::new();
 

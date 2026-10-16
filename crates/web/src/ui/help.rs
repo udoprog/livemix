@@ -14,6 +14,22 @@ pub(crate) struct Props {
     pub(crate) text: AttrValue,
 }
 
+/// A [`Help`] mark that also leads to the manual: the `id` of the page that
+/// says more.
+#[derive(Properties, PartialEq)]
+pub(crate) struct ManualProps {
+    pub(crate) text: AttrValue,
+    pub(crate) page: AttrValue,
+}
+
+/// **How anything opens the manual at one of its pages**, given by the app.
+/// A bubble is a hover away and cannot hold a link, so the mark itself is what
+/// is pressed.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Manual {
+    pub(crate) open: Callback<AttrValue>,
+}
+
 /// What a mark is saying, which decides how loudly it says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -53,6 +69,8 @@ impl Kind {
 struct MarkProps {
     text: AttrValue,
     kind: Kind,
+    #[prop_or_default]
+    onpress: Option<Callback<()>>,
 }
 
 pub(crate) enum Msg {
@@ -221,16 +239,44 @@ impl Component for Mark {
 
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
-        let MarkProps { text, kind } = ctx.props();
+        let MarkProps {
+            text,
+            kind,
+            onpress,
+        } = ctx.props();
         let kind = *kind;
+
+        let onclick = onpress.clone().map(|onpress| {
+            Callback::from(move |e: MouseEvent| {
+                e.stop_propagation();
+                onpress.emit(());
+            })
+        });
+
+        let onkeydown = onpress.clone().map(|onpress| {
+            Callback::from(move |e: KeyboardEvent| {
+                if e.key() == "Enter" || e.key() == " " {
+                    e.prevent_default();
+                    onpress.emit(());
+                }
+            })
+        });
+
+        let role = if onpress.is_some() {
+            "button"
+        } else {
+            kind.role()
+        };
 
         html! {
             <span
-                class={kind.class()}
+                class={classes!(kind.class(), onpress.is_some().then_some("form-help-manual"))}
                 ref={self.anchor.clone()}
                 tabindex="0"
-                role={kind.role()}
+                {role}
                 aria-label={text.clone()}
+                {onclick}
+                {onkeydown}
                 onmouseenter={link.callback(|_: MouseEvent| Msg::Hover(true))}
                 onmouseleave={link.callback(|_: MouseEvent| Msg::Hover(false))}
                 onfocus={link.callback(|_: FocusEvent| Msg::Focus(true))}
@@ -248,6 +294,27 @@ impl Component for Mark {
 #[function_component]
 pub(crate) fn Help(props: &Props) -> Html {
     html! { <Mark kind={Kind::Help} text={props.text.clone()} /> }
+}
+
+/// A [`Help`] mark that opens the manual at the page that says more when it is
+/// pressed, and says so in its bubble.
+#[function_component]
+pub(crate) fn ManualHelp(props: &ManualProps) -> Html {
+    let l10n = use_context::<crate::l10n::Phrases>();
+    let manual = use_context::<Manual>();
+
+    let more = l10n.map(|l10n| l10n.text("help-read-more"));
+    let text = match more {
+        Some(more) => AttrValue::from(format!("{} {more}", props.text)),
+        None => props.text.clone(),
+    };
+
+    let onpress = manual.map(|manual| {
+        let page = props.page.clone();
+        manual.open.reform(move |()| page.clone())
+    });
+
+    html! { <Mark kind={Kind::Help} {text} {onpress} /> }
 }
 
 /// Why what is in a field will not be accepted.

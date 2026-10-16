@@ -20,6 +20,9 @@ pub(crate) struct Props {
     pub(crate) config: TutorialConfig,
     pub(crate) asked: bool,
     pub(crate) onclose: Callback<()>,
+    /// The page to turn to when asked for one, by its `id`.
+    #[prop_or_default]
+    pub(crate) start: Option<AttrValue>,
 }
 
 /// How wide the panel has to be before the rail stands open down its side.
@@ -75,6 +78,17 @@ pub(crate) fn Help(props: &Props) -> Html {
         use_effect_with(current, move |current| {
             if let Some(found) = *current {
                 at.set(found.page);
+            }
+        });
+    }
+
+    {
+        let at = at.clone();
+        let start = props.asked.then(|| props.start.clone()).flatten();
+
+        use_effect_with(start, move |start| {
+            if let Some(found) = start.as_ref().and_then(|id| help::index_of(id)) {
+                at.set(found);
             }
         });
     }

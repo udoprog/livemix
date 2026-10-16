@@ -745,6 +745,7 @@ strip-connected = Connected
 strip-disconnected = Disconnected
 strip-connected-hint = Connected: this strip's connections are made. Press to drop them; the fader, mute and effects keep working.
 strip-disconnected-hint = Disconnected: this strip's connections are dropped. Press to make them again, just as they were.
+help-read-more = Click to read more in the manual.
 
 
 
@@ -1436,6 +1437,10 @@ config-device-hint = Publish this port as a device applications can select by na
 config-device-on = Separate device
 config-device-off = Routing only
 config-device-unsupported-hint = { $backend } cannot publish virtual devices. This setting is saved for backends that support them.
+config-disconnectable = Disconnect switch
+config-disconnectable-hint = Offer a switch to disconnect this strip from its devices, on the strip and in the desktop panel. Use it for a device you take in and out of use, such as a Bluetooth headset's microphone.
+config-disconnectable-on = Offered
+config-disconnectable-off = Not offered
 config-app-hold = Apps
 config-app-hold-hint = How this strip holds the apps its connections pick up, such as a browser or a music player. Suggest points the app at this strip when it starts, and a move you make elsewhere, for example in your desktop's sound settings, stays until the app restarts or the connection changes. Enforce points the app back here whenever it is moved. Link directly connects the app without pointing it here, so it may also keep playing to your default device.
 config-app-hold-suggest = Suggest

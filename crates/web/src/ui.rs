@@ -36,7 +36,7 @@ pub(crate) use self::menu_row::MenuRow;
 pub(crate) mod markdown;
 
 mod help;
-pub(crate) use self::help::{Conflict, Help, Mistake};
+pub(crate) use self::help::{Conflict, Help, Manual, ManualHelp, Mistake};
 
 mod language_selector;
 pub(crate) use self::language_selector::LanguageSelector;

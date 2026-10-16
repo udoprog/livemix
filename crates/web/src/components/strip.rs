@@ -698,7 +698,7 @@ impl Look {
                     receives: Some(matches!(direction, Direction::Output)),
                     sends: Some(matches!(direction, Direction::Input)),
                     linked: ridden(DcaTarget::Port { id: port_id }),
-                    connected: Some(port.connected),
+                    connected: port.disconnectable.then_some(port.connected),
                     shown: None,
                     removable: false,
                     reorder: None,

@@ -157,9 +157,9 @@ impl Default for StripLayout {
 
 impl StripLayout {
     /// The arrangement livemix ships: every part a strip drew before a layout
-    /// could be said at all, one to a row, in signal order, with the connected
-    /// switch beside the analyzer at the foot. The four a strip only ever
-    /// reached through its menu are left off it, which is where they were.
+    /// could be said at all, one to a row, in signal order. The four a strip only
+    /// ever reached through its menu are left off it, which is where they were,
+    /// and so is the connected switch, which few strips offer at all.
     pub(crate) fn shipped() -> Self {
         Self {
             rows: [
@@ -168,12 +168,10 @@ impl StripLayout {
                 StripWidget::Chain,
                 StripWidget::Switches,
                 StripWidget::Fader,
+                StripWidget::Analyze,
             ]
             .into_iter()
             .map(LayoutRow::of)
-            .chain([LayoutRow {
-                cells: vec![Some(StripWidget::Analyze), Some(StripWidget::Connected)],
-            }])
             .collect(),
         }
     }

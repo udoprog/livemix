@@ -228,6 +228,7 @@ fn strip(
         balance: 0.0,
         monitor: false,
         connected: true,
+        disconnectable: false,
         record: false,
         fader: Fader::default(),
         desktop: false,

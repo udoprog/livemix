@@ -131,18 +131,27 @@ when the matches look right but a link is missing.
 
 ## Disconnect a strip
 
-To drop every connection a strip has at once, switch it to **Disconnected**,
-from the link switch on the strip or **Connected** in its menu. All of its
-rules stop connecting, as if each were disabled, and the connections it already
-has are taken down. The fader, mute and effects keep working.
+A Bluetooth headset is the reason to disconnect a strip. A headset can only
+pick up its microphone in its headset mode, and in that mode it plays back in
+mono at a lower quality. While a strip is connected to the headset's
+microphone, the headset stays in headset mode. Disconnect that strip when you
+are done talking, and after a couple of seconds the headset goes back to full
+quality playback. Connect it again when you need the microphone.
+
+Most strips never need this, so the switch is off until you ask for it. Turn
+on **Disconnect switch** in a strip's settings to offer it. The strip's
+settings then start with **Connected**, its menu gets a **Connected** row, the
+**Connected** part can be put on the strip from its layout, and the desktop
+panel shows a switch for it.
+
+Switching a strip to **Disconnected** drops every connection it has at once.
+All of its rules stop connecting, as if each were disabled, and the connections
+it already has are taken down. The fader, mute and effects keep working.
 
 Switch it back to **Connected** to make the same connections again. Each rule
 keeps its own on or off setting, so the strip comes back exactly as it was. A
-disconnected strip is shown dimmed with a **Disconnected** mark.
-
-This helps when a device changes how it works while it is connected, such as a
-Bluetooth headset that drops to a lower-quality mode while its microphone is in
-use.
+disconnected strip is shown dimmed with a **Disconnected** mark. Turning
+**Disconnect switch** off connects the strip again.
 
 Try editing a rule here:
 

@@ -1378,6 +1378,8 @@ pub async fn a_strip_is_disconnected_and_connected_again(
 ) -> Result<()> {
     const SWITCH: &str = "strip[data-target-type='port'] [data-test='strip-connected']";
     const MARK: &str = "strip[data-target-type='port'] [data-test='strip-disconnected']";
+    const OFFERED: &str = "[data-test='config-disconnectable']";
+    const CONNECTED: &str = "[data-test='config-connected']";
 
     driver.wait_page("page-mix").await?;
 
@@ -1386,17 +1388,42 @@ pub async fn a_strip_is_disconnected_and_connected_again(
     driver.wait_count(INPUT_PORTS, 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
+    driver.wait_count(SWITCH, 0).await?;
     driver
-        .wait_count(&format!("{SWITCH}[aria-pressed='true']"), 1)
+        .strip_menu(By::XPath(PORT_MENUS), 0, "config")
         .await?;
-    driver.wait_count("strip.disconnected", 0).await?;
-    driver.wait_count(MARK, 0).await?;
+    driver
+        .wait_count(&format!("{OFFERED}[aria-pressed='false']"), 1)
+        .await?;
+    driver.wait_count(CONNECTED, 0).await?;
 
-    driver.find_one_by(SWITCH).await?.click().await?;
+    driver.press_nth(OFFERED, 0).await?;
+    driver
+        .wait_count(&format!("{CONNECTED}[aria-pressed='true']"), 1)
+        .await?;
 
     driver
-        .wait_count(&format!("{SWITCH}[aria-pressed='false']"), 1)
+        .press_nth(
+            "[data-test='setting-config-disconnectable'] .form-help-manual",
+            0,
+        )
         .await?;
+    driver
+        .wait_texts("[data-test='help-title']", ["Port matching"])
+        .await?;
+    driver.press_nth("[data-test='help-close']", 0).await?;
+
+    let first = driver
+        .find_first("[data-test^='setting-']")
+        .await?
+        .attr("data-test")
+        .await?;
+    ensure!(
+        first == "setting-strip-connected",
+        "the connected switch is not the first setting: {first}"
+    );
+
+    driver.press_nth(CONNECTED, 0).await?;
     driver.wait_count("strip.disconnected", 1).await?;
     driver.wait_count(MARK, 1).await?;
 
@@ -1406,14 +1433,16 @@ pub async fn a_strip_is_disconnected_and_connected_again(
     driver.wait_count(MARK, 1).await?;
 
     driver
-        .strip_menu(By::XPath(PORT_MENUS), 0, "strip-connected-menu")
+        .strip_menu(By::XPath(PORT_MENUS), 0, "config")
         .await?;
+    driver
+        .wait_count(&format!("{OFFERED}[aria-pressed='true']"), 1)
+        .await?;
+    driver.press_nth(OFFERED, 0).await?;
 
     driver.wait_count("strip.disconnected", 0).await?;
     driver.wait_count(MARK, 0).await?;
-    driver
-        .wait_count(&format!("{SWITCH}[aria-pressed='true']"), 1)
-        .await?;
+    driver.wait_count(CONNECTED, 0).await?;
     Ok(())
 }
 
@@ -3472,13 +3501,12 @@ const TEMPLATE_LAYOUT: &str = "[data-test='strip-template-layout']";
 
 /// How many rows the arrangement livemix ships puts in a layout: the group
 /// assignment, the tap points, the effects, the mute and solo, the fader, and
-/// the analyzer with the connected switch beside it. Written out rather than
-/// read from `StripLayout`, which is the frontend's: a test asserts what the
-/// page draws.
+/// the analyzer. Written out rather than read from `StripLayout`, which is the
+/// frontend's: a test asserts what the page draws.
 const SHIPPED_ROWS: usize = 6;
 
-/// And how many cells: one to a row, but two in the last.
-const SHIPPED_CELLS: usize = SHIPPED_ROWS + 1;
+/// And how many cells: one to a row.
+const SHIPPED_CELLS: usize = SHIPPED_ROWS;
 
 /// One row of an editor, one cell of one, and the two ghosts that grow it.
 fn rows_of(editor: &str) -> String {

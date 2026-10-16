@@ -24,8 +24,8 @@ use crate::l10n::{Phrases, args};
 use crate::state::{self, Change, GlobalSamples, Listener};
 use crate::travel::Travel;
 use crate::ui::{
-    ContextMenu, Help, MenuRow, OpenWindows, ProblemMark, RoutingAxis, RoutingEnd, RoutingFilter,
-    RoutingKind, RoutingSignal, RulesFilter, SizeWatch, WindowKind,
+    ContextMenu, Help, ManualHelp, MenuRow, OpenWindows, ProblemMark, RoutingAxis, RoutingEnd,
+    RoutingFilter, RoutingKind, RoutingSignal, RulesFilter, SizeWatch, WindowKind,
 };
 use crate::{Global, gain};
 
@@ -103,6 +103,8 @@ pub(crate) enum Msg {
     SetReportLatency(Option<bool>),
     SetDesktop(bool),
     SetDevice(bool),
+    SetConnected(bool),
+    SetDisconnectable(bool),
     SetAppHold(api::AppHold),
     ToggleMidiEnabled,
     SetProtocol(MidiProtocol),
@@ -466,6 +468,18 @@ impl Component for Config {
             }
             Msg::SetDevice(device) => {
                 self.set_config_value(ctx, ConfigField::Device, api::Value::from(device));
+                false
+            }
+            Msg::SetConnected(connected) => {
+                self.set_config_value(ctx, ConfigField::Connected, api::Value::from(connected));
+                false
+            }
+            Msg::SetDisconnectable(disconnectable) => {
+                self.set_config_value(
+                    ctx,
+                    ConfigField::Disconnectable,
+                    api::Value::from(disconnectable),
+                );
                 false
             }
             Msg::SetAppHold(hold) => {
@@ -1482,6 +1496,77 @@ impl Component for Config {
             )
         });
 
+        let switch = self.connection_switch(ctx);
+
+        let disconnectable_field = switch.map(|(disconnectable, _)| {
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::SetDisconnectable(!disconnectable));
+
+            form::setting_with_mark(
+                &self.l10n,
+                "config-disconnectable",
+                Some(html! {
+                    <ManualHelp
+                        text={self.l10n.text("config-disconnectable-hint")}
+                        page="port-matching"
+                    />
+                }),
+                html! {
+                    <Toggle
+                        active={disconnectable}
+                        pressed={disconnectable}
+                        test="config-disconnectable"
+                        {onclick}
+                    >
+                        <icon name={if disconnectable { "link-slash" } else { "no-symbol" }} />
+                        <span>{self.l10n.text(if disconnectable {
+                            "config-disconnectable-on"
+                        } else {
+                            "config-disconnectable-off"
+                        })}</span>
+                    </Toggle>
+                },
+                Some(ctx.link().callback(|()| Msg::SetDisconnectable(false))),
+            )
+        });
+
+        let connected_field =
+            switch
+                .filter(|&(disconnectable, _)| disconnectable)
+                .map(|(_, connected)| {
+                    let onclick = ctx
+                        .link()
+                        .callback(move |_: MouseEvent| Msg::SetConnected(!connected));
+
+                    self.setting(
+                        "strip-connected",
+                        self.l10n
+                            .text(if connected {
+                                "strip-connected-hint"
+                            } else {
+                                "strip-disconnected-hint"
+                            })
+                            .into(),
+                        html! {
+                            <Toggle
+                                active={connected}
+                                pressed={connected}
+                                test="config-connected"
+                                {onclick}
+                            >
+                                <icon name={if connected { "link" } else { "link-slash" }} />
+                                <span>{self.l10n.text(if connected {
+                                    "strip-connected"
+                                } else {
+                                    "strip-disconnected"
+                                })}</span>
+                            </Toggle>
+                        },
+                        ctx.link().callback(|()| Msg::SetConnected(true)),
+                    )
+                });
+
         let app_hold_field = self.app_hold(ctx).map(|hold| {
             let choice = |hold: api::AppHold, key: &'static str| {
                 Choice::new(hold, self.l10n.text(key)).key(hold.as_str())
@@ -1514,6 +1599,7 @@ impl Component for Config {
 
                     {desktop_field}
                     {device_field}
+                    {disconnectable_field}
                     {app_hold_field}
                 </>
             }
@@ -1639,6 +1725,7 @@ impl Component for Config {
                 />
                 {self.file_menu(ctx)}
                 {ctx.props().confirm.clone()}
+                {connected_field}
                 {transport_buttons}
                 {identity_fields}
                 {controller_fields}
@@ -2502,6 +2589,19 @@ impl Config {
             | ConfigTarget::Controller(..)
             | ConfigTarget::Node(..)
             | ConfigTarget::Track(..) => None,
+        }
+    }
+
+    /// Whether this port offers to be disconnected, and whether it is
+    /// connected. A bus or DCA has nothing to disconnect.
+    fn connection_switch(&self, ctx: &Context<Self>) -> Option<(bool, bool)> {
+        match ctx.props().target {
+            ConfigTarget::Port(id) => {
+                let ports = self.global.ports().borrow();
+                let port = ports.get(&id)?;
+                Some((port.disconnectable, port.connected))
+            }
+            _ => None,
         }
     }
 

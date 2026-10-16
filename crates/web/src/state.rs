@@ -762,6 +762,8 @@ pub(crate) struct Port {
     pub(crate) monitor: bool,
     /// Whether the strip's rules make links; a disconnected strip makes none.
     pub(crate) connected: bool,
+    /// Whether the strip offers to be disconnected at all.
+    pub(crate) disconnectable: bool,
     pub(crate) record: bool,
     pub(crate) fader: Fader,
     pub(crate) desktop: bool,
@@ -821,6 +823,7 @@ impl Port {
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             ConfigField::Connected => set(&mut self.connected, value.as_bool()),
+            ConfigField::Disconnectable => set(&mut self.disconnectable, value.as_bool()),
             ConfigField::AutoOutputDelay => set(&mut self.auto_output_delay, value.as_bool()),
             ConfigField::Device => set(&mut self.device, value.as_bool()),
             ConfigField::AppHold => set(&mut self.app_hold, api::AppHold::from_value(value)),
@@ -8925,6 +8928,7 @@ mod tests {
                 balance: 0.0,
                 monitor: false,
                 connected: true,
+                disconnectable: false,
                 record: false,
                 desktop: false,
                 device: false,

@@ -432,6 +432,10 @@ block-row.segmented.strip-press-row {
     }
 }
 
+.form-help-manual {
+    cursor: pointer;
+}
+
 .form-mistake {
     color: $danger-color;
     opacity: 1;
